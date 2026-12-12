@@ -109,6 +109,7 @@ function captureTools(config: WingConfig, journal: WingWriteJournal): CapturedTo
     micCalibrationStore: throwingProxy("micCalibrationStore"),
     oscMirror: throwingProxy("oscMirror"),
     bridge: throwingProxy("bridge"),
+    sync: throwingProxy("sync"),
   };
   registerWingTools(server, ctx);
   return tools;

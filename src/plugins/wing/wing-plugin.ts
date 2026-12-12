@@ -33,6 +33,7 @@ import {
 import { WingQueueOverflowError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
+import { WingSyncEngine } from "./wing-sync.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
 
 /**
@@ -95,6 +96,8 @@ export interface WingPluginContext {
   oscMirror: WingOscMirror;
   /** Tablets and OSC apps connected through this server, and the strips they may not change. */
   bridge: WingBridge;
+  /** Two-console sync (wing-sync.ts). Always present; inert while `sync.enabled` is off. */
+  sync: WingSyncEngine;
 }
 
 /** The RTA (real-time spectrum analyzer) is a singleton, index-less meter group (token 0xaa) — see
@@ -223,6 +226,12 @@ export class WingPlugin implements McpPlugin {
   private readonly oscMirror = new WingOscMirror();
   private readonly bridge = new WingBridge(this.cache);
   private subscriptionHandle: WingSubscriptionHandle | null = null;
+  private readonly syncEngine = new WingSyncEngine();
+  /** Console B's OSC client, only while sync is on with a peer host. No journal: undo is A's. */
+  private peerClient: WingOscClient | null = null;
+  /** "host:port" `peerClient` was made for, to reconnect only when that changes. */
+  private peerKey = "";
+  private peerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   /**
    * Serializes start() and every setConfig(). Each of them tears the clients down and builds new
    * ones across several awaits (the OSC connect, up to 3s of cache warm-up); two of them interleaved
@@ -242,6 +251,7 @@ export class WingPlugin implements McpPlugin {
     }
     this.cache.applyChange({ path: change.path, value: change.value, raw: change.raw });
     this.bridge.onParamChange(change);
+    this.syncEngine.handleChange("A", change);
     this.eventBus.publish({
       pluginId: this.id,
       type: "param-change",
@@ -267,6 +277,7 @@ export class WingPlugin implements McpPlugin {
         "missed changes while the subscription was down",
     );
     this.invalidateCache("subscription-renewal-gap", { ...gap });
+    this.syncEngine.invalidate("A");
   };
 
   /**
@@ -348,7 +359,12 @@ export class WingPlugin implements McpPlugin {
   constructor(
     private readonly configStore: ScopedConfigStore,
     private readonly eventBus: EventBus,
-  ) { }
+  ) {
+    this.syncEngine.on("sync-error", (e: unknown) => {
+      console.warn("[wing-plugin] sync write failed:", e);
+      this.eventBus.publish({ pluginId: this.id, type: "sync-error", payload: e, timestamp: Date.now() });
+    });
+  }
 
   async start(): Promise<void> {
     await this.serialized(async () => {
@@ -357,6 +373,7 @@ export class WingPlugin implements McpPlugin {
       this.applyOscMirrorConfig(config);
       await this.applyBridgeConfig(config);
       await this.connectClients(config);
+      await this.applySyncConfig(config);
     });
   }
 
@@ -369,7 +386,11 @@ export class WingPlugin implements McpPlugin {
 
   async stop(): Promise<void> {
     // Behind any reconnect in progress, so nothing it is about to create outlives the shutdown.
-    await this.serialized(() => this.disconnectClients());
+    await this.serialized(async () => {
+      await this.disconnectPeer();
+      this.syncEngine.stop();
+      await this.disconnectClients();
+    });
     this.oscMirror.close();
     await this.bridge.close();
   }
@@ -533,6 +554,7 @@ export class WingPlugin implements McpPlugin {
         await this.disconnectClients();
         await this.connectClients(parsed);
       }
+      await this.applySyncConfig(parsed);
     });
   }
 
@@ -650,6 +672,64 @@ export class WingPlugin implements McpPlugin {
     }
   }
 
+  /**
+   * Like the mirror and the bridge, sync never reconnects console A: it only (re)connects console B
+   * when its address changes, and hands the engine its new rules. Never throws: a peer that cannot
+   * be reached is reported in the engine's status.
+   */
+  private async applySyncConfig(config: WingConfig): Promise<void> {
+    const sync = config.sync;
+    this.syncEngine.configure(sync);
+    const wanted = sync?.enabled && sync.peerHost.trim() ? `${sync.peerHost.trim()}:${sync.peerOscPort}` : "";
+    if (wanted === this.peerKey) return;
+    await this.disconnectPeer();
+    if (!wanted || !sync) {
+      this.syncEngine.setPeerState("disabled");
+      return;
+    }
+    this.peerKey = wanted;
+    const peer = new WingOscClient({ host: sync.peerHost.trim(), port: sync.peerOscPort, subscriptionMode: "/*s" });
+    this.peerClient = peer;
+    this.syncEngine.setPeerState("connecting");
+    try {
+      await peer.connect();
+      this.syncEngine.setPeerState("connected");
+    } catch (err) {
+      console.error("[wing-plugin] failed to connect the sync peer console:", err);
+      this.syncEngine.setPeerState("error", err instanceof Error ? err.message : String(err));
+    }
+    this.syncEngine.attach("B", peer, { subscribe: true });
+    // The subscription only pushes on a change, so an idle peer would look silent: the same cheap
+    // read as console A's heartbeat keeps its last-activity time meaningful in the sync status.
+    this.peerHeartbeatTimer = setInterval(() => {
+      peer.get(OSC_HEARTBEAT_PATH).then(
+        () => this.syncEngine.setPeerState("connected"),
+        (err: unknown) => {
+          if (err instanceof WingQueueOverflowError) return;
+          this.syncEngine.setPeerState("error", err instanceof Error ? err.message : String(err));
+        },
+      );
+    }, OSC_HEARTBEAT_INTERVAL_MS);
+    this.peerHeartbeatTimer.unref?.();
+  }
+
+  private async disconnectPeer(): Promise<void> {
+    if (this.peerHeartbeatTimer) {
+      clearInterval(this.peerHeartbeatTimer);
+      this.peerHeartbeatTimer = null;
+    }
+    this.syncEngine.attach("B", null);
+    this.peerKey = "";
+    const peer = this.peerClient;
+    this.peerClient = null;
+    if (!peer) return;
+    try {
+      await peer.close();
+    } catch (err) {
+      console.error("[wing-plugin] error closing the sync peer client:", err);
+    }
+  }
+
   private bridgeHealth(): Record<string, unknown> {
     const status = this.bridge.getStatus();
     return {
@@ -721,6 +801,7 @@ export class WingPlugin implements McpPlugin {
     handle.on("change", this.onParamChange);
     handle.on("renewal-gap", this.onSubscriptionGap);
     this.subscriptionHandle = handle;
+    this.syncEngine.attach("A", client);
 
     // Fire-and-forget: seeds the name cache (see tools/names.ts) so the first `wing_list_names` call
     // or per-strip name lookup doesn't pay for ~100 sequential OSC round trips itself. The
@@ -771,6 +852,7 @@ export class WingPlugin implements McpPlugin {
       this.heartbeatTimer = null;
     }
 
+    this.syncEngine.attach("A", null);
     if (this.subscriptionHandle) {
       this.subscriptionHandle.off("change", this.onParamChange);
       this.subscriptionHandle.off("renewal-gap", this.onSubscriptionGap);
@@ -891,6 +973,7 @@ export class WingPlugin implements McpPlugin {
       micCalibrationStore: this.micCalibrationStore,
       oscMirror: this.oscMirror,
       bridge: this.bridge,
+      sync: this.syncEngine,
     };
   }
 }

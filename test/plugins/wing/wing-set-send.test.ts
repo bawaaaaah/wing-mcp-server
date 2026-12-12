@@ -23,6 +23,7 @@ import { WingPresetStore } from "../../../src/plugins/wing/wing-preset-store.js"
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import type { WingWriteResult } from "../../../src/plugins/wing/wing-write.js";
 import { WingWriteJournal } from "../../../src/plugins/wing/wing-write-journal.js";
+import { WingSyncEngine } from "../../../src/plugins/wing/wing-sync.js";
 import { WingMockServer } from "./wing-mock-server.js";
 
 type TextContent = { type: string; text: string };
@@ -94,6 +95,7 @@ describe("wing_set_send (real client, mock console)", () => {
       micCalibrationStore: new WingMicCalibrationStore({ dir: `${tmp}-mics` }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });
     registerWingTools(server, ctx);
@@ -325,6 +327,7 @@ describe("wing_bulk_set on a write the console rejects part-way (real client, mo
       micCalibrationStore: new WingMicCalibrationStore({ dir: `${tmp}-mics` }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });
     registerWingTools(server, ctx);

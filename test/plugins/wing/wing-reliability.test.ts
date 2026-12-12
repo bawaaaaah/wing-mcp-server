@@ -36,6 +36,7 @@ import {
 } from "../../../src/plugins/wing/wing-value-codec.js";
 import { valuesMatch } from "../../../src/plugins/wing/wing-write.js";
 import { isAudiblePath, isAudibleWrite, WingWriteJournal } from "../../../src/plugins/wing/wing-write-journal.js";
+import { WingSyncEngine } from "../../../src/plugins/wing/wing-sync.js";
 import { WingMockServer } from "./wing-mock-server.js";
 
 describe("bulk-set string encoding", () => {
@@ -308,6 +309,7 @@ describe("verified writes and undo (real client, mock console)", () => {
       micCalibrationStore: new WingMicCalibrationStore({ dir: `${tmp}-mics` }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });
     registerWingTools(server, ctx);

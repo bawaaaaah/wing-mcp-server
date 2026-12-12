@@ -22,6 +22,7 @@ import { WingPresetStore } from "../../../src/plugins/wing/wing-preset-store.js"
 import { ROUTE_READ_CONCURRENCY } from "../../../src/plugins/wing/wing-read-budget.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingWriteJournal } from "../../../src/plugins/wing/wing-write-journal.js";
+import { WingSyncEngine } from "../../../src/plugins/wing/wing-sync.js";
 import { WingMockServer } from "./wing-mock-server.js";
 
 function baseConfig(): WingConfig {
@@ -80,6 +81,7 @@ describe("WING REST routes", () => {
       micCalibrationStore: new WingMicCalibrationStore({ dir: path.join(tmp, "mics") }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      sync: new WingSyncEngine(),
     };
     const app = express();
     const router = express.Router();

@@ -25,6 +25,7 @@ import { WingMicCalibrationStore } from "../../../src/plugins/wing/wing-mic-cali
 import { WingPresetStore } from "../../../src/plugins/wing/wing-preset-store.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingWriteJournal } from "../../../src/plugins/wing/wing-write-journal.js";
+import { WingSyncEngine } from "../../../src/plugins/wing/wing-sync.js";
 import type { RtaSnapshot, WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import type { WingConfig } from "../../../src/plugins/wing/wing-config.js";
 
@@ -637,6 +638,7 @@ function createFakeContext(presetDir: string): {
     micCalibrationStore: new WingMicCalibrationStore({ dir: presetDir + "-mics" }),
     oscMirror,
     bridge: new WingBridge(new WingStateCache()),
+    sync: new WingSyncEngine(),
     journal: new WingWriteJournal(),
     updateConfig: async (patch) => {
       configSaves.push(patch);

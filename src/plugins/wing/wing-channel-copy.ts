@@ -17,7 +17,9 @@ export type ChannelScope = (typeof CHANNEL_SCOPES)[number];
  * `name` carries `clink` with it: a copied name is only what the surface shows if the link state
  * travels too.
  */
-const SCOPE_KEYS: Record<Exclude<ChannelScope, "all" | "dcaTags" | "muteGroups">, (key: string) => boolean> = {
+export type KeyedChannelScope = Exclude<ChannelScope, "all" | "dcaTags" | "muteGroups">;
+
+export const SCOPE_KEYS: Record<KeyedChannelScope, (key: string) => boolean> = {
   source: (k) => k.startsWith("in.conn."),
   preamp: (k) => k.startsWith("in.set."),
   name: (k) => k === "name" || k === "clink",
@@ -34,6 +36,11 @@ const SCOPE_KEYS: Record<Exclude<ChannelScope, "all" | "dcaTags" | "muteGroups">
   sends: (k) => k.startsWith("send."),
   mains: (k) => k.startsWith("main."),
 };
+
+/** The first of `scopes` that covers dump key `key`, or undefined. Shared with wing-sync.ts. */
+export function scopeOfKey(key: string, scopes: readonly KeyedChannelScope[]): KeyedChannelScope | undefined {
+  return scopes.find((s) => SCOPE_KEYS[s](key));
+}
 
 type Dump = Record<string, string | number>;
 
@@ -68,7 +75,7 @@ export interface KeyDiff {
   next: number | string;
 }
 
-function diff(target: Dump, planned: Record<string, number | string>): KeyDiff[] {
+export function diffTransfer(target: Dump, planned: Record<string, number | string>): KeyDiff[] {
   return Object.entries(planned)
     .filter(([key, next]) => !valuesMatch(next, target[key] ?? null))
     .map(([key, next]) => ({ key, current: target[key] ?? null, next }));
@@ -79,7 +86,7 @@ function diff(target: Dump, planned: Record<string, number | string>): KeyDiff[]
  * each. One ~300-key string per strip would do, but a section at a time keeps each request small
  * and keeps a plugin's `mdl` in the same request as the parameters that only exist once it is set.
  */
-function chunkBySection(assignments: Record<string, number | string>): Record<string, number | string>[] {
+export function chunkBySection(assignments: Record<string, number | string>): Record<string, number | string>[] {
   const chunks = new Map<string, Record<string, number | string>>();
   for (const [key, value] of Object.entries(assignments)) {
     const section = key.includes(".") ? (key.split(".")[0] as string) : "";
@@ -141,7 +148,7 @@ async function writeStrip(
   planned: Record<string, number | string>,
   before: Dump,
 ): Promise<TransferResult> {
-  const changed = diff(before, planned);
+  const changed = diffTransfer(before, planned);
   const toWrite = Object.fromEntries(changed.map((c) => [c.key, c.next]));
   let status = "OK";
   for (const chunk of chunkBySection(toWrite)) {
@@ -219,7 +226,7 @@ export async function transferChannel(
   const updateRefs = wantsRefs && (opts.scopes.includes("all") || opts.scopes.includes("source"));
 
   if (opts.dryRun) {
-    const diffs = Object.fromEntries(plans.map((p) => [p.base, diff(p.before, p.planned)]));
+    const diffs = Object.fromEntries(plans.map((p) => [p.base, diffTransfer(p.before, p.planned)]));
     return { mode, dryRun: true, ok: true, strips: [], references, referencesUpdated: false, diffs, warnings };
   }
 

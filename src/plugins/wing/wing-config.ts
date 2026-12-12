@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
+import type { KeyedChannelScope } from "./wing-channel-copy.js";
+import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 
 /**
  * One stage box plugged into a range of an AES50/StageConnect port, e.g. ports 9..16 of AES50-A are
@@ -101,6 +103,86 @@ export const BridgeProfileSchema = z.object({
 });
 export type BridgeProfile = z.infer<typeof BridgeProfileSchema>;
 
+/**
+ * Two-console sync (see wing-sync.ts). The scopes are the channel-copy ones that name keys of a
+ * strip's dump (wing-channel-copy.ts SCOPE_KEYS) minus `source`: a source names an input socket of
+ * the console it lives on, meaningless on the other one.
+ */
+export const SYNC_SCOPES = [
+  "eq", "dyn", "gate", "filters", "preamp", "name", "color", "icon", "inserts", "fader", "pan", "mute", "sends", "mains",
+] as const satisfies readonly KeyedChannelScope[];
+export type SyncScope = (typeof SYNC_SCOPES)[number];
+/** Processing only: preamp gain stays off by default, it follows the physical source on each console. */
+export const DEFAULT_SYNC_SCOPES: readonly SyncScope[] = ["eq", "dyn", "gate", "filters"];
+export const SYNC_STRIP_KINDS = ["ch", "aux", "bus", "main", "mtx"] as const;
+export type SyncStripKind = (typeof SYNC_STRIP_KINDS)[number];
+export const SYNC_STRIP_COUNTS: Record<SyncStripKind, number> = {
+  ch: CHANNEL_COUNT,
+  aux: AUX_COUNT,
+  bus: BUS_COUNT,
+  main: MAIN_COUNT,
+  mtx: MATRIX_COUNT,
+};
+/** Relative to the master: "toSlave" = master -> slave, "toMaster" = slave -> master. */
+export const SYNC_DIRECTIONS = ["toSlave", "toMaster", "both"] as const;
+export type SyncDirection = (typeof SYNC_DIRECTIONS)[number];
+
+export const WingSyncStripSchema = z.object({
+  kind: z.enum(SYNC_STRIP_KINDS),
+  /** Strip index on console A (this server's main console). */
+  a: z.number().int().min(1),
+  /** Strip index on console B; absent = same as `a`. */
+  b: z.number().int().min(1).optional(),
+  /** false = listed but not synced (also how to exclude one strip from `syncAll`). */
+  enabled: z.boolean().optional(),
+  direction: z.enum(["inherit", ...SYNC_DIRECTIONS, "off"]).default("inherit"),
+  scopes: z.union([z.literal("inherit"), z.array(z.enum(SYNC_SCOPES))]).default("inherit"),
+});
+export type WingSyncStrip = z.infer<typeof WingSyncStripSchema>;
+
+export const WingSyncConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    /** Console B. Console A is the top-level `host`. */
+    peerHost: z.string().default(""),
+    peerOscPort: z.number().int().default(2223),
+    master: z.enum(["A", "B"]).default("A"),
+    direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
+    scopes: z.array(z.enum(SYNC_SCOPES)).default([...DEFAULT_SYNC_SCOPES]),
+    /** Every channel and aux (ch 1-40, aux 1-8, same index on both consoles) inherits the globals. */
+    syncAll: z.boolean().default(false),
+    /** Per-strip overrides; a strip listed here is synced even without `syncAll`. */
+    strips: z.array(WingSyncStripSchema).default([]),
+  })
+  .superRefine((sync, ctx) => {
+    const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+    if (!Number.isInteger(sync.peerOscPort) || sync.peerOscPort < 1 || sync.peerOscPort > 65535) {
+      issue(["peerOscPort"], `peerOscPort must be an integer between 1 and 65535 (got ${sync.peerOscPort}).`);
+    }
+    if (sync.enabled && !sync.peerHost.trim()) issue(["peerHost"], "The second console's host is required to enable sync.");
+    // One strip of A feeds one strip of B: two entries on either side would write the same strip twice.
+    const seenA = new Set<string>();
+    const seenB = new Set<string>();
+    for (const [i, strip] of sync.strips.entries()) {
+      const max = SYNC_STRIP_COUNTS[strip.kind];
+      const b = strip.b ?? strip.a;
+      if (strip.a > max) issue(["strips", i, "a"], `${strip.kind} index must be 1..${max} (got ${strip.a}).`);
+      if (b > max) issue(["strips", i, "b"], `${strip.kind} index must be 1..${max} (got ${b}).`);
+      const keyA = `${strip.kind}:${strip.a}`;
+      const keyB = `${strip.kind}:${b}`;
+      if (seenA.has(keyA)) issue(["strips", i, "a"], `${strip.kind} ${strip.a} on console A is listed twice.`);
+      if (seenB.has(keyB)) issue(["strips", i, "b"], `${strip.kind} ${b} on console B is listed twice.`);
+      seenA.add(keyA);
+      seenB.add(keyB);
+    }
+  });
+export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
+
+/** The sync settings with every default applied (sync off), for a config saved before they existed. */
+export function defaultSyncConfig(): WingSyncConfig {
+  return WingSyncConfigSchema.parse({});
+}
+
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"]);
 
 export const WingConfigSchema = z
@@ -154,6 +236,9 @@ export const WingConfigSchema = z
     bridgeSafesScope: z.enum(["mix", "full"]).default("mix"),
     // Per-device rights (see BridgeProfileSchema); a device no profile matches gets the safes above.
     bridgeProfiles: z.array(BridgeProfileSchema).default([]),
+    // Keeping a second console in step with this one (see WingSyncConfigSchema, wing-sync.ts).
+    // Absent = off. Like the mirror and the bridge, changing it never reconnects console A.
+    sync: WingSyncConfigSchema.optional(),
   })
   .superRefine((config, ctx) => {
     for (const field of ["oscPort", "discoveryPort", "meterTcpPort", "meterUdpPort", "bridgeOscPort", "bridgeNativePort"] as const) {

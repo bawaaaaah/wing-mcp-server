@@ -23,6 +23,7 @@ import { WingMicCalibrationStore } from "../../../src/plugins/wing/wing-mic-cali
 import { WingPresetStore } from "../../../src/plugins/wing/wing-preset-store.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingWriteJournal } from "../../../src/plugins/wing/wing-write-journal.js";
+import { WingSyncEngine } from "../../../src/plugins/wing/wing-sync.js";
 import type { RtaSnapshot, WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 
 type StripKind = "bus" | "main" | "matrix";
@@ -233,6 +234,7 @@ function createFakeContext(
     micCalibrationStore: new WingMicCalibrationStore({ dir: presetDir + "-mics" }),
     oscMirror: new WingOscMirror(),
     bridge: new WingBridge(new WingStateCache()),
+    sync: new WingSyncEngine(),
   };
   return { ctx, handle };
 }
