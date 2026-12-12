@@ -111,7 +111,9 @@ does not drop changes waiting to be sent. Live sync writes are never added to th
 - In `both` mode, a control moved on one console is carried to the other. When the same control is
   moved on both consoles within the same instant (one debounce window, or while the write to the
   other is still on its way), the **master wins**: its value ends up on both consoles and the slave's
-  move is dropped (counted in `counters.conflicts`). Moves a moment apart are carried in order.
+  move is dropped (counted in `counters.conflicts`). Moves a moment apart are carried in order. A
+  move pushed by a console while sync's write of that control to it is not acknowledged yet was
+  applied before that write, which overrode it: it is not carried either (also counted).
 - Gain and preamp are not synced unless you add `preamp` to the scopes.
 - **Sidechain sources** (`gatesc.src`, `dynsc.src`, e.g. `CH.5`) name a channel of the same console.
   They follow only when the strip has the same index on both consoles (`b` = `a`); with `a != b` they
