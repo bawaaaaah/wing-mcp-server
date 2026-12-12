@@ -1580,4 +1580,33 @@ describe("wing sync (sixth review)", () => {
     expect([status.needsResync, status.resyncReason]).to.deep.equal([false, null]);
     engine.stop();
   });
+
+  it("6: on a console seen to leave a write unanswered, one operator move matching a write by chance does not teach that it pushes back", async () => {
+    // Regression: B (no echo) left a write unanswered, then its operator set the fader to the value
+    // just written, at once: taken as a prompt echo, "B pushes back" was learned, and B's next nudge
+    // right after a write was dropped as B's own take on it (A 3, B 3.02).
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
+    for (const c of [A, B]) {
+      c.latency = 2;
+      c.echo = false;
+    }
+    const internals = engine as unknown as { silent: Record<"A" | "B", boolean>; pushesBack: Record<"A" | "B", boolean> };
+    A.operator("/ch/1/eq/2g", 1);
+    await wait(SYNC_UNANSWERED_MS + 60);
+    expect(internals.silent.B, "B left a write unanswered").to.equal(true);
+    await engine.status({ compare: true });
+    A.operator("/ch/1/fdr", -5);
+    await wait(12);
+    B.operator("/ch/1/fdr", -5); // by chance, at once: looks like an exact prompt echo
+    await wait(30);
+    expect(internals.pushesBack.B).to.equal(false);
+    A.operator("/ch/1/eq/1g", 3);
+    await wait(12);
+    B.operator("/ch/1/eq/1g", 3.02); // a nudge right after the write
+    await wait(SYNC_REACTION_HOLD_MS + 100);
+    const status = await engine.status({ compare: false });
+    expect([A.state.get("/ch/1/eq/1g"), B.state.get("/ch/1/eq/1g")]).to.deep.equal([3.02, 3.02]);
+    expect(status.needsResync).to.equal(false);
+    engine.stop();
+  });
 });

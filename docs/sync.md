@@ -156,7 +156,10 @@ attached):
 - A console is **seen to push our writes back** once it echoes one of them promptly (exactly, or
   within the echo tolerance above, while the write is on its way or at most 150 ms after its
   acknowledgement), or once it answers two different writes in a row with a near value (below), or
-  once the loop breaker tripped (each of those reversals was a console answering our write).
+  once the loop breaker tripped (each of those reversals was a console answering our write). A
+  console already seen to leave a write unanswered (weighed 400 ms after its acknowledgement) needs
+  **two** exact prompt echoes, of two different writes: one may be its operator setting the value
+  just written, by chance.
 - On such a console, a push that matches no write but arrives while our write of that key is on its
   way, or at most **150 ms** after the console acknowledged it, with a value **near** it, is taken as
   **how that console stored our write**: never carried back, never a conflict. Near means within 2
@@ -169,8 +172,12 @@ attached):
   write, is **held for 250 ms**: a second one answering a later write proves the console reacts (both
   are then taken as stored); otherwise it is the operator's move and is carried, 250 ms late, or, if
   it was pushed while our write to that console was on its way (our write then landed over it), it
-  is counted as a conflict with `needsResync` set. A console that does not echo can never be seen to
-  push back, so an operator's nudge there is never swallowed.
+  is counted as a conflict with `needsResync` set. A console that does not echo is seen to push back
+  only by coincidence: its operator setting exactly the value just written, within 150 ms, before
+  any write was left unanswered (or twice, for two different writes, after one was). Until one of
+  our writes then goes unanswered, its operator's near nudges right after a write are taken as its
+  own take on them and dropped; once one does, `needsResync` is set (unless a verified check came in
+  between). So a nudge there is rarely swallowed, and never silently for long.
 
 An ordinary move or drag therefore costs one write per step, no conflict and no `needsResync`, and an
 operator dragging a fader on the slave is not pulled back by the master's rounding, once the console

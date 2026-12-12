@@ -646,7 +646,7 @@ interface PushClass {
   verdict: PushVerdict;
   /** "stored"/"maybe": pushed while the write it was taken for was still in flight. */
   inFlight?: boolean;
-  /** "stored"/"maybe": `seq` of the write it was taken for. */
+  /** "stored"/"maybe"/"echo": `seq` of the write it was taken for. */
   seq?: number;
   /** "echo": it came while the write was in flight or at most SYNC_NEAR_REACTION_MS after its ack (what an echo does). */
   prompt?: boolean;
@@ -771,6 +771,12 @@ export class WingSyncEngine extends EventEmitter {
    * a resync is asked for then.
    */
   private readonly doubtful: Record<SyncSide, boolean> = { A: false, B: false };
+  /**
+   * Per console, while it is `silent`: the write (`seq`) of the first exact prompt echo seen since.
+   * There, one such echo may be its operator setting the value just written, by chance: an echo of
+   * a second, different write is needed to learn `pushesBack` again.
+   */
+  private readonly echoProof: Record<SyncSide, number | null> = { A: null, B: null };
   /**
    * Per console: weighs its acked writes once SYNC_UNANSWERED_MS is over (`noteSilentWrites`), so a
    * console leaving a write unanswered is known as `silent` then, not only at its next push or status.
@@ -924,6 +930,7 @@ export class WingSyncEngine extends EventEmitter {
     this.pushesBack[side] = false;
     this.silent[side] = false;
     this.doubtful[side] = false;
+    this.echoProof[side] = null;
     for (const [key, d] of [...this.deferred.entries()]) {
       if (!key.startsWith(`${side}|`)) continue;
       clearTimeout(d.timer);
@@ -1067,7 +1074,12 @@ export class WingSyncEngine extends EventEmitter {
       // prompt echo says so: the same value set by the operator a while later is no evidence, and
       // neither is a push matching a stale write, which may be the operator going back to it. Nor
       // is one of a switch or a choice: an operator pressing the mute just written is no rarity.)
-      this.learnPushesBack(side);
+      // On a console seen to leave a write unanswered, one exact echo may still be its operator
+      // setting that value at once: the echo of a second, different write is needed.
+      if (!this.silent[side]) this.learnPushesBack(side);
+      else if (pushed.close || this.echoProof[side] === null || this.echoProof[side] === pushed.seq) {
+        if (!pushed.close) this.echoProof[side] = pushed.seq ?? null;
+      } else this.learnPushesBack(side);
     } else if (verdict === "maybe" && !this.silent[side] && this.heldReactionTo(side, pushed.seq ?? 0)) {
       // A second reaction, to a later write: the console reacts to our writes. (Not on a console
       // seen to leave a write unanswered: there, those are two moves of its operator.)
@@ -1137,6 +1149,7 @@ export class WingSyncEngine extends EventEmitter {
   private learnPushesBack(side: SyncSide): void {
     this.pushesBack[side] = true;
     this.silent[side] = false;
+    this.echoProof[side] = null;
     for (const [id, d] of [...this.deferred.entries()]) {
       if (!id.startsWith(`${side}|`) || d.kind !== "reaction") continue;
       clearTimeout(d.timer);
@@ -1192,6 +1205,7 @@ export class WingSyncEngine extends EventEmitter {
     if (w.heard) return;
     if (this.pushesBack[side] && this.doubtful[side]) this.flagResync(side, "conflict");
     this.doubtful[side] = false;
+    this.echoProof[side] = null;
     this.silent[side] = true;
     this.pushesBack[side] = false;
   }
@@ -2157,7 +2171,7 @@ export class WingSyncEngine extends EventEmitter {
     }
     if (rest.length === 0) this.written[side].delete(path);
     else this.written[side].set(path, rest);
-    return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt, ...(byTolerance ? { close: true } : {}) };
+    return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt, seq: matched.seq, ...(byTolerance ? { close: true } : {}) };
   }
 
   /** Whether a push now comes while `w` is in flight or at most SYNC_NEAR_REACTION_MS after its ack. */
