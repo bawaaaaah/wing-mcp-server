@@ -27,8 +27,11 @@ import {
   compareHeadline,
   configIssueText,
   offKeptServerSettings,
-  pausedKeysLine,
+  pausedKeysParts,
   repeatedSuffix,
+  differPhrase,
+  sameAsConfigIssue,
+  skippedOffNote,
   resyncHint as resyncHintText,
   compareTotals,
   directionArrow,
@@ -111,6 +114,8 @@ export function WingSyncTab(): JSX.Element {
   const [comparedAt, setComparedAt] = useState<number | null>(null);
   // Live sync OFF was tapped and waits for (or runs after) a save in flight: the switch already shows it.
   const [offQueued, setOffQueued] = useState(false);
+  // ...and whether it waits for a save (the line says "after the save") or only for an ON request.
+  const [offAfterSave, setOffAfterSave] = useState(false);
   const save = useSaveWingSyncConfig();
   const live = useSaveWingSyncConfig();
   const compare = useWingSyncCompare();
@@ -125,6 +130,10 @@ export function WingSyncTab(): JSX.Element {
   const offQueuedRef = useRef(false);
   /** The queued OFF made the pending save give up (its edits stay on screen, unsaved). */
   const abandonedRef = useRef(false);
+  /** A turn-ON is under way (an OFF tapped now queues behind it instead of being dropped). */
+  const turningOnRef = useRef(false);
+  /** The last save failed with an error (not a declined dialog): an OFF then says the edits were not saved. */
+  const saveFailedRef = useRef(false);
   const hasData = overview.data !== undefined;
 
   const saved = overview.data?.config ?? EMPTY_CONFIG;
@@ -232,7 +241,10 @@ export function WingSyncTab(): JSX.Element {
         await mutation.mutateAsync({ config, confirm: confirmed });
         return true;
       } catch (err) {
-        if (confirmed || !(err instanceof ApiError) || err.status !== 403) return false;
+        if (confirmed || !(err instanceof ApiError) || err.status !== 403) {
+          if (mutation === save) saveFailedRef.current = true;
+          return false;
+        }
         mutation.reset();
         // The operator already hit the panic OFF: it must not wait behind a question about this save.
         if (offQueuedRef.current) {
@@ -258,6 +270,7 @@ export function WingSyncTab(): JSX.Element {
   async function commit(): Promise<void> {
     if (problems.length > 0 || savingRef.current || liveBusyRef.current) return;
     abandonedRef.current = false;
+    saveFailedRef.current = false;
     const sent = draft;
     const run = persist(save, sent, riskySyncChanges(saved, sent), { title: "Change a running sync?", confirmLabel: "Save changes" });
     savingRef.current = run;
@@ -288,21 +301,38 @@ export function WingSyncTab(): JSX.Element {
    * Turning ON asks the usual questions.
    */
   async function setLive(enabled: boolean): Promise<void> {
-    if (liveBusyRef.current) return;
+    if (liveBusyRef.current) {
+      // OFF during an ON request is never dropped: it waits for the ON, then turns the sync off.
+      if (!enabled && turningOnRef.current && !offQueuedRef.current) {
+        offQueuedRef.current = true;
+        setOffAfterSave(false);
+        setOffQueued(true);
+      }
+      return;
+    }
     liveBusyRef.current = true;
     setNotice(null);
     try {
-      if (enabled) await turnOn();
-      else await turnOff();
+      if (enabled) {
+        turningOnRef.current = true;
+        await turnOn();
+        // No await between this check and the end of the call: a tap cannot slip in unseen.
+        const queued = offQueuedRef.current;
+        turningOnRef.current = false;
+        if (queued) await turnOff();
+      } else await turnOff();
     } finally {
+      turningOnRef.current = false;
       liveBusyRef.current = false;
       offQueuedRef.current = false;
       setOffQueued(false);
+      setOffAfterSave(false);
     }
   }
 
   async function turnOff(): Promise<void> {
     offQueuedRef.current = true;
+    setOffAfterSave(savingRef.current !== null);
     setOffQueued(true);
     await savingRef.current;
     const next = { ...(latestConfig() ?? saved), enabled: false };
@@ -316,16 +346,22 @@ export function WingSyncTab(): JSX.Element {
     setEdits((current) => (current ? { ...current, enabled: false } : current));
     resetCompare();
     setComparedAt(null);
+    const failedSave = saveFailedRef.current;
+    saveFailedRef.current = false;
+    if (failedSave) save.reset(); // the "Not saved." alert gives way to the confirmation below
     setNotice(
       abandonedRef.current
         ? "Your edits were not saved: live sync was turned off."
         : answered && offKeptServerSettings(next, answered)
-          ? "Live sync is off. The server kept its own settings."
-          : "Live sync is off.",
+          ? "Live sync is off. The server kept its own settings. Your screen still shows your unsaved edits; Discard shows the server's version."
+          : failedSave
+            ? "Live sync is off. Your edits were not saved."
+            : "Live sync is off.",
     );
   }
 
   async function turnOn(): Promise<void> {
+    abandonedRef.current = false;
     await savingRef.current;
     const base = latestConfig() ?? saved;
     const next = { ...base, enabled: true };
@@ -335,6 +371,7 @@ export function WingSyncTab(): JSX.Element {
       return;
     }
     const done = await persist(live, next, riskySyncChanges(base, next), { title: "Turn live sync on?", confirmLabel: "Turn live sync on" });
+    abandonedRef.current = false; // an ON the queued OFF cancelled is not "edits that were not saved"
     if (!done) return;
     setEdits((current) => (current ? { ...current, enabled: true } : current));
     resetCompare();
@@ -377,8 +414,11 @@ export function WingSyncTab(): JSX.Element {
 
   const canAct = reason === "";
   const compareDiffers = compareStrips !== null && (compareTotals(compareStrips).outOfSync > 0 || compareStrips.some((s) => s.error));
-  const emphasiseCompare = needsResync && canAct && comparedAt === null;
-  const emphasiseSync = canAct && !emphasiseCompare && !(compareStrips !== null && !compareDiffers);
+  const turningOffFailed = live.isError && live.variables?.config.enabled === false;
+  // No call to action while the switch is busy, or after an OFF that failed: the one thing to do is the OFF.
+  const quiet = liveBusy || turningOffFailed;
+  const emphasiseCompare = needsResync && canAct && comparedAt === null && !quiet;
+  const emphasiseSync = canAct && !quiet && !emphasiseCompare && !(compareStrips !== null && !compareDiffers);
   const afterOutage = status.peer.error !== null || peerState === "error";
   const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage });
   const issue = configIssueText(status.configIssue);
@@ -386,7 +426,6 @@ export function WingSyncTab(): JSX.Element {
   const liveError = live.isError ? plainError(live.error) : null;
   const saveError = save.isError ? plainError(save.error) : null;
   const compareError = compare.isError ? plainError(compare.error) : null;
-  const turningOffFailed = live.isError && live.variables?.config.enabled === false;
   // A short sentence first; the detail (often a long server message) follows in smaller type. It wraps, never cut.
   const alert = liveError
     ? {
@@ -404,15 +443,22 @@ export function WingSyncTab(): JSX.Element {
     compareStrips !== null && comparedAt !== null
       ? `Compared ${formatClock(comparedAt)}: ${compareHeadline(compareStrips)}${compareDiffers ? " →\u00a0Sync\u00a0now" : ""}`
       : null;
+  const turningOn = live.isPending && live.variables?.config.enabled === true;
+  const skipNote = syncList.length > 0 ? skippedOffNote(offSelected) : "";
+  // The resync hint lives in the Console B card (one place); the bar keeps the compare and the skipped-strips note.
+  const tail = [compareLine, skipNote].filter(Boolean).join(" ");
   // What the line says, in order of what matters: a queued OFF, a message, why the buttons are dead, then the compare.
   // The reason wins over an old compare: its result no longer describes what the buttons would act on.
   const lineText =
     problems.length > 0
       ? null
       : offQueued
-        ? "Turning live sync off after the save…"
-        : notice ??
-          (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : (compareLine ?? (needsResync ? resyncHint : "")));
+        ? offAfterSave
+          ? "Turning live sync off after the save…"
+          : "Turning live sync off…"
+        : turningOn
+          ? "Turning live sync on…"
+          : notice ?? (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : tail);
   const announce =
     problems.length > 0 && first
       ? `${problems.length === 1 ? "1 problem" : `${problems.length} problems`}: ${first.message}`
@@ -433,8 +479,9 @@ export function WingSyncTab(): JSX.Element {
         Jump to actions
       </a>
       {stale && (
-        <p className="sync-warning sync-stale" title={plainError(overview.error).raw ?? undefined}>
-          Status stale since {formatClock(overview.dataUpdatedAt)}. {plainError(overview.error).text} Showing the last known state.
+        <p className="sync-stale" role="status" title={plainError(overview.error).raw ?? undefined}>
+          <strong>Status is out of date</strong> (since {formatClock(overview.dataUpdatedAt)}). {plainError(overview.error).text} Showing the last known state; it
+          updates by itself once the server answers.
         </p>
       )}
       {issue && (
@@ -442,7 +489,17 @@ export function WingSyncTab(): JSX.Element {
           <p>
             <strong>{issue}</strong>
           </p>
-          <p className="sync-issue__hint">Review the settings below, then save to clear this warning. Live sync stays off until you turn it on.</p>
+          <p className="sync-issue__hint">Review the settings, then use Save repaired settings (live sync stays off until you turn it on).</p>
+          <button
+            type="button"
+            className="sync-issue__save"
+            aria-disabled={problems.length > 0 || save.isPending || liveBusy}
+            onClick={() => {
+              if (problems.length === 0 && !save.isPending && !liveBusy) void commit();
+            }}
+          >
+            {save.isPending ? "Saving…" : "Save repaired settings"}
+          </button>
         </section>
       )}
       {problems.length > 0 && (
@@ -475,7 +532,7 @@ export function WingSyncTab(): JSX.Element {
 
       <section ref={barRef} id="sync-actions" tabIndex={-1} className="card sync-actions" aria-label="Sync actions">
         <div className="sync-actions__row">
-          <Switch checked={liveOn} label="Live sync" busy={liveBusy} onChange={(next) => void setLive(next)} />
+          <Switch checked={liveOn} label="Live sync" busy={liveBusy} panic onChange={(next) => void setLive(next)} />
           {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
           <button
             type="button"
@@ -597,6 +654,7 @@ function Switch({
   onChange,
   label,
   busy,
+  panic,
   buttonRef,
 }: {
   checked: boolean;
@@ -604,19 +662,22 @@ function Switch({
   label: string;
   /** A change is under way: taps are ignored but the switch keeps the focus (aria-disabled, not disabled). */
   busy?: boolean;
+  /** An OFF tap is accepted even while busy (it queues behind the change under way): the panic button. */
+  panic?: boolean;
   buttonRef?: React.Ref<HTMLButtonElement>;
 }): JSX.Element {
   // The label is fixed; aria-checked carries the state (a changing label would be announced as a new control).
+  const locked = busy === true && !(panic === true && checked);
   return (
     <button
       type="button"
       role="switch"
       ref={buttonRef}
       aria-checked={checked}
-      aria-disabled={busy ? true : undefined}
+      aria-disabled={locked ? true : undefined}
       className="sync-switch"
       onClick={() => {
-        if (!busy) onChange(!checked);
+        if (!locked) onChange(!checked);
       }}
     >
       <span className="sync-switch__track" aria-hidden="true">
@@ -656,7 +717,8 @@ function ConnectionCard({
   const hostId = useId();
   const portId = useId();
   const peer = status.peer;
-  const lastError = status.lastError;
+  // The server also files a rejected saved config as the last error: say it once, in the warning card.
+  const lastError = status.lastError && sameAsConfigIssue(status.configIssue, stripLastErrorPrefix(status.lastError.message)) ? null : status.lastError;
   const [now, setNow] = useState(() => Date.now());
   const pausedAny = (status.pausedKeys ?? []).length > 0;
   // A pause lasts seconds: tick while one is listed so the countdown (and its end) shows without a refetch.
@@ -666,7 +728,7 @@ function ConnectionCard({
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [pausedAny]);
-  const pausedLine = pausedKeysLine(status.pausedKeys, now);
+  const paused = pausedKeysParts(status.pausedKeys, now);
   const portErrorId = `${portId}-err`;
   const portBad = !Number.isInteger(draft.peerOscPort) || draft.peerOscPort < 1 || draft.peerOscPort > 65535;
   const [portText, setPortText] = useState<string | null>(null);
@@ -690,9 +752,13 @@ function ConnectionCard({
         Console A is the WING this server is connected to. Console B is the second WING kept in step with it.
       </p>
       {needsResync && <p className="sync-warning">{resyncHint}</p>}
-      {pausedLine && (
-        <p className="sync-paused" role="status">
-          {pausedLine}
+      {/* The set of paused keys is announced when it changes; the ticking seconds are only shown. */}
+      <span className="sr-only" role="status">
+        {paused?.label ?? ""}
+      </span>
+      {paused && (
+        <p className="sync-paused">
+          {paused.label} <span aria-hidden="true">· {paused.secs} s left</span>
         </p>
       )}
       <div className="sync-grid">
@@ -743,7 +809,9 @@ function ConnectionCard({
         <dd>{peer.error ? <ErrorText message={peer.error} /> : "none"}</dd>
         <dt>Last sync error</dt>
         <dd>
-          {lastError ? (
+          {!lastError && status.lastError ? (
+            "Same as the settings warning above."
+          ) : lastError ? (
             <>
               <span className="sync-last-error__when">
                 {formatClock(lastError.at)}
@@ -754,9 +822,7 @@ function ConnectionCard({
               {repeatedSuffix(lastError.repeated) && (
                 <>
                   {" "}
-                  <strong className="sync-repeated" title={`${lastError.repeated} errors in a row`}>
-                    {repeatedSuffix(lastError.repeated)}
-                  </strong>
+                  <strong className="sync-repeated">({repeatedSuffix(lastError.repeated)} in a row)</strong>
                 </>
               )}
             </>
@@ -1241,7 +1307,7 @@ function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]
     <div className="sync-compare" role="group" aria-label="Compare result">
       <p>
         <strong>Compared {formatClock(at)}</strong>: {totals.compared} strip{totals.compared === 1 ? "" : "s"},{" "}
-        {totals.outOfSync === 0 ? "everything is in sync" : `${totals.outOfSync} value${totals.outOfSync === 1 ? "" : "s"} differ`}
+        {totals.outOfSync === 0 ? "everything is in sync" : differPhrase(totals.outOfSync, "value")}
         {` (${totals.inSync} match)`}
         {failed.length > 0 ? `, ${failed.length} could not be read` : ""}. Row badges are valid for about a minute.
       </p>
@@ -1250,7 +1316,7 @@ function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]
           <summary>
             {failed.length > 0 ? `${failed.length} could not be read` : ""}
             {differing.length > 0 && failed.length > 0 ? ", " : ""}
-            {differing.length > 0 ? `${differing.length} strip${differing.length === 1 ? "" : "s"} differ` : ""}
+            {differing.length > 0 ? differPhrase(differing.length, "strip") : ""}
           </summary>
           <ul className="sync-compare-list">
             {shown.map(({ key, failed: isFailed, s }) =>
@@ -1260,7 +1326,7 @@ function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]
                 </li>
               ) : (
                 <li key={key}>
-                  <strong>{stripLabel(s.kind, s.a)}</strong>: {s.outOfSync} differ
+                  <strong>{stripLabel(s.kind, s.a)}</strong>: {differPhrase(s.outOfSync ?? 0)}
                   {s.differing && s.differing.length > 0 ? ` (${s.differing.slice(0, 4).join(", ")}${s.differing.length > 4 ? ", …" : ""})` : ""}
                 </li>
               ),

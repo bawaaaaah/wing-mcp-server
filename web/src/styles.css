@@ -4631,8 +4631,28 @@ label.json-schema-form__field--checkbox {
   gap: 0.4rem 0.6rem;
 }
 
+/* Transient (it clears by itself): quiet grey, never the amber of something that needs an action. */
 .sync-stale {
   margin: 0 0 0.9rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+/* Needs an action: the strong amber card, with its own button. */
+.sync-issue {
+  border-left-width: 5px;
+}
+
+.sync-issue__save {
+  margin-top: 0.6rem;
+}
+
+.sync-dialog__note {
+  margin: 0 0 0.6rem;
 }
 
 .sync-live > * {
@@ -4831,8 +4851,15 @@ label.json-schema-form__field--checkbox {
   transform: none;
 }
 
+/* A disabled Save is a ghost: dashed outline, no fill, faded (never the look of a live secondary button). */
 .sync-actions .button--primary[aria-disabled="true"]:not(.sync-switch),
-.sync-actions .button--primary:disabled,
+.sync-actions .button--primary:disabled {
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
 .sync-dialog .button--danger[aria-disabled="true"],
 .sync-dialog .button--danger:disabled {
   border-color: var(--border-strong);
@@ -5177,5 +5204,14 @@ html {
   .card.sync-actions:has(.sync-bar__alert > p) {
     max-height: 34dvh;
     overflow-y: auto;
+  }
+}
+
+/* Portrait: the status line always keeps its one-line slot, so a message appearing never makes the bar grow
+   (and the switch and buttons never move under a thumb). The alert line is the exception: a failure may need room. */
+@media (orientation: portrait) {
+  .sync-bar__line:not(.sync-bar__alert) {
+    display: block;
+    min-height: 2rem;
   }
 }

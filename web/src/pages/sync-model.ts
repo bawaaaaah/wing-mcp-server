@@ -320,7 +320,7 @@ export function statusNeedsResync(status: { needsResync?: boolean; peer: { needs
 
 /** The hint under "Needs resync": the first time (nothing compared yet) reads differently from after an outage. */
 export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean }): string {
-  if (opts.differs) return "Compared: now Sync now… to bring console B back in step.";
+  if (opts.differs) return "The compare found differences: use Sync now… to bring console B back in step.";
   if (opts.compared) return "Compared: the consoles match. Sync now only if you want to write A over B anyway.";
   return opts.afterOutage
     ? "Console B changed while disconnected: run Compare, then Sync now."
@@ -352,9 +352,30 @@ export function pausedKeysLine(paused: readonly WingSyncPausedKey[] | undefined,
   return `Paused ${secs} s: ${first.strip} ${first.key}${more} (loop detected)`;
 }
 
-/** "×N" for a coalesced error burst, empty otherwise. */
+/**
+ * The paused-keys notice in two parts: the text that only changes when the SET of paused keys changes
+ * (what a screen reader announces) and the seconds that tick every second (shown, never announced).
+ */
+export function pausedKeysParts(paused: readonly WingSyncPausedKey[] | undefined, now: number): { label: string; secs: number } | null {
+  const live = (paused ?? []).filter((p) => secondsLeft(p.until, now) > 0);
+  const first = live[0];
+  if (!first) return null;
+  const secs = Math.max(...live.map((p) => secondsLeft(p.until, now)));
+  const more = live.length > 1 ? ` + ${live.length - 1} more` : "";
+  return { label: `Paused: ${first.strip} ${first.key}${more} (loop detected)`, secs };
+}
+
+/** "37 times" for a coalesced error burst, empty otherwise. */
 export function repeatedSuffix(repeated: number | undefined): string {
-  return repeated !== undefined && repeated > 1 ? `×${repeated}` : "";
+  return repeated !== undefined && repeated > 1 ? `${repeated} times` : "";
+}
+
+/** True when the last sync error only repeats the settings issue shown on the card (same text, prefix aside). */
+export function sameAsConfigIssue(issue: string | null | undefined, lastErrorText: string): boolean {
+  const norm = (t: string): string => humaniseSyncText(t).toLowerCase().replace(/[\s.:;]+$/u, "").trim();
+  const a = norm((issue ?? "").replace(/^saved sync settings were invalid(?: and were disabled)?\s*:\s*/iu, ""));
+  const b = norm(lastErrorText.replace(/^saved sync settings were invalid(?: and were disabled)?\s*:\s*/iu, ""));
+  return a !== "" && a === b;
 }
 
 /** True when the server answered an OFF with settings other than the ones sent (it kept its own). */
@@ -425,7 +446,7 @@ export function syncBadge(row: WingSyncStrip, status: WingSyncStripStatus | unde
   if (!status) return { tone: "idle", text: "New" };
   if (status.error) return { tone: "error", text: "Error" };
   if (status.outOfSync !== undefined) {
-    if (status.outOfSync > 0) return { tone: "warn", text: `${status.outOfSync} differ` };
+    if (status.outOfSync > 0) return { tone: "warn", text: differPhrase(status.outOfSync) };
     return { tone: "ok", text: "In sync" };
   }
   return { tone: "idle", text: "" };
@@ -445,6 +466,12 @@ export function compareTotals(strips: readonly WingSyncStripStatus[]): { inSync:
   return { inSync, outOfSync, compared };
 }
 
+/** "1 differs" / "4 differ", optionally with a noun: "1 strip differs", "3 values differ". */
+export function differPhrase(count: number, noun?: string): string {
+  const subject = noun ? `${count} ${noun}${count === 1 ? "" : "s"}` : String(count);
+  return `${subject} ${count === 1 ? "differs" : "differ"}`;
+}
+
 /**
  * The compare result for the action bar, shortest and most important first: what could not be read,
  * then how many values differ ("1 not read · 154 differ" / "everything in sync").
@@ -454,7 +481,7 @@ export function compareHeadline(strips: readonly WingSyncStripStatus[]): string 
   const failed = strips.filter((s) => s.error).length;
   const parts: string[] = [];
   if (failed > 0) parts.push(`${failed} not read`);
-  parts.push(totals.outOfSync === 0 ? "everything in sync" : `${totals.outOfSync} differ`);
+  parts.push(totals.outOfSync === 0 ? "everything in sync" : differPhrase(totals.outOfSync));
   return parts.join(" · ");
 }
 
@@ -469,10 +496,15 @@ export function syncableSelection<T extends Pick<WingSyncStrip, "direction" | "e
   return { syncable, off: selected.length - syncable.length };
 }
 
-/** The button text for a partial sync: counts only rows that sync, and says how many were skipped. */
+/** The button text for a partial sync: counts only rows that sync (the skipped ones are said in the status line). */
 export function syncSelectedLabel(syncable: number, off: number): string {
   if (syncable === 0 && off === 0) return "Sync now…";
-  return `Sync ${syncable} selected${off > 0 ? ` (${off} off, skipped)` : ""}…`;
+  return `Sync ${syncable} selected…`;
+}
+
+/** The status-line note for selected strips a partial sync skips; empty when none. */
+export function skippedOffNote(off: number): string {
+  return off > 0 ? `${off} selected strip${off === 1 ? " is" : "s are"} off and skipped.` : "";
 }
 
 /** The one short line a screen reader hears when a dry run (or the apply) is on screen. */

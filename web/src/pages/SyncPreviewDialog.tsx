@@ -147,6 +147,8 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
           {written ? "Sync done" : "Sync now: preview"}
         </h2>
 
+        {!written && <p className="card-hint sync-dialog__note">While an apply is running this dialog cannot be closed; Live sync OFF is available right after.</p>}
+
         {!written && (
           <label className="sync-field">
             <span>Direction for this run</span>
