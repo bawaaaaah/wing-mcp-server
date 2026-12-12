@@ -321,11 +321,11 @@ export function statusNeedsResync(status: { needsResync?: boolean; peer: { needs
 
 const RESYNC_REASON_TEXT: Record<WingSyncResyncReason, string> = {
   "not-compared": "Consoles have not been compared yet: run Compare, then Sync now.",
-  "peer-outage": "Console B was unreachable: run Compare, then Sync now.",
+  "peer-outage": "A console was unreachable: run Compare, then Sync now.",
   "write-failed": "A write to a console failed: run Compare, then Sync now.",
   conflict: "Both consoles changed the same control at once: run Compare, then Sync now.",
   "paused-key": "A control was paused after a loop was detected: run Compare, then Sync now.",
-  "console-replaced": "Console A was replaced: run Compare, then Sync now.",
+  "console-replaced": "A console was replaced: run Compare, then Sync now.",
 };
 
 /**
@@ -338,7 +338,7 @@ export function resyncHint(opts: { compared: boolean; differs: boolean; afterOut
   const known = opts.reason ? RESYNC_REASON_TEXT[opts.reason] : undefined;
   if (known) return known;
   return opts.afterOutage
-    ? "Console B changed while disconnected: run Compare, then Sync now."
+    ? "A console changed while disconnected: run Compare, then Sync now."
     : "Consoles have not been compared yet: run Compare, then Sync now.";
 }
 

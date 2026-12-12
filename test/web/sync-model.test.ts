@@ -334,11 +334,11 @@ describe("sync status additions", () => {
     const base = { compared: false, differs: false, afterOutage: false } as const;
     const copy: Record<string, string> = {
       "not-compared": "Consoles have not been compared yet: run Compare, then Sync now.",
-      "peer-outage": "Console B was unreachable: run Compare, then Sync now.",
+      "peer-outage": "A console was unreachable: run Compare, then Sync now.",
       "write-failed": "A write to a console failed: run Compare, then Sync now.",
       conflict: "Both consoles changed the same control at once: run Compare, then Sync now.",
       "paused-key": "A control was paused after a loop was detected: run Compare, then Sync now.",
-      "console-replaced": "Console A was replaced: run Compare, then Sync now.",
+      "console-replaced": "A console was replaced: run Compare, then Sync now.",
     };
     for (const [reason, text] of Object.entries(copy)) {
       expect(resyncHint({ ...base, reason: reason as never })).to.equal(text);
