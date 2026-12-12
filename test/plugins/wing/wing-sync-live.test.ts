@@ -1609,4 +1609,28 @@ describe("wing sync (sixth review)", () => {
     expect(status.needsResync).to.equal(false);
     engine.stop();
   });
+
+  it("7: echo tolerance off the fader taper: scaled to the parameter's range, and only for a prompt push", async () => {
+    expect(syncEchoMatches(0.5, 0.55, "/ch/1/eq/1q"), "a Q is 0.44 to 10: 0.05 is no rounding").to.equal(false);
+    expect(syncEchoMatches(2, 2.01, "/ch/1/eq/1q")).to.equal(true);
+    expect(syncEchoMatches(3, 3.05, "/ch/1/eq/1g"), "a gain is -15 to 15 dB").to.equal(true);
+    expect(syncEchoMatches(1000, 1004, "/ch/1/eq/1f")).to.equal(true);
+
+    // Regression: on a console seen to push back, a nudge within echo tolerance of a write whose
+    // echo was lost was taken for that echo anywhen in its 800 ms echo life, and dropped.
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
+    for (const c of [A, B]) c.latency = 2;
+    A.operator("/ch/1/eq/2g", 1); // B's exact prompt echo: it pushes back
+    await wait(40);
+    await engine.status({ compare: true });
+    B.echo = false; // the echo of the next write is lost
+    A.operator("/ch/1/eq/1g", 3);
+    await wait(300);
+    B.operator("/ch/1/eq/1g", 3.05); // B's operator, a while later, within tolerance of 3
+    await wait(SYNC_REACTION_HOLD_MS + 100);
+    const status = await engine.status({ compare: false });
+    expect([A.state.get("/ch/1/eq/1g"), B.state.get("/ch/1/eq/1g")]).to.deep.equal([3.05, 3.05]);
+    expect(status.needsResync).to.equal(false);
+    engine.stop();
+  });
 });

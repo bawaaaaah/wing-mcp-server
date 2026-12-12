@@ -297,9 +297,11 @@ function exactlyEqual(a: number | string, b: number | string, path: string): boo
  * step of what the console stores, so an operator's one-step move is never swallowed.
  * - Fader-taper levels (`fdr`, send/main `lvl`): under half a step of `syncFaderStepDb` (the finer
  *   of the two values' segments): 0.017 dB near 0 dB, 0.07 dB at -45, 0.21 dB below -60.
- * - Other numbers: gains in dB are stored in steps of a few hundredths (the 0.06 floor), frequencies
- *   and Q on a log scale (100 Hz is stored as 100.2, 0.2%): 0.5% relative covers that, against the
- *   2% `valuesMatch` allows for a plain write's read-back.
+ * - Other numbers: gains in dB are stored in steps of a few hundredths (the 0.06 floor, scaled
+ *   down for a parameter whose catalog range is under 30: 0.2% of the range, 0.019 for a Q),
+ *   frequencies and Q on a log scale (100 Hz is stored as 100.2, 0.2%): 0.5% relative covers that,
+ *   against the 2% `valuesMatch` allows for a plain write's read-back. The engine takes such a
+ *   match (not exact) for an echo only when it is prompt (see `classifyPush`).
  * - Integers (mutes, on/off, modes) and text (names, models, choices, even "7" or "1k0"): exact.
  */
 export function syncEchoMatches(sent: number | string, pushed: number | string, path: string): boolean {
@@ -312,7 +314,9 @@ export function syncEchoMatches(sent: number | string, pushed: number | string, 
   if (FADER_TAPER_PATH.test(path)) {
     return Math.abs(a - b) < ECHO_STEP_FRACTION * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
   }
-  return Math.abs(a - b) <= Math.max(0.06, Math.abs(a) * 5e-3);
+  const meta = metaOf(path);
+  const range = meta?.min !== undefined && meta.max !== undefined ? meta.max - meta.min : Infinity;
+  return Math.abs(a - b) <= Math.max(Math.min(0.06, range * 2e-3), Math.abs(a) * 5e-3);
 }
 
 /** One bulk-set per section, a plugin model (`mdl`) first in its chunk: its parameters only exist once it is set. */
@@ -2123,7 +2127,11 @@ export class WingSyncEngine extends EventEmitter {
     // Within echo tolerance but not exact: on a console seen to push back, its echo; on one not
     // (yet), possibly an operator's nudge of a fraction of a step: a possible reaction, held.
     const close = index < 0 ? list.findIndex((w) => syncEchoMatches(w.value, value, path)) : -1;
-    const byTolerance = close >= 0 && this.pushesBack[side];
+    // Off the fader taper, the tolerance may span an operator's step (a gain's 0.05 dB): such a
+    // match is an echo only while an echo comes, even on a console seen to push back (regression:
+    // a nudge within it, a while after a write whose echo was lost, was dropped as that echo).
+    const closeOk = close >= 0 && (FADER_TAPER_PATH.test(path) || this.isPrompt(list[close] as WrittenValue, echoNow));
+    const byTolerance = closeOk && this.pushesBack[side];
     if (byTolerance) index = close;
     if (index < 0) {
       const now = this.now();
@@ -2133,7 +2141,7 @@ export class WingSyncEngine extends EventEmitter {
       // (regression: an operator's nudge right after the console's own take on our write, held in
       // its place, then dropped with it once the console was seen to push back).
       const open = (w: WrittenValue) => this.pushesBack[side] || !w.answered;
-      const promptClose = close >= 0 && (this.pushesBack[side] || (this.isPrompt(list[close] as WrittenValue, now) && open(list[close] as WrittenValue)));
+      const promptClose = closeOk && (this.pushesBack[side] || (this.isPrompt(list[close] as WrittenValue, now) && open(list[close] as WrittenValue)));
       const reaction = promptClose ? close : list.findIndex((w) => open(w) && this.isReaction(w, value, path, sticky, now));
       const keepInFlight = () => {
         const kept = list.filter((w) => w.at === null);

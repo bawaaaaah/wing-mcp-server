@@ -141,9 +141,12 @@ once; a write still out then settles into nothing.
 
 The first push that matches a remembered write (exactly, or within strictly less than half a step
 of what the console stores: under 0.02 dB near 0 dB on a fader or send level, 0.07 dB around -45,
-0.21 dB below -60; 0.06 dB or 0.5% for other numbers; integers and text exactly) is recognised as
-ours and dropped, and that remembered write (with any older one for the same key) is used up, the
-newer ones left with 150 ms: an operator setting the same value again a moment later is carried. A
+0.21 dB below -60; 0.06 dB or 0.5% for other numbers, the 0.06 scaled down to 0.2% of the
+parameter's range when that range is under 30, 0.019 for a Q; integers and text exactly, a name
+"02" never matching "2") is recognised as ours and dropped. Off the fader taper, a match that is
+not exact counts only while the write is on its way or at most 150 ms after its acknowledgement:
+later, it may be an operator's one-step nudge. That remembered write (with any older one for the
+same key) is used up, the newer ones left with 150 ms: an operator setting the same value again a moment later is carried. A
 push matching no remembered write drops the acknowledged ones whose echo never came, so they cannot
 swallow a later move.
 
