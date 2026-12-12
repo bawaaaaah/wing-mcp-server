@@ -1158,10 +1158,18 @@ export class WingSyncEngine extends EventEmitter {
     for (const w of this.written[side].get(path) ?? []) if (w.at === null || now - w.at <= SYNC_UNANSWERED_MS) w.heard = true;
   }
 
-  /** Weighs every write to `side` whose time to be answered is over (see `weighAnswer`). */
+  /**
+   * Weighs every write to `side` whose time to be answered is over (see `weighAnswer`), and drops
+   * the entries past their life on the way (as `liveWrites` does), so the scan only ever covers
+   * the writes of the last echo window (regression: the 7,296 entries of a 48-strip initial sync
+   * to a console that does not echo stayed, scanned on every push of it).
+   */
   private noteSilentWrites(side: SyncSide): void {
     const now = this.now();
-    for (const list of this.written[side].values()) for (const w of list) this.weighAnswer(side, w, now);
+    for (const [path, list] of [...this.written[side]]) {
+      for (const w of list) this.weighAnswer(side, w, now);
+      if (list.some((w) => !this.alive(w, now))) this.liveWrites(side, path);
+    }
   }
 
   /**

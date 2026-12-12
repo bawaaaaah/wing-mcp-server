@@ -1527,4 +1527,19 @@ describe("wing sync (sixth review)", () => {
     expect(B.state.get("/ch/1/name")).to.equal("02");
     engine.stop();
   });
+
+  it("4: the writes of an initial sync no push answered are pruned once over, not scanned on every push for ever", async () => {
+    // Regression: after a 48-strip initial sync to a console that does not echo, its 7,296 dead
+    // entries stayed and were scanned on every push of that console (168 us a push).
+    const { engine, A, B, advance } = setup({ direction: "toSlave", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2 }] });
+    B.echo = false;
+    for (const n of [1, 2]) for (const band of [1, 2, 3, 4]) A.state.set(`/ch/${n}/eq/${band}g`, band);
+    await engine.initialSync();
+    const written = (engine as unknown as { written: Record<"A" | "B", Map<string, unknown[]>> }).written;
+    expect(written.B.size).to.equal(8);
+    advance(5000);
+    B.operator("/ch/1/eq/5g", 1); // any push of B
+    expect(written.B.size).to.equal(0);
+    engine.stop();
+  });
 });
