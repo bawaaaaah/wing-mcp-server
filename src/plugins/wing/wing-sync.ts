@@ -401,6 +401,28 @@ export interface WingSyncPausedKey {
   until: string;
 }
 
+/**
+ * Why `needsResync` is set (WingSyncStatus.resyncReason): the most severe reason since the flag was
+ * last cleared, the most recent among equals. From most to least severe:
+ * - "console-replaced": another console (or a new connection to it) took one side's place.
+ * - "peer-outage": a console was unreachable (heartbeat, peer error) or not attached when a write was due.
+ * - "not-compared": sync was just turned on, pointed at another peer, or restarted: nothing compared yet.
+ * - "write-failed": a sync write threw, timed out, was refused, or never got an answer.
+ * - "paused-key": the loop breaker paused a key (moves of it are dropped while paused).
+ * - "conflict": a move was dropped (both consoles moved a key at once, or sync overwrote it first).
+ */
+export type SyncResyncReason = "not-compared" | "peer-outage" | "write-failed" | "conflict" | "paused-key" | "console-replaced";
+
+/** Severity of each SyncResyncReason, higher first wins (see SyncResyncReason). */
+const RESYNC_REASON_RANK: Record<SyncResyncReason, number> = {
+  "console-replaced": 6,
+  "peer-outage": 5,
+  "not-compared": 4,
+  "write-failed": 3,
+  "paused-key": 2,
+  conflict: 1,
+};
+
 export interface WingSyncStatus {
   enabled: boolean;
   master: SyncSide;
@@ -427,6 +449,8 @@ export interface WingSyncStatus {
    * came up, while that check ran.
    */
   needsResync: boolean;
+  /** Why `needsResync` is set (null when it is not): see SyncResyncReason. */
+  resyncReason: SyncResyncReason | null;
   /**
    * Why the saved sync settings could not be used as they are (repaired, sync turned off, at boot).
    * Sticky: not cleared by `resetCounters` or by later errors, only once the sync settings are saved.
@@ -496,6 +520,25 @@ export const SYNC_LOOP_REACTION_MS = 100;
  */
 export const SYNC_LOOP_NEAR_REACTION_MS = 500;
 
+/**
+ * How long after the ack of our write a push matching no write, with a value near it (`nearValue`),
+ * is taken as the console's own take on that write ("stored"), on a console seen to push our writes
+ * back (see `pushesBack`). Kept short: on such a console an operator's nudge that small, that soon,
+ * is the price.
+ */
+export const SYNC_NEAR_REACTION_MS = 150;
+
+/**
+ * On a console not yet seen to push our writes back, a push that would be a reaction is held this
+ * long: a second one, for a later write, says the console reacts (both are then taken as stored);
+ * otherwise it is the operator's move and carried (or, pushed while our write was in flight, a
+ * conflict: our write landed on it).
+ */
+export const SYNC_REACTION_HOLD_MS = 250;
+
+/** How long a key the loop breaker paused stays "tripped" (fast reactions accepted whatever their value) after its last trip. */
+export const SYNC_TRIPPED_MEMORY_MS = 60_000;
+
 /** Sync errors following an emitted one within this long are folded into one, emitted at its end. */
 export const SYNC_ERROR_COALESCE_MS = 1000;
 
@@ -519,6 +562,8 @@ interface Pending {
 }
 
 interface WrittenValue {
+  /** Order of the write (per engine): tells two writes of one key apart. */
+  seq: number;
   value: number | string;
   sentAt: number;
   /** When the write was acked (or threw); null while it is in flight. */
@@ -527,6 +572,11 @@ interface WrittenValue {
   uncertain?: boolean;
   /** Shortened end of life, after an older echo matched. */
   expiresAt?: number;
+  /**
+   * A push matching no write came while this write was in flight: the console's reaction, or a
+   * move it applied before (or right after) our write. What it holds once acked is not assumed.
+   */
+  disturbed?: boolean;
 }
 
 interface RememberedWrite {
@@ -536,7 +586,31 @@ interface RememberedWrite {
   tick: number;
 }
 
-type PushVerdict = "echo" | "stored" | "ambiguous" | "move";
+/**
+ * "maybe": would be "stored", but the console has not been seen to push our writes back: held
+ * (SYNC_REACTION_HOLD_MS) to find out.
+ */
+type PushVerdict = "echo" | "stored" | "ambiguous" | "maybe" | "move";
+
+interface PushClass {
+  verdict: PushVerdict;
+  /** "stored"/"maybe": pushed while the write it was taken for was still in flight. */
+  inFlight?: boolean;
+  /** "stored"/"maybe": `seq` of the write it was taken for. */
+  seq?: number;
+}
+
+/** A push held before it is carried: matching only a stale write, or a possible reaction on a console not yet seen to push back. */
+interface DeferredPush {
+  kind: "stale" | "reaction";
+  change: WingSyncChange;
+  at: number;
+  timer: ReturnType<typeof setTimeout>;
+  /** "reaction": pushed while the write was in flight. */
+  inFlight?: boolean;
+  /** "reaction": `seq` of the write it would be the reaction to. */
+  seq?: number;
+}
 
 /** Sets `key` last, so a coalesced map keeps the order the changes arrived in. */
 function setLast(map: Record<string, number | string>, key: string, value: number | string): void {
@@ -611,17 +685,26 @@ export class WingSyncEngine extends EventEmitter {
   private readonly holds = new Map<string, number>();
   private readonly held = new Map<string, Pending>();
   /** Pushes matching only a stale write ("side|path"), held SYNC_ECHO_SETTLE_MS: see the class doc. */
-  private readonly deferred = new Map<string, { change: WingSyncChange; at: number; timer: ReturnType<typeof setTimeout> }>();
+  private readonly deferred = new Map<string, DeferredPush>();
+  /**
+   * Per console: seen to push our writes back (a push matched one of them, or reacted to two
+   * different ones). Only then is a near push right after our write taken as the console's own take
+   * on it ("stored"); a console that does not echo cannot react either, so there such a push is the
+   * operator's. Learned per endpoint: forgotten on attach.
+   */
+  private readonly pushesBack: Record<SyncSide, boolean> = { A: false, B: false };
+  private writeSeq = 0;
   /** Loop breaker: per "stripId|key", the side last written and the recent loop-like reversals in a row. */
   private readonly bounces = new Map<string, { lastTarget: SyncSide; streak: number[] }>();
   /** Loop breaker: keys ("stripId|key") paused until the given time. */
   private readonly pausedKeys = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
   /**
-   * Keys ("stripId|key") the loop breaker ever paused: from then on a console's fast reaction to our
-   * write of that key is taken as how it stores the value whatever the value (not only a near one),
-   * so the next single move does not start the loop (and trip the breaker) again.
+   * Keys ("stripId|key") the loop breaker paused, with when it last did: for SYNC_TRIPPED_MEMORY_MS
+   * from then, on a console seen to push our writes back, its fast reaction (within `loopReactionMs`)
+   * to our write of that key is taken as how it stores the value whatever the value (not only a
+   * near one), so the next single move does not start the loop (and trip the breaker) again.
    */
-  private readonly tripped = new Set<string>();
+  private readonly tripped = new Map<string, number>();
   /**
    * Per target strip ("side|base"): the keys of the flush being sent that are not sent yet, with the
    * tick of the change each carries. A flush of several sections sends one chunk at a time; until
@@ -640,6 +723,8 @@ export class WingSyncEngine extends EventEmitter {
   private peerError: string | null = null;
   /** Per console: it may hold values sync did not carry (see WingSyncStatus.needsResync). */
   private readonly resync: Record<SyncSide, boolean> = { A: false, B: false };
+  /** See WingSyncStatus.resyncReason. */
+  private resyncReason: SyncResyncReason | null = null;
   /** Bumped by every reason to resync: a check that started before one came up does not clear the flag. */
   private resyncSerial = 0;
   private readonly heartbeatFailures: Record<SyncSide, number> = { A: 0, B: 0 };
@@ -678,8 +763,16 @@ export class WingSyncEngine extends EventEmitter {
    * starts with `needsResync` set: nothing says the two consoles match.
    */
   configure(sync: WingSyncConfig | undefined): void {
+    // The first configure after stop() is a restart: whatever happened meanwhile went unseen.
+    const restarting = this.stopped;
     this.stopped = false;
-    if (isDeepStrictEqual(sync, this.sync)) return;
+    if (isDeepStrictEqual(sync, this.sync)) {
+      if (restarting) {
+        this.flagResync("A", "not-compared");
+        this.flagResync("B", "not-compared");
+      }
+      return;
+    }
     const previous = this.sync;
     this.sync = sync;
     this.generation++;
@@ -694,10 +787,11 @@ export class WingSyncEngine extends EventEmitter {
       this.peerState = "disabled";
       this.resync.A = false;
       this.resync.B = false;
+      this.resyncReason = null;
       this.resyncSerial++;
-    } else if (!previous?.enabled || peerAddress(previous) !== peerAddress(sync)) {
-      this.flagResync("A");
-      this.flagResync("B");
+    } else if (restarting || !previous?.enabled || peerAddress(previous) !== peerAddress(sync)) {
+      this.flagResync("A", "not-compared");
+      this.flagResync("B", "not-compared");
     }
     for (const [id, entry] of [...this.held.entries()]) {
       const still = this.revalidate(entry);
@@ -744,6 +838,7 @@ export class WingSyncEngine extends EventEmitter {
     // since it detaches the old client before attaching the new one.
     if (replaced) this.consoleReplaced();
     for (const map of [this.known, this.written, this.changedAt, this.writtenAt, this.pushedTime, this.ackedTime]) map[side].clear();
+    this.pushesBack[side] = false;
     for (const [key, d] of [...this.deferred.entries()]) {
       if (!key.startsWith(`${side}|`)) continue;
       clearTimeout(d.timer);
@@ -802,7 +897,7 @@ export class WingSyncEngine extends EventEmitter {
    */
   markDesynced(side: SyncSide): void {
     this.invalidate(side);
-    this.flagResync(side);
+    this.flagResync(side, "peer-outage");
   }
 
   /**
@@ -810,8 +905,8 @@ export class WingSyncEngine extends EventEmitter {
    * place): while sync is on, both sides may hold values sync did not carry.
    */
   consoleReplaced(): void {
-    this.flagResync("A");
-    this.flagResync("B");
+    this.flagResync("A", "console-replaced");
+    this.flagResync("B", "console-replaced");
   }
 
   /** A console's pushes may have been missed (subscription gap, scene recall): forget what it was thought to hold. */
@@ -865,39 +960,107 @@ export class WingSyncEngine extends EventEmitter {
     if (!this.sync?.enabled || change.shadow) return;
     const resolved = this.resolvePush(side, change.path);
     if (!resolved) return;
-    this.known[side].set(change.path, change.value);
     this.counters.changesSeen++;
 
-    const sticky = this.tripped.has(`${resolved.strip.kind}:${resolved.strip.a}|${resolved.key}`);
-    const verdict = this.classifyPush(side, change.path, change.value, sticky);
+    const sticky = this.isTripped(`${resolved.strip.kind}:${resolved.strip.a}|${resolved.key}`);
+    const pushed = this.classifyPush(side, change.path, change.value, sticky);
+    let verdict = pushed.verdict;
+    // Pushed while our write was in flight: the console may still apply our write over it (or it
+    // came right after): what it holds is not assumed until something says so (see ackWrite).
+    if ((verdict === "stored" || verdict === "maybe") && pushed.inFlight) this.known[side].delete(change.path);
+    else this.known[side].set(change.path, change.value);
     const deferredId = `${side}|${change.path}`;
-    const waiting = this.deferred.get(deferredId);
-    if (waiting) {
-      clearTimeout(waiting.timer);
+    if (verdict === "echo" || verdict === "ambiguous") {
+      // It pushes our writes back: a possible reaction held on this console was one.
+      this.learnPushesBack(side);
+    } else if (verdict === "maybe" && this.heldReactionTo(side, pushed.seq ?? 0)) {
+      // A second reaction, to a later write: the console reacts to our writes.
+      this.learnPushesBack(side);
+      verdict = "stored";
+    }
+    const still = this.deferred.get(deferredId);
+    if (still) {
+      clearTimeout(still.timer);
       this.deferred.delete(deferredId);
-      // The push held back matched a stale write: this push matching a later one says it was that
-      // write's late echo; one matching nothing says it was the operator's.
-      if (verdict === "move") this.carry(side, waiting.change, waiting.at);
-      else this.counters.echoesIgnored++;
+      if (still.kind === "reaction") {
+        // A reaction to the same write, or a move: the console pushes in order, the newer push
+        // supersedes the held one (held again below if it is a possible reaction itself).
+        if (verdict === "move") this.resolveHeldReaction(side, still);
+      } else if (verdict === "move") {
+        // The push held back matched a stale write: this push matching a later one says it was that
+        // write's late echo; one matching nothing says it was the operator's.
+        this.carry(side, still.change, still.at);
+      } else this.counters.echoesIgnored++;
     }
     if (verdict === "echo" || verdict === "stored") {
-      // "stored": the console's own take on our write (see classifyPush), now in `known`: never
-      // carried back, never a move that could win a conflict.
+      // "stored": the console's own take on our write (see classifyPush): never carried back,
+      // never a move that could win a conflict.
       this.counters.echoesIgnored++;
       return;
     }
     const at = this.now();
-    if (verdict === "ambiguous") {
+    if (verdict === "ambiguous" || verdict === "maybe") {
       const timer = setTimeout(() => {
-        if (this.deferred.get(deferredId)?.timer !== timer) return;
+        const held = this.deferred.get(deferredId);
+        if (held?.timer !== timer) return;
         this.deferred.delete(deferredId);
-        this.carry(side, change, at);
-      }, SYNC_ECHO_SETTLE_MS);
+        if (held.kind === "reaction") this.resolveHeldReaction(side, held);
+        else this.carry(side, held.change, held.at);
+      }, verdict === "maybe" ? SYNC_REACTION_HOLD_MS : SYNC_ECHO_SETTLE_MS);
       timer.unref?.();
-      this.deferred.set(deferredId, { change, at, timer });
+      this.deferred.set(
+        deferredId,
+        verdict === "maybe"
+          ? { kind: "reaction", change, at, timer, inFlight: !!pushed.inFlight, seq: pushed.seq ?? 0 }
+          : { kind: "stale", change, at, timer },
+      );
       return;
     }
     this.carry(side, change, at);
+  }
+
+  /** Whether the loop breaker paused key `id` within SYNC_TRIPPED_MEMORY_MS (an older trip is forgotten). */
+  private isTripped(id: string): boolean {
+    const at = this.tripped.get(id);
+    if (at === undefined) return false;
+    if (this.now() - at <= SYNC_TRIPPED_MEMORY_MS) return true;
+    this.tripped.delete(id);
+    return false;
+  }
+
+  /** Whether a possible reaction of `side` is held that was taken for an older write than `seq`. */
+  private heldReactionTo(side: SyncSide, seq: number): boolean {
+    for (const [id, d] of this.deferred) if (id.startsWith(`${side}|`) && d.kind === "reaction" && (d.seq ?? 0) < seq) return true;
+    return false;
+  }
+
+  /** Console `side` pushes our writes back: the possible reactions held for it were reactions. */
+  private learnPushesBack(side: SyncSide): void {
+    this.pushesBack[side] = true;
+    for (const [id, d] of [...this.deferred.entries()]) {
+      if (!id.startsWith(`${side}|`) || d.kind !== "reaction") continue;
+      clearTimeout(d.timer);
+      this.deferred.delete(id);
+      this.counters.echoesIgnored++;
+    }
+  }
+
+  /**
+   * A possible reaction held on a console not seen to push back turned out to be the operator's
+   * move. Pushed after our write's ack, it is carried. Pushed while the write was in flight, our
+   * write landed after it: the console holds ours, the move is lost; carried, it would swap the two
+   * consoles' values, so it is a conflict (and a resync is asked for), like `carry` does.
+   */
+  private resolveHeldReaction(side: SyncSide, held: DeferredPush): void {
+    if (!held.inFlight) {
+      this.carry(side, held.change, held.at);
+      return;
+    }
+    if (this.stopped || !this.sync?.enabled) return;
+    const resolved = this.resolvePush(side, held.change.path);
+    if (!resolved || !resolved.strip.edges.includes(edgeFrom(side))) return;
+    this.counters.conflicts++;
+    this.flagResync(side, "conflict");
   }
 
   /** Writes everything still waiting for its debounce now, and waits for every lane to be idle (tests, shutdown). */
@@ -1012,6 +1175,7 @@ export class WingSyncEngine extends EventEmitter {
         needsResync: this.resync.B,
       },
       needsResync: this.resync.A || this.resync.B,
+      resyncReason: this.resync.A || this.resync.B ? this.resyncReason : null,
       configIssue: this.configIssue,
       consoleAttached: this.endpoints.A !== null,
       peerAttached: this.endpoints.B !== null,
@@ -1028,10 +1192,12 @@ export class WingSyncEngine extends EventEmitter {
     this.lastError = null;
   }
 
-  private flagResync(side: SyncSide): void {
+  private flagResync(side: SyncSide, reason: SyncResyncReason): void {
     if (!this.sync?.enabled || this.stopped) return;
+    const wasSet = this.resync.A || this.resync.B;
     this.resync[side] = true;
     this.resyncSerial++;
+    if (!wasSet || !this.resyncReason || RESYNC_REASON_RANK[reason] >= RESYNC_REASON_RANK[this.resyncReason]) this.resyncReason = reason;
   }
 
   /** Clears the flag, unless a new reason to resync came up since `serial` was read. */
@@ -1039,6 +1205,7 @@ export class WingSyncEngine extends EventEmitter {
     if (serial !== this.resyncSerial) return;
     this.resync.A = false;
     this.resync.B = false;
+    this.resyncReason = null;
   }
 
   /** The synced strip and dump key a push of `side` is about, or null when sync does not carry it. */
@@ -1070,7 +1237,7 @@ export class WingSyncEngine extends EventEmitter {
       // console holds our value, the other console's: carrying the move would swap the two. The
       // move is lost, though: a resync is asked for.
       this.counters.conflicts++;
-      this.flagResync(side);
+      this.flagResync(side, "conflict");
       return;
     }
     this.enqueue(side, strip, key, change.value, tick);
@@ -1213,7 +1380,7 @@ export class WingSyncEngine extends EventEmitter {
           // It may have been applied all the same (see uncertainWrite), unless it was never sent.
           if (neverSent(err)) this.forgetWrite(target, remembered);
           else this.uncertainWrite(target, remembered);
-          this.flagResync(target);
+          this.flagResync(target, "write-failed");
           status = "ERROR";
           error = errorMessage(err);
           this.recordError({ message: `initial sync ${dstBase}: ${error}`, edge, strip: label });
@@ -1221,7 +1388,7 @@ export class WingSyncEngine extends EventEmitter {
         }
         if (!ack.ok) {
           this.forgetWrite(target, remembered);
-          this.flagResync(target);
+          this.flagResync(target, "write-failed");
           status = ack.status;
           this.recordError({ message: `initial sync ${dstBase}: ${ack.status}`, edge, strip: label });
           continue;
@@ -1322,7 +1489,7 @@ export class WingSyncEngine extends EventEmitter {
     const unsent = this.outgoing.get(reverseId);
     if (unsent?.delete(key)) {
       this.counters.conflicts++;
-      this.flagResync(other(source));
+      this.flagResync(other(source), "conflict");
     }
     for (const map of [this.pending, this.held]) {
       const entry = map.get(reverseId);
@@ -1330,7 +1497,7 @@ export class WingSyncEngine extends EventEmitter {
       delete entry.assignments[key];
       delete entry.ticks[key];
       this.counters.conflicts++;
-      this.flagResync(other(source));
+      this.flagResync(other(source), "conflict");
       if (Object.keys(entry.assignments).length === 0) {
         clearTimeout(entry.timer);
         map.delete(reverseId);
@@ -1364,7 +1531,7 @@ export class WingSyncEngine extends EventEmitter {
     const pushAt = this.pushedTime[source].get(srcPath);
     const acked = this.ackedTime[source].get(srcPath);
     const gap = pushAt !== undefined && acked !== undefined && pushAt >= acked.at ? pushAt - acked.at : Infinity;
-    const reaction = gap <= this.loopReactionMs || (gap <= SYNC_LOOP_NEAR_REACTION_MS && nearValue(acked?.value, pushed, srcPath));
+    const reaction = gap <= this.loopReactionMs || (gap <= SYNC_LOOP_NEAR_REACTION_MS && loopNearValue(acked?.value, pushed, srcPath));
     if (!reaction) {
       rec.streak = [];
       return false;
@@ -1384,9 +1551,9 @@ export class WingSyncEngine extends EventEmitter {
     timer.unref?.();
     this.pausedKeys.set(id, { until: this.now() + this.loopPauseMs, timer });
     this.bounces.delete(id);
-    this.tripped.add(id);
-    this.flagResync("A");
-    this.flagResync("B");
+    this.tripped.set(id, this.now());
+    this.flagResync("A", "paused-key");
+    this.flagResync("B", "paused-key");
     this.recordError(
       {
         message:
@@ -1440,7 +1607,7 @@ export class WingSyncEngine extends EventEmitter {
     const strip = this.byA.get(entry.stripId);
     if (!endpoint || !strip) {
       this.counters.dropped += keys.length;
-      this.flagResync(target);
+      this.flagResync(target, !endpoint ? "peer-outage" : "write-failed");
       return;
     }
     const source = other(target);
@@ -1452,7 +1619,7 @@ export class WingSyncEngine extends EventEmitter {
       const path = keyPath(entry.base, key);
       if (this.isKeyPaused(entry.stripId, key)) {
         this.counters.dropped++;
-        this.flagResync(target);
+        this.flagResync(target, "paused-key");
         continue;
       }
       if (!this.keepAgainstConflict(strip, source, srcBase, entry.base, key, entry.ticks[key] ?? 0)) continue;
@@ -1504,7 +1671,7 @@ export class WingSyncEngine extends EventEmitter {
           if (!ack.ok) {
             // An explicit refusal: the console changed nothing, no echo is to be expected.
             this.forgetWrite(target, remembered);
-            this.flagResync(target);
+            this.flagResync(target, "write-failed");
             this.recordError({ message: `${entry.base}: ${ack.status}`, edge: entry.edge, strip: label });
             continue;
           }
@@ -1518,7 +1685,7 @@ export class WingSyncEngine extends EventEmitter {
           // a write refused before it was sent (queue full, or waited too long in it) changed nothing.
           if (neverSent(err)) this.forgetWrite(target, remembered);
           else this.uncertainWrite(target, remembered);
-          this.flagResync(target);
+          this.flagResync(target, "write-failed");
           this.recordError({ message: `${entry.base}: ${errorMessage(err)}`, edge: entry.edge, strip: label });
         }
       }
@@ -1539,14 +1706,14 @@ export class WingSyncEngine extends EventEmitter {
   private keepAgainstConflict(strip: ResolvedStripSync, source: SyncSide, srcBase: string, dstBase: string, key: string, tick: number): boolean {
     if (this.overwroteSource(source, srcBase, key, tick)) {
       this.counters.conflicts++;
-      this.flagResync(source);
+      this.flagResync(source, "conflict");
       return false;
     }
     if (strip.edges.length < 2 || !this.isConflict(source, srcBase, dstBase, key, tick)) return true;
     if (source !== (this.sync?.master ?? "A")) {
       // The master's own value of the key is, or will be, carried the other way.
       this.counters.conflicts++;
-      this.flagResync(source);
+      this.flagResync(source, "conflict");
       return false;
     }
     this.dropReverse(source, srcBase, key);
@@ -1580,7 +1747,7 @@ export class WingSyncEngine extends EventEmitter {
     const now = this.now();
     const live = list.filter((w) => {
       if (this.alive(w, now)) return true;
-      if (w.at === null) this.flagResync(side);
+      if (w.at === null) this.flagResync(side, "write-failed");
       return false;
     });
     if (live.length === 0) this.written[side].delete(path);
@@ -1601,7 +1768,7 @@ export class WingSyncEngine extends EventEmitter {
     for (const [key, value] of Object.entries(assignments)) {
       const path = keyPath(base, key);
       const list = this.liveWrites(target, path);
-      const entry: WrittenValue = { value, sentAt: now, at: null };
+      const entry: WrittenValue = { seq: ++this.writeSeq, value, sentAt: now, at: null };
       list.push(entry);
       this.written[target].set(path, list);
       this.writtenAt[target].set(path, tick);
@@ -1624,7 +1791,11 @@ export class WingSyncEngine extends EventEmitter {
       this.ackedTime[target].set(path, { at: now, value: entry.value });
       // Its echo (or the console's own take on it) already came and set what the console holds.
       const consumed = !this.written[target].get(path)?.includes(entry);
-      if (!consumed && (this.changedAt[target].get(path) ?? 0) < tick) this.known[target].set(path, entry.value);
+      if (entry.disturbed || (this.changedAt[target].get(path) ?? 0) > tick) {
+        // Something else was pushed while it was in flight: whether the console applied it before
+        // or after our write is not known, so neither value is assumed (no write is skipped on it).
+        this.known[target].delete(path);
+      } else if (!consumed) this.known[target].set(path, entry.value);
     }
   }
 
@@ -1660,34 +1831,45 @@ export class WingSyncEngine extends EventEmitter {
    * - "ambiguous": it matches only a stale write, one a newer acked write superseded: its late echo
    *   if the console pushes after acking, or the operator going back to that value if it does not
    *   echo. Consumed like an echo, but the caller holds the push to decide.
-   * - "stored": it matches no write, but is the console's reaction to one (`isReaction`): pushed
-   *   while that write was in flight, or at most SYNC_LOOP_NEAR_REACTION_MS after its ack, with a
-   *   value near it (or, for a key the loop breaker tripped on, any value within `loopReactionMs`).
-   *   That is how the console stored our write (two consoles rounding differently): kept as what it
-   *   holds, never carried back. That write and every older one are consumed.
+   * - "stored": it matches no write, but is the console's reaction to one (`isReaction`, the oldest
+   *   such write: a newer one still in flight stays expected), on a console seen to push our writes
+   *   back (`pushesBack`). That is how the console stored our write (two consoles rounding
+   *   differently): never carried back. That write and every older one are consumed.
+   * - "maybe": the same, on a console not seen to push back yet: the caller holds it to find out.
+   *   Acked entries are dropped as for a move; those in flight stay.
    * - "move": none of the above. Every entry but those in flight is dropped: the console moved on
    *   past them (an acked write's echo is overdue, an uncertain write was applied or not, but is
    *   superseded either way).
+   * A push taken for a reaction while writes of the key are in flight marks them `disturbed`.
    */
-  private classifyPush(side: SyncSide, path: string, value: number | string, sticky: boolean): PushVerdict {
+  private classifyPush(side: SyncSide, path: string, value: number | string, sticky: boolean): PushClass {
     const list = this.liveWrites(side, path);
-    if (list.length === 0) return "move";
+    if (list.length === 0) return { verdict: "move" };
     let index = list.findIndex((w) => exactlyEqual(w.value, value));
     if (index < 0) index = list.findIndex((w) => syncEchoMatches(w.value, value, path));
     if (index < 0) {
       const now = this.now();
-      let reaction = -1;
-      for (let i = list.length - 1; i >= 0 && reaction < 0; i--) if (this.isReaction(list[i] as WrittenValue, value, path, sticky, now)) reaction = i;
-      if (reaction >= 0) {
-        const newer = list.slice(reaction + 1);
-        if (newer.length === 0) this.written[side].delete(path);
-        else this.written[side].set(path, newer);
-        return "stored";
+      const reaction = list.findIndex((w) => this.isReaction(w, value, path, sticky, now));
+      const keepInFlight = () => {
+        const kept = list.filter((w) => w.at === null);
+        if (kept.length === 0) this.written[side].delete(path);
+        else this.written[side].set(path, kept);
+      };
+      if (reaction < 0) {
+        keepInFlight();
+        return { verdict: "move" };
       }
-      const kept = list.filter((w) => w.at === null);
-      if (kept.length === 0) this.written[side].delete(path);
-      else this.written[side].set(path, kept);
-      return "move";
+      const w = list[reaction] as WrittenValue;
+      const inFlight = w.at === null;
+      for (const x of list) if (x.at === null) x.disturbed = true;
+      if (!this.pushesBack[side]) {
+        keepInFlight();
+        return { verdict: "maybe", inFlight, seq: w.seq };
+      }
+      const newer = list.slice(reaction + 1);
+      if (newer.length === 0) this.written[side].delete(path);
+      else this.written[side].set(path, newer);
+      return { verdict: "stored", inFlight, seq: w.seq };
     }
     const rest = list.slice(index + 1);
     const stale = rest.some((w) => w.at !== null && !w.uncertain);
@@ -1697,18 +1879,18 @@ export class WingSyncEngine extends EventEmitter {
     }
     if (rest.length === 0) this.written[side].delete(path);
     else this.written[side].set(path, rest);
-    return stale ? "ambiguous" : "echo";
+    return { verdict: stale ? "ambiguous" : "echo" };
   }
 
   /**
-   * Whether a push of `pushed`, matching no write, is the console's reaction to write `w`: pushed
-   * while `w` was in flight or at most SYNC_LOOP_NEAR_REACTION_MS after its ack, with a value near
+   * Whether a push of `pushed`, matching no write, may be the console's reaction to write `w`:
+   * pushed while `w` was in flight or at most SYNC_NEAR_REACTION_MS after its ack, with a value near
    * it (`nearValue`); for a `sticky` key (one the loop breaker tripped on), any value within
-   * `loopReactionMs`.
+   * `loopReactionMs`. Whether it is taken as one depends on the console (see classifyPush).
    */
   private isReaction(w: WrittenValue, pushed: number | string, path: string, sticky: boolean, now: number): boolean {
     const gap = w.at === null ? 0 : Math.max(0, now - w.at);
-    if (gap <= SYNC_LOOP_NEAR_REACTION_MS && nearValue(w.value, pushed, path)) return true;
+    if (gap <= SYNC_NEAR_REACTION_MS && nearValue(w.value, pushed, path)) return true;
     return sticky && gap <= this.loopReactionMs;
   }
 
@@ -1765,11 +1947,27 @@ export class WingSyncEngine extends EventEmitter {
 }
 
 /**
- * Whether a console's push of `pushed`, right after we wrote `written`, looks like its own take on
- * our value rather than a person's move: numbers within 4 fader steps (fader-taper levels) or
- * within max(0.5, 2%) otherwise. Integers and text never are (only the fast reaction counts there).
+ * Whether a console's push of `pushed`, right after we wrote `written`, may be its own take on our
+ * value rather than a person's move: fader-taper levels within 2 fader steps (a console rounding to
+ * its own grid, a motor fader settling); other numbers within half the parameter's step when the
+ * catalog knows it, else within 1e-3 relative (barely past `syncEchoMatches`: a 3 -> 3.5 dB gain,
+ * 2 -> 2.5 Q or 1000 -> 1020 Hz nudge is never one). Integers and text never are.
  */
 function nearValue(written: number | string | undefined, pushed: number | string, path: string): boolean {
+  if (written === undefined) return false;
+  const a = parseDumpNumber(written);
+  const b = parseDumpNumber(pushed);
+  const meta = findParamMeta(pathToTemplate(path));
+  if (a === null || b === null || meta?.type === "int") return false;
+  if (FADER_TAPER_PATH.test(path)) return Math.abs(a - b) <= 2 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
+  return Math.abs(a - b) <= Math.max(1e-3 * Math.max(1, Math.abs(a), Math.abs(b)), meta?.step ? meta.step / 2 : 0);
+}
+
+/**
+ * The loop breaker's wider idea of "near" (a reversal that close is counted as loop-like): 4 fader
+ * steps, or max(0.5, 2%). Only counts bounces; never decides whether a push is carried.
+ */
+function loopNearValue(written: number | string | undefined, pushed: number | string, path: string): boolean {
   if (written === undefined) return false;
   const a = parseDumpNumber(written);
   const b = parseDumpNumber(pushed);

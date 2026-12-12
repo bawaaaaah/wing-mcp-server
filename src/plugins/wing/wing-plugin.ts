@@ -585,11 +585,13 @@ export class WingPlugin implements McpPlugin {
       // settings, and the issue is over.
       const invalid = this.syncInvalid;
       const keepRaw = invalid !== null && !opts.syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
-      if (invalid && !keepRaw) {
+      await this.configStore.set(keepRaw ? { ...parsed, sync: invalid.raw } : parsed);
+      // Only once the new settings are on disk: a failed write leaves the stored section (and the
+      // issue that says it could not be used as saved) as it was.
+      if (invalid && !keepRaw && this.syncInvalid === invalid) {
         this.syncInvalid = null;
         this.syncEngine.setConfigIssue(null);
       }
-      await this.configStore.set(keepRaw ? { ...parsed, sync: invalid.raw } : parsed);
       this.config = parsed;
       this.applyOscMirrorConfig(parsed);
       await this.applyBridgeConfig(parsed);
