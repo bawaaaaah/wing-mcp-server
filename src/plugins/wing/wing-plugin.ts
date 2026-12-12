@@ -35,6 +35,7 @@ import { WingQueueOverflowError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
+import { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./wing-sync-ops.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
 
 /**
@@ -536,15 +537,38 @@ export class WingPlugin implements McpPlugin {
     return this.config;
   }
 
-  async setConfig(config: unknown): Promise<void> {
+  /**
+   * Saves the whole plugin config. `syncSaved`: the sync settings in `config` were saved on purpose
+   * (updateConfig({ sync }), i.e. the Sync tab or the sync tools, which apply their own show-mode
+   * confirm): a stored section repaired at load is then replaced even when saved exactly as shown.
+   * Otherwise (the generic config route, or a patch without `sync`) a body without `sync` keeps the
+   * current sync settings, and in show mode a sync change that makes more follow live, or console
+   * A's host changing while sync is on, is refused (see WingSyncShowModeGateError).
+   */
+  async setConfig(config: unknown, opts: { syncSaved?: boolean } = {}): Promise<void> {
     // Parsed before queueing, so an invalid config is refused at once rather than after whatever
     // reconnect is already in progress.
     const parsed = WingConfigSchema.parse(config);
+    const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
     // One spelling per group, whichever client sent it.
     parsed.boxMap = normalizeBoxMap(parsed.boxMap);
     if (parsed.boxPresets) parsed.boxPresets = Object.fromEntries(Object.entries(parsed.boxPresets).map(([n, m]) => [n, normalizeBoxMap(m)]));
     await this.serialized(async () => {
       const previous = this.config;
+      if (!hasSync && !opts.syncSaved) {
+        // A body without `sync` (a client that does not know about it) keeps the current settings.
+        if (previous?.sync) parsed.sync = previous.sync;
+        else delete parsed.sync;
+      }
+      if (!opts.syncSaved && (previous?.showMode || parsed.showMode) && parsed.sync) {
+        const syncChanged = !isDeepStrictEqual(parsed.sync, previous?.sync);
+        const hostChanged = !!previous && previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase();
+        const reasons =
+          syncChanged || hostChanged
+            ? syncChangesNeedingConfirm(previous?.sync, parsed.sync, hostChanged && previous ? { before: previous.host, after: parsed.host } : undefined)
+            : [];
+        if (reasons.length > 0) throw new WingSyncShowModeGateError(reasons);
+      }
       // A box map or preset that is being changed must be sound; one already saved is left alone, so an
       // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
       // client that re-sends it in another order is not taken for a change).
@@ -557,9 +581,10 @@ export class WingPlugin implements McpPlugin {
       ];
       if (problems.length > 0) throw new Error(problems.join(" "));
       // A sync section repaired at load and left untouched by this save goes back to disk as it was
-      // stored; one that changed is the user's new settings, and the issue is over.
+      // stored; one saved on purpose (even exactly as shown), or that changed, is the user's new
+      // settings, and the issue is over.
       const invalid = this.syncInvalid;
-      const keepRaw = invalid !== null && isDeepStrictEqual(parsed.sync, invalid.repaired);
+      const keepRaw = invalid !== null && !opts.syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
       if (invalid && !keepRaw) {
         this.syncInvalid = null;
         this.syncEngine.setConfigIssue(null);
@@ -577,6 +602,8 @@ export class WingPlugin implements McpPlugin {
         this.cache.clear();
         await this.disconnectClients();
         await this.connectClients(parsed);
+        // Another console A while sync is on: neither side is known to match the other any more.
+        if (previous && previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase()) this.syncEngine.consoleReplaced();
       }
       await this.applySyncConfig(parsed);
     });
@@ -1000,7 +1027,7 @@ export class WingPlugin implements McpPlugin {
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
       updateConfig: async (patch) => {
-        await this.setConfig({ ...(this.config ?? defaultWingConfigFromEnv()), ...patch });
+        await this.setConfig({ ...(this.config ?? defaultWingConfigFromEnv()), ...patch }, { syncSaved: "sync" in patch });
         return this.config ?? defaultWingConfigFromEnv();
       },
       journal: this.journal,

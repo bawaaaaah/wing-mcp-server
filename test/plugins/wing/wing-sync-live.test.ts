@@ -16,7 +16,8 @@ import {
   type WingSyncError,
   type WingSyncSubscription,
 } from "../../../src/plugins/wing/wing-sync.js";
-import { validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { saveSyncConfig, syncChangesNeedingConfirm, validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { WingQueueOverflowError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 
 type Value = number | string;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -303,12 +304,16 @@ describe("wing sync (third review): echo guard, with or without an echo to the w
       engine.stop();
     });
 
-    it(`9: a one-step nudge on B right after a sync write is carried (console ${echo ? "echoes" : "does not echo"})`, async () => {
+    it(`9: a one-step nudge on B after a sync write is carried (console ${echo ? "echoes" : "does not echo"})`, async () => {
       for (const [level, path] of [[-45, "/ch/1/fdr"], [0, "/ch/1/fdr"], [-70, "/ch/1/fdr"], [-20, "/ch/1/send/1/lvl"]] as const) {
-        const { engine, A, B } = setup(BOTH);
+        const { engine, A, B, advance } = setup(BOTH);
         B.echo = echo;
         A.operator(path, level);
         await wait(15);
+        // A console echoing our write has used up its reaction with the echo: a nudge right after is
+        // the operator's. One that does not echo cannot tell them apart within 0.5 s of the ack (the
+        // first push near our value is taken as how it stored it, fourth review 2): only later.
+        if (!echo) advance(600);
         const nudged = level - syncFaderStepDb(level);
         B.operator(path, nudged);
         await wait(15);
@@ -348,11 +353,11 @@ describe("wing sync (third review): echo guard, with or without an echo to the w
 
 describe("wing sync (third review): loop breaker", () => {
   /** Each console stores what it is sent `delta` off and pushes it right after its ack; every hop takes `hopMs`. */
-  function looping(hopMs: number, opts: WingSyncEngineOptions = {}) {
+  function looping(hopMs: number, opts: WingSyncEngineOptions = {}, delta = 3) {
     const rig = setup({ ...BOTH, scopes: ["eq", "mute"] }, { debounceMs: 1, ...opts });
-    for (const [c, delta] of [[rig.A, 0.3], [rig.B, -0.3]] as const) {
+    for (const [c, d] of [[rig.A, delta], [rig.B, -delta]] as const) {
       c.echoAfterAckMs = 2;
-      c.storeAs = (path, v) => (path.endsWith("/eq/1g") ? Number(v) + delta : v);
+      c.storeAs = (path, v) => (path.endsWith("/eq/1g") ? Number(v) + d : v);
       c.onApply = () => rig.advance(hopMs);
     }
     return rig;
@@ -360,10 +365,12 @@ describe("wing sync (third review): loop breaker", () => {
 
   it("3: a slow loop (160 ms a hop) is caught, and only that key is paused", async () => {
     // Regression: reversals were counted within one second, so 7 hops at 160 ms never tripped it.
+    // (Each console stores the value 3 dB off: far, so not taken as its own rounding of our write.)
     const { engine, A, B, errors } = looping(160, { loopPauseMs: 60_000 });
     A.operator("/ch/1/eq/1g", 3);
     await wait(200);
-    expect(errors.map((e) => e.message).join()).to.match(/eq\.1g bounced between the consoles/);
+    expect(errors.map((e) => e.message).join()).to.match(/^ch 1 eq\.1g bounced between the consoles/);
+    expect(errors[0]?.strip).to.equal("ch 1");
     const status = await engine.status({ compare: false });
     expect(status.pausedKeys.map((p) => [p.strip, p.key])).to.deep.equal([["ch 1", "eq.1g"]]);
     expect(status.needsResync).to.equal(true);
@@ -378,13 +385,17 @@ describe("wing sync (third review): loop breaker", () => {
     engine.stop();
   });
 
-  it("3: a console answering our write 250 ms later, a few steps off, is still a loop", async () => {
-    const { engine, A, B, errors, advance } = looping(0, { loopPauseMs: 60_000 });
+  it("3 (fourth review 2): a console answering our write 250 ms later, a few steps off, stored it its own way: nothing bounces", async () => {
+    const { engine, A, B, errors, advance } = looping(0, { loopPauseMs: 60_000 }, 0.3);
     for (const c of [A, B]) c.onEcho = () => advance(250);
     A.operator("/ch/1/eq/1g", 3);
     await wait(200);
-    expect(errors.map((e) => e.message).join()).to.match(/eq\.1g bounced/);
-    expect(A.bulkSets.length + B.bulkSets.length).to.be.lessThan(12);
+    expect(errors).to.deep.equal([]);
+    expect(B.bulkSets.map((b) => b.assignments)).to.deep.equal([{ "eq.1g": 3 }]);
+    expect(A.bulkSets).to.have.length(0);
+    expect(B.state.get("/ch/1/eq/1g")).to.be.closeTo(2.7, 1e-9);
+    const status = await engine.status({ compare: false });
+    expect(status.counters.conflicts).to.equal(0);
     engine.stop();
   });
 
@@ -396,17 +407,23 @@ describe("wing sync (third review): loop breaker", () => {
     const masterValue = A.state.get("/ch/1/eq/1g") as number;
     await wait(300);
     expect(B.bulkSets.at(-1)?.assignments).to.deep.equal({ "eq.1g": masterValue });
-    expect(B.state.get("/ch/1/eq/1g")).to.be.closeTo(masterValue - 0.3, 1e-9);
+    expect(B.state.get("/ch/1/eq/1g")).to.be.closeTo(masterValue - 3, 1e-9);
     expect(A.state.get("/ch/1/eq/1g")).to.equal(masterValue);
     const writes = A.bulkSets.length + B.bulkSets.length;
     await wait(200);
     expect(A.bulkSets.length + B.bulkSets.length, "the loop did not start again").to.equal(writes);
     expect(errors).to.have.length(1);
+    // Fourth review 2 (T1a): the key is remembered; the next single move is not a new loop.
+    A.operator("/ch/1/eq/1g", 6);
+    await wait(100);
+    expect(B.bulkSets.at(-1)?.assignments).to.deep.equal({ "eq.1g": 6 });
+    expect(A.bulkSets.length + B.bulkSets.length).to.equal(writes + 1);
+    expect(errors, "not tripped again").to.have.length(1);
+    expect((await engine.status({ compare: false })).pausedKeys).to.deep.equal([]);
     engine.stop();
   });
 
-  it("3: two people riding the same fader on both consoles is not a loop", async () => {
-    const { engine, A, B, errors, advance } = setup(BOTH);
+  it("3: two people riding the same fader on both consoles is not a loop", async () => {    const { engine, A, B, errors, advance } = setup(BOTH);
     for (let i = 0; i < 20; i++) {
       (i % 2 ? A : B).operator("/ch/1/fdr", -20 + i * 0.5);
       await wait(8);
@@ -591,5 +608,330 @@ describe("wing sync (third review): settings", () => {
       console.warn = warn;
       await plugin.stop();
     }
+  });
+});
+
+describe("wing sync (fourth review)", () => {
+  for (const master of ["A", "B"] as const) {
+    it(`1: a slave or master move of a later chunk's key during a multi-section flush is not swapped (master ${master})`, async () => {
+      // Regression (T11): the keys of the chunks not sent yet were invisible to the conflict rule:
+      // B's fader move was carried to A while A's own fader move was still waiting for its chunk to
+      // B, which then overwrote B's: A -5, B -20, no conflict, no resync.
+      const { engine, A, B } = setup({ ...BOTH, master }, { real: true, debounceMs: 30 });
+      B.latency = 100;
+      A.latency = 2;
+      A.state.set("/ch/1/fdr", -10);
+      B.state.set("/ch/1/fdr", -10);
+      await engine.status({ compare: true });
+      expect(await resync(engine)).to.equal(false);
+      A.operator("/ch/1/eq/1g", 3);
+      A.operator("/ch/1/fdr", -20);
+      await wait(50); // the eq chunk is on its way to B, the fader chunk waits for it
+      B.operator("/ch/1/fdr", -5);
+      await wait(600);
+      const winner = master === "A" ? -20 : -5;
+      expect([A.state.get("/ch/1/fdr"), B.state.get("/ch/1/fdr")]).to.deep.equal([winner, winner]);
+      expect(B.state.get("/ch/1/eq/1g")).to.equal(3);
+      const status = await engine.status({ compare: false });
+      expect(status.counters.conflicts).to.be.greaterThan(0);
+      expect(status.needsResync).to.equal(true);
+      engine.stop();
+    });
+  }
+
+  const grid = (step: number, offset: number) => (v: Value) => Number((Math.round((Number(v) - offset) / step) * step + offset).toFixed(4));
+  const roundsFaders = (c: SerialConsole, offset: number) => {
+    c.storeAs = (p, v) => (p.endsWith("/fdr") ? grid(0.05, offset)(v) : v);
+  };
+
+  for (const echoAfterAckMs of [-1, 3]) {
+    it(`2: consoles rounding differently: an ordinary move is no conflict, no resync, no hop back (echo ${echoAfterAckMs < 0 ? "before" : "after"} the ack)`, async () => {
+      // Regression (T1a/T1b): B storing -5 as -4.975 pushed a value that matched no write: carried back
+      // to A (a loop the breaker tripped on), or, before the ack, counted as a conflict with a resync.
+      const { engine, A, B, errors } = setup(BOTH, { real: true, debounceMs: 10 });
+      roundsFaders(A, 0);
+      roundsFaders(B, 0.025);
+      for (const c of [A, B]) {
+        c.echoAfterAckMs = echoAfterAckMs;
+        c.latency = 2;
+      }
+      await engine.status({ compare: true });
+      A.operator("/ch/1/fdr", -5);
+      await wait(150);
+      A.operator("/ch/1/fdr", -6);
+      await wait(150);
+      const status = await engine.status({ compare: false });
+      expect(A.bulkSets, "nothing written back to A").to.have.length(0);
+      expect(B.bulkSets.map((b) => b.assignments)).to.deep.equal([{ fdr: -5 }, { fdr: -6 }]);
+      expect([A.state.get("/ch/1/fdr"), B.state.get("/ch/1/fdr")]).to.deep.equal([-6, -5.975]);
+      expect(status.counters.conflicts).to.equal(0);
+      expect(status.needsResync).to.equal(false);
+      expect(errors).to.deep.equal([]);
+      engine.stop();
+    });
+  }
+
+  it("2: an operator dragging on the slave is never pulled back by the master's rounding (T1c)", async () => {
+    const { engine, A, B, errors } = setup({ ...BOTH, master: "B" }, { real: true, debounceMs: 30 });
+    roundsFaders(B, 0.025);
+    A.echoAfterAckMs = B.echoAfterAckMs = 3;
+    A.latency = B.latency = 2;
+    let last = 0;
+    for (let i = 0; i < 25; i++) {
+      last = -6 - i * 0.2;
+      A.operator("/ch/1/fdr", last);
+      await wait(20);
+      expect(A.state.get("/ch/1/fdr"), `step ${i}`).to.equal(last);
+    }
+    await wait(150);
+    expect(A.bulkSets, "nothing written to the slave under the finger").to.have.length(0);
+    expect(A.state.get("/ch/1/fdr")).to.equal(last);
+    expect(B.state.get("/ch/1/fdr")).to.be.closeTo(last, 0.03);
+    const status = await engine.status({ compare: false });
+    expect(errors).to.deep.equal([]);
+    expect(status.pausedKeys).to.deep.equal([]);
+    expect(status.counters.dropped).to.equal(0);
+    engine.stop();
+  });
+
+  it("4: a move pushed after an uncertain (timed-out) write is the console moving on: its value is carried again (T9)", async () => {
+    const { engine, A, B, advance } = setup(BOTH, { debounceMs: 2 });
+    B.echo = false;
+    B.loseAck = 1;
+    B.lostAckDelay = 5;
+    A.operator("/ch/1/mute", 1);
+    await wait(30);
+    advance(500);
+    B.operator("/ch/1/mute", 0);
+    await wait(20);
+    expect(A.state.get("/ch/1/mute")).to.equal(0);
+    advance(500);
+    B.operator("/ch/1/mute", 1); // Regression: swallowed as the late echo of the timed-out write
+    await wait(20);
+    expect([A.state.get("/ch/1/mute"), B.state.get("/ch/1/mute")]).to.deep.equal([1, 1]);
+    engine.stop();
+  });
+
+  it("4: same with a fader (T9b)", async () => {
+    const { engine, A, B, advance } = setup(BOTH, { debounceMs: 2 });
+    B.echo = false;
+    B.loseAck = 1;
+    B.lostAckDelay = 5;
+    A.operator("/ch/1/fdr", -10);
+    await wait(30);
+    advance(1000);
+    B.operator("/ch/1/fdr", -12);
+    await wait(20);
+    advance(1000);
+    B.operator("/ch/1/fdr", -10);
+    await wait(20);
+    expect([A.state.get("/ch/1/fdr"), B.state.get("/ch/1/fdr")]).to.deep.equal([-10, -10]);
+    engine.stop();
+  });
+
+  for (const [name, error] of [
+    ["the queue was full", () => new WingQueueOverflowError("WING OSC request queue is full")],
+    ["it waited in the queue too long", () => new WingTimeoutError("WING OSC request waited more than 10000ms in the queue without being sent")],
+  ] as const) {
+    it(`4: a write refused before it was sent (${name}) leaves no echo candidate behind`, async () => {
+      const { engine, A, B } = setup(BOTH, { debounceMs: 2 });
+      let refuse = 2;
+      const send = B.bulkSet.bind(B);
+      B.bulkSet = (base, assignments) => (refuse-- > 0 ? Promise.reject(error()) : send(base, assignments));
+      A.operator("/ch/1/mute", 1);
+      await wait(15);
+      A.operator("/ch/1/mute", 0);
+      await wait(15);
+      expect(B.bulkSets, "nothing reached B").to.have.length(0);
+      B.operator("/ch/1/mute", 1); // the operator's, not an echo of a write that never left
+      await wait(20);
+      expect(A.state.get("/ch/1/mute")).to.equal(1);
+      expect(await resync(engine)).to.equal(true);
+      engine.stop();
+    });
+  }
+
+  it("5: a forced edge overwriting the master's just-made move drops that move instead of swapping (T5)", async () => {
+    const { engine, A, B } = setup({ ...BOTH, master: "B" }, { real: true, debounceMs: 30 });
+    A.state.set("/ch/1/fdr", -10);
+    B.state.set("/ch/1/fdr", -10);
+    B.operator("/ch/1/fdr", -3);
+    await wait(5);
+    const report = await engine.initialSync({ edge: "A->B" });
+    expect(report.strips.map((s) => s.status)).to.deep.equal(["OK"]);
+    await wait(100);
+    expect([A.state.get("/ch/1/fdr"), B.state.get("/ch/1/fdr")]).to.deep.equal([-10, -10]);
+    expect(A.bulkSets, "the parked B->A move is not sent").to.have.length(0);
+    expect(await resync(engine)).to.equal(true);
+    engine.stop();
+  });
+
+  it("6: a write that never answers frees its lane after inFlightMaxMs; initialSync does not hang; stop() frees lanes and holds (T4)", async () => {
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5, inFlightMaxMs: 80 });
+    B.hang = true;
+    A.operator("/ch/1/fdr", -20);
+    await wait(20);
+    const internals = engine as unknown as { lanes: Map<string, unknown>; holds: Map<string, number> };
+    expect(internals.lanes.size).to.equal(1);
+    const started = Date.now();
+    const report = await engine.initialSync();
+    expect(Date.now() - started).to.be.lessThan(1000);
+    expect(report.strips.map((s) => s.status)).to.deep.equal(["ERROR"]);
+    expect(report.strips[0]?.error).to.match(/no answer within 80 ms/);
+    expect(internals.holds.size).to.equal(0);
+
+    // A lane hung again, stopped mid-wait: nothing left behind, a restart starts clean.
+    A.operator("/ch/1/fdr", -21);
+    await wait(20);
+    const sync = engine.initialSync();
+    await wait(5);
+    engine.stop();
+    expect([internals.lanes.size, internals.holds.size]).to.deep.equal([0, 0]);
+    await sync;
+    const [A2, B2] = [new SerialConsole(), new SerialConsole()];
+    engine.configure(syncConfig({ ...BOTH, master: "B" }));
+    engine.attach("A", A2, { subscribe: true });
+    engine.attach("B", B2, { subscribe: true });
+    A2.operator("/ch/1/fdr", -7);
+    await wait(40);
+    expect(B2.state.get("/ch/1/fdr")).to.equal(-7);
+    await wait(150); // the old lanes time out: they must not free or start the new ones
+    expect([internals.lanes.size, internals.holds.size]).to.deep.equal([0, 0]);
+    B2.operator("/ch/1/mute", 1);
+    await wait(40);
+    expect(A2.state.get("/ch/1/mute")).to.equal(1);
+    engine.stop();
+  });
+
+  it("9: when a pause ends, the catch-up write follows the current settings (T8)", async () => {
+    const rig = setup({ ...BOTH, scopes: ["eq", "mute"] }, { debounceMs: 1, loopPauseMs: 150 });
+    for (const [c, d] of [[rig.A, 3], [rig.B, -3]] as const) {
+      c.echoAfterAckMs = 2;
+      c.storeAs = (path, v) => (path.endsWith("/eq/1g") ? Number(v) + d : v);
+      c.onApply = () => rig.advance(160);
+    }
+    const { engine, A, B, errors } = rig;
+    A.operator("/ch/1/eq/1g", 3);
+    await wait(80);
+    expect(errors).to.have.length(1);
+    const n = B.bulkSets.length;
+    engine.configure(syncConfig({ ...BOTH, scopes: ["mute"] }));
+    await wait(300);
+    expect(B.bulkSets.slice(n), "eq is no longer synced").to.deep.equal([]);
+    engine.stop();
+  });
+
+  it("8: another console attached in A's place while sync is on asks for a resync of both (T10)", async () => {
+    const { engine, A, B } = setup(BOTH, { debounceMs: 2 });
+    A.state.set("/ch/1/fdr", -3);
+    B.state.set("/ch/1/fdr", -3);
+    await engine.status({ compare: true });
+    expect(await resync(engine)).to.equal(false);
+    engine.attach("A", new SerialConsole({ "/ch/1/fdr": -40 }), { subscribe: true });
+    const status = await engine.status({ compare: false });
+    expect([status.needsResync, status.peer.needsResync]).to.deep.equal([true, true]);
+    engine.consoleReplaced(); // what the plugin calls after a host change (it detaches A first)
+    expect(await resync(engine)).to.equal(true);
+  });
+
+  it("11: lastError.strip names the strip like pausedKeys, by its index on A ('ch 1')", async () => {
+    const { engine, A, B, errors } = setup({ ...BOTH, strips: [{ kind: "ch", a: 1, b: 5 }] }, { debounceMs: 2 });
+    B.refuse = 1;
+    A.operator("/ch/1/fdr", -10);
+    await wait(20);
+    expect(errors[0]).to.include({ strip: "ch 1" });
+    expect(errors[0]?.message).to.match(/^\/ch\/5: VALUE ERROR/);
+    A.state.set("/ch/1/mute", 1);
+    B.refuse = 1;
+    await engine.initialSync();
+    expect((await engine.status({ compare: false })).lastError).to.include({ strip: "ch 1" });
+    engine.stop();
+  });
+});
+
+describe("wing sync (fourth review): plugin config", () => {
+  async function bootPlugin(stored: Record<string, unknown>) {
+    const { WingPlugin } = await import("../../../src/plugins/wing/wing-plugin.js");
+    const { EventBus } = await import("../../../src/core/event-bus.js");
+    let disk: unknown = stored;
+    const store = { get: () => disk, set: async (c: unknown) => void (disk = c) };
+    const plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    const ctx = (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
+    return { plugin, ctx, disk: () => disk as Record<string, unknown> };
+  }
+  const quiet = async (fn: () => Promise<void>) => {
+    const [warn, error] = [console.warn, console.error];
+    console.warn = console.error = () => undefined;
+    try {
+      await fn();
+    } finally {
+      console.warn = warn;
+      console.error = error;
+    }
+  };
+
+  it("7: an invalid stored section is replaced when the repaired settings are saved as shown, or turned off", async () => {
+    await quiet(async () => {
+      const rawSync = { enabled: true, peerHost: "10.0.0.2", scopes: [], strips: [{ kind: "ch", a: 41 }, { kind: "ch", a: 2 }] };
+      const { plugin, ctx, disk } = await bootPlugin({ host: "", sync: rawSync });
+      try {
+        expect((await ctx.sync.status({ compare: false })).configIssue).to.match(/no longer valid/);
+        const repaired = ctx.getConfig().sync;
+        await saveSyncConfig(ctx, repaired);
+        expect((await ctx.sync.status({ compare: false })).configIssue).to.equal(null);
+        expect(disk().sync).to.deep.equal(repaired);
+      } finally {
+        await plugin.stop();
+      }
+      const again = await bootPlugin({ host: "", sync: rawSync });
+      try {
+        await saveSyncConfig(again.ctx, { enabled: false, scopes: [] }); // the panic switch, garbage body
+        expect((await again.ctx.sync.status({ compare: false })).configIssue).to.equal(null);
+        expect((again.disk().sync as { enabled: boolean }).enabled).to.equal(false);
+      } finally {
+        await again.plugin.stop();
+      }
+    });
+  });
+
+  it("3/8: the generic config route keeps sync when the body has none, and in show mode refuses what the sync route would ask to confirm", async () => {
+    await quiet(async () => {
+      const sync = syncConfig({ scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
+      const { plugin, ctx, disk } = await bootPlugin({ host: "", showMode: true, sync });
+      try {
+        const withoutSync: Record<string, unknown> = { ...ctx.getConfig() };
+        delete withoutSync.sync;
+        await plugin.setConfig({ ...withoutSync, bridgeName: "FOH" });
+        expect(ctx.getConfig().sync).to.deep.equal(sync);
+        expect(disk().sync).to.deep.equal(sync);
+
+        const wider = { ...sync, scopes: ["eq", "fader"], direction: "both" };
+        let refused = "";
+        await plugin.setConfig({ ...ctx.getConfig(), sync: wider }).catch((e: Error) => (refused = e.message));
+        expect(refused).to.match(/Show mode is on/).and.to.match(/\/sync\/config/);
+        expect(ctx.getConfig().sync).to.deep.equal(sync);
+
+        refused = "";
+        await plugin.setConfig({ ...ctx.getConfig(), host: "10.0.0.9" }).catch((e: Error) => (refused = e.message));
+        expect(refused).to.match(/console A host changed/);
+        expect(ctx.getConfig().host).to.equal("");
+
+        // Narrowing is never refused; the sync route, with its own confirm, saves the rest.
+        await plugin.setConfig({ ...ctx.getConfig(), sync: { ...sync, enabled: false } });
+        expect(ctx.getConfig().sync?.enabled).to.equal(false);
+        await saveSyncConfig(ctx, wider, { confirm: true });
+        expect(ctx.getConfig().sync).to.deep.include({ direction: "both" });
+      } finally {
+        await plugin.stop();
+      }
+    });
+  });
+
+  it("8: console A's host changing while sync is on is a show-mode reason", () => {
+    const sync = syncConfig({ scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
+    expect(syncChangesNeedingConfirm(sync, sync, { before: "10.0.0.1", after: "10.0.0.9" })).to.deep.equal(["console A host changed"]);
+    expect(syncChangesNeedingConfirm(sync, sync, { before: "10.0.0.1", after: " 10.0.0.1 " })).to.deep.equal([]);
+    expect(syncChangesNeedingConfirm({ ...sync, enabled: false }, { ...sync, enabled: false }, { before: "a", after: "b" })).to.deep.equal([]);
   });
 });

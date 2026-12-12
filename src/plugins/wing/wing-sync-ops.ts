@@ -26,15 +26,21 @@ const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.trim().to
  * on, master, global direction or peer console (host or port) changed while on, a strip that starts
  * syncing (or maps to another strip of B), a strip gaining an edge or any scope (processing and
  * cosmetic ones too: a scope gained on a running strip rewrites that section of the other console
- * at the next move). Empty when the change only narrows sync (or leaves it off). In show mode each
- * of these needs `confirm: true`.
+ * at the next move), or, with `hosts`, console A replaced (its host changed) while sync stays on.
+ * Empty when the change only narrows sync (or leaves it off). In show mode each of these needs
+ * `confirm: true`.
  */
-export function syncChangesNeedingConfirm(previous: WingSyncConfig | null | undefined, next: WingSyncConfig): string[] {
+export function syncChangesNeedingConfirm(
+  previous: WingSyncConfig | null | undefined,
+  next: WingSyncConfig,
+  hosts?: { before: string; after: string },
+): string[] {
   if (!next.enabled) return [];
   const before = previous ?? defaultSyncConfig();
   const reasons: string[] = [];
   if (!before.enabled) reasons.push("turns sync on");
   else {
+    if (hosts && hosts.before.trim().toLowerCase() !== hosts.after.trim().toLowerCase()) reasons.push("console A host changed");
     if (before.master !== next.master) reasons.push(`master ${before.master} -> ${next.master}`);
     if (before.direction !== next.direction) reasons.push(`direction ${before.direction} -> ${next.direction}`);
     if (peerAddress(before) !== peerAddress(next)) {
@@ -64,6 +70,23 @@ export class WingSyncConfirmRequiredError extends WingValueError {
     super(
       `Show mode is on and this sync change makes one console follow the other live (${shown}). ` +
         "Confirm with the operator, then send it again with confirm: true.",
+    );
+  }
+}
+
+/**
+ * The generic plugin config route (PUT /api/plugins/wing/config) refusing, in show mode, a change
+ * that makes one console follow the other live: that route has no `confirm`; the sync route does.
+ */
+export class WingSyncShowModeGateError extends WingValueError {
+  constructor(readonly reasons: string[]) {
+    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    const hostOnly = reasons.every((r) => r === "console A host changed");
+    super(
+      `Show mode is on and this config change makes one console follow the other live (${shown}). ` +
+        (hostOnly
+          ? "Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host."
+          : "Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config."),
     );
   }
 }
