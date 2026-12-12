@@ -25,6 +25,11 @@ import {
   addStrip,
   applyDirection,
   compareHeadline,
+  configIssueText,
+  offKeptServerSettings,
+  pausedKeysLine,
+  repeatedSuffix,
+  resyncHint as resyncHintText,
   compareTotals,
   directionArrow,
   edgeArrow,
@@ -79,8 +84,6 @@ const STATE_PILL: Record<WingSyncStatus["peer"]["state"], string> = {
 /** A compare older than this no longer describes the consoles: its badges are dropped. */
 const COMPARE_TTL_MS = 60_000;
 
-const RESYNC_HINT = "Console B changed while disconnected: run Compare, then Sync now.";
-const COMPARED_HINT = "Compared: now Sync now… to bring console B back in step.";
 
 /** Moves focus to the input a problem is about (rows carry data-sync-field="b:<strip key>"). */
 function focusField(field: string): void {
@@ -303,15 +306,23 @@ export function WingSyncTab(): JSX.Element {
     setOffQueued(true);
     await savingRef.current;
     const next = { ...(latestConfig() ?? saved), enabled: false };
+    let answered: WingSyncConfig;
     try {
-      await live.mutateAsync({ config: next, confirm: true });
+      // An OFF always succeeds: for a body the server finds invalid it answers with its current settings, turned off.
+      answered = (await live.mutateAsync({ config: next, confirm: true })).config;
     } catch {
       return; // the error is shown in the bar; the switch goes back to what the server has
     }
     setEdits((current) => (current ? { ...current, enabled: false } : current));
     resetCompare();
     setComparedAt(null);
-    setNotice(abandonedRef.current ? "Your edits were not saved: live sync was turned off." : "Live sync is off.");
+    setNotice(
+      abandonedRef.current
+        ? "Your edits were not saved: live sync was turned off."
+        : answered && offKeptServerSettings(next, answered)
+          ? "Live sync is off. The server kept its own settings."
+          : "Live sync is off.",
+    );
   }
 
   async function turnOn(): Promise<void> {
@@ -368,7 +379,9 @@ export function WingSyncTab(): JSX.Element {
   const compareDiffers = compareStrips !== null && (compareTotals(compareStrips).outOfSync > 0 || compareStrips.some((s) => s.error));
   const emphasiseCompare = needsResync && canAct && comparedAt === null;
   const emphasiseSync = canAct && !emphasiseCompare && !(compareStrips !== null && !compareDiffers);
-  const resyncHint = compareDiffers ? COMPARED_HINT : RESYNC_HINT;
+  const afterOutage = status.peer.error !== null || peerState === "error";
+  const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage });
+  const issue = configIssueText(status.configIssue);
 
   const liveError = live.isError ? plainError(live.error) : null;
   const saveError = save.isError ? plainError(save.error) : null;
@@ -423,6 +436,14 @@ export function WingSyncTab(): JSX.Element {
         <p className="sync-warning sync-stale" title={plainError(overview.error).raw ?? undefined}>
           Status stale since {formatClock(overview.dataUpdatedAt)}. {plainError(overview.error).text} Showing the last known state.
         </p>
+      )}
+      {issue && (
+        <section className="sync-warning sync-issue" aria-label="Saved sync settings were invalid">
+          <p>
+            <strong>{issue}</strong>
+          </p>
+          <p className="sync-issue__hint">Review the settings below, then save to clear this warning. Live sync stays off until you turn it on.</p>
+        </section>
       )}
       {problems.length > 0 && (
         <section className="sync-warning sync-problems" aria-label="Problems to fix">
@@ -636,6 +657,16 @@ function ConnectionCard({
   const portId = useId();
   const peer = status.peer;
   const lastError = status.lastError;
+  const [now, setNow] = useState(() => Date.now());
+  const pausedAny = (status.pausedKeys ?? []).length > 0;
+  // A pause lasts seconds: tick while one is listed so the countdown (and its end) shows without a refetch.
+  useEffect(() => {
+    if (!pausedAny) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [pausedAny]);
+  const pausedLine = pausedKeysLine(status.pausedKeys, now);
   const portErrorId = `${portId}-err`;
   const portBad = !Number.isInteger(draft.peerOscPort) || draft.peerOscPort < 1 || draft.peerOscPort > 65535;
   const [portText, setPortText] = useState<string | null>(null);
@@ -659,6 +690,11 @@ function ConnectionCard({
         Console A is the WING this server is connected to. Console B is the second WING kept in step with it.
       </p>
       {needsResync && <p className="sync-warning">{resyncHint}</p>}
+      {pausedLine && (
+        <p className="sync-paused" role="status">
+          {pausedLine}
+        </p>
+      )}
       <div className="sync-grid">
         <label className="sync-field" htmlFor={hostId}>
           <span>Host or IP address</span>
@@ -715,6 +751,14 @@ function ConnectionCard({
                 {lastError.strip ? ` · ${lastError.strip}` : ""}
               </span>{" "}
               <ErrorText message={stripLastErrorPrefix(lastError.message)} />
+              {repeatedSuffix(lastError.repeated) && (
+                <>
+                  {" "}
+                  <strong className="sync-repeated" title={`${lastError.repeated} errors in a row`}>
+                    {repeatedSuffix(lastError.repeated)}
+                  </strong>
+                </>
+              )}
             </>
           ) : (
             "none"

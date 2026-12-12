@@ -6,6 +6,7 @@ import type {
   SyncStripDirection,
   SyncStripKind,
   WingSyncConfig,
+  WingSyncPausedKey,
   WingSyncReport,
   WingSyncStrip,
   WingSyncStripStatus,
@@ -315,6 +316,50 @@ export function validateSyncConfig(config: WingSyncConfig): string[] {
 /** Console B has drifted: the top-level flag of the status wins; the peer's copy is the older place for it. */
 export function statusNeedsResync(status: { needsResync?: boolean; peer: { needsResync?: boolean } }): boolean {
   return (status.needsResync ?? status.peer.needsResync) === true;
+}
+
+/** The hint under "Needs resync": the first time (nothing compared yet) reads differently from after an outage. */
+export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean }): string {
+  if (opts.differs) return "Compared: now Sync now… to bring console B back in step.";
+  if (opts.compared) return "Compared: the consoles match. Sync now only if you want to write A over B anyway.";
+  return opts.afterOutage
+    ? "Console B changed while disconnected: run Compare, then Sync now."
+    : "Consoles have not been compared yet: run Compare, then Sync now.";
+}
+
+/** The sticky settings warning: one sentence, the server's reason after it. */
+export function configIssueText(issue: string | null | undefined): string | null {
+  const text = (issue ?? "").trim();
+  return text === "" ? null : `Saved sync settings were invalid and were disabled: ${humaniseSyncText(text)}`;
+}
+
+/** Whole seconds left until `until` (at least 1 while it is still in the future, else 0). */
+export function secondsLeft(until: string, now: number): number {
+  const t = new Date(until).getTime();
+  return Number.isNaN(t) ? 0 : Math.max(0, Math.ceil((t - now) / 1000));
+}
+
+/**
+ * The compact notice for keys the loop breaker paused: one line, "Paused 3 s: ch 1 eq.1g (loop detected)",
+ * then "+ N more". Expired keys are left out; null when nothing is paused.
+ */
+export function pausedKeysLine(paused: readonly WingSyncPausedKey[] | undefined, now: number): string | null {
+  const live = (paused ?? []).filter((p) => secondsLeft(p.until, now) > 0);
+  const first = live[0];
+  if (!first) return null;
+  const secs = Math.max(...live.map((p) => secondsLeft(p.until, now)));
+  const more = live.length > 1 ? ` + ${live.length - 1} more` : "";
+  return `Paused ${secs} s: ${first.strip} ${first.key}${more} (loop detected)`;
+}
+
+/** "×N" for a coalesced error burst, empty otherwise. */
+export function repeatedSuffix(repeated: number | undefined): string {
+  return repeated !== undefined && repeated > 1 ? `×${repeated}` : "";
+}
+
+/** True when the server answered an OFF with settings other than the ones sent (it kept its own). */
+export function offKeptServerSettings(sent: WingSyncConfig, returned: WingSyncConfig): boolean {
+  return JSON.stringify({ ...sent, enabled: false }) !== JSON.stringify({ ...returned, enabled: false });
 }
 
 /**

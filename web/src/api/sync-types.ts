@@ -43,6 +43,21 @@ export interface WingSyncStripStatus {
   error?: string;
 }
 
+export interface WingSyncLastError {
+  at: string;
+  message: string;
+  edge?: SyncEdge;
+  strip?: string;
+  /** Errors of a burst coalesced into this one (this is the latest of that many). */
+  repeated?: number;
+}
+
+export interface WingSyncPausedKey {
+  strip: string;
+  key: string;
+  until: string;
+}
+
 export interface WingSyncStatus {
   enabled: boolean;
   master: SyncSide;
@@ -60,7 +75,11 @@ export interface WingSyncStatus {
   consoleAttached: boolean;
   peerAttached: boolean;
   counters: Record<string, number>;
-  lastError: { at: string; message: string; edge?: SyncEdge; strip?: string } | null;
+  lastError: WingSyncLastError | null;
+  /** Why the stored sync settings were repaired and turned off at boot. Sticky until sync is saved. Absent on older servers. */
+  configIssue?: string | null;
+  /** Keys the loop breaker paused (not synced either way until `until`). Absent on older servers. */
+  pausedKeys?: WingSyncPausedKey[];
   strips: WingSyncStripStatus[];
 }
 

@@ -4385,6 +4385,37 @@ label.json-schema-form__field--checkbox {
   font-size: 0.85rem;
 }
 
+.sync-repeated {
+  white-space: nowrap;
+  font-size: 0.82rem;
+  color: var(--warning-text, inherit);
+}
+
+.sync-issue {
+  margin: 0 0 0.8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sync-issue p {
+  margin: 0;
+}
+
+.sync-issue__hint {
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--muted, inherit);
+}
+
+/* One compact line in the connection card; wraps rather than widening the page. */
+.sync-paused {
+  margin: 0.6rem 0 0.7rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--warning-text, var(--warning));
+  overflow-wrap: anywhere;
+}
+
 .card .sync-warning {
   margin-top: 0.6rem;
 }

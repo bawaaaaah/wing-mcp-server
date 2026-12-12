@@ -1,6 +1,12 @@
 import { expect } from "chai";
 import type { WingSyncConfig, WingSyncStripStatus } from "../../web/src/api/sync-types.js";
 import {
+  configIssueText,
+  offKeptServerSettings,
+  pausedKeysLine,
+  repeatedSuffix,
+  resyncHint,
+  secondsLeft,
   activeStripCount,
   addStrip,
   applyDirection,
@@ -301,5 +307,57 @@ describe("Sync tab model", () => {
     // numeric hour: "9:05:03 AM" in en-US, never "09:05:03 AM"; other locales follow their own habit.
     expect(formatClock(at)).to.equal(new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
     if (new Intl.DateTimeFormat().resolvedOptions().locale.startsWith("en-US")) expect(formatClock(at)).to.match(/^9:05:03/u);
+  });
+});
+
+describe("sync status additions", () => {
+  const now = Date.parse("2026-01-01T10:00:00Z");
+  const until = (ms: number): string => new Date(now + ms).toISOString();
+
+  it("resyncHint reads differently for the first time, after an outage and after a compare", () => {
+    expect(resyncHint({ compared: false, differs: false, afterOutage: false })).to.equal("Consoles have not been compared yet: run Compare, then Sync now.");
+    expect(resyncHint({ compared: false, differs: false, afterOutage: true })).to.match(/changed while disconnected/u);
+    expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.match(/^Compared: now Sync now/u);
+    expect(resyncHint({ compared: true, differs: false, afterOutage: true })).to.match(/consoles match/u);
+  });
+
+  it("configIssueText is null when empty, else the sentence with the reason", () => {
+    expect(configIssueText(null)).to.equal(null);
+    expect(configIssueText("  ")).to.equal(null);
+    expect(configIssueText("scopes: empty list")).to.equal("Saved sync settings were invalid and were disabled: scopes: empty list");
+  });
+
+  it("secondsLeft rounds up and never goes negative", () => {
+    expect(secondsLeft(until(2100), now)).to.equal(3);
+    expect(secondsLeft(until(-500), now)).to.equal(0);
+    expect(secondsLeft("nope", now)).to.equal(0);
+  });
+
+  it("pausedKeysLine is one line, with 'N more', and drops expired keys", () => {
+    expect(pausedKeysLine(undefined, now)).to.equal(null);
+    expect(pausedKeysLine([{ strip: "ch 1", key: "eq.1g", until: until(-1) }], now)).to.equal(null);
+    expect(pausedKeysLine([{ strip: "ch 1", key: "eq.1g", until: until(2500) }], now)).to.equal("Paused 3 s: ch 1 eq.1g (loop detected)");
+    expect(
+      pausedKeysLine(
+        [
+          { strip: "ch 1", key: "eq.1g", until: until(2000) },
+          { strip: "ch 2", key: "eq.1f", until: until(1000) },
+          { strip: "ch 3", key: "name", until: until(-5) },
+        ],
+        now,
+      ),
+    ).to.equal("Paused 2 s: ch 1 eq.1g + 1 more (loop detected)");
+  });
+
+  it("repeatedSuffix shows ×N only above one", () => {
+    expect(repeatedSuffix(undefined)).to.equal("");
+    expect(repeatedSuffix(1)).to.equal("");
+    expect(repeatedSuffix(12)).to.equal("×12");
+  });
+
+  it("offKeptServerSettings spots an OFF answered with other settings", () => {
+    const a = { enabled: true, peerHost: "10.0.0.2", peerOscPort: 2223, master: "A", direction: "toSlave", scopes: ["eq"], syncAll: false, strips: [] } as WingSyncConfig;
+    expect(offKeptServerSettings(a, { ...a, enabled: false })).to.equal(false);
+    expect(offKeptServerSettings(a, { ...a, enabled: false, peerHost: "10.0.0.3" })).to.equal(true);
   });
 });
