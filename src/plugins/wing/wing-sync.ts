@@ -1015,7 +1015,11 @@ export class WingSyncEngine extends EventEmitter {
     let verdict = pushed.verdict;
     // Pushed while our write was in flight: the console may still apply our write over it (or it
     // came right after): what it holds is not assumed until something says so (see ackWrite).
-    if ((verdict === "stored" || verdict === "maybe") && pushed.inFlight) this.known[side].delete(change.path);
+    // "ambiguous": the late echo of an older write after a newer one was acked (the console holds
+    // the newer value), or the operator going back to it: not known until the hold settles it.
+    // Stored, a late echo would make the next write of that value be skipped as matching
+    // (regression: mute 1, 0, 1 40 ms apart, echoes 60 ms after the ack, left B on 0 unflagged).
+    if (((verdict === "stored" || verdict === "maybe") && pushed.inFlight) || verdict === "ambiguous") this.known[side].delete(change.path);
     else this.known[side].set(change.path, change.value);
     const deferredId = `${side}|${change.path}`;
     if (verdict === "echo" && pushed.prompt && isContinuous(change.path, change.value)) {

@@ -23,6 +23,8 @@ import { saveSyncConfig, syncChangesNeedingConfirm, validateSyncConfig } from ".
 import { WingQueueOverflowError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 
 type Value = number | string;
+/** A console's echo lag after the ack well past a write's round trip (the sixth review's replays use 60 ms). */
+const SYNC_LATE_ECHO_MS = 60;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A console behind a serial FIFO client: one request at a time, `latency` ms each, in order. */
@@ -1024,8 +1026,11 @@ describe("wing sync (fifth review)", () => {
     engine.stop();
   });
 
-  /** Random moves on both consoles for `ms`; returns where they ended and the flag. */
-  async function fuzzRun(seed: number, echo: "none" | "before" | "after", master: "A" | "B", roundB: boolean) {
+  /**
+   * Random moves on both consoles for `ms`; returns where they ended and the flag. "late": echoes
+   * pushed SYNC_LATE_ECHO_MS after the ack, past the next write of a key moved quickly.
+   */
+  async function fuzzRun(seed: number, echo: "none" | "before" | "after" | "late", master: "A" | "B", roundB: boolean) {
     let x = seed;
     const rnd = () => (x = (x * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32;
     const keys = ["/ch/1/fdr", "/ch/1/mute", "/ch/1/eq/1g", "/ch/1/eq/1f", "/ch/1/dyn/thr"];
@@ -1033,8 +1038,8 @@ describe("wing sync (fifth review)", () => {
     for (const c of [A, B]) {
       c.latency = 1 + Math.floor(rnd() * 8);
       c.echo = echo !== "none";
-      if (echo === "after") {
-        c.echoAfterAckMs = 3;
+      if (echo === "after" || echo === "late") {
+        c.echoAfterAckMs = echo === "late" ? SYNC_LATE_ECHO_MS : 3;
         c.echoCurrent = true;
       }
       for (const k of keys) c.state.set(k, k.endsWith("mute") ? 0 : k.endsWith("1f") ? 1000 : -10);
@@ -1066,7 +1071,7 @@ describe("wing sync (fifth review)", () => {
   it("1: fuzz, consoles that echo or not, before or after the ack, one rounding: any divergence comes with needsResync", async function () {
     this.timeout(30_000);
     const runs = [];
-    for (const echo of ["none", "before", "after"] as const)
+    for (const echo of ["none", "before", "after", "late"] as const)
       for (const master of ["A", "B"] as const)
         for (const roundB of echo === "none" ? [false] : [false, true])
           for (let i = 0; i < 12; i++) runs.push(fuzzRun(7 + i * 7919 + (master === "B" ? 1 : 0), echo, master, roundB));
@@ -1431,5 +1436,38 @@ describe("wing sync (fuzz under load): any divergence comes with needsResync", (
     await wait(20);
     const { apart, status } = await settle(r, true);
     expect(apart, `needsResync ${status.needsResync}`).to.deep.equal([]);
+  });
+});
+
+describe("wing sync (sixth review)", () => {
+  /** Where `path` ended on each console, and the flag, after `moves` on A `gapMs` apart; echoes `lagMs` after the ack. */
+  async function lateEcho(path: string, moves: Value[], gapMs: number, lagMs: number) {
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 30 });
+    for (const c of [A, B]) {
+      c.latency = 2;
+      c.echoAfterAckMs = lagMs;
+    }
+    await engine.status({ compare: true });
+    for (const v of moves) {
+      A.operator(path, v);
+      await wait(gapMs);
+    }
+    await wait(900);
+    await engine.flushPending();
+    const status = await engine.status({ compare: false });
+    engine.stop();
+    return { a: A.state.get(path), b: B.state.get(path), status };
+  }
+
+  it("1: the late echo of an older write, after a newer one was acked, does not set what the console holds (no write skipped on it)", async function () {
+    this.timeout(10_000);
+    // Regression: the echo of mute 1 came after the ack of mute 0 and was stored as what B holds:
+    // the next write of mute 1 was skipped as matching (A = 1, B = 0, needsResync false).
+    const runs = await Promise.all([
+      lateEcho("/ch/1/mute", [1, 0, 1], 40, SYNC_LATE_ECHO_MS),
+      lateEcho("/ch/1/fdr", [-5, -5.1, -5], 40, SYNC_LATE_ECHO_MS),
+    ]);
+    for (const r of runs) expect(r.a === r.b || r.status.needsResync, `A ${r.a} B ${r.b}`).to.equal(true);
+    expect(runs.map((r) => r.status.counters.skippedMatching)).to.deep.equal([0, 0]);
   });
 });
