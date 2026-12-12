@@ -9,7 +9,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { expect } from "chai";
 import { registerWingTools } from "../../../src/plugins/wing/tools/index.js";
-import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingWriteJournal } from "../../../src/plugins/wing/wing-write-journal.js";
 
@@ -40,6 +40,8 @@ const PER_KEY: Record<string, string> = {
   wing_channel_copy: "refuses on the destination strip",
   wing_channel_swap: "refuses on both strips",
   wing_sync_now: "refuses a real run without confirm itself (a dry run needs none)",
+  wing_sync_configure: "refuses a change that makes more follow live (sync on, master/direction, audible scopes)",
+  wing_sync_strip_set: "refuses a strip that starts syncing or gains an edge or audible scope",
   wing_undo: "refuses when the batch holds an audible entry",
   wing_wlive_format_sd_card: "refuses without confirm:true itself, show mode or not",
 };
@@ -56,8 +58,6 @@ const INAUDIBLE: Record<string, string> = {
   wing_bridge_configure: "server-side bridge settings",
   wing_bridge_set_safes: "server-side bridge safes",
   wing_bridge_set_profiles: "server-side bridge profiles",
-  wing_sync_configure: "server-side sync settings (writes nothing to a console)",
-  wing_sync_strip_set: "server-side per-strip sync override",
   wing_set_autosave_config: "console autosave interval",
   wing_save_to_flash: "persists current state, changes no value",
   wing_clear_link_errors: "resets AES50 error counters",
@@ -76,6 +76,9 @@ const AUDIBLE_CALLS: Record<string, Record<string, unknown>> = {
   wing_set: { path: "/ch/1/fdr", value: -10 },
   wing_bulk_set: { baseNode: "/ch/1", assignments: { fdr: -10, mute: 1 } },
   wing_bus_set_mono: { type: "bus", index: 1, mono: true },
+  // showModeConfig() has sync on (ch/aux, processing scopes), so each of these makes more follow live.
+  wing_sync_configure: { direction: "both" },
+  wing_sync_strip_set: { kind: "bus", a: 1 },
 };
 
 function throwingProxy(label: string): never {
@@ -132,6 +135,7 @@ function showModeConfig(): WingConfig {
     showMode: true,
     boxMap: {},
     ...bridgeConfigDefaults(),
+    sync: WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", syncAll: true }),
   };
 }
 

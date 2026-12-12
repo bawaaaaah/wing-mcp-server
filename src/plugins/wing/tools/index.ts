@@ -445,6 +445,9 @@ const SHOW_MODE_EXEMPT_TOOLS = new Set([
   "wing_channel_copy",
   "wing_channel_swap",
   "wing_sync_now",
+  // Refuse a settings change that makes more follow live (see syncChangesNeedingConfirm).
+  "wing_sync_configure",
+  "wing_sync_strip_set",
   "wing_undo",
   // Requires confirm: true always, show mode or not.
   "wing_wlive_format_sd_card",
@@ -460,8 +463,6 @@ const SHOW_MODE_EXEMPT_TOOLS = new Set([
   "wing_bridge_configure",
   "wing_bridge_set_safes",
   "wing_bridge_set_profiles",
-  "wing_sync_configure",
-  "wing_sync_strip_set",
   "wing_set_autosave_config",
   "wing_save_to_flash",
   "wing_clear_link_errors",

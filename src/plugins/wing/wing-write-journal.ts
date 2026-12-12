@@ -149,6 +149,15 @@ export class WingWriteJournal {
     }
   }
 
+  /**
+   * Runs `fn` with no batch open, even when called from inside one. Anything long-lived created
+   * here (a client, its sockets, timers) keeps that empty scope: created inside a tool's batch, it
+   * would otherwise record its later writes into that batch, long after the tool call returned.
+   */
+  outsideBatch<T>(fn: () => T): T {
+    return this.scope.exit(fn);
+  }
+
   /** The batch open in the current async scope, if any. */
   currentBatch(): WingJournalBatch | undefined {
     return this.scope.getStore();

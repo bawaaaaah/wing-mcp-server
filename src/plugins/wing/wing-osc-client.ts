@@ -69,6 +69,11 @@ export interface WingBulkSetOptions {
   verifyText?: boolean;
   /** Previous values the caller already read, so journaling does not read them again. */
   knownPrevious?: Record<string, number | string | null>;
+  /**
+   * false: never record into the journal batch of the current async scope (no previous-value
+   * reads either), only note the keys as changed. For writes no tool call made, such as live sync.
+   */
+  journal?: boolean;
 }
 
 export interface WingNodeDescription {
@@ -412,7 +417,7 @@ export class WingOscClient extends EventEmitter {
     for (const [key, value] of textKeys) {
       assertStringFits(joinNodePath(baseNode, key), value);
     }
-    const journalEntries = this.journal?.currentBatch()
+    const journalEntries = opts.journal !== false && this.journal?.currentBatch()
       ? await this.readPreviousValues(baseNode, assignments, opts.knownPrevious)
       : null;
     const ack = await this.sendBulkSet(baseNode, assignments);

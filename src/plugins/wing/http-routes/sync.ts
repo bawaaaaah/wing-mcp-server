@@ -3,14 +3,25 @@
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 //
 // Like the other dashboard writes, these routes bypass show mode (see the note in docs/bridge.md),
-// with one exception: POST /sync/now with `dryRun` false requires `confirm: true` in the body when
-// showMode is on, because it rewrites whole strips on a console.
+// with two exceptions, both answered 403 without `confirm: true` in the body while showMode is on:
+// - POST /sync/now with `dryRun` false: it rewrites whole strips on a console;
+// - PUT /sync/config when the change makes more follow live (sync turned on, master or direction
+//   changed, a strip starting to sync, a new edge or audible scope; see syncChangesNeedingConfirm).
+//   `confirm` rides in the config body itself and is never persisted.
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
 import { WingValueError } from "../wing-errors.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { describeSyncIssues, readSyncConfig, readSyncStatus, runSyncNow, saveSyncConfig, SYNC_NOW_SHAPE } from "../wing-sync-ops.js";
+import {
+  describeSyncIssues,
+  readSyncConfig,
+  readSyncStatus,
+  runSyncNow,
+  saveSyncConfig,
+  SYNC_NOW_SHAPE,
+  WingSyncConfirmRequiredError,
+} from "../wing-sync-ops.js";
 
 const SyncNowBody = z.object(SYNC_NOW_SHAPE);
 
@@ -25,9 +36,17 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
   });
 
   router.put("/sync/config", express.json(), async (req: Request, res: Response) => {
+    const body: unknown = req.body ?? {};
+    const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
+    const { confirm, ...fields } = isObject ? (body as Record<string, unknown>) : {};
+    const candidate = isObject ? fields : body;
     try {
-      res.json({ config: await saveSyncConfig(ctx, req.body ?? {}) });
+      res.json({ config: await saveSyncConfig(ctx, candidate, { confirm: confirm === true }) });
     } catch (err) {
+      if (err instanceof WingSyncConfirmRequiredError) {
+        res.status(403).json({ error: err.message, reasons: err.reasons });
+        return;
+      }
       res.status(err instanceof WingValueError ? 400 : 500).json({ error: err instanceof Error ? err.message : String(err) });
     }
   });

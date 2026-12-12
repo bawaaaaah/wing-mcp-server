@@ -121,12 +121,59 @@ describe("wing sync tools", () => {
     });
     const tools = captureTools(rig.ctx);
     const refused = await tools.get("wing_sync_now")!({}, {});
+    expect(refused.content[0]?.text).to.match(/Show mode is on/);
     expect(refused.isError).to.equal(true);
     expect(refused.content[0]?.text).to.match(/Show mode is on/);
     expect(rig.B.state.get("/ch/1/eq/1g")).to.equal(0);
     expect((await tools.get("wing_sync_now")!({ dryRun: true }, {})).isError).to.equal(undefined);
     expect((await tools.get("wing_sync_now")!({ confirm: true }, {})).isError).to.equal(undefined);
     expect(rig.B.state.get("/ch/1/eq/1g")).to.equal(3);
+  });
+});
+
+describe("wing sync tools: show mode", () => {
+  it("wing_sync_configure and wing_sync_strip_set need confirm when the change makes more follow live", async () => {
+    const rig = makeRig(true);
+    const tools = captureTools(rig.ctx);
+    const call = (name: string, args: Record<string, unknown>) => tools.get(name)!(args, {});
+    const refuse = async (name: string, args: Record<string, unknown>) => {
+      const before = rig.config().sync;
+      const out = await call(name, args);
+      expect(out.isError, `${name} ${JSON.stringify(args)}`).to.equal(true);
+      expect(out.content[0]?.text).to.match(/Show mode is on/);
+      expect(rig.config().sync, "nothing saved").to.deep.equal(before);
+      expect((await call(name, { ...args, confirm: true })).isError, "confirmed").to.equal(undefined);
+    };
+
+    // Settings while off: nothing follows, no confirm.
+    expect((await call("wing_sync_configure", { peerHost: "10.0.0.2", scopes: ["eq"] })).isError).to.equal(undefined);
+    expect((await call("wing_sync_strip_set", { kind: "ch", a: 1 })).isError).to.equal(undefined);
+    await refuse("wing_sync_configure", { enabled: true });
+    await refuse("wing_sync_configure", { direction: "both" });
+    await refuse("wing_sync_configure", { master: "B" });
+    await refuse("wing_sync_strip_set", { kind: "ch", a: 2 });
+    await refuse("wing_sync_strip_set", { kind: "ch", a: 1, scopes: ["eq", "fader"] });
+    await refuse("wing_sync_configure", { scopes: ["eq", "mute"] });
+    // Narrowing, or a processing scope, needs none.
+    expect((await call("wing_sync_strip_set", { kind: "ch", a: 1, scopes: ["eq"] })).isError).to.equal(undefined);
+    expect((await call("wing_sync_configure", { scopes: ["eq", "dyn"] })).isError).to.equal(undefined);
+    expect((await call("wing_sync_strip_set", { kind: "ch", a: 2, remove: true })).isError).to.equal(undefined);
+    expect((await call("wing_sync_configure", { enabled: false })).isError).to.equal(undefined);
+  });
+
+  it("refuses console A's own address as the peer", async () => {
+    const rig = makeRig();
+    const tools = captureTools(rig.ctx);
+    const out = await tools.get("wing_sync_configure")!({ enabled: true, peerHost: " 127.0.0.1 " }, {});
+    expect(out.isError).to.equal(true);
+    expect(out.content[0]?.text).to.match(/must differ/);
+  });
+
+  it("bounds the strips of wing_sync_now by the count of their kind", async () => {
+    const { SyncStripRefSchema } = await import("../../../src/plugins/wing/wing-sync-ops.js");
+    expect(SyncStripRefSchema.safeParse({ kind: "aux", a: 9 }).success).to.equal(false);
+    expect(SyncStripRefSchema.safeParse({ kind: "ch", a: 40 }).success).to.equal(true);
+    expect(SyncStripRefSchema.safeParse({ kind: "ch", a: 41 }).success).to.equal(false);
   });
 });
 
@@ -193,6 +240,35 @@ describe("wing sync routes", () => {
     expect(rig.config().sync?.peerHost).to.equal("10.0.0.2");
   });
 
+  it("PUT /sync/config in show mode answers 403 without confirm for a change that makes more follow, and never stores confirm", async () => {
+    await start(true);
+    const refused = await send("PUT", "/sync/config", syncBody());
+    expect(refused.status).to.equal(403);
+    expect(refused.body.error).to.match(/Show mode is on/);
+    expect(refused.body.reasons).to.include("turns sync on");
+    expect(rig.config().sync).to.equal(undefined);
+    const ok = await send("PUT", "/sync/config", syncBody({ confirm: true }));
+    expect(ok.status).to.equal(200);
+    expect(rig.config().sync).to.not.have.property("confirm");
+    // Same settings again, or narrower ones: no confirm needed.
+    expect((await send("PUT", "/sync/config", syncBody())).status).to.equal(200);
+    expect((await send("PUT", "/sync/config", syncBody({ strips: [] }))).status).to.equal(200);
+    expect((await send("PUT", "/sync/config", syncBody({ scopes: ["eq", "fader"] }))).status).to.equal(403);
+    // Validation comes first.
+    expect((await send("PUT", "/sync/config", syncBody({ peerHost: "127.0.0.1" }))).status).to.equal(400);
+    expect((await send("PUT", "/sync/config", syncBody({ scopes: [] }))).status).to.equal(400);
+  });
+
+  it("POST /sync/now refuses a strip index past its kind's count", async () => {
+    await start(false);
+    expect((await send("POST", "/sync/now", { dryRun: true, strips: [{ kind: "aux", a: 9 }] })).status).to.equal(400);
+  });
+
+  it("GET /sync reports peer.needsResync", async () => {
+    await start(false);
+    expect((await send("GET", "/sync")).body.status.peer).to.include({ needsResync: false });
+  });
+
   it("POST /sync/now returns the report; dryRun writes nothing; a bad body is 400", async () => {
     await start(false);
     await send("PUT", "/sync/config", syncBody());
@@ -207,7 +283,7 @@ describe("wing sync routes", () => {
 
   it("POST /sync/now needs confirm for a real run in show mode only", async () => {
     await start(true);
-    await send("PUT", "/sync/config", syncBody());
+    expect((await send("PUT", "/sync/config", syncBody({ confirm: true }))).status).to.equal(200);
     expect((await send("POST", "/sync/now", {})).status).to.equal(403);
     expect((await send("POST", "/sync/now", { dryRun: true })).status).to.equal(200);
     expect((await send("POST", "/sync/now", { confirm: true })).status).to.equal(200);

@@ -251,6 +251,7 @@ export class WingPlugin implements McpPlugin {
     }
     this.cache.applyChange({ path: change.path, value: change.value, raw: change.raw });
     this.bridge.onParamChange(change);
+    // With `shadow` (the "$" push, value after DCA/mute groups), which the engine ignores.
     this.syncEngine.handleChange("A", change);
     this.eventBus.publish({
       pluginId: this.id,
@@ -378,7 +379,10 @@ export class WingPlugin implements McpPlugin {
   }
 
   private serialized(fn: () => Promise<void>): Promise<void> {
-    const run = this.configChain.then(fn);
+    // Outside any journal batch: a config change may come from a tool call (wing_sync_configure),
+    // and the clients, subscriptions and timers built here would otherwise inherit that call's
+    // AsyncLocalStorage scope and record their writes into its batch for as long as they live.
+    const run = this.configChain.then(() => this.journal.outsideBatch(fn));
     // A failed step must not wedge every later one behind a rejected promise.
     this.configChain = run.catch(() => undefined);
     return run;

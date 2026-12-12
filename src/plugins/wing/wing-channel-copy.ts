@@ -75,9 +75,17 @@ export interface KeyDiff {
   next: number | string;
 }
 
-export function diffTransfer(target: Dump, planned: Record<string, number | string>): KeyDiff[] {
+/**
+ * The planned keys whose value differs from the target's. `same` defaults to `valuesMatch` (within
+ * the console's quantization, as a channel copy wants); two-console sync passes an exact comparison.
+ */
+export function diffTransfer(
+  target: Dump,
+  planned: Record<string, number | string>,
+  same: (next: number | string, current: number | string | null) => boolean = (next, current) => valuesMatch(next, current),
+): KeyDiff[] {
   return Object.entries(planned)
-    .filter(([key, next]) => !valuesMatch(next, target[key] ?? null))
+    .filter(([key, next]) => !same(next, target[key] ?? null))
     .map(([key, next]) => ({ key, current: target[key] ?? null, next }));
 }
 

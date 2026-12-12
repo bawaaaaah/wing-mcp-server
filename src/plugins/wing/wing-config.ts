@@ -160,6 +160,8 @@ export const WingSyncConfigSchema = z
       issue(["peerOscPort"], `peerOscPort must be an integer between 1 and 65535 (got ${sync.peerOscPort}).`);
     }
     if (sync.enabled && !sync.peerHost.trim()) issue(["peerHost"], "The second console's host is required to enable sync.");
+    // An empty list would leave the strip (or every inheriting strip) listed but silently inert.
+    if (sync.scopes.length === 0) issue(["scopes"], "At least one scope is required (to stop a strip syncing, use direction off or enabled false).");
     // One strip of A feeds one strip of B: two entries on either side would write the same strip twice.
     const seenA = new Set<string>();
     const seenB = new Set<string>();
@@ -168,6 +170,9 @@ export const WingSyncConfigSchema = z
       const b = strip.b ?? strip.a;
       if (strip.a > max) issue(["strips", i, "a"], `${strip.kind} index must be 1..${max} (got ${strip.a}).`);
       if (b > max) issue(["strips", i, "b"], `${strip.kind} index must be 1..${max} (got ${b}).`);
+      if (Array.isArray(strip.scopes) && strip.scopes.length === 0) {
+        issue(["strips", i, "scopes"], `${strip.kind} ${strip.a}: at least one scope is required (or "inherit").`);
+      }
       const keyA = `${strip.kind}:${strip.a}`;
       const keyB = `${strip.kind}:${b}`;
       if (seenA.has(keyA)) issue(["strips", i, "a"], `${strip.kind} ${strip.a} on console A is listed twice.`);
@@ -177,6 +182,17 @@ export const WingSyncConfigSchema = z
     }
   });
 export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
+
+/**
+ * Sync enabled towards console A itself (peerHost = host): every write would be pushed back as an
+ * operator move of the "other" console. Compared trimmed and case-insensitively; null when fine.
+ */
+export function syncPeerHostClash(host: string, sync: Pick<WingSyncConfig, "enabled" | "peerHost"> | undefined): string | null {
+  if (!sync?.enabled) return null;
+  const peer = sync.peerHost.trim().toLowerCase();
+  if (!peer || peer !== host.trim().toLowerCase()) return null;
+  return "The second console's host (peerHost) must differ from this server's console host.";
+}
 
 /** The sync settings with every default applied (sync off), for a config saved before they existed. */
 export function defaultSyncConfig(): WingSyncConfig {
@@ -248,6 +264,8 @@ export const WingConfigSchema = z
       }
     }
     if (config.bridgeEnabled) refineBridge(config, ctx);
+    const clash = syncPeerHostClash(config.host, config.sync);
+    if (clash) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sync", "peerHost"], message: clash });
     const ids = new Set<string>();
     for (const [i, profile] of config.bridgeProfiles.entries()) {
       if (ids.has(profile.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bridgeProfiles", i, "id"], message: `Duplicate profile id "${profile.id}".` });

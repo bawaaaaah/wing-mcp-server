@@ -3,11 +3,11 @@
 // None of this touches wing-sync.ts's logic; the engine is reached only through `ctx.sync`.
 
 import { z } from "zod";
-import { SYNC_STRIP_KINDS, WingSyncConfigSchema, defaultSyncConfig } from "./wing-config.js";
+import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, defaultSyncConfig, syncPeerHostClash } from "./wing-config.js";
 import type { SyncDirection, SyncScope, SyncStripKind, WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { WingValueError } from "./wing-errors.js";
 import type { WingPluginContext } from "./wing-plugin.js";
-import type { SyncEdge, WingSyncReport, WingSyncStatus } from "./wing-sync.js";
+import { listSyncedStrips, type SyncEdge, type WingSyncReport, type WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 
 /** The stored sync settings, or null when none were ever saved. */
@@ -19,25 +19,93 @@ export function describeSyncIssues(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".") || "sync"}: ${i.message}`).join("; ");
 }
 
-/** Validates a whole sync config (WingValueError naming each problem) and persists it. */
-export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown): Promise<WingSyncConfig> {
+/** Scopes whose keys change what is heard (the others are processing a slave already follows, or cosmetic). */
+const AUDIBLE_SYNC_SCOPES: ReadonlySet<SyncScope> = new Set<SyncScope>(["fader", "mute", "sends", "mains", "pan", "preamp", "inserts"]);
+
+/**
+ * What going from `previous` to `next` would newly carry between the consoles, live: sync turned
+ * on, master or global direction changed, a strip that starts syncing (or maps to another strip of
+ * B), a strip gaining an edge or an audible scope. Empty when the change only narrows sync (or
+ * leaves it off). In show mode each of these needs `confirm: true`.
+ */
+export function syncChangesNeedingConfirm(previous: WingSyncConfig | null | undefined, next: WingSyncConfig): string[] {
+  if (!next.enabled) return [];
+  const before = previous ?? defaultSyncConfig();
+  const reasons: string[] = [];
+  if (!before.enabled) reasons.push("turns sync on");
+  else {
+    if (before.master !== next.master) reasons.push(`master ${before.master} -> ${next.master}`);
+    if (before.direction !== next.direction) reasons.push(`direction ${before.direction} -> ${next.direction}`);
+  }
+  const old = new Map(listSyncedStrips(before.enabled ? before : undefined).map((s) => [`${s.kind}:${s.a}`, s]));
+  for (const s of listSyncedStrips(next)) {
+    const label = `${s.kind} ${s.a}`;
+    const was = old.get(`${s.kind}:${s.a}`);
+    if (!was || was.b !== s.b) {
+      reasons.push(`${label} starts syncing to ${s.kind} ${s.b}`);
+      continue;
+    }
+    const edges = s.edges.filter((e) => !was.edges.includes(e));
+    if (edges.length > 0) reasons.push(`${label} gains ${edges.join(", ")}`);
+    const scopes = s.scopes.filter((sc) => AUDIBLE_SYNC_SCOPES.has(sc) && !was.scopes.includes(sc));
+    if (scopes.length > 0) reasons.push(`${label} gains ${scopes.join(", ")}`);
+  }
+  return reasons;
+}
+
+/** A sync change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
+export class WingSyncConfirmRequiredError extends WingValueError {
+  constructor(readonly reasons: string[]) {
+    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    super(
+      `Show mode is on and this sync change makes one console follow the other live (${shown}). ` +
+        "Confirm with the operator, then send it again with confirm: true.",
+    );
+  }
+}
+
+/** Validates a whole sync config: the schema, and console B not being console A. WingValueError names each problem. */
+export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): WingSyncConfig {
   const parsed = WingSyncConfigSchema.safeParse(candidate);
   if (!parsed.success) throw new WingValueError(describeSyncIssues(parsed.error));
-  await ctx.updateConfig({ sync: parsed.data });
+  const clash = syncPeerHostClash(ctx.getConfig().host, parsed.data);
+  if (clash) throw new WingValueError(`peerHost: ${clash}`);
   return parsed.data;
+}
+
+/**
+ * Validates and persists a whole sync config. In show mode a change that newly carries anything
+ * between the consoles (see `syncChangesNeedingConfirm`) is refused unless `confirm`.
+ */
+export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
+  const next = validateSyncConfig(ctx, candidate);
+  if (ctx.getConfig().showMode && opts.confirm !== true) {
+    const reasons = syncChangesNeedingConfirm(readSyncConfig(ctx), next);
+    if (reasons.length > 0) throw new WingSyncConfirmRequiredError(reasons);
+  }
+  await ctx.updateConfig({ sync: next });
+  return next;
 }
 
 export const SYNC_EDGES = ["A->B", "B->A"] as const;
 
+const MAX_STRIP_INDEX = Math.max(...Object.values(SYNC_STRIP_COUNTS));
+
 export const SYNC_STRIP_REF_SHAPE = {
   kind: z.enum(SYNC_STRIP_KINDS),
-  a: z.number().int().min(1),
+  a: z.number().int().min(1).max(MAX_STRIP_INDEX).describe("Index on console A (ch 1-40, aux 1-8, bus 1-16, main 1-4, mtx 1-8)."),
 };
+
+/** A strip of console A, its index within the count of its kind. */
+export const SyncStripRefSchema = z.object(SYNC_STRIP_REF_SHAPE).superRefine((ref, ctx) => {
+  const max = SYNC_STRIP_COUNTS[ref.kind];
+  if (ref.a > max) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["a"], message: `${ref.kind} index must be 1..${max} (got ${ref.a}).` });
+});
 
 export const SYNC_NOW_SHAPE = {
   edge: z.enum(SYNC_EDGES).optional(),
   dryRun: z.boolean().optional(),
-  strips: z.array(z.object(SYNC_STRIP_REF_SHAPE)).optional(),
+  strips: z.array(SyncStripRefSchema).optional(),
   confirm: z.boolean().optional(),
 };
 
@@ -74,12 +142,14 @@ export interface SyncConfigureInput {
   direction?: SyncDirection | undefined;
   scopes?: SyncScope[] | undefined;
   syncAll?: boolean | undefined;
+  confirm?: boolean | undefined;
 }
 
 export async function configureSync(ctx: WingPluginContext, input: SyncConfigureInput): Promise<WingSyncConfig> {
+  const { confirm, ...fields } = input;
   const next: Record<string, unknown> = { ...(readSyncConfig(ctx) ?? defaultSyncConfig()) };
-  for (const [k, v] of Object.entries(input)) if (v !== undefined) next[k] = v;
-  return saveSyncConfig(ctx, next);
+  for (const [k, v] of Object.entries(fields)) if (v !== undefined) next[k] = v;
+  return saveSyncConfig(ctx, next, { confirm });
 }
 
 export interface SyncStripSetInput {
@@ -90,15 +160,16 @@ export interface SyncStripSetInput {
   direction?: WingSyncStrip["direction"] | undefined;
   scopes?: WingSyncStrip["scopes"] | undefined;
   remove?: boolean | undefined;
+  confirm?: boolean | undefined;
 }
 
 export async function setSyncStrip(ctx: WingPluginContext, input: SyncStripSetInput): Promise<WingSyncConfig> {
   const current = readSyncConfig(ctx) ?? defaultSyncConfig();
   const others = current.strips.filter((s) => !(s.kind === input.kind && s.a === input.a));
-  if (input.remove) return saveSyncConfig(ctx, { ...current, strips: others });
+  if (input.remove) return saveSyncConfig(ctx, { ...current, strips: others }, { confirm: input.confirm });
   const existing = current.strips.find((s) => s.kind === input.kind && s.a === input.a);
   const entry: Record<string, unknown> = { ...(existing ?? { direction: "inherit", scopes: "inherit" }), kind: input.kind, a: input.a };
   for (const k of ["b", "enabled", "direction", "scopes"] as const) if (input[k] !== undefined) entry[k] = input[k];
   const strips = existing ? current.strips.map((s) => (s === existing ? entry : s)) : [...current.strips, entry];
-  return saveSyncConfig(ctx, { ...current, strips });
+  return saveSyncConfig(ctx, { ...current, strips }, { confirm: input.confirm });
 }

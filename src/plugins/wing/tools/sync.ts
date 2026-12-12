@@ -27,7 +27,8 @@ function describeConfig(sync: WingSyncConfig | null): string {
 function describeStatus(st: WingSyncStatus): string {
   const lines = [
     `Sync ${st.enabled ? "ON" : "off"}, master ${st.master}; peer ${st.peer.host}:${st.peer.port} ${st.peer.state}` +
-      `${st.peer.error ? ` (${st.peer.error})` : ""}; consoles attached: A ${st.consoleAttached}, B ${st.peerAttached}`,
+      `${st.peer.error ? ` (${st.peer.error})` : ""}; consoles attached: A ${st.consoleAttached}, B ${st.peerAttached}` +
+      `${st.peer.needsResync ? "\nResync needed: console B came back after an error; run wing_sync_now (dryRun first)." : ""}`,
     `Counters: ${st.counters.changesSeen} seen, ${st.counters.writes} writes, ${st.counters.keysWritten} keys, ` +
       `${st.counters.echoesIgnored} echoes ignored, ${st.counters.dropped} dropped, ${st.counters.errors} errors`,
   ];
@@ -75,14 +76,17 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
   server.registerTool(
     "wing_sync_configure",
     {
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       title: "Wing: Configure two-console sync",
       description:
         "Changes the global sync settings (only the fields given; strips are kept) and persists them. `master` is the " +
         `console (A = this server's, B = the peer) whose settings win. \`direction\`: ${DIRECTION_HELP} ` +
         "`scopes`: which sections follow (default eq, dyn, gate, filters; preamp/gain only if you add it). " +
         "`syncAll`: every channel and aux follows the globals. Per-strip exceptions: wing_sync_strip_set. " +
-        "Turning sync on needs `peerHost`. Does not copy anything by itself: see wing_sync_now.",
+        "Turning sync on needs `peerHost` (not this server's own console). Does not copy anything by itself (see " +
+        "wing_sync_now), but from then on live changes follow: in show mode, a change that turns sync on, changes " +
+        "master or direction, makes a strip start syncing or adds an audible scope (fader, mute, sends, mains, pan, " +
+        "preamp, inserts) needs `confirm: true`.",
       inputSchema: {
         enabled: z.boolean().optional(),
         peerHost: z.string().optional().describe("Console B's address."),
@@ -91,6 +95,7 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         direction: z.enum(SYNC_DIRECTIONS).optional().describe(DIRECTION_HELP),
         scopes: z.array(z.enum(SYNC_SCOPES)).optional(),
         syncAll: z.boolean().optional(),
+        confirm: z.boolean().optional().describe("Required in show mode when the change makes more follow live (see above)."),
       },
     },
     (input) =>
@@ -103,13 +108,15 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
   server.registerTool(
     "wing_sync_strip_set",
     {
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       title: "Wing: Set a per-strip sync override",
       description:
         "Adds, updates or (`remove: true`) deletes the override of one strip, identified by `kind` and `a` (its index " +
         "on console A). A listed strip syncs even without syncAll; `enabled: false` excludes it. `b` is the index on " +
         "console B (default: same). `direction`: inherit (global), toSlave (master -> slave), toMaster (slave -> master), " +
-        "both (last write wins) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value. Persisted.",
+        "both (last write wins) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value. Persisted. " +
+        "In show mode, a change that makes the strip start syncing, gain a direction or an audible scope (fader, mute, " +
+        "sends, mains, pan, preamp, inserts) needs `confirm: true`.",
       inputSchema: {
         kind: z.enum(SYNC_STRIP_KINDS),
         a: z.number().int().min(1),
@@ -118,6 +125,7 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         direction: z.enum(["inherit", ...SYNC_DIRECTIONS, "off"]).optional(),
         scopes: z.union([z.literal("inherit"), z.array(z.enum(SYNC_SCOPES))]).optional(),
         remove: z.boolean().optional().describe("Delete the override instead."),
+        confirm: z.boolean().optional().describe("Required in show mode when the change makes more follow live (see above)."),
       },
     },
     (input) =>
