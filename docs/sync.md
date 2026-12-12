@@ -249,7 +249,13 @@ not chase each other.
 `GET /api/plugins/wing/sync` / `wing_sync_status` return, besides the settings and counters:
 `needsResync`, `peer.needsResync` and `resyncReason` (above), `configIssue` (string or null, sticky, see
 Validation), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
-(`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset). A strip is always named
+(`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset), and `consoles`, what sync
+has seen each console do with its writes (learned again when it is attached): `{ A: { pushesBack,
+silent, lastEchoLagMs, lastEchoBeforeAck }, B: { ... } }`. `pushesBack`: seen to push our writes
+back; `silent`: seen to leave one unanswered; `lastEchoLagMs`: how long after its acknowledgement the
+last echo came, or, when it came before it (`lastEchoBeforeAck` true), how long after the write was
+sent (null: no echo yet). `wing_sync_status` prints them on its `Echo:` line; the dashboard does not
+show them yet. A strip is always named
 the same way, by its kind and index on console A, `"ch 1"`, whichever console a write went to (in
 `lastError.strip`, `pausedKeys[].strip` and the loop breaker's message); the message itself names
 the address written (`/ch/5: VALUE ERROR` for console B's ch 5).
@@ -279,8 +285,11 @@ the address written (`/ch/5: VALUE ERROR` for console B's ch 5).
     write, no conflict, no flag); if it came while the write was on its way, it is counted as a
     conflict and `needsResync` is set instead.
   - An operator who, on a console that does not echo, sets a control to exactly the value sync just
-    wrote to it within 150 ms makes sync take that console for one that echoes (harmless in itself:
-    the values are equal; the near-reaction rule then applies there as above).
+    wrote to it within 150 ms makes sync take that console for one that echoes (on a console already
+    seen to leave a write unanswered, only after a second such coincidence, for another write). The
+    values are equal, but the near-reaction rule then applies there as above: the operator's nudges
+    right after a sync write are dropped until a write goes unanswered, which then sets
+    `needsResync` (unless a verified check came in between).
 - After a write that timed out, an operator setting the very value of that write on the target
   console within 3 s, before any other move of that control there, is taken for its late echo and
   not carried (`needsResync` is set anyway). Without an echo from the console, an operator going
@@ -293,6 +302,20 @@ the address written (`/ch/5: VALUE ERROR` for console B's ch 5).
   slow, far loop would go on: stop it by turning sync off); two people alternating on one control
   (a mute toggled on each console), each within 100 ms of the other's move landing, six times in a
   row, would be taken for a loop and the key paused 3 s.
+- **Rounding creep** (`both`): two consoles that store a level on grids offset from each other (both
+  in 0.05 dB steps, one on x.x00, the other on x.x25) each land a carried move up to 0.025 dB off.
+  A control moved back and forth between the consoles can creep by that much a hop, and the
+  difference left at the end (under half a step) is taken for the consoles' own storage: not
+  flagged, only a compare lists it. Seen on simulated consoles; whether two WINGs differ that way is
+  step e of the hardware test.
+- **Assumptions about the console's pushes** (`both`, unverified on hardware): the guard assumes a
+  console pushes its changes in the order they happen, pushes each of them (a value sync wrote and
+  an operator's move right after are two pushes, not one coalesced into the latest), and echoes a
+  write within 150 ms of acknowledging it. A console that reorders or coalesces its pushes, or
+  echoes later than 150 ms after the acknowledgement (late echoes of a superseded write are held
+  only 150 ms), can make an echo look like a move (a hop back, at worst a loop-breaker pause) or a
+  move look like an echo (the move lost, flagged only if a later check finds it). Steps b, g and h
+  of the hardware test measure this.
 - Gain and preamp are not synced unless you add `preamp` to the scopes.
 - **Sidechain sources** (`gatesc.src`, `dynsc.src`, e.g. `CH.5`) name a channel of the same console.
   They follow only when the strip has the same index on both consoles (`b` = `a`); with `a != b` they
@@ -313,6 +336,12 @@ the address written (`/ch/5: VALUE ERROR` for console B's ch 5).
 `syncAll`, and show mode on. Bidirectional sync (`direction: "both"`) and the `fader` and `mute`
 scopes are rehearsal-grade until step 9 of the hardware test below has passed on your own two
 consoles.
+
+| Direction | Scopes | Verdict |
+| --- | --- | --- |
+| `toSlave` | processing (`eq`, `dyn`, `gate`, `filters`) | Ship, after the bench check (the echo checklist below, echo lag under 30 ms) |
+| `both` | processing | Rehearsal only |
+| `both` | `fader`, `mute` | Do not use in a show |
 
 ## First hardware test (no audience)
 
@@ -339,3 +368,35 @@ consoles.
    stay on `toSlave`.
 10. A 30-minute soundcheck on `toSlave` with the strips you intend to sync: `counters.errors` 0, and a
     clean compare at the end.
+
+### Echo checklist (bench, before step 9)
+
+The echo guard was built without knowing how a WING answers a client's writes. Read
+`wing_sync_status` (its `Echo:` line, or `status.consoles`) after each item and write the answers
+down; any surprise in b, g or h rules out `both` (see Limits).
+
+a. **Echo per key**: let sync write one key of each kind to the slave (a fader, a mute, an EQ gain,
+   frequency and Q, a name). Does the slave push each back to the server (`consoles.B.pushesBack`,
+   `counters.echoesIgnored` rising by one per key)?
+b. **Echo lag after the ack**: `consoles.B.lastEchoLagMs` over a dozen writes. Under 30 ms: fine.
+   Over 150 ms: late echoes may be carried back as moves in `both`.
+c. **Before or after the ack**: `consoles.B.lastEchoBeforeAck`. Either works; note which.
+d. **Echo for an unchanged write**: with an OSC monitor subscribed to the slave, send it a value it
+   already holds. Is it pushed anyway?
+e. **Rounding sweep**: sweep a fader, a send level, an EQ gain, frequency and Q across their range on
+   the master, then compare. Each differing key is a grid the two consoles do not share: note the
+   step and the offset (see "Rounding creep" in Limits).
+f. **Multi-key recall echo**: recall a scene on the master that changes many keys of a synced
+   strip. Does the slave echo every key sync writes (`echoesIgnored` rising by that many), with no
+   conflict and no `needsResync`?
+g. **Push order**: move two controls of one strip in quick succession on the slave (a script, or two
+   hands). Do the pushes reach the server in the order made?
+h. **Coalescing**: drag a fader fast on the slave. Is every intermediate value pushed, or only some?
+   And does a sync write followed at once by an operator's move push twice?
+i. **Motor fader**: after sync moves a fader on the slave, does the motor settling push a slightly
+   different value, and how long after the write? (Within 150 ms and 2 fader steps it is taken for
+   the console's own storage.)
+j. **DCA shadow**: with a DCA on the strip, move the DCA and the strip's fader on each console. The
+   `$` shadows must be ignored: no bounce, no write of the DCA's effect into the other fader.
+k. **Ack time during a recall**: recall a scene on the slave while sync writes to it. How long do the
+   acknowledgements take (no `write-failed`, `lastEchoLagMs` still sensible)?

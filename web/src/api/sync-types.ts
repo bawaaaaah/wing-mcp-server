@@ -85,7 +85,16 @@ export interface WingSyncStatus {
   configIssue?: string | null;
   /** Keys the loop breaker paused (not synced either way until `until`). Absent on older servers. */
   pausedKeys?: WingSyncPausedKey[];
+  /** Per console, how it answers sync's writes (not shown yet; for the first hardware test). Absent on older servers. */
+  consoles?: Record<SyncSide, WingSyncConsoleEcho>;
   strips: WingSyncStripStatus[];
+}
+
+export interface WingSyncConsoleEcho {
+  pushesBack: boolean;
+  silent: boolean;
+  lastEchoLagMs: number | null;
+  lastEchoBeforeAck: boolean | null;
 }
 
 export interface WingSyncOverview {

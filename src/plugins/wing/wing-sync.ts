@@ -463,6 +463,20 @@ const RESYNC_REASON_RANK: Record<SyncResyncReason, number> = {
   conflict: 1,
 };
 
+/** What sync has seen one console do with our writes (learned again whenever it is attached). */
+export interface WingSyncConsoleEcho {
+  /** Seen to push our writes back (an echo, or its own take on one): see the class doc. */
+  pushesBack: boolean;
+  /** Seen to leave one of our writes unanswered (no push of its key by SYNC_UNANSWERED_MS after its ack). */
+  silent: boolean;
+  /**
+   * The last push taken for the echo of our write: how long after the write's ack it came, or,
+   * when it came before the ack (`lastEchoBeforeAck`), how long after the write was sent. Null: none yet.
+   */
+  lastEchoLagMs: number | null;
+  lastEchoBeforeAck: boolean | null;
+}
+
 export interface WingSyncStatus {
   enabled: boolean;
   master: SyncSide;
@@ -502,6 +516,8 @@ export interface WingSyncStatus {
   lastError: WingSyncError | null;
   /** Keys the loop breaker paused: not synced either way until `until`. */
   pausedKeys: WingSyncPausedKey[];
+  /** Per console, how it answers our writes: for the first hardware test (docs/sync.md). */
+  consoles: Record<SyncSide, WingSyncConsoleEcho>;
   strips: WingSyncStripStatus[];
 }
 
@@ -656,6 +672,9 @@ interface PushClass {
   prompt?: boolean;
   /** "echo": matched within echo tolerance, not exactly. */
   close?: boolean;
+  /** "echo": ms after the matched write's ack, or, came before it (`beforeAck`), after it was sent. */
+  lagMs?: number;
+  beforeAck?: boolean;
 }
 
 /** A push held before it is carried: matching only a stale write, or a possible reaction on a console not yet seen to push back. */
@@ -781,6 +800,8 @@ export class WingSyncEngine extends EventEmitter {
    * a second, different write is needed to learn `pushesBack` again.
    */
   private readonly echoProof: Record<SyncSide, number | null> = { A: null, B: null };
+  /** Per console: the lag of the last push taken for an echo (see WingSyncConsoleEcho). */
+  private readonly lastEcho: Record<SyncSide, { lagMs: number; beforeAck: boolean } | null> = { A: null, B: null };
   /**
    * Per console: weighs its acked writes once SYNC_UNANSWERED_MS is over (`noteSilentWrites`), so a
    * console leaving a write unanswered is known as `silent` then, not only at its next push or status.
@@ -935,6 +956,7 @@ export class WingSyncEngine extends EventEmitter {
     this.silent[side] = false;
     this.doubtful[side] = false;
     this.echoProof[side] = null;
+    this.lastEcho[side] = null;
     for (const [key, d] of [...this.deferred.entries()]) {
       if (!key.startsWith(`${side}|`)) continue;
       clearTimeout(d.timer);
@@ -1073,6 +1095,7 @@ export class WingSyncEngine extends EventEmitter {
     if (((verdict === "stored" || verdict === "maybe") && pushed.inFlight) || verdict === "ambiguous") this.known[side].delete(change.path);
     else this.known[side].set(change.path, change.value);
     const deferredId = `${side}|${change.path}`;
+    if (verdict === "echo" && pushed.lagMs !== undefined) this.lastEcho[side] = { lagMs: Math.round(pushed.lagMs), beforeAck: !!pushed.beforeAck };
     if (verdict === "echo" && pushed.prompt && isContinuous(change.path, change.value)) {
       // It pushes our writes back: a possible reaction held on this console was one. (Only a
       // prompt echo says so: the same value set by the operator a while later is no evidence, and
@@ -1355,8 +1378,14 @@ export class WingSyncEngine extends EventEmitter {
       counters: { ...this.counters },
       lastError: this.lastError,
       pausedKeys,
+      consoles: { A: this.consoleEcho("A"), B: this.consoleEcho("B") },
       strips,
     };
+  }
+
+  private consoleEcho(side: SyncSide): WingSyncConsoleEcho {
+    const last = this.lastEcho[side];
+    return { pushesBack: this.pushesBack[side], silent: this.silent[side], lastEchoLagMs: last?.lagMs ?? null, lastEchoBeforeAck: last?.beforeAck ?? null };
   }
 
   /** Zeroes the counters and `lastError`. `configIssue` and `needsResync` stay. */
@@ -2171,6 +2200,7 @@ export class WingSyncEngine extends EventEmitter {
     }
     const matched = list[index] as WrittenValue;
     const prompt = matched.at === null || this.now() - matched.at <= SYNC_NEAR_REACTION_MS;
+    const lag = { lagMs: Math.max(0, echoNow - (matched.at ?? matched.sentAt)), beforeAck: matched.at === null };
     const rest = list.slice(index + 1);
     const stale = rest.some((w) => w.at !== null && !w.uncertain);
     if (!stale) {
@@ -2179,7 +2209,7 @@ export class WingSyncEngine extends EventEmitter {
     }
     if (rest.length === 0) this.written[side].delete(path);
     else this.written[side].set(path, rest);
-    return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt, seq: matched.seq, ...(byTolerance ? { close: true } : {}) };
+    return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt, seq: matched.seq, ...lag, ...(byTolerance ? { close: true } : {}) };
   }
 
   /** Whether a push now comes while `w` is in flight or at most SYNC_NEAR_REACTION_MS after its ack. */

@@ -1633,4 +1633,32 @@ describe("wing sync (sixth review)", () => {
     expect(status.needsResync).to.equal(false);
     engine.stop();
   });
+
+  it("8: status() reports, per console, whether it pushes our writes back, whether it left one unanswered, and its last echo's lag", async () => {
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
+    for (const c of [A, B]) c.latency = 2;
+    B.echoAfterAckMs = 40;
+    A.echo = false;
+    let status = await engine.status({ compare: false });
+    expect(status.consoles).to.deep.equal({
+      A: { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null },
+      B: { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null },
+    });
+    A.operator("/ch/1/eq/1g", 3); // B echoes 40 ms after its ack
+    B.operator("/ch/1/eq/2g", 2); // A never echoes
+    await wait(SYNC_UNANSWERED_MS + 100);
+    status = await engine.status({ compare: false });
+    expect(status.consoles.A).to.deep.equal({ pushesBack: false, silent: true, lastEchoLagMs: null, lastEchoBeforeAck: null });
+    expect(status.consoles.B.pushesBack).to.equal(true);
+    expect(status.consoles.B.silent).to.equal(false);
+    expect(status.consoles.B.lastEchoBeforeAck).to.equal(false);
+    expect(status.consoles.B.lastEchoLagMs).to.be.within(35, 150);
+    B.echoAfterAckMs = -1;
+    A.operator("/ch/1/eq/1g", 4); // echoed before the ack
+    await wait(40);
+    status = await engine.status({ compare: false });
+    expect(status.consoles.B.lastEchoBeforeAck).to.equal(true);
+    expect(status.consoles.B.lastEchoLagMs).to.be.within(0, 40);
+    engine.stop();
+  });
 });

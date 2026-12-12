@@ -42,6 +42,10 @@ function describeStatus(st: WingSyncStatus): string {
     `Counters: ${st.counters.changesSeen} seen, ${st.counters.writes} writes, ${st.counters.keysWritten} keys, ` +
       `${st.counters.echoesIgnored} echoes ignored, ${st.counters.dropped} dropped, ${st.counters.conflicts} conflicts, ${st.counters.errors} errors`,
   ];
+  const echo = (c: WingSyncStatus["consoles"]["A"]) =>
+    `${c.pushesBack ? "pushes back" : "not seen to push back"}${c.silent ? ", left a write unanswered" : ""}` +
+    `${c.lastEchoLagMs === null ? "" : `, last echo ${c.lastEchoLagMs} ms ${c.lastEchoBeforeAck ? "after send, before the ack" : "after the ack"}`}`;
+  lines.push(`Echo: A ${echo(st.consoles.A)}; B ${echo(st.consoles.B)}`);
   if (st.configIssue) lines.push(`Settings issue: ${st.configIssue}`);
   if (st.lastError) lines.push(`Last error: ${st.lastError.message}${st.lastError.repeated ? ` (+${st.lastError.repeated} more)` : ""}`);
   for (const p of st.pausedKeys) lines.push(`Loop breaker: ${p.strip} ${p.key} paused until ${p.until}`);
