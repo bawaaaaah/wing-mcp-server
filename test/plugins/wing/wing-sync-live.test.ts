@@ -1470,4 +1470,30 @@ describe("wing sync (sixth review)", () => {
     for (const r of runs) expect(r.a === r.b || r.status.needsResync, `A ${r.a} B ${r.b}`).to.equal(true);
     expect(runs.map((r) => r.status.counters.skippedMatching)).to.deep.equal([0, 0]);
   });
+
+  it("2: a write whose echo was taken (an operator setting the value in flight) is still in flight: a move then is a conflict, not carried", async () => {
+    // Regression: on consoles that do not echo, B's operator set the mute A's write was carrying
+    // while it was in flight (taken for its echo, the write's entry consumed), then moved it back:
+    // with no entry left the write no longer counted as in flight, the move was carried to A and our
+    // write landed on B after it (A = 0, B = 1, needsResync false).
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 30 });
+    for (const c of [A, B]) {
+      c.latency = 2;
+      c.echo = false;
+    }
+    B.latency = 60;
+    await engine.status({ compare: true });
+    A.operator("/ch/1/mute", 1);
+    await wait(45); // the write to B is in flight
+    B.operator("/ch/1/mute", 1);
+    await wait(10);
+    B.operator("/ch/1/mute", 0);
+    await wait(500);
+    await engine.flushPending();
+    const status = await engine.status({ compare: false });
+    engine.stop();
+    const [a, b] = [A.state.get("/ch/1/mute"), B.state.get("/ch/1/mute")];
+    expect(a === b || status.needsResync, `A ${a} B ${b}`).to.equal(true);
+    expect([status.counters.conflicts, status.resyncReason]).to.deep.equal([1, "conflict"]);
+  });
 });

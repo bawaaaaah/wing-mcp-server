@@ -695,6 +695,13 @@ export class WingSyncEngine extends EventEmitter {
   /** Values written to each console, in flight or recently acked, per path — see the class doc. */
   private readonly written: Record<SyncSide, Map<string, WrittenValue[]>> = { A: new Map(), B: new Map() };
   /**
+   * Writes to each console not settled yet (acked, thrown or refused), per path. Kept apart from
+   * `written`, whose entries an echo consumes: a write whose echo was taken (or an operator setting
+   * the value it carries, taken for one) is still in flight until it settles, and a move pushed
+   * meanwhile is overwritten by it (see `inFlight`).
+   */
+  private readonly open: Record<SyncSide, Map<string, Set<WrittenValue>>> = { A: new Map(), B: new Map() };
+  /**
    * When each path last changed by someone else than us (a push that is not an echo), as a tick of
    * `changeClock`: lets an initial sync tell which keys moved after it dumped them, and a live write
    * tell a concurrent move on its target.
@@ -881,7 +888,7 @@ export class WingSyncEngine extends EventEmitter {
     // the previous one did. The plugin also calls `consoleReplaced` when console A's host changes,
     // since it detaches the old client before attaching the new one.
     if (replaced) this.consoleReplaced();
-    for (const map of [this.known, this.written, this.changedAt, this.writtenAt, this.pushedTime, this.ackedTime]) map[side].clear();
+    for (const map of [this.known, this.written, this.open, this.changedAt, this.writtenAt, this.pushedTime, this.ackedTime]) map[side].clear();
     this.pushesBack[side] = false;
     this.silent[side] = false;
     this.doubtful[side] = false;
@@ -1903,9 +1910,31 @@ export class WingSyncEngine extends EventEmitter {
     return live;
   }
 
-  /** Whether a write to `path` of `side` is still waiting for its ack. */
+  /**
+   * Whether a write to `path` of `side` is still waiting for its ack, its echo taken or not
+   * (regression: an operator on a console that does not echo set the value our write carried while
+   * it was in flight, taken for its echo, then moved it again: that move was carried, and our write
+   * landed after it, the two consoles swapped without a resync).
+   */
   private inFlight(side: SyncSide, path: string): boolean {
-    return this.liveWrites(side, path).some((w) => w.at === null);
+    return this.liveWrites(side, path).some((w) => w.at === null) || this.openWrite(side, path);
+  }
+
+  /** Whether a write to `path` of `side` was sent at most `inFlightMaxMs` ago and has not settled (see `open`). */
+  private openWrite(side: SyncSide, path: string): boolean {
+    const set = this.open[side].get(path);
+    if (!set) return false;
+    const now = this.now();
+    for (const w of set) if (now - w.sentAt <= this.inFlightMaxMs) return true;
+    return false;
+  }
+
+  /** A write settled (acked, thrown or refused): no longer open. */
+  private closeWrite(side: SyncSide, path: string, entry: WrittenValue): void {
+    const set = this.open[side].get(path);
+    if (!set) return;
+    set.delete(entry);
+    if (set.size === 0) this.open[side].delete(path);
   }
 
   /** Notes a write about to be sent: in flight (its echo expected) until `ackWrite`, `uncertainWrite` or `forgetWrite`. */
@@ -1919,6 +1948,9 @@ export class WingSyncEngine extends EventEmitter {
       const entry: WrittenValue = { seq: ++this.writeSeq, value, sentAt: now, at: null };
       list.push(entry);
       this.written[target].set(path, list);
+      const open = this.open[target].get(path);
+      if (open) open.add(entry);
+      else this.open[target].set(path, new Set([entry]));
       this.writtenAt[target].set(path, tick);
       out.push({ path, entry, tick });
     }
@@ -1936,6 +1968,7 @@ export class WingSyncEngine extends EventEmitter {
     const now = this.now();
     for (const { path, entry, tick } of remembered) {
       entry.at = now;
+      this.closeWrite(target, path, entry);
       this.ackedTime[target].set(path, { at: now, value: entry.value });
       // Its echo (or the console's own take on it) already came and set what the console holds.
       const consumed = !this.written[target].get(path)?.includes(entry);
@@ -1957,6 +1990,7 @@ export class WingSyncEngine extends EventEmitter {
     for (const { path, entry } of remembered) {
       entry.at = now;
       entry.uncertain = true;
+      this.closeWrite(target, path, entry);
       this.ackedTime[target].set(path, { at: now, value: entry.value });
       this.known[target].delete(path);
     }
@@ -1965,6 +1999,7 @@ export class WingSyncEngine extends EventEmitter {
   /** A write the console refused changed nothing: no echo of it is to be expected (and it was never known). */
   private forgetWrite(target: SyncSide, remembered: RememberedWrite[]): void {
     for (const { path, entry } of remembered) {
+      this.closeWrite(target, path, entry);
       const list = this.written[target].get(path)?.filter((w) => w !== entry);
       if (list && list.length > 0) this.written[target].set(path, list);
       else this.written[target].delete(path);
@@ -2028,7 +2063,7 @@ export class WingSyncEngine extends EventEmitter {
       // order, so this push came before that write landed over it (regression: a nudge within
       // tolerance of an older acked write, while a newer one was in flight, was carried once held,
       // and the newer write left the two consoles apart without a resync).
-      const inFlight = list.some((w) => w.at === null);
+      const inFlight = list.some((w) => w.at === null) || this.openWrite(side, path);
       for (const x of list) if (x.at === null) x.disturbed = true;
       if (!this.pushesBack[side]) {
         reactedTo.answered = true;
