@@ -4,6 +4,10 @@ import {
   configIssueText,
   offKeptServerSettings,
   pausedKeysLine,
+  pausedKeysParts,
+  differPhrase,
+  sameAsConfigIssue,
+  skippedOffNote,
   repeatedSuffix,
   resyncHint,
   secondsLeft,
@@ -276,6 +280,7 @@ describe("Sync tab model", () => {
   it("sums a compare up in one line", () => {
     const st = (o: Partial<WingSyncStripStatus>): WingSyncStripStatus => ({ kind: "ch", a: 1, b: 1, direction: "toSlave", edges: ["A->B"], scopes: ["eq"], origin: "strip", ...o });
     expect(compareHeadline([st({ inSync: 5, outOfSync: 0 })])).to.equal("everything in sync");
+    expect(compareHeadline([st({ inSync: 5, outOfSync: 1 })])).to.equal("1 differs");
     expect(compareHeadline([st({ inSync: 5, outOfSync: 3 }), st({ a: 2, inSync: 1, outOfSync: 1 }), st({ a: 3, error: "x" })])).to.equal(
       "1 not read · 4 differ",
     );
@@ -290,8 +295,11 @@ describe("Sync tab model", () => {
     expect(r.syncable).to.have.length(2);
     expect(r.off).to.equal(2);
     expect(syncSelectedLabel(2, 0)).to.equal("Sync 2 selected…");
-    expect(syncSelectedLabel(2, 4)).to.equal("Sync 2 selected (4 off, skipped)…");
-    expect(syncSelectedLabel(0, 3)).to.equal("Sync 0 selected (3 off, skipped)…");
+    expect(syncSelectedLabel(2, 4)).to.equal("Sync 2 selected…");
+    expect(syncSelectedLabel(0, 3)).to.equal("Sync 0 selected…");
+    expect(skippedOffNote(0)).to.equal("");
+    expect(skippedOffNote(1)).to.equal("1 selected strip is off and skipped.");
+    expect(skippedOffNote(6)).to.equal("6 selected strips are off and skipped.");
     expect(syncSelectedLabel(0, 0)).to.equal("Sync now…");
   });
 
@@ -317,7 +325,7 @@ describe("sync status additions", () => {
   it("resyncHint reads differently for the first time, after an outage and after a compare", () => {
     expect(resyncHint({ compared: false, differs: false, afterOutage: false })).to.equal("Consoles have not been compared yet: run Compare, then Sync now.");
     expect(resyncHint({ compared: false, differs: false, afterOutage: true })).to.match(/changed while disconnected/u);
-    expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.match(/^Compared: now Sync now/u);
+    expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.equal("The compare found differences: use Sync now… to bring console B back in step.");
     expect(resyncHint({ compared: true, differs: false, afterOutage: true })).to.match(/consoles match/u);
   });
 
@@ -352,7 +360,30 @@ describe("sync status additions", () => {
   it("repeatedSuffix shows ×N only above one", () => {
     expect(repeatedSuffix(undefined)).to.equal("");
     expect(repeatedSuffix(1)).to.equal("");
-    expect(repeatedSuffix(12)).to.equal("×12");
+    expect(repeatedSuffix(12)).to.equal("12 times");
+  });
+
+  it("differPhrase agrees with the count", () => {
+    expect(differPhrase(1)).to.equal("1 differs");
+    expect(differPhrase(4)).to.equal("4 differ");
+    expect(differPhrase(1, "strip")).to.equal("1 strip differs");
+    expect(differPhrase(2, "value")).to.equal("2 values differ");
+  });
+
+  it("pausedKeysParts keeps the seconds out of the announced label", () => {
+    const a = pausedKeysParts([{ strip: "ch 1", key: "eq.1g", until: until(9000) }, { strip: "ch 2", key: "fdr", until: until(4000) }], now);
+    const b = pausedKeysParts([{ strip: "ch 1", key: "eq.1g", until: until(9000) }, { strip: "ch 2", key: "fdr", until: until(4000) }], now + 3000);
+    expect(a?.label).to.equal("Paused: ch 1 eq.1g + 1 more (loop detected)");
+    expect(a?.label).to.equal(b?.label);
+    expect(a?.secs).to.equal(9);
+    expect(b?.secs).to.equal(6);
+    expect(pausedKeysParts(undefined, now)).to.equal(null);
+  });
+
+  it("sameAsConfigIssue matches the issue repeated as the last error", () => {
+    expect(sameAsConfigIssue("strip ch 41 is missing", "Saved sync settings were invalid: strip ch 41 is missing.")).to.equal(true);
+    expect(sameAsConfigIssue("strip ch 41 is missing", "Timed out")).to.equal(false);
+    expect(sameAsConfigIssue(null, "")).to.equal(false);
   });
 
   it("offKeptServerSettings spots an OFF answered with other settings", () => {
