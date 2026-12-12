@@ -1,0 +1,153 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { SYNC_DIRECTIONS, SYNC_SCOPES, SYNC_STRIP_KINDS, type WingSyncConfig } from "../wing-config.js";
+import type { WingPluginContext } from "../wing-plugin.js";
+import type { WingSyncReport, WingSyncStatus } from "../wing-sync.js";
+import { configureSync, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE, setSyncStrip } from "../wing-sync-ops.js";
+import { textResult, wrapWingTool } from "./generic.js";
+
+const DIRECTION_HELP =
+  '"toSlave" = master -> slave (default), "toMaster" = slave -> master, "both" = either way (last write wins).';
+
+function describeConfig(sync: WingSyncConfig | null): string {
+  if (!sync) return "Sync is not configured (off).";
+  const lines = [
+    `Sync ${sync.enabled ? "ON" : "off"}: master console ${sync.master}, peer ${sync.peerHost || "(no host)"}:${sync.peerOscPort}`,
+    `Global: direction ${sync.direction}, scopes [${sync.scopes.join(", ")}], syncAll ${sync.syncAll}`,
+  ];
+  for (const s of sync.strips) {
+    lines.push(
+      `  ${s.kind} ${s.a}${s.b && s.b !== s.a ? ` -> ${s.b}` : ""}: ${s.enabled === false ? "disabled" : "on"}, ` +
+        `direction ${s.direction}, scopes ${Array.isArray(s.scopes) ? `[${s.scopes.join(", ")}]` : s.scopes}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function describeStatus(st: WingSyncStatus): string {
+  const lines = [
+    `Sync ${st.enabled ? "ON" : "off"}, master ${st.master}; peer ${st.peer.host}:${st.peer.port} ${st.peer.state}` +
+      `${st.peer.error ? ` (${st.peer.error})` : ""}; consoles attached: A ${st.consoleAttached}, B ${st.peerAttached}`,
+    `Counters: ${st.counters.changesSeen} seen, ${st.counters.writes} writes, ${st.counters.keysWritten} keys, ` +
+      `${st.counters.echoesIgnored} echoes ignored, ${st.counters.dropped} dropped, ${st.counters.errors} errors`,
+  ];
+  if (st.lastError) lines.push(`Last error: ${st.lastError.message}`);
+  for (const s of st.strips) {
+    const cmp = s.outOfSync === undefined ? "" : `, ${s.inSync} in sync / ${s.outOfSync} differ`;
+    lines.push(`  ${s.kind} ${s.a} <-> ${s.b}: ${s.direction} [${s.scopes.join(", ")}]${cmp}${s.error ? ` ERROR ${s.error}` : ""}`);
+    for (const k of (s.differing ?? []).slice(0, 10)) lines.push(`    differs: ${k}`);
+  }
+  return lines.join("\n");
+}
+
+function describeReport(r: WingSyncReport): string {
+  const lines = [`${r.dryRun ? "Dry run: " : ""}${r.totalChanged} key(s) ${r.dryRun ? "would change" : "written"}${r.ok ? "" : " — with errors"}`];
+  for (const s of r.strips) {
+    lines.push(`${s.kind} ${s.a} -> ${s.kind} ${s.b} (${s.edge ?? "no edge"}): ${s.status}, ${s.changed.length} key(s)${s.error ? ` — ${s.error}` : ""}`);
+    for (const k of s.changed.slice(0, 20)) lines.push(`  ${k.key}: ${JSON.stringify(k.current)} -> ${JSON.stringify(k.next)}`);
+    if (s.changed.length > 20) lines.push(`  … ${s.changed.length - 20} more (see structuredContent)`);
+  }
+  return lines.join("\n");
+}
+
+export function registerSyncTools(server: McpServer, ctx: WingPluginContext): void {
+  server.registerTool(
+    "wing_sync_status",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      title: "Wing: Two-console sync status",
+      description:
+        "Status of the two-console sync (this server's console A and a second console B kept in step): settings, " +
+        "peer connection, live counters, last error and the synced strips. With `compare: true`, also reads both " +
+        "consoles and lists, per strip, how many keys already match and which differ (slower: dumps every synced strip).",
+      inputSchema: { compare: z.boolean().optional().describe("Also compare the consoles key by key. Default false.") },
+    },
+    ({ compare }) =>
+      wrapWingTool(async () => {
+        const status = await readSyncStatus(ctx, !!compare);
+        return {
+          content: [textResult(describeStatus(status))],
+          structuredContent: { config: readSyncConfig(ctx), status: { ...status } },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "wing_sync_configure",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      title: "Wing: Configure two-console sync",
+      description:
+        "Changes the global sync settings (only the fields given; strips are kept) and persists them. `master` is the " +
+        `console (A = this server's, B = the peer) whose settings win. \`direction\`: ${DIRECTION_HELP} ` +
+        "`scopes`: which sections follow (default eq, dyn, gate, filters; preamp/gain only if you add it). " +
+        "`syncAll`: every channel and aux follows the globals. Per-strip exceptions: wing_sync_strip_set. " +
+        "Turning sync on needs `peerHost`. Does not copy anything by itself: see wing_sync_now.",
+      inputSchema: {
+        enabled: z.boolean().optional(),
+        peerHost: z.string().optional().describe("Console B's address."),
+        peerOscPort: z.number().int().min(1).max(65535).optional().describe("Default 2223."),
+        master: z.enum(["A", "B"]).optional(),
+        direction: z.enum(SYNC_DIRECTIONS).optional().describe(DIRECTION_HELP),
+        scopes: z.array(z.enum(SYNC_SCOPES)).optional(),
+        syncAll: z.boolean().optional(),
+      },
+    },
+    (input) =>
+      wrapWingTool(async () => {
+        const config = await configureSync(ctx, input);
+        return { content: [textResult(describeConfig(config))], structuredContent: { config } };
+      }),
+  );
+
+  server.registerTool(
+    "wing_sync_strip_set",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      title: "Wing: Set a per-strip sync override",
+      description:
+        "Adds, updates or (`remove: true`) deletes the override of one strip, identified by `kind` and `a` (its index " +
+        "on console A). A listed strip syncs even without syncAll; `enabled: false` excludes it. `b` is the index on " +
+        "console B (default: same). `direction`: inherit (global), toSlave (master -> slave), toMaster (slave -> master), " +
+        "both (last write wins) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value. Persisted.",
+      inputSchema: {
+        kind: z.enum(SYNC_STRIP_KINDS),
+        a: z.number().int().min(1),
+        b: z.number().int().min(1).optional(),
+        enabled: z.boolean().optional(),
+        direction: z.enum(["inherit", ...SYNC_DIRECTIONS, "off"]).optional(),
+        scopes: z.union([z.literal("inherit"), z.array(z.enum(SYNC_SCOPES))]).optional(),
+        remove: z.boolean().optional().describe("Delete the override instead."),
+      },
+    },
+    (input) =>
+      wrapWingTool(async () => {
+        const config = await setSyncStrip(ctx, input);
+        return { content: [textResult(describeConfig(config))], structuredContent: { config } };
+      }),
+  );
+
+  server.registerTool(
+    "wing_sync_now",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      title: "Wing: Sync the consoles now",
+      description:
+        "Brings the synced strips of one console to the other's values for their scopes, writing only the keys that " +
+        "differ (the initial sync; live sync then keeps them in step). Default edge: the strip's own direction, " +
+        "master -> slave for \"both\". `edge` \"A->B\" or \"B->A\" forces one way (strips not allowing it are skipped). " +
+        "`strips` limits to [{kind, a}]. `dryRun: true` returns the diff without writing: do it first. " +
+        "Needs `confirm: true` when show mode is on (the writes are audible).",
+      inputSchema: SYNC_NOW_SHAPE,
+    },
+    (input) =>
+      wrapWingTool(async () => {
+        const report = await runSyncNow(ctx, input, true);
+        return {
+          content: [textResult(describeReport(report))],
+          structuredContent: { ...report },
+          isError: report.ok ? undefined : true,
+        };
+      }),
+  );
+}

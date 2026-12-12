@@ -18,6 +18,7 @@ import { registerOverviewRoutes } from "./overview.js";
 import { registerParamPanelsRoutes } from "./param-panels.js";
 import { registerProcessingRoutes } from "./processing.js";
 import { registerScenesPresetsRoutes } from "./scenes-presets.js";
+import { registerSyncRoutes } from "./sync.js";
 import { registerWritesRoutes } from "./writes.js";
 
 export function registerWingHttpRoutes(router: Router, ctx: WingPluginContext): void {
@@ -34,4 +35,5 @@ export function registerWingHttpRoutes(router: Router, ctx: WingPluginContext): 
   registerWritesRoutes(router, ctx);
   registerScenesPresetsRoutes(router, ctx);
   registerBridgeRoutes(router, ctx);
+  registerSyncRoutes(router, ctx);
 }

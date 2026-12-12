@@ -4,7 +4,7 @@
 An MCP server and web dashboard for the **Behringer WING** digital mixing console.
 
 It speaks the WING's own OSC control protocol and its binary metering stream, and exposes the desk
-to an MCP client (Claude Desktop, claude.ai, any MCP-capable assistant) as 140 typed tools — plus a
+to an MCP client (Claude Desktop, claude.ai, any MCP-capable assistant) as 144 typed tools — plus a
 React dashboard for driving the same functionality by hand.
 
 ## What it does
@@ -24,6 +24,8 @@ React dashboard for driving the same functionality by hand.
   bus/main taps decoded), user signals and sources; copy or clear name/color/icon (colors and icons by
   word, in French or English); copy or swap whole channels; a stage-box map and a full patch export
   (JSON/CSV).
+- **Two-console sync** — keep a second WING in step with the first (EQ, dynamics, gate...), strip by
+  strip, master to slave or both ways; see [docs/sync.md](docs/sync.md).
 - **Safe writes** — every generic and identity write is read back (`MISMATCH`, not `OK`, when the
   console stored something else), can be dry-run, is journaled with its previous value for
   `wing_undo`, and says whether it is audible; an optional show mode refuses audible writes without

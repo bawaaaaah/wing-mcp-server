@@ -39,6 +39,7 @@ const PER_KEY: Record<string, string> = {
   wing_set_send: "checks each send key",
   wing_channel_copy: "refuses on the destination strip",
   wing_channel_swap: "refuses on both strips",
+  wing_sync_now: "refuses a real run without confirm itself (a dry run needs none)",
   wing_undo: "refuses when the batch holds an audible entry",
   wing_wlive_format_sd_card: "refuses without confirm:true itself, show mode or not",
 };
@@ -55,6 +56,8 @@ const INAUDIBLE: Record<string, string> = {
   wing_bridge_configure: "server-side bridge settings",
   wing_bridge_set_safes: "server-side bridge safes",
   wing_bridge_set_profiles: "server-side bridge profiles",
+  wing_sync_configure: "server-side sync settings (writes nothing to a console)",
+  wing_sync_strip_set: "server-side per-strip sync override",
   wing_set_autosave_config: "console autosave interval",
   wing_save_to_flash: "persists current state, changes no value",
   wing_clear_link_errors: "resets AES50 error counters",
