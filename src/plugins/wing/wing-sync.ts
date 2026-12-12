@@ -16,7 +16,7 @@ import {
   type WingSyncConfig,
 } from "./wing-config.js";
 import { WingQueueOverflowError, WingTimeoutError } from "./wing-errors.js";
-import { findParamMeta, pathToTemplate } from "./wing-param-catalog.js";
+import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
 import { parseDumpNumber } from "./wing-value-codec.js";
 
 /**
@@ -197,13 +197,35 @@ export function parseStripPath(path: string): { kind: SyncStripKind; index: numb
 
 export const stripBase = (kind: SyncStripKind, index: number): string => `/${kind}/${index}`;
 
+/** `findParamMeta` of a path's template, memoised: the catalog is searched linearly, and every push asks. */
+const metaCache = new Map<string, WingParamMeta | null>();
+function metaOf(path: string): WingParamMeta | undefined {
+  const template = pathToTemplate(path);
+  let meta = metaCache.get(template);
+  if (meta === undefined) {
+    meta = findParamMeta(template) ?? null;
+    metaCache.set(template, meta);
+  }
+  return meta ?? undefined;
+}
+
+/**
+ * A parameter the catalog says is text (a name, a model, a choice): compared as strings, never read
+ * as a number ("2" and "02", "1k0" and "1000" are two names).
+ */
+function isTextParam(path: string | undefined): boolean {
+  if (path === undefined) return false;
+  const type = metaOf(path)?.type;
+  return type === "string" || type === "enum";
+}
+
 /**
  * A key worth copying: not a read-only meter/state leaf, nor a remaining "$" shadow (the client
  * strips the "$" of the last segment only), which the console would refuse with NODE NOT FOUND.
  */
 function isWritableKey(path: string, key: string): boolean {
   if (key.includes("$")) return false;
-  return !findParamMeta(pathToTemplate(path))?.readOnly;
+  return !metaOf(path)?.readOnly;
 }
 
 /**
@@ -227,11 +249,13 @@ const SYNC_EQUAL_EPSILON = 1e-4;
  * whether a write can be skipped, and what the status compare and the initial sync call
  * "differing": tight enough that any step an operator can dial is a difference, loose enough that a
  * console storing 0.3 as 0.3001 is not reported (and rewritten) as differing forever.
- * `syncEchoMatches`'s looser tolerance is only for recognising echoes.
+ * `syncEchoMatches`'s looser tolerance is only for recognising echoes. With `path`, a parameter the
+ * catalog says is text (a name, a model, a choice) is compared as a string: "2" and "02" differ.
  */
-export function syncValuesEqual(a: number | string, b: number | string | null | undefined): boolean {
+export function syncValuesEqual(a: number | string, b: number | string | null | undefined, path?: string): boolean {
   if (b === null || b === undefined) return false;
   if (a === b) return true;
+  if (isTextParam(path)) return String(a) === String(b);
   const na = parseDumpNumber(a);
   const nb = parseDumpNumber(b);
   if (na !== null && nb !== null) {
@@ -259,9 +283,10 @@ export function syncFaderStepDb(db: number): number {
 const ECHO_STEP_FRACTION = 0.45;
 const FADER_TAPER_PATH = /\/(fdr|lvl)$/;
 
-/** Same value, without any tolerance: equal strings, or equal numbers ("1k50" and 1500). */
-function exactlyEqual(a: number | string, b: number | string): boolean {
+/** Same value, without any tolerance: equal strings, or equal numbers ("1k50" and 1500); text parameters as strings only. */
+function exactlyEqual(a: number | string, b: number | string, path: string): boolean {
   if (String(a) === String(b)) return true;
+  if (isTextParam(path)) return false;
   const na = parseDumpNumber(a);
   return na !== null && na === parseDumpNumber(b);
 }
@@ -274,14 +299,15 @@ function exactlyEqual(a: number | string, b: number | string): boolean {
  * - Other numbers: gains in dB are stored in steps of a few hundredths (the 0.06 floor), frequencies
  *   and Q on a log scale (100 Hz is stored as 100.2, 0.2%): 0.5% relative covers that, against the
  *   2% `valuesMatch` allows for a plain write's read-back.
- * - Integers (mutes, on/off, modes) and strings: exact.
+ * - Integers (mutes, on/off, modes) and text (names, models, choices, even "7" or "1k0"): exact.
  */
 export function syncEchoMatches(sent: number | string, pushed: number | string, path: string): boolean {
-  if (exactlyEqual(sent, pushed)) return true;
+  if (exactlyEqual(sent, pushed, path)) return true;
+  if (isTextParam(path)) return false;
   const a = parseDumpNumber(sent);
   const b = parseDumpNumber(pushed);
   if (a === null || b === null) return false;
-  if (findParamMeta(pathToTemplate(path))?.type === "int") return false;
+  if (metaOf(path)?.type === "int") return false;
   if (FADER_TAPER_PATH.test(path)) {
     return Math.abs(a - b) < ECHO_STEP_FRACTION * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
   }
@@ -1254,7 +1280,8 @@ export class WingSyncEngine extends EventEmitter {
           const dumpA = await this.bounded(epA.dump(stripBase(s.kind, s.a)), `dump of A ${stripBase(s.kind, s.a)}`);
           const dumpB = await this.bounded(epB.dump(stripBase(s.kind, s.b)), `dump of B ${stripBase(s.kind, s.b)}`);
           const planned = this.plan(s, dumpA, dumpB);
-          const differing = diffTransfer(dumpB, planned, syncValuesEqual).map((d) => d.key);
+          const baseB = stripBase(s.kind, s.b);
+          const differing = diffTransfer(dumpB, planned, (next, current, key) => syncValuesEqual(next, current, keyPath(baseB, key))).map((d) => d.key);
           row.inSync = Object.keys(planned).length - differing.length;
           row.outOfSync = differing.length;
           row.differing = differing;
@@ -1472,7 +1499,9 @@ export class WingSyncEngine extends EventEmitter {
       }
       const goneAfterDump = replaced();
       if (goneAfterDump) return { changed: [], status: "ERROR", error: goneAfterDump };
-      const changed = diffTransfer(dstDump, this.plan(strip, srcDump, dstDump), syncValuesEqual);
+      const changed = diffTransfer(dstDump, this.plan(strip, srcDump, dstDump), (next, current, key) =>
+        syncValuesEqual(next, current, keyPath(dstBase, key)),
+      );
       if (dryRun) return { changed, status: "DRY RUN" };
       let status = "OK";
       let error: string | undefined;
@@ -1777,7 +1806,7 @@ export class WingSyncEngine extends EventEmitter {
         continue;
       }
       if (!this.keepAgainstConflict(strip, source, srcBase, entry.base, key, entry.ticks[key] ?? 0)) continue;
-      if (syncValuesEqual(value, this.known[target].get(path)) && !this.inFlight(target, path)) {
+      if (syncValuesEqual(value, this.known[target].get(path), path) && !this.inFlight(target, path)) {
         this.counters.skippedMatching++;
         continue;
       }
@@ -2033,7 +2062,7 @@ export class WingSyncEngine extends EventEmitter {
     // Later, it is the operator setting that value again (regression: going back, half a second
     // after, to the value a write had set was dropped as its echo, the two consoles left apart).
     const echoNow = this.now();
-    let index = list.findIndex((w) => exactlyEqual(w.value, value) && (this.pushesBack[side] || w.uncertain || this.isPrompt(w, echoNow)));
+    let index = list.findIndex((w) => exactlyEqual(w.value, value, path) && (this.pushesBack[side] || w.uncertain || this.isPrompt(w, echoNow)));
     // Within echo tolerance but not exact: on a console seen to push back, its echo; on one not
     // (yet), possibly an operator's nudge of a fraction of a step: a possible reaction, held.
     const close = index < 0 ? list.findIndex((w) => syncEchoMatches(w.value, value, path)) : -1;
@@ -2159,7 +2188,8 @@ export class WingSyncEngine extends EventEmitter {
 
 /** A value that varies continuously (a level, a frequency), not a switch, a choice or a count: matching one exactly by chance is rare. */
 function isContinuous(path: string, value: number | string): boolean {
-  return parseDumpNumber(value) !== null && findParamMeta(pathToTemplate(path))?.type !== "int";
+  const type = metaOf(path)?.type;
+  return parseDumpNumber(value) !== null && type !== "int" && type !== "string" && type !== "enum";
 }
 
 /**
@@ -2173,8 +2203,8 @@ function nearValue(written: number | string | undefined, pushed: number | string
   if (written === undefined) return false;
   const a = parseDumpNumber(written);
   const b = parseDumpNumber(pushed);
-  const meta = findParamMeta(pathToTemplate(path));
-  if (a === null || b === null || meta?.type === "int") return false;
+  const meta = metaOf(path);
+  if (a === null || b === null || meta?.type === "int" || isTextParam(path)) return false;
   if (FADER_TAPER_PATH.test(path)) return Math.abs(a - b) <= 2 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
   return Math.abs(a - b) <= Math.max(1e-3 * Math.max(1, Math.abs(a), Math.abs(b)), meta?.step ? meta.step / 2 : 0);
 }
@@ -2187,7 +2217,7 @@ function loopNearValue(written: number | string | undefined, pushed: number | st
   if (written === undefined) return false;
   const a = parseDumpNumber(written);
   const b = parseDumpNumber(pushed);
-  if (a === null || b === null || findParamMeta(pathToTemplate(path))?.type === "int") return false;
+  if (a === null || b === null || metaOf(path)?.type === "int" || isTextParam(path)) return false;
   if (FADER_TAPER_PATH.test(path)) return Math.abs(a - b) <= 4 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
   return Math.abs(a - b) <= Math.max(0.5, Math.abs(a) * 0.02);
 }

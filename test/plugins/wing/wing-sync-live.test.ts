@@ -13,6 +13,7 @@ import {
   SYNC_TRIPPED_MEMORY_MS,
   syncEchoMatches,
   syncFaderStepDb,
+  syncValuesEqual,
   WingSyncEngine,
   type WingSyncEndpoint,
   type WingSyncEngineOptions,
@@ -1495,5 +1496,35 @@ describe("wing sync (sixth review)", () => {
     const [a, b] = [A.state.get("/ch/1/mute"), B.state.get("/ch/1/mute")];
     expect(a === b || status.needsResync, `A ${a} B ${b}`).to.equal(true);
     expect([status.counters.conflicts, status.resyncReason]).to.deep.equal([1, "conflict"]);
+  });
+
+  it("3: a name or a choice is text: one that reads as a number is not the same as another spelling of it", async () => {
+    expect(syncValuesEqual("2", "02", "/ch/1/name")).to.equal(false);
+    expect(syncValuesEqual("1k0", "1000", "/ch/1/name")).to.equal(false);
+    expect(syncValuesEqual("10", "10.0", "/ch/1/name")).to.equal(false);
+    expect(syncEchoMatches("7", "7.05", "/ch/1/name")).to.equal(false);
+    expect(syncEchoMatches("2", "02", "/ch/1/name")).to.equal(false);
+    // Numbers keep reading dump shorthand.
+    expect(syncValuesEqual("1k0", 1000, "/ch/1/eq/1f")).to.equal(true);
+    expect(syncEchoMatches("1k50", 1500, "/ch/1/eq/1f")).to.equal(true);
+
+    // Regression: "02" after "2" was skipped as matching (B kept "2"), and the compare and the
+    // initial sync saw no difference.
+    const { engine, A, B } = setup({ direction: "both", scopes: ["name"], strips: [{ kind: "ch", a: 1 }] }, { real: true, debounceMs: 10 });
+    A.state.set("/ch/1/name", "1");
+    B.state.set("/ch/1/name", "1");
+    await engine.status({ compare: true });
+    A.operator("/ch/1/name", "2");
+    await wait(60);
+    A.operator("/ch/1/name", "02");
+    await wait(300);
+    expect(B.state.get("/ch/1/name")).to.equal("02");
+    B.state.set("/ch/1/name", "2"); // behind sync's back
+    const status = await engine.status({ compare: true });
+    expect(status.strips[0]?.differing).to.deep.equal(["name"]);
+    const report = await engine.initialSync({});
+    expect(report.totalChanged).to.equal(1);
+    expect(B.state.get("/ch/1/name")).to.equal("02");
+    engine.stop();
   });
 });

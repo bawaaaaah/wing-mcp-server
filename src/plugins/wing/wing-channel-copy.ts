@@ -82,10 +82,10 @@ export interface KeyDiff {
 export function diffTransfer(
   target: Dump,
   planned: Record<string, number | string>,
-  same: (next: number | string, current: number | string | null) => boolean = (next, current) => valuesMatch(next, current),
+  same: (next: number | string, current: number | string | null, key: string) => boolean = (next, current) => valuesMatch(next, current),
 ): KeyDiff[] {
   return Object.entries(planned)
-    .filter(([key, next]) => !same(next, target[key] ?? null))
+    .filter(([key, next]) => !same(next, target[key] ?? null, key))
     .map(([key, next]) => ({ key, current: target[key] ?? null, next }));
 }
 
