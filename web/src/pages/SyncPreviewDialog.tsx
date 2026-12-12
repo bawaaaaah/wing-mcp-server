@@ -5,7 +5,7 @@ import {
   type WingSyncReport,
   type WingSyncStripReport,
 } from "../api/queries.js";
-import { formatDiffValue, stripLabel } from "./sync-model.js";
+import { formatDiffValue, friendlyError, humaniseSyncText, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
   /** Only these strips (index on A); every synced strip when absent. */
@@ -34,6 +34,9 @@ type EdgeChoice = "default" | SyncEdge;
  * carries closedby="none" while applying, and re-opens itself if the browser closes it anyway.
  * Built on <dialog>.showModal() like ConfirmDialog (focus trap, Escape).
  */
+/** A Close right after the apply settled is most likely the second half of a double tap on Apply. */
+const CLOSE_GRACE_MS = 500;
+
 export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -50,6 +53,10 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const doneRef = useRef(false);
   const failedRef = useRef(false);
   const writtenRef = useRef(false);
+  const settledAtRef = useRef(0);
+  const reportRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLParagraphElement>(null);
+  const failureRef = useRef<HTMLParagraphElement>(null);
   failedRef.current = apply.isError;
   writtenRef.current = written !== null;
 
@@ -66,6 +73,13 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
     runPreview({ dryRun: true, edge: edge === "default" ? undefined : edge, strips: request.strips });
   }, [edge, request.strips, runPreview, resetApply]);
 
+  // The Apply button has just gone away (or failed): put the focus on what happened, not on <body>.
+  const settledKind = written !== null ? "done" : apply.isError ? "failed" : null;
+  useEffect(() => {
+    if (settledKind === "done") (summaryRef.current ?? reportRef.current)?.focus({ preventScroll: true });
+    else if (settledKind === "failed") failureRef.current?.focus({ preventScroll: true });
+  }, [settledKind]);
+
   const report = written ?? preview.data;
   const changing = !written && preview.data !== undefined && preview.data.totalChanged > 0;
   const reading = preview.isPending;
@@ -78,14 +92,21 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
 
   function close(): void {
     if (applyingRef.current || applying) return;
+    if (Date.now() - settledAtRef.current < CLOSE_GRACE_MS) return;
     finish();
   }
 
   function doApply(): void {
+    if (applyingRef.current || applying) return;
     applyingRef.current = true;
     apply.mutate(
       { dryRun: false, confirm: true, edge: edge === "default" ? undefined : edge, strips: request.strips },
-      { onSettled: () => { applyingRef.current = false; } },
+      {
+        onSettled: () => {
+          applyingRef.current = false;
+          settledAtRef.current = Date.now();
+        },
+      },
     );
   }
 
@@ -137,23 +158,23 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
           </label>
         )}
 
-        <div className="sync-dialog__report" aria-live="polite" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
+        <div ref={reportRef} className="sync-dialog__report" aria-live="polite" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
           {reading && <p>Reading both consoles…</p>}
           {preview.isError && (
-            <p className="error">
-              {preview.error.message}{" "}
+            <p className="error" title={friendlyError(preview.error.message).raw ?? undefined}>
+              {friendlyError(preview.error.message).text}{" "}
               <button type="button" onClick={() => runPreview({ dryRun: true, edge: edge === "default" ? undefined : edge, strips: request.strips })}>
                 Retry preview
               </button>
             </p>
           )}
           {apply.isError && (
-            <p className="error" role="alert">
-              Apply failed: {apply.error.message} Some values may already be written on the target console(s): retry, or close and run Compare.
+            <p ref={failureRef} tabIndex={-1} className="error" role="alert" title={friendlyError(apply.error.message).raw ?? undefined}>
+              Apply failed: {friendlyError(apply.error.message).text} Some values may already be written on the target console(s): retry, or close and run Compare.
             </p>
           )}
           {applying && <p>Applying…</p>}
-          {report && !reading && <ReportView report={report} applied={written !== null} />}
+          {report && !reading && <ReportView report={report} applied={written !== null} summaryRef={summaryRef} />}
         </div>
 
         {changing && !applying && preview.data && (
@@ -163,11 +184,23 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
         )}
 
         <div className="confirm-dialog__actions">
-          <button type="button" ref={cancelRef} disabled={applying} onClick={close}>
+          {/* aria-disabled while applying: the focus must not fall to <body> when the tap lands. */}
+          <button type="button" ref={cancelRef} aria-disabled={applying} onClick={close}>
             {written ? "Close" : apply.isError ? "Close (run Compare)" : "Cancel"}
           </button>
-          {!written && (
-            <button type="button" className="button--danger" disabled={applying || reading || !changing} onClick={doApply}>
+          {/* The slot of Apply stays, disabled, once it is done: a second tap hits nothing instead of Close. */}
+          {written ? (
+            <button type="button" className="button--danger" disabled>
+              Applied
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="button--danger"
+              aria-disabled={applying || reading || !changing}
+              disabled={reading || !changing}
+              onClick={doApply}
+            >
               {applyLabel}
             </button>
           )}
@@ -177,11 +210,11 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   );
 }
 
-function ReportView({ report, applied }: { report: WingSyncReport; applied: boolean }): JSX.Element {
+function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; applied: boolean; summaryRef: React.Ref<HTMLParagraphElement> }): JSX.Element {
   if (report.strips.length === 0) return <p>No strip is set to sync. Add strips or turn on “Sync all channels and aux”.</p>;
   return (
     <>
-      <p className="sync-dialog__summary">
+      <p ref={summaryRef} tabIndex={-1} className="sync-dialog__summary">
         {applied ? "Written" : "Would change"}: <strong>{report.totalChanged}</strong> value{report.totalChanged === 1 ? "" : "s"} on{" "}
         {report.strips.filter((s) => s.changed.length > 0).length} of {report.strips.length} strips
         {!report.ok && <span className="error"> — some strips failed</span>}
@@ -199,12 +232,12 @@ function ReportView({ report, applied }: { report: WingSyncReport; applied: bool
                   {stripLabel(strip.kind, strip.a)}
                   {strip.b !== strip.a ? ` → ${strip.b}` : ""}
                 </span>
-                <span className="sync-diff__edge">{strip.edge ? strip.edge.replace("->", " → ") : "—"}</span>
+                <span className="sync-diff__edge">{strip.edge ? humaniseSyncText(strip.edge) : "—"}</span>
                 <span className={strip.error || strip.status === "ERROR" ? "sync-diff__count error" : "sync-diff__count"}>
-                  {strip.error ? "error" : strip.changed.length === 0 ? "identical" : `${strip.changed.length} differ`}
+                  {strip.error ? "error" : strip.changed.length === 0 ? "identical" : `${strip.changed.length} ${applied ? "written" : "differ"}`}
                 </span>
               </summary>
-              {strip.error && <p className="error">{strip.error}</p>}
+              {strip.error && <p className="error">{friendlyError(strip.error).text}</p>}
               {strip.changed.length > 0 && (
                 <table className="sync-diff__table">
                   <thead>

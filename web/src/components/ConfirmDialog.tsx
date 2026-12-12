@@ -49,7 +49,16 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
     const dialog = dialogRef.current;
     if (!pending || !dialog) return;
     if (!dialog.open) dialog.showModal();
-    cancelRef.current?.focus();
+    // A long message scrolls inside its own region: start at its top, and never let focusing the
+    // button scroll the dialog to the bottom (Cancel sits below the text).
+    dialog.scrollTop = 0;
+    const message = dialog.querySelector<HTMLElement>(".confirm-dialog__message");
+    if (message) {
+      message.scrollTop = 0;
+      // A scrolling region must be reachable from the keyboard.
+      message.tabIndex = message.scrollHeight > message.clientHeight ? 0 : -1;
+    }
+    cancelRef.current?.focus({ preventScroll: true });
   }, [pending]);
 
   function settle(ok: boolean): void {

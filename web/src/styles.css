@@ -234,6 +234,24 @@ textarea:focus-visible {
   padding: 1.25rem 1.25rem 1rem;
 }
 
+/* A long message scrolls inside its own region; the title and the buttons stay on screen. */
+.confirm-dialog[open] {
+  max-height: calc(100dvh - 1.5rem);
+  overflow: hidden;
+}
+
+.confirm-dialog[open] .confirm-dialog__body {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 1.5rem);
+  box-sizing: border-box;
+}
+
+.confirm-dialog__title,
+.confirm-dialog__actions {
+  flex: none;
+}
+
 .confirm-dialog__title {
   margin: 0 0 0.5rem;
   font-size: 1.1rem;
@@ -242,8 +260,17 @@ textarea:focus-visible {
 }
 
 .confirm-dialog__message {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--text-muted);
   font-size: 0.9rem;
+}
+
+.confirm-dialog__message:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .confirm-dialog__message p {
@@ -4597,39 +4624,125 @@ label.json-schema-form__field--checkbox {
   box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.18);
 }
 
-/* The buttons come first and never scroll away: only the info below them (notices, problems, the
-   compare list) scrolls, and it is capped. */
-.sync-bar__info {
-  max-height: min(28vh, 9rem);
-  margin-top: 0.5rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+/* The bar holds the buttons and ONE summary line (it never scrolls and never wraps): the details of
+   a compare and the list of problems live in the page. */
+.sync-bar__line {
+  min-width: 0;
 }
 
-.sync-bar__info:not(:has(*)) {
+.sync-bar__line:not(:has(*)) {
   display: none;
 }
 
-.sync-bar__info > *,
-.sync-bar__info .sync-live > * {
-  margin-top: 0;
-}
-
-.sync-bar__badges {
+.sync-bar__line > p {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem 0.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
   margin: 0.45rem 0 0;
+  font-size: 0.9rem;
+  white-space: nowrap;
 }
 
-.sync-bar__badges .sync-badge {
+.sync-bar__line > p > :not(.sync-badge) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync-bar__line .sync-badge {
+  flex: none;
   min-height: 1.5rem;
   padding-block: 0;
   font-size: 0.78rem;
 }
 
-.sync-bar__hint {
-  margin: 0 0 0.3rem;
+/* A problem is a button that takes you to its field; it reads as a link, with a 44px target. */
+.sync-link {
+  padding: 0.2rem 0;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--error-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+}
+
+.sync-bar__line .sync-link {
+  min-height: 0;
+  padding: 0;
+}
+
+.sync-problems {
+  border-left-color: var(--error-text);
+  background: var(--error-soft);
+}
+
+.sync-problems p {
+  margin: 0 0 0.2rem;
+}
+
+.sync-problems ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+}
+
+.sync-raw {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.sync-error-text {
+  overflow-wrap: anywhere;
+}
+
+.sync-last-error__when {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Buttons that must keep the focus while busy or idle use aria-disabled: they look disabled, and the
+   primary one is clearly not a live call to action. */
+.sync-actions button[aria-disabled="true"],
+.sync-dialog button[aria-disabled="true"],
+.sync-dialog button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  box-shadow: none;
+  transform: none;
+}
+
+.sync-actions .button--primary[aria-disabled="true"],
+.sync-actions .button--primary:disabled,
+.sync-dialog .button--danger[aria-disabled="true"],
+.sync-dialog .button--danger:disabled {
+  border-color: var(--border-strong);
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  /* White ink on a deeper red: 6:1, where the light red with dark ink looked washed out. */
+  .sync-dialog .button--danger:not([aria-disabled="true"], :disabled) {
+    border-color: #b3282d;
+    background: #b3282d;
+    color: #fff;
+  }
+}
+
+.sync-compare {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  background: var(--bg-inset);
+  font-size: 0.9rem;
 }
 
 .sync-compare p {
@@ -4677,11 +4790,6 @@ label.json-schema-form__field--checkbox {
   transform: rotate(45deg);
 }
 
-.sync-compare__details .sync-compare-list {
-  max-height: 9rem;
-  overflow-y: auto;
-}
-
 .sync-badge--stale {
   color: var(--text);
   background: var(--bg-inset);
@@ -4707,6 +4815,7 @@ select[aria-invalid="true"] {
 
 /* Focus that scrolls into view must clear the sticky bar (its height is published by the tab). */
 html {
+  scroll-padding-top: calc(var(--header-height, 0px) + 0.75rem);
   scroll-padding-bottom: calc(var(--sync-bar-h, 0px) + 0.75rem);
 }
 
@@ -4893,7 +5002,8 @@ html {
   font-weight: 400;
 }
 
-@media (max-width: 760px) {
+/* Phones only: a 712px tablet (Galaxy Tab S4 portrait) keeps the tablet layout. */
+@media (max-width: 600px) {
   .sync-segmented .segmented__option {
     flex-basis: 100%;
   }
@@ -4916,15 +5026,33 @@ html {
     margin-bottom: 0;
   }
 
-  .sync-bar__info {
-    max-height: 5.5rem;
-  }
-
-  .sync-bar__hint {
-    display: none;
-  }
-
   .sync-row__remove {
     margin-left: 0;
+  }
+}
+
+/* A tablet held sideways has little height: the bar is one compact row (buttons and the summary line side
+   by side) and never takes more than a fifth of the screen. */
+@media (orientation: landscape) and (max-height: 820px) {
+  .card.sync-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    max-height: 20dvh;
+    overflow: hidden;
+    padding-block: 0.35rem;
+  }
+
+  .sync-actions__row {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .sync-bar__line {
+    flex: 1 1 0;
+  }
+
+  .sync-bar__line > p {
+    margin: 0;
   }
 }

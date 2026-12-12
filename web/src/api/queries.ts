@@ -1977,6 +1977,12 @@ export function useWingSync(): UseQueryResult<WingSyncOverview> {
   });
 }
 
+/** The config the query cache holds right now (not the one of the last render): what a queued save must build on. */
+export function useLatestSyncConfig(): () => WingSyncConfig | null {
+  const queryClient = useQueryClient();
+  return () => queryClient.getQueryData<WingSyncOverview>(SYNC_QUERY_KEY)?.config ?? null;
+}
+
 /** GET with ?compare=1: reads both consoles, so it runs on demand rather than on the poll. */
 export function useWingSyncCompare(): UseMutationResult<WingSyncOverview, Error, void, unknown> {
   return useMutation({ mutationFn: () => apiFetch<WingSyncOverview>("/api/plugins/wing/sync?compare=1") });

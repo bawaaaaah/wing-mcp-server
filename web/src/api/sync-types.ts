@@ -46,6 +46,8 @@ export interface WingSyncStripStatus {
 export interface WingSyncStatus {
   enabled: boolean;
   master: SyncSide;
+  /** Console B may have drifted (it was unreachable while A changed). The peer's own flag is the older place for it. */
+  needsResync?: boolean;
   peer: {
     host: string;
     port: number;

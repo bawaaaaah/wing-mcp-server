@@ -244,12 +244,13 @@ export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): s
           : `Sync all turns off: only the ${strips} listed will be kept in step.`,
       );
     }
-    if (next.scopes.some((sc) => !saved.scopes.includes(sc))) {
-      const names = (c: readonly SyncScope[]): string => c.map((s) => SCOPE_LABEL[s]).join(", ") || "nothing";
-      const audible = next.scopes.filter((sc) => AUDIBLE_SCOPES.includes(sc) && !saved.scopes.includes(sc));
+    const added = next.scopes.filter((sc) => !saved.scopes.includes(sc));
+    if (added.length > 0) {
+      const audible = added.filter((sc) => AUDIBLE_SCOPES.includes(sc));
+      const quiet = added.filter((sc) => !AUDIBLE_SCOPES.includes(sc));
+      const label = (sc: SyncScope): string => SCOPE_LABEL[sc] + (sc === "preamp" ? " (gain and +48V)" : "");
       lines.push(
-        `Default scopes change from ${names(saved.scopes)} to ${names(next.scopes)}.` +
-          (audible.length > 0 ? ` ${names(audible)} will now be copied: you will hear it.` : ""),
+        `Default scopes: adds ${[...audible, ...quiet].map(label).join(", ")}` + (audible.length > 0 ? `: you will hear ${audible.length === 1 ? "it" : "them"}.` : "."),
       );
     }
     const before = new Map(effectiveStrips(saved).map((s) => [s.key, s]));
@@ -275,27 +276,93 @@ export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): s
   return lines;
 }
 
-/** Problems the server would refuse the config for, found before sending it. */
-export function validateSyncConfig(config: WingSyncConfig): string[] {
-  const problems: string[] = [];
+/** A problem the server would refuse the config for, and the field that fixes it ("host", "port" or "b:<strip key>"). */
+export interface SyncProblem {
+  message: string;
+  field: string;
+}
+
+/** Problems the server would refuse the config for, found before sending it, each with the field to fix. */
+export function syncProblems(config: WingSyncConfig): SyncProblem[] {
+  const problems: SyncProblem[] = [];
   if (!Number.isInteger(config.peerOscPort) || config.peerOscPort < 1 || config.peerOscPort > 65535) {
-    problems.push("The OSC port must be a whole number between 1 and 65535.");
+    problems.push({ message: "The OSC port must be a whole number between 1 and 65535.", field: "port" });
   }
-  if (config.enabled && !config.peerHost.trim()) problems.push("Console B's host is required to turn sync on.");
+  if (config.enabled && !config.peerHost.trim()) problems.push({ message: "Console B's host is required to turn sync on.", field: "host" });
   const seenA = new Set<string>();
   const seenB = new Set<string>();
   for (const strip of config.strips) {
     const max = STRIP_COUNTS[strip.kind];
     const b = effectiveB(strip);
     const name = stripLabel(strip.kind, strip.a);
-    if (!Number.isInteger(strip.a) || strip.a < 1 || strip.a > max) problems.push(`${name}: the index on A must be 1 to ${max}.`);
-    if (!Number.isInteger(b) || b < 1 || b > max) problems.push(`${name}: the index on B must be 1 to ${max}.`);
-    if (seenA.has(stripKey(strip.kind, strip.a))) problems.push(`${name} is listed twice on console A.`);
-    if (seenB.has(stripKey(strip.kind, b))) problems.push(`${stripLabel(strip.kind, b)} is the target of two rows on console B.`);
+    const field = `b:${stripKey(strip.kind, strip.a)}`;
+    if (!Number.isInteger(strip.a) || strip.a < 1 || strip.a > max) problems.push({ message: `${name}: the index on A must be 1 to ${max}.`, field });
+    if (!Number.isInteger(b) || b < 1 || b > max) problems.push({ message: `${name}: the index on B must be 1 to ${max}.`, field });
+    if (seenA.has(stripKey(strip.kind, strip.a))) problems.push({ message: `${name} is listed twice on console A.`, field });
+    if (seenB.has(stripKey(strip.kind, b))) problems.push({ message: `${stripLabel(strip.kind, b)} is the target of two rows on console B.`, field });
     seenA.add(stripKey(strip.kind, strip.a));
     seenB.add(stripKey(strip.kind, b));
   }
   return problems;
+}
+
+/** The messages of {@link syncProblems}. */
+export function validateSyncConfig(config: WingSyncConfig): string[] {
+  return syncProblems(config).map((p) => p.message);
+}
+
+/** Console B has drifted: the top-level flag of the status wins; the peer's copy is the older place for it. */
+export function statusNeedsResync(status: { needsResync?: boolean; peer: { needsResync?: boolean } }): boolean {
+  return (status.needsResync ?? status.peer.needsResync) === true;
+}
+
+/**
+ * A server message as it reads at the desk: "B->A" and "master A -> B" become arrows, and the API
+ * wording for a client ("send it again with confirm: true") goes.
+ */
+export function humaniseSyncText(text: string): string {
+  return text
+    .replace(/,?\s*(?:and\s+)?(?:then\s+)?(?:send|resend|retry)\s+(?:it|the request)\s+again\s+with\s+`?confirm:?\s*true`?(\.?)/gi, "$1")
+    .replace(/\s*->\s*/g, " → ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export interface FriendlyError {
+  /** What to show. */
+  text: string;
+  /** The raw message, when `text` replaces it (for a title or a details line). */
+  raw: string | null;
+}
+
+/** Network and DNS failures in plain words; anything else is the humanised server message. */
+export function friendlyError(message: string): FriendlyError {
+  const raw = message.trim();
+  if (/^(?:failed to fetch|load failed|networkerror when attempting to fetch resource\.?)$/i.test(raw)) {
+    return { text: "The dashboard cannot reach the server. Check the network.", raw };
+  }
+  const dns = /getaddrinfo\s+(?:ENOTFOUND|EAI_AGAIN)\s+(\S+)/.exec(raw);
+  if (dns) return { text: `The address ${dns[1]} cannot be found. Check the host name.`, raw };
+  if (/ECONNREFUSED/.test(raw)) return { text: "The console refused the connection. Check the address and port.", raw };
+  if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(raw)) return { text: "The console cannot be reached on the network.", raw };
+  return { text: humaniseSyncText(raw), raw: null };
+}
+
+/** One clock format for every time on the tab: the device's own, with seconds. */
+export function formatClock(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "never";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+/** The server's last sync error without the "Last sync error at …:" it may prefix itself (the label says it). */
+export function stripLastErrorPrefix(message: string): string {
+  return message.replace(/^\s*last sync error(?:\s+at\s+[\d:.\s]+(?:[AP]M)?)?\s*(?:\([^)]*\))?\s*:\s*/i, "");
+}
+
+/** {@link stripLastErrorPrefix}, then in plain words. */
+export function lastErrorMessage(message: string): string {
+  return friendlyError(stripLastErrorPrefix(message)).text;
 }
 
 export type SyncBadgeTone = "ok" | "warn" | "error" | "idle";
@@ -307,14 +374,15 @@ export interface SyncBadge {
 /** The in-sync badge of a row: from a compare when there is one, else what the status says. */
 export function syncBadge(row: WingSyncStrip, status: WingSyncStripStatus | undefined, configEnabled: boolean): SyncBadge {
   if (row.enabled === false || row.direction === "off") return { tone: "idle", text: "Off" };
-  if (!configEnabled) return { tone: "idle", text: "Sync off" };
-  if (!status) return { tone: "idle", text: "Unsaved" };
+  // Empty text: no badge. A row says nothing until there is something to say (a compare, a new row).
+  if (!configEnabled) return { tone: "idle", text: "" };
+  if (!status) return { tone: "idle", text: "New" };
   if (status.error) return { tone: "error", text: "Error" };
   if (status.outOfSync !== undefined) {
     if (status.outOfSync > 0) return { tone: "warn", text: `${status.outOfSync} differ` };
     return { tone: "ok", text: "In sync" };
   }
-  return { tone: "idle", text: "Not compared" };
+  return { tone: "idle", text: "" };
 }
 
 /** Tallies of a compare across the strips that were compared. */
@@ -329,6 +397,16 @@ export function compareTotals(strips: readonly WingSyncStripStatus[]): { inSync:
     outOfSync += s.outOfSync;
   }
   return { inSync, outOfSync, compared };
+}
+
+/** One line for the action bar: "156 values differ on 39 strips, 1 not read" / "everything in sync". */
+export function compareHeadline(strips: readonly WingSyncStripStatus[]): string {
+  const totals = compareTotals(strips);
+  const differing = strips.filter((s) => (s.outOfSync ?? 0) > 0).length;
+  const failed = strips.filter((s) => s.error).length;
+  const parts = [totals.outOfSync === 0 ? "everything in sync" : `${plural(totals.outOfSync, "value")} differ on ${plural(differing, "strip")}`];
+  if (failed > 0) parts.push(`${failed} not read`);
+  return parts.join(", ");
 }
 
 export const DIRECTION_OPTIONS: readonly SyncDirection[] = ["toSlave", "toMaster", "both"];

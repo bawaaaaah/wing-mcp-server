@@ -4,10 +4,16 @@ import {
   activeStripCount,
   addStrip,
   applyDirection,
+  compareHeadline,
   compareTotals,
   directionArrow,
   edgeArrow,
   formatDiffValue,
+  friendlyError,
+  humaniseSyncText,
+  lastErrorMessage,
+  statusNeedsResync,
+  syncProblems,
   parseOptionalIndex,
   parseWhole,
   pruneSelection,
@@ -100,9 +106,9 @@ describe("Sync tab model", () => {
   it("derives the in-sync badge", () => {
     expect(syncBadge({ ...row, direction: "off" }, stat({}), true).text).to.equal("Off");
     expect(syncBadge({ ...row, enabled: false }, stat({}), true).text).to.equal("Off");
-    expect(syncBadge(row, stat({}), false).text).to.equal("Sync off");
-    expect(syncBadge(row, undefined, true).text).to.equal("Unsaved");
-    expect(syncBadge(row, stat({}), true).text).to.equal("Not compared");
+    expect(syncBadge(row, stat({}), false).text).to.equal("");
+    expect(syncBadge(row, undefined, true).text).to.equal("New");
+    expect(syncBadge(row, stat({}), true).text).to.equal("");
     expect(syncBadge(row, stat({ inSync: 10, outOfSync: 0 }), true)).to.deep.equal({ tone: "ok", text: "In sync" });
     expect(syncBadge(row, stat({ inSync: 8, outOfSync: 2 }), true)).to.deep.equal({ tone: "warn", text: "2 differ" });
     expect(syncBadge(row, stat({ error: "timeout" }), true).tone).to.equal("error");
@@ -157,7 +163,8 @@ describe("Sync tab model", () => {
     expect(riskySyncChanges(CONFIG, { ...CONFIG, enabled: false, master: "B" })).to.deep.equal([]);
     expect(riskySyncChanges(CONFIG, { ...CONFIG, direction: "both" })[0]).to.match(/A ⇄ B/);
     expect(riskySyncChanges(CONFIG, { ...CONFIG, syncAll: true })[0]).to.match(/Sync all turns on.*48 strips/);
-    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq", "dyn", "gate", "filters", "name"] })[0]).to.match(/Default scopes change.*Name/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq", "dyn", "gate", "filters", "name"] })[0]).to.match(/Default scopes: adds Name\./);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq", "dyn", "gate", "filters", "preamp", "fader"] })[0]).to.equal("Default scopes: adds Preamp (gain and +48V), Fader: you will hear them.");
     // narrowing the default scopes follows less, so it is not flagged
     expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq"] })).to.deep.equal([]);
   });
@@ -219,6 +226,47 @@ describe("Sync tab model", () => {
   });
 
   it("says which audible scopes a change of the default scopes brings", () => {
-    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq", "fader"] })[0]).to.match(/Fader will now be copied/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq", "fader"] })[0]).to.equal("Default scopes: adds Fader: you will hear it.");
+  });
+
+  it("reads the top-level needsResync first, then the peer's", () => {
+    expect(statusNeedsResync({ peer: {} })).to.equal(false);
+    expect(statusNeedsResync({ peer: { needsResync: true } })).to.equal(true);
+    expect(statusNeedsResync({ needsResync: true, peer: {} })).to.equal(true);
+    expect(statusNeedsResync({ needsResync: false, peer: { needsResync: true } })).to.equal(false);
+  });
+
+  it("humanises server wording: arrows in, API instructions out", () => {
+    expect(humaniseSyncText("ch 3 gains B->A and fader (master A -> B)")).to.equal("ch 3 gains B → A and fader (master A → B)");
+    expect(humaniseSyncText("Show mode is on. Confirm with the operator, then send it again with confirm: true.")).to.equal(
+      "Show mode is on. Confirm with the operator.",
+    );
+  });
+
+  it("maps network errors to plain words and keeps the raw text", () => {
+    expect(friendlyError("Failed to fetch")).to.deep.include({ raw: "Failed to fetch" });
+    expect(friendlyError("Failed to fetch").text).to.match(/cannot reach the server/);
+    const dns = friendlyError("getaddrinfo ENOTFOUND wing-b.local");
+    expect(dns.text).to.match(/wing-b\.local.*cannot be found/);
+    expect(dns.raw).to.equal("getaddrinfo ENOTFOUND wing-b.local");
+    expect(friendlyError("Bulk-set timed out A->B")).to.deep.equal({ text: "Bulk-set timed out A → B", raw: null });
+  });
+
+  it("drops a repeated 'Last sync error' prefix", () => {
+    expect(lastErrorMessage("Last sync error at 12:00:01: timed out")).to.equal("timed out");
+    expect(lastErrorMessage("timed out")).to.equal("timed out");
+  });
+
+  it("names the field of each problem", () => {
+    const bad = { ...CONFIG, peerHost: "", peerOscPort: 0, strips: [{ ...row, b: 99 }] };
+    expect(syncProblems(bad).map((p) => p.field)).to.deep.equal(["port", "host", "b:ch:1"]);
+  });
+
+  it("sums a compare up in one line", () => {
+    const st = (o: Partial<WingSyncStripStatus>): WingSyncStripStatus => ({ kind: "ch", a: 1, b: 1, direction: "toSlave", edges: ["A->B"], scopes: ["eq"], origin: "strip", ...o });
+    expect(compareHeadline([st({ inSync: 5, outOfSync: 0 })])).to.equal("everything in sync");
+    expect(compareHeadline([st({ inSync: 5, outOfSync: 3 }), st({ a: 2, inSync: 1, outOfSync: 1 }), st({ a: 3, error: "x" })])).to.equal(
+      "4 values differ on 2 strips, 1 not read",
+    );
   });
 });
