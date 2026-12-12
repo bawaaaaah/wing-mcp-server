@@ -5211,7 +5211,7 @@ html {
    (and the switch and buttons never move under a thumb). The alert line is the exception: a failure may need room. */
 @media (orientation: portrait) {
   .sync-bar__line:not(.sync-bar__alert) {
-    display: block;
+    display: flow-root; /* contains the paragraph's top margin, so the reserved height is the real height */
     min-height: 2rem;
   }
 }
