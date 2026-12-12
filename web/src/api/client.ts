@@ -3,11 +3,14 @@ import { liveConnection, LiveRequestError, type LiveResponse } from "./liveSocke
 
 export class ApiError extends Error {
   readonly status: number;
+  /** The `reasons` list a route answered with (sync's 403 names why it needs a confirmation). */
+  readonly reasons: readonly string[];
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, reasons: readonly string[] = []) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.reasons = reasons;
   }
 }
 
@@ -71,14 +74,20 @@ function errorMessage(body: unknown): string {
   return body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : "";
 }
 
+/** The `reasons` strings of an error body, when it carries any. */
+function errorReasons(body: unknown): string[] {
+  const reasons = body && typeof body === "object" ? (body as { reasons?: unknown }).reasons : undefined;
+  return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : [];
+}
+
 /** A failed response as an ApiError; a 401 also signs the browser out (the token is no longer good). */
-function failure(status: number, message: string): ApiError {
+function failure(status: number, message: string, reasons: string[] = []): ApiError {
   if (status === 401) clearToken();
-  return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status);
+  return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, reasons);
 }
 
 function handleResponse<T>(status: number, body: unknown): T {
-  if (status < 200 || status >= 300) throw failure(status, errorMessage(body));
+  if (status < 200 || status >= 300) throw failure(status, errorMessage(body), errorReasons(body));
   return (status === 204 ? undefined : body) as T;
 }
 
@@ -91,12 +100,15 @@ async function authorizedFetch(path: string, opts: RequestInit): Promise<Respons
   const response = await fetch(path, { ...opts, headers });
   if (!response.ok) {
     let message = "";
+    let reasons: string[] = [];
     try {
-      message = errorMessage(await response.json());
+      const body: unknown = await response.json();
+      message = errorMessage(body);
+      reasons = errorReasons(body);
     } catch {
       // response body wasn't JSON — fall back to statusText
     }
-    throw failure(response.status, message || response.statusText);
+    throw failure(response.status, message || response.statusText, reasons);
   }
   return response;
 }

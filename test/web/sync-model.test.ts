@@ -11,6 +11,7 @@ import {
   parseOptionalIndex,
   parseWhole,
   pruneSelection,
+  masterFlipLines,
   riskySyncChanges,
   showNum,
   removeStrips,
@@ -30,6 +31,16 @@ const CONFIG: WingSyncConfig = {
   syncAll: false,
   strips: [],
 };
+
+function listedConfig(): WingSyncConfig {
+  return {
+    ...CONFIG,
+    strips: [
+      { kind: "ch", a: 1, direction: "inherit", scopes: "inherit" },
+      { kind: "aux", a: 2, direction: "inherit", scopes: "inherit" },
+    ],
+  };
+}
 
 describe("Sync tab model", () => {
   it("names directions after the master", () => {
@@ -143,12 +154,69 @@ describe("Sync tab model", () => {
     expect(activeStripCount(listed)).to.equal(2);
     expect(activeStripCount({ ...listed, syncAll: true })).to.equal(40 + 8 - 1 + 1);
     expect(riskySyncChanges(CONFIG, CONFIG)).to.deep.equal([]);
-    expect(riskySyncChanges({ ...CONFIG, enabled: false }, { ...CONFIG, master: "B" })).to.deep.equal([]);
     expect(riskySyncChanges(CONFIG, { ...CONFIG, enabled: false, master: "B" })).to.deep.equal([]);
-    expect(riskySyncChanges(listed, { ...listed, master: "B" })).to.deep.equal(["Console B becomes master: 2 strips will copy B -> A."]);
-    expect(riskySyncChanges(CONFIG, { ...CONFIG, direction: "both" })[0]).to.match(/A <-> B/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, direction: "both" })[0]).to.match(/A ⇄ B/);
     expect(riskySyncChanges(CONFIG, { ...CONFIG, syncAll: true })[0]).to.match(/Sync all turns on.*48 strips/);
     expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq"] })[0]).to.match(/EQ/);
-    expect(riskySyncChanges(CONFIG, { ...CONFIG, peerHost: "10.0.0.2" })).to.deep.equal([]);
+  });
+
+  it("flags enabling sync, with the strips and edges it starts", () => {
+    const lines = riskySyncChanges({ ...listedConfig(), enabled: false }, listedConfig());
+    expect(lines).to.have.length(1);
+    expect(lines[0]).to.match(/Live sync turns on: 2 strips.*A → B: 2 strips/);
+  });
+
+  it("flags a change of console B's host or port, only while sync stays on", () => {
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, peerHost: "10.0.0.2" })[0]).to.match(/192\.168\.1\.51 to 10\.0\.0\.2/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, peerOscPort: 9000 })[0]).to.match(/2223 to 9000/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, peerHost: "10.0.0.2", enabled: false })).to.deep.equal([]);
+  });
+
+  it("flags strips that start syncing, direction gains and audible scopes per strip", () => {
+    const base = listedConfig();
+    const added = addStrip(base, "bus", 3);
+    expect(riskySyncChanges(base, added)).to.deep.equal(["Bus 3 starts syncing to Bus 3 (A → B)."]);
+    const remap = updateStrip(base, "ch:1", { b: 7 });
+    expect(riskySyncChanges(base, remap)[0]).to.match(/Channel 1 starts syncing to Channel 7/);
+    const both = updateStrip(base, "ch:1", { direction: "both" });
+    expect(riskySyncChanges(base, both)).to.deep.equal(["Channel 1 direction changes from A → B to A ⇄ B."]);
+    // narrowing and switching a strip off are not risky
+    expect(riskySyncChanges(both, updateStrip(both, "ch:1", { direction: "toSlave" }))).to.deep.equal([]);
+    expect(riskySyncChanges(base, updateStrip(base, "ch:1", { direction: "off" }))).to.deep.equal([]);
+    const fader = updateStrip(base, "ch:1", { scopes: ["eq", "fader", "preamp"] });
+    expect(riskySyncChanges(base, fader)).to.deep.equal(["Channel 1 starts copying Fader, Preamp (gain and +48V)."]);
+    // a non-audible scope on a strip is not risky
+    expect(riskySyncChanges(base, updateStrip(base, "ch:1", { scopes: ["eq", "name"] }))).to.deep.equal([]);
+  });
+
+  it("describes a master flip from the effective edges before and after", () => {
+    const base: WingSyncConfig = {
+      ...CONFIG,
+      strips: [
+        { kind: "ch", a: 1, direction: "inherit", scopes: "inherit" },
+        { kind: "ch", a: 2, direction: "both", scopes: "inherit" },
+        { kind: "aux", a: 1, direction: "toMaster", scopes: "inherit" },
+        { kind: "bus", a: 3, direction: "off", scopes: "inherit" },
+      ],
+    };
+    const lines = masterFlipLines(base, { ...base, master: "B" });
+    expect(lines[0]).to.equal("Console B becomes master (it was A).");
+    expect(lines[1]).to.equal("Now: A → B: 2 strips, B → A: 2 strips. After saving: A → B: 2 strips, B → A: 2 strips.");
+    // inherit (toSlave): A→B becomes B→A, toMaster: B→A becomes A→B; "both" and "off" do not reverse
+    expect(lines[2]).to.equal("Reverses direction (2 strips): Channel 1, Aux 1.");
+    expect(masterFlipLines(base, base)).to.deep.equal([]);
+    // the confirm lists it
+    expect(riskySyncChanges(base, { ...base, master: "B" })).to.deep.equal(lines);
+  });
+
+  it("counts implicit Sync all strips in a master flip and caps the list of names", () => {
+    const all: WingSyncConfig = { ...CONFIG, syncAll: true };
+    const lines = masterFlipLines(all, { ...all, master: "B" });
+    expect(lines[1]).to.equal("Now: A → B: 48 strips. After saving: B → A: 48 strips.");
+    expect(lines[2]).to.match(/^Reverses direction \(48 strips\): Channel 1, Channel 2, Channel 3, Channel 4, Channel 5, Channel 6 and 42 more\.$/);
+  });
+
+  it("says which audible scopes a change of the default scopes brings", () => {
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq", "fader"] })[0]).to.match(/Fader will now be copied/);
   });
 });

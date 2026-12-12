@@ -4593,9 +4593,128 @@ label.json-schema-form__field--checkbox {
   position: sticky;
   bottom: 0;
   z-index: 5;
-  max-height: 60vh;
-  overflow-y: auto;
+  padding-block: 0.6rem;
   box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.18);
+}
+
+/* The buttons come first and never scroll away: only the info below them (notices, problems, the
+   compare list) scrolls, and it is capped. */
+.sync-bar__info {
+  max-height: min(28vh, 9rem);
+  margin-top: 0.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sync-bar__info:not(:has(*)) {
+  display: none;
+}
+
+.sync-bar__info > *,
+.sync-bar__info .sync-live > * {
+  margin-top: 0;
+}
+
+.sync-bar__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.5rem;
+  margin: 0.45rem 0 0;
+}
+
+.sync-bar__badges .sync-badge {
+  min-height: 1.5rem;
+  padding-block: 0;
+  font-size: 0.78rem;
+}
+
+.sync-bar__hint {
+  margin: 0 0 0.3rem;
+}
+
+.sync-compare p {
+  margin: 0 0 0.3rem;
+}
+
+.sync-compare__details > summary,
+.sync-advanced > summary,
+.sync-diff summary {
+  list-style: none;
+}
+
+.sync-compare__details > summary::-webkit-details-marker,
+.sync-advanced > summary::-webkit-details-marker,
+.sync-diff summary::-webkit-details-marker {
+  display: none;
+}
+
+.sync-compare__details > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+/* The disclosure chevron: summaries that open and close say so. */
+.sync-compare__details > summary::before,
+.sync-advanced > summary::before,
+.sync-diff summary::before {
+  content: "";
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.65rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s ease;
+}
+
+.sync-compare__details[open] > summary::before,
+.sync-advanced[open] > summary::before,
+.sync-diff details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.sync-compare__details .sync-compare-list {
+  max-height: 9rem;
+  overflow-y: auto;
+}
+
+.sync-badge--stale {
+  color: var(--text);
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.sync-field-error {
+  margin: 0.2rem 0 0.5rem;
+  color: var(--error-text);
+  font-size: 0.85rem;
+}
+
+.sync-grid + .sync-field-error {
+  margin-top: -0.4rem;
+}
+
+/* An invalid field is red, not only flagged for assistive technology. */
+input[aria-invalid="true"],
+select[aria-invalid="true"] {
+  border-color: var(--error-text);
+  box-shadow: 0 0 0 1px var(--error-text);
+}
+
+/* Focus that scrolls into view must clear the sticky bar (its height is published by the tab). */
+html {
+  scroll-padding-bottom: calc(var(--sync-bar-h, 0px) + 0.75rem);
+}
+
+@media (pointer: coarse) {
+  label.sync-check,
+  label.sync-check:has(> input[type="checkbox"]) {
+    min-height: 44px;
+  }
 }
 
 .sync-badge {
@@ -4657,6 +4776,11 @@ label.json-schema-form__field--checkbox {
 .sync-actions__row button {
   min-height: 44px;
   padding-inline: 1.1rem;
+  white-space: nowrap;
+}
+
+.sync-actions__row .sync-switch {
+  padding-inline: 0.3rem 0.4rem;
 }
 
 .sync-actions__spacer {
@@ -4677,24 +4801,41 @@ label.json-schema-form__field--checkbox {
 .sync-dialog {
   width: min(44rem, calc(100vw - 1.5rem));
   max-height: calc(100dvh - 1.5rem);
+  overflow: hidden;
 }
 
-.sync-dialog .confirm-dialog__body {
+/* The dialog never scrolls as a whole: the report is the one scroll area, so Apply / Cancel stay put. */
+.sync-dialog[open] .confirm-dialog__body {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   max-height: calc(100dvh - 1.5rem);
+  overflow: hidden;
+}
+
+.sync-dialog__report {
+  flex: 1 1 auto;
+  min-height: 6rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 0.25rem;
 }
 
 .sync-dialog .confirm-dialog__title,
-.sync-dialog .confirm-dialog__actions {
+.sync-dialog .confirm-dialog__actions,
+.sync-dialog .card-hint,
+.sync-dialog .sync-field {
+  flex: none;
   margin: 0;
 }
 
 .sync-dialog .confirm-dialog__actions button {
   min-height: 44px;
   padding-inline: 1.1rem;
+}
+
+.sync-dialog__hint {
+  color: var(--text-muted);
 }
 
 .sync-dialog__summary {
@@ -4761,8 +4902,26 @@ label.json-schema-form__field--checkbox {
     display: none;
   }
 
+  .sync-actions__row {
+    gap: 0.4rem;
+  }
+
   .sync-actions__row button {
-    flex: 1 1 8rem;
+    flex: 1 1 auto;
+    padding-inline: 0.7rem;
+  }
+
+  .card.sync-actions {
+    padding: 0.4rem 0.6rem;
+    margin-bottom: 0;
+  }
+
+  .sync-bar__info {
+    max-height: 5.5rem;
+  }
+
+  .sync-bar__hint {
+    display: none;
   }
 
   .sync-row__remove {

@@ -1982,11 +1982,20 @@ export function useWingSyncCompare(): UseMutationResult<WingSyncOverview, Error,
   return useMutation({ mutationFn: () => apiFetch<WingSyncOverview>("/api/plugins/wing/sync?compare=1") });
 }
 
-export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncConfig }, Error, WingSyncConfig, unknown> {
+export interface SaveWingSyncConfigRequest {
+  config: WingSyncConfig;
+  /** Sent as `confirm: true` in the body, only after the operator accepted the confirmation. */
+  confirm: boolean;
+}
+
+export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncConfig }, Error, SaveWingSyncConfigRequest, unknown> {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (config: WingSyncConfig) =>
-      apiFetch<{ config: WingSyncConfig }>("/api/plugins/wing/sync/config", { method: "PUT", body: JSON.stringify(config) }),
+    mutationFn: ({ config, confirm }: SaveWingSyncConfigRequest) =>
+      apiFetch<{ config: WingSyncConfig }>("/api/plugins/wing/sync/config", {
+        method: "PUT",
+        body: JSON.stringify(confirm ? { ...config, confirm: true } : config),
+      }),
     onSuccess: (saved) => {
       // Show the saved values at once; the invalidation below then refreshes the status.
       queryClient.setQueryData<WingSyncOverview>(SYNC_QUERY_KEY, (old) => (old ? { ...old, config: saved.config } : old));

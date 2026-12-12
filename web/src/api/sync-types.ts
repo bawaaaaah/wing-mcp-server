@@ -52,6 +52,8 @@ export interface WingSyncStatus {
     state: "disabled" | "connecting" | "connected" | "error";
     lastActivityAt: string | null;
     error: string | null;
+    /** Console B was unreachable while A changed: it may have drifted; run Compare, then Sync now. */
+    needsResync?: boolean;
   };
   consoleAttached: boolean;
   peerAttached: boolean;

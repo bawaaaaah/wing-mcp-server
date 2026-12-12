@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type JSX } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type JSX } from "react";
 import {
   useSaveWingSyncConfig,
   useWingSync,
@@ -12,7 +12,8 @@ import {
   type WingSyncStrip,
   type WingSyncStripStatus,
 } from "../api/queries.js";
-import { SyncPreviewDialog, type SyncPreviewRequest } from "./SyncPreviewDialog.js";
+import { ApiError } from "../api/client.js";
+import { SyncPreviewDialog, type SyncPreviewOutcome, type SyncPreviewRequest } from "./SyncPreviewDialog.js";
 import {
   ADVANCED_SCOPES,
   BASIC_SCOPES,
@@ -96,6 +97,9 @@ export function WingSyncTab(): JSX.Element {
   const live = useSaveWingSyncConfig();
   const compare = useWingSyncCompare();
   const resetCompare = compare.reset;
+  const syncNowRef = useRef<HTMLButtonElement>(null);
+  const barRef = useRef<HTMLElement>(null);
+  const hasData = overview.data !== undefined;
 
   const saved = overview.data?.config ?? EMPTY_CONFIG;
   const draft = edits ?? saved;
@@ -121,55 +125,110 @@ export function WingSyncTab(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [comparedAt, resetCompare]);
 
+  // The sticky bar covers the bottom of the page: tell the browser how much, so a focused control
+  // that scrolls into view is never left hidden under it.
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const root = document.documentElement;
+    const publish = (): void => root.style.setProperty("--sync-bar-h", `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--sync-bar-h");
+    };
+  }, [hasData]);
+
   if (overview.isLoading) return <p>Loading sync…</p>;
   if (!overview.data) return overview.isError ? <p className="error">{overview.error.message}</p> : <></>;
 
   const status = overview.data.status;
   // A failed refetch keeps the last data on screen; say how old it is.
   const stale = overview.isError;
+  const needsResync = status.peer.needsResync === true;
   const statusStrips = compare.data?.status.strips ?? status.strips;
   const problems = validateSyncConfig(draft);
   const peerState = status.peer.state;
-  const liveOn = live.isPending && live.variables ? live.variables.enabled : saved.enabled;
+  const liveOn = live.isPending && live.variables ? live.variables.config.enabled : saved.enabled;
 
   function change(next: WingSyncConfig): void {
     setNotice(null);
     setEdits(next);
   }
 
-  async function commit(): Promise<void> {
-    if (problems.length > 0) return;
-    const lines = riskySyncChanges(saved, draft);
+  function confirmBody(lines: readonly string[], intro?: string, footer?: string): JSX.Element {
+    return (
+      <>
+        {intro && <p>{intro}</p>}
+        {lines.length > 0 && (
+          <ul>
+            {lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
+        {footer && <p>{footer}</p>}
+      </>
+    );
+  }
+
+  /**
+   * Saves `config` through `mutation`. `confirm: true` goes out only after the operator accepted a
+   * dialog: ours (the edit looks risky) or, when the server answers 403 in show mode, one that shows
+   * the server's own reasons. Resolves true once saved.
+   */
+  async function persist(
+    mutation: typeof save,
+    config: WingSyncConfig,
+    lines: readonly string[],
+    labels: { title: string; confirmLabel: string },
+  ): Promise<boolean> {
+    let confirmed = false;
     if (lines.length > 0) {
       const ok = await confirm({
-        title: "Change a running sync?",
-        message: (
-          <>
-            <ul>
-              {lines.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            <p>Sync is live: the next change on a strip may overwrite values on the other console.</p>
-          </>
-        ),
-        confirmLabel: "Save changes",
+        title: labels.title,
+        message: confirmBody(lines, undefined, "Sync is live: the next change on a strip may overwrite values on the other console."),
+        confirmLabel: labels.confirmLabel,
         danger: true,
       });
-      if (!ok) return;
+      if (!ok) return false;
+      confirmed = true;
     }
-    save.mutate(draft, {
-      onSuccess: () => {
-        setEdits(null);
-        resetCompare();
-        setComparedAt(null);
-        setNotice("Saved.");
-      },
-    });
+    for (;;) {
+      try {
+        await mutation.mutateAsync({ config, confirm: confirmed });
+        return true;
+      } catch (err) {
+        if (confirmed || !(err instanceof ApiError) || err.status !== 403) return false;
+        mutation.reset();
+        const ok = await confirm({
+          title: "Show mode asks for a confirmation",
+          message: confirmBody(err.reasons, err.message),
+          confirmLabel: "Confirm and save",
+          danger: true,
+        });
+        if (!ok) return false;
+        confirmed = true;
+      }
+    }
+  }
+
+  async function commit(): Promise<void> {
+    if (problems.length > 0) return;
+    const sent = draft;
+    const done = await persist(save, sent, riskySyncChanges(saved, sent), { title: "Change a running sync?", confirmLabel: "Save changes" });
+    if (!done) return;
+    // Edits typed while the save was in flight stay: only an exact match with what was sent is dropped.
+    setEdits((current) => (current !== null && JSON.stringify(current) !== JSON.stringify(sent) ? current : null));
+    resetCompare();
+    setComparedAt(null);
+    setNotice("Saved.");
   }
 
   /** The panic button: saves the saved config with only `enabled` flipped, at once, ignoring other edits. */
-  function setLive(enabled: boolean): void {
+  async function setLive(enabled: boolean): Promise<void> {
     const next = { ...saved, enabled };
     const bad = validateSyncConfig(next);
     if (bad.length > 0) {
@@ -177,14 +236,28 @@ export function WingSyncTab(): JSX.Element {
       return;
     }
     setNotice(null);
-    live.mutate(next, {
-      onSuccess: () => {
-        setEdits((current) => (current ? { ...current, enabled } : current));
-        resetCompare();
-        setComparedAt(null);
-        setNotice(enabled ? "Live sync is on." : "Live sync is off.");
-      },
-    });
+    const lines = enabled ? riskySyncChanges(saved, next) : [];
+    const done = await persist(live, next, lines, { title: "Turn live sync on?", confirmLabel: "Turn live sync on" });
+    if (!done) return;
+    setEdits((current) => (current ? { ...current, enabled } : current));
+    resetCompare();
+    setComparedAt(null);
+    setNotice(enabled ? "Live sync is on." : "Live sync is off.");
+  }
+
+  function closePreview(outcome: SyncPreviewOutcome): void {
+    setPreview(null);
+    if (outcome.applied) {
+      resetCompare();
+      setComparedAt(null);
+      setNotice("Sync applied. Run Compare to check the result.");
+    } else if (outcome.failed) {
+      resetCompare();
+      setComparedAt(null);
+      setNotice("The last apply failed and may be partly written: run Compare to see where the consoles stand.");
+    }
+    // The dialog is gone: give focus back to the button that opened it.
+    window.setTimeout(() => syncNowRef.current?.focus(), 0);
   }
 
   const selectedList = draft.strips.filter((s) => selected.has(stripKey(s.kind, s.a)));
@@ -200,6 +273,7 @@ export function WingSyncTab(): JSX.Element {
             ? `Console B is not connected (${STATE_TEXT[peerState].toLowerCase()}): connect it before comparing or syncing.`
             : "";
   const canAct = reason === "";
+  const emphasiseCompare = needsResync && canAct;
 
   return (
     <>
@@ -208,7 +282,7 @@ export function WingSyncTab(): JSX.Element {
           Status stale since {clock(overview.dataUpdatedAt)}: the dashboard cannot reach the server ({overview.error.message}). Showing the last known state.
         </p>
       )}
-      <ConnectionCard draft={draft} status={status} dirty={dirty} onChange={change} />
+      <ConnectionCard draft={draft} status={status} dirty={dirty} stale={stale} onChange={change} />
       <SettingsCard draft={draft} onChange={change} />
       <StripsCard
         draft={draft}
@@ -218,32 +292,19 @@ export function WingSyncTab(): JSX.Element {
         onChange={change}
       />
 
-      <section className="card sync-actions" aria-label="Sync actions">
-        {problems.length > 0 && (
-          <ul className="sync-problems error">
-            {problems.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
-        )}
-        {save.isError && <p className="error" role="alert">{save.error.message}</p>}
-        {live.isError && <p className="error" role="alert">{live.error.message}</p>}
-        {compare.isError && <p className="error" role="alert">{compare.error.message}</p>}
-        <div className="sync-live" role="status">
-          {notice && <p className="sync-notice">{notice}</p>}
-          {compare.data && comparedAt !== null && <CompareSummary strips={compare.data.status.strips} at={comparedAt} />}
-        </div>
+      <section ref={barRef} className="card sync-actions" aria-label="Sync actions">
         <div className="sync-actions__row">
-          <Switch checked={liveOn} label="Live sync" disabled={live.isPending} onChange={setLive} />
+          <Switch checked={liveOn} label="Live sync" disabled={live.isPending} onChange={(next) => void setLive(next)} />
           <button type="button" className="button--primary" disabled={!dirty || problems.length > 0 || save.isPending} onClick={() => void commit()}>
             {save.isPending ? "Saving…" : "Save changes"}
           </button>
-          <button type="button" disabled={!dirty || save.isPending} onClick={() => { setEdits(null); setNotice(null); }}>
+          <button type="button" className="sync-actions__discard" disabled={!dirty || save.isPending} onClick={() => { setEdits(null); setNotice(null); }}>
             Discard
           </button>
           <span className="sync-actions__spacer" />
           <button
             type="button"
+            className={emphasiseCompare ? "button--primary" : undefined}
             disabled={!canAct || compare.isPending}
             onClick={() => {
               setNotice(null);
@@ -254,7 +315,8 @@ export function WingSyncTab(): JSX.Element {
           </button>
           <button
             type="button"
-            className="button--primary"
+            ref={syncNowRef}
+            className={emphasiseCompare ? undefined : "button--primary"}
             disabled={!canAct}
             onClick={() =>
               setPreview({ strips: selectedList.length > 0 ? selectedList.map((s) => ({ kind: s.kind, a: s.a })) : undefined })
@@ -263,25 +325,39 @@ export function WingSyncTab(): JSX.Element {
             {selectedList.length > 0 ? `Sync ${selectedList.length} selected…` : "Sync now…"}
           </button>
         </div>
-        {!canAct && reason && <p className="card-hint">{reason}</p>}
+        {(stale || needsResync || dirty) && (
+          <p className="sync-bar__badges">
+            {stale && <span className="sync-badge sync-badge--stale">Stale since {clock(overview.dataUpdatedAt)}</span>}
+            {needsResync && <span className="sync-badge sync-badge--warn">Needs resync</span>}
+            {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
+          </p>
+        )}
+        <div className="sync-bar__info">
+          {problems.length > 0 && (
+            <ul className="sync-problems error">
+              {problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          )}
+          {save.isError && <p className="error" role="alert">{save.error.message}</p>}
+          {live.isError && <p className="error" role="alert">{live.error.message}</p>}
+          {compare.isError && <p className="error" role="alert">{compare.error.message}</p>}
+          <div className="sync-live" role="status">
+            {notice && <p className="sync-notice">{notice}</p>}
+            {compare.data && comparedAt !== null && <CompareSummary strips={compare.data.status.strips} at={comparedAt} />}
+          </div>
+          {needsResync && <p className="card-hint sync-bar__hint">{RESYNC_HINT}</p>}
+          {!canAct && reason && <p className="card-hint sync-bar__hint">{reason}</p>}
+        </div>
       </section>
 
-      {preview && (
-        <SyncPreviewDialog
-          request={preview}
-          onClose={(applied) => {
-            setPreview(null);
-            if (applied) {
-              resetCompare();
-              setComparedAt(null);
-              setNotice("Sync applied. Run Compare to check the result.");
-            }
-          }}
-        />
-      )}
+      {preview && <SyncPreviewDialog request={preview} onClose={closePreview} />}
     </>
   );
 }
+
+const RESYNC_HINT = "Console B changed while disconnected: run Compare, then Sync now.";
 
 function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }): JSX.Element {
   // The label is fixed; aria-checked carries the state (a changing label would be announced as a new control).
@@ -302,11 +378,14 @@ function Switch({ checked, onChange, label, disabled }: { checked: boolean; onCh
   );
 }
 
-function ConnectionCard({ draft, status, dirty, onChange }: { draft: WingSyncConfig; status: WingSyncStatus; dirty: boolean; onChange: (next: WingSyncConfig) => void }): JSX.Element {
+function ConnectionCard({ draft, status, dirty, stale, onChange }: { draft: WingSyncConfig; status: WingSyncStatus; dirty: boolean; stale: boolean; onChange: (next: WingSyncConfig) => void }): JSX.Element {
   const hostId = useId();
   const portId = useId();
   const peer = status.peer;
-  const errorText = status.lastError?.message ?? peer.error;
+  const lastError = status.lastError;
+  const needsResync = peer.needsResync === true;
+  const portErrorId = `${portId}-err`;
+  const portBad = !Number.isInteger(draft.peerOscPort) || draft.peerOscPort < 1 || draft.peerOscPort > 65535;
   const [portText, setPortText] = useState<string | null>(null);
   // Raw text is kept while it is not a valid number (the config holds NaN, validation flags it).
   const shownPort = portText !== null && Object.is(parseWhole(portText), draft.peerOscPort) ? portText : showNum(draft.peerOscPort);
@@ -317,15 +396,18 @@ function ConnectionCard({ draft, status, dirty, onChange }: { draft: WingSyncCon
         <h3 id={`${hostId}-h`}>Console B</h3>
         <span className="sync-pills">
           {dirty && <span className="sync-badge sync-badge--warn">Unsaved changes</span>}
-          <span className={"status-pill" + STATE_PILL[peer.state]}>
+          {needsResync && <span className="sync-badge sync-badge--warn">Needs resync</span>}
+          {/* A failed refetch: the last known state is not the state any more, so it is not coloured as if it were. */}
+          <span className={"status-pill" + (stale ? "" : STATE_PILL[peer.state])} role="status">
             <span className="status-pill__dot" />
-            {STATE_TEXT[peer.state]}
+            {stale ? "Unknown (stale)" : STATE_TEXT[peer.state]}
           </span>
         </span>
       </div>
       <p className="card-hint sync-lead">
         Console A is the WING this server is connected to. Console B is the second WING kept in step with it.
       </p>
+      {needsResync && <p className="sync-warning">{RESYNC_HINT}</p>}
       <div className="sync-grid">
         <label className="sync-field" htmlFor={hostId}>
           <span>Host or IP address</span>
@@ -346,7 +428,8 @@ function ConnectionCard({ draft, status, dirty, onChange }: { draft: WingSyncCon
             id={portId}
             inputMode="numeric"
             value={shownPort}
-            aria-invalid={!Number.isInteger(draft.peerOscPort)}
+            aria-invalid={portBad}
+            aria-describedby={portBad ? portErrorId : undefined}
             onChange={(event) => {
               setPortText(event.target.value);
               onChange({ ...draft, peerOscPort: parseWhole(event.target.value) });
@@ -354,6 +437,11 @@ function ConnectionCard({ draft, status, dirty, onChange }: { draft: WingSyncCon
           />
         </label>
       </div>
+      {portBad && (
+        <p id={portErrorId} className="sync-field-error">
+          The OSC port must be a whole number between 1 and 65535.
+        </p>
+      )}
       <dl className="kv-list">
         <dt>Connection</dt>
         <dd>
@@ -362,8 +450,19 @@ function ConnectionCard({ draft, status, dirty, onChange }: { draft: WingSyncCon
         </dd>
         <dt>Last activity</dt>
         <dd>{formatTime(peer.lastActivityAt)}</dd>
-        <dt>Last error</dt>
-        <dd>{errorText ? <span className="error">{errorText}</span> : "none"}</dd>
+        <dt>Connection error</dt>
+        <dd>{peer.error ? <span className="error">{peer.error}</span> : "none"}</dd>
+        <dt>Last sync error</dt>
+        <dd>
+          {lastError ? (
+            <span className="error">
+              Last sync error at {formatTime(lastError.at)} ({lastError.edge ? lastError.edge.replace("->", "→") : "—"}
+              {lastError.strip ? `, ${lastError.strip}` : ""}): {lastError.message}
+            </span>
+          ) : (
+            "none"
+          )}
+        </dd>
       </dl>
     </section>
   );
@@ -389,10 +488,21 @@ function ScopeChips({ value, onToggle, label }: { value: readonly SyncScope[]; o
   );
 }
 
+function PreampWarning(): JSX.Element {
+  return (
+    <p className="sync-warning" role="note">
+      Preamp copies gain, +48V and pad. Each console's preamp follows its own physical source: syncing it can feed the
+      wrong level (or phantom power) to a microphone on the other console. Leave it off unless both consoles have the same inputs.
+    </p>
+  );
+}
+
 function SettingsCard({ draft, onChange }: { draft: WingSyncConfig; onChange: (next: WingSyncConfig) => void }): JSX.Element {
   const master = draft.master;
   const slave = otherSide(master);
-  const advancedOn = ADVANCED_SCOPES.some((s) => draft.scopes.includes(s));
+  // Open at the start when an advanced scope is on; after that the operator's own toggle rules
+  // (it must not snap shut while chips are being used).
+  const [advancedOpen, setAdvancedOpen] = useState(() => ADVANCED_SCOPES.some((s) => draft.scopes.includes(s)));
   return (
     <section className="card" aria-label="Global settings">
       <h3>Sync settings</h3>
@@ -444,7 +554,7 @@ function SettingsCard({ draft, onChange }: { draft: WingSyncConfig; onChange: (n
             </button>
           ))}
         </div>
-        <details className="sync-advanced" open={advancedOn}>
+        <details className="sync-advanced" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
           <summary>Advanced scopes</summary>
           <div className="sync-chips" role="group" aria-label="Advanced scopes">
             {ADVANCED_SCOPES.map((scope) => (
@@ -459,12 +569,7 @@ function SettingsCard({ draft, onChange }: { draft: WingSyncConfig; onChange: (n
               </button>
             ))}
           </div>
-          {draft.scopes.includes("preamp") && (
-            <p className="sync-warning" role="note">
-              Preamp copies gain, +48V and pad. Each console's preamp follows its own physical source: syncing it can feed the
-              wrong level (or phantom power) to a microphone on the other console. Leave it off unless both consoles have the same inputs.
-            </p>
-          )}
+          {draft.scopes.includes("preamp") && <PreampWarning />}
         </details>
       </fieldset>
 
@@ -497,6 +602,7 @@ function StripsCard({
   onChange: (next: WingSyncConfig) => void;
 }): JSX.Element {
   const confirm = useConfirm();
+  const addErrorId = useId();
   const statusByKey = useMemo(() => new Map(statusStrips.map((s) => [stripKey(s.kind, s.a), s])), [statusStrips]);
   const keys = draft.strips.map((s) => stripKey(s.kind, s.a));
   const allSelected = keys.length > 0 && keys.every((k) => selected.has(k));
@@ -504,7 +610,6 @@ function StripsCard({
   const [newKind, setNewKind] = useState<SyncStripKind>("ch");
   const [newIndex, setNewIndex] = useState(() => String(firstFree(draft.strips, "ch")));
   const master = draft.master;
-  const slave = otherSide(master);
   const index = parseWhole(newIndex);
   const addError =
     !Number.isInteger(index) || index < 1 || index > STRIP_COUNTS[newKind]
@@ -581,7 +686,6 @@ function StripsCard({
                 key={key}
                 strip={strip}
                 master={master}
-                slave={slave}
                 defaultScopes={draft.scopes}
                 checked={selected.has(key)}
                 onCheck={() => toggle(key)}
@@ -626,12 +730,18 @@ function StripsCard({
         </label>
         <label className="sync-field sync-field--inline sync-field--index">
           <span>Index on A</span>
-          <input inputMode="numeric" value={newIndex} onChange={(event) => setNewIndex(event.target.value)} aria-invalid={addError !== null} />
+          <input
+            inputMode="numeric"
+            value={newIndex}
+            onChange={(event) => setNewIndex(event.target.value)}
+            aria-invalid={addError !== null}
+            aria-describedby={addError ? addErrorId : undefined}
+          />
         </label>
         <button type="submit" className="sync-add__button" disabled={addError !== null}>
           Add
         </button>
-        {addError && <p className="card-hint sync-add__error">{addError}</p>}
+        {addError && <p id={addErrorId} className="card-hint sync-add__error">{addError}</p>}
       </form>
     </section>
   );
@@ -640,7 +750,6 @@ function StripsCard({
 function StripRow({
   strip,
   master,
-  slave,
   defaultScopes,
   checked,
   onCheck,
@@ -652,7 +761,6 @@ function StripRow({
 }: {
   strip: WingSyncStrip;
   master: SyncSide;
-  slave: SyncSide;
   defaultScopes: readonly SyncScope[];
   checked: boolean;
   onCheck: () => void;
@@ -673,6 +781,10 @@ function StripRow({
   // Empty = same index as A (b left out); raw text stays while it is not a valid number.
   const shownB = bText !== null && Object.is(parseOptionalIndex(bText), strip.b) ? bText : showNum(strip.b);
   const inherited = strip.direction === "inherit" && !off;
+  const ids = useId();
+  const bLabelId = `${ids}-b`;
+  const bErrorId = `${ids}-berr`;
+  const bBad = !Number.isInteger(bValue) || bValue < 1 || bValue > max;
 
   return (
     <li className={"sync-row" + (checked ? " sync-row--selected" : "")}>
@@ -684,7 +796,7 @@ function StripRow({
           <span className="sync-map__side">
             <span className="sync-map__label">A</span>
             {master === "A" && <span className="sync-map__master">master</span>}
-            <span className="sync-map__value" aria-label={`${STRIP_KIND_LABEL[strip.kind]} ${strip.a} on console A`}>
+            <span className="sync-map__value">
               {strip.kind} {strip.a}
             </span>
           </span>
@@ -694,14 +806,16 @@ function StripRow({
           <label className="sync-map__side">
             <span className="sync-map__label">B</span>
             {master === "B" && <span className="sync-map__master">master</span>}
-            <span className="sr-only">{`${STRIP_KIND_LABEL[strip.kind]} index on console B for ${name}`}</span>
+            <span id={bLabelId} className="sr-only">{`${STRIP_KIND_LABEL[strip.kind]} index on console B for ${name}`}</span>
             <span className="sync-map__kind">{strip.kind}</span>
             <input
               className="sync-map__input"
               inputMode="numeric"
               value={shownB}
               placeholder={String(strip.a)}
-              aria-invalid={!Number.isInteger(bValue) || bValue < 1 || bValue > max}
+              aria-labelledby={bLabelId}
+              aria-invalid={bBad}
+              aria-describedby={bBad ? bErrorId : undefined}
               onChange={(event) => {
                 setBText(event.target.value);
                 onPatch({ b: parseOptionalIndex(event.target.value) });
@@ -715,10 +829,17 @@ function StripRow({
         </button>
       </div>
 
+      {bBad && (
+        <p id={bErrorId} className="sync-field-error">
+          {`${name}: the index on B must be 1 to ${max}.`}
+        </p>
+      )}
+
       <div className="sync-row__options">
         <label className="sync-field sync-field--inline">
           <span>Direction</span>
           <select
+            aria-label={`Direction of ${name}`}
             value={direction}
             onChange={(event) => {
               const value = event.target.value as WingSyncStrip["direction"];
@@ -735,6 +856,7 @@ function StripRow({
         <label className="sync-field sync-field--inline">
           <span>Scopes</span>
           <select
+            aria-label={`Scopes of ${name}`}
             value={customScopes ? "custom" : "inherit"}
             onChange={(event) => onPatch({ scopes: event.target.value === "inherit" ? "inherit" : [...defaultScopes] })}
           >
@@ -744,16 +866,16 @@ function StripRow({
         </label>
         {!customScopes && <span className="sync-row__inherit">{defaultScopes.map((s) => SCOPE_LABEL[s]).join(", ") || "none"}</span>}
         {status?.error && <span className="error sync-row__error">{status.error}</span>}
-        <span className="sr-only">{`Master ${master}, slave ${slave}`}</span>
       </div>
 
       {customScopes && (
         <ScopeChips
           value={strip.scopes as SyncScope[]}
-          label={`Scopes of ${name}`}
+          label={`Custom scopes of ${name}`}
           onToggle={(scope) => onPatch({ scopes: toggleScope(strip.scopes as SyncScope[], scope) })}
         />
       )}
+      {customScopes && (strip.scopes as SyncScope[]).includes("preamp") && <PreampWarning />}
     </li>
   );
 }
@@ -762,27 +884,35 @@ function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]
   const totals = compareTotals(strips);
   const failed = strips.filter((s) => s.error);
   const differing = strips.filter((s) => (s.outOfSync ?? 0) > 0);
+  const listed = differing.length + failed.length;
   return (
-    <div className="sync-notice">
+    <div className="sync-notice sync-compare">
       <p>
         Compared at {clock(at, true)}: {totals.compared} strip{totals.compared === 1 ? "" : "s"},{" "}
         {totals.outOfSync === 0 ? "everything is in sync" : `${totals.outOfSync} value${totals.outOfSync === 1 ? "" : "s"} differ`}
         {` (${totals.inSync} match)`}
-        {failed.length > 0 ? `, ${failed.length} could not be read` : ""}. The badges below are valid for about a minute.
+        {failed.length > 0 ? `, ${failed.length} could not be read` : ""}. The badges above are valid for about a minute.
       </p>
-      {(differing.length > 0 || failed.length > 0) && (
-        <ul className="sync-compare-list">
-          {differing.map((s) => (
-            <li key={`d:${stripKey(s.kind, s.a)}`}>
-              {stripLabel(s.kind, s.a)}: {s.outOfSync} differ{s.differing && s.differing.length > 0 ? ` (${s.differing.slice(0, 4).join(", ")}${s.differing.length > 4 ? ", …" : ""})` : ""}
-            </li>
-          ))}
-          {failed.map((s) => (
-            <li key={`f:${stripKey(s.kind, s.a)}`} className="error">
-              {stripLabel(s.kind, s.a)}: could not be read ({s.error})
-            </li>
-          ))}
-        </ul>
+      {listed > 0 && (
+        <details className="sync-compare__details">
+          <summary>
+            {differing.length > 0 ? `${differing.length} strip${differing.length === 1 ? "" : "s"} differ` : ""}
+            {differing.length > 0 && failed.length > 0 ? ", " : ""}
+            {failed.length > 0 ? `${failed.length} could not be read` : ""}
+          </summary>
+          <ul className="sync-compare-list">
+            {differing.map((s) => (
+              <li key={`d:${stripKey(s.kind, s.a)}`}>
+                {stripLabel(s.kind, s.a)}: {s.outOfSync} differ{s.differing && s.differing.length > 0 ? ` (${s.differing.slice(0, 4).join(", ")}${s.differing.length > 4 ? ", …" : ""})` : ""}
+              </li>
+            ))}
+            {failed.map((s) => (
+              <li key={`f:${stripKey(s.kind, s.a)}`} className="error">
+                {stripLabel(s.kind, s.a)}: could not be read ({s.error})
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import type {
   SyncDirection,
+  SyncEdge,
   SyncScope,
   SyncSide,
   SyncStripDirection,
@@ -110,43 +111,166 @@ export function parseOptionalIndex(text: string): number | undefined {
 /** A number for an input's value: nothing rather than "NaN". */
 export const showNum = (n: number | undefined): string => (n === undefined || !Number.isFinite(n) ? "" : String(n));
 
-const plainArrow = (text: string): string => text.replace("⇄", "<->").replace("→", "->");
+/** "A → B" / "B → A" for an edge of the engine. */
+export const edgeText = (edge: SyncEdge): string => edge.replace("->", " → ");
+
+/** The edges a direction produces for a master ("toSlave" with master A feeds A → B; "both" feeds both; "off" none). */
+export function edgesFor(direction: "inherit" | SyncStripDirection, master: SyncSide, globalDirection: SyncDirection): SyncEdge[] {
+  const effective = direction === "inherit" ? globalDirection : direction;
+  if (effective === "off") return [];
+  if (effective === "both") return ["A->B", "B->A"];
+  return (effective === "toSlave") === (master === "A") ? ["A->B"] : ["B->A"];
+}
+
+export interface EffectiveStrip {
+  key: string;
+  kind: SyncStripKind;
+  a: number;
+  b: number;
+  edges: SyncEdge[];
+  scopes: SyncScope[];
+  /** Listed in the table (false: an implicit channel or aux of "Sync all"). */
+  listed: boolean;
+}
+
+/** The strips a config keeps in step when on, with the edges and scopes they actually get. */
+export function effectiveStrips(config: WingSyncConfig): EffectiveStrip[] {
+  const out: EffectiveStrip[] = [];
+  const listedKeys = new Set(config.strips.map((s) => stripKey(s.kind, s.a)));
+  for (const s of config.strips) {
+    if (s.enabled === false || s.direction === "off") continue;
+    out.push({
+      key: stripKey(s.kind, s.a),
+      kind: s.kind,
+      a: s.a,
+      b: effectiveB(s),
+      edges: edgesFor(s.direction, config.master, config.direction),
+      scopes: s.scopes === "inherit" ? [...config.scopes] : [...s.scopes],
+      listed: true,
+    });
+  }
+  if (config.syncAll) {
+    for (const kind of ["ch", "aux"] as const) {
+      for (let a = 1; a <= STRIP_COUNTS[kind]; a++) {
+        if (listedKeys.has(stripKey(kind, a))) continue;
+        out.push({ key: stripKey(kind, a), kind, a, b: a, edges: edgesFor("inherit", config.master, config.direction), scopes: [...config.scopes], listed: false });
+      }
+    }
+  }
+  return out;
+}
 
 /** How many strips a config keeps in step when it is on (listed strips that are not off, plus ch/aux under syncAll). */
 export function activeStripCount(config: WingSyncConfig): number {
-  const listed = config.strips.filter((s) => s.enabled !== false && s.direction !== "off");
-  if (!config.syncAll) return listed.length;
-  const isImplicit = (s: WingSyncStrip): boolean => s.kind === "ch" || s.kind === "aux";
-  const listedOff = config.strips.filter((s) => isImplicit(s) && (s.enabled === false || s.direction === "off")).length;
-  return STRIP_COUNTS.ch + STRIP_COUNTS.aux - listedOff + listed.filter((s) => !isImplicit(s)).length;
+  return effectiveStrips(config).length;
 }
 
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** "A → B: 12 strips, B → A: 3 strips" (a strip that goes both ways counts under each edge). */
+export function edgeCounts(strips: readonly EffectiveStrip[]): string {
+  const parts: string[] = [];
+  for (const edge of ["A->B", "B->A"] as const) {
+    const n = strips.filter((s) => s.edges.includes(edge)).length;
+    if (n > 0) parts.push(`${edgeText(edge)}: ${plural(n, "strip")}`);
+  }
+  return parts.length > 0 ? parts.join(", ") : "nothing";
+}
+
+const sameEdges = (a: readonly SyncEdge[], b: readonly SyncEdge[]): boolean => [...a].sort().join() === [...b].sort().join();
+
+const nameList = (names: readonly string[], max = 6): string =>
+  names.length <= max ? names.join(", ") : `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
+
+const edgesLabel = (edges: readonly SyncEdge[]): string =>
+  edges.length === 0 ? "off" : edges.length === 2 ? "A ⇄ B" : edgeText(edges[0] as SyncEdge);
+
 /**
- * Plain-language lines for edits that change what a LIVE sync does (empty when sync is off or nothing
- * risky changed): master, default direction, "sync all" or default scopes.
+ * What flipping the master does, from the effective edges before and after: the new counts per edge,
+ * and the strips whose physical direction reverses (a "both" strip does not).
+ */
+export function masterFlipLines(saved: WingSyncConfig, next: WingSyncConfig): string[] {
+  if (saved.master === next.master) return [];
+  const before = effectiveStrips(saved);
+  const after = effectiveStrips(next);
+  const lines = [`Console ${next.master} becomes master (it was ${saved.master}).`];
+  lines.push(`Now: ${edgeCounts(before)}. After saving: ${edgeCounts(after)}.`);
+  const was = new Map(before.map((s) => [s.key, s]));
+  const reversed = after.filter((s) => {
+    const old = was.get(s.key);
+    return old !== undefined && s.edges.length > 0 && old.edges.length > 0 && !sameEdges(old.edges, s.edges);
+  });
+  if (reversed.length > 0) {
+    lines.push(`Reverses direction (${plural(reversed.length, "strip")}): ${nameList(reversed.map((s) => stripLabel(s.kind, s.a)))}.`);
+  }
+  return lines;
+}
+
+/** Audible keys: what a listener hears change on the other console (mirrors the server's AUDIBLE_SYNC_SCOPES). */
+export const AUDIBLE_SCOPES: readonly SyncScope[] = ["fader", "mute", "sends", "mains", "pan", "preamp", "inserts"];
+
+/**
+ * Plain-language lines for edits that make one console follow the other live, or follow it differently:
+ * sync turned on, a master flip, a default direction change, "sync all", default scopes, strips that
+ * start syncing, per-strip direction changes, per-strip audible scopes, and another console B.
+ * Empty when sync ends up off or the change only narrows what is followed. Mirrors the server's list
+ * (syncChangesNeedingConfirm); the server's 403 stays the safety net.
  */
 export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): string[] {
-  if (!saved.enabled || !next.enabled) return [];
+  if (!next.enabled) return [];
   const lines: string[] = [];
-  const n = activeStripCount(next);
-  const strips = `${n} strip${n === 1 ? "" : "s"}`;
-  const arrow = plainArrow(directionArrow(next.direction, next.master));
-  if (saved.master !== next.master) {
-    lines.push(`Console ${next.master} becomes master: ${strips} will ${next.direction === "both" ? "sync" : "copy"} ${arrow}.`);
+  const after = effectiveStrips(next);
+  const strips = plural(after.length, "strip");
+  const wasOn = saved.enabled;
+  if (!wasOn) {
+    lines.push(`Live sync turns on: ${strips} will be kept in step (${edgeCounts(after)}); changes are copied between the consoles as they happen.`);
   }
-  if (saved.direction !== next.direction) {
-    lines.push(`Default direction changes from ${plainArrow(directionArrow(saved.direction, saved.master))} to ${arrow}: ${strips} may follow it.`);
+  if (wasOn && saved.peerHost.trim() !== next.peerHost.trim()) {
+    lines.push(`Console B changes from ${saved.peerHost.trim() || "(none)"} to ${next.peerHost.trim()}: ${strips} will write to a different console.`);
+  } else if (wasOn && saved.peerOscPort !== next.peerOscPort) {
+    lines.push(`Console B's OSC port changes from ${saved.peerOscPort} to ${next.peerOscPort}.`);
   }
-  if (saved.syncAll !== next.syncAll) {
-    lines.push(
-      next.syncAll
-        ? `Sync all turns on: channels 1-${STRIP_COUNTS.ch} and aux 1-${STRIP_COUNTS.aux} will be kept in step (${strips} in total).`
-        : `Sync all turns off: only the ${strips} listed will be kept in step.`,
-    );
-  }
-  if (saved.scopes.join() !== next.scopes.join()) {
-    const names = (c: readonly SyncScope[]): string => c.map((s) => SCOPE_LABEL[s]).join(", ") || "nothing";
-    lines.push(`Default scopes change from ${names(saved.scopes)} to ${names(next.scopes)}.`);
+  if (wasOn) {
+    lines.push(...masterFlipLines(saved, next));
+    if (saved.direction !== next.direction) {
+      lines.push(
+        `Default direction changes from ${directionArrow(saved.direction, saved.master)} to ${directionArrow(next.direction, next.master)}: ${strips} may follow it (${edgeCounts(after)}).`,
+      );
+    }
+    if (saved.syncAll !== next.syncAll) {
+      lines.push(
+        next.syncAll
+          ? `Sync all turns on: channels 1-${STRIP_COUNTS.ch} and aux 1-${STRIP_COUNTS.aux} will be kept in step (${strips} in total).`
+          : `Sync all turns off: only the ${strips} listed will be kept in step.`,
+      );
+    }
+    if (saved.scopes.join() !== next.scopes.join()) {
+      const names = (c: readonly SyncScope[]): string => c.map((s) => SCOPE_LABEL[s]).join(", ") || "nothing";
+      const audible = next.scopes.filter((sc) => AUDIBLE_SCOPES.includes(sc) && !saved.scopes.includes(sc));
+      lines.push(
+        `Default scopes change from ${names(saved.scopes)} to ${names(next.scopes)}.` +
+          (audible.length > 0 ? ` ${names(audible)} will now be copied: you will hear it.` : ""),
+      );
+    }
+    const before = new Map(effectiveStrips(saved).map((s) => [s.key, s]));
+    const savedStrips = new Map(saved.strips.map((s) => [stripKey(s.kind, s.a), s]));
+    for (const s of after) {
+      const label = stripLabel(s.kind, s.a);
+      const was = before.get(s.key);
+      if (!was || was.b !== s.b) {
+        lines.push(`${label} starts syncing to ${stripLabel(s.kind, s.b)} (${edgesLabel(s.edges)}).`);
+        continue;
+      }
+      const row = next.strips.find((r) => stripKey(r.kind, r.a) === s.key);
+      const old = savedStrips.get(s.key);
+      if (row && old && (row.direction !== old.direction || row.enabled !== old.enabled) && s.edges.some((e) => !was.edges.includes(e))) {
+        lines.push(`${label} direction changes from ${edgesLabel(was.edges)} to ${edgesLabel(s.edges)}.`);
+      }
+      const gained = s.scopes.filter((sc) => AUDIBLE_SCOPES.includes(sc) && !was.scopes.includes(sc));
+      if (gained.length > 0 && row && row.scopes !== "inherit") {
+        lines.push(`${label} starts copying ${gained.map((sc) => SCOPE_LABEL[sc]).join(", ")}${gained.includes("preamp") ? " (gain and +48V)" : ""}.`);
+      }
+    }
   }
   return lines;
 }

@@ -12,9 +12,15 @@ export interface SyncPreviewRequest {
   strips?: { kind: WingSyncStripReport["kind"]; a: number }[];
 }
 
+/** How the dialog ended: values were written; the last apply failed (some may be written); or neither. */
+export interface SyncPreviewOutcome {
+  applied: boolean;
+  failed: boolean;
+}
+
 interface Props {
   request: SyncPreviewRequest;
-  onClose: (applied: boolean) => void;
+  onClose: (outcome: SyncPreviewOutcome) => void;
 }
 
 type EdgeChoice = "default" | SyncEdge;
@@ -24,6 +30,8 @@ type EdgeChoice = "default" | SyncEdge;
  * confirm button writes. The preview (dry run) and the apply are separate mutations, so the diff stays
  * on screen while the apply runs or after it fails (Retry). While an apply is pending the dialog cannot
  * be closed (Escape, backdrop and Cancel are ignored): a live write must not be walked away from.
+ * Chrome stops honouring preventDefault on a repeated Escape / Android back, so the dialog also
+ * carries closedby="none" while applying, and re-opens itself if the browser closes it anyway.
  * Built on <dialog>.showModal() like ConfirmDialog (focus trap, Escape).
  */
 export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
@@ -37,12 +45,21 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const resetApply = apply.reset;
   const applying = apply.isPending;
   const written = apply.data ?? null;
+  // Set at the click, not at the next render: a close event can land in between.
+  const applyingRef = useRef(false);
+  const doneRef = useRef(false);
+  const failedRef = useRef(false);
+  const writtenRef = useRef(false);
+  failedRef.current = apply.isError;
+  writtenRef.current = written !== null;
 
+  // (Re)open whenever a request arrives: a new "Sync now…" must show the dialog even if the
+  // previous one was closed behind our back.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
     cancelRef.current?.focus();
-  }, []);
+  }, [request]);
 
   useEffect(() => {
     resetApply();
@@ -53,13 +70,23 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const changing = !written && preview.data !== undefined && preview.data.totalChanged > 0;
   const reading = preview.isPending;
 
+  function finish(): void {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    onClose({ applied: writtenRef.current, failed: failedRef.current });
+  }
+
   function close(): void {
-    if (applying) return;
-    onClose(written !== null);
+    if (applyingRef.current || applying) return;
+    finish();
   }
 
   function doApply(): void {
-    apply.mutate({ dryRun: false, confirm: true, edge: edge === "default" ? undefined : edge, strips: request.strips });
+    applyingRef.current = true;
+    apply.mutate(
+      { dryRun: false, confirm: true, edge: edge === "default" ? undefined : edge, strips: request.strips },
+      { onSettled: () => { applyingRef.current = false; } },
+    );
   }
 
   const applyLabel = applying
@@ -75,9 +102,20 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
       ref={dialogRef}
       className="confirm-dialog sync-dialog"
       aria-labelledby={titleId}
+      // React does not know closedby yet; "none" stops the browser's own Escape / back-button close.
+      {...(applying ? ({ closedby: "none" } as Record<string, string>) : {})}
       onCancel={(event) => {
         event.preventDefault();
         close();
+      }}
+      onClose={(event) => {
+        // Closed by the browser although an apply is pending (a repeated Escape, Android back): put it back.
+        if (applyingRef.current) {
+          if (!event.currentTarget.open) event.currentTarget.showModal();
+          return;
+        }
+        // Closed behind our back with nothing running: tidy the parent's state too.
+        finish();
       }}
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
@@ -99,7 +137,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
           </label>
         )}
 
-        <div className="sync-dialog__report" aria-live="polite" aria-busy={reading || applying}>
+        <div className="sync-dialog__report" aria-live="polite" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
           {reading && <p>Reading both consoles…</p>}
           {preview.isError && (
             <p className="error">
@@ -109,12 +147,16 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
               </button>
             </p>
           )}
-          {apply.isError && <p className="error" role="alert">Apply failed: {apply.error.message} The preview is still shown; retry when ready.</p>}
+          {apply.isError && (
+            <p className="error" role="alert">
+              Apply failed: {apply.error.message} Some values may already be written on the target console(s): retry, or close and run Compare.
+            </p>
+          )}
           {applying && <p>Applying…</p>}
           {report && !reading && <ReportView report={report} applied={written !== null} />}
         </div>
 
-        {changing && preview.data && (
+        {changing && !applying && preview.data && (
           <p className="card-hint">
             Applying overwrites {preview.data.totalChanged} value{preview.data.totalChanged === 1 ? "" : "s"} on the target console(s), live. Nothing is written until you confirm.
           </p>
@@ -122,7 +164,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
 
         <div className="confirm-dialog__actions">
           <button type="button" ref={cancelRef} disabled={applying} onClick={close}>
-            {written ? "Close" : "Cancel"}
+            {written ? "Close" : apply.isError ? "Close (run Compare)" : "Cancel"}
           </button>
           {!written && (
             <button type="button" className="button--danger" disabled={applying || reading || !changing} onClick={doApply}>
@@ -143,6 +185,7 @@ function ReportView({ report, applied }: { report: WingSyncReport; applied: bool
         {applied ? "Written" : "Would change"}: <strong>{report.totalChanged}</strong> value{report.totalChanged === 1 ? "" : "s"} on{" "}
         {report.strips.filter((s) => s.changed.length > 0).length} of {report.strips.length} strips
         {!report.ok && <span className="error"> — some strips failed</span>}
+        {report.strips.length > 6 && <span className="sync-dialog__hint"> Open a strip to see its values.</span>}
       </p>
       <ul className="sync-diff">
         {report.strips.map((strip) => {
@@ -167,8 +210,8 @@ function ReportView({ report, applied }: { report: WingSyncReport; applied: bool
                   <thead>
                     <tr>
                       <th scope="col">Key</th>
-                      <th scope="col">{target ? `${target} now` : "Now"}</th>
-                      <th scope="col">{target ? `${target} after` : "After"}</th>
+                      <th scope="col">{target ? `${target} ${applied ? "before" : "now"}` : applied ? "Before" : "Now"}</th>
+                      <th scope="col">{target ? `${target} after` : "After"}{applied ? " (written)" : ""}</th>
                     </tr>
                   </thead>
                   <tbody>
