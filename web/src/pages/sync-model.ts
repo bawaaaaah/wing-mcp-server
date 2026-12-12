@@ -6,6 +6,7 @@ import type {
   SyncStripDirection,
   SyncStripKind,
   WingSyncConfig,
+  WingSyncReport,
   WingSyncStrip,
   WingSyncStripStatus,
 } from "../api/sync-types.js";
@@ -352,7 +353,7 @@ export function friendlyError(message: string): FriendlyError {
 export function formatClock(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === "") return "never";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
 
 /** The server's last sync error without the "Last sync error at …:" it may prefix itself (the label says it). */
@@ -399,14 +400,40 @@ export function compareTotals(strips: readonly WingSyncStripStatus[]): { inSync:
   return { inSync, outOfSync, compared };
 }
 
-/** One line for the action bar: "156 values differ on 39 strips, 1 not read" / "everything in sync". */
+/**
+ * The compare result for the action bar, shortest and most important first: what could not be read,
+ * then how many values differ ("1 not read · 154 differ" / "everything in sync").
+ */
 export function compareHeadline(strips: readonly WingSyncStripStatus[]): string {
   const totals = compareTotals(strips);
-  const differing = strips.filter((s) => (s.outOfSync ?? 0) > 0).length;
   const failed = strips.filter((s) => s.error).length;
-  const parts = [totals.outOfSync === 0 ? "everything in sync" : `${plural(totals.outOfSync, "value")} differ on ${plural(differing, "strip")}`];
+  const parts: string[] = [];
   if (failed > 0) parts.push(`${failed} not read`);
-  return parts.join(", ");
+  parts.push(totals.outOfSync === 0 ? "everything in sync" : `${totals.outOfSync} differ`);
+  return parts.join(" · ");
+}
+
+/** A strip that a run skips: switched off, or its direction is Off. */
+export function isStripOff(strip: Pick<WingSyncStrip, "direction" | "enabled">): boolean {
+  return strip.enabled === false || strip.direction === "off";
+}
+
+/** Of the selected strips, the ones a sync actually writes, and how many are off (skipped). */
+export function syncableSelection<T extends Pick<WingSyncStrip, "direction" | "enabled">>(selected: readonly T[]): { syncable: T[]; off: number } {
+  const syncable = selected.filter((s) => !isStripOff(s));
+  return { syncable, off: selected.length - syncable.length };
+}
+
+/** The button text for a partial sync: counts only rows that sync, and says how many were skipped. */
+export function syncSelectedLabel(syncable: number, off: number): string {
+  if (syncable === 0 && off === 0) return "Sync now…";
+  return `Sync ${syncable} selected${off > 0 ? ` (${off} off, skipped)` : ""}…`;
+}
+
+/** The one short line a screen reader hears when a dry run (or the apply) is on screen. */
+export function reportSummary(report: Pick<WingSyncReport, "totalChanged" | "strips">, applied: boolean): string {
+  const changed = report.strips.filter((s) => s.changed.length > 0).length;
+  return `${applied ? "Written" : "Would change"} ${plural(report.totalChanged, "value")} on ${plural(changed, "strip")}`;
 }
 
 export const DIRECTION_OPTIONS: readonly SyncDirection[] = ["toSlave", "toMaster", "both"];

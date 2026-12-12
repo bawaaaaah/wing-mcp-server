@@ -1,4 +1,4 @@
-import { useRef, type JSX, type KeyboardEvent } from "react";
+import { useEffect, useRef, type JSX, type KeyboardEvent } from "react";
 
 interface TabListProps<T extends string> {
   tabs: readonly (readonly [T, string])[];
@@ -24,6 +24,12 @@ export function tabPanelProps(idBase: string, value: string): { id: string; role
  */
 export function TabList<T extends string>({ tabs, value, onChange, className = "tabs", label, idBase }: TabListProps<T>): JSX.Element {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // A strip that scrolls sideways (4+ tabs on a 712px tablet): the selected tab is always in view.
+  useEffect(() => {
+    const active = buttons.current[tabs.findIndex(([id]) => id === value)];
+    if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [value]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     // From the focused tab, not `value`: two quick presses must not both start from a selection

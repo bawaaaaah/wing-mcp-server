@@ -9,7 +9,12 @@ import {
   directionArrow,
   edgeArrow,
   formatDiffValue,
+  formatClock,
   friendlyError,
+  isStripOff,
+  reportSummary,
+  syncSelectedLabel,
+  syncableSelection,
   humaniseSyncText,
   lastErrorMessage,
   statusNeedsResync,
@@ -266,7 +271,35 @@ describe("Sync tab model", () => {
     const st = (o: Partial<WingSyncStripStatus>): WingSyncStripStatus => ({ kind: "ch", a: 1, b: 1, direction: "toSlave", edges: ["A->B"], scopes: ["eq"], origin: "strip", ...o });
     expect(compareHeadline([st({ inSync: 5, outOfSync: 0 })])).to.equal("everything in sync");
     expect(compareHeadline([st({ inSync: 5, outOfSync: 3 }), st({ a: 2, inSync: 1, outOfSync: 1 }), st({ a: 3, error: "x" })])).to.equal(
-      "4 values differ on 2 strips, 1 not read",
+      "1 not read · 4 differ",
     );
+  });
+
+  it("counts only the selected strips that actually sync", () => {
+    const mk = (direction: "inherit" | "off" | "both", enabled?: boolean) => ({ direction, enabled });
+    expect(isStripOff(mk("off"))).to.equal(true);
+    expect(isStripOff(mk("inherit", false))).to.equal(true);
+    expect(isStripOff(mk("both"))).to.equal(false);
+    const r = syncableSelection([mk("both"), mk("off"), mk("inherit", false), mk("inherit")]);
+    expect(r.syncable).to.have.length(2);
+    expect(r.off).to.equal(2);
+    expect(syncSelectedLabel(2, 0)).to.equal("Sync 2 selected…");
+    expect(syncSelectedLabel(2, 4)).to.equal("Sync 2 selected (4 off, skipped)…");
+    expect(syncSelectedLabel(0, 3)).to.equal("Sync 0 selected (3 off, skipped)…");
+    expect(syncSelectedLabel(0, 0)).to.equal("Sync now…");
+  });
+
+  it("gives the preview one short line to announce", () => {
+    const strip = (n: number) => ({ kind: "ch" as const, a: n, b: n, edge: "A->B" as const, scopes: [], status: "OK", changed: n < 3 ? [{ key: "k", current: 1, next: 2 }] : [] });
+    const report = { dryRun: true, ok: true, totalChanged: 2, strips: [strip(1), strip(2), strip(3)] };
+    expect(reportSummary(report as never, false)).to.equal("Would change 2 values on 2 strips");
+    expect(reportSummary({ ...report, totalChanged: 1, strips: [strip(1)] } as never, true)).to.equal("Written 1 value on 1 strip");
+  });
+
+  it("writes the clock hour without a leading zero", () => {
+    const at = new Date(2026, 0, 1, 9, 5, 3).getTime();
+    // numeric hour: "9:05:03 AM" in en-US, never "09:05:03 AM"; other locales follow their own habit.
+    expect(formatClock(at)).to.equal(new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
+    if (new Intl.DateTimeFormat().resolvedOptions().locale.startsWith("en-US")) expect(formatClock(at)).to.match(/^9:05:03/u);
   });
 });

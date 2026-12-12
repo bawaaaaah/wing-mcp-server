@@ -4609,9 +4609,18 @@ label.json-schema-form__field--checkbox {
 }
 
 .sync-compare-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 0.3rem 1rem;
   margin: 0.3rem 0 0;
-  padding-left: 1.2rem;
+  padding: 0;
+  list-style: none;
   font-size: 0.85rem;
+}
+
+.sync-compare-list > li {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* The action bar stays on screen: Live sync is the panic button, Save / Compare / Sync now are the
@@ -4620,14 +4629,19 @@ label.json-schema-form__field--checkbox {
   position: sticky;
   bottom: 0;
   z-index: 5;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   padding-block: 0.6rem;
   box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.18);
 }
 
-/* The bar holds the buttons and ONE summary line (it never scrolls and never wraps): the details of
-   a compare and the list of problems live in the page. */
+/* The bar holds the buttons and ONE summary: it never scrolls and never grows sideways. Text wraps
+   (a failure may need 2 or 3 lines) and is never cut: a long server message must not widen the page
+   or push the bar off the screen. */
 .sync-bar__line {
   min-width: 0;
+  max-width: 100%;
 }
 
 .sync-bar__line:not(:has(*)) {
@@ -4636,18 +4650,17 @@ label.json-schema-form__field--checkbox {
 
 .sync-bar__line > p {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
   min-width: 0;
   margin: 0.45rem 0 0;
   font-size: 0.9rem;
-  white-space: nowrap;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
-.sync-bar__line > p > :not(.sync-badge) {
+.sync-bar__line > p > :not(.sync-badge, .sync-bar__more) {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .sync-bar__line .sync-badge {
@@ -4655,6 +4668,27 @@ label.json-schema-form__field--checkbox {
   min-height: 1.5rem;
   padding-block: 0;
   font-size: 0.78rem;
+}
+
+.sync-bar__more {
+  flex: none;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+/* A failure: plain block text that wraps; the short sentence is bold, the detail smaller. */
+.sync-bar__alert > p {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sync-alert__lead {
+  font-weight: 700;
+}
+
+.sync-alert__detail {
+  font-size: 0.82rem;
 }
 
 /* A problem is a button that takes you to its field; it reads as a link, with a 44px target. */
@@ -4672,6 +4706,52 @@ label.json-schema-form__field--checkbox {
 .sync-bar__line .sync-link {
   min-height: 0;
   padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A wrapped problem stays one block under its bullet. */
+.sync-problems .sync-link {
+  display: block;
+}
+
+/* "Skip to the buttons": invisible until the keyboard lands on it. */
+.sync-skip {
+  position: fixed;
+  left: 0.75rem;
+  top: calc(var(--header-height, 0px) + 0.5rem);
+  z-index: 30;
+  padding: 0.7rem 1rem;
+  border: 2px solid var(--accent-text);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.sync-skip:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.sync-actions:focus {
+  outline: none;
+}
+
+.sync-actions:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
+.sync-compare__more {
+  min-height: 44px;
+  margin-top: 0.4rem;
+  padding-inline: 1rem;
 }
 
 .sync-problems {
@@ -4709,7 +4789,9 @@ label.json-schema-form__field--checkbox {
 
 /* Buttons that must keep the focus while busy or idle use aria-disabled: they look disabled, and the
    primary one is clearly not a live call to action. */
-.sync-actions button[aria-disabled="true"],
+.sync-actions button[aria-disabled="true"]:not(.sync-switch),
+.sync-bulk button[aria-disabled="true"],
+.sync-add button[aria-disabled="true"],
 .sync-dialog button[aria-disabled="true"],
 .sync-dialog button:disabled {
   cursor: not-allowed;
@@ -4718,7 +4800,7 @@ label.json-schema-form__field--checkbox {
   transform: none;
 }
 
-.sync-actions .button--primary[aria-disabled="true"],
+.sync-actions .button--primary[aria-disabled="true"]:not(.sync-switch),
 .sync-actions .button--primary:disabled,
 .sync-dialog .button--danger[aria-disabled="true"],
 .sync-dialog .button--danger:disabled {
@@ -4998,8 +5080,12 @@ html {
 }
 
 .sync-diff__table th[scope="row"] {
+  min-width: 6.5rem;
   font-family: var(--mono);
   font-weight: 400;
+  /* A key is one word: it never breaks mid-word, the values beside it wrap instead. */
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 /* Phones only: a 712px tablet (Galaxy Tab S4 portrait) keeps the tablet layout. */
@@ -5054,5 +5140,11 @@ html {
 
   .sync-bar__line > p {
     margin: 0;
+  }
+
+  /* A failure may need 2-3 lines: the bar may then take a third of the screen and scroll inside. */
+  .card.sync-actions:has(.sync-bar__alert > p) {
+    max-height: 34dvh;
+    overflow-y: auto;
   }
 }

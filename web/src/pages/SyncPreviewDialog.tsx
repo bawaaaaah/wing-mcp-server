@@ -5,7 +5,7 @@ import {
   type WingSyncReport,
   type WingSyncStripReport,
 } from "../api/queries.js";
-import { formatDiffValue, friendlyError, humaniseSyncText, stripLabel } from "./sync-model.js";
+import { formatDiffValue, friendlyError, humaniseSyncText, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
   /** Only these strips (index on A); every synced strip when absent. */
@@ -158,7 +158,12 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
           </label>
         )}
 
-        <div ref={reportRef} className="sync-dialog__report" aria-live="polite" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
+        {/* The full diff is a plain, focusable region (no aria-live: it is long). Only this short line is announced. */}
+        <p className="sr-only" role="status">
+          {reading ? "Reading both consoles…" : applying ? "Applying…" : report && report.strips.length > 0 ? reportSummary(report, written !== null) : ""}
+        </p>
+
+        <div ref={reportRef} className="sync-dialog__report" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
           {reading && <p>Reading both consoles…</p>}
           {preview.isError && (
             <p className="error" title={friendlyError(preview.error.message).raw ?? undefined}>

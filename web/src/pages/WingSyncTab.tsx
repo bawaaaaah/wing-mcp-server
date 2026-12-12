@@ -45,6 +45,8 @@ import {
   stripLabel,
   syncBadge,
   syncProblems,
+  syncSelectedLabel,
+  syncableSelection,
   toggleScope,
   updateStrip,
 } from "./sync-model.js";
@@ -112,11 +114,14 @@ export function WingSyncTab(): JSX.Element {
   const resetCompare = compare.reset;
   const syncNowRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  const switchRef = useRef<HTMLButtonElement>(null);
   const barRef = useRef<HTMLElement>(null);
   /** The save (with its confirmations) in flight; an OFF waits for it, then builds on what it saved. */
   const savingRef = useRef<Promise<boolean> | null>(null);
   const liveBusyRef = useRef(false);
+  /** A panic OFF is queued: a show-mode confirmation of the save in flight is dropped, not asked. */
+  const offQueuedRef = useRef(false);
+  /** The queued OFF made the pending save give up (its edits stay on screen, unsaved). */
+  const abandonedRef = useRef(false);
   const hasData = overview.data !== undefined;
 
   const saved = overview.data?.config ?? EMPTY_CONFIG;
@@ -226,6 +231,11 @@ export function WingSyncTab(): JSX.Element {
       } catch (err) {
         if (confirmed || !(err instanceof ApiError) || err.status !== 403) return false;
         mutation.reset();
+        // The operator already hit the panic OFF: it must not wait behind a question about this save.
+        if (offQueuedRef.current) {
+          abandonedRef.current = true;
+          return false;
+        }
         const reasons = [...new Set(err.reasons.map(humaniseSyncText))];
         const ok = await confirm({
           title: "Show mode asks for a confirmation",
@@ -244,6 +254,7 @@ export function WingSyncTab(): JSX.Element {
 
   async function commit(): Promise<void> {
     if (problems.length > 0 || savingRef.current || liveBusyRef.current) return;
+    abandonedRef.current = false;
     const sent = draft;
     const run = persist(save, sent, riskySyncChanges(saved, sent), { title: "Change a running sync?", confirmLabel: "Save changes" });
     savingRef.current = run;
@@ -259,10 +270,11 @@ export function WingSyncTab(): JSX.Element {
     resetCompare();
     setComparedAt(null);
     setNotice("Saved.");
-    // Save is idle now: keep the keyboard / switch-control user somewhere useful, not on a dimmed button.
+    // Focus stays on Save (it is aria-disabled now): never hand it to a control that acts without asking,
+    // such as the Live sync switch, where a stray Enter would turn the sync off. The line below says "Saved.".
     window.setTimeout(() => {
       const active = document.activeElement;
-      if (!active || active === document.body || active === saveRef.current) switchRef.current?.focus({ preventScroll: true });
+      if (!active || active === document.body) saveRef.current?.focus({ preventScroll: true });
     }, 0);
   }
 
@@ -281,11 +293,13 @@ export function WingSyncTab(): JSX.Element {
       else await turnOff();
     } finally {
       liveBusyRef.current = false;
+      offQueuedRef.current = false;
       setOffQueued(false);
     }
   }
 
   async function turnOff(): Promise<void> {
+    offQueuedRef.current = true;
     setOffQueued(true);
     await savingRef.current;
     const next = { ...(latestConfig() ?? saved), enabled: false };
@@ -297,7 +311,7 @@ export function WingSyncTab(): JSX.Element {
     setEdits((current) => (current ? { ...current, enabled: false } : current));
     resetCompare();
     setComparedAt(null);
-    setNotice("Live sync is off.");
+    setNotice(abandonedRef.current ? "Your edits were not saved: live sync was turned off." : "Live sync is off.");
   }
 
   async function turnOn(): Promise<void> {
@@ -333,6 +347,9 @@ export function WingSyncTab(): JSX.Element {
   }
 
   const selectedList = draft.strips.filter((s) => selected.has(stripKey(s.kind, s.a)));
+  // A partial sync counts and sends only the rows that sync: an "off" row is skipped, never "sync everything".
+  const { syncable: syncList, off: offSelected } = syncableSelection(selectedList);
+  const nothingSelectedToSync = selectedList.length > 0 && syncList.length === 0;
   // Problems come before "unsaved": an invalid draft is what blocks the actions, saving it would not help.
   const reason =
     problems.length > 0
@@ -346,6 +363,7 @@ export function WingSyncTab(): JSX.Element {
             : peerState !== "connected"
               ? `Console B is not connected (${STATE_TEXT[peerState].toLowerCase()}): connect it before comparing or syncing.`
               : "";
+
   const canAct = reason === "";
   const compareDiffers = compareStrips !== null && (compareTotals(compareStrips).outOfSync > 0 || compareStrips.some((s) => s.error));
   const emphasiseCompare = needsResync && canAct && comparedAt === null;
@@ -356,28 +374,51 @@ export function WingSyncTab(): JSX.Element {
   const saveError = save.isError ? plainError(save.error) : null;
   const compareError = compare.isError ? plainError(compare.error) : null;
   const turningOffFailed = live.isError && live.variables?.config.enabled === false;
+  // A short sentence first; the detail (often a long server message) follows in smaller type. It wraps, never cut.
   const alert = liveError
-    ? { text: turningOffFailed ? `Live sync is still on: it could not be turned off. ${liveError.text}` : `Live sync was not changed. ${liveError.text}`, raw: liveError.raw }
+    ? {
+        lead: turningOffFailed ? "Live sync is still on: it could not be turned off." : "Live sync was not changed.",
+        detail: liveError.text,
+        raw: liveError.raw,
+      }
     : saveError
-      ? { text: `Not saved. ${saveError.text}`, raw: saveError.raw }
+      ? { lead: "Not saved.", detail: saveError.text, raw: saveError.raw }
       : compareError
-        ? { text: `Compare failed. ${compareError.text}`, raw: compareError.raw }
+        ? { lead: "Compare failed.", detail: compareError.text, raw: compareError.raw }
         : null;
   const first = problemList[0];
+  const compareLine =
+    compareStrips !== null && comparedAt !== null
+      ? `Compared ${formatClock(comparedAt)}: ${compareHeadline(compareStrips)}${compareDiffers ? " →\u00a0Sync\u00a0now" : ""}`
+      : null;
+  // What the line says, in order of what matters: a queued OFF, a message, why the buttons are dead, then the compare.
+  // The reason wins over an old compare: its result no longer describes what the buttons would act on.
   const lineText =
     problems.length > 0
       ? null
-      : notice ??
-        (compareStrips !== null && comparedAt !== null
-          ? `Compared ${formatClock(comparedAt)}: ${compareHeadline(compareStrips)}.${compareDiffers && canAct ? " Next: Sync now…" : ""}`
-          : !canAct
-            ? reason
-            : needsResync
-              ? resyncHint
-              : "");
+      : offQueued
+        ? "Turning live sync off after the save…"
+        : notice ??
+          (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : (compareLine ?? (needsResync ? resyncHint : "")));
+  const announce =
+    problems.length > 0 && first
+      ? `${problems.length === 1 ? "1 problem" : `${problems.length} problems`}: ${first.message}`
+      : lineText
+        ? `${dirty ? "Unsaved. " : ""}${lineText}`
+        : "";
 
   return (
     <>
+      <a
+        href="#sync-actions"
+        className="sync-skip"
+        onClick={(event) => {
+          event.preventDefault();
+          barRef.current?.focus();
+        }}
+      >
+        Jump to actions
+      </a>
       {stale && (
         <p className="sync-warning sync-stale" title={plainError(overview.error).raw ?? undefined}>
           Status stale since {formatClock(overview.dataUpdatedAt)}. {plainError(overview.error).text} Showing the last known state.
@@ -411,9 +452,9 @@ export function WingSyncTab(): JSX.Element {
         compared={compareStrips !== null && comparedAt !== null ? { strips: compareStrips, at: comparedAt } : null}
       />
 
-      <section ref={barRef} className="card sync-actions" aria-label="Sync actions">
+      <section ref={barRef} id="sync-actions" tabIndex={-1} className="card sync-actions" aria-label="Sync actions">
         <div className="sync-actions__row">
-          <Switch checked={liveOn} label="Live sync" busy={liveBusy} buttonRef={switchRef} onChange={(next) => void setLive(next)} />
+          <Switch checked={liveOn} label="Live sync" busy={liveBusy} onChange={(next) => void setLive(next)} />
           {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
           <button
             type="button"
@@ -429,8 +470,9 @@ export function WingSyncTab(): JSX.Element {
           <button
             type="button"
             className="sync-actions__discard"
-            disabled={!dirty || save.isPending || liveBusy}
+            aria-disabled={!dirty || save.isPending || liveBusy}
             onClick={() => {
+              if (!dirty || save.isPending || liveBusy) return;
               setEdits(null);
               setNotice(null);
             }}
@@ -442,9 +484,8 @@ export function WingSyncTab(): JSX.Element {
             type="button"
             className={emphasiseCompare ? "button--primary" : undefined}
             aria-disabled={!canAct || compare.isPending}
-            disabled={!canAct}
             onClick={() => {
-              if (compare.isPending) return;
+              if (!canAct || compare.isPending) return;
               setNotice(null);
               compare.mutate(undefined, { onSuccess: () => setComparedAt(Date.now()) });
             }}
@@ -454,46 +495,82 @@ export function WingSyncTab(): JSX.Element {
           <button
             type="button"
             ref={syncNowRef}
-            className={emphasiseSync ? "button--primary" : undefined}
-            disabled={!canAct}
-            onClick={() =>
-              setPreview({ strips: selectedList.length > 0 ? selectedList.map((s) => ({ kind: s.kind, a: s.a })) : undefined })
-            }
+            className={emphasiseSync && !nothingSelectedToSync ? "button--primary" : undefined}
+            aria-disabled={!canAct || nothingSelectedToSync}
+            onClick={() => {
+              if (!canAct || nothingSelectedToSync) return;
+              setPreview({ strips: syncList.length > 0 ? syncList.map((s) => ({ kind: s.kind, a: s.a })) : undefined });
+            }}
           >
-            {selectedList.length > 0 ? `Sync ${selectedList.length} selected…` : "Sync now…"}
+            {syncSelectedLabel(syncList.length, offSelected)}
           </button>
         </div>
-        {/* One summary line, never a scroller: details live in the page (problems, the Strips card). */}
-        <div className="sync-bar__line" role="alert">
+        {/* A failure wraps onto as many lines as it needs (never cut, never wider than the screen): a short
+            sentence first, the detail smaller. */}
+        <div className="sync-bar__line sync-bar__alert" role="alert">
           {alert && (
-            <p className="error" title={alert.raw ?? alert.text}>
-              {alert.text}
+            <p className="error" title={alert.raw ?? alert.detail}>
+              <span className="sync-alert__lead">{alert.lead}</span> <span className="sync-alert__detail">{alert.detail}</span>
             </p>
           )}
         </div>
-        <div className="sync-bar__line" role="status">
+        {/* The visible line is plain text; what a screen reader hears is a calmer copy (see AnnouncedStatus). */}
+        <div className="sync-bar__line">
           {!alert && problems.length > 0 && first && (
             <p>
               {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
-              <button type="button" className="sync-link" onClick={() => focusField(first.field)}>
-                {first.message}
-              </button>
-              {problems.length > 1 ? ` (+${problems.length - 1} more)` : ""}
+              <span className="sync-bar__text">
+                <button type="button" className="sync-link" onClick={() => focusField(first.field)}>
+                  {first.message}
+                </button>
+              </span>
+              {problems.length > 1 && <span className="sync-bar__more">+{problems.length - 1} more</span>}
             </p>
           )}
-          {!alert && lineText && (
+          {!alert && problems.length === 0 && lineText && (
             <p title={lineText}>
               {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
               <span className="sync-bar__text">{lineText}</span>
             </p>
           )}
         </div>
+        <AnnouncedStatus text={alert ? "" : announce} />
       </section>
 
       {preview && <SyncPreviewDialog request={preview} onClose={closePreview} />}
     </>
   );
 }
+/**
+ * The polite live region of the bar. It must not flip on every keystroke: while a text field has the focus
+ * it holds back, and it settles a moment after the text stops changing. (Failures have their own role=alert.)
+ */
+function AnnouncedStatus({ text }: { text: string }): JSX.Element {
+  const [announced, setAnnounced] = useState("");
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    const isField = (target: EventTarget | null): boolean => target instanceof HTMLInputElement && target.type !== "checkbox";
+    const onIn = (event: FocusEvent): void => setTyping(isField(event.target));
+    const onOut = (): void => setTyping(false);
+    document.addEventListener("focusin", onIn);
+    document.addEventListener("focusout", onOut);
+    return () => {
+      document.removeEventListener("focusin", onIn);
+      document.removeEventListener("focusout", onOut);
+    };
+  }, []);
+  useEffect(() => {
+    if (typing) return;
+    const timer = window.setTimeout(() => setAnnounced(text), 600);
+    return () => window.clearTimeout(timer);
+  }, [text, typing]);
+  return (
+    <div className="sr-only" role="status">
+      {announced}
+    </div>
+  );
+}
+
 function Switch({
   checked,
   onChange,
@@ -793,6 +870,16 @@ function StripsCard({
   const keys = draft.strips.map((s) => stripKey(s.kind, s.a));
   const allSelected = keys.length > 0 && keys.every((k) => selected.has(k));
   const [bulk, setBulk] = useState<WingSyncStrip["direction"]>("toSlave");
+  /** After a row's ✕: the key of the row whose ✕ takes the focus ("" = the Add button). */
+  const focusAfterRemove = useRef<string | null>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const target = focusAfterRemove.current;
+    if (target === null) return;
+    focusAfterRemove.current = null;
+    const button = target === "" ? addRef.current : document.querySelector<HTMLElement>(`[data-sync-remove="${CSS.escape(target)}"]`);
+    button?.focus({ preventScroll: true });
+  }, [draft.strips]);
   const [newKind, setNewKind] = useState<SyncStripKind>("ch");
   const [newIndex, setNewIndex] = useState(() => String(firstFree(draft.strips, "ch")));
   const master = draft.master;
@@ -819,6 +906,8 @@ function StripsCard({
       danger: true,
     });
     if (!ok) return;
+    // The bulk bar goes away with the last row: the focus then moves to "Add" instead of falling to <body>.
+    if (draft.strips.every((s) => selected.has(stripKey(s.kind, s.a)))) focusAfterRemove.current = "";
     onChange(removeStrips(draft, selected));
     setSelected(new Set());
   }
@@ -858,10 +947,24 @@ function StripsCard({
               <option value="off">Off</option>
             </select>
           </label>
-          <button type="button" disabled={selected.size === 0} onClick={() => onChange(applyDirection(draft, selected, bulk))}>
+          {/* aria-disabled, not disabled: the button that was just pressed (and may now be idle) keeps the focus. */}
+          <button
+            type="button"
+            aria-disabled={selected.size === 0}
+            onClick={() => {
+              if (selected.size > 0) onChange(applyDirection(draft, selected, bulk));
+            }}
+          >
             Apply to selected
           </button>
-          <button type="button" className="sync-bulk__remove" disabled={selected.size === 0} onClick={() => void removeSelected()}>
+          <button
+            type="button"
+            className="sync-bulk__remove"
+            aria-disabled={selected.size === 0}
+            onClick={() => {
+              if (selected.size > 0) void removeSelected();
+            }}
+          >
             Remove selected
           </button>
         </div>
@@ -886,6 +989,10 @@ function StripsCard({
                 syncEnabled={liveOn}
                 onPatch={(patch) => onChange(updateStrip(draft, key, patch))}
                 onRemove={() => {
+                  // Focus goes to the next row's ✕ (the previous one at the end, "Add" when none is left).
+                  const at = draft.strips.findIndex((s) => stripKey(s.kind, s.a) === key);
+                  const neighbour = draft.strips[at + 1] ?? draft.strips[at - 1];
+                  focusAfterRemove.current = neighbour ? stripKey(neighbour.kind, neighbour.a) : "";
                   onChange(removeStrips(draft, new Set([key])));
                   const next = new Set(selected);
                   next.delete(key);
@@ -930,7 +1037,7 @@ function StripsCard({
             aria-describedby={addError ? addErrorId : undefined}
           />
         </label>
-        <button type="submit" className="sync-add__button" disabled={addError !== null}>
+        <button type="submit" ref={addRef} className="sync-add__button" aria-disabled={addError !== null}>
           Add
         </button>
         {addError && <p id={addErrorId} className="card-hint sync-add__error">{addError}</p>}
@@ -1015,7 +1122,7 @@ function StripRow({
           </label>
         </div>
         {badge.text && <span className={`sync-badge sync-badge--${badge.tone}`}>{badge.text}</span>}
-        <button type="button" className="sync-row__remove" aria-label={`Remove ${name}`} onClick={onRemove}>
+        <button type="button" className="sync-row__remove" data-sync-remove={stripKey(strip.kind, strip.a)} aria-label={`Remove ${name}`} onClick={onRemove}>
           <span aria-hidden="true">✕</span>
         </button>
       </div>
@@ -1071,11 +1178,21 @@ function StripRow({
   );
 }
 
+/** How many compare rows are listed before "Show all": a syncAll compare can name 48 strips. */
+const COMPARE_LIST_CAP = 8;
+
 function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]; at: number }): JSX.Element {
   const totals = compareTotals(strips);
   const failed = strips.filter((s) => s.error);
-  const differing = strips.filter((s) => (s.outOfSync ?? 0) > 0);
+  // Failures first (they need a person), then the strips with the most differences.
+  const differing = strips.filter((s) => (s.outOfSync ?? 0) > 0).sort((x, y) => (y.outOfSync ?? 0) - (x.outOfSync ?? 0));
   const listed = differing.length + failed.length;
+  const [showAll, setShowAll] = useState(false);
+  const rows = [
+    ...failed.map((s) => ({ key: `f:${stripKey(s.kind, s.a)}`, failed: true, s })),
+    ...differing.map((s) => ({ key: `d:${stripKey(s.kind, s.a)}`, failed: false, s })),
+  ];
+  const shown = showAll ? rows : rows.slice(0, COMPARE_LIST_CAP);
   return (
     <div className="sync-compare" role="group" aria-label="Compare result">
       <p>
@@ -1085,24 +1202,31 @@ function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]
         {failed.length > 0 ? `, ${failed.length} could not be read` : ""}. Row badges are valid for about a minute.
       </p>
       {listed > 0 && (
-        <details className="sync-compare__details">
+        <details className="sync-compare__details" open={failed.length > 0 || undefined}>
           <summary>
-            {differing.length > 0 ? `${differing.length} strip${differing.length === 1 ? "" : "s"} differ` : ""}
-            {differing.length > 0 && failed.length > 0 ? ", " : ""}
             {failed.length > 0 ? `${failed.length} could not be read` : ""}
+            {differing.length > 0 && failed.length > 0 ? ", " : ""}
+            {differing.length > 0 ? `${differing.length} strip${differing.length === 1 ? "" : "s"} differ` : ""}
           </summary>
           <ul className="sync-compare-list">
-            {differing.map((s) => (
-              <li key={`d:${stripKey(s.kind, s.a)}`}>
-                {stripLabel(s.kind, s.a)}: {s.outOfSync} differ{s.differing && s.differing.length > 0 ? ` (${s.differing.slice(0, 4).join(", ")}${s.differing.length > 4 ? ", …" : ""})` : ""}
-              </li>
-            ))}
-            {failed.map((s) => (
-              <li key={`f:${stripKey(s.kind, s.a)}`} className="error">
-                {stripLabel(s.kind, s.a)}: could not be read ({friendlyError(s.error ?? "").text})
-              </li>
-            ))}
+            {shown.map(({ key, failed: isFailed, s }) =>
+              isFailed ? (
+                <li key={key} className="error">
+                  <strong>{stripLabel(s.kind, s.a)}</strong>: could not be read ({friendlyError(s.error ?? "").text})
+                </li>
+              ) : (
+                <li key={key}>
+                  <strong>{stripLabel(s.kind, s.a)}</strong>: {s.outOfSync} differ
+                  {s.differing && s.differing.length > 0 ? ` (${s.differing.slice(0, 4).join(", ")}${s.differing.length > 4 ? ", …" : ""})` : ""}
+                </li>
+              ),
+            )}
           </ul>
+          {rows.length > COMPARE_LIST_CAP && (
+            <button type="button" className="sync-compare__more" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Show fewer" : `Show all ${rows.length}`}
+            </button>
+          )}
         </details>
       )}
     </div>
