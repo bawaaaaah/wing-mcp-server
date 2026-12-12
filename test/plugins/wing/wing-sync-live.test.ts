@@ -8,6 +8,8 @@ import { parseStoredWingConfig, WingSyncConfigSchema, type WingConfig, type Wing
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import {
   SYNC_IN_FLIGHT_MAX_MS,
+  SYNC_REACTION_HOLD_MS,
+  SYNC_TRIPPED_MEMORY_MS,
   syncEchoMatches,
   syncFaderStepDb,
   WingSyncEngine,
@@ -32,6 +34,12 @@ class SerialConsole implements WingSyncEndpoint {
   echo = true;
   /** Push the echo this long after the ack instead of before it (-1: before). */
   echoAfterAckMs = -1;
+  /**
+   * A late echo (`echoAfterAckMs`) pushes what the console holds by then, not the value written: a
+   * console pushes its changes in order, so an operator's move made since was pushed after the
+   * write's own change (what the engine sees then is that move, twice), never before it.
+   */
+  echoCurrent = false;
   latency = 0;
   /** The next writes are applied (and echoed) but their ack is lost: they reject like a timeout. */
   loseAck = 0;
@@ -84,7 +92,7 @@ class SerialConsole implements WingSyncEndpoint {
           else
             setTimeout(() => {
               this.onEcho();
-              pushes.forEach(([p, v]) => this.push(p, v));
+              pushes.forEach(([p, v]) => this.push(p, this.echoCurrent ? (this.state.get(p) as Value) : v));
             }, this.echoAfterAckMs);
         }
         if (this.loseAck > 0) {
@@ -306,17 +314,16 @@ describe("wing sync (third review): echo guard, with or without an echo to the w
 
     it(`9: a one-step nudge on B after a sync write is carried (console ${echo ? "echoes" : "does not echo"})`, async () => {
       for (const [level, path] of [[-45, "/ch/1/fdr"], [0, "/ch/1/fdr"], [-70, "/ch/1/fdr"], [-20, "/ch/1/send/1/lvl"]] as const) {
-        const { engine, A, B, advance } = setup(BOTH);
+        const { engine, A, B } = setup(BOTH);
         B.echo = echo;
         A.operator(path, level);
         await wait(15);
         // A console echoing our write has used up its reaction with the echo: a nudge right after is
-        // the operator's. One that does not echo cannot tell them apart within 0.5 s of the ack (the
-        // first push near our value is taken as how it stored it, fourth review 2): only later.
-        if (!echo) advance(600);
+        // the operator's. One that does not echo was never seen to push our writes back: a push near
+        // our value right after it is held (SYNC_REACTION_HOLD_MS), then carried (fifth review 1).
         const nudged = level - syncFaderStepDb(level);
         B.operator(path, nudged);
-        await wait(15);
+        await wait(echo ? 15 : SYNC_REACTION_HOLD_MS + 30);
         expect(A.state.get(path), `${path} ${level} -> ${nudged}`).to.equal(nudged);
         engine.stop();
       }
@@ -385,17 +392,20 @@ describe("wing sync (third review): loop breaker", () => {
     engine.stop();
   });
 
-  it("3 (fourth review 2): a console answering our write 250 ms later, a few steps off, stored it its own way: nothing bounces", async () => {
+  it("3 (fifth review 1): a console answering 250 ms later, 0.3 dB off, is no longer taken as storing our write: the breaker catches the loop", async () => {
+    // Fourth review 2 took any push within 500 ms and max(0.5, 2%) of our write as the console's own
+    // take on it: an operator's 3 -> 3.3 dB nudge was dropped silently. Now "near" is a hair
+    // (1e-3 relative for a gain) and SYNC_NEAR_REACTION_MS: such a console bounces, and the
+    // breaker pauses the key and asks for a resync.
     const { engine, A, B, errors, advance } = looping(0, { loopPauseMs: 60_000 }, 0.3);
     for (const c of [A, B]) c.onEcho = () => advance(250);
+    await engine.status({ compare: true });
     A.operator("/ch/1/eq/1g", 3);
     await wait(200);
-    expect(errors).to.deep.equal([]);
-    expect(B.bulkSets.map((b) => b.assignments)).to.deep.equal([{ "eq.1g": 3 }]);
-    expect(A.bulkSets).to.have.length(0);
-    expect(B.state.get("/ch/1/eq/1g")).to.be.closeTo(2.7, 1e-9);
+    expect(errors.map((e) => e.message).join()).to.match(/^ch 1 eq\.1g bounced between the consoles/);
     const status = await engine.status({ compare: false });
-    expect(status.counters.conflicts).to.equal(0);
+    expect(status.needsResync).to.equal(true);
+    expect(status.resyncReason).to.equal("paused-key");
     engine.stop();
   });
 
@@ -933,5 +943,358 @@ describe("wing sync (fourth review): plugin config", () => {
     expect(syncChangesNeedingConfirm(sync, sync, { before: "10.0.0.1", after: "10.0.0.9" })).to.deep.equal(["console A host changed"]);
     expect(syncChangesNeedingConfirm(sync, sync, { before: "10.0.0.1", after: " 10.0.0.1 " })).to.deep.equal([]);
     expect(syncChangesNeedingConfirm({ ...sync, enabled: false }, { ...sync, enabled: false }, { before: "a", after: "b" })).to.deep.equal([]);
+  });
+});
+
+describe("wing sync (fifth review)", () => {
+  const CFG = { direction: "both", scopes: ["fader", "mute", "eq", "dyn", "pan"], strips: [{ kind: "ch", a: 1 }] };
+  const grid = (step: number, offset: number) => (v: Value) => Number((Math.round((Number(v) - offset) / step) * step + offset).toFixed(4));
+
+  /** A's value `v0` synced to B, then B's operator moves it to `v1` `dt` ms after the write landed. */
+  async function nudge(echo: "none" | "before" | "after", path: string, v0: number, v1: number, dt: number, master: "A" | "B" = "A") {
+    const { engine, A, B } = setup({ ...CFG, master }, { real: true, debounceMs: 10 });
+    for (const c of [A, B]) {
+      c.latency = 3;
+      c.echo = echo !== "none";
+      if (echo === "after") c.echoAfterAckMs = 3;
+    }
+    await engine.status({ compare: true }); // both empty: nothing differs, the flag is cleared
+    A.operator(path, v0);
+    await wait(10 + 3 + 4 + dt);
+    B.operator(path, v1);
+    await wait(SYNC_REACTION_HOLD_MS + 120);
+    const status = await engine.status({ compare: false });
+    engine.stop();
+    return { a: A.state.get(path), b: B.state.get(path), status };
+  }
+
+  it("1: on a console that does not echo, a small nudge right after a sync write is carried, never dropped (faders and other parameters)", async () => {
+    const cases: [string, number, number][] = [
+      ["/ch/1/fdr", -5, -5 + 0.039],
+      ["/ch/1/fdr", -5, -5 + 2 * 0.039],
+      ["/ch/1/fdr", -5, -5 + 4 * 0.039],
+      ["/ch/1/eq/1g", 3, 3.5],
+      ["/ch/1/eq/1q", 2, 2.5],
+      ["/ch/1/eq/1f", 1000, 1020],
+      ["/ch/1/dyn/thr", -20, -20.5],
+      ["/ch/1/pan", 0, 0.5],
+    ];
+    const runs = cases.flatMap(([path, v0, v1]) =>
+      [20, 100, 300].flatMap((dt) => (["A", "B"] as const).map(async (master) => ({ path, v1, dt, master, ...(await nudge("none", path, v0, v1, dt, master)) }))),
+    );
+    for (const r of await Promise.all(runs)) {
+      const what = `${r.path} -> ${r.v1}, ${r.dt} ms after, master ${r.master}`;
+      expect([r.a, r.b], what).to.deep.equal([r.v1, r.v1]);
+      expect(r.status.needsResync, what).to.equal(false);
+    }
+  });
+
+  it("1: a console that echoes takes the same nudges as moves too", async () => {
+    const runs = (["before", "after"] as const).flatMap((echo) =>
+      [["/ch/1/fdr", -5, -5 + 0.039], ["/ch/1/eq/1g", 3, 3.5], ["/ch/1/eq/1f", 1000, 1020]].map(async ([path, v0, v1]) => ({
+        echo, path, v1, ...(await nudge(echo, path as string, v0 as number, v1 as number, 20)),
+      })),
+    );
+    for (const r of await Promise.all(runs)) expect([r.a, r.b], `${r.path} echo ${r.echo}`).to.deep.equal([r.v1, r.v1]);
+  });
+
+  it("1: a nudge on a console that does not echo, while our write to it is in flight, is a conflict; what it holds is not assumed from it", async () => {
+    const { engine, A, B } = setup(CFG, { real: true, debounceMs: 10 });
+    A.echo = B.echo = false;
+    A.latency = 3;
+    B.latency = 40;
+    await engine.status({ compare: true });
+    A.operator("/ch/1/fdr", -5);
+    await wait(25); // the write to B is in flight
+    B.operator("/ch/1/fdr", -5.1); // then our write lands over it: B holds -5
+    await wait(SYNC_REACTION_HOLD_MS + 100);
+    let status = await engine.status({ compare: false });
+    expect([A.state.get("/ch/1/fdr"), B.state.get("/ch/1/fdr")]).to.deep.equal([-5, -5]);
+    expect(status.counters.conflicts).to.equal(1);
+    expect(status.needsResync).to.equal(true);
+    expect(status.resyncReason).to.equal("conflict");
+    // Regression: B was taken to hold -5.1 (the swallowed push): A going to -5.1 was skipped as matching.
+    B.latency = 3;
+    A.operator("/ch/1/fdr", -5.1);
+    await wait(60);
+    expect(B.state.get("/ch/1/fdr")).to.equal(-5.1);
+    status = await engine.status({ compare: false });
+    expect(status.counters.skippedMatching).to.equal(0);
+    engine.stop();
+  });
+
+  /** Random moves on both consoles for `ms`; returns where they ended and the flag. */
+  async function fuzzRun(seed: number, echo: "none" | "before" | "after", master: "A" | "B", roundB: boolean) {
+    let x = seed;
+    const rnd = () => (x = (x * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32;
+    const keys = ["/ch/1/fdr", "/ch/1/mute", "/ch/1/eq/1g", "/ch/1/eq/1f", "/ch/1/dyn/thr"];
+    const { engine, A, B } = setup({ ...CFG, master }, { real: true, debounceMs: 30 });
+    for (const c of [A, B]) {
+      c.latency = 1 + Math.floor(rnd() * 8);
+      c.echo = echo !== "none";
+      if (echo === "after") {
+        c.echoAfterAckMs = 3;
+        c.echoCurrent = true;
+      }
+      for (const k of keys) c.state.set(k, k.endsWith("mute") ? 0 : k.endsWith("1f") ? 1000 : -10);
+    }
+    if (roundB) B.storeAs = (p, v) => (p.endsWith("/fdr") ? grid(0.05, 0.025)(v) : v);
+    await engine.initialSync();
+    await engine.status({ compare: true });
+    const cur: Record<string, number> = { "/ch/1/fdr": -10, "/ch/1/eq/1g": -10, "/ch/1/eq/1f": 1000, "/ch/1/dyn/thr": -10 };
+    const end = Date.now() + 1200;
+    while (Date.now() < end) {
+      const c = rnd() < 0.5 ? A : B;
+      const k = keys[Math.floor(rnd() * keys.length)] as string;
+      const step = (k.endsWith("1f") ? 5 : 0.05) * (1 + Math.floor(rnd() * 3)) * (rnd() < 0.5 ? -1 : 1);
+      const v = k.endsWith("mute") ? (rnd() < 0.5 ? 0 : 1) : (cur[k] = Number(((cur[k] as number) + step).toFixed(3)));
+      c.operator(k, roundB && c === B ? B.storeAs(k, v) : v);
+      await wait(rnd() < 0.85 ? 40 + Math.floor(rnd() * 300) : Math.floor(rnd() * 30));
+    }
+    await wait(SYNC_REACTION_HOLD_MS + 900);
+    await engine.flushPending();
+    const status = await engine.status({ compare: false });
+    engine.stop();
+    const same = (k: string) => {
+      const [a, b] = [A.state.get(k), B.state.get(k)];
+      return a === b || (roundB && k.endsWith("/fdr") && b === grid(0.05, 0.025)(a as Value));
+    };
+    return { seed, echo, master, roundB, diff: keys.filter((k) => !same(k)).map((k) => `${k}: ${A.state.get(k)} / ${B.state.get(k)}`), needsResync: status.needsResync };
+  }
+
+  it("1: fuzz, consoles that echo or not, before or after the ack, one rounding: any divergence comes with needsResync", async function () {
+    this.timeout(30_000);
+    const runs = [];
+    for (const echo of ["none", "before", "after"] as const)
+      for (const master of ["A", "B"] as const)
+        for (const roundB of echo === "none" ? [false] : [false, true])
+          for (let i = 0; i < 12; i++) runs.push(fuzzRun(7 + i * 7919 + (master === "B" ? 1 : 0), echo, master, roundB));
+    const results = await Promise.all(runs);
+    const silent = results.filter((r) => r.diff.length > 0 && !r.needsResync);
+    expect(silent, JSON.stringify(silent.slice(0, 3))).to.deep.equal([]);
+  });
+
+  for (const echoAfterAckMs of [-1, 3]) {
+    it(`2: a console's reaction to a write is not taken for a newer write still in flight (echo ${echoAfterAckMs < 0 ? "before" : "after"} the ack)`, async function () {
+      this.timeout(10_000);
+      // Regression: the reaction scan ran newest first and consumed the in-flight write: its own
+      // reaction then matched nothing and was carried back to A, under the operator's finger.
+      const drag = async (master: "A" | "B") => {
+        const { engine, A, B, errors } = setup({ ...BOTH, master }, { real: true, debounceMs: 30 });
+        for (const c of [A, B]) c.state.set("/ch/1/fdr", -6);
+        await engine.initialSync();
+        await engine.status({ compare: true });
+        A.latency = 3;
+        B.latency = 60;
+        A.echoAfterAckMs = B.echoAfterAckMs = echoAfterAckMs;
+        B.storeAs = (p, value) => (p.endsWith("/fdr") ? grid(0.05, 0.025)(value) : value);
+        let v = -6;
+        for (let i = 0; i < 40; i++) {
+          v = Number((v - 0.05).toFixed(3));
+          A.operator("/ch/1/fdr", v);
+          await wait(40);
+          expect(A.state.get("/ch/1/fdr"), `master ${master} step ${i}`).to.equal(v);
+        }
+        await wait(SYNC_REACTION_HOLD_MS + 300);
+        const status = await engine.status({ compare: false });
+        expect(A.bulkSets, `master ${master}: nothing written back to A`).to.have.length(0);
+        expect(status.counters.conflicts).to.equal(0);
+        expect(status.needsResync).to.equal(false);
+        expect(errors).to.deep.equal([]);
+        expect(B.state.get("/ch/1/fdr")).to.equal(grid(0.05, 0.025)(v));
+        engine.stop();
+      };
+      await Promise.all([drag("A"), drag("B")]);
+    });
+  }
+
+  it("3: a key the loop breaker tripped on is forgotten after SYNC_TRIPPED_MEMORY_MS, and its rule needs a console seen to push back", async () => {
+    const rig = setup({ ...BOTH, scopes: ["eq", "mute"] }, { debounceMs: 1, loopPauseMs: 100 });
+    for (const [c, d] of [[rig.A, 3], [rig.B, -3]] as const) {
+      c.echoAfterAckMs = 2;
+      c.storeAs = (path, v) => (path.endsWith("/eq/1g") ? Number(v) + d : v);
+      c.onApply = () => rig.advance(160);
+    }
+    const { engine, A, B, errors, advance } = rig;
+    A.operator("/ch/1/eq/1g", 3);
+    await wait(80);
+    expect(errors).to.have.length(1);
+    await wait(300); // the pause ends; the catch-up write and its fast reaction settle
+    for (const c of [A, B]) c.onApply = () => undefined;
+    // Within the memory: B's fast reaction 3 dB off is taken as how it stores the value.
+    let writesToA = A.bulkSets.length;
+    A.operator("/ch/1/eq/1g", 6);
+    await wait(60);
+    expect(A.bulkSets.length, "remembered").to.equal(writesToA);
+    // Past it: the same reaction is a move again, carried back.
+    advance(SYNC_TRIPPED_MEMORY_MS + 1000);
+    A.operator("/ch/1/eq/1g", 9);
+    await wait(60);
+    expect(A.bulkSets.at(-1)?.assignments, "forgotten").to.deep.equal({ "eq.1g": 6 });
+    engine.stop();
+
+    // And a tripped key on a console just attached (not seen to push back yet): held, then carried.
+    const again = setup({ ...BOTH, scopes: ["eq", "mute"] }, { debounceMs: 1, loopPauseMs: 100 });
+    for (const [c, d] of [[again.A, 3], [again.B, -3]] as const) {
+      c.echoAfterAckMs = 2;
+      c.storeAs = (path, v) => (path.endsWith("/eq/1g") ? Number(v) + d : v);
+      c.onApply = () => again.advance(160);
+    }
+    again.A.operator("/ch/1/eq/1g", 3);
+    await wait(80);
+    expect(again.errors).to.have.length(1);
+    await wait(300);
+    for (const c of [again.A, again.B]) c.onApply = () => undefined;
+    const B2 = new SerialConsole();
+    B2.echoAfterAckMs = 2;
+    B2.storeAs = (path, v) => (path.endsWith("/eq/1g") ? Number(v) - 3 : v);
+    again.engine.attach("B", B2, { subscribe: true });
+    writesToA = again.A.bulkSets.length;
+    again.A.operator("/ch/1/eq/1g", 6);
+    await wait(SYNC_REACTION_HOLD_MS + 60);
+    expect(again.A.bulkSets.slice(writesToA).map((b) => b.assignments)).to.deep.equal([{ "eq.1g": 3 }]);
+    again.engine.stop();
+  });
+
+  it("4: stop() then configure() with the same settings asks for a resync of both", async () => {
+    const { engine, A, B } = setup(BOTH, { debounceMs: 2 });
+    A.state.set("/ch/1/fdr", -3);
+    B.state.set("/ch/1/fdr", -3);
+    await engine.status({ compare: true });
+    expect(await resync(engine)).to.equal(false);
+    const config = engine.getConfig();
+    engine.stop();
+    engine.configure(config);
+    engine.attach("A", A, { subscribe: true });
+    engine.attach("B", B, { subscribe: true });
+    const status = await engine.status({ compare: false });
+    expect([status.needsResync, status.peer.needsResync, status.resyncReason]).to.deep.equal([true, true, "not-compared"]);
+    // Only the first configure after a stop: an unrelated save later changes nothing.
+    await engine.status({ compare: true });
+    engine.configure(config);
+    expect(await resync(engine)).to.equal(false);
+    engine.stop();
+  });
+
+  it("5: a chunk left out after a settings change is no longer 'on its way' while the next chunk is out", async () => {
+    const { engine, A, B } = setup({ ...BOTH, scopes: ["eq", "dyn", "fader"] }, { real: true, debounceMs: 2 });
+    B.latency = 40;
+    A.operator("/ch/1/eq/1g", 3);
+    A.operator("/ch/1/dyn/thr", -20);
+    A.operator("/ch/1/fdr", -5);
+    await wait(15); // the eq chunk is out
+    engine.configure(syncConfig({ ...BOTH, scopes: ["eq", "fader"] }));
+    await wait(45); // the dyn chunk was left out, the fader chunk is out
+    const outgoing = (engine as unknown as { outgoing: Map<string, Map<string, number>> }).outgoing;
+    expect([...(outgoing.get("B|/ch/1")?.keys() ?? [])]).to.deep.equal([]);
+    await engine.flushPending();
+    expect(B.bulkSets.map((b) => b.assignments)).to.deep.equal([{ "eq.1g": 3 }, { fdr: -5 }]);
+    engine.stop();
+  });
+
+  it("6: a sync save whose config write fails keeps the stored section and its issue", async () => {
+    const { WingPlugin } = await import("../../../src/plugins/wing/wing-plugin.js");
+    const { EventBus } = await import("../../../src/core/event-bus.js");
+    const rawSync = { enabled: true, peerHost: "10.0.0.2", scopes: [], strips: [{ kind: "ch", a: 41 }] };
+    let fail = false;
+    const saved: Record<string, unknown>[] = [];
+    const store = {
+      get: () => ({ host: "", sync: rawSync }),
+      set: async (c: unknown) => {
+        if (fail) throw new Error("disk full");
+        saved.push(c as Record<string, unknown>);
+      },
+    };
+    const plugin = new WingPlugin(store, new EventBus());
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      await plugin.start();
+      const engine = (plugin as unknown as { syncEngine: WingSyncEngine }).syncEngine;
+      const next = syncConfig({ enabled: false, scopes: ["eq"] });
+      fail = true;
+      let thrown: unknown;
+      await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), sync: next }).catch((e: unknown) => (thrown = e));
+      expect(String(thrown)).to.match(/disk full/);
+      expect((await engine.status({ compare: false })).configIssue, "still stored as it was").to.match(/no longer valid/);
+      // An unrelated save after it still writes the stored section back as it was.
+      fail = false;
+      await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), showMode: true });
+      expect(saved.at(-1)?.sync).to.deep.equal(rawSync);
+      await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), sync: next });
+      expect(saved.at(-1)?.sync).to.deep.equal(next);
+      expect((await engine.status({ compare: false })).configIssue).to.equal(null);
+    } finally {
+      console.warn = warn;
+      await plugin.stop();
+    }
+  });
+
+  it("7: console B re-attached during an initial sync: the run ends that strip as ERROR, without a sync-error, writing nothing more", async () => {
+    const { engine, A, B, errors } = setup(BOTH, { real: true, debounceMs: 2 });
+    A.state.set("/ch/1/fdr", -3);
+    A.state.set("/ch/1/eq/1g", 4);
+    B.state.set("/ch/1/fdr", -9);
+    B.state.set("/ch/1/eq/1g", 0);
+    B.latency = 40;
+    const run = engine.initialSync();
+    await wait(15); // the first chunk is out
+    const B2 = new SerialConsole({ "/ch/1/fdr": -20, "/ch/1/eq/1g": 1 });
+    engine.attach("B", B2, { subscribe: true });
+    const report = await run;
+    expect(report.strips.map((s) => s.status)).to.deep.equal(["ERROR"]);
+    expect(report.strips[0]?.error).to.match(/console B was disconnected or replaced/);
+    expect(errors).to.deep.equal([]);
+    expect(B.bulkSets).to.have.length(1);
+    expect(B2.bulkSets).to.have.length(0);
+    const status = await engine.status({ compare: false });
+    expect([status.needsResync, status.resyncReason]).to.deep.equal([true, "console-replaced"]);
+    engine.stop();
+  });
+
+  it("8: resyncReason says why needsResync is set: the most severe reason since it was cleared", async () => {
+    const { engine, A, B } = setup(BOTH, { debounceMs: 2 });
+    const reason = async () => (await engine.status({ compare: false })).resyncReason;
+    expect(await reason()).to.equal("not-compared");
+    A.state.set("/ch/1/fdr", -3);
+    B.state.set("/ch/1/fdr", -3);
+    await engine.status({ compare: true });
+    expect(await reason()).to.equal(null);
+    // A refused write.
+    B.refuse = 1;
+    A.operator("/ch/1/fdr", -4);
+    await wait(20);
+    expect(await reason()).to.equal("write-failed");
+    // A conflict is less severe: the reason stays.
+    B.echo = false;
+    B.latency = 30;
+    A.operator("/ch/1/fdr", -5);
+    await wait(10);
+    B.operator("/ch/1/fdr", -5.5);
+    await wait(SYNC_REACTION_HOLD_MS + 60);
+    expect((await engine.status({ compare: false })).counters.conflicts).to.be.greaterThan(0);
+    expect(await reason()).to.equal("write-failed");
+    B.latency = 0;
+    B.echo = true;
+    await engine.initialSync();
+    expect(await reason()).to.equal(null);
+    // Then only a conflict.
+    B.latency = 30;
+    A.operator("/ch/1/fdr", -6);
+    await wait(10);
+    B.operator("/ch/1/fdr", -6.5); // far: a move, pushed while our write to B is in flight
+    await wait(60);
+    expect(await reason()).to.equal("conflict");
+    // A console back after an outage, then another console in A's place: the most severe wins.
+    engine.noteHeartbeat("B", false);
+    engine.noteHeartbeat("B", false);
+    engine.noteHeartbeat("B", true);
+    expect(await reason()).to.equal("peer-outage");
+    engine.consoleReplaced();
+    expect(await reason()).to.equal("console-replaced");
+    B.latency = 0;
+    await engine.initialSync();
+    expect(await reason()).to.equal(null);
+    engine.stop();
   });
 });

@@ -77,7 +77,19 @@ edited from the dashboard's Sync tab or the `wing_sync_*` tools.
    `wing_sync_now` over every synced strip in which at least one strip is `OK` and every strip is
    `OK` (a forced `edge` that leaves strips `SKIPPED` does not clear it), or a status compare
    (`compare: true`) of at least one strip finding no difference. A check during which the settings
-   changed, or a new reason to resync came up, does not clear it.
+   changed, or a new reason to resync came up, does not clear it. Stopping sync and starting it
+   again with the same settings (the plugin restarting) sets it too, on both sides.
+   `status.resyncReason` says why it is set (null when it is not): the most severe reason since it
+   was last cleared, the most recent among equals. From most to least severe:
+
+   | `resyncReason` | meaning |
+   |---|---|
+   | `"console-replaced"` | another console (or a new connection to it) took one side's place: console A's `host` changed, or console B was re-attached |
+   | `"peer-outage"` | a console came back after being unreachable (heartbeats, peer error), or was not attached when a write to it was due |
+   | `"not-compared"` | sync was just turned on, pointed at another peer, or restarted: nothing compared yet |
+   | `"write-failed"` | a sync write threw, timed out, was refused, or never got an answer |
+   | `"paused-key"` | the loop breaker paused a key (moves of it are dropped while paused) |
+   | `"conflict"` | a move was dropped: both consoles moved a key at once, or sync overwrote it first |
 
 | Tool | Route | |
 | --- | --- | --- |
@@ -137,12 +149,32 @@ swallow a later move.
 
 **Consoles that store a value differently.** Two consoles may not keep a value on the same grid
 (one stores -5 dB as -5.0, the other as -4.975). The push answering our write then matches it only
-roughly. A push that matches no write but arrives while our write of that key is on its way, or at
-most 500 ms after the console acknowledged it, with a value near it (within 4 fader steps, or
-max(0.5, 2%) for other numbers; never for integers or text), is taken as **how that console stored
-our write**: it becomes what the console is known to hold, is never carried back, and never wins a
-conflict. An ordinary move therefore costs one write, no conflict and no `needsResync`, and an
-operator dragging a fader on the slave is not pulled back by the master's rounding. The status
+roughly, or not at all, and on its own it looks exactly like an operator's small nudge. Sync tells
+them apart **per console, by what it has seen that console do** (learned again whenever a console is
+attached):
+
+- A console is **seen to push our writes back** once it echoes one of them promptly (exactly, or
+  within the echo tolerance above, while the write is on its way or at most 150 ms after its
+  acknowledgement), or once it answers two different writes in a row with a near value (below), or
+  once the loop breaker tripped (each of those reversals was a console answering our write).
+- On such a console, a push that matches no write but arrives while our write of that key is on its
+  way, or at most **150 ms** after the console acknowledged it, with a value **near** it, is taken as
+  **how that console stored our write**: never carried back, never a conflict. Near means within 2
+  fader steps for fader-taper levels (faders, send and main levels); for other numbers within half
+  the parameter's step when the catalog knows it, else within 0.001 relative (a 3 -> 3.5 dB gain,
+  2 -> 2.5 Q or 1000 -> 1020 Hz move is never near); never for integers or text. Pushed while our
+  write was on its way, it does not become what the console is known to hold (our write may still
+  land over it): the next write of that key is never skipped as matching.
+- On a console not (yet) seen to push back, such a push, and one only within the echo tolerance of a
+  write, is **held for 250 ms**: a second one answering a later write proves the console reacts (both
+  are then taken as stored); otherwise it is the operator's move and is carried, 250 ms late, or, if
+  it was pushed while our write to that console was on its way (our write then landed over it), it
+  is counted as a conflict with `needsResync` set. A console that does not echo can never be seen to
+  push back, so an operator's nudge there is never swallowed.
+
+An ordinary move or drag therefore costs one write per step, no conflict and no `needsResync`, and an
+operator dragging a fader on the slave is not pulled back by the master's rounding, once the console
+has shown that it pushes back (the first answer is held until a second write proves it). The status
 compare still lists such a key as differing (the values are not equal): that is how to tell that
 two consoles round differently (see the hardware test below). Counted in `counters.echoesIgnored`.
 
@@ -178,23 +210,25 @@ rest of a burst as one event (the latest, with `repeated`).
 
 ### Loop breaker
 
-Near reactions (above) never start a loop. If a key still bounces between the consoles (a console
+Near reactions on a console seen to push back (above) never start a loop. If a key still bounces between the consoles (a console
 answering our write within 100 ms with a value far from it, e.g. an enum or a level stored very
 differently), sync of **that key** (not the strip) pauses for 3 seconds, a sync error is raised,
 `needsResync` is set and the key is listed in `status.pausedKeys`. A bounce is counted when a write
 reverses the previous one's direction and the push causing it came within 100 ms of the console
-acknowledging our write (or within 500 ms with a near value): the console reacting to our write, not
-a person. More than 6 such reversals in a row within 8 seconds trip it, so slow loops (150-200 ms a
+acknowledging our write (or within 500 ms with a value within 4 fader steps, or max(0.5, 2%), of
+it: a wider idea of "near" that only counts bounces, never decides what is carried): the console
+reacting to our write, not a person. More than 6 such reversals in a row within 8 seconds trip it, so slow loops (150-200 ms a
 hop) are caught, while two people riding the same fader on both consoles are not (their moves are
 not immediate reactions to each sync write; a move that is not starts the count again).
 
 While a key is paused, nothing of it is synced either way: a move made on the slave during those
 3 s is dropped (`counters.dropped`), and when the pause ends the master's current value of the key
 is written to the slave once (if the settings still carry that key in that direction; a key whose
-scope was removed meanwhile is left alone), overwriting it. The key is then remembered for as long
-as sync stays on: a console's reaction within 100 ms to our write of it is accepted as how it
-stored the value whatever that value, so the catch-up write, and the next single move, do not
-start the loop (or trip the breaker) again.
+scope was removed meanwhile is left alone), overwriting it. The key is then remembered for 60 s
+after its last trip (and until sync is turned off or stopped): on a console seen to push back, its
+reaction within 100 ms to our write of that key is accepted as how it stored the value whatever that
+value, so the catch-up write, and the next single move, do not start the loop (or trip the breaker)
+again. On a console just attached (not seen to push back yet) the rule does not apply.
 
 Fader and mute changes also arrive on their `$` shadow (the value after DCAs and mute groups); sync
 ignores shadows and copies only the strip's own setting, so two consoles with different DCA levels do
@@ -203,7 +237,7 @@ not chase each other.
 ### Status fields
 
 `GET /api/plugins/wing/sync` / `wing_sync_status` return, besides the settings and counters:
-`needsResync` and `peer.needsResync` (above), `configIssue` (string or null, sticky, see
+`needsResync`, `peer.needsResync` and `resyncReason` (above), `configIssue` (string or null, sticky, see
 Validation), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
 (`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset). A strip is always named
 the same way, by its kind and index on console A, `"ch 1"`, whichever console a write went to (in
@@ -218,19 +252,32 @@ the address written (`/ch/5: VALUE ERROR` for console B's ch 5).
   move is dropped (counted in `counters.conflicts`, and `needsResync` set). Moves a moment apart are
   carried in order. A move pushed by a console while sync's write of that control to it is not
   acknowledged yet was applied before that write, which overrode it: it is not carried either (also
-  counted, `needsResync` set), unless its value is near the one written, which is then taken as the
-  console's own storage of it (no conflict, no resync). A move that sync itself overwrote on its own
+  counted, `needsResync` set), unless the console was seen to push our writes back and its value is
+  near the one written, which is then taken as the console's own storage of it (no conflict, no
+  resync). A move that sync itself overwrote on its own
   console before it could be carried (an initial sync run right after it, forced `edge` or not) is
   dropped, whoever the master is.
-- **Near reactions** are a heuristic: on a console that does not echo writes to the sender, an
-  operator's nudge of a few steps on a control within 500 ms after a sync write of it landed there
-  is taken as the console's own storage of that write and not carried (the consoles then differ by
-  that nudge until the next move; a compare shows it). On a console that echoes, the echo uses that
-  slot up and the nudge is carried.
+- **Near reactions** are a heuristic, learned per console:
+  - On a console seen to push our writes back but that stores values on its own grid (so its echo is
+    not exact), an operator's nudge of at most 2 fader steps (or a hair, for other parameters) within
+    150 ms of a sync write landing there, before the console's own answer, is taken for that answer
+    and not carried, and nothing flags it (a compare shows the difference). On a console whose echo
+    is exact, the echo uses that slot up and the nudge is carried.
+  - On a console not yet seen to push back, the first near answer to a sync write is held 250 ms. If
+    no second write follows within that time (one isolated move), it is carried back as a move: a
+    console that merely rounds then gets its rounding written back once to the other console (a
+    write, no conflict, no flag); if it came while the write was on its way, it is counted as a
+    conflict and `needsResync` is set instead.
+  - An operator who, on a console that does not echo, sets a control to exactly the value sync just
+    wrote to it within 150 ms makes sync take that console for one that echoes (harmless in itself:
+    the values are equal; the near-reaction rule then applies there as above).
 - After a write that timed out, an operator setting the very value of that write on the target
   console within 3 s, before any other move of that control there, is taken for its late echo and
   not carried (`needsResync` is set anyway). Without an echo from the console, an operator going
   back to the value of a superseded write within 800 ms is carried 150 ms late.
+- A console reacting to our write later than 150 ms, or further off than "near", is no longer taken
+  as storing our write: if it keeps doing so, the key bounces until the loop breaker trips (pause,
+  `needsResync`, then the master's value written once and the key remembered).
 - The loop breaker's reaction window is a heuristic: a console reacting to our write later than
   500 ms, or more than a few steps off and later than 100 ms, is not recognised as looping (such a
   slow, far loop would go on: stop it by turning sync off); two people alternating on one control

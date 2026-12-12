@@ -53,11 +53,14 @@ import { parseDumpNumber } from "./wing-value-codec.js";
  *   going back to that value. It is held for SYNC_ECHO_SETTLE_MS: if the newer write's echo follows,
  *   it was an echo; otherwise it is carried as the operator's move.
  * - Reactions: two consoles may store one value differently (-5 dB kept as -4.975). A push matching
- *   no write, but coming while our write of the key is in flight or at most
- *   SYNC_LOOP_NEAR_REACTION_MS after its ack, with a value near it (`nearValue`, a few steps), is how
- *   the console stored our write: kept as what it holds, never carried back, never a conflict. The
- *   price: on a console that does not echo writes to the sender, an operator's nudge of a few steps
- *   within that time is taken for it and not carried.
+ *   no write, but coming while our write of the key is in flight or at most SYNC_NEAR_REACTION_MS
+ *   after its ack, with a value near it (`nearValue`: 2 fader steps, a hair otherwise), is how the
+ *   console stored our write (never carried back, never a conflict), but only on a console SEEN to
+ *   push our writes back (`pushesBack`, learned per endpoint: a prompt echo, two such reactions to
+ *   different writes, or a loop-breaker trip). A console that does not echo cannot react either:
+ *   there, such a push (and one only within echo tolerance) is held SYNC_REACTION_HOLD_MS, then
+ *   carried as the operator's move, or, pushed while our write was in flight, counted as a conflict.
+ *   A push taken for a reaction while our write is in flight never sets what the console holds.
  * - Writes that throw (timeout, socket) may still have been applied: their values stay echo
  *   candidates (for `uncertainEchoMs`, until the console pushes a move of the key), what the console
  *   holds is no longer assumed, and a resync is asked for. An explicit error ack, or a request the
@@ -71,9 +74,10 @@ import { parseDumpNumber } from "./wing-value-codec.js";
  *   reaction to our write, more than `loopLimit` reversals in a row within `loopWindowMs`, e.g. two
  *   consoles that each store a value a little differently) pauses that KEY for `loopPauseMs`,
  *   raises a sync-error and asks for a resync. When the pause ends the master's value of the key is
- *   written to the slave once (if the settings still carry it). The key is remembered: from then on
- *   a console's fast reaction (within `loopReactionMs`) to our write of it is accepted whatever its
- *   value, so the next move does not start the loop again. Near reactions (above) never loop.
+ *   written to the slave once (if the settings still carry it). The key is remembered for
+ *   SYNC_TRIPPED_MEMORY_MS: on a console seen to push back, its fast reaction (within
+ *   `loopReactionMs`) to our write of it is accepted whatever its value, so the next move does not
+ *   start the loop again. Near reactions (above) never loop.
  * - Shadows: subscribed with "/*s", a console pushes a fader or mute change twice, on the plain
  *   address and on its "$" shadow (the effective value after DCA and mute groups), which the client
  *   reports as `shadow: true` on the plain path. Only the plain value is the strip's own setting; a
@@ -514,9 +518,9 @@ export const SYNC_LOOP_WINDOW_MS = 8000;
 export const SYNC_LOOP_REACTION_MS = 100;
 
 /**
- * A push coming later than SYNC_LOOP_REACTION_MS after our write still counts as the console's
- * reaction when it is this soon and its value is close to what we wrote (see `nearValue`): a
- * console storing or settling (a motor fader) a value its own way, a few steps off.
+ * For the loop breaker only: a push coming later than SYNC_LOOP_REACTION_MS after our write still
+ * counts as a loop-like reversal when it is this soon and its value is close to what we wrote (see
+ * `loopNearValue`): a console storing or settling (a motor fader) a value its own way.
  */
 export const SYNC_LOOP_NEAR_REACTION_MS = 500;
 
@@ -598,6 +602,8 @@ interface PushClass {
   inFlight?: boolean;
   /** "stored"/"maybe": `seq` of the write it was taken for. */
   seq?: number;
+  /** "echo": it came while the write was in flight or at most SYNC_NEAR_REACTION_MS after its ack (what an echo does). */
+  prompt?: boolean;
 }
 
 /** A push held before it is carried: matching only a stale write, or a possible reaction on a console not yet seen to push back. */
@@ -970,8 +976,10 @@ export class WingSyncEngine extends EventEmitter {
     if ((verdict === "stored" || verdict === "maybe") && pushed.inFlight) this.known[side].delete(change.path);
     else this.known[side].set(change.path, change.value);
     const deferredId = `${side}|${change.path}`;
-    if (verdict === "echo" || verdict === "ambiguous") {
-      // It pushes our writes back: a possible reaction held on this console was one.
+    if (verdict === "echo" && pushed.prompt) {
+      // It pushes our writes back: a possible reaction held on this console was one. (Only a
+      // prompt echo says so: the same value set by the operator a while later is no evidence, and
+      // neither is a push matching a stale write, which may be the operator going back to it.)
       this.learnPushesBack(side);
     } else if (verdict === "maybe" && this.heldReactionTo(side, pushed.seq ?? 0)) {
       // A second reaction, to a later write: the console reacts to our writes.
@@ -1331,6 +1339,10 @@ export class WingSyncEngine extends EventEmitter {
     const dumpedAt = this.changeClock;
     const movedSinceDump = (side: SyncSide, base: string, key: string): boolean =>
       (this.changedAt[side].get(keyPath(base, key)) ?? 0) > dumpedAt;
+    // A console re-attached meanwhile (console B reconnected, A's host changed): what this run
+    // dumped or wrote says nothing about the one attached now, which `attach` already flagged.
+    const replaced = (): string | null =>
+      this.endpoints[source] !== src ? `console ${source} was disconnected or replaced during the run` : this.endpoints[target] !== dst ? `console ${target} was disconnected or replaced during the run` : null;
     try {
       let srcDump: Record<string, number | string>;
       let dstDump: Record<string, number | string>;
@@ -1338,9 +1350,13 @@ export class WingSyncEngine extends EventEmitter {
         srcDump = await this.bounded(src.dump(srcBase), `dump of ${srcBase}`);
         dstDump = await this.bounded(dst.dump(dstBase), `dump of ${dstBase}`);
       } catch (err) {
+        const gone = replaced();
+        if (gone) return { changed: [], status: "ERROR", error: gone };
         this.recordError({ message: `initial sync ${dstBase}: ${errorMessage(err)}`, edge, strip: label });
         return { changed: [], status: "ERROR", error: errorMessage(err) };
       }
+      const goneAfterDump = replaced();
+      if (goneAfterDump) return { changed: [], status: "ERROR", error: goneAfterDump };
       const changed = diffTransfer(dstDump, this.plan(strip, srcDump, dstDump), syncValuesEqual);
       if (dryRun) return { changed, status: "DRY RUN" };
       let status = "OK";
@@ -1351,6 +1367,12 @@ export class WingSyncEngine extends EventEmitter {
         if (this.stopped || this.epoch !== epoch) {
           status = "ERROR";
           error = "sync stopped";
+          break;
+        }
+        const gone = replaced();
+        if (gone) {
+          status = "ERROR";
+          error = gone;
           break;
         }
         // Settings changed since the strip started: only what the new ones still carry the same way.
@@ -1377,6 +1399,12 @@ export class WingSyncEngine extends EventEmitter {
         try {
           ack = await this.bounded(dst.bulkSet(dstBase, fresh, { verifyText: false, knownPrevious }), `write to ${dstBase}`);
         } catch (err) {
+          const goneOnThrow = replaced();
+          if (goneOnThrow) {
+            status = "ERROR";
+            error = goneOnThrow;
+            break;
+          }
           // It may have been applied all the same (see uncertainWrite), unless it was never sent.
           if (neverSent(err)) this.forgetWrite(target, remembered);
           else this.uncertainWrite(target, remembered);
@@ -1384,6 +1412,12 @@ export class WingSyncEngine extends EventEmitter {
           status = "ERROR";
           error = errorMessage(err);
           this.recordError({ message: `initial sync ${dstBase}: ${error}`, edge, strip: label });
+          break;
+        }
+        const goneAtAck = replaced();
+        if (goneAtAck) {
+          status = "ERROR";
+          error = goneAtAck;
           break;
         }
         if (!ack.ok) {
@@ -1552,6 +1586,9 @@ export class WingSyncEngine extends EventEmitter {
     this.pausedKeys.set(id, { until: this.now() + this.loopPauseMs, timer });
     this.bounces.delete(id);
     this.tripped.set(id, this.now());
+    // Each of those reversals was a console pushing right after our write to it: both push back.
+    this.pushesBack.A = true;
+    this.pushesBack.B = true;
     this.flagResync("A", "paused-key");
     this.flagResync("B", "paused-key");
     this.recordError(
@@ -1644,13 +1681,12 @@ export class WingSyncEngine extends EventEmitter {
     if (unsent.size === 0) return;
     this.outgoing.set(laneId, unsent);
     try {
-      for (let chunk of orderedChunks(toWrite)) {
+      for (const planned of orderedChunks(toWrite)) {
         if (this.stopped || this.epoch !== epoch) return;
+        let chunk = planned;
         if (this.generation !== generation) {
           // Settings changed while an earlier chunk was out: only what they still carry here.
-          const still = this.revalidate({ ...entry, assignments: chunk });
-          if (!still) continue;
-          chunk = still.assignments;
+          chunk = this.revalidate({ ...entry, assignments: chunk })?.assignments ?? {};
         }
         // While earlier chunks were out, a key of this one may have been moved on either console,
         // or dropped by the other lane (dropReverse): checked again, like at the start.
@@ -1659,10 +1695,11 @@ export class WingSyncEngine extends EventEmitter {
             ([key]) => unsent.has(key) && this.keepAgainstConflict(strip, source, srcBase, entry.base, key, entry.ticks[key] ?? 0),
           ),
         );
+        // Every key of this chunk is settled now, sent or left out: no longer on its way.
+        for (const key of Object.keys(planned)) unsent.delete(key);
         if (Object.keys(chunk).length === 0) continue;
         // Remembered before sending: the echo can arrive before the ack.
         const remembered = this.rememberWrite(target, entry.base, chunk);
-        for (const key of Object.keys(chunk)) unsent.delete(key);
         try {
           // Never journaled: no tool call made this write, whatever async scope it runs in.
           const ack = await this.bounded(endpoint.bulkSet(entry.base, chunk, { verifyText: false, journal: false }), `write to ${entry.base}`);
@@ -1846,10 +1883,13 @@ export class WingSyncEngine extends EventEmitter {
     const list = this.liveWrites(side, path);
     if (list.length === 0) return { verdict: "move" };
     let index = list.findIndex((w) => exactlyEqual(w.value, value));
-    if (index < 0) index = list.findIndex((w) => syncEchoMatches(w.value, value, path));
+    // Within echo tolerance but not exact: on a console seen to push back, its echo; on one not
+    // (yet), possibly an operator's nudge of a fraction of a step: a possible reaction, held.
+    const close = index < 0 ? list.findIndex((w) => syncEchoMatches(w.value, value, path)) : -1;
+    if (close >= 0 && this.pushesBack[side]) index = close;
     if (index < 0) {
       const now = this.now();
-      const reaction = list.findIndex((w) => this.isReaction(w, value, path, sticky, now));
+      const reaction = close >= 0 ? close : list.findIndex((w) => this.isReaction(w, value, path, sticky, now));
       const keepInFlight = () => {
         const kept = list.filter((w) => w.at === null);
         if (kept.length === 0) this.written[side].delete(path);
@@ -1859,18 +1899,20 @@ export class WingSyncEngine extends EventEmitter {
         keepInFlight();
         return { verdict: "move" };
       }
-      const w = list[reaction] as WrittenValue;
-      const inFlight = w.at === null;
+      const reactedTo = list[reaction] as WrittenValue;
+      const inFlight = reactedTo.at === null;
       for (const x of list) if (x.at === null) x.disturbed = true;
       if (!this.pushesBack[side]) {
         keepInFlight();
-        return { verdict: "maybe", inFlight, seq: w.seq };
+        return { verdict: "maybe", inFlight, seq: reactedTo.seq };
       }
       const newer = list.slice(reaction + 1);
       if (newer.length === 0) this.written[side].delete(path);
       else this.written[side].set(path, newer);
-      return { verdict: "stored", inFlight, seq: w.seq };
+      return { verdict: "stored", inFlight, seq: reactedTo.seq };
     }
+    const matched = list[index] as WrittenValue;
+    const prompt = matched.at === null || this.now() - matched.at <= SYNC_NEAR_REACTION_MS;
     const rest = list.slice(index + 1);
     const stale = rest.some((w) => w.at !== null && !w.uncertain);
     if (!stale) {
@@ -1879,7 +1921,7 @@ export class WingSyncEngine extends EventEmitter {
     }
     if (rest.length === 0) this.written[side].delete(path);
     else this.written[side].set(path, rest);
-    return { verdict: stale ? "ambiguous" : "echo" };
+    return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt };
   }
 
   /**

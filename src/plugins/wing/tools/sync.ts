@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { SYNC_DIRECTIONS, SYNC_SCOPES, SYNC_STRIP_KINDS, type WingSyncConfig } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import type { WingSyncReport, WingSyncStatus } from "../wing-sync.js";
+import type { SyncResyncReason, WingSyncReport, WingSyncStatus } from "../wing-sync.js";
 import { configureSync, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE, setSyncStrip } from "../wing-sync-ops.js";
 import { textResult, wrapWingTool } from "./generic.js";
 
@@ -24,11 +24,21 @@ function describeConfig(sync: WingSyncConfig | null): string {
   return lines.join("\n");
 }
 
+/** Why a resync is needed, by `status.resyncReason`. */
+const RESYNC_REASON_TEXT: Record<SyncResyncReason, string> = {
+  "console-replaced": "another console took one side's place",
+  "peer-outage": "a console came back after being unreachable",
+  "not-compared": "sync was just turned on or restarted, the consoles have not been compared",
+  "write-failed": "a sync write failed or got no answer",
+  "paused-key": "the loop breaker paused a key",
+  conflict: "a move was dropped as a conflict",
+};
+
 function describeStatus(st: WingSyncStatus): string {
   const lines = [
     `Sync ${st.enabled ? "ON" : "off"}, master ${st.master}; peer ${st.peer.host}:${st.peer.port} ${st.peer.state}` +
       `${st.peer.error ? ` (${st.peer.error})` : ""}; consoles attached: A ${st.consoleAttached}, B ${st.peerAttached}` +
-      `${st.needsResync ? "\nResync needed: a console came back after being unreachable, or a sync write failed or was dropped; run wing_sync_now (dryRun first)." : ""}`,
+      `${st.needsResync ? `\nResync needed: ${RESYNC_REASON_TEXT[st.resyncReason ?? "not-compared"]}; run wing_sync_now (dryRun first).` : ""}`,
     `Counters: ${st.counters.changesSeen} seen, ${st.counters.writes} writes, ${st.counters.keysWritten} keys, ` +
       `${st.counters.echoesIgnored} echoes ignored, ${st.counters.dropped} dropped, ${st.counters.conflicts} conflicts, ${st.counters.errors} errors`,
   ];
