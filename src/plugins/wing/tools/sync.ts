@@ -7,7 +7,7 @@ import { configureSync, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHA
 import { textResult, wrapWingTool } from "./generic.js";
 
 const DIRECTION_HELP =
-  '"toSlave" = master -> slave (default), "toMaster" = slave -> master, "both" = either way (last write wins).';
+  '"toSlave" = master -> slave (default), "toMaster" = slave -> master, "both" = either way (a key moved on both consoles at once: the master wins).';
 
 function describeConfig(sync: WingSyncConfig | null): string {
   if (!sync) return "Sync is not configured (off).";
@@ -28,9 +28,9 @@ function describeStatus(st: WingSyncStatus): string {
   const lines = [
     `Sync ${st.enabled ? "ON" : "off"}, master ${st.master}; peer ${st.peer.host}:${st.peer.port} ${st.peer.state}` +
       `${st.peer.error ? ` (${st.peer.error})` : ""}; consoles attached: A ${st.consoleAttached}, B ${st.peerAttached}` +
-      `${st.peer.needsResync ? "\nResync needed: console B came back after an error; run wing_sync_now (dryRun first)." : ""}`,
+      `${st.needsResync ? "\nResync needed: a console came back after being unreachable, or a sync write failed or was dropped; run wing_sync_now (dryRun first)." : ""}`,
     `Counters: ${st.counters.changesSeen} seen, ${st.counters.writes} writes, ${st.counters.keysWritten} keys, ` +
-      `${st.counters.echoesIgnored} echoes ignored, ${st.counters.dropped} dropped, ${st.counters.errors} errors`,
+      `${st.counters.echoesIgnored} echoes ignored, ${st.counters.dropped} dropped, ${st.counters.conflicts} conflicts, ${st.counters.errors} errors`,
   ];
   if (st.lastError) lines.push(`Last error: ${st.lastError.message}`);
   for (const s of st.strips) {
@@ -85,8 +85,8 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "`syncAll`: every channel and aux follows the globals. Per-strip exceptions: wing_sync_strip_set. " +
         "Turning sync on needs `peerHost` (not this server's own console). Does not copy anything by itself (see " +
         "wing_sync_now), but from then on live changes follow: in show mode, a change that turns sync on, changes " +
-        "master or direction, makes a strip start syncing or adds an audible scope (fader, mute, sends, mains, pan, " +
-        "preamp, inserts) needs `confirm: true`.",
+        "master, direction or the peer console (host/port) while on, makes a strip start syncing or adds any scope to a " +
+        "syncing strip needs `confirm: true`.",
       inputSchema: {
         enabled: z.boolean().optional(),
         peerHost: z.string().optional().describe("Console B's address."),
@@ -114,9 +114,8 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "Adds, updates or (`remove: true`) deletes the override of one strip, identified by `kind` and `a` (its index " +
         "on console A). A listed strip syncs even without syncAll; `enabled: false` excludes it. `b` is the index on " +
         "console B (default: same). `direction`: inherit (global), toSlave (master -> slave), toMaster (slave -> master), " +
-        "both (last write wins) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value. Persisted. " +
-        "In show mode, a change that makes the strip start syncing, gain a direction or an audible scope (fader, mute, " +
-        "sends, mains, pan, preamp, inserts) needs `confirm: true`.",
+        "both (master wins a simultaneous move) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value. Persisted. " +
+        "In show mode, a change that makes the strip start syncing, gain a direction or any scope needs `confirm: true`.",
       inputSchema: {
         kind: z.enum(SYNC_STRIP_KINDS),
         a: z.number().int().min(1),

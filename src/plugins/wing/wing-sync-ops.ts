@@ -19,14 +19,15 @@ export function describeSyncIssues(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".") || "sync"}: ${i.message}`).join("; ");
 }
 
-/** Scopes whose keys change what is heard (the others are processing a slave already follows, or cosmetic). */
-const AUDIBLE_SYNC_SCOPES: ReadonlySet<SyncScope> = new Set<SyncScope>(["fader", "mute", "sends", "mains", "pan", "preamp", "inserts"]);
+const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.trim().toLowerCase()}:${sync.peerOscPort}`;
 
 /**
  * What going from `previous` to `next` would newly carry between the consoles, live: sync turned
- * on, master or global direction changed, a strip that starts syncing (or maps to another strip of
- * B), a strip gaining an edge or an audible scope. Empty when the change only narrows sync (or
- * leaves it off). In show mode each of these needs `confirm: true`.
+ * on, master, global direction or peer console (host or port) changed while on, a strip that starts
+ * syncing (or maps to another strip of B), a strip gaining an edge or any scope (processing and
+ * cosmetic ones too: a scope gained on a running strip rewrites that section of the other console
+ * at the next move). Empty when the change only narrows sync (or leaves it off). In show mode each
+ * of these needs `confirm: true`.
  */
 export function syncChangesNeedingConfirm(previous: WingSyncConfig | null | undefined, next: WingSyncConfig): string[] {
   if (!next.enabled) return [];
@@ -36,6 +37,9 @@ export function syncChangesNeedingConfirm(previous: WingSyncConfig | null | unde
   else {
     if (before.master !== next.master) reasons.push(`master ${before.master} -> ${next.master}`);
     if (before.direction !== next.direction) reasons.push(`direction ${before.direction} -> ${next.direction}`);
+    if (peerAddress(before) !== peerAddress(next)) {
+      reasons.push(`peer changed (${before.peerHost.trim()}:${before.peerOscPort} -> ${next.peerHost.trim()}:${next.peerOscPort})`);
+    }
   }
   const old = new Map(listSyncedStrips(before.enabled ? before : undefined).map((s) => [`${s.kind}:${s.a}`, s]));
   for (const s of listSyncedStrips(next)) {
@@ -47,7 +51,7 @@ export function syncChangesNeedingConfirm(previous: WingSyncConfig | null | unde
     }
     const edges = s.edges.filter((e) => !was.edges.includes(e));
     if (edges.length > 0) reasons.push(`${label} gains ${edges.join(", ")}`);
-    const scopes = s.scopes.filter((sc) => AUDIBLE_SYNC_SCOPES.has(sc) && !was.scopes.includes(sc));
+    const scopes = s.scopes.filter((sc) => !was.scopes.includes(sc));
     if (scopes.length > 0) reasons.push(`${label} gains ${scopes.join(", ")}`);
   }
   return reasons;

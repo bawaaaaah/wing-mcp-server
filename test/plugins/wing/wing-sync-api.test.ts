@@ -154,11 +154,27 @@ describe("wing sync tools: show mode", () => {
     await refuse("wing_sync_strip_set", { kind: "ch", a: 2 });
     await refuse("wing_sync_strip_set", { kind: "ch", a: 1, scopes: ["eq", "fader"] });
     await refuse("wing_sync_configure", { scopes: ["eq", "mute"] });
-    // Narrowing, or a processing scope, needs none.
+    // Any scope gained by a syncing strip, processing or cosmetic, needs it too.
+    await refuse("wing_sync_configure", { scopes: ["eq", "mute", "dyn"] });
+    await refuse("wing_sync_strip_set", { kind: "ch", a: 1, scopes: ["eq", "fader", "name"] });
+    // So does pointing sync at another console while it is on.
+    await refuse("wing_sync_configure", { peerHost: "10.0.0.3" });
+    await refuse("wing_sync_configure", { peerOscPort: 2224 });
+    // Narrowing needs none.
     expect((await call("wing_sync_strip_set", { kind: "ch", a: 1, scopes: ["eq"] })).isError).to.equal(undefined);
-    expect((await call("wing_sync_configure", { scopes: ["eq", "dyn"] })).isError).to.equal(undefined);
+    expect((await call("wing_sync_configure", { scopes: ["eq"] })).isError).to.equal(undefined);
     expect((await call("wing_sync_strip_set", { kind: "ch", a: 2, remove: true })).isError).to.equal(undefined);
     expect((await call("wing_sync_configure", { enabled: false })).isError).to.equal(undefined);
+  });
+
+  it("names the reasons: peer changed, any scope gained", async () => {
+    const { syncChangesNeedingConfirm } = await import("../../../src/plugins/wing/wing-sync-ops.js");
+    const { WingSyncConfigSchema } = await import("../../../src/plugins/wing/wing-config.js");
+    const prev = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }], scopes: ["fader"] });
+    expect(syncChangesNeedingConfirm(prev, { ...prev, peerHost: " 10.0.0.2 " }), "same peer, spelled differently").to.deep.equal([]);
+    expect(syncChangesNeedingConfirm(prev, { ...prev, peerHost: "10.0.0.9" })).to.deep.equal(["peer changed (10.0.0.2:2223 -> 10.0.0.9:2223)"]);
+    expect(syncChangesNeedingConfirm(prev, { ...prev, scopes: ["fader", "eq", "color"] })).to.deep.equal(["ch 1 gains eq, color"]);
+    expect(syncChangesNeedingConfirm({ ...prev, enabled: false }, { ...prev, peerHost: "10.0.0.9" })[0]).to.equal("turns sync on");
   });
 
   it("refuses console A's own address as the peer", async () => {
@@ -264,9 +280,11 @@ describe("wing sync routes", () => {
     expect((await send("POST", "/sync/now", { dryRun: true, strips: [{ kind: "aux", a: 9 }] })).status).to.equal(400);
   });
 
-  it("GET /sync reports peer.needsResync", async () => {
+  it("GET /sync reports peer.needsResync and needsResync", async () => {
     await start(false);
-    expect((await send("GET", "/sync")).body.status.peer).to.include({ needsResync: false });
+    const { body } = await send("GET", "/sync");
+    expect(body.status.peer).to.include({ needsResync: false });
+    expect(body.status).to.include({ needsResync: false });
   });
 
   it("POST /sync/now returns the report; dryRun writes nothing; a bad body is 400", async () => {

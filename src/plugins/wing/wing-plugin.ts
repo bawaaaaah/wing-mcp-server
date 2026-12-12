@@ -18,7 +18,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { defaultWingConfigFromEnv, WingConfigSchema, wingConfigJsonSchema, type WingConfig } from "./wing-config.js";
+import { defaultWingConfigFromEnv, parseStoredWingConfig, WingConfigSchema, wingConfigJsonSchema, type WingConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -232,6 +232,8 @@ export class WingPlugin implements McpPlugin {
   /** "host:port" `peerClient` was made for, to reconnect only when that changes. */
   private peerKey = "";
   private peerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** Why the stored sync section was disabled at load, reported in the sync status once started. */
+  private storedSyncIssue: string | null = null;
   /**
    * Serializes start() and every setConfig(). Each of them tears the clients down and builds new
    * ones across several awaits (the OSC connect, up to 3s of cache warm-up); two of them interleaved
@@ -290,6 +292,9 @@ export class WingPlugin implements McpPlugin {
    * was never pushed, so the first successful heartbeat after a failure drops the cache.
    */
   private onHeartbeat(ok: boolean): void {
+    // Sync keeps its own count (two misses in a row before console A is taken as down): A coming
+    // back is then desynced like B, what it was thought to hold forgotten and a resync asked for.
+    this.syncEngine.noteHeartbeat("A", ok);
     if (!ok) {
       this.heartbeatFailing = true;
       return;
@@ -362,7 +367,7 @@ export class WingPlugin implements McpPlugin {
     private readonly eventBus: EventBus,
   ) {
     this.syncEngine.on("sync-error", (e: unknown) => {
-      console.warn("[wing-plugin] sync write failed:", e);
+      console.warn("[wing-plugin] sync error:", e);
       this.eventBus.publish({ pluginId: this.id, type: "sync-error", payload: e, timestamp: Date.now() });
     });
   }
@@ -375,6 +380,8 @@ export class WingPlugin implements McpPlugin {
       await this.applyBridgeConfig(config);
       await this.connectClients(config);
       await this.applySyncConfig(config);
+      if (this.storedSyncIssue) this.syncEngine.reportIssue(this.storedSyncIssue);
+      this.storedSyncIssue = null;
     });
   }
 
@@ -616,11 +623,21 @@ export class WingPlugin implements McpPlugin {
     }
 
     if (stored) {
-      try {
-        return WingConfigSchema.parse(stored);
-      } catch (err) {
-        console.error("[wing-plugin] persisted config failed validation, falling back to env defaults:", err);
+      const loaded = parseStoredWingConfig(stored);
+      if (loaded) {
+        // Only the sync section was refused (rules made stricter since it was saved): it alone is
+        // disabled, in memory; nothing is persisted, so the stored settings stay as they were
+        // until the next save, which is validated strictly.
+        if (loaded.syncIssue) {
+          console.warn(`[wing-plugin] ${loaded.syncIssue}`);
+          this.storedSyncIssue = loaded.syncIssue;
+        }
+        return loaded.config;
       }
+      console.error(
+        "[wing-plugin] persisted config failed validation, falling back to env defaults:",
+        WingConfigSchema.safeParse(stored).error,
+      );
     }
 
     const fromEnv = defaultWingConfigFromEnv();
@@ -707,10 +724,10 @@ export class WingPlugin implements McpPlugin {
     // read as console A's heartbeat keeps its last-activity time meaningful in the sync status.
     this.peerHeartbeatTimer = setInterval(() => {
       peer.get(OSC_HEARTBEAT_PATH).then(
-        () => this.syncEngine.setPeerState("connected"),
+        () => this.syncEngine.noteHeartbeat("B", true),
         (err: unknown) => {
           if (err instanceof WingQueueOverflowError) return;
-          this.syncEngine.setPeerState("error", err instanceof Error ? err.message : String(err));
+          this.syncEngine.noteHeartbeat("B", false, err instanceof Error ? err.message : String(err));
         },
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);

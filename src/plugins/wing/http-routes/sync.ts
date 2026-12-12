@@ -5,8 +5,9 @@
 // Like the other dashboard writes, these routes bypass show mode (see the note in docs/bridge.md),
 // with two exceptions, both answered 403 without `confirm: true` in the body while showMode is on:
 // - POST /sync/now with `dryRun` false: it rewrites whole strips on a console;
-// - PUT /sync/config when the change makes more follow live (sync turned on, master or direction
-//   changed, a strip starting to sync, a new edge or audible scope; see syncChangesNeedingConfirm).
+// - PUT /sync/config when the change makes more follow live (sync turned on, master, direction or
+//   peer console changed, a strip starting to sync, a new edge or any new scope on a syncing strip;
+//   see syncChangesNeedingConfirm).
 //   `confirm` rides in the config body itself and is never persisted.
 
 import express, { type Request, type Response, type Router } from "express";

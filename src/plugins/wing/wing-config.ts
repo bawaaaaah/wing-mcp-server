@@ -284,6 +284,57 @@ export const WingConfigSchema = z
 
 export type WingConfig = z.infer<typeof WingConfigSchema>;
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A stored `sync` section the current schema refuses, made loadable and inert: sync off, an empty
+ * global scope list back to the defaults, a strip with an empty scope list disabled (scopes
+ * "inherit"). Undefined when even that does not parse.
+ */
+function repairStoredSync(raw: unknown): WingSyncConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  const candidate: Record<string, unknown> = { ...raw, enabled: false };
+  if (Array.isArray(candidate.scopes) && candidate.scopes.length === 0) delete candidate.scopes;
+  if (Array.isArray(candidate.strips)) {
+    candidate.strips = candidate.strips.map((s: unknown) =>
+      isRecord(s) && Array.isArray(s.scopes) && s.scopes.length === 0 ? { ...s, scopes: "inherit", enabled: false } : s,
+    );
+  }
+  const parsed = WingSyncConfigSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export interface StoredWingConfig {
+  config: WingConfig;
+  /** Set when the stored `sync` section had to be disabled (or dropped) to load: why, for a warning. */
+  syncIssue: string | null;
+}
+
+/**
+ * Parses a persisted config. A `sync` section the schema refuses (rules made stricter since it was
+ * saved: empty scope lists, peerHost equal to host) must not cost every other setting: when the
+ * config is valid without it, that section alone is repaired and disabled (or dropped), and
+ * `syncIssue` says so. Null when the config is invalid for another reason. Saving stays strict
+ * (WingConfigSchema itself).
+ */
+export function parseStoredWingConfig(stored: unknown): StoredWingConfig | null {
+  const full = WingConfigSchema.safeParse(stored);
+  if (full.success) return { config: full.data, syncIssue: null };
+  if (!isRecord(stored) || stored.sync === undefined) return null;
+  if (!full.error.issues.every((issue) => issue.path[0] === "sync")) return null;
+  const { sync: rawSync, ...rest } = stored;
+  const withoutSync = WingConfigSchema.safeParse(rest);
+  if (!withoutSync.success) return null;
+  const problems = full.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+  const repaired = repairStoredSync(rawSync);
+  return {
+    config: repaired ? { ...withoutSync.data, sync: repaired } : withoutSync.data,
+    syncIssue:
+      `The saved sync settings are no longer valid (${problems}); ` +
+      (repaired ? "sync was turned off until they are fixed and saved again." : "they were set aside: sync is off."),
+  };
+}
+
 /**
  * Port clashes the bridge would only discover when binding, reported at save time instead. The
  * console's own ports matter only when the console runs on this machine (fake-wing in development):
