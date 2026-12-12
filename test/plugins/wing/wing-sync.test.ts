@@ -701,13 +701,15 @@ describe("wing sync: second review regressions", () => {
     }
     const strips = parseStoredWingConfig({ ...base, sync: { enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1, scopes: [] }] } })!.config.sync?.strips;
     expect(strips?.[0]).to.include({ scopes: "inherit", enabled: false });
-    // A sync section beyond repair is dropped, the rest kept.
-    const dropped = parseStoredWingConfig({ ...base, sync: { enabled: true, master: "C" } })?.config;
-    expect(dropped?.host).to.equal("10.0.0.1");
-    expect(dropped?.sync).to.equal(undefined);
-    // Valid: untouched. Invalid elsewhere: not this function's to rescue.
+    // A field beyond repair goes back to its default, the rest of the section kept; not an object: set aside.
+    const repairedField = parseStoredWingConfig({ ...base, sync: { enabled: true, master: "C", peerHost: "10.0.0.2" } })?.config;
+    expect(repairedField?.host).to.equal("10.0.0.1");
+    expect(repairedField?.sync).to.deep.include({ enabled: false, master: "A", peerHost: "10.0.0.2" });
+    const setAside = parseStoredWingConfig({ ...base, sync: "yes" });
+    expect(setAside?.config.sync).to.equal(undefined);
+    expect(setAside?.syncInvalid).to.deep.equal({ raw: "yes" });
+    // Valid: untouched.
     expect(parseStoredWingConfig({ ...base, sync: { enabled: false } })?.syncIssue).to.equal(null);
-    expect(parseStoredWingConfig({ ...base, oscPort: 0, sync: { scopes: [] } })).to.equal(null);
     // Saving stays strict.
     expect(() => WingConfigSchema.parse({ ...base, sync: { enabled: false, scopes: [] } })).to.throw(/scope/);
   });
@@ -740,6 +742,7 @@ describe("wing sync: second review regressions", () => {
 
   it("3: console A back after missed heartbeats is desynced like B: known values forgotten, resync asked", async () => {
     const { engine, A, B } = setup({ ...BOTH, master: "B" }, { "/ch/1/eq/1g": 2 });
+    expect((await engine.status({ compare: false })).needsResync, "sync just turned on").to.equal(true);
     B.operator("/ch/1/eq/1g", 2);
     await wait(20);
     // A pushed 2 earlier: known, so B's 2 is not written.
@@ -747,9 +750,11 @@ describe("wing sync: second review regressions", () => {
     B.operator("/ch/1/eq/1g", 2);
     await wait(20);
     const before = A.bulkSets.length;
+    expect((await engine.status()).needsResync, "a clean compare clears it").to.equal(false);
     engine.noteHeartbeat("A", false);
     engine.noteHeartbeat("A", true);
     expect((await engine.status({ compare: false })).needsResync, "one miss is not an outage").to.equal(false);
+    A.pushOnly("/ch/1/eq/1g", 2); // known again (the first miss forgot it)
     engine.noteHeartbeat("A", false);
     engine.noteHeartbeat("A", false);
     engine.noteHeartbeat("A", true);
@@ -814,6 +819,7 @@ describe("wing sync: second review regressions", () => {
 
   it("6: peer B is in error only after two missed heartbeats; dropped writes and SKIPPED strips", async () => {
     const { engine, A } = setup({ strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2, direction: "toMaster" }] });
+    await engine.status(); // clean compare: clears the flag sync starts with
     engine.setPeerState("connected");
     engine.noteHeartbeat("B", false, "timeout");
     let status = await engine.status({ compare: false });
@@ -827,9 +833,11 @@ describe("wing sync: second review regressions", () => {
     engine.noteHeartbeat("B", true);
     status = await engine.status({ compare: false });
     expect(status.peer).to.include({ state: "connected", needsResync: true });
-    // A forced edge leaves ch 2 SKIPPED: the run still clears the flag.
+    // A forced edge leaves ch 2 SKIPPED, unchecked: the flag stays. A full run clears it.
     const report = await engine.initialSync({ edge: "A->B" });
     expect(report.strips.map((s) => s.status)).to.deep.equal(["OK", "SKIPPED"]);
+    expect((await engine.status({ compare: false })).needsResync).to.equal(true);
+    await engine.initialSync();
     expect((await engine.status({ compare: false })).needsResync).to.equal(false);
     // A write dropped (console B not attached) sets it.
     engine.attach("B", null);
@@ -857,9 +865,9 @@ describe("wing sync: second review regressions", () => {
   });
 
   it("7: echoes are matched within half a console step, tighter than a plain write's read-back", () => {
-    expect(syncEchoMatches(0, 0.04, "/ch/1/fdr")).to.equal(true);
-    expect(syncEchoMatches(0, 0.1, "/ch/1/fdr")).to.equal(false);
-    expect(syncEchoMatches(-45, -45.2, "/ch/1/fdr"), "coarser fader steps low down").to.equal(true);
+    expect(syncEchoMatches(0, 0.015, "/ch/1/fdr")).to.equal(true);
+    expect(syncEchoMatches(0, 0.04, "/ch/1/fdr"), "one step").to.equal(false);
+    expect(syncEchoMatches(-45, -45.06, "/ch/1/fdr"), "coarser fader steps low down").to.equal(true);
     expect(syncEchoMatches(1000, 1004, "/ch/1/eq/1f")).to.equal(true);
     expect(syncEchoMatches(1000, 1015, "/ch/1/eq/1f"), "valuesMatch would take 1.5%").to.equal(false);
     expect(syncEchoMatches(100, 100.2, "/ch/1/eq/1f")).to.equal(true);

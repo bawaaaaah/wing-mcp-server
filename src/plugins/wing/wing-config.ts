@@ -140,47 +140,47 @@ export const WingSyncStripSchema = z.object({
 });
 export type WingSyncStrip = z.infer<typeof WingSyncStripSchema>;
 
-export const WingSyncConfigSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    /** Console B. Console A is the top-level `host`. */
-    peerHost: z.string().default(""),
-    peerOscPort: z.number().int().default(2223),
-    master: z.enum(["A", "B"]).default("A"),
-    direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
-    scopes: z.array(z.enum(SYNC_SCOPES)).default([...DEFAULT_SYNC_SCOPES]),
-    /** Every channel and aux (ch 1-40, aux 1-8, same index on both consoles) inherits the globals. */
-    syncAll: z.boolean().default(false),
-    /** Per-strip overrides; a strip listed here is synced even without `syncAll`. */
-    strips: z.array(WingSyncStripSchema).default([]),
-  })
-  .superRefine((sync, ctx) => {
-    const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
-    if (!Number.isInteger(sync.peerOscPort) || sync.peerOscPort < 1 || sync.peerOscPort > 65535) {
-      issue(["peerOscPort"], `peerOscPort must be an integer between 1 and 65535 (got ${sync.peerOscPort}).`);
+const WingSyncConfigObject = z.object({
+  enabled: z.boolean().default(false),
+  /** Console B. Console A is the top-level `host`. */
+  peerHost: z.string().default(""),
+  peerOscPort: z.number().int().default(2223),
+  master: z.enum(["A", "B"]).default("A"),
+  direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
+  scopes: z.array(z.enum(SYNC_SCOPES)).default([...DEFAULT_SYNC_SCOPES]),
+  /** Every channel and aux (ch 1-40, aux 1-8, same index on both consoles) inherits the globals. */
+  syncAll: z.boolean().default(false),
+  /** Per-strip overrides; a strip listed here is synced even without `syncAll`. */
+  strips: z.array(WingSyncStripSchema).default([]),
+});
+
+export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx) => {
+  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+  if (!Number.isInteger(sync.peerOscPort) || sync.peerOscPort < 1 || sync.peerOscPort > 65535) {
+    issue(["peerOscPort"], `peerOscPort must be an integer between 1 and 65535 (got ${sync.peerOscPort}).`);
+  }
+  if (sync.enabled && !sync.peerHost.trim()) issue(["peerHost"], "The second console's host is required to enable sync.");
+  // An empty list would leave the strip (or every inheriting strip) listed but silently inert.
+  if (sync.scopes.length === 0) issue(["scopes"], "At least one scope is required (to stop a strip syncing, use direction off or enabled false).");
+  // One strip of A feeds one strip of B: two entries on either side would write the same strip twice.
+  const seenA = new Set<string>();
+  const seenB = new Set<string>();
+  for (const [i, strip] of sync.strips.entries()) {
+    const max = SYNC_STRIP_COUNTS[strip.kind];
+    const b = strip.b ?? strip.a;
+    if (strip.a > max) issue(["strips", i, "a"], `${strip.kind} index must be 1..${max} (got ${strip.a}).`);
+    if (b > max) issue(["strips", i, "b"], `${strip.kind} index must be 1..${max} (got ${b}).`);
+    if (Array.isArray(strip.scopes) && strip.scopes.length === 0) {
+      issue(["strips", i, "scopes"], `${strip.kind} ${strip.a}: at least one scope is required (or "inherit").`);
     }
-    if (sync.enabled && !sync.peerHost.trim()) issue(["peerHost"], "The second console's host is required to enable sync.");
-    // An empty list would leave the strip (or every inheriting strip) listed but silently inert.
-    if (sync.scopes.length === 0) issue(["scopes"], "At least one scope is required (to stop a strip syncing, use direction off or enabled false).");
-    // One strip of A feeds one strip of B: two entries on either side would write the same strip twice.
-    const seenA = new Set<string>();
-    const seenB = new Set<string>();
-    for (const [i, strip] of sync.strips.entries()) {
-      const max = SYNC_STRIP_COUNTS[strip.kind];
-      const b = strip.b ?? strip.a;
-      if (strip.a > max) issue(["strips", i, "a"], `${strip.kind} index must be 1..${max} (got ${strip.a}).`);
-      if (b > max) issue(["strips", i, "b"], `${strip.kind} index must be 1..${max} (got ${b}).`);
-      if (Array.isArray(strip.scopes) && strip.scopes.length === 0) {
-        issue(["strips", i, "scopes"], `${strip.kind} ${strip.a}: at least one scope is required (or "inherit").`);
-      }
-      const keyA = `${strip.kind}:${strip.a}`;
-      const keyB = `${strip.kind}:${b}`;
-      if (seenA.has(keyA)) issue(["strips", i, "a"], `${strip.kind} ${strip.a} on console A is listed twice.`);
-      if (seenB.has(keyB)) issue(["strips", i, "b"], `${strip.kind} ${b} on console B is listed twice.`);
-      seenA.add(keyA);
-      seenB.add(keyB);
-    }
-  });
+    const keyA = `${strip.kind}:${strip.a}`;
+    const keyB = `${strip.kind}:${b}`;
+    if (seenA.has(keyA)) issue(["strips", i, "a"], `${strip.kind} ${strip.a} on console A is listed twice.`);
+    if (seenB.has(keyB)) issue(["strips", i, "b"], `${strip.kind} ${b} on console B is listed twice.`);
+    seenA.add(keyA);
+    seenB.add(keyB);
+  }
+});
 export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 
 /**
@@ -287,51 +287,125 @@ export type WingConfig = z.infer<typeof WingConfigSchema>;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * A stored `sync` section the current schema refuses, made loadable and inert: sync off, an empty
- * global scope list back to the defaults, a strip with an empty scope list disabled (scopes
- * "inherit"). Undefined when even that does not parse.
+ * A stored `sync` section the current schema refuses, made loadable and inert, keeping as much of
+ * it as parses: sync off; each other global field kept if it parses alone, else its default (unknown
+ * scopes left out, an empty list back to the defaults); each strip kept if it parses, else disabled
+ * (`enabled: false`, direction and scopes "inherit", so it still excludes its strip from `syncAll`),
+ * else dropped (an index out of range, a duplicate). Undefined when it is not an object at all.
  */
-function repairStoredSync(raw: unknown): WingSyncConfig | undefined {
+export function repairStoredSync(raw: unknown): WingSyncConfig | undefined {
   if (!isRecord(raw)) return undefined;
-  const candidate: Record<string, unknown> = { ...raw, enabled: false };
-  if (Array.isArray(candidate.scopes) && candidate.scopes.length === 0) delete candidate.scopes;
-  if (Array.isArray(candidate.strips)) {
-    candidate.strips = candidate.strips.map((s: unknown) =>
-      isRecord(s) && Array.isArray(s.scopes) && s.scopes.length === 0 ? { ...s, scopes: "inherit", enabled: false } : s,
-    );
+  const shape = WingSyncConfigObject.shape;
+  const candidate: Record<string, unknown> = {};
+  for (const field of ["peerHost", "peerOscPort", "master", "direction", "syncAll"] as const) {
+    const value = shape[field].safeParse(raw[field]);
+    if (raw[field] !== undefined && value.success) candidate[field] = value.data;
   }
+  const port = candidate.peerOscPort;
+  if (typeof port === "number" && (port < 1 || port > 65535)) delete candidate.peerOscPort;
+  if (Array.isArray(raw.scopes)) {
+    const scopes = raw.scopes.filter((s): s is SyncScope => (SYNC_SCOPES as readonly unknown[]).includes(s));
+    if (scopes.length > 0) candidate.scopes = [...new Set(scopes)];
+  }
+  const strips: WingSyncStrip[] = [];
+  const seenA = new Set<string>();
+  const seenB = new Set<string>();
+  for (const s of Array.isArray(raw.strips) ? raw.strips : []) {
+    const strip = repairStoredStrip(s);
+    if (!strip) continue;
+    const keyA = `${strip.kind}:${strip.a}`;
+    const keyB = `${strip.kind}:${strip.b ?? strip.a}`;
+    if (seenA.has(keyA) || seenB.has(keyB)) continue;
+    seenA.add(keyA);
+    seenB.add(keyB);
+    strips.push(strip);
+  }
+  candidate.strips = strips;
+  candidate.enabled = false;
   const parsed = WingSyncConfigSchema.safeParse(candidate);
   return parsed.success ? parsed.data : undefined;
 }
 
-export interface StoredWingConfig {
-  config: WingConfig;
-  /** Set when the stored `sync` section had to be disabled (or dropped) to load: why, for a warning. */
-  syncIssue: string | null;
+/** One stored strip entry: as is if it parses (and its indexes are in range), else disabled, else null. */
+function repairStoredStrip(raw: unknown): WingSyncStrip | null {
+  const inRange = (s: WingSyncStrip) =>
+    s.a <= SYNC_STRIP_COUNTS[s.kind] && (s.b ?? s.a) <= SYNC_STRIP_COUNTS[s.kind] && !(Array.isArray(s.scopes) && s.scopes.length === 0);
+  const asIs = WingSyncStripSchema.safeParse(raw);
+  if (asIs.success && inRange(asIs.data)) return asIs.data;
+  if (!isRecord(raw)) return null;
+  const { kind, a, b } = raw;
+  for (const attempt of [{ kind, a, b }, { kind, a }]) {
+    const disabled = WingSyncStripSchema.safeParse({ ...attempt, enabled: false, direction: "inherit", scopes: "inherit" });
+    if (disabled.success && inRange(disabled.data)) return disabled.data;
+  }
+  return null;
 }
 
+export interface StoredWingConfig {
+  config: WingConfig;
+  /** Set when the stored `sync` section had to be repaired (sync turned off) or set aside: why. */
+  syncIssue: string | null;
+  /**
+   * With `syncIssue`: the stored `sync` section exactly as it was. The plugin keeps it out of the
+   * loaded config and writes it back in place of the repaired one on every save that leaves sync
+   * untouched, so an unrelated save does not make the repair permanent.
+   */
+  syncInvalid?: { raw: unknown };
+  /**
+   * Set when fields other than `sync` were refused too: they were reset to their default (each
+   * other field that parses is kept), and why.
+   */
+  otherIssue: string | null;
+}
+
+const describeIssues = (issues: z.core.$ZodIssue[]): string => issues.map((i) => `${i.path.join(".") || "config"}: ${i.message}`).join("; ");
+
 /**
- * Parses a persisted config. A `sync` section the schema refuses (rules made stricter since it was
- * saved: empty scope lists, peerHost equal to host) must not cost every other setting: when the
- * config is valid without it, that section alone is repaired and disabled (or dropped), and
- * `syncIssue` says so. Null when the config is invalid for another reason. Saving stays strict
- * (WingConfigSchema itself).
+ * Parses a persisted config without losing more than it must. Valid: as is. Otherwise:
+ * - a `sync` section the schema refuses (rules made stricter since it was saved: empty scope lists,
+ *   peerHost equal to host, an index out of range...) is repaired and turned off (see
+ *   `repairStoredSync`) or set aside, and `syncIssue` says so; `syncInvalid` holds it as stored;
+ * - any other field refused is reset to its default (taken from `fallback`), every field that
+ *   parses kept, and `otherIssue` says which.
+ * Null only when `stored` is not an object. Saving stays strict (WingConfigSchema itself).
  */
-export function parseStoredWingConfig(stored: unknown): StoredWingConfig | null {
+export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig): StoredWingConfig | null {
   const full = WingConfigSchema.safeParse(stored);
-  if (full.success) return { config: full.data, syncIssue: null };
-  if (!isRecord(stored) || stored.sync === undefined) return null;
-  if (!full.error.issues.every((issue) => issue.path[0] === "sync")) return null;
+  if (full.success) return { config: full.data, syncIssue: null, otherIssue: null };
+  if (!isRecord(stored)) return null;
   const { sync: rawSync, ...rest } = stored;
+  let config: WingConfig;
+  let otherIssue: string | null = null;
   const withoutSync = WingConfigSchema.safeParse(rest);
-  if (!withoutSync.success) return null;
-  const problems = full.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+  if (withoutSync.success) {
+    config = withoutSync.data;
+  } else {
+    // Field by field over the fallback: a field is kept when the config still parses with it.
+    let accepted: Record<string, unknown> = { ...(fallback ?? WingConfigSchema.parse({ host: "" })) };
+    delete accepted.sync;
+    const refused: string[] = [];
+    for (const [field, value] of Object.entries(rest)) {
+      const candidate = { ...accepted, [field]: value };
+      if (WingConfigSchema.safeParse(candidate).success) accepted = candidate;
+      else refused.push(field);
+    }
+    config = WingConfigSchema.parse(accepted);
+    otherIssue = `Saved settings refused and reset to their default: ${refused.join(", ") || "(none)"} (${describeIssues(withoutSync.error.issues)}).`;
+  }
+  if (rawSync === undefined) return { config, syncIssue: null, otherIssue };
+  const asIs = WingConfigSchema.safeParse({ ...config, sync: rawSync });
+  if (asIs.success) return { config: asIs.data, syncIssue: null, otherIssue };
   const repaired = repairStoredSync(rawSync);
+  const syncProblems = describeIssues(asIs.error.issues.filter((i) => i.path[0] === "sync"));
   return {
-    config: repaired ? { ...withoutSync.data, sync: repaired } : withoutSync.data,
+    config: repaired ? { ...config, sync: repaired } : config,
     syncIssue:
-      `The saved sync settings are no longer valid (${problems}); ` +
-      (repaired ? "sync was turned off until they are fixed and saved again." : "they were set aside: sync is off."),
+      `The saved sync settings are no longer valid (${syncProblems}); ` +
+      (repaired
+        ? "sync was turned off and what could not be used left out, until they are fixed and saved again."
+        : "they were set aside: sync is off."),
+    syncInvalid: { raw: rawSync },
+    otherIssue,
   };
 }
 

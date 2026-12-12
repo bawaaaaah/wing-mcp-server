@@ -32,7 +32,9 @@ function describeStatus(st: WingSyncStatus): string {
     `Counters: ${st.counters.changesSeen} seen, ${st.counters.writes} writes, ${st.counters.keysWritten} keys, ` +
       `${st.counters.echoesIgnored} echoes ignored, ${st.counters.dropped} dropped, ${st.counters.conflicts} conflicts, ${st.counters.errors} errors`,
   ];
-  if (st.lastError) lines.push(`Last error: ${st.lastError.message}`);
+  if (st.configIssue) lines.push(`Settings issue: ${st.configIssue}`);
+  if (st.lastError) lines.push(`Last error: ${st.lastError.message}${st.lastError.repeated ? ` (+${st.lastError.repeated} more)` : ""}`);
+  for (const p of st.pausedKeys) lines.push(`Loop breaker: ${p.strip} ${p.key} paused until ${p.until}`);
   for (const s of st.strips) {
     const cmp = s.outOfSync === undefined ? "" : `, ${s.inSync} in sync / ${s.outOfSync} differ`;
     lines.push(`  ${s.kind} ${s.a} <-> ${s.b}: ${s.direction} [${s.scopes.join(", ")}]${cmp}${s.error ? ` ERROR ${s.error}` : ""}`);

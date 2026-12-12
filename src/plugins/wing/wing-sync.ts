@@ -29,20 +29,35 @@ import { parseDumpNumber } from "./wing-value-codec.js";
  * mapped strip. Two things keep that from going wrong:
  * - Coalescing: a knob being dragged pushes dozens of values a second; per target strip, changes
  *   are gathered for `debounceMs` and sent as one bulk-set holding only the latest value per key.
+ * - One lane per target strip: a strip's writes are sent one flush at a time, in order. Changes
+ *   arriving while a flush is out keep merging into the next one (latest value per key), so a slow
+ *   console never gets an older value after a newer one, and holds at most one sync request per
+ *   strip in its queue (a scene recall on 48 strips cannot overflow the client's queue).
  * - Echo guard: the console we write to pushes our own write back. In "both" that echo would be
  *   written back to its source, whose echo comes back again, and so on. Every value written is
- *   remembered while the write is in flight (however long the console's queue holds it) and for
- *   `echoWindowMs` after its ack; a push matching one of them (within the console's quantization,
- *   see `syncEchoMatches`) is ours, not the operator's, and is dropped. A write is echoed once, so
- *   the entry it matched is consumed, with any older one for the same key (the console pushes in
- *   order): an operator who later sets the same value again is not mistaken for an echo. A push
- *   matching none of them drops the acked ones left for that key (their echo is overdue: lost or
- *   coalesced by the console), so they cannot swallow a later operator move.
+ *   remembered while the write is in flight (bounded by SYNC_IN_FLIGHT_MAX_MS) and for
+ *   `echoWindowMs` after its ack; a push matching one of them (exactly, or within less than half a
+ *   console step, see `syncEchoMatches`) is ours, not the operator's, and is dropped. A write is
+ *   echoed once, so the entry it matched is consumed, with any older one for the same key (the
+ *   console pushes in order), and newer acked ones are given SYNC_ECHO_SETTLE_MS left: an operator
+ *   who later sets the same value again is not mistaken for an echo. A push matching none of them
+ *   drops the acked ones left for that key (their echo is overdue: lost, coalesced, or the console
+ *   does not echo to the sender at all). Whether a WING echoes a write back to its sender, and
+ *   whether before or after the ack, is not known: a push matching only a *stale* entry (a newer
+ *   write of the key was acked since) is ambiguous, either that write's late echo or the operator
+ *   going back to that value. It is held for SYNC_ECHO_SETTLE_MS: if the newer write's echo follows,
+ *   it was an echo; otherwise it is carried as the operator's move.
+ * - Writes that throw (timeout, socket) may still have been applied: their values stay echo
+ *   candidates (for `uncertainEchoMs`), what the console holds is no longer assumed, and a resync is
+ *   asked for. Only an explicit error ack means "changed nothing".
  * - Conflicts: in "both", the same key moved on both consoles within one debounce window is settled
- *   for the master: the slave's move is dropped instead of being swapped with the master's.
- * - Loop breaker: a key bouncing between the consoles (more than `loopLimit` reversals within a
- *   second, e.g. two consoles that each store a value a little differently) pauses that strip for
- *   `loopPauseMs`, raises a sync-error and asks for a resync.
+ *   for the master: the slave's move is dropped instead of being swapped with the master's (and a
+ *   resync is asked for).
+ * - Loop breaker: a key bouncing between the consoles (each hop being the console's immediate
+ *   reaction to our write, more than `loopLimit` reversals in a row within `loopWindowMs`, e.g. two
+ *   consoles that each store a value a little differently) pauses that KEY for `loopPauseMs`,
+ *   raises a sync-error and asks for a resync. When the pause ends the master's value of the key is
+ *   written to the slave once, and the slave's immediate reaction to it is accepted, not carried.
  * - Shadows: subscribed with "/*s", a console pushes a fader or mute change twice, on the plain
  *   address and on its "$" shadow (the effective value after DCA and mute groups), which the client
  *   reports as `shadow: true` on the plain path. Only the plain value is the strip's own setting; a
@@ -202,28 +217,50 @@ export function syncValuesEqual(a: number | string, b: number | string | null | 
 }
 
 /**
- * How far a console's echo may be from the value written and still be that write's echo: half a
- * step of what the console stores, no more, so an operator's nearby move is not swallowed.
- * - Faders: 1024 steps over -144..+10 dB in segments (X32/WING taper): about 0.04 dB a step above
- *   -10 dB, 0.08 dB down to -30, 0.23 dB down to -60, then coarser. The floor of 0.06 dB covers the
- *   top segments; below -30 / -60 dB the tolerance widens to a step there.
+ * One step of a fader-taper level (faders, send and main levels), in dB, at `db`: the X32 taper
+ * (1024 steps in four linear segments), the finest a WING is likely to use: about 0.04 dB a step
+ * above -10 dB, 0.08 down to -30, 0.16 down to -60, 0.47 below. Erring fine is the safe side: a
+ * step taken too small only lets an echo that rounded far go unrecognised (one extra hop that moves
+ * the source by less than half a step), a step taken too large would swallow an operator's nudge.
+ */
+export function syncFaderStepDb(db: number): number {
+  if (db >= -10) return 0.039;
+  if (db >= -30) return 0.078;
+  if (db >= -60) return 0.156;
+  return 0.47;
+}
+
+/** Fraction of a step an echo may be off by: strictly under half, so a one-step move never matches. */
+const ECHO_STEP_FRACTION = 0.45;
+const FADER_TAPER_PATH = /\/(fdr|lvl)$/;
+
+/** Same value, without any tolerance: equal strings, or equal numbers ("1k50" and 1500). */
+function exactlyEqual(a: number | string, b: number | string): boolean {
+  if (String(a) === String(b)) return true;
+  const na = parseDumpNumber(a);
+  return na !== null && na === parseDumpNumber(b);
+}
+
+/**
+ * Whether a push is the echo of a write of `sent`: an exact match, else within less than half a
+ * step of what the console stores, so an operator's one-step move is never swallowed.
+ * - Fader-taper levels (`fdr`, send/main `lvl`): under half a step of `syncFaderStepDb` (the finer
+ *   of the two values' segments): 0.017 dB near 0 dB, 0.07 dB at -45, 0.21 dB below -60.
  * - Other numbers: gains in dB are stored in steps of a few hundredths (the 0.06 floor), frequencies
  *   and Q on a log scale (100 Hz is stored as 100.2, 0.2%): 0.5% relative covers that, against the
  *   2% `valuesMatch` allows for a plain write's read-back.
  * - Integers (mutes, on/off, modes) and strings: exact.
  */
 export function syncEchoMatches(sent: number | string, pushed: number | string, path: string): boolean {
-  if (String(sent) === String(pushed)) return true;
+  if (exactlyEqual(sent, pushed)) return true;
   const a = parseDumpNumber(sent);
   const b = parseDumpNumber(pushed);
   if (a === null || b === null) return false;
-  if (findParamMeta(pathToTemplate(path))?.type === "int") return a === b;
-  let tolerance = Math.max(0.06, Math.abs(a) * 5e-3);
-  if (path.endsWith("/fdr")) {
-    if (a < -60) tolerance = 1.5;
-    else if (a < -30) tolerance = 0.25;
+  if (findParamMeta(pathToTemplate(path))?.type === "int") return false;
+  if (FADER_TAPER_PATH.test(path)) {
+    return Math.abs(a - b) < ECHO_STEP_FRACTION * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
   }
-  return Math.abs(a - b) <= tolerance;
+  return Math.abs(a - b) <= Math.max(0.06, Math.abs(a) * 5e-3);
 }
 
 /** One bulk-set per section, a plugin model (`mdl`) first in its chunk: its parameters only exist once it is set. */
@@ -276,7 +313,7 @@ export interface WingSyncCounters {
   echoesIgnored: number;
   /** Keys not written because the other console already held that value. */
   skippedMatching: number;
-  /** Keys dropped because the other console was not attached, or its strip was paused by the loop breaker. */
+  /** Keys dropped because the other console was not attached, or the key was paused by the loop breaker. */
   dropped: number;
   /** Keys moved on both consoles within one debounce window, settled for the master (the slave's move dropped). */
   conflicts: number;
@@ -288,6 +325,11 @@ export interface WingSyncError {
   message: string;
   edge?: SyncEdge;
   strip?: string;
+  /**
+   * Set on an error emitted for a burst: how many more errors (this one the latest) followed the
+   * previous emitted one within SYNC_ERROR_COALESCE_MS and were not emitted one by one.
+   */
+  repeated?: number;
 }
 
 export interface WingSyncStripReport {
@@ -334,6 +376,14 @@ export interface WingSyncStripStatus {
   error?: string;
 }
 
+export interface WingSyncPausedKey {
+  /** "ch 1": the strip by its index on A. */
+  strip: string;
+  /** Dump key, e.g. "eq.1g". */
+  key: string;
+  until: string;
+}
+
 export interface WingSyncStatus {
   enabled: boolean;
   master: SyncSide;
@@ -350,15 +400,26 @@ export interface WingSyncStatus {
     needsResync: boolean;
   };
   /**
-   * Either console may hold values sync did not carry: one came back after being unreachable, a
-   * live write failed or was dropped, or the loop breaker paused a strip. Cleared by a complete,
-   * successful (SKIPPED strips allowed), non-dry-run initial sync, or a compare finding no difference.
+   * Either console may hold values sync did not carry: sync was just turned on or pointed at another
+   * peer, one console came back after being unreachable, a live write failed, timed out or was
+   * dropped, a move was dropped as a conflict, or the loop breaker paused a key. Cleared only by a
+   * check that verified something: a complete, real initial sync of every synced strip in which at
+   * least one strip was OK and none was SKIPPED or failed, or a status compare of at least one
+   * strip finding no difference; and never when the settings changed, or another resync reason
+   * came up, while that check ran.
    */
   needsResync: boolean;
+  /**
+   * Why the saved sync settings could not be used as they are (repaired, sync turned off, at boot).
+   * Sticky: not cleared by `resetCounters` or by later errors, only once the sync settings are saved.
+   */
+  configIssue: string | null;
   consoleAttached: boolean;
   peerAttached: boolean;
   counters: WingSyncCounters;
   lastError: WingSyncError | null;
+  /** Keys the loop breaker paused: not synced either way until `until`. */
+  pausedKeys: WingSyncPausedKey[];
   strips: WingSyncStripStatus[];
 }
 
@@ -367,15 +428,59 @@ export interface WingSyncEngineOptions {
   debounceMs?: number;
   /** How long, after its ack, a written value is recognised as our own echo. Default 800 ms. */
   echoWindowMs?: number;
-  /** Reversals of one key between the consoles within a second past which its strip is paused. Default 6. */
+  /** How long a write that threw (timeout, socket) stays an echo candidate. Default 3000 ms. */
+  uncertainEchoMs?: number;
+  /** Loop-like reversals of one key in a row past which the key is paused. Default 6. */
   loopLimit?: number;
-  /** How long the loop breaker pauses a strip. Default 3000 ms. */
+  /** How far back those reversals are counted. Default SYNC_LOOP_WINDOW_MS. */
+  loopWindowMs?: number;
+  /**
+   * A reversal is loop-like when the push that causes it came at most this long after the ack of
+   * our write of that key to that console: the console reacting to our write, not a person.
+   * Default SYNC_LOOP_REACTION_MS.
+   */
+  loopReactionMs?: number;
+  /** How long the loop breaker pauses a key. Default 3000 ms. */
   loopPauseMs?: number;
   now?: () => number;
 }
 
 /** Consecutive failed heartbeats before a console is taken as down (one miss is often just a busy console). */
 export const SYNC_HEARTBEAT_FAILURES_FOR_DOWN = 2;
+
+/**
+ * Longest a sync write is taken as still in flight. WingOscClient settles every request within its
+ * queue wait (`maxQueueWaitMs`, 10 s by default) plus its request timeout (1 s): 11 s worst case;
+ * 2 s more for slack. Past it, a write whose promise never settled is no longer "in flight" (it would
+ * otherwise drop every move of its key on that console as a conflict, forever): it is treated like a
+ * write that threw, and a resync is asked for.
+ */
+export const SYNC_IN_FLIGHT_MAX_MS = 13_000;
+
+/**
+ * After an echo matched, how long the newer acked writes of the key stay echo candidates; also how
+ * long a push matching only a stale write is held before it is carried as the operator's move.
+ */
+export const SYNC_ECHO_SETTLE_MS = 150;
+
+/** How far back the loop breaker counts reversals (slow loops, 150-200 ms a hop, are caught). */
+export const SYNC_LOOP_WINDOW_MS = 8000;
+
+/** See WingSyncEngineOptions.loopReactionMs. A person on the other console rarely moves that fast after a sync write, every time. */
+export const SYNC_LOOP_REACTION_MS = 100;
+
+/**
+ * A push coming later than SYNC_LOOP_REACTION_MS after our write still counts as the console's
+ * reaction when it is this soon and its value is close to what we wrote (see `nearValue`): a
+ * console storing or settling (a motor fader) a value its own way, a few steps off.
+ */
+export const SYNC_LOOP_NEAR_REACTION_MS = 500;
+
+/** Sync errors following an emitted one within this long are folded into one, emitted at its end. */
+export const SYNC_ERROR_COALESCE_MS = 1000;
+
+/** Pushed when a scene is recalled: every value of that console may have changed. */
+export const SYNC_SCENE_CHANGE_PATHS: ReadonlySet<string> = new Set(["/$ctl/lib/$actidx", "/$ctl/lib/$active", "/$ctl/lib/$activeid"]);
 
 interface Pending {
   /** Target strip. */
@@ -389,12 +494,19 @@ interface Pending {
   /** Per key, the `changeClock` tick of the source change it carries. */
   ticks: Record<string, number>;
   timer?: ReturnType<typeof setTimeout>;
+  /** Its debounce is over: sent as soon as the strip's lane is free. */
+  due?: boolean;
 }
 
 interface WrittenValue {
   value: number | string;
-  /** When the write was acked; null while it is in flight (never expires then). */
+  sentAt: number;
+  /** When the write was acked (or threw); null while it is in flight. */
   at: number | null;
+  /** The write threw: it may or may not have been applied. Lives `uncertainEchoMs`. */
+  uncertain?: boolean;
+  /** Shortened end of life, after an older echo matched. */
+  expiresAt?: number;
 }
 
 interface RememberedWrite {
@@ -404,10 +516,21 @@ interface RememberedWrite {
   tick: number;
 }
 
+type PushVerdict = "echo" | "ambiguous" | "move";
+
 /** Sets `key` last, so a coalesced map keeps the order the changes arrived in. */
 function setLast(map: Record<string, number | string>, key: string, value: number | string): void {
   delete map[key];
   map[key] = value;
+}
+
+/** `newer`'s values merged over `older`'s, into `older`. */
+function mergeInto(older: Pending, newer: Pending): Pending {
+  for (const [key, value] of Object.entries(newer.assignments)) {
+    setLast(older.assignments, key, value);
+    older.ticks[key] = newer.ticks[key] ?? 0;
+  }
+  return older;
 }
 
 const emptyCounters = (): WingSyncCounters => ({
@@ -425,20 +548,25 @@ const clonePending = (e: Pending): Pending => ({
   base: e.base, edge: e.edge, sourceKey: e.sourceKey, stripId: e.stripId, assignments: { ...e.assignments }, ticks: { ...e.ticks },
 });
 
+const peerAddress = (sync: WingSyncConfig | undefined): string => (sync ? `${sync.peerHost.trim().toLowerCase()}:${sync.peerOscPort}` : "");
+const keyPath = (base: string, key: string): string => `${base}/${key.replace(/\./g, "/")}`;
 
 /**
  * Emits "write" ({ edge, base, assignments }) after each live or initial write and "sync-error"
- * (WingSyncError) on a failed one — not "error", which would throw without a listener.
+ * (WingSyncError) on a failed one — not "error", which would throw without a listener. Errors are
+ * rate-limited (SYNC_ERROR_COALESCE_MS); `status().counters.errors` counts every one.
  */
 export class WingSyncEngine extends EventEmitter {
   private sync: WingSyncConfig | undefined;
+  /** Bumped by every configure() that changes the settings: a run that started under older ones re-resolves or stops. */
+  private generation = 0;
   private byA = new Map<string, ResolvedStripSync>();
   private byB = new Map<string, ResolvedStripSync>();
   private readonly endpoints: Record<SyncSide, WingSyncEndpoint | null> = { A: null, B: null };
   private readonly subscriptions: Partial<Record<SyncSide, { handle: WingSyncSubscription; onChange: (c: WingSyncChange) => void; onGap: () => void }>> = {};
   /**
    * Last value pushed by each console, or acked by it, per path: lets a write that changes nothing
-   * be skipped. Never set from a write still in flight (it may fail).
+   * be skipped. Never set from a write still in flight (it may fail), nor from one that threw.
    */
   private readonly known: Record<SyncSide, Map<string, number | string>> = { A: new Map(), B: new Map() };
   /** Values written to each console, in flight or recently acked, per path — see the class doc. */
@@ -451,21 +579,37 @@ export class WingSyncEngine extends EventEmitter {
   private readonly changedAt: Record<SyncSide, Map<string, number>> = { A: new Map(), B: new Map() };
   /** When each path was last written by sync, as a tick of `changeClock`. */
   private readonly writtenAt: Record<SyncSide, Map<string, number>> = { A: new Map(), B: new Map() };
+  /** Loop breaker: when (clock time) each path last pushed a move, and when our last write to it was acked. */
+  private readonly pushedTime: Record<SyncSide, Map<string, number>> = { A: new Map(), B: new Map() };
+  private readonly ackedTime: Record<SyncSide, Map<string, { at: number; value: number | string }>> = { A: new Map(), B: new Map() };
   private changeClock = 0;
+  /** Per target strip ("side|base"): changes gathering (timer running) or due, waiting for the lane. */
   private readonly pending = new Map<string, Pending>();
+  /** Per target strip: the flush being sent. One at a time: see the class doc. */
+  private readonly lanes = new Map<string, Promise<void>>();
   /** Strips ("side|base") an initial sync is writing: their live writes wait in `held` until it is done. */
   private readonly holds = new Map<string, number>();
   private readonly held = new Map<string, Pending>();
-  /** Loop breaker: per "stripId|key", the side last written and the recent reversals. */
-  private readonly bounces = new Map<string, { side: SyncSide; at: number; reversals: number[] }>();
-  /** Loop breaker: strips ("kind:a") paused until the given time. */
-  private readonly pausedUntil = new Map<string, number>();
+  /** Pushes matching only a stale write ("side|path"), held SYNC_ECHO_SETTLE_MS: see the class doc. */
+  private readonly deferred = new Map<string, { change: WingSyncChange; at: number; timer: ReturnType<typeof setTimeout> }>();
+  /** Loop breaker: per "stripId|key", the side last written and the recent loop-like reversals in a row. */
+  private readonly bounces = new Map<string, { lastTarget: SyncSide; streak: number[] }>();
+  /** Loop breaker: keys ("stripId|key") paused until the given time. */
+  private readonly pausedKeys = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
+  /** After a pause's catch-up write ("side|path"): the console's immediate reaction to it is accepted, not carried. */
+  private readonly settling = new Map<string, { from: number; until: number }>();
   private counters = emptyCounters();
   private lastError: WingSyncError | null = null;
+  private configIssue: string | null = null;
+  /** Error rate limit: while the timer runs, errors are counted in `suppressed` instead of emitted. */
+  private errorTimer: ReturnType<typeof setTimeout> | null = null;
+  private suppressedErrors = 0;
   private peerState: SyncPeerState = "disabled";
   private peerError: string | null = null;
   /** Per console: it may hold values sync did not carry (see WingSyncStatus.needsResync). */
   private readonly resync: Record<SyncSide, boolean> = { A: false, B: false };
+  /** Bumped by every reason to resync: a check that started before one came up does not clear the flag. */
+  private resyncSerial = 0;
   private readonly heartbeatFailures: Record<SyncSide, number> = { A: 0, B: 0 };
   /** Per console: taken as down by its heartbeat (SYNC_HEARTBEAT_FAILURES_FOR_DOWN misses in a row). */
   private readonly down: Record<SyncSide, boolean> = { A: false, B: false };
@@ -473,7 +617,10 @@ export class WingSyncEngine extends EventEmitter {
   private stopped = false;
   private readonly debounceMs: number;
   private readonly echoWindowMs: number;
+  private readonly uncertainEchoMs: number;
   private readonly loopLimit: number;
+  private readonly loopWindowMs: number;
+  private readonly loopReactionMs: number;
   private readonly loopPauseMs: number;
   private readonly now: () => number;
 
@@ -481,7 +628,10 @@ export class WingSyncEngine extends EventEmitter {
     super();
     this.debounceMs = opts.debounceMs ?? 30;
     this.echoWindowMs = opts.echoWindowMs ?? 800;
+    this.uncertainEchoMs = opts.uncertainEchoMs ?? 3000;
     this.loopLimit = opts.loopLimit ?? 6;
+    this.loopWindowMs = opts.loopWindowMs ?? SYNC_LOOP_WINDOW_MS;
+    this.loopReactionMs = opts.loopReactionMs ?? SYNC_LOOP_REACTION_MS;
     this.loopPauseMs = opts.loopPauseMs ?? 3000;
     this.now = opts.now ?? Date.now;
   }
@@ -489,14 +639,16 @@ export class WingSyncEngine extends EventEmitter {
   /**
    * Applies new settings. The same settings again (every unrelated config save) change nothing.
    * Otherwise each pending write still allowed by the new rules (same strip mapping, edge and
-   * scopes) is sent at once; the rest is dropped.
+   * scopes) is sent at once; the rest is dropped. A run in progress (initial sync, flush) re-checks
+   * the new rules before its next strip or chunk. Turning sync on, or pointing it at another peer,
+   * starts with `needsResync` set: nothing says the two consoles match.
    */
   configure(sync: WingSyncConfig | undefined): void {
     this.stopped = false;
     if (isDeepStrictEqual(sync, this.sync)) return;
+    const previous = this.sync;
     this.sync = sync;
-    const pending = [...this.pending.entries()];
-    this.cancelPending();
+    this.generation++;
     this.byA.clear();
     this.byB.clear();
     for (const strip of listSyncedStrips(sync)) {
@@ -505,17 +657,29 @@ export class WingSyncEngine extends EventEmitter {
     }
     if (!sync?.enabled) {
       this.peerState = "disabled";
-      this.clearResync();
+      this.resync.A = false;
+      this.resync.B = false;
+      this.resyncSerial++;
+    } else if (!previous?.enabled || peerAddress(previous) !== peerAddress(sync)) {
+      this.flagResync("A");
+      this.flagResync("B");
     }
     for (const [id, entry] of [...this.held.entries()]) {
       const still = this.revalidate(entry);
       if (still) this.held.set(id, still);
       else this.held.delete(id);
     }
-    for (const [id, entry] of pending) {
+    for (const [id, entry] of [...this.pending.entries()]) {
+      clearTimeout(entry.timer);
       const still = this.revalidate(entry);
-      if (still) void this.dispatch(id, still);
+      if (!still) {
+        this.pending.delete(id);
+        continue;
+      }
+      still.due = true;
+      this.pending.set(id, still);
     }
+    for (const id of [...this.pending.keys()]) this.kick(id);
   }
 
   getConfig(): WingSyncConfig | undefined {
@@ -539,10 +703,13 @@ export class WingSyncEngine extends EventEmitter {
   attach(side: SyncSide, endpoint: WingSyncEndpoint | null, opts: { subscribe?: boolean } = {}): void {
     this.detachSubscription(side);
     this.endpoints[side] = endpoint;
-    this.known[side].clear();
-    this.written[side].clear();
-    this.changedAt[side].clear();
-    this.writtenAt[side].clear();
+    for (const map of [this.known, this.written, this.changedAt, this.writtenAt, this.pushedTime, this.ackedTime]) map[side].clear();
+    for (const [key, d] of [...this.deferred.entries()]) {
+      if (!key.startsWith(`${side}|`)) continue;
+      clearTimeout(d.timer);
+      this.deferred.delete(key);
+    }
+    for (const key of [...this.settling.keys()]) if (key.startsWith(`${side}|`)) this.settling.delete(key);
     this.heartbeatFailures[side] = 0;
     this.down[side] = false;
     if (endpoint && opts.subscribe && endpoint.subscribe) {
@@ -566,14 +733,16 @@ export class WingSyncEngine extends EventEmitter {
   }
 
   /**
-   * One heartbeat of a console (the plugin reads a cheap leaf of each regularly). It is taken as
-   * down after SYNC_HEARTBEAT_FAILURES_FOR_DOWN failures in a row, not one: a single miss is most
-   * often a busy console, and would make the resync flag flap. A console answering again after
-   * being down is `markDesynced`. For console B this also drives the peer state.
+   * One heartbeat of a console (the plugin reads a cheap leaf of each regularly). The first miss
+   * already forgets what the console was thought to hold (its pushes may be getting lost), but it is
+   * taken as down (and, back, `markDesynced`) only after SYNC_HEARTBEAT_FAILURES_FOR_DOWN misses in a
+   * row: a single miss is most often a busy console, and would make the resync flag flap. For console
+   * B this also drives the peer state.
    */
   noteHeartbeat(side: SyncSide, ok: boolean, error?: string): void {
     if (!ok) {
       this.heartbeatFailures[side]++;
+      if (this.heartbeatFailures[side] === 1) this.invalidate(side);
       if (this.heartbeatFailures[side] >= SYNC_HEARTBEAT_FAILURES_FOR_DOWN) {
         this.down[side] = true;
         if (side === "B") this.setPeerState("error", error ?? "console B does not answer");
@@ -597,111 +766,113 @@ export class WingSyncEngine extends EventEmitter {
     this.flagResync(side);
   }
 
-  /** A console's pushes may have been missed (subscription gap): forget what it was thought to hold. */
+  /** A console's pushes may have been missed (subscription gap, scene recall): forget what it was thought to hold. */
   invalidate(side: SyncSide): void {
     this.known[side].clear();
   }
 
-  /** Stops everything: pending writes, B's subscription. Endpoints are detached. */
+  /** Stops everything: pending writes, timers, B's subscription. Endpoints are detached. */
   stop(): void {
     this.stopped = true;
     this.cancelPending();
     this.held.clear();
     this.bounces.clear();
-    this.pausedUntil.clear();
+    for (const p of this.pausedKeys.values()) clearTimeout(p.timer);
+    this.pausedKeys.clear();
+    for (const d of this.deferred.values()) clearTimeout(d.timer);
+    this.deferred.clear();
+    this.settling.clear();
+    if (this.errorTimer) clearTimeout(this.errorTimer);
+    this.errorTimer = null;
+    this.suppressedErrors = 0;
     this.attach("A", null);
     this.attach("B", null);
   }
 
-  /** Records a problem outside any write (a stored sync config that had to be disabled): shown as `lastError`. */
-  reportIssue(message: string): void {
-    this.recordError({ message });
+  /**
+   * Why the stored sync settings could not be used as saved (null: they can, or were saved again).
+   * Shown as `status().configIssue` until cleared; setting one also emits it as a sync-error.
+   */
+  setConfigIssue(message: string | null): void {
+    this.configIssue = message;
+    if (message) this.recordError({ message }, { urgent: true });
   }
 
   /** One push from `side`. Cheap and synchronous: anything to write is queued. */
   handleChange(side: SyncSide, change: WingSyncChange): void {
-    if (this.stopped || !this.sync?.enabled || change.shadow) return;
-    const parsed = parseStripPath(change.path);
-    if (!parsed) return;
-    const strip = (side === "A" ? this.byA : this.byB).get(`${parsed.kind}:${parsed.index}`);
-    if (!strip || !scopeOfKey(parsed.key, strip.scopes) || !isWritableKey(change.path, parsed.key) || !isSyncableKey(strip, parsed.key)) return;
+    if (this.stopped) return;
+    if (SYNC_SCENE_CHANGE_PATHS.has(change.path)) {
+      // A recall rewrites the whole console: what it was thought to hold no longer stands.
+      this.invalidate(side);
+      return;
+    }
+    if (!this.sync?.enabled || change.shadow) return;
+    if (!this.resolvePush(side, change.path)) return;
     this.known[side].set(change.path, change.value);
     this.counters.changesSeen++;
 
-    if (this.isEcho(side, change.path, change.value)) {
+    const verdict = this.classifyPush(side, change.path, change.value);
+    const deferredId = `${side}|${change.path}`;
+    const waiting = this.deferred.get(deferredId);
+    if (waiting) {
+      clearTimeout(waiting.timer);
+      this.deferred.delete(deferredId);
+      // The push held back matched a stale write: this push matching a later one says it was that
+      // write's late echo; one matching nothing says it was the operator's.
+      if (verdict === "move") this.carry(side, waiting.change, waiting.at);
+      else this.counters.echoesIgnored++;
+    }
+    if (verdict === "echo") {
       this.counters.echoesIgnored++;
       return;
     }
-    const tick = ++this.changeClock;
-    this.changedAt[side].set(change.path, tick);
-    const edge = edgeFrom(side);
-    if (!strip.edges.includes(edge)) return;
-    if (this.inFlight(side, change.path)) {
-      // A move pushed while our write of the key to this console is not acked yet: the console
-      // pushes in order, so it applied the move before our write, which then overwrote it. The
-      // console holds our value, the other console's: carrying the move would swap the two.
-      this.counters.conflicts++;
+    const at = this.now();
+    if (verdict === "ambiguous") {
+      const timer = setTimeout(() => {
+        if (this.deferred.get(deferredId)?.timer !== timer) return;
+        this.deferred.delete(deferredId);
+        this.carry(side, change, at);
+      }, SYNC_ECHO_SETTLE_MS);
+      timer.unref?.();
+      this.deferred.set(deferredId, { change, at, timer });
       return;
     }
-
-    const target = other(side);
-    const base = stripBase(strip.kind, target === "A" ? strip.a : strip.b);
-    const id = `${target}|${base}`;
-    const entry = this.pending.get(id);
-    if (entry) {
-      // Latest value wins; the window started at the first change, so a long drag still flushes
-      // every debounceMs instead of waiting for the knob to stop.
-      setLast(entry.assignments, parsed.key, change.value);
-      entry.ticks[parsed.key] = tick;
-      return;
-    }
-    const pendingEntry: Pending = {
-      base,
-      edge,
-      sourceKey: `${parsed.kind}:${parsed.index}`,
-      stripId: `${strip.kind}:${strip.a}`,
-      assignments: { [parsed.key]: change.value },
-      ticks: { [parsed.key]: tick },
-    };
-    pendingEntry.timer = setTimeout(() => {
-      this.pending.delete(id);
-      void this.dispatch(id, pendingEntry);
-    }, this.debounceMs);
-    pendingEntry.timer.unref?.();
-    this.pending.set(id, pendingEntry);
+    this.carry(side, change, at);
   }
 
-  /** Writes everything still waiting for its debounce now (tests, shutdown). */
+  /** Writes everything still waiting for its debounce now, and waits for every lane to be idle (tests, shutdown). */
   async flushPending(): Promise<void> {
-    const entries = [...this.pending.entries()];
-    this.pending.clear();
-    await Promise.all(
-      entries.map(([id, entry]) => {
-        clearTimeout(entry.timer);
-        return this.dispatch(id, entry);
-      }),
-    );
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.due = true;
+    }
+    for (const id of [...this.pending.keys()]) this.kick(id);
+    while (this.lanes.size > 0) await Promise.all([...this.lanes.values()]);
   }
 
   /**
    * Brings every synced strip (or `opts.strips`) of one console to the other's values for its
    * scopes: dumps both, plans like a channel copy (`planTransfer`), writes only the keys that differ.
-   * Only strips that sync (`syncedStrips()`) are touched; any other in `opts.strips` is SKIPPED.
+   * Only strips that sync are touched; any other in `opts.strips` is SKIPPED. Each strip is resolved
+   * against the settings as they are when its turn comes, and each chunk re-checked if they changed
+   * meanwhile (a strip no longer synced the same way stops with an ERROR).
    */
   async initialSync(opts: WingSyncInitialOptions = {}): Promise<WingSyncReport> {
     const dryRun = !!opts.dryRun;
-    const master = this.sync?.master ?? "A";
-    const targets: { ref: SyncStripRef; strip: ResolvedStripSync | undefined }[] = opts.strips
-      ? opts.strips.map((ref) => ({ ref, strip: this.byA.get(`${ref.kind}:${ref.a}`) }))
-      : this.syncedStrips().map((strip) => ({ ref: { kind: strip.kind, a: strip.a }, strip }));
+    const generation = this.generation;
+    const serial = this.resyncSerial;
+    const refs: SyncStripRef[] = opts.strips ?? this.syncedStrips().map((strip) => ({ kind: strip.kind, a: strip.a }));
     const reports: WingSyncStripReport[] = [];
-    for (const { ref, strip } of targets) {
-      if (!strip) {
+    for (const ref of refs) {
+      const strip = this.byA.get(`${ref.kind}:${ref.a}`);
+      if (this.stopped || !strip) {
         const b = this.sync?.strips.find((s) => s.kind === ref.kind && s.a === ref.a)?.b ?? ref.a;
-        reports.push({ kind: ref.kind, a: ref.a, b, edge: null, scopes: [], changed: [], status: "SKIPPED", error: "not synced" });
+        const error = this.stopped ? "sync stopped" : this.generation !== generation ? "not synced (settings changed during the run)" : "not synced";
+        reports.push({ kind: ref.kind, a: ref.a, b, edge: null, scopes: [], changed: [], status: this.stopped ? "ERROR" : "SKIPPED", error });
         continue;
       }
       const base = { kind: strip.kind, a: strip.a, b: strip.b, scopes: strip.scopes };
+      const master = this.sync?.master ?? "A";
       const edge = opts.edge
         ? strip.edges.includes(opts.edge) ? opts.edge : null
         : strip.edges.length > 1 ? edgeFrom(master) : (strip.edges[0] ?? null);
@@ -711,8 +882,12 @@ export class WingSyncEngine extends EventEmitter {
       }
       reports.push({ ...base, edge, ...(await this.syncStrip(strip, edge, dryRun)) });
     }
-    // A SKIPPED strip is one this run was not meant to write (or not synced at all): not a failure.
-    if (!dryRun && !opts.strips && !this.stopped && reports.every((r) => r.status === "OK" || r.status === "SKIPPED")) this.clearResync();
+    // Cleared only by a run that checked something and nothing else: every synced strip written or
+    // found equal, none SKIPPED (a forced edge leaves those unchecked), the settings unchanged.
+    const verified =
+      !dryRun && !opts.strips && !this.stopped && this.generation === generation &&
+      reports.some((r) => r.status === "OK") && reports.every((r) => r.status === "OK");
+    if (verified) this.clearResync(serial);
     return {
       dryRun,
       ok: reports.every((r) => r.status === "OK" || r.status === "DRY RUN" || r.status === "SKIPPED"),
@@ -723,12 +898,16 @@ export class WingSyncEngine extends EventEmitter {
 
   /**
    * Engine state; with `compare` (default true) also dumps both consoles and counts differing keys
-   * per strip. A compare of every synced strip that finds no difference clears `needsResync`.
+   * per strip. A compare of every synced strip (at least one) that finds no difference clears
+   * `needsResync`.
    */
   async status(opts: { compare?: boolean } = {}): Promise<WingSyncStatus> {
     const compare = opts.compare ?? true;
+    const generation = this.generation;
+    const serial = this.resyncSerial;
     const strips: WingSyncStripStatus[] = [];
     let comparedClean = compare && this.endpoints.A !== null && this.endpoints.B !== null;
+    let compared = 0;
     for (const s of this.syncedStrips()) {
       const row: WingSyncStripStatus = {
         kind: s.kind, a: s.a, b: s.b, direction: s.direction, edges: s.edges, scopes: s.scopes, origin: s.origin,
@@ -743,6 +922,7 @@ export class WingSyncEngine extends EventEmitter {
           row.inSync = Object.keys(planned).length - differing.length;
           row.outOfSync = differing.length;
           row.differing = differing;
+          compared++;
           if (differing.length > 0) comparedClean = false;
         } catch (err) {
           row.error = errorMessage(err);
@@ -751,8 +931,15 @@ export class WingSyncEngine extends EventEmitter {
       }
       strips.push(row);
     }
-    if (comparedClean && this.sync?.enabled && !this.stopped) this.clearResync();
+    if (comparedClean && compared > 0 && this.sync?.enabled && !this.stopped && this.generation === generation) this.clearResync(serial);
     const lastActivity = this.endpoints.B?.getLastActivityAt?.() ?? null;
+    const now = this.now();
+    const pausedKeys: WingSyncPausedKey[] = [];
+    for (const [id, p] of this.pausedKeys) {
+      if (p.until <= now) continue;
+      const [stripId = "", key = ""] = splitKeyId(id);
+      pausedKeys.push({ strip: stripId.replace(":", " "), key, until: new Date(p.until).toISOString() });
+    }
     return {
       enabled: !!this.sync?.enabled,
       master: this.sync?.master ?? "A",
@@ -765,33 +952,128 @@ export class WingSyncEngine extends EventEmitter {
         needsResync: this.resync.B,
       },
       needsResync: this.resync.A || this.resync.B,
+      configIssue: this.configIssue,
       consoleAttached: this.endpoints.A !== null,
       peerAttached: this.endpoints.B !== null,
       counters: { ...this.counters },
       lastError: this.lastError,
+      pausedKeys,
       strips,
     };
   }
 
+  /** Zeroes the counters and `lastError`. `configIssue` and `needsResync` stay. */
   resetCounters(): void {
     this.counters = emptyCounters();
     this.lastError = null;
   }
 
   private flagResync(side: SyncSide): void {
-    if (this.sync?.enabled && !this.stopped) this.resync[side] = true;
+    if (!this.sync?.enabled || this.stopped) return;
+    this.resync[side] = true;
+    this.resyncSerial++;
   }
 
-  private clearResync(): void {
+  /** Clears the flag, unless a new reason to resync came up since `serial` was read. */
+  private clearResync(serial: number): void {
+    if (serial !== this.resyncSerial) return;
     this.resync.A = false;
     this.resync.B = false;
   }
 
-  /** What the target strip should hold: the source's keys under the strip's scopes that may cross. */
-  private plan(strip: ResolvedStripSync, source: Record<string, number | string>, target: Record<string, number | string>): Record<string, number | string> {
-    const planned = planTransfer(source, target, strip.scopes);
-    for (const key of Object.keys(planned)) if (!isSyncableKey(strip, key)) delete planned[key];
-    return planned;
+  /** The synced strip and dump key a push of `side` is about, or null when sync does not carry it. */
+  private resolvePush(side: SyncSide, path: string): { strip: ResolvedStripSync; key: string } | null {
+    const parsed = parseStripPath(path);
+    if (!parsed) return null;
+    const strip = (side === "A" ? this.byA : this.byB).get(`${parsed.kind}:${parsed.index}`);
+    if (!strip || !scopeOfKey(parsed.key, strip.scopes) || !isWritableKey(path, parsed.key) || !isSyncableKey(strip, parsed.key)) return null;
+    return { strip, key: parsed.key };
+  }
+
+  /**
+   * A push that is not (or no longer taken as) our echo: the operator moved the key on `side`
+   * (pushed at `at`). Queued for the other console if the strip's direction allows.
+   */
+  private carry(side: SyncSide, change: WingSyncChange, at: number): void {
+    if (this.stopped || !this.sync?.enabled) return;
+    const resolved = this.resolvePush(side, change.path);
+    if (!resolved) return;
+    const { strip, key } = resolved;
+    if (this.settledReaction(side, change.path, change.value)) {
+      this.counters.echoesIgnored++;
+      return;
+    }
+    const tick = ++this.changeClock;
+    this.changedAt[side].set(change.path, tick);
+    this.pushedTime[side].set(change.path, at);
+    const edge = edgeFrom(side);
+    if (!strip.edges.includes(edge)) return;
+    if (this.inFlight(side, change.path)) {
+      // A move pushed while our write of the key to this console is not acked yet: the console
+      // pushes in order, so it applied the move before our write, which then overwrote it. The
+      // console holds our value, the other console's: carrying the move would swap the two. The
+      // move is lost, though: a resync is asked for.
+      this.counters.conflicts++;
+      this.flagResync(side);
+      return;
+    }
+    this.enqueue(side, strip, key, change.value, tick);
+  }
+
+  /** Queues `key` = `value` from `source` for the other console's strip, under that strip's debounce. */
+  private enqueue(source: SyncSide, strip: ResolvedStripSync, key: string, value: number | string, tick: number): void {
+    const target = other(source);
+    const base = stripBase(strip.kind, target === "A" ? strip.a : strip.b);
+    const id = `${target}|${base}`;
+    const entry = this.pending.get(id);
+    if (entry) {
+      // Latest value wins; the window started at the first change, so a long drag still flushes
+      // every debounceMs instead of waiting for the knob to stop (or, due, as soon as the lane frees).
+      setLast(entry.assignments, key, value);
+      entry.ticks[key] = tick;
+      return;
+    }
+    const pendingEntry: Pending = {
+      base,
+      edge: edgeFrom(source),
+      sourceKey: `${strip.kind}:${source === "A" ? strip.a : strip.b}`,
+      stripId: `${strip.kind}:${strip.a}`,
+      assignments: { [key]: value },
+      ticks: { [key]: tick },
+    };
+    pendingEntry.timer = setTimeout(() => {
+      pendingEntry.due = true;
+      this.kick(id);
+    }, this.debounceMs);
+    pendingEntry.timer.unref?.();
+    this.pending.set(id, pendingEntry);
+  }
+
+  /** Starts the due write of strip `id` unless its lane is busy (it then starts when the lane frees). */
+  private kick(id: string): void {
+    if (this.stopped || this.lanes.has(id)) return;
+    const entry = this.pending.get(id);
+    if (!entry?.due) return;
+    this.pending.delete(id);
+    clearTimeout(entry.timer);
+    if (this.holds.has(id)) {
+      const parked = this.held.get(id);
+      this.held.set(id, parked ? mergeInto(parked, entry) : clonePending(entry));
+      return;
+    }
+    const target: SyncSide = id.startsWith("A|") ? "A" : "B";
+    const run = this.flush(target, entry)
+      .catch((err: unknown) => console.warn("[wing-sync] live write failed:", err))
+      .finally(() => {
+        this.lanes.delete(id);
+        this.kick(id);
+      });
+    this.lanes.set(id, run);
+  }
+
+  /** Waits until strip `id`'s lane is idle. */
+  private async drain(id: string): Promise<void> {
+    for (let lane = this.lanes.get(id); lane; lane = this.lanes.get(id)) await lane;
   }
 
   /**
@@ -806,6 +1088,7 @@ export class WingSyncEngine extends EventEmitter {
     edge: SyncEdge,
     dryRun: boolean,
   ): Promise<Pick<WingSyncStripReport, "changed" | "status" | "error">> {
+    const generation = this.generation;
     const source: SyncSide = edge === "A->B" ? "A" : "B";
     const target = other(source);
     const [src, dst] = [this.endpoints[source], this.endpoints[target]];
@@ -814,11 +1097,13 @@ export class WingSyncEngine extends EventEmitter {
     const dstBase = stripBase(strip.kind, target === "A" ? strip.a : strip.b);
     const holdIds = dryRun ? [] : [`A|${stripBase(strip.kind, strip.a)}`, `B|${stripBase(strip.kind, strip.b)}`];
     for (const id of holdIds) this.holds.set(id, (this.holds.get(id) ?? 0) + 1);
+    // A live write already on its way to either side lands before the dumps.
+    await Promise.all(holdIds.map((id) => this.drain(id)));
     // A target-side move only wins over the initial write when it would be carried back live.
     const watchTarget = strip.edges.includes(edgeFrom(target));
     const dumpedAt = this.changeClock;
     const movedSinceDump = (side: SyncSide, base: string, key: string): boolean =>
-      (this.changedAt[side].get(`${base}/${key.replace(/\./g, "/")}`) ?? 0) > dumpedAt;
+      (this.changedAt[side].get(keyPath(base, key)) ?? 0) > dumpedAt;
     try {
       let srcDump: Record<string, number | string>;
       let dstDump: Record<string, number | string>;
@@ -841,8 +1126,22 @@ export class WingSyncEngine extends EventEmitter {
           error = "sync stopped";
           break;
         }
+        // Settings changed since the strip started: only what the new ones still carry the same way.
+        let scopes = strip.scopes;
+        if (this.generation !== generation) {
+          const now = this.byA.get(`${strip.kind}:${strip.a}`);
+          if (!now || now.b !== strip.b || !now.edges.includes(edge)) {
+            status = "ERROR";
+            error = "sync settings changed during the run";
+            break;
+          }
+          scopes = now.scopes;
+        }
         const fresh = Object.fromEntries(
-          Object.entries(chunk).filter(([key]) => !movedSinceDump(source, srcBase, key) && !(watchTarget && movedSinceDump(target, dstBase, key))),
+          Object.entries(chunk).filter(
+            ([key]) =>
+              scopeOfKey(key, scopes) && !movedSinceDump(source, srcBase, key) && !(watchTarget && movedSinceDump(target, dstBase, key)),
+          ),
         );
         if (Object.keys(fresh).length === 0) continue;
         const knownPrevious = Object.fromEntries(Object.keys(fresh).map((k) => [k, dstDump[k] ?? null]));
@@ -851,7 +1150,9 @@ export class WingSyncEngine extends EventEmitter {
         try {
           ack = await dst.bulkSet(dstBase, fresh, { verifyText: false, knownPrevious });
         } catch (err) {
-          this.forgetWrite(target, remembered);
+          // It may have been applied all the same: see uncertainWrite.
+          this.uncertainWrite(target, remembered);
+          this.flagResync(target);
           status = "ERROR";
           error = errorMessage(err);
           this.recordError({ message: `initial sync ${dstBase}: ${error}`, edge, strip: dstBase });
@@ -859,6 +1160,7 @@ export class WingSyncEngine extends EventEmitter {
         }
         if (!ack.ok) {
           this.forgetWrite(target, remembered);
+          this.flagResync(target);
           status = ack.status;
           this.recordError({ message: `initial sync ${dstBase}: ${ack.status}`, edge, strip: dstBase });
           continue;
@@ -875,9 +1177,16 @@ export class WingSyncEngine extends EventEmitter {
     }
   }
 
+  /** What the target strip should hold: the source's keys under the strip's scopes that may cross. */
+  private plan(strip: ResolvedStripSync, source: Record<string, number | string>, target: Record<string, number | string>): Record<string, number | string> {
+    const planned = planTransfer(source, target, strip.scopes);
+    for (const key of Object.keys(planned)) if (!isSyncableKey(strip, key)) delete planned[key];
+    return planned;
+  }
+
   /** Ends an initial sync's hold on its strips and sends what live sync gathered meanwhile. */
   private async release(ids: string[]): Promise<void> {
-    const flushes: Promise<void>[] = [];
+    const released: string[] = [];
     for (const id of ids) {
       const left = (this.holds.get(id) ?? 1) - 1;
       if (left > 0) {
@@ -885,29 +1194,21 @@ export class WingSyncEngine extends EventEmitter {
         continue;
       }
       this.holds.delete(id);
-      const entry = this.held.get(id);
-      if (!entry) continue;
-      this.held.delete(id);
-      flushes.push(this.dispatch(id, entry));
-    }
-    await Promise.all(flushes);
-  }
-
-  /** Sends a due live write, or parks it while an initial sync holds its strip. */
-  private dispatch(id: string, entry: Pending): Promise<void> {
-    if (this.holds.has(id)) {
       const parked = this.held.get(id);
-      if (!parked) {
-        this.held.set(id, clonePending(entry));
-      } else {
-        for (const [key, value] of Object.entries(entry.assignments)) {
-          setLast(parked.assignments, key, value);
-          parked.ticks[key] = entry.ticks[key] ?? 0;
-        }
+      if (!parked) continue;
+      this.held.delete(id);
+      // What gathered while parked is older than anything pending since.
+      const newer = this.pending.get(id);
+      if (newer) {
+        clearTimeout(newer.timer);
+        mergeInto(parked, newer);
       }
-      return Promise.resolve();
+      parked.due = true;
+      this.pending.set(id, parked);
+      this.kick(id);
+      released.push(id);
     }
-    return this.flush(id.startsWith("A|") ? "A" : "B", entry);
+    await Promise.all(released.map((id) => this.drain(id)));
   }
 
   /** `entry` reduced to what the current settings still allow, or null when nothing is left. */
@@ -936,9 +1237,8 @@ export class WingSyncEngine extends EventEmitter {
    */
   private isConflict(source: SyncSide, srcBase: string, dstBase: string, key: string, tick: number): boolean {
     const target = other(source);
-    const rel = key.replace(/\./g, "/");
-    if ((this.changedAt[target].get(`${dstBase}/${rel}`) ?? 0) > tick) return true;
-    if ((this.writtenAt[source].get(`${srcBase}/${rel}`) ?? 0) > tick) return true;
+    if ((this.changedAt[target].get(keyPath(dstBase, key)) ?? 0) > tick) return true;
+    if ((this.writtenAt[source].get(keyPath(srcBase, key)) ?? 0) > tick) return true;
     const reverseId = `${source}|${srcBase}`;
     return key in (this.pending.get(reverseId)?.assignments ?? {}) || key in (this.held.get(reverseId)?.assignments ?? {});
   }
@@ -952,6 +1252,7 @@ export class WingSyncEngine extends EventEmitter {
       delete entry.assignments[key];
       delete entry.ticks[key];
       this.counters.conflicts++;
+      this.flagResync(other(source));
       if (Object.keys(entry.assignments).length === 0) {
         clearTimeout(entry.timer);
         map.delete(reverseId);
@@ -960,63 +1261,148 @@ export class WingSyncEngine extends EventEmitter {
   }
 
   /**
-   * Loop breaker: notes a write of `key` of strip `stripId` to `target`. Writes of one key that
-   * keep changing direction are two consoles bouncing it (each storing it a little differently, or
-   * an echo never recognised); past `loopLimit` reversals within a second the strip is paused.
-   * Returns whether it is now paused.
+   * Loop breaker: notes a write of `key` of strip `stripId` to `target`, carrying the push of
+   * `srcPath` (value `pushed`) on the other console. A reversal (the previous write of the key went
+   * the other way) is loop-like when that push came at most `loopReactionMs` after the ack of our
+   * write there, or at most SYNC_LOOP_NEAR_REACTION_MS after it with a value close to the one we
+   * wrote: the console reacting to our write, not a person. Past `loopLimit` loop-like reversals in a row within
+   * `loopWindowMs`, the key is paused. A same-direction write or a reversal that is not loop-like
+   * (someone moved the key) starts the count again. Returns whether the key is now paused.
    */
-  private noteBounce(stripId: string, key: string, target: SyncSide): boolean {
+  private noteBounce(stripId: string, key: string, target: SyncSide, srcPath: string, pushed: number | string): boolean {
+    const source = other(target);
     const now = this.now();
     const id = `${stripId}|${key}`;
-    const rec = this.bounces.get(id) ?? { side: target, at: now, reversals: [] };
-    if (rec.side !== target && now - rec.at <= 1000) rec.reversals.push(now);
-    rec.reversals = rec.reversals.filter((t) => now - t <= 1000);
-    rec.side = target;
-    rec.at = now;
-    this.bounces.set(id, rec);
-    if (rec.reversals.length <= this.loopLimit) return false;
-    this.pausedUntil.set(stripId, now + this.loopPauseMs);
-    for (const bounceId of [...this.bounces.keys()]) if (bounceId.startsWith(`${stripId}|`)) this.bounces.delete(bounceId);
-    this.flagResync("A");
-    this.flagResync("B");
-    this.recordError({
-      message: `${stripId.replace(":", " ")} ${key} bounced between the consoles ${rec.reversals.length} times within a second: ` +
-        `sync of this strip paused for ${Math.round(this.loopPauseMs / 1000)} s (check that both consoles store this value the same way)`,
-      strip: stripId,
-    });
+    const rec = this.bounces.get(id);
+    if (!rec) {
+      this.bounces.set(id, { lastTarget: target, streak: [] });
+      return false;
+    }
+    if (rec.lastTarget === target) {
+      rec.streak = [];
+      return false;
+    }
+    rec.lastTarget = target;
+    const pushAt = this.pushedTime[source].get(srcPath);
+    const acked = this.ackedTime[source].get(srcPath);
+    const gap = pushAt !== undefined && acked !== undefined && pushAt >= acked.at ? pushAt - acked.at : Infinity;
+    const reaction = gap <= this.loopReactionMs || (gap <= SYNC_LOOP_NEAR_REACTION_MS && nearValue(acked?.value, pushed, srcPath));
+    if (!reaction) {
+      rec.streak = [];
+      return false;
+    }
+    rec.streak = rec.streak.filter((t) => now - t <= this.loopWindowMs);
+    rec.streak.push(now);
+    if (rec.streak.length <= this.loopLimit) return false;
+    this.pauseKey(id, rec.streak.length);
     return true;
   }
 
-  private isPaused(stripId: string): boolean {
-    const until = this.pausedUntil.get(stripId);
-    if (until === undefined) return false;
-    if (this.now() < until) return true;
-    this.pausedUntil.delete(stripId);
+  private pauseKey(id: string, reversals: number): void {
+    const [stripId = "", key = ""] = splitKeyId(id);
+    const old = this.pausedKeys.get(id);
+    if (old) clearTimeout(old.timer);
+    const timer = setTimeout(() => this.endPause(id), this.loopPauseMs);
+    timer.unref?.();
+    this.pausedKeys.set(id, { until: this.now() + this.loopPauseMs, timer });
+    this.bounces.delete(id);
+    this.flagResync("A");
+    this.flagResync("B");
+    this.recordError(
+      {
+        message:
+          `${stripId.replace(":", " ")} ${key} bounced between the consoles ${reversals} times in a row: ` +
+          `sync of this key paused for ${this.loopPauseMs >= 1000 ? `${Math.round(this.loopPauseMs / 1000)} s` : `${this.loopPauseMs} ms`}, then the master's value is written once ` +
+          "(check that both consoles store this value the same way)",
+        strip: stripId,
+      },
+      { urgent: true },
+    );
+  }
+
+  private isKeyPaused(stripId: string, key: string): boolean {
+    const id = `${stripId}|${key}`;
+    const paused = this.pausedKeys.get(id);
+    if (!paused) return false;
+    if (this.now() < paused.until) return true;
+    this.endPause(id);
     return false;
+  }
+
+  /**
+   * A loop-breaker pause is over: the master's current value of the key (as last pushed or acked)
+   * is written to the slave once, and the slave's immediate reaction to that write (its own way of
+   * storing it, what started the loop) is accepted instead of carried back.
+   */
+  private endPause(id: string): void {
+    const paused = this.pausedKeys.get(id);
+    if (!paused) return;
+    clearTimeout(paused.timer);
+    this.pausedKeys.delete(id);
+    if (this.stopped || !this.sync?.enabled) return;
+    const [stripId = "", key = ""] = splitKeyId(id);
+    const strip = this.byA.get(stripId);
+    if (!strip) return;
+    const master = this.sync.master;
+    const from: SyncSide = strip.edges.includes(edgeFrom(master)) ? master : other(master);
+    if (!strip.edges.includes(edgeFrom(from))) return;
+    const to = other(from);
+    const srcPath = keyPath(stripBase(strip.kind, from === "A" ? strip.a : strip.b), key);
+    const value = this.known[from].get(srcPath);
+    if (value === undefined) return;
+    const now = this.now();
+    // Until the catch-up write could still be out (it is answered, at the latest, by then).
+    const until = now + SYNC_IN_FLIGHT_MAX_MS + this.loopReactionMs;
+    this.settling.set(`${to}|${keyPath(stripBase(strip.kind, to === "A" ? strip.a : strip.b), key)}`, { from: now, until });
+    this.enqueue(from, strip, key, value, ++this.changeClock);
+  }
+
+  /** Whether a push of `side` is the immediate reaction to a pause's catch-up write (then accepted once). */
+  private settledReaction(side: SyncSide, path: string, value: number | string): boolean {
+    const id = `${side}|${path}`;
+    const settle = this.settling.get(id);
+    if (!settle) return false;
+    const now = this.now();
+    if (now > settle.until) {
+      this.settling.delete(id);
+      return false;
+    }
+    const acked = this.ackedTime[side].get(path);
+    if (acked === undefined || acked.at < settle.from) return false;
+    const gap = now - acked.at;
+    if (gap > this.loopReactionMs && !(gap <= SYNC_LOOP_NEAR_REACTION_MS && nearValue(acked.value, value, path))) return false;
+    this.settling.delete(id);
+    return true;
   }
 
   private async flush(target: SyncSide, entry: Pending): Promise<void> {
     if (this.stopped) return;
     const endpoint = this.endpoints[target];
     const keys = Object.keys(entry.assignments);
-    if (!endpoint || this.isPaused(entry.stripId)) {
+    const strip = this.byA.get(entry.stripId);
+    if (!endpoint || !strip) {
       this.counters.dropped += keys.length;
       this.flagResync(target);
       return;
     }
     const source = other(target);
-    const strip = this.byA.get(entry.stripId);
-    const twoWay = !!strip && strip.edges.length > 1;
+    const twoWay = strip.edges.length > 1;
     const master = this.sync?.master ?? "A";
-    const srcBase = strip ? stripBase(strip.kind, source === "A" ? strip.a : strip.b) : "";
+    const srcBase = stripBase(strip.kind, source === "A" ? strip.a : strip.b);
     const toWrite: Record<string, number | string> = {};
     for (const key of keys) {
       const value = entry.assignments[key] as number | string;
-      const path = `${entry.base}/${key.replace(/\./g, "/")}`;
+      const path = keyPath(entry.base, key);
+      if (this.isKeyPaused(entry.stripId, key)) {
+        this.counters.dropped++;
+        this.flagResync(target);
+        continue;
+      }
       if (twoWay && this.isConflict(source, srcBase, entry.base, key, entry.ticks[key] ?? 0)) {
         if (source !== master) {
           // The master's own value of the key is, or will be, carried the other way.
           this.counters.conflicts++;
+          this.flagResync(source);
           continue;
         }
         this.dropReverse(source, srcBase, key);
@@ -1027,21 +1413,30 @@ export class WingSyncEngine extends EventEmitter {
       }
       toWrite[key] = value;
     }
-    for (const key of Object.keys(toWrite)) {
-      if (this.noteBounce(entry.stripId, key, target)) {
-        this.counters.dropped += Object.keys(toWrite).length;
-        return;
+    for (const [key, value] of Object.entries(toWrite)) {
+      if (this.noteBounce(entry.stripId, key, target, keyPath(srcBase, key), value)) {
+        delete toWrite[key];
+        this.counters.dropped++;
       }
     }
-    for (const chunk of orderedChunks(toWrite)) {
+    const generation = this.generation;
+    for (let chunk of orderedChunks(toWrite)) {
       if (this.stopped) return;
+      if (this.generation !== generation) {
+        // Settings changed while an earlier chunk was out: only what they still carry here.
+        const still = this.revalidate({ ...entry, assignments: chunk });
+        if (!still) continue;
+        chunk = still.assignments;
+      }
       // Remembered before sending: the echo can arrive before the ack.
       const remembered = this.rememberWrite(target, entry.base, chunk);
       try {
         // Never journaled: no tool call made this write, whatever async scope it runs in.
         const ack = await endpoint.bulkSet(entry.base, chunk, { verifyText: false, journal: false });
-        if (this.stopped) return;
+        // Stopped, or console replaced meanwhile: this ack says nothing about what is attached now.
+        if (this.stopped || this.endpoints[target] !== endpoint) return;
         if (!ack.ok) {
+          // An explicit refusal: the console changed nothing, no echo is to be expected.
           this.forgetWrite(target, remembered);
           this.flagResync(target);
           this.recordError({ message: `${entry.base}: ${ack.status}`, edge: entry.edge, strip: entry.base });
@@ -1052,30 +1447,54 @@ export class WingSyncEngine extends EventEmitter {
         this.counters.keysWritten += Object.keys(chunk).length;
         this.emit("write", { edge: entry.edge, base: entry.base, assignments: chunk });
       } catch (err) {
-        this.forgetWrite(target, remembered);
-        if (this.stopped) return;
+        if (this.stopped || this.endpoints[target] !== endpoint) return;
+        // A timeout or a socket error says nothing about whether the console applied the write.
+        this.uncertainWrite(target, remembered);
         this.flagResync(target);
         this.recordError({ message: `${entry.base}: ${errorMessage(err)}`, edge: entry.edge, strip: entry.base });
       }
     }
   }
 
-  /** Whether a write to `path` of `side` is still waiting for its ack. */
-  private inFlight(side: SyncSide, path: string): boolean {
-    return this.written[side].get(path)?.some((w) => w.at === null) ?? false;
+  /** Whether an entry still counts: in flight (at most SYNC_IN_FLIGHT_MAX_MS), or within its echo life. */
+  private alive(w: WrittenValue, now: number): boolean {
+    if (w.at === null) return now - w.sentAt <= SYNC_IN_FLIGHT_MAX_MS;
+    const end = Math.min(w.at + (w.uncertain ? this.uncertainEchoMs : this.echoWindowMs), w.expiresAt ?? Infinity);
+    return now <= end;
   }
 
-  /** Notes a write about to be sent: in flight (its echo expected, however late) until `ackWrite` or `forgetWrite`. */
+  /**
+   * The entries of `path` still alive, oldest first (stored back pruned). A write in flight past
+   * SYNC_IN_FLIGHT_MAX_MS never settled: it is dropped and a resync asked for.
+   */
+  private liveWrites(side: SyncSide, path: string): WrittenValue[] {
+    const list = this.written[side].get(path);
+    if (!list) return [];
+    const now = this.now();
+    const live = list.filter((w) => {
+      if (this.alive(w, now)) return true;
+      if (w.at === null) this.flagResync(side);
+      return false;
+    });
+    if (live.length === 0) this.written[side].delete(path);
+    else if (live.length !== list.length) this.written[side].set(path, live);
+    return live;
+  }
+
+  /** Whether a write to `path` of `side` is still waiting for its ack. */
+  private inFlight(side: SyncSide, path: string): boolean {
+    return this.liveWrites(side, path).some((w) => w.at === null);
+  }
+
+  /** Notes a write about to be sent: in flight (its echo expected) until `ackWrite`, `uncertainWrite` or `forgetWrite`. */
   private rememberWrite(target: SyncSide, base: string, assignments: Record<string, number | string>): RememberedWrite[] {
     const now = this.now();
     const tick = ++this.changeClock;
     const out: RememberedWrite[] = [];
     for (const [key, value] of Object.entries(assignments)) {
-      const path = `${base}/${key.replace(/\./g, "/")}`;
-      // Every value of the window, not just the last: during a drag the echo of an earlier write
-      // can land after a later one was sent, and must not be taken for the operator's move.
-      const list = (this.written[target].get(path) ?? []).filter((w) => w.at === null || now - w.at <= this.echoWindowMs);
-      const entry: WrittenValue = { value, at: null };
+      const path = keyPath(base, key);
+      const list = this.liveWrites(target, path);
+      const entry: WrittenValue = { value, sentAt: now, at: null };
       list.push(entry);
       this.written[target].set(path, list);
       this.writtenAt[target].set(path, tick);
@@ -1087,17 +1506,35 @@ export class WingSyncEngine extends EventEmitter {
   /**
    * The console took the write: its echo window starts now (not when it was sent: a busy console's
    * queue may hold a write longer than the window), and it is known to hold the value, unless
-   * someone moved the key since the write was sent.
+   * someone moved the key since the write was sent. Older acked values of the key stay candidates
+   * (a console may push after it acks), but a push matching only one of them is held, not dropped
+   * outright: see `classifyPush`.
    */
   private ackWrite(target: SyncSide, remembered: RememberedWrite[]): void {
     const now = this.now();
     for (const { path, entry, tick } of remembered) {
       entry.at = now;
+      this.ackedTime[target].set(path, { at: now, value: entry.value });
       if ((this.changedAt[target].get(path) ?? 0) < tick) this.known[target].set(path, entry.value);
     }
   }
 
-  /** A write that failed changed nothing: no echo of it is to be expected (and it was never known). */
+  /**
+   * The write threw (timeout, closed socket): the console may have applied it, or not, or will.
+   * Its values stay echo candidates for `uncertainEchoMs` (a late echo must not be carried back to
+   * the source), and what the console holds for those keys is no longer assumed.
+   */
+  private uncertainWrite(target: SyncSide, remembered: RememberedWrite[]): void {
+    const now = this.now();
+    for (const { path, entry } of remembered) {
+      entry.at = now;
+      entry.uncertain = true;
+      this.ackedTime[target].set(path, { at: now, value: entry.value });
+      this.known[target].delete(path);
+    }
+  }
+
+  /** A write the console refused changed nothing: no echo of it is to be expected (and it was never known). */
   private forgetWrite(target: SyncSide, remembered: RememberedWrite[]): void {
     for (const { path, entry } of remembered) {
       const list = this.written[target].get(path)?.filter((w) => w !== entry);
@@ -1107,30 +1544,70 @@ export class WingSyncEngine extends EventEmitter {
   }
 
   /**
-   * Whether a push is the echo of one of our writes; the write it answers (and any older one) is
-   * consumed. A push answering none of them drops the acked ones still waiting: the console pushes
-   * in order, so their echo is overdue (lost, or coalesced into a later push) and must not swallow
-   * a later operator move. Writes still in flight are kept, their echo is yet to come.
+   * What a push of `side` is, against the writes remembered for its path (oldest first; an exact
+   * match preferred over one within tolerance):
+   * - "echo": it matches a write in flight, or the latest acked (or uncertain) one. That write and
+   *   every older one are consumed; newer acked ones get SYNC_ECHO_SETTLE_MS left.
+   * - "ambiguous": it matches only a stale write, one a newer acked write superseded: its late echo
+   *   if the console pushes after acking, or the operator going back to that value if it does not
+   *   echo. Consumed like an echo, but the caller holds the push to decide.
+   * - "move": it matches nothing. The acked writes left are dropped (their echo is overdue), those in
+   *   flight or uncertain are kept.
    */
-  private isEcho(side: SyncSide, path: string, value: number | string): boolean {
-    const list = this.written[side].get(path);
-    if (!list) return false;
-    const now = this.now();
-    let live = list.filter((w) => w.at === null || now - w.at <= this.echoWindowMs);
-    const index = live.findIndex((w) => syncEchoMatches(w.value, value, path));
-    if (index >= 0) live.splice(0, index + 1);
-    else live = live.filter((w) => w.at === null);
-    if (live.length === 0) this.written[side].delete(path);
-    else this.written[side].set(path, live);
-    return index >= 0;
+  private classifyPush(side: SyncSide, path: string, value: number | string): PushVerdict {
+    const list = this.liveWrites(side, path);
+    if (list.length === 0) return "move";
+    let index = list.findIndex((w) => exactlyEqual(w.value, value));
+    if (index < 0) index = list.findIndex((w) => syncEchoMatches(w.value, value, path));
+    if (index < 0) {
+      const kept = list.filter((w) => w.at === null || w.uncertain);
+      if (kept.length === 0) this.written[side].delete(path);
+      else this.written[side].set(path, kept);
+      return "move";
+    }
+    const rest = list.slice(index + 1);
+    const stale = rest.some((w) => w.at !== null && !w.uncertain);
+    if (!stale) {
+      const end = this.now() + SYNC_ECHO_SETTLE_MS;
+      for (const w of rest) if (w.at !== null) w.expiresAt = Math.min(w.expiresAt ?? Infinity, end);
+    }
+    if (rest.length === 0) this.written[side].delete(path);
+    else this.written[side].set(path, rest);
+    return stale ? "ambiguous" : "echo";
   }
 
-  private recordError(e: Omit<WingSyncError, "at">): void {
+  /**
+   * Counts every error and keeps the latest as `lastError`, but emits at most one per
+   * SYNC_ERROR_COALESCE_MS: the first at once, the rest of a burst as one (the latest, with
+   * `repeated`) when the interval ends. `urgent` ones (loop breaker, settings) are always emitted.
+   */
+  private recordError(e: Omit<WingSyncError, "at" | "repeated">, opts: { urgent?: boolean } = {}): void {
     if (this.stopped) return;
     this.counters.errors++;
     this.lastError = { at: new Date(this.now()).toISOString(), ...e };
+    if (this.errorTimer && !opts.urgent) {
+      this.suppressedErrors++;
+      return;
+    }
+    this.emitError(this.lastError);
+    if (!this.errorTimer) this.startErrorInterval();
+  }
+
+  private startErrorInterval(): void {
+    this.errorTimer = setTimeout(() => {
+      this.errorTimer = null;
+      if (this.suppressedErrors === 0 || this.stopped || !this.lastError) return;
+      const repeated = this.suppressedErrors;
+      this.suppressedErrors = 0;
+      this.emitError({ ...this.lastError, repeated });
+      this.startErrorInterval();
+    }, SYNC_ERROR_COALESCE_MS);
+    this.errorTimer.unref?.();
+  }
+
+  private emitError(e: WingSyncError): void {
     try {
-      this.emit("sync-error", this.lastError);
+      this.emit("sync-error", e);
     } catch (err) {
       console.warn("[wing-sync] a sync-error listener threw:", err);
     }
@@ -1149,6 +1626,26 @@ export class WingSyncEngine extends EventEmitter {
     sub.handle.close();
     delete this.subscriptions[side];
   }
+}
+
+/**
+ * Whether a console's push of `pushed`, right after we wrote `written`, looks like its own take on
+ * our value rather than a person's move: numbers within 4 fader steps (fader-taper levels) or
+ * within max(0.5, 2%) otherwise. Integers and text never are (only the fast reaction counts there).
+ */
+function nearValue(written: number | string | undefined, pushed: number | string, path: string): boolean {
+  if (written === undefined) return false;
+  const a = parseDumpNumber(written);
+  const b = parseDumpNumber(pushed);
+  if (a === null || b === null || findParamMeta(pathToTemplate(path))?.type === "int") return false;
+  if (FADER_TAPER_PATH.test(path)) return Math.abs(a - b) <= 4 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
+  return Math.abs(a - b) <= Math.max(0.5, Math.abs(a) * 0.02);
+}
+
+/** "ch:1|eq.1g" -> ["ch:1", "eq.1g"]. */
+function splitKeyId(id: string): [string, string] {
+  const bar = id.indexOf("|");
+  return [id.slice(0, bar), id.slice(bar + 1)];
 }
 
 function errorMessage(err: unknown): string {

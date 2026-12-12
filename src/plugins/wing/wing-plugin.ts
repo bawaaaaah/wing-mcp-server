@@ -3,6 +3,7 @@ import { normalizeBoxMap, stableStringify, validateBoxMap } from "./patch-sheet/
 import type { Router } from "express";
 import fs from "node:fs";
 import nodePath from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { OscArgument } from "osc";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
@@ -232,8 +233,12 @@ export class WingPlugin implements McpPlugin {
   /** "host:port" `peerClient` was made for, to reconnect only when that changes. */
   private peerKey = "";
   private peerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  /** Why the stored sync section was disabled at load, reported in the sync status once started. */
-  private storedSyncIssue: string | null = null;
+  /**
+   * The stored sync section the schema refused at load, as stored (`raw`), and the repaired one
+   * the plugin runs with (`repaired`). While the sync settings are not saved again, every save
+   * writes `raw` back in place of `repaired`: an unrelated save must not make the repair permanent.
+   */
+  private syncInvalid: { raw: unknown; repaired: WingConfig["sync"]; issue: string } | null = null;
   /**
    * Serializes start() and every setConfig(). Each of them tears the clients down and builds new
    * ones across several awaits (the OSC connect, up to 3s of cache warm-up); two of them interleaved
@@ -246,6 +251,7 @@ export class WingPlugin implements McpPlugin {
 
   private readonly onParamChange = (change: WingParamChange): void => {
     if (SCENE_CHANGE_PATHS.has(change.path)) {
+      // The sync engine also forgets what console A held (see SYNC_SCENE_CHANGE_PATHS in handleChange below).
       this.invalidateCache("scene-change", { path: change.path, value: change.value });
       this.journal.noteSceneEvent("load", String(change.value));
     } else {
@@ -380,8 +386,7 @@ export class WingPlugin implements McpPlugin {
       await this.applyBridgeConfig(config);
       await this.connectClients(config);
       await this.applySyncConfig(config);
-      if (this.storedSyncIssue) this.syncEngine.reportIssue(this.storedSyncIssue);
-      this.storedSyncIssue = null;
+      this.syncEngine.setConfigIssue(this.syncInvalid?.issue ?? null);
     });
   }
 
@@ -551,7 +556,15 @@ export class WingPlugin implements McpPlugin {
         ),
       ];
       if (problems.length > 0) throw new Error(problems.join(" "));
-      await this.configStore.set(parsed);
+      // A sync section repaired at load and left untouched by this save goes back to disk as it was
+      // stored; one that changed is the user's new settings, and the issue is over.
+      const invalid = this.syncInvalid;
+      const keepRaw = invalid !== null && isDeepStrictEqual(parsed.sync, invalid.repaired);
+      if (invalid && !keepRaw) {
+        this.syncInvalid = null;
+        this.syncEngine.setConfigIssue(null);
+      }
+      await this.configStore.set(keepRaw ? { ...parsed, sync: invalid.raw } : parsed);
       this.config = parsed;
       this.applyOscMirrorConfig(parsed);
       await this.applyBridgeConfig(parsed);
@@ -623,14 +636,18 @@ export class WingPlugin implements McpPlugin {
     }
 
     if (stored) {
-      const loaded = parseStoredWingConfig(stored);
+      const loaded = parseStoredWingConfig(stored, defaultWingConfigFromEnv());
       if (loaded) {
-        // Only the sync section was refused (rules made stricter since it was saved): it alone is
-        // disabled, in memory; nothing is persisted, so the stored settings stay as they were
-        // until the next save, which is validated strictly.
-        if (loaded.syncIssue) {
+        // Whatever was refused is repaired or reset in memory only; nothing is persisted here, so
+        // the stored settings stay as they were until the next save, which is validated strictly
+        // (and writes a still-untouched invalid sync section back as it was, see setConfig).
+        if (loaded.otherIssue) {
+          console.error(`[wing-plugin] PERSISTED CONFIG PARTLY INVALID: ${loaded.otherIssue} The other settings were kept; the next save rewrites them.`);
+        }
+        this.syncInvalid = null;
+        if (loaded.syncIssue && loaded.syncInvalid) {
           console.warn(`[wing-plugin] ${loaded.syncIssue}`);
-          this.storedSyncIssue = loaded.syncIssue;
+          this.syncInvalid = { raw: loaded.syncInvalid.raw, repaired: loaded.config.sync, issue: loaded.syncIssue };
         }
         return loaded.config;
       }
@@ -725,10 +742,9 @@ export class WingPlugin implements McpPlugin {
     this.peerHeartbeatTimer = setInterval(() => {
       peer.get(OSC_HEARTBEAT_PATH).then(
         () => this.syncEngine.noteHeartbeat("B", true),
-        (err: unknown) => {
-          if (err instanceof WingQueueOverflowError) return;
-          this.syncEngine.noteHeartbeat("B", false, err instanceof Error ? err.message : String(err));
-        },
+        // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
+        // requests (one per strip at most), so a full one means B is not keeping up.
+        (err: unknown) => this.syncEngine.noteHeartbeat("B", false, err instanceof Error ? err.message : String(err)),
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
     this.peerHeartbeatTimer.unref?.();
