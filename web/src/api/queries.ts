@@ -1987,7 +1987,9 @@ export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncCon
   return useMutation({
     mutationFn: (config: WingSyncConfig) =>
       apiFetch<{ config: WingSyncConfig }>("/api/plugins/wing/sync/config", { method: "PUT", body: JSON.stringify(config) }),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      // Show the saved values at once; the invalidation below then refreshes the status.
+      queryClient.setQueryData<WingSyncOverview>(SYNC_QUERY_KEY, (old) => (old ? { ...old, config: saved.config } : old));
       void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
     },

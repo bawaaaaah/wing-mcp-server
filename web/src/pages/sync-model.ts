@@ -86,7 +86,69 @@ export function removeStrips(config: WingSyncConfig, keys: ReadonlySet<string>):
 }
 
 export function applyDirection(config: WingSyncConfig, keys: ReadonlySet<string>, direction: WingSyncStrip["direction"]): WingSyncConfig {
-  return { ...config, strips: config.strips.map((s) => (keys.has(stripKey(s.kind, s.a)) ? { ...s, direction } : s)) };
+  return { ...config, strips: config.strips.map((s) => (keys.has(stripKey(s.kind, s.a)) ? { ...s, direction, enabled: undefined } : s)) };
+}
+
+/** The selection limited to rows that still exist (a removed or renamed row must not stay selected). */
+export function pruneSelection(selected: ReadonlySet<string>, config: Pick<WingSyncConfig, "strips">): ReadonlySet<string> {
+  const live = new Set(config.strips.map((s) => stripKey(s.kind, s.a)));
+  const kept = [...selected].filter((k) => live.has(k));
+  return kept.length === selected.size ? selected : new Set(kept);
+}
+
+/** A whole number typed in a field: digits only, else NaN (never a silent 0 or a rounded value). */
+export function parseWhole(text: string): number {
+  const t = text.trim();
+  return /^\d+$/.test(t) ? Number(t) : Number.NaN;
+}
+
+/** The B index field: empty means "same as A" (undefined); otherwise digits only, else NaN. */
+export function parseOptionalIndex(text: string): number | undefined {
+  return text.trim() === "" ? undefined : parseWhole(text);
+}
+
+/** A number for an input's value: nothing rather than "NaN". */
+export const showNum = (n: number | undefined): string => (n === undefined || !Number.isFinite(n) ? "" : String(n));
+
+const plainArrow = (text: string): string => text.replace("⇄", "<->").replace("→", "->");
+
+/** How many strips a config keeps in step when it is on (listed strips that are not off, plus ch/aux under syncAll). */
+export function activeStripCount(config: WingSyncConfig): number {
+  const listed = config.strips.filter((s) => s.enabled !== false && s.direction !== "off");
+  if (!config.syncAll) return listed.length;
+  const isImplicit = (s: WingSyncStrip): boolean => s.kind === "ch" || s.kind === "aux";
+  const listedOff = config.strips.filter((s) => isImplicit(s) && (s.enabled === false || s.direction === "off")).length;
+  return STRIP_COUNTS.ch + STRIP_COUNTS.aux - listedOff + listed.filter((s) => !isImplicit(s)).length;
+}
+
+/**
+ * Plain-language lines for edits that change what a LIVE sync does (empty when sync is off or nothing
+ * risky changed): master, default direction, "sync all" or default scopes.
+ */
+export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): string[] {
+  if (!saved.enabled || !next.enabled) return [];
+  const lines: string[] = [];
+  const n = activeStripCount(next);
+  const strips = `${n} strip${n === 1 ? "" : "s"}`;
+  const arrow = plainArrow(directionArrow(next.direction, next.master));
+  if (saved.master !== next.master) {
+    lines.push(`Console ${next.master} becomes master: ${strips} will ${next.direction === "both" ? "sync" : "copy"} ${arrow}.`);
+  }
+  if (saved.direction !== next.direction) {
+    lines.push(`Default direction changes from ${plainArrow(directionArrow(saved.direction, saved.master))} to ${arrow}: ${strips} may follow it.`);
+  }
+  if (saved.syncAll !== next.syncAll) {
+    lines.push(
+      next.syncAll
+        ? `Sync all turns on: channels 1-${STRIP_COUNTS.ch} and aux 1-${STRIP_COUNTS.aux} will be kept in step (${strips} in total).`
+        : `Sync all turns off: only the ${strips} listed will be kept in step.`,
+    );
+  }
+  if (saved.scopes.join() !== next.scopes.join()) {
+    const names = (c: readonly SyncScope[]): string => c.map((s) => SCOPE_LABEL[s]).join(", ") || "nothing";
+    lines.push(`Default scopes change from ${names(saved.scopes)} to ${names(next.scopes)}.`);
+  }
+  return lines;
 }
 
 /** Problems the server would refuse the config for, found before sending it. */

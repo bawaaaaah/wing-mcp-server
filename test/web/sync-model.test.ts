@@ -1,12 +1,18 @@
 import { expect } from "chai";
 import type { WingSyncConfig, WingSyncStripStatus } from "../../web/src/api/sync-types.js";
 import {
+  activeStripCount,
   addStrip,
   applyDirection,
   compareTotals,
   directionArrow,
   edgeArrow,
   formatDiffValue,
+  parseOptionalIndex,
+  parseWhole,
+  pruneSelection,
+  riskySyncChanges,
+  showNum,
   removeStrips,
   syncBadge,
   toggleScope,
@@ -102,5 +108,47 @@ describe("Sync tab model", () => {
     expect(formatDiffValue(-3.14159)).to.equal("-3.14");
     expect(formatDiffValue(4)).to.equal("4");
     expect(formatDiffValue("")).to.equal("(empty)");
+  });
+
+  it("applying a direction clears a row's disabled flag", () => {
+    const off = { ...CONFIG, strips: [{ ...row, enabled: false as const }, { ...row, a: 2 }] };
+    const next = applyDirection(off, new Set(["ch:1"]), "toSlave");
+    expect(next.strips[0]).to.include({ direction: "toSlave" });
+    expect(next.strips[0].enabled).to.equal(undefined);
+    expect(next.strips[1]).to.equal(off.strips[1]);
+  });
+
+  it("prunes a selection to the rows that still exist", () => {
+    const config = addStrip(CONFIG, "ch", 1);
+    const kept = new Set(["ch:1"]);
+    expect(pruneSelection(kept, config)).to.equal(kept);
+    expect([...pruneSelection(new Set(["ch:1", "ch:9"]), config)]).to.deep.equal(["ch:1"]);
+  });
+
+  it("parses typed numbers strictly", () => {
+    expect(parseWhole("12")).to.equal(12);
+    expect(parseWhole(" 7 ")).to.equal(7);
+    for (const bad of ["", "1e3", "-1", "1.5", "abc", "0x10"]) expect(parseWhole(bad)).to.be.NaN;
+    expect(parseOptionalIndex("")).to.equal(undefined);
+    expect(parseOptionalIndex("  ")).to.equal(undefined);
+    expect(parseOptionalIndex("5")).to.equal(5);
+    expect(parseOptionalIndex("x")).to.be.NaN;
+    expect(showNum(Number.NaN)).to.equal("");
+    expect(showNum(undefined)).to.equal("");
+    expect(showNum(2223)).to.equal("2223");
+  });
+
+  it("counts active strips and words risky edits of a live sync", () => {
+    const listed = { ...CONFIG, strips: [{ ...row, direction: "off" as const }, { ...row, a: 2 }, { ...row, kind: "bus" as const, a: 1 }] };
+    expect(activeStripCount(listed)).to.equal(2);
+    expect(activeStripCount({ ...listed, syncAll: true })).to.equal(40 + 8 - 1 + 1);
+    expect(riskySyncChanges(CONFIG, CONFIG)).to.deep.equal([]);
+    expect(riskySyncChanges({ ...CONFIG, enabled: false }, { ...CONFIG, master: "B" })).to.deep.equal([]);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, enabled: false, master: "B" })).to.deep.equal([]);
+    expect(riskySyncChanges(listed, { ...listed, master: "B" })).to.deep.equal(["Console B becomes master: 2 strips will copy B -> A."]);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, direction: "both" })[0]).to.match(/A <-> B/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, syncAll: true })[0]).to.match(/Sync all turns on.*48 strips/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq"] })[0]).to.match(/EQ/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, peerHost: "10.0.0.2" })).to.deep.equal([]);
   });
 });

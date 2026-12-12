@@ -21,16 +21,22 @@ type EdgeChoice = "default" | SyncEdge;
 
 /**
  * Dry run first, then apply: the dialog shows what would change on the target consoles, and only the
- * confirm button writes. Built on <dialog>.showModal() like ConfirmDialog (focus trap, Escape).
+ * confirm button writes. The preview (dry run) and the apply are separate mutations, so the diff stays
+ * on screen while the apply runs or after it fails (Retry). While an apply is pending the dialog cannot
+ * be closed (Escape, backdrop and Cancel are ignored): a live write must not be walked away from.
+ * Built on <dialog>.showModal() like ConfirmDialog (focus trap, Escape).
  */
 export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
-  const sync = useWingSyncNow();
+  const preview = useWingSyncNow();
+  const apply = useWingSyncNow();
   const [edge, setEdge] = useState<EdgeChoice>("default");
-  const [applied, setApplied] = useState<WingSyncReport | null>(null);
-  const run = sync.mutate;
+  const runPreview = preview.mutate;
+  const resetApply = apply.reset;
+  const applying = apply.isPending;
+  const written = apply.data ?? null;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -39,19 +45,30 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   }, []);
 
   useEffect(() => {
-    run({ dryRun: true, edge: edge === "default" ? undefined : edge, strips: request.strips });
-  }, [edge, request.strips, run]);
+    resetApply();
+    runPreview({ dryRun: true, edge: edge === "default" ? undefined : edge, strips: request.strips });
+  }, [edge, request.strips, runPreview, resetApply]);
 
-  const report = applied ?? sync.data;
-  const changing = !applied && report && report.totalChanged > 0;
-  const busy = sync.isPending;
+  const report = written ?? preview.data;
+  const changing = !written && preview.data !== undefined && preview.data.totalChanged > 0;
+  const reading = preview.isPending;
 
-  function apply(): void {
-    sync.mutate(
-      { dryRun: false, confirm: true, edge: edge === "default" ? undefined : edge, strips: request.strips },
-      { onSuccess: (done) => setApplied(done) },
-    );
+  function close(): void {
+    if (applying) return;
+    onClose(written !== null);
   }
+
+  function doApply(): void {
+    apply.mutate({ dryRun: false, confirm: true, edge: edge === "default" ? undefined : edge, strips: request.strips });
+  }
+
+  const applyLabel = applying
+    ? "Applying…"
+    : apply.isError
+      ? "Retry apply"
+      : preview.data && preview.data.totalChanged > 0
+        ? `Apply ${preview.data.totalChanged} change${preview.data.totalChanged === 1 ? "" : "s"}`
+        : "Nothing to apply";
 
   return (
     <dialog
@@ -60,21 +77,21 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose(applied !== null);
+        close();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose(applied !== null);
+        if (event.target === event.currentTarget) close();
       }}
     >
       <div className="confirm-dialog__body">
         <h2 id={titleId} className="confirm-dialog__title">
-          {applied ? "Sync done" : "Sync now: preview"}
+          {written ? "Sync done" : "Sync now: preview"}
         </h2>
 
-        {!applied && (
+        {!written && (
           <label className="sync-field">
             <span>Direction for this run</span>
-            <select value={edge} disabled={busy} onChange={(event) => setEdge(event.target.value as EdgeChoice)}>
+            <select value={edge} disabled={applying} onChange={(event) => setEdge(event.target.value as EdgeChoice)}>
               <option value="default">Each strip's own direction</option>
               <option value="A->B">A → B only</option>
               <option value="B->A">B → A only</option>
@@ -82,25 +99,34 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
           </label>
         )}
 
-        <div className="sync-dialog__report" aria-live="polite" aria-busy={busy}>
-          {busy && !report && <p>Reading both consoles…</p>}
-          {sync.isError && <p className="error">{sync.error.message}</p>}
-          {report && <ReportView report={report} applied={applied !== null} />}
+        <div className="sync-dialog__report" aria-live="polite" aria-busy={reading || applying}>
+          {reading && <p>Reading both consoles…</p>}
+          {preview.isError && (
+            <p className="error">
+              {preview.error.message}{" "}
+              <button type="button" onClick={() => runPreview({ dryRun: true, edge: edge === "default" ? undefined : edge, strips: request.strips })}>
+                Retry preview
+              </button>
+            </p>
+          )}
+          {apply.isError && <p className="error" role="alert">Apply failed: {apply.error.message} The preview is still shown; retry when ready.</p>}
+          {applying && <p>Applying…</p>}
+          {report && !reading && <ReportView report={report} applied={written !== null} />}
         </div>
 
-        {changing && (
+        {changing && preview.data && (
           <p className="card-hint">
-            Applying overwrites {report.totalChanged} value{report.totalChanged === 1 ? "" : "s"} on the target console(s), live. Nothing is written until you confirm.
+            Applying overwrites {preview.data.totalChanged} value{preview.data.totalChanged === 1 ? "" : "s"} on the target console(s), live. Nothing is written until you confirm.
           </p>
         )}
 
         <div className="confirm-dialog__actions">
-          <button type="button" ref={cancelRef} onClick={() => onClose(applied !== null)}>
-            {applied ? "Close" : "Cancel"}
+          <button type="button" ref={cancelRef} disabled={applying} onClick={close}>
+            {written ? "Close" : "Cancel"}
           </button>
-          {!applied && (
-            <button type="button" className="button--danger" disabled={busy || !changing} onClick={apply}>
-              {busy && report ? "Applying…" : report && report.totalChanged > 0 ? `Apply ${report.totalChanged} change${report.totalChanged === 1 ? "" : "s"}` : "Nothing to apply"}
+          {!written && (
+            <button type="button" className="button--danger" disabled={applying || reading || !changing} onClick={doApply}>
+              {applyLabel}
             </button>
           )}
         </div>
@@ -119,7 +145,10 @@ function ReportView({ report, applied }: { report: WingSyncReport; applied: bool
         {!report.ok && <span className="error"> — some strips failed</span>}
       </p>
       <ul className="sync-diff">
-        {report.strips.map((strip) => (
+        {report.strips.map((strip) => {
+          // The edge's destination is the console that changes: "A->B" rewrites B.
+          const target = strip.edge ? strip.edge.split("->")[1] : null;
+          return (
           <li key={`${strip.kind}:${strip.a}`}>
             <details open={strip.changed.length > 0 && report.strips.length <= 6}>
               <summary>
@@ -138,8 +167,8 @@ function ReportView({ report, applied }: { report: WingSyncReport; applied: bool
                   <thead>
                     <tr>
                       <th scope="col">Key</th>
-                      <th scope="col">Now</th>
-                      <th scope="col">After</th>
+                      <th scope="col">{target ? `${target} now` : "Now"}</th>
+                      <th scope="col">{target ? `${target} after` : "After"}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -155,7 +184,8 @@ function ReportView({ report, applied }: { report: WingSyncReport; applied: bool
               )}
             </details>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </>
   );

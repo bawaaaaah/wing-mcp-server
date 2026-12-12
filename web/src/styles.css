@@ -4431,8 +4431,16 @@ label.json-schema-form__field--checkbox {
   background: var(--bg-inset);
 }
 
-.sync-bulk .sync-field select {
+.sync-bulk .sync-field select,
+.sync-bulk button,
+.sync-add button,
+.sync-actions button {
   min-height: 44px;
+}
+
+.sync-bulk button,
+.sync-add button {
+  padding-inline: 1rem;
 }
 
 .sync-rows {
@@ -4468,6 +4476,7 @@ label.json-schema-form__field--checkbox {
 
 .sync-map {
   display: flex;
+  flex-wrap: wrap;
   flex: 1 1 14rem;
   align-items: center;
   gap: 0.6rem;
@@ -4495,6 +4504,7 @@ label.json-schema-form__field--checkbox {
 
 .sync-map__value,
 .sync-map__kind {
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 0.95rem;
 }
@@ -4534,7 +4544,58 @@ label.json-schema-form__field--checkbox {
   width: 44px;
   min-height: 44px;
   padding: 0;
+  margin-left: 1.5rem;
+}
+
+.sync-row__main > .sync-badge {
   margin-left: auto;
+}
+
+.sync-map__master {
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.sync-map__arrow--inherited {
+  opacity: 0.45;
+}
+
+.sync-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+
+.sync-stale {
+  margin: 0 0 0.9rem;
+}
+
+.sync-live > * {
+  margin: 0 0 0.5rem;
+}
+
+.sync-compare-list {
+  margin: 0.3rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+}
+
+/* The action bar stays on screen: Live sync is the panic button, Save / Compare / Sync now are the
+   things you reach for mid-show. */
+.card.sync-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  max-height: 60vh;
+  overflow-y: auto;
+  box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.18);
 }
 
 .sync-badge {
