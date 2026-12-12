@@ -59,7 +59,12 @@ import { parseDumpNumber } from "./wing-value-codec.js";
  *   push our writes back (`pushesBack`, learned per endpoint: a prompt echo, two such reactions to
  *   different writes, or a loop-breaker trip). A console that does not echo cannot react either:
  *   there, such a push (and one only within echo tolerance) is held SYNC_REACTION_HOLD_MS, then
- *   carried as the operator's move, or, pushed while our write was in flight, counted as a conflict.
+ *   carried as the operator's move, or, pushed while a write of the key was in flight, counted as a
+ *   conflict (as is a held push that a write of the key landed over meanwhile). There, a write is
+ *   answered once (a second push for it is a move), a match is an echo or a reaction only as soon as
+ *   one comes, and an echo of a switch or a choice (a mute) teaches nothing. A console seen to leave a
+ *   write unanswered (SYNC_UNANSWERED_MS) does not push back, whatever was learned: if pushes were
+ *   not carried on the strength of it meanwhile, a resync is asked for.
  *   A push taken for a reaction while our write is in flight never sets what the console holds.
  * - Writes that throw (timeout, socket) may still have been applied: their values stay echo
  *   candidates (for `uncertainEchoMs`, until the console pushes a move of the key), what the console
@@ -540,6 +545,14 @@ export const SYNC_NEAR_REACTION_MS = 150;
  */
 export const SYNC_REACTION_HOLD_MS = 250;
 
+/**
+ * A write to a console no push of its key answered (no echo, no reaction) from when it was sent to
+ * this long after its ack was left unanswered: the console does not push our writes back (see
+ * `silent`). Generous: a console that does answers at once (SYNC_NEAR_REACTION_MS), and taking a
+ * busy one's late answer for silence would forget that it pushes back.
+ */
+export const SYNC_UNANSWERED_MS = 400;
+
 /** How long a key the loop breaker paused stays "tripped" (fast reactions accepted whatever their value) after its last trip. */
 export const SYNC_TRIPPED_MEMORY_MS = 60_000;
 
@@ -581,6 +594,12 @@ interface WrittenValue {
    * move it applied before (or right after) our write. What it holds once acked is not assumed.
    */
   disturbed?: boolean;
+  /** A push of its key came while it was in flight or at most SYNC_UNANSWERED_MS after its ack. */
+  heard?: boolean;
+  /** Already weighed by `weighAnswer`. */
+  checked?: boolean;
+  /** A push was held as the possible reaction to it (on a console not seen to push back yet). */
+  answered?: boolean;
 }
 
 interface RememberedWrite {
@@ -604,6 +623,8 @@ interface PushClass {
   seq?: number;
   /** "echo": it came while the write was in flight or at most SYNC_NEAR_REACTION_MS after its ack (what an echo does). */
   prompt?: boolean;
+  /** "echo": matched within echo tolerance, not exactly. */
+  close?: boolean;
 }
 
 /** A push held before it is carried: matching only a stale write, or a possible reaction on a console not yet seen to push back. */
@@ -611,6 +632,8 @@ interface DeferredPush {
   kind: "stale" | "reaction";
   change: WingSyncChange;
   at: number;
+  /** `changeClock` when it was held: a write of its key to that console since then landed over it. */
+  tick: number;
   timer: ReturnType<typeof setTimeout>;
   /** "reaction": pushed while the write was in flight. */
   inFlight?: boolean;
@@ -699,6 +722,21 @@ export class WingSyncEngine extends EventEmitter {
    * operator's. Learned per endpoint: forgotten on attach.
    */
   private readonly pushesBack: Record<SyncSide, boolean> = { A: false, B: false };
+  /**
+   * Per console: seen to leave one of our writes unanswered (no push of its key from when it was
+   * sent to SYNC_NEAR_REACTION_MS after its ack): it does not push our writes back. Until a prompt
+   * echo says otherwise, two possible reactions are not taken as proof that it does (they are two
+   * operator's moves), and a `pushesBack` learned before (an operator setting the value just written,
+   * by chance) is forgotten. See `noteSilentWrites`.
+   */
+  private readonly silent: Record<SyncSide, boolean> = { A: false, B: false };
+  /**
+   * Per console: since `pushesBack` was learned, a push was not carried on the strength of it (a
+   * possible reaction dropped, one taken as "stored", or a value within echo tolerance but not exact
+   * taken as an echo). Should the console turn out `silent`, those were its operator's moves, lost:
+   * a resync is asked for then.
+   */
+  private readonly doubtful: Record<SyncSide, boolean> = { A: false, B: false };
   private writeSeq = 0;
   /** Loop breaker: per "stripId|key", the side last written and the recent loop-like reversals in a row. */
   private readonly bounces = new Map<string, { lastTarget: SyncSide; streak: number[] }>();
@@ -845,6 +883,8 @@ export class WingSyncEngine extends EventEmitter {
     if (replaced) this.consoleReplaced();
     for (const map of [this.known, this.written, this.changedAt, this.writtenAt, this.pushedTime, this.ackedTime]) map[side].clear();
     this.pushesBack[side] = false;
+    this.silent[side] = false;
+    this.doubtful[side] = false;
     for (const [key, d] of [...this.deferred.entries()]) {
       if (!key.startsWith(`${side}|`)) continue;
       clearTimeout(d.timer);
@@ -969,6 +1009,8 @@ export class WingSyncEngine extends EventEmitter {
     this.counters.changesSeen++;
 
     const sticky = this.isTripped(`${resolved.strip.kind}:${resolved.strip.a}|${resolved.key}`);
+    this.noteSilentWrites(side);
+    this.noteHeard(side, change.path);
     const pushed = this.classifyPush(side, change.path, change.value, sticky);
     let verdict = pushed.verdict;
     // Pushed while our write was in flight: the console may still apply our write over it (or it
@@ -976,15 +1018,19 @@ export class WingSyncEngine extends EventEmitter {
     if ((verdict === "stored" || verdict === "maybe") && pushed.inFlight) this.known[side].delete(change.path);
     else this.known[side].set(change.path, change.value);
     const deferredId = `${side}|${change.path}`;
-    if (verdict === "echo" && pushed.prompt) {
+    if (verdict === "echo" && pushed.prompt && isContinuous(change.path, change.value)) {
       // It pushes our writes back: a possible reaction held on this console was one. (Only a
       // prompt echo says so: the same value set by the operator a while later is no evidence, and
-      // neither is a push matching a stale write, which may be the operator going back to it.)
+      // neither is a push matching a stale write, which may be the operator going back to it. Nor
+      // is one of a switch or a choice: an operator pressing the mute just written is no rarity.)
       this.learnPushesBack(side);
-    } else if (verdict === "maybe" && this.heldReactionTo(side, pushed.seq ?? 0)) {
-      // A second reaction, to a later write: the console reacts to our writes.
+    } else if (verdict === "maybe" && !this.silent[side] && this.heldReactionTo(side, pushed.seq ?? 0)) {
+      // A second reaction, to a later write: the console reacts to our writes. (Not on a console
+      // seen to leave a write unanswered: there, those are two moves of its operator.)
       this.learnPushesBack(side);
       verdict = "stored";
+      // Taken as how the console stored that write, like classifyPush does for "stored".
+      this.consumeThrough(side, change.path, pushed.seq ?? 0);
     }
     const still = this.deferred.get(deferredId);
     if (still) {
@@ -997,13 +1043,14 @@ export class WingSyncEngine extends EventEmitter {
       } else if (verdict === "move") {
         // The push held back matched a stale write: this push matching a later one says it was that
         // write's late echo; one matching nothing says it was the operator's.
-        this.carry(side, still.change, still.at);
+        this.carry(side, still.change, still.at, still.tick);
       } else this.counters.echoesIgnored++;
     }
     if (verdict === "echo" || verdict === "stored") {
       // "stored": the console's own take on our write (see classifyPush): never carried back,
       // never a move that could win a conflict.
       this.counters.echoesIgnored++;
+      if (verdict === "stored" || pushed.close) this.doubtful[side] = true;
       return;
     }
     const at = this.now();
@@ -1013,14 +1060,14 @@ export class WingSyncEngine extends EventEmitter {
         if (held?.timer !== timer) return;
         this.deferred.delete(deferredId);
         if (held.kind === "reaction") this.resolveHeldReaction(side, held);
-        else this.carry(side, held.change, held.at);
+        else this.carry(side, held.change, held.at, held.tick);
       }, verdict === "maybe" ? SYNC_REACTION_HOLD_MS : SYNC_ECHO_SETTLE_MS);
       timer.unref?.();
       this.deferred.set(
         deferredId,
         verdict === "maybe"
-          ? { kind: "reaction", change, at, timer, inFlight: !!pushed.inFlight, seq: pushed.seq ?? 0 }
-          : { kind: "stale", change, at, timer },
+          ? { kind: "reaction", change, at, tick: this.changeClock, timer, inFlight: !!pushed.inFlight, seq: pushed.seq ?? 0 }
+          : { kind: "stale", change, at, tick: this.changeClock, timer },
       );
       return;
     }
@@ -1045,12 +1092,56 @@ export class WingSyncEngine extends EventEmitter {
   /** Console `side` pushes our writes back: the possible reactions held for it were reactions. */
   private learnPushesBack(side: SyncSide): void {
     this.pushesBack[side] = true;
+    this.silent[side] = false;
     for (const [id, d] of [...this.deferred.entries()]) {
       if (!id.startsWith(`${side}|`) || d.kind !== "reaction") continue;
       clearTimeout(d.timer);
       this.deferred.delete(id);
       this.counters.echoesIgnored++;
+      this.doubtful[side] = true;
+      // That write was answered (stored its own way): its entry, and every older one, is consumed as
+      // a "stored" verdict does. Left alive, it would take a later move within echo tolerance of it
+      // for its echo, and drop it (regression: B nudged one step half a second later, kept apart).
+      this.consumeThrough(side, d.change.path, d.seq ?? 0);
     }
+  }
+
+  /** Drops the writes of `path` to `side` up to `seq` (the one a push was taken as the reaction to, and older ones). */
+  private consumeThrough(side: SyncSide, path: string, seq: number): void {
+    const list = this.written[side].get(path);
+    if (!list) return;
+    const left = list.filter((w) => w.seq > seq);
+    if (left.length === 0) this.written[side].delete(path);
+    else this.written[side].set(path, left);
+  }
+
+  /** A push of `path` from `side` now: the writes of it in flight, or acked at most SYNC_UNANSWERED_MS ago, were answered. */
+  private noteHeard(side: SyncSide, path: string): void {
+    const now = this.now();
+    for (const w of this.written[side].get(path) ?? []) if (w.at === null || now - w.at <= SYNC_UNANSWERED_MS) w.heard = true;
+  }
+
+  /** Weighs every write to `side` whose time to be answered is over (see `weighAnswer`). */
+  private noteSilentWrites(side: SyncSide): void {
+    const now = this.now();
+    for (const list of this.written[side].values()) for (const w of list) this.weighAnswer(side, w, now);
+  }
+
+  /**
+   * Once SYNC_UNANSWERED_MS after its ack is over, whether write `w` was answered (`heard`). A
+   * console that pushes our writes back answers every one of them at once (an echo, or its own take
+   * on it): one that left a write unanswered does not (`silent`), whatever was learned. If it was
+   * taken to, pushes not carried on the strength of that (`doubtful`) were its operator's moves:
+   * lost, so a resync is asked for.
+   */
+  private weighAnswer(side: SyncSide, w: WrittenValue, now: number): void {
+    if (w.checked || w.at === null || w.uncertain || now - w.at <= SYNC_UNANSWERED_MS) return;
+    w.checked = true;
+    if (w.heard) return;
+    if (this.pushesBack[side] && this.doubtful[side]) this.flagResync(side, "conflict");
+    this.doubtful[side] = false;
+    this.silent[side] = true;
+    this.pushesBack[side] = false;
   }
 
   /**
@@ -1061,7 +1152,7 @@ export class WingSyncEngine extends EventEmitter {
    */
   private resolveHeldReaction(side: SyncSide, held: DeferredPush): void {
     if (!held.inFlight) {
-      this.carry(side, held.change, held.at);
+      this.carry(side, held.change, held.at, held.tick);
       return;
     }
     if (this.stopped || !this.sync?.enabled) return;
@@ -1134,6 +1225,9 @@ export class WingSyncEngine extends EventEmitter {
    */
   async status(opts: { compare?: boolean } = {}): Promise<WingSyncStatus> {
     const compare = opts.compare ?? true;
+    // Writes whose time to be answered ran out since the last push: weighed now (see weighAnswer).
+    this.noteSilentWrites("A");
+    this.noteSilentWrites("B");
     const generation = this.generation;
     const serial = this.resyncSerial;
     const strips: WingSyncStripStatus[] = [];
@@ -1227,9 +1321,10 @@ export class WingSyncEngine extends EventEmitter {
 
   /**
    * A push that is not (or no longer taken as) our echo: the operator moved the key on `side`
-   * (pushed at `at`). Queued for the other console if the strip's direction allows.
+   * (pushed at `at`). Queued for the other console if the strip's direction allows. `heldSince`: the
+   * push was held (see `deferred`) from that `changeClock` tick on.
    */
-  private carry(side: SyncSide, change: WingSyncChange, at: number): void {
+  private carry(side: SyncSide, change: WingSyncChange, at: number, heldSince?: number): void {
     if (this.stopped || !this.sync?.enabled) return;
     const resolved = this.resolvePush(side, change.path);
     if (!resolved) return;
@@ -1244,6 +1339,15 @@ export class WingSyncEngine extends EventEmitter {
       // pushes in order, so it applied the move before our write, which then overwrote it. The
       // console holds our value, the other console's: carrying the move would swap the two. The
       // move is lost, though: a resync is asked for.
+      this.counters.conflicts++;
+      this.flagResync(side, "conflict");
+      return;
+    }
+    if (heldSince !== undefined && (this.writtenAt[side].get(change.path) ?? 0) > heldSince) {
+      // Held, then sync wrote the key to this console (the other console's move, carried meanwhile):
+      // that write landed over the move, so the console holds the other's value. Carried now, the
+      // move would swap the two (regression: both moved within the hold, each ended with the other's
+      // value, no resync). The move is lost: a resync is asked for.
       this.counters.conflicts++;
       this.flagResync(side, "conflict");
       return;
@@ -1589,6 +1693,8 @@ export class WingSyncEngine extends EventEmitter {
     // Each of those reversals was a console pushing right after our write to it: both push back.
     this.pushesBack.A = true;
     this.pushesBack.B = true;
+    this.silent.A = false;
+    this.silent.B = false;
     this.flagResync("A", "paused-key");
     this.flagResync("B", "paused-key");
     this.recordError(
@@ -1784,6 +1890,7 @@ export class WingSyncEngine extends EventEmitter {
     const now = this.now();
     const live = list.filter((w) => {
       if (this.alive(w, now)) return true;
+      this.weighAnswer(side, w, now);
       if (w.at === null) this.flagResync(side, "write-failed");
       return false;
     });
@@ -1882,14 +1989,27 @@ export class WingSyncEngine extends EventEmitter {
   private classifyPush(side: SyncSide, path: string, value: number | string, sticky: boolean): PushClass {
     const list = this.liveWrites(side, path);
     if (list.length === 0) return { verdict: "move" };
-    let index = list.findIndex((w) => exactlyEqual(w.value, value));
+    // On a console not seen to push back, an exact match is an echo only as soon as an echo comes: a
+    // console that answers our writes at all does so at once (the first answer teaches `pushesBack`).
+    // Later, it is the operator setting that value again (regression: going back, half a second
+    // after, to the value a write had set was dropped as its echo, the two consoles left apart).
+    const echoNow = this.now();
+    let index = list.findIndex((w) => exactlyEqual(w.value, value) && (this.pushesBack[side] || w.uncertain || this.isPrompt(w, echoNow)));
     // Within echo tolerance but not exact: on a console seen to push back, its echo; on one not
     // (yet), possibly an operator's nudge of a fraction of a step: a possible reaction, held.
     const close = index < 0 ? list.findIndex((w) => syncEchoMatches(w.value, value, path)) : -1;
-    if (close >= 0 && this.pushesBack[side]) index = close;
+    const byTolerance = close >= 0 && this.pushesBack[side];
+    if (byTolerance) index = close;
     if (index < 0) {
       const now = this.now();
-      const reaction = close >= 0 ? close : list.findIndex((w) => this.isReaction(w, value, path, sticky, now));
+      // On a console not seen to push back, a value within echo tolerance is a possible reaction only
+      // as soon as a reaction comes (isReaction's window): later, it is the operator's move. And a
+      // write is answered once: a push after the possible reaction to it is held is a move
+      // (regression: an operator's nudge right after the console's own take on our write, held in
+      // its place, then dropped with it once the console was seen to push back).
+      const open = (w: WrittenValue) => this.pushesBack[side] || !w.answered;
+      const promptClose = close >= 0 && (this.pushesBack[side] || (this.isPrompt(list[close] as WrittenValue, now) && open(list[close] as WrittenValue)));
+      const reaction = promptClose ? close : list.findIndex((w) => open(w) && this.isReaction(w, value, path, sticky, now));
       const keepInFlight = () => {
         const kept = list.filter((w) => w.at === null);
         if (kept.length === 0) this.written[side].delete(path);
@@ -1900,9 +2020,14 @@ export class WingSyncEngine extends EventEmitter {
         return { verdict: "move" };
       }
       const reactedTo = list[reaction] as WrittenValue;
-      const inFlight = reactedTo.at === null;
+      // Any write of the key in flight, not only the one it was taken for: the console pushes in
+      // order, so this push came before that write landed over it (regression: a nudge within
+      // tolerance of an older acked write, while a newer one was in flight, was carried once held,
+      // and the newer write left the two consoles apart without a resync).
+      const inFlight = list.some((w) => w.at === null);
       for (const x of list) if (x.at === null) x.disturbed = true;
       if (!this.pushesBack[side]) {
+        reactedTo.answered = true;
         keepInFlight();
         return { verdict: "maybe", inFlight, seq: reactedTo.seq };
       }
@@ -1921,7 +2046,12 @@ export class WingSyncEngine extends EventEmitter {
     }
     if (rest.length === 0) this.written[side].delete(path);
     else this.written[side].set(path, rest);
-    return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt };
+    return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt, ...(byTolerance ? { close: true } : {}) };
+  }
+
+  /** Whether a push now comes while `w` is in flight or at most SYNC_NEAR_REACTION_MS after its ack. */
+  private isPrompt(w: WrittenValue, now: number): boolean {
+    return w.at === null || now - w.at <= SYNC_NEAR_REACTION_MS;
   }
 
   /**
@@ -1986,6 +2116,11 @@ export class WingSyncEngine extends EventEmitter {
     sub.handle.close();
     delete this.subscriptions[side];
   }
+}
+
+/** A value that varies continuously (a level, a frequency), not a switch, a choice or a count: matching one exactly by chance is rare. */
+function isContinuous(path: string, value: number | string): boolean {
+  return parseDumpNumber(value) !== null && findParamMeta(pathToTemplate(path))?.type !== "int";
 }
 
 /**

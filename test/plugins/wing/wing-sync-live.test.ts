@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
 import { parseStoredWingConfig, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import {
+  SYNC_ECHO_SETTLE_MS,
   SYNC_IN_FLIGHT_MAX_MS,
   SYNC_REACTION_HOLD_MS,
   SYNC_TRIPPED_MEMORY_MS,
@@ -1296,5 +1297,139 @@ describe("wing sync (fifth review)", () => {
     await engine.initialSync();
     expect(await reason()).to.equal(null);
     engine.stop();
+  });
+});
+
+// The fifth review's fuzz failed now and then in a full `npm test` run (a loaded event loop shifts
+// when acks land against the operators' moves): each case below is one such run, on the hand-driven
+// clock, and failed before the fix with the two consoles apart and needsResync false.
+describe("wing sync (fuzz under load): any divergence comes with needsResync", () => {
+  const CFG = { direction: "both", scopes: ["fader", "mute", "eq", "dyn"], strips: [{ kind: "ch", a: 1 }] };
+  const KEYS = ["/ch/1/fdr", "/ch/1/mute", "/ch/1/eq/1g", "/ch/1/dyn/thr"];
+  const grid = (v: Value) => Number((Math.round((Number(v) - 0.025) / 0.05) * 0.05 + 0.025).toFixed(4));
+
+  async function rig(master: "A" | "B", echo: boolean, roundB = false) {
+    const r = setup({ ...CFG, master }, { debounceMs: 2 });
+    for (const c of [r.A, r.B]) {
+      c.echo = echo;
+      for (const k of KEYS) c.state.set(k, k.endsWith("mute") ? 0 : -10);
+    }
+    if (roundB) r.B.storeAs = (p, v) => (p.endsWith("/fdr") ? grid(v) : v);
+    await r.engine.initialSync();
+    await r.engine.status({ compare: true });
+    return r;
+  }
+
+  /** Where the consoles ended, and the flag: apart (beyond B's own rounding) only with needsResync. */
+  async function settle({ engine, A, B }: Awaited<ReturnType<typeof rig>>, roundB = false) {
+    await wait(SYNC_REACTION_HOLD_MS + 50);
+    await engine.flushPending();
+    const status = await engine.status({ compare: false });
+    engine.stop();
+    const apart = KEYS.filter((k) => {
+      const [a, b] = [A.state.get(k), B.state.get(k)];
+      return a !== b && !(roundB && k.endsWith("/fdr") && b === grid(a as Value));
+    });
+    return { apart, status, a: (k: string) => A.state.get(k), b: (k: string) => B.state.get(k) };
+  }
+
+  it("a console's own take on our write, held, then the write taken as answered when it is seen to push back: a later move near it is not its echo", async () => {
+    const r = await rig("A", true, true);
+    r.A.operator("/ch/1/fdr", -10.15); // B stores -10.125, pushed while the write is in flight: held
+    await wait(20);
+    r.A.operator("/ch/1/dyn/thr", -9.95); // B's prompt echo: it pushes back, the held push was its take
+    await wait(20);
+    r.advance(400); // well within the echo window of the fader write
+    r.B.operator("/ch/1/fdr", -10.175); // B's operator, within echo tolerance of -10.15
+    await wait(20);
+    const { apart, status, a } = await settle(r, true);
+    expect(apart, `needsResync ${status.needsResync}`).to.deep.equal([]);
+    expect(a("/ch/1/fdr")).to.equal(-10.175);
+  });
+
+  it("a push near an older acked write while a newer one is in flight is a conflict, not a move carried later", async () => {
+    const r = await rig("A", false);
+    r.B.operator("/ch/1/dyn/thr", -9.9);
+    await wait(20); // A holds -9.9, acked
+    r.A.latency = 40;
+    r.B.operator("/ch/1/dyn/thr", -10);
+    await wait(10); // the write of -10 to A is in flight
+    r.A.operator("/ch/1/dyn/thr", -9.95); // within echo tolerance of the acked -9.9; -10 lands over it
+    const { apart, status, a, b } = await settle(r);
+    expect([a("/ch/1/dyn/thr"), b("/ch/1/dyn/thr")]).to.deep.equal([-10, -10]);
+    expect(apart).to.deep.equal([]);
+    expect([status.needsResync, status.resyncReason]).to.deep.equal([true, "conflict"]);
+  });
+
+  it("a held move the other console's move was written over meanwhile is lost (a conflict), not carried to swap the two", async () => {
+    const r = await rig("A", false);
+    r.A.operator("/ch/1/fdr", -9.6);
+    await wait(20); // B holds -9.6, acked
+    r.B.operator("/ch/1/fdr", -9.65); // right after, near it: a possible reaction, held
+    await wait(20);
+    r.A.operator("/ch/1/fdr", -9.75); // carried to B, over B's held move
+    const { apart, status, a, b } = await settle(r);
+    expect([a("/ch/1/fdr"), b("/ch/1/fdr")]).to.deep.equal([-9.75, -9.75]);
+    expect(apart).to.deep.equal([]);
+    expect([status.needsResync, status.resyncReason]).to.deep.equal([true, "conflict"]);
+  });
+
+  it("on a console not seen to push back, going back a while later to a value a write set is a move, not that write's echo", async () => {
+    const r = await rig("B", false);
+    r.B.operator("/ch/1/dyn/thr", -10.05);
+    await wait(20);
+    r.B.operator("/ch/1/dyn/thr", -9.9);
+    await wait(20); // A was written -10.05, then -9.9
+    r.advance(300);
+    r.A.operator("/ch/1/dyn/thr", -10.05);
+    await wait(SYNC_ECHO_SETTLE_MS + 30);
+    r.A.operator("/ch/1/dyn/thr", -9.9);
+    await wait(20);
+    const { apart, status, b } = await settle(r);
+    expect(apart, `needsResync ${status.needsResync}`).to.deep.equal([]);
+    expect(b("/ch/1/dyn/thr")).to.equal(-9.9);
+  });
+
+  it("an operator pressing the mute just written is no echo: it does not teach that the console pushes back", async () => {
+    const r = await rig("A", false);
+    r.A.operator("/ch/1/mute", 1);
+    await wait(20);
+    r.B.operator("/ch/1/mute", 1); // at once, by chance
+    r.A.operator("/ch/1/dyn/thr", -10.5);
+    await wait(20);
+    r.advance(300);
+    r.B.operator("/ch/1/dyn/thr", -10.45); // within echo tolerance of the write, a while after it
+    await wait(20);
+    const { apart, status, a } = await settle(r);
+    expect(apart, `needsResync ${status.needsResync}`).to.deep.equal([]);
+    expect(a("/ch/1/dyn/thr")).to.equal(-10.45);
+  });
+
+  it("two nudges right after two writes, taken for reactions: once a write goes unanswered, the console does not push back and a resync is asked for", async () => {
+    const r = await rig("A", false);
+    r.A.operator("/ch/1/fdr", -10.1);
+    await wait(20);
+    r.B.operator("/ch/1/fdr", -10.15); // a possible reaction, held
+    r.A.operator("/ch/1/eq/1g", -9.5);
+    await wait(20);
+    r.B.operator("/ch/1/eq/1g", -9.45); // a second, to a later write: taken as "it pushes back"
+    await wait(20);
+    r.A.operator("/ch/1/dyn/thr", -20);
+    await wait(20); // never answered
+    r.advance(1000);
+    const { apart, status } = await settle(r);
+    expect(apart).to.deep.equal(["/ch/1/fdr", "/ch/1/eq/1g"]);
+    expect([status.needsResync, status.resyncReason]).to.deep.equal([true, "conflict"]);
+  });
+
+  it("a second push for one write, after the console's own take on it was held, is a move: never dropped with it", async () => {
+    const r = await rig("A", true, true);
+    r.A.operator("/ch/1/fdr", -10.05); // B stores -10.025, pushed in flight: held
+    await wait(20);
+    r.B.operator("/ch/1/fdr", -10.075); // B's operator, right after
+    r.A.operator("/ch/1/dyn/thr", -9.95); // B's prompt echo: it pushes back
+    await wait(20);
+    const { apart, status } = await settle(r, true);
+    expect(apart, `needsResync ${status.needsResync}`).to.deep.equal([]);
   });
 });
