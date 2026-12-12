@@ -58,11 +58,16 @@ export interface WingSyncPausedKey {
   until: string;
 }
 
+/** Why console B may have drifted (what "Needs resync" is about). Absent on older servers. */
+export type WingSyncResyncReason = "not-compared" | "peer-outage" | "write-failed" | "conflict" | "paused-key" | "console-replaced";
+
 export interface WingSyncStatus {
   enabled: boolean;
   master: SyncSide;
   /** Console B may have drifted (it was unreachable while A changed). The peer's own flag is the older place for it. */
   needsResync?: boolean;
+  /** Why a resync is needed; null when none. Absent on older servers (the hint then falls back to generic copy). */
+  resyncReason?: WingSyncResyncReason | null;
   peer: {
     host: string;
     port: number;

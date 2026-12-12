@@ -4649,6 +4649,17 @@ label.json-schema-form__field--checkbox {
 
 .sync-issue__save {
   margin-top: 0.6rem;
+  min-height: 44px;
+}
+
+.sync-issue:focus {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+/* An error the operator's save has resolved: history, not a live fault. */
+.sync-resolved {
+  color: var(--text-muted);
 }
 
 .sync-dialog__note {
@@ -4704,7 +4715,7 @@ label.json-schema-form__field--checkbox {
   align-items: baseline;
   gap: 0.2rem 0.5rem;
   min-width: 0;
-  margin: 0.45rem 0 0;
+  margin: 0 0 0.45rem;
   font-size: 0.9rem;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -5185,9 +5196,13 @@ html {
     max-height: 20dvh;
     overflow: hidden;
     padding-block: 0.35rem;
+    /* Bottom-aligned: the buttons keep their place when the text beside them grows to 2-3 lines. */
+    align-items: flex-end;
   }
 
+  /* The text comes first in the DOM (it grows upward in portrait); side by side the buttons stay on the left. */
   .sync-actions__row {
+    order: -1;
     flex: none;
     flex-wrap: nowrap;
   }
@@ -5207,11 +5222,6 @@ html {
   }
 }
 
-/* Portrait: the status line always keeps its one-line slot, so a message appearing never makes the bar grow
-   (and the switch and buttons never move under a thumb). The alert line is the exception: a failure may need room. */
-@media (orientation: portrait) {
-  .sync-bar__line:not(.sync-bar__alert) {
-    display: flow-root; /* contains the paragraph's top margin, so the reserved height is the real height */
-    min-height: 2rem;
-  }
-}
+/* The bar is anchored at the bottom: the buttons are its last child, the text sits above them, so a message
+   (a failed OFF, a save error) makes the bar grow UPWARD and the switch never moves under a thumb. No line is
+   reserved in advance: an empty line takes no room. */

@@ -10,6 +10,7 @@ import {
   skippedOffNote,
   repeatedSuffix,
   resyncHint,
+  stillRejectedText,
   secondsLeft,
   activeStripCount,
   addStrip,
@@ -327,6 +328,30 @@ describe("sync status additions", () => {
     expect(resyncHint({ compared: false, differs: false, afterOutage: true })).to.match(/changed while disconnected/u);
     expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.equal("The compare found differences: use Sync now… to bring console B back in step.");
     expect(resyncHint({ compared: true, differs: false, afterOutage: true })).to.match(/consoles match/u);
+  });
+
+  it("resyncHint names the server's reason and falls back to the generic copy without one", () => {
+    const base = { compared: false, differs: false, afterOutage: false } as const;
+    const copy: Record<string, string> = {
+      "not-compared": "Consoles have not been compared yet: run Compare, then Sync now.",
+      "peer-outage": "Console B was unreachable: run Compare, then Sync now.",
+      "write-failed": "A write to a console failed: run Compare, then Sync now.",
+      conflict: "Both consoles changed the same control at once: run Compare, then Sync now.",
+      "paused-key": "A control was paused after a loop was detected: run Compare, then Sync now.",
+      "console-replaced": "Console A was replaced: run Compare, then Sync now.",
+    };
+    for (const [reason, text] of Object.entries(copy)) {
+      expect(resyncHint({ ...base, reason: reason as never })).to.equal(text);
+    }
+    expect(resyncHint({ ...base, afterOutage: true, reason: null })).to.match(/changed while disconnected/u);
+    expect(resyncHint({ ...base, afterOutage: true })).to.match(/changed while disconnected/u);
+    // A compare's own result still wins over the reason.
+    expect(resyncHint({ compared: true, differs: true, afterOutage: false, reason: "conflict" })).to.match(/found differences/u);
+    expect(resyncHint({ compared: true, differs: false, afterOutage: false, reason: "conflict" })).to.match(/consoles match/u);
+  });
+
+  it("stillRejectedText says the save did not clear the server's rejection", () => {
+    expect(stillRejectedText("peerHost is empty")).to.match(/^Saved, but the server still rejects these settings: /u);
   });
 
   it("configIssueText is null when empty, else the sentence with the reason", () => {

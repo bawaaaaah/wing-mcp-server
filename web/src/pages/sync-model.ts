@@ -8,6 +8,7 @@ import type {
   WingSyncConfig,
   WingSyncPausedKey,
   WingSyncReport,
+  WingSyncResyncReason,
   WingSyncStrip,
   WingSyncStripStatus,
 } from "../api/sync-types.js";
@@ -318,13 +319,32 @@ export function statusNeedsResync(status: { needsResync?: boolean; peer: { needs
   return (status.needsResync ?? status.peer.needsResync) === true;
 }
 
-/** The hint under "Needs resync": the first time (nothing compared yet) reads differently from after an outage. */
-export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean }): string {
+const RESYNC_REASON_TEXT: Record<WingSyncResyncReason, string> = {
+  "not-compared": "Consoles have not been compared yet: run Compare, then Sync now.",
+  "peer-outage": "Console B was unreachable: run Compare, then Sync now.",
+  "write-failed": "A write to a console failed: run Compare, then Sync now.",
+  conflict: "Both consoles changed the same control at once: run Compare, then Sync now.",
+  "paused-key": "A control was paused after a loop was detected: run Compare, then Sync now.",
+  "console-replaced": "Console A was replaced: run Compare, then Sync now.",
+};
+
+/**
+ * The hint under "Needs resync". After a compare it says what the compare found; before one it names the
+ * server's reason when it sent one, else the first time (nothing compared yet) reads differently from after an outage.
+ */
+export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean; reason?: WingSyncResyncReason | null }): string {
   if (opts.differs) return "The compare found differences: use Sync now… to bring console B back in step.";
   if (opts.compared) return "Compared: the consoles match. Sync now only if you want to write A over B anyway.";
+  const known = opts.reason ? RESYNC_REASON_TEXT[opts.reason] : undefined;
+  if (known) return known;
   return opts.afterOutage
     ? "Console B changed while disconnected: run Compare, then Sync now."
     : "Consoles have not been compared yet: run Compare, then Sync now.";
+}
+
+/** What the card says when a repair was saved but the server still reports the same kind of rejection. */
+export function stillRejectedText(issue: string): string {
+  return `Saved, but the server still rejects these settings: ${humaniseSyncText(issue.trim())}`;
 }
 
 /** The sticky settings warning: one sentence, the server's reason after it. */

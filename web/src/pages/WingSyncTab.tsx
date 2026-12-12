@@ -31,6 +31,7 @@ import {
   repeatedSuffix,
   differPhrase,
   sameAsConfigIssue,
+  stillRejectedText,
   skippedOffNote,
   resyncHint as resyncHintText,
   compareTotals,
@@ -116,6 +117,13 @@ export function WingSyncTab(): JSX.Element {
   const [offQueued, setOffQueued] = useState(false);
   // ...and whether it waits for a save (the line says "after the save") or only for an ON request.
   const [offAfterSave, setOffAfterSave] = useState(false);
+  // ON was tapped during a save: it waits for it (the switch shows ON, busy).
+  const [onWait, setOnWait] = useState(false);
+  // ON was tapped while an OFF was in flight: the OFF finishes, then the ON runs (and asks its usual question).
+  const [onQueued, setOnQueued] = useState(false);
+  // A repair of rejected settings was saved: the old "last sync error" is then resolved, not current.
+  const [repair, setRepair] = useState<{ at: number; issue: string } | null>(null);
+  const issueRef = useRef<HTMLElement>(null);
   const save = useSaveWingSyncConfig();
   const live = useSaveWingSyncConfig();
   const compare = useWingSyncCompare();
@@ -130,8 +138,10 @@ export function WingSyncTab(): JSX.Element {
   const offQueuedRef = useRef(false);
   /** The queued OFF made the pending save give up (its edits stay on screen, unsaved). */
   const abandonedRef = useRef(false);
-  /** A turn-ON is under way (an OFF tapped now queues behind it instead of being dropped). */
-  const turningOnRef = useRef(false);
+  /** Which request the switch is running: a tap that arrives meanwhile queues behind it or cancels the queued one. */
+  const inFlightRef = useRef<"on" | "off" | null>(null);
+  /** ON was tapped while an OFF was in flight (the ref the loop in setLive reads without awaiting). */
+  const onQueuedRef = useRef(false);
   /** The last save failed with an error (not a declined dialog): an OFF then says the edits were not saved. */
   const saveFailedRef = useRef(false);
   const hasData = overview.data !== undefined;
@@ -188,9 +198,17 @@ export function WingSyncTab(): JSX.Element {
   const problemList = syncProblems(draft);
   const problems = problemList.map((p) => p.message);
   const peerState = status.peer.state;
-  const liveBusy = offQueued || live.isPending;
-  // What the switch shows: an OFF that was tapped counts at once, even while a save is still in flight.
-  const liveOn = offQueued ? false : live.isPending && live.variables ? live.variables.config.enabled : saved.enabled;
+  const liveBusy = offQueued || onWait || onQueued || live.isPending;
+  // What the switch shows is the operator's LAST tap, even while a save or a request is still in flight.
+  const liveOn = onQueued
+    ? true
+    : offQueued
+      ? false
+      : onWait
+        ? true
+        : live.isPending && live.variables
+          ? live.variables.config.enabled
+          : saved.enabled;
 
   function change(next: WingSyncConfig): void {
     setNotice(null);
@@ -285,13 +303,30 @@ export function WingSyncTab(): JSX.Element {
     setEdits((current) => (current !== null && JSON.stringify(current) !== JSON.stringify(sent) ? current : null));
     resetCompare();
     setComparedAt(null);
-    setNotice("Saved.");
-    // Focus stays on Save (it is aria-disabled now): never hand it to a control that acts without asking,
-    // such as the Live sync switch, where a stray Enter would turn the sync off. The line below says "Saved.".
+    // A repair of rejected settings: the server decides whether it is repaired, so look at what it says now.
+    const issueBefore = configIssueText(overview.data?.status.configIssue) !== null ? (overview.data?.status.configIssue ?? "") : null;
+    let issueAfter: string | null = null;
+    if (issueBefore !== null) {
+      try {
+        const fresh = await overview.refetch();
+        issueAfter = configIssueText(fresh.data?.status.configIssue) !== null ? (fresh.data?.status.configIssue ?? "") : null;
+      } catch {
+        issueAfter = issueBefore;
+      }
+      if (issueAfter === null) setRepair({ at: Date.now(), issue: issueBefore });
+    }
+    setNotice(issueAfter !== null ? stillRejectedText(issueAfter) : "Saved.");
+    // Focus never falls to <body>. Still rejected: on the warning card, which says why. Otherwise on Save (it is
+    // aria-disabled now): never hand it to a control that acts without asking, such as the Live sync switch, where a
+    // stray Enter would turn the sync off. The line below says "Saved.".
     window.setTimeout(() => {
+      if (issueAfter !== null && issueRef.current) {
+        issueRef.current.focus({ preventScroll: false });
+        return;
+      }
       const active = document.activeElement;
-      if (!active || active === document.body) saveRef.current?.focus({ preventScroll: true });
-    }, 0);
+      if (!active || active === document.body || !active.isConnected) saveRef.current?.focus({ preventScroll: true });
+    }, 30);
   }
 
   /**
@@ -302,35 +337,58 @@ export function WingSyncTab(): JSX.Element {
    */
   async function setLive(enabled: boolean): Promise<void> {
     if (liveBusyRef.current) {
-      // OFF during an ON request is never dropped: it waits for the ON, then turns the sync off.
-      if (!enabled && turningOnRef.current && !offQueuedRef.current) {
-        offQueuedRef.current = true;
-        setOffAfterSave(false);
-        setOffQueued(true);
+      // The last tap wins and none is dropped. During an ON request: OFF queues behind it, ON cancels a queued OFF.
+      // During an OFF: ON queues behind it (asking its usual question once the OFF is done), OFF cancels that.
+      if (inFlightRef.current === "off") {
+        onQueuedRef.current = enabled;
+        setOnQueued(enabled);
+      } else {
+        offQueuedRef.current = !enabled;
+        setOffAfterSave(savingRef.current !== null);
+        setOffQueued(!enabled);
       }
       return;
     }
     liveBusyRef.current = true;
     setNotice(null);
     try {
-      if (enabled) {
-        turningOnRef.current = true;
-        await turnOn();
-        // No await between this check and the end of the call: a tap cannot slip in unseen.
-        const queued = offQueuedRef.current;
-        turningOnRef.current = false;
-        if (queued) await turnOff();
-      } else await turnOff();
+      let next: boolean | null = enabled;
+      while (next !== null) {
+        if (next) {
+          inFlightRef.current = "on";
+          if (savingRef.current) setOnWait(true);
+          await turnOn();
+          setOnWait(false);
+          // No await between this check and the end of the step: a tap cannot slip in unseen.
+          const queuedOff = offQueuedRef.current;
+          next = queuedOff ? false : null;
+        } else {
+          inFlightRef.current = "off";
+          const turnedOff = await turnOff();
+          inFlightRef.current = null;
+          const queuedOn = onQueuedRef.current;
+          onQueuedRef.current = false;
+          setOnQueued(false);
+          offQueuedRef.current = false;
+          setOffQueued(false);
+          setOffAfterSave(false);
+          // An OFF that failed leaves the sync on, which is what the queued ON wanted anyway.
+          next = queuedOn && turnedOff ? true : null;
+        }
+      }
     } finally {
-      turningOnRef.current = false;
+      inFlightRef.current = null;
       liveBusyRef.current = false;
       offQueuedRef.current = false;
+      onQueuedRef.current = false;
       setOffQueued(false);
       setOffAfterSave(false);
+      setOnWait(false);
+      setOnQueued(false);
     }
   }
 
-  async function turnOff(): Promise<void> {
+  async function turnOff(): Promise<boolean> {
     offQueuedRef.current = true;
     setOffAfterSave(savingRef.current !== null);
     setOffQueued(true);
@@ -341,7 +399,7 @@ export function WingSyncTab(): JSX.Element {
       // An OFF always succeeds: for a body the server finds invalid it answers with its current settings, turned off.
       answered = (await live.mutateAsync({ config: next, confirm: true })).config;
     } catch {
-      return; // the error is shown in the bar; the switch goes back to what the server has
+      return false; // the error is shown in the bar; the switch goes back to what the server has
     }
     setEdits((current) => (current ? { ...current, enabled: false } : current));
     resetCompare();
@@ -358,11 +416,15 @@ export function WingSyncTab(): JSX.Element {
             ? "Live sync is off. Your edits were not saved."
             : "Live sync is off.",
     );
+    return true;
   }
 
   async function turnOn(): Promise<void> {
     abandonedRef.current = false;
     await savingRef.current;
+    setOnWait(false);
+    // An OFF tapped while this waited for the save wins: no question is asked for an ON nobody wants any more.
+    if (offQueuedRef.current) return;
     const base = latestConfig() ?? saved;
     const next = { ...base, enabled: true };
     const bad = syncProblems(next);
@@ -403,7 +465,9 @@ export function WingSyncTab(): JSX.Element {
     problems.length > 0
       ? "Fix the problems before saving, comparing or syncing."
       : dirty
-        ? "Save your changes before comparing or syncing."
+        ? save.isPending
+          ? "Saving…"
+          : "Save your changes before comparing or syncing."
         : !saved.enabled
           ? "Turn Live sync on to compare or sync."
           : stale
@@ -420,7 +484,7 @@ export function WingSyncTab(): JSX.Element {
   const emphasiseCompare = needsResync && canAct && comparedAt === null && !quiet;
   const emphasiseSync = canAct && !quiet && !emphasiseCompare && !(compareStrips !== null && !compareDiffers);
   const afterOutage = status.peer.error !== null || peerState === "error";
-  const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage });
+  const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage, reason: status.resyncReason });
   const issue = configIssueText(status.configIssue);
 
   const liveError = live.isError ? plainError(live.error) : null;
@@ -452,13 +516,17 @@ export function WingSyncTab(): JSX.Element {
   const lineText =
     problems.length > 0
       ? null
-      : offQueued
+      : onQueued
+        ? "Turning live sync off, then on again…"
+        : offQueued
         ? offAfterSave
           ? "Turning live sync off after the save…"
           : "Turning live sync off…"
-        : turningOn
-          ? "Turning live sync on…"
-          : notice ?? (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : tail);
+        : onWait
+          ? "Turning live sync on after the save…"
+          : turningOn
+            ? "Turning live sync on…"
+            : notice ?? (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : tail);
   const announce =
     problems.length > 0 && first
       ? `${problems.length === 1 ? "1 problem" : `${problems.length} problems`}: ${first.message}`
@@ -485,7 +553,7 @@ export function WingSyncTab(): JSX.Element {
         </p>
       )}
       {issue && (
-        <section className="sync-warning sync-issue" aria-label="Saved sync settings were invalid">
+        <section ref={issueRef} tabIndex={-1} className="sync-warning sync-issue" aria-label="Saved sync settings were invalid">
           <p>
             <strong>{issue}</strong>
           </p>
@@ -518,7 +586,7 @@ export function WingSyncTab(): JSX.Element {
           </ul>
         </section>
       )}
-      <ConnectionCard draft={draft} status={status} stale={stale} needsResync={needsResync} resyncHint={resyncHint} onChange={change} />
+      <ConnectionCard repair={repair} draft={draft} status={status} stale={stale} needsResync={needsResync} resyncHint={resyncHint} onChange={change} />
       <SettingsCard draft={draft} onChange={change} />
       <StripsCard
         draft={draft}
@@ -531,6 +599,38 @@ export function WingSyncTab(): JSX.Element {
       />
 
       <section ref={barRef} id="sync-actions" tabIndex={-1} className="card sync-actions" aria-label="Sync actions">
+        {/* The text sits ABOVE the buttons: the bar is anchored at the bottom of the screen, so a message growing
+            pushes the bar up and never moves the switch and buttons under a thumb. */}
+        {/* A failure wraps onto as many lines as it needs (never cut, never wider than the screen): a short
+            sentence first, the detail smaller. */}
+        <div className="sync-bar__line sync-bar__alert" role="alert">
+          {alert && (
+            <p className="error" title={alert.raw ?? alert.detail}>
+              <span className="sync-alert__lead">{alert.lead}</span> <span className="sync-alert__detail">{alert.detail}</span>
+            </p>
+          )}
+        </div>
+        {/* The visible line is plain text; what a screen reader hears is a calmer copy (see AnnouncedStatus). */}
+        <div className="sync-bar__line">
+          {!alert && problems.length > 0 && first && (
+            <p>
+              {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
+              <span className="sync-bar__text">
+                <button type="button" className="sync-link" onClick={() => focusField(first.field)}>
+                  {first.message}
+                </button>
+              </span>
+              {problems.length > 1 && <span className="sync-bar__more">+{problems.length - 1} more</span>}
+            </p>
+          )}
+          {!alert && problems.length === 0 && lineText && (
+            <p title={lineText}>
+              {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
+              <span className="sync-bar__text">{lineText}</span>
+            </p>
+          )}
+        </div>
+        <AnnouncedStatus text={alert ? "" : announce} />
         <div className="sync-actions__row">
           <Switch checked={liveOn} label="Live sync" busy={liveBusy} panic onChange={(next) => void setLive(next)} />
           {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
@@ -583,36 +683,6 @@ export function WingSyncTab(): JSX.Element {
             {syncSelectedLabel(syncList.length, offSelected)}
           </button>
         </div>
-        {/* A failure wraps onto as many lines as it needs (never cut, never wider than the screen): a short
-            sentence first, the detail smaller. */}
-        <div className="sync-bar__line sync-bar__alert" role="alert">
-          {alert && (
-            <p className="error" title={alert.raw ?? alert.detail}>
-              <span className="sync-alert__lead">{alert.lead}</span> <span className="sync-alert__detail">{alert.detail}</span>
-            </p>
-          )}
-        </div>
-        {/* The visible line is plain text; what a screen reader hears is a calmer copy (see AnnouncedStatus). */}
-        <div className="sync-bar__line">
-          {!alert && problems.length > 0 && first && (
-            <p>
-              {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
-              <span className="sync-bar__text">
-                <button type="button" className="sync-link" onClick={() => focusField(first.field)}>
-                  {first.message}
-                </button>
-              </span>
-              {problems.length > 1 && <span className="sync-bar__more">+{problems.length - 1} more</span>}
-            </p>
-          )}
-          {!alert && problems.length === 0 && lineText && (
-            <p title={lineText}>
-              {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
-              <span className="sync-bar__text">{lineText}</span>
-            </p>
-          )}
-        </div>
-        <AnnouncedStatus text={alert ? "" : announce} />
       </section>
 
       {preview && <SyncPreviewDialog request={preview} onClose={closePreview} />}
@@ -667,7 +737,8 @@ function Switch({
   buttonRef?: React.Ref<HTMLButtonElement>;
 }): JSX.Element {
   // The label is fixed; aria-checked carries the state (a changing label would be announced as a new control).
-  const locked = busy === true && !(panic === true && checked);
+  // A panic switch is never locked: every tap is the operator's newest intent and the caller queues it.
+  const locked = busy === true && panic !== true;
   return (
     <button
       type="button"
@@ -676,6 +747,7 @@ function Switch({
       aria-checked={checked}
       aria-disabled={locked ? true : undefined}
       className="sync-switch"
+      aria-busy={busy ? true : undefined}
       onClick={() => {
         if (!locked) onChange(!checked);
       }}
@@ -700,6 +772,7 @@ function ErrorText({ message }: { message: string }): JSX.Element {
 }
 
 function ConnectionCard({
+  repair,
   draft,
   status,
   stale,
@@ -707,6 +780,7 @@ function ConnectionCard({
   resyncHint,
   onChange,
 }: {
+  repair: { at: number; issue: string } | null;
   draft: WingSyncConfig;
   status: WingSyncStatus;
   stale: boolean;
@@ -719,6 +793,11 @@ function ConnectionCard({
   const peer = status.peer;
   // The server also files a rejected saved config as the last error: say it once, in the warning card.
   const lastError = status.lastError && sameAsConfigIssue(status.configIssue, stripLastErrorPrefix(status.lastError.message)) ? null : status.lastError;
+  // The error that was the rejected settings, from before the operator's repair was saved: resolved, not current.
+  const resolvedAt =
+    lastError && repair && !status.configIssue && sameAsConfigIssue(repair.issue, stripLastErrorPrefix(lastError.message)) && new Date(lastError.at).getTime() <= repair.at
+      ? repair.at
+      : null;
   const [now, setNow] = useState(() => Date.now());
   const pausedAny = (status.pausedKeys ?? []).length > 0;
   // A pause lasts seconds: tick while one is listed so the countdown (and its end) shows without a refetch.
@@ -818,7 +897,13 @@ function ConnectionCard({
                 {lastError.edge ? ` · ${humaniseSyncText(lastError.edge)}` : ""}
                 {lastError.strip ? ` · ${lastError.strip}` : ""}
               </span>{" "}
-              <ErrorText message={stripLastErrorPrefix(lastError.message)} />
+              {resolvedAt !== null ? (
+                <span className="sync-resolved">
+                  {stripLastErrorPrefix(lastError.message)} <strong>(resolved by your save at {formatClock(resolvedAt)})</strong>
+                </span>
+              ) : (
+                <ErrorText message={stripLastErrorPrefix(lastError.message)} />
+              )}
               {repeatedSuffix(lastError.repeated) && (
                 <>
                   {" "}
