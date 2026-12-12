@@ -40,11 +40,12 @@ import { RtaSpectrum } from "../components/RtaSpectrum.js";
 import { ConsoleOfflineBanner } from "../components/ConsoleOffline.js";
 import { WingAutoEqTab } from "./WingAutoEqTab.js";
 import { WingBridgeTab } from "./WingBridgeTab.js";
+import { WingSyncTab } from "./WingSyncTab.js";
 import { WingIdentityTab } from "./WingIdentityTab.js";
 import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
 
-type Tab = "mixer" | "identity" | "config" | "meters" | "autoeq" | "scenes" | "media" | "presets" | "bridge" | "patch";
+type Tab = "mixer" | "identity" | "config" | "meters" | "autoeq" | "scenes" | "media" | "presets" | "bridge" | "sync" | "patch";
 
 const TABS: [Tab, string][] = [
   ["mixer", "Mixer"],
@@ -56,6 +57,7 @@ const TABS: [Tab, string][] = [
   ["media", "Media"],
   ["presets", "Presets"],
   ["bridge", "Bridge"],
+  ["sync", "Sync"],
   ["patch", "Patch"],
 ];
 const TAB_IDS = TABS.map(([id]) => id);
@@ -167,6 +169,7 @@ export function WingPage(): JSX.Element {
       {tab === "media" && <WingMediaTab />}
       {tab === "presets" && <WingPresetsTab />}
       {tab === "bridge" && <WingBridgeTab />}
+      {tab === "sync" && <WingSyncTab />}
       {tab === "patch" && <WingPatchTab />}
       </div>
     </div>

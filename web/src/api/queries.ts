@@ -1960,3 +1960,47 @@ export function useSetBridgeSafes(): UseMutationResult<BridgeStatus, Error, Brid
     apiFetch<BridgeStatus>("/api/plugins/wing/bridge/safes", { method: "POST", body: JSON.stringify(body) }),
   );
 }
+
+// --- Two-console sync ----------------------------------------------------------------------------
+// Types live in sync-types.ts (no DOM imports, so the unit tests can load them).
+
+export type * from "./sync-types.js";
+import type { WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport } from "./sync-types.js";
+
+const SYNC_QUERY_KEY = ["wing-sync"];
+
+export function useWingSync(): UseQueryResult<WingSyncOverview> {
+  return useQuery({
+    queryKey: SYNC_QUERY_KEY,
+    queryFn: () => apiFetch<WingSyncOverview>("/api/plugins/wing/sync"),
+    refetchInterval: 3000,
+  });
+}
+
+/** GET with ?compare=1: reads both consoles, so it runs on demand rather than on the poll. */
+export function useWingSyncCompare(): UseMutationResult<WingSyncOverview, Error, void, unknown> {
+  return useMutation({ mutationFn: () => apiFetch<WingSyncOverview>("/api/plugins/wing/sync?compare=1") });
+}
+
+export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncConfig }, Error, WingSyncConfig, unknown> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (config: WingSyncConfig) =>
+      apiFetch<{ config: WingSyncConfig }>("/api/plugins/wing/sync/config", { method: "PUT", body: JSON.stringify(config) }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
+    },
+  });
+}
+
+export function useWingSyncNow(): UseMutationResult<WingSyncReport, Error, WingSyncNowRequest, unknown> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: WingSyncNowRequest) =>
+      apiFetch<WingSyncReport>("/api/plugins/wing/sync/now", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: (_report, body) => {
+      if (!body.dryRun) void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY });
+    },
+  });
+}

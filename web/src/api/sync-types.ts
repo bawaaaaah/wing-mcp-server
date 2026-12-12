@@ -1,0 +1,98 @@
+// --- Two-console sync ----------------------------------------------------------------------------
+// Mirrors WingSyncConfigSchema (wing-config.ts) and WingSyncStatus / WingSyncReport (wing-sync.ts).
+
+export type SyncScope =
+  | "eq" | "dyn" | "gate" | "filters" | "preamp" | "name" | "color" | "icon" | "inserts" | "fader" | "pan" | "mute" | "sends" | "mains";
+export type SyncStripKind = "ch" | "aux" | "bus" | "main" | "mtx";
+export type SyncDirection = "toSlave" | "toMaster" | "both";
+export type SyncStripDirection = SyncDirection | "off";
+export type SyncEdge = "A->B" | "B->A";
+export type SyncSide = "A" | "B";
+
+export interface WingSyncStrip {
+  kind: SyncStripKind;
+  a: number;
+  b?: number;
+  enabled?: boolean;
+  direction: "inherit" | SyncStripDirection;
+  scopes: "inherit" | SyncScope[];
+}
+
+export interface WingSyncConfig {
+  enabled: boolean;
+  peerHost: string;
+  peerOscPort: number;
+  master: SyncSide;
+  direction: SyncDirection;
+  scopes: SyncScope[];
+  syncAll: boolean;
+  strips: WingSyncStrip[];
+}
+
+export interface WingSyncStripStatus {
+  kind: SyncStripKind;
+  a: number;
+  b: number;
+  direction: SyncStripDirection;
+  edges: SyncEdge[];
+  scopes: SyncScope[];
+  origin: "strip" | "syncAll" | "none";
+  inSync?: number;
+  outOfSync?: number;
+  differing?: string[];
+  error?: string;
+}
+
+export interface WingSyncStatus {
+  enabled: boolean;
+  master: SyncSide;
+  peer: {
+    host: string;
+    port: number;
+    state: "disabled" | "connecting" | "connected" | "error";
+    lastActivityAt: string | null;
+    error: string | null;
+  };
+  consoleAttached: boolean;
+  peerAttached: boolean;
+  counters: Record<string, number>;
+  lastError: { at: string; message: string; edge?: SyncEdge; strip?: string } | null;
+  strips: WingSyncStripStatus[];
+}
+
+export interface WingSyncOverview {
+  config: WingSyncConfig | null;
+  status: WingSyncStatus;
+}
+
+export interface WingSyncKeyDiff {
+  key: string;
+  current: number | string | null;
+  next: number | string;
+}
+
+export interface WingSyncStripReport {
+  kind: SyncStripKind;
+  a: number;
+  b: number;
+  edge: SyncEdge | null;
+  scopes: SyncScope[];
+  changed: WingSyncKeyDiff[];
+  status: string;
+  error?: string;
+}
+
+export interface WingSyncReport {
+  dryRun: boolean;
+  ok: boolean;
+  totalChanged: number;
+  strips: WingSyncStripReport[];
+}
+
+export interface WingSyncNowRequest {
+  edge?: SyncEdge;
+  dryRun?: boolean;
+  strips?: { kind: SyncStripKind; a: number }[];
+  confirm?: boolean;
+}
+
