@@ -157,7 +157,9 @@ describe("Sync tab model", () => {
     expect(riskySyncChanges(CONFIG, { ...CONFIG, enabled: false, master: "B" })).to.deep.equal([]);
     expect(riskySyncChanges(CONFIG, { ...CONFIG, direction: "both" })[0]).to.match(/A ⇄ B/);
     expect(riskySyncChanges(CONFIG, { ...CONFIG, syncAll: true })[0]).to.match(/Sync all turns on.*48 strips/);
-    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq"] })[0]).to.match(/EQ/);
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq", "dyn", "gate", "filters", "name"] })[0]).to.match(/Default scopes change.*Name/);
+    // narrowing the default scopes follows less, so it is not flagged
+    expect(riskySyncChanges(CONFIG, { ...CONFIG, scopes: ["eq"] })).to.deep.equal([]);
   });
 
   it("flags enabling sync, with the strips and edges it starts", () => {

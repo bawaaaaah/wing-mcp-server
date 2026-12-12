@@ -244,7 +244,7 @@ export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): s
           : `Sync all turns off: only the ${strips} listed will be kept in step.`,
       );
     }
-    if (saved.scopes.join() !== next.scopes.join()) {
+    if (next.scopes.some((sc) => !saved.scopes.includes(sc))) {
       const names = (c: readonly SyncScope[]): string => c.map((s) => SCOPE_LABEL[s]).join(", ") || "nothing";
       const audible = next.scopes.filter((sc) => AUDIBLE_SCOPES.includes(sc) && !saved.scopes.includes(sc));
       lines.push(
