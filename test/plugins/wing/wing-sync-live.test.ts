@@ -11,6 +11,7 @@ import {
   SYNC_IN_FLIGHT_MAX_MS,
   SYNC_REACTION_HOLD_MS,
   SYNC_TRIPPED_MEMORY_MS,
+  SYNC_UNANSWERED_MS,
   syncEchoMatches,
   syncFaderStepDb,
   syncValuesEqual,
@@ -1540,6 +1541,43 @@ describe("wing sync (sixth review)", () => {
     advance(5000);
     B.operator("/ch/1/eq/5g", 1); // any push of B
     expect(written.B.size).to.equal(0);
+    engine.stop();
+  });
+
+  it("5: a write left unanswered is weighed SYNC_UNANSWERED_MS after its ack, with no push or status needed", async () => {
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
+    B.echo = false;
+    const silent = (engine as unknown as { silent: Record<"A" | "B", boolean> }).silent;
+    A.operator("/ch/1/eq/1g", 3);
+    await wait(30);
+    expect(silent.B).to.equal(false);
+    await wait(SYNC_UNANSWERED_MS + 50);
+    expect(silent.B).to.equal(true);
+    engine.stop();
+  });
+
+  it("5: a check that cleared the resync flag also clears the doubt: a later unanswered write asks for no resync", async () => {
+    // Regression: pushes not carried on the strength of "B pushes back" (here B's own take on a
+    // fader write) were still doubted after a clean compare: a later unanswered write raised a
+    // "conflict" resync with nothing lost.
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 10 });
+    B.storeAs = (p, v) => (p.endsWith("/fdr") ? Number((Math.round((Number(v) - 0.025) / 0.05) * 0.05 + 0.025).toFixed(4)) : v);
+    for (const c of [A, B]) c.latency = 2;
+    A.operator("/ch/1/eq/1g", 3); // B's exact prompt echo: it pushes back
+    await wait(40);
+    A.operator("/ch/1/fdr", -5); // B stores -4.975: its own take, not carried back (doubtful)
+    await wait(40);
+    B.operator("/ch/1/fdr", -5.025);
+    await wait(SYNC_UNANSWERED_MS + 400);
+    let status = await engine.status({ compare: true });
+    expect([A.state.get("/ch/1/fdr"), B.state.get("/ch/1/fdr")]).to.deep.equal([-5.025, -5.025]);
+    expect(status.needsResync, "a clean compare").to.equal(false);
+    B.echo = false; // from now on B leaves our writes unanswered
+    A.operator("/ch/1/eq/1g", 4);
+    await wait(SYNC_UNANSWERED_MS + 200);
+    status = await engine.status({ compare: false });
+    expect(B.state.get("/ch/1/eq/1g")).to.equal(4);
+    expect([status.needsResync, status.resyncReason]).to.deep.equal([false, null]);
     engine.stop();
   });
 });

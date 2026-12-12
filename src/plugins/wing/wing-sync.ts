@@ -63,8 +63,9 @@ import { parseDumpNumber } from "./wing-value-codec.js";
  *   conflict (as is a held push that a write of the key landed over meanwhile). There, a write is
  *   answered once (a second push for it is a move), a match is an echo or a reaction only as soon as
  *   one comes, and an echo of a switch or a choice (a mute) teaches nothing. A console seen to leave a
- *   write unanswered (SYNC_UNANSWERED_MS) does not push back, whatever was learned: if pushes were
- *   not carried on the strength of it meanwhile, a resync is asked for.
+ *   write unanswered (weighed SYNC_UNANSWERED_MS after its ack) does not push back, whatever was
+ *   learned: if pushes were not carried on the strength of it since the last verified check, a
+ *   resync is asked for.
  *   A push taken for a reaction while our write is in flight never sets what the console holds.
  * - Writes that throw (timeout, socket) may still have been applied: their values stay echo
  *   candidates (for `uncertainEchoMs`, until the console pushes a move of the key), what the console
@@ -770,6 +771,11 @@ export class WingSyncEngine extends EventEmitter {
    * a resync is asked for then.
    */
   private readonly doubtful: Record<SyncSide, boolean> = { A: false, B: false };
+  /**
+   * Per console: weighs its acked writes once SYNC_UNANSWERED_MS is over (`noteSilentWrites`), so a
+   * console leaving a write unanswered is known as `silent` then, not only at its next push or status.
+   */
+  private readonly weighTimers: Partial<Record<SyncSide, ReturnType<typeof setTimeout>>> = {};
   private writeSeq = 0;
   /** Loop breaker: per "stripId|key", the side last written and the recent loop-like reversals in a row. */
   private readonly bounces = new Map<string, { lastTarget: SyncSide; streak: number[] }>();
@@ -1015,6 +1021,7 @@ export class WingSyncEngine extends EventEmitter {
     if (this.errorTimer) clearTimeout(this.errorTimer);
     this.errorTimer = null;
     this.suppressedErrors = 0;
+    for (const side of ["A", "B"] as const) this.clearWeighTimer(side);
     this.attach("A", null);
     this.attach("B", null);
   }
@@ -1354,6 +1361,10 @@ export class WingSyncEngine extends EventEmitter {
     this.resync.A = false;
     this.resync.B = false;
     this.resyncReason = null;
+    // A verified check: whatever was not carried on the strength of `pushesBack` before it is in
+    // step now; a console later turning out silent loses nothing that came before.
+    this.doubtful.A = false;
+    this.doubtful.B = false;
   }
 
   /** The synced strip and dump key a push of `side` is about, or null when sync does not carry it. */
@@ -2015,6 +2026,30 @@ export class WingSyncEngine extends EventEmitter {
         this.known[target].delete(path);
       } else if (!consumed) this.known[target].set(path, entry.value);
     }
+    if (remembered.length > 0) this.scheduleWeigh(target, now + SYNC_UNANSWERED_MS + 1);
+  }
+
+  /** Weighs `side`'s acked writes at `at` (`noteSilentWrites`) unless a weigh is already due by then. */
+  private scheduleWeigh(side: SyncSide, at: number): void {
+    if (this.stopped || this.weighTimers[side]) return;
+    const timer = setTimeout(() => {
+      if (this.weighTimers[side] !== timer) return;
+      delete this.weighTimers[side];
+      if (this.stopped) return;
+      this.noteSilentWrites(side);
+      // Writes acked since this was scheduled: weighed when their own time is over.
+      let next = Infinity;
+      for (const list of this.written[side].values())
+        for (const w of list) if (w.at !== null && !w.checked && !w.uncertain) next = Math.min(next, w.at + SYNC_UNANSWERED_MS + 1);
+      if (next < Infinity) this.scheduleWeigh(side, next);
+    }, Math.max(0, at - this.now()));
+    timer.unref?.();
+    this.weighTimers[side] = timer;
+  }
+
+  private clearWeighTimer(side: SyncSide): void {
+    clearTimeout(this.weighTimers[side]);
+    delete this.weighTimers[side];
   }
 
   /**
