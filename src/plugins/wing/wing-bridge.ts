@@ -253,6 +253,8 @@ export interface BridgeRefusal {
 export const IDENTIFY_HOLD_MS = 5000;
 /** While a needed MAC is unknown, the ARP table is asked again this often (it is a minute otherwise). */
 const MAC_RETRY_MS = 1000;
+/** ARP lookups that must all come back empty before the status warns that MACs cannot be read here. */
+const MAC_LOOKUPS_BEFORE_WARNING = 3;
 const IDENTITY_REFRESH_MS = 60_000;
 
 /**
@@ -287,6 +289,8 @@ export class WingBridge {
   private peerMeterLinger: NodeJS.Timeout | null = null;
   private peerSubscription: WingSubscriptionHandle | null = null;
   private readonly macResolver = new MacResolver();
+  /** Looks up again the clients whose MAC a profile needs and is not known (see updateMacRecheck). */
+  private macRecheck: NodeJS.Timeout | null = null;
   /**
    * Identities by "ip|user agent", looked up once (MAC from ARP) and refreshed after a minute (see identify). Capped
    * (least recently used dropped): the key is client-supplied, so a flood of user agents can't grow it.
@@ -366,6 +370,8 @@ export class WingBridge {
       void this.resolveInserts();
     }
     if (next.enabled) this.lastActiveRouting = routingViewOfSettings(next);
+    else for (const side of Object.values(this.sides)) this.clearSourcesRetry(side);
+    this.updateMacRecheck();
     const route = routingKey(next);
     if (route !== this.routingKeyInUse) {
       this.routingKeyInUse = route;
@@ -440,6 +446,8 @@ export class WingBridge {
     side.resolveGeneration += 1;
     side.insertGeneration += 1;
     this.clearSourcesRetry(side);
+    // A new client starts afresh: the backoff earned by the previous one says nothing about it.
+    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
     if (client) {
       client.on("push", this.onPeerPush);
       try {
@@ -637,6 +645,51 @@ export class WingBridge {
     return needsMac ? null : { ip: client.address, mac: null, model };
   }
 
+  /**
+   * While the bridge is on and a profile keys on MAC, the connected clients whose MAC is not known
+   * yet are looked up again every MAC_RETRY_MS, whether or not they send anything: an OSC app that
+   * was refused (MAC unknown) and then stays quiet is served as soon as its MAC shows up in the ARP
+   * table, not at its next message. Nothing is sent to the device to make it appear.
+   */
+  private updateMacRecheck(): void {
+    const wanted = !!this.settings?.enabled && this.needsMac();
+    if (!wanted) {
+      this.stopMacRecheck();
+      return;
+    }
+    if (this.macRecheck) return;
+    this.macRecheck = setInterval(() => this.recheckUnknownMacs(), MAC_RETRY_MS);
+    this.macRecheck.unref?.();
+  }
+
+  private stopMacRecheck(): void {
+    if (this.macRecheck) clearInterval(this.macRecheck);
+    this.macRecheck = null;
+  }
+
+  private recheckUnknownMacs(): void {
+    const clients = [
+      ...(this.osc?.getClients() ?? []).map((c) => ({ address: c.address, userAgent: undefined as string | undefined })),
+      ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined })),
+    ];
+    for (const client of clients) {
+      const entry = this.identities.get(identityKey(client));
+      // identify() asks ARP again once the last answer is older than MAC_RETRY_MS.
+      if (!entry?.identity || entry.identity.mac === null) this.identify(client);
+    }
+  }
+
+  /** See BridgeStatus.warnings: MAC lookups that never find anything while a profile needs one. */
+  private macWarnings(): string[] {
+    if (!this.needsMac()) return [];
+    const { lookups, found } = this.macResolver.stats;
+    if (lookups < MAC_LOOKUPS_BEFORE_WARNING || found > 0) return [];
+    return [
+      `a profile is keyed on MAC address, but none of this server's ${lookups} ARP lookups found one: the devices may be on another subnet, behind NAT, ` +
+        "or this server cannot read its ARP table (/proc/net/arp, or the arp tool). Devices those profiles route to another console are refused; key them on IP instead.",
+    ];
+  }
+
   /** Re-routes every connected client (OSC re-pointed, native let go when its console changed). */
   private recheckRoutes(): void {
     this.osc?.recheckRoutes();
@@ -751,7 +804,7 @@ export class WingBridge {
       consoles: { A: consoleStatus("A"), B: consoleStatus("B") },
       clients,
       recentBlocks: [...this.recentBlocks].reverse(),
-      warnings: bridgeWarnings(s),
+      warnings: [...bridgeWarnings(s), ...this.macWarnings()],
       lastError: this.lastError,
     };
   }
@@ -767,6 +820,12 @@ export class WingBridge {
   async close(): Promise<void> {
     this.attachClient(null);
     this.attachPeerClient(null);
+    this.stopMacRecheck();
+    // A patch read still running (or a retry due) must not land, nor schedule another, once closed.
+    for (const side of Object.values(this.sides)) {
+      side.resolveGeneration += 1;
+      this.clearSourcesRetry(side);
+    }
     this.oscKey = "";
     this.nativeKeyInUse = "";
     this.discoveryKeyInUse = "";
@@ -1015,7 +1074,8 @@ export class WingBridge {
     this.rebuildRules();
     // Console B booted after the server, or is not answering yet: its whole /io/in stays refused
     // until every patch is known, so ask again (backing off) rather than wait for a re-patch.
-    if (side.id === "B" && resolved.size < wanted.length && this.usesB() && side.client) this.scheduleSourcesRetry(side);
+    // Only while the bridge is on: off (or closed), nothing would use what the retries read.
+    if (side.id === "B" && resolved.size < wanted.length && this.usesB() && side.client && this.settings?.enabled) this.scheduleSourcesRetry(side);
     else {
       this.clearSourcesRetry(side);
       side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
@@ -1028,6 +1088,7 @@ export class WingBridge {
     side.sourcesRetryMs = Math.min(delay * 2, SOURCES_RETRY_MAX_MS);
     side.sourcesRetry = setTimeout(() => {
       side.sourcesRetry = null;
+      if (!this.settings?.enabled) return;
       void this.resolveSources(side.id);
     }, delay);
     side.sourcesRetry.unref?.();
@@ -1291,8 +1352,12 @@ export class WingBridgeShowModeGateError extends WingValueError {
   constructor(readonly reasons: string[]) {
     const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
     super(
-      `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
-        "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
+      reasons.some((r) => r.startsWith("console A moved"))
+        ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
+          `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). ` +
+            "Turn show mode off or the bridge off to move console A, then turn it back on."
+        : `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
+            "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
     );
   }
 }

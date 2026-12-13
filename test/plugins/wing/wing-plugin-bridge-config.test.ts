@@ -308,6 +308,28 @@ describe("WingPlugin bridge config", () => {
     expect(store.stored().bridgeEnabled).to.equal(false);
   });
 
+  it("lets a profile's safes be edited while B has lost its host: only routing edits are refused", async () => {
+    const mon = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" };
+    const keys = { id: "keys", name: "Keys", match: { ip: "10.0.0.8" }, mode: "safes", console: "A" };
+    await plugin.setConfig({ ...store.stored(), sync: { enabled: false, peerHost: "10.0.0.2" }, bridgeProfiles: [mon, keys] });
+    // B's host cleared from the Sync settings: allowed (its devices are turned away).
+    await plugin.setConfig({ ...store.stored(), sync: { ...store.stored().sync, peerHost: "" } });
+    const edited = { ...keys, name: "Keyboards", safes: { ...store.stored().bridgeProfiles[1].safes, ch: [4] } };
+    await plugin.setConfig({ ...store.stored(), bridgeProfiles: [mon, edited] });
+    expect(store.stored().bridgeProfiles[1]).to.deep.include({ name: "Keyboards" });
+    let refused: unknown = null;
+    await plugin.setConfig({ ...store.stored(), bridgeProfiles: [mon, { ...edited, console: "B" }] }).catch((err: unknown) => (refused = err));
+    expect(String(refused)).to.match(/Console B is the Sync settings' second console/);
+  });
+
+  it("in show mode, tells how to move console A when its host changes with the bridge on", async () => {
+    await plugin.setConfig({ ...store.stored(), showMode: true });
+    let refused: unknown = null;
+    await plugin.setConfig({ ...store.stored(), host: "127.0.0.2" }).catch((err: unknown) => (refused = err));
+    expect(String(refused)).to.match(/turn show mode off or the bridge off to move console A/i);
+    expect(store.stored().host).to.equal("127.0.0.1");
+  });
+
   it("refuses a config the bridge cannot run with, leaving the saved one alone", async () => {
     const result = await mcp.callTool({ name: "wing_bridge_configure", arguments: { oscPort: store.stored().oscPort } });
     expect(result.isError).to.equal(true);

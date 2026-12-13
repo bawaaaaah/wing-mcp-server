@@ -3,6 +3,7 @@
 // its model, which the app's WebView sends in its User-Agent ("... Android 16; SM-X700 Build/...").
 
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import type { BridgeProfile } from "./wing-config.js";
 
 export interface ClientIdentity {
@@ -40,10 +41,45 @@ export function parseArpOutput(output: string): string | null {
 
 export type ArpLookup = (ip: string) => Promise<string>;
 
-const runArp: ArpLookup = (ip) =>
+/**
+ * The line of a Linux `/proc/net/arp` table naming `ip` (columns: IP address, HW type, Flags, HW
+ * address, Mask, Device), or "" when it is not there. An incomplete entry lists 00:00:00:00:00:00,
+ * which parseArpOutput does not take for a device.
+ */
+export function procNetArpLine(table: string, ip: string): string {
+  for (const line of table.split("\n").slice(1)) {
+    if (line.trim().split(/\s+/)[0] === ip) return line;
+  }
+  return "";
+}
+
+const execArp: ArpLookup = (ip) =>
   new Promise((resolve) => {
     execFile("arp", ["-n", ip], { timeout: 2000 }, (_err, stdout) => resolve(String(stdout ?? "")));
   });
+
+/**
+ * The system's ARP lookup: on Linux the kernel's table is read from `/proc/net/arp` (no process
+ * started, cheap enough for the once-a-second retry while a MAC is awaited); `arp -n` only where
+ * that file cannot be read (another OS, a sandbox hiding /proc).
+ */
+export function systemArpLookup(deps: { platform?: NodeJS.Platform; readTable?: () => Promise<string>; exec?: ArpLookup } = {}): ArpLookup {
+  const platform = deps.platform ?? process.platform;
+  const readTable = deps.readTable ?? (() => readFile("/proc/net/arp", "utf8"));
+  const exec = deps.exec ?? execArp;
+  return async (ip) => {
+    if (platform === "linux") {
+      let table: string | null = null;
+      try {
+        table = await readTable();
+      } catch {
+        table = null;
+      }
+      if (table !== null) return procNetArpLine(table, ip);
+    }
+    return exec(ip);
+  };
+}
 
 const MAC_CACHE_MS = 60_000;
 /** "Not in the ARP table" is kept only briefly: the entry usually appears as soon as the device talks. */
@@ -104,9 +140,11 @@ export class MacResolver {
   private readonly cache: LruMap<string, { mac: string | null; at: number }>;
   /** Lookups running, by IP; each is removed when it settles (arp runs with a 2 s timeout). */
   private readonly inFlight = new Map<string, Promise<string | null>>();
+  /** ARP lookups made (not answered from the cache), and how many of them found a MAC. */
+  readonly stats = { lookups: 0, found: 0 };
 
   constructor(
-    private readonly arp: ArpLookup = runArp,
+    private readonly arp: ArpLookup = systemArpLookup(),
     cacheLimit = IDENTITY_CACHE_LIMIT,
   ) {
     this.cache = new LruMap(cacheLimit);
@@ -131,6 +169,8 @@ export class MacResolver {
         mac = null;
       }
       this.cache.set(ip, { mac, at: Date.now() });
+      this.stats.lookups += 1;
+      if (mac) this.stats.found += 1;
       return mac;
     })().finally(() => this.inFlight.delete(ip));
     this.inFlight.set(ip, lookup);

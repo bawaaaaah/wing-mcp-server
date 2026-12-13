@@ -72,7 +72,9 @@ device is first identified (a few milliseconds, when a profile keys on MAC), its
 let through.
 
 How identities are kept: a device's MAC is read from the server's ARP table when it is first seen and
-refreshed every minute (every second while a profile needs it and it is not known). A MAC once known is
+refreshed every minute (every second while a profile needs it and it is not known — for every connected
+client, even one that sends nothing meanwhile). On Linux the table is read from `/proc/net/arp`, with no
+process started; elsewhere, or where that file cannot be read, from `arp -n`. A MAC once known is
 kept when a refresh finds nothing (the ARP entry aged out while the tablet was idle); only another MAC
 answering at that IP replaces it, as when DHCP hands the IP to another device. Identities are cached per
 IP and user agent (256 at most).
@@ -164,7 +166,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   protects A3 on A and A7 on B. The strip names in the profile editor are A's.
 - **Native apps.** The bridge opens one console connection per table, when a native app on that table
   connects, and keeps one node map per table (for the table's address it was built at: if B's address
-  changes, even while no tablet is on B, the map is dropped and rebuilt). A native session is tied to a
+  changes, even while no tablet is on B, the map is dropped and rebuilt; a map learned from the tablets'
+  own listings while nothing was safe is tied to the address the same way). A native session is tied to a
   table once the device is identified (MAC, model); until then its traffic is held (up to 5 s), then it
   is refused. This hold only happens while some device is routed to B: with everything on A, a tablet is
   served at once and only its writes wait for its profile, as with a single console.
@@ -173,14 +176,18 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   table depends on it is held for 5 s, then refused — never sent to the default table, which could be the
   wrong one. OSC apps are held the same way: nothing of theirs goes to any table meanwhile, and they hear
   no table's pushes. When an identity changes (the MAC appears, another device takes the IP), every
-  connected client is re-routed at once.
+  connected client is re-routed at once. The bridge sends nothing to a device to make its MAC appear:
+  an OSC app that only listens (or sends rarely) is looked up again every second on its own, and served
+  as soon as the server's ARP table has learned its MAC (from whatever traffic the system exchanges with
+  it). If no lookup ever finds a MAC while a profile keys on one, `warnings` says so.
 - **Fail closed.** If B is not set (no `sync.peerHost`) or cannot be reached, devices routed to B are
   refused (OSC writes are blocked with the reason, native sessions are closed): never served by A
   instead. A table that does not answer a connection within 2.5 s (unplugged, powered off) is given up
   on: its tablets are closed with "cannot reach console B" in the blocked list, and they reconnect and
   are routed afresh. A native write made while its table's connection is still opening is sent only if
   that takes under 2 s, otherwise dropped and counted as refused: a write never lands late on a table
-  that comes back. The same applies to table A. Saving a profile on B, or `bridgeDefaultConsole: "B"`,
+  that comes back. A write dropped that way is read back once the connection opens, so the tablet's
+  control snaps back to the table's value. The same applies to table A. Saving a profile on B, or `bridgeDefaultConsole: "B"`,
   without `sync.peerHost` is rejected while the bridge is on — from the bridge tools and routes and the
   plugin config alike — and allowed while it is off, so it can be prepared (turning the bridge on is then
   rejected until B has a host). Clearing `sync.peerHost` from the Sync settings later turns those devices
@@ -201,13 +208,18 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   would change table are listed in the reasons. Turning the bridge off is never gated. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. The same
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
-  Sync routes, and the plugin config. "Last ran with" is kept in memory: after a server restart, turning
-  the bridge on is not compared with anything.
+  Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
+  there it is refused with "turn show mode off or the bridge off to move console A" (the bridge tools
+  cannot change `host`).
 - **Status.** `wing_bridge_status`, `GET /api/plugins/wing/bridge` and the Bridge tab list each client's
   table (and why it is refused, if it is), and per table: its address, profiles, clients, native link,
-  node map and safes state. `warnings` flags setups that work but may not do what was meant: a profile
-  sending devices to the non-default table on their model only. WING-Q sends its model, OSC apps and
-  WING Edit do not, so on the same tablet WING-Q goes to that table and an OSC app to the default one.
+  node map and safes state. A table's native `lastError` is the last failure of its connection and is
+  cleared when it connects again; `notice` (`{ message, at }`) holds informational events kept apart
+  from failures ("console moved to …: its tablets were let go"). `warnings` flags setups that work but
+  may not do what was meant: a profile sending devices to the non-default table on their model only
+  (WING-Q sends its model, OSC apps and WING Edit do not, so on the same tablet WING-Q goes to that table
+  and an OSC app to the default one); and a profile keyed on MAC while none of the server's ARP lookups
+  has found a MAC (devices on another subnet or behind NAT, or no readable ARP table).
 
 Limits:
 
@@ -218,9 +230,18 @@ Limits:
 - No merging: buses, scenes and meters of the two tables are never combined. Keeping them in step is
   sync's job, not the bridge's.
 - B's native port is the server's `meterTcpPort` (the same as A's); B's OSC port is `sync.peerOscPort`.
-- Native connections: 8 at most from one address, 32 per table, 64 in all (tablets still being
-  identified included), so one host or a crowd on one table cannot lock the other table out. A WebSocket
-  message from a tablet is 1 MiB at most. OSC: 8 clients per address, 64 in all.
+- Native connections: 16 at most from one address, 32 per table, 64 in all (tablets still being
+  identified included), so one host or a crowd on one table cannot lock the other table out. Several
+  devices can share an address (behind NAT, a router or a Docker port mapping), hence the margin; past
+  it, that address's least recently active connection is closed for the new one (an app reconnecting
+  before its old socket timed out is never locked out), as OSC does. A WebSocket message from a tablet
+  is 1 MiB at most. OSC: 8 clients per address (the oldest let go past it), 64 in all.
+- Show mode's "last ran with" (the routing compared with when the bridge is turned back on) is kept in
+  memory only: after a server restart, turning the bridge on is not compared with anything. Not
+  persisted on purpose for now; confirm by hand after a restart if the routing was edited while off.
+- Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
+  is not gated in show mode, though it brings those devices live on B: until then they were refused, so
+  nothing moves from one table to the other. Intentional.
 
 Bench test (two consoles, or two `npm run fake-wing` on other ports):
 
@@ -243,6 +264,14 @@ Bench test (two consoles, or two `npm run fake-wing` on other ports):
    "MAC address unknown" — it never shows table A.
 7. Power B off, start the server, make a channel safe, then power B on: within 30 s B's safes state goes
    from "resolving" to "ready" in the Bridge tab (at once when a native app connects to B).
-8. Open 9 raw connections from one laptop (`nc <server> 2222` nine times): the ninth is closed, the
-   tablets keep working.
+8. Open 17 raw connections from one laptop (`nc <server> 2222` seventeen times): the first, idlest one
+   is closed, the seventeenth is served, the tablets keep working. Also count how many sockets WING-Q
+   opens per app instance (`ss -tn sport = :2222` on the server, one tablet connected, then after
+   leaving and reopening the app): if it opens several, or leaves old ones open, the per-address cap
+   must stay well above that.
+9. MAC-keyed profile on B and an OSC-only app (no WING-Q) on a device whose ARP entry has expired (or
+   was flushed: `ip neigh flush dev <if>`): the app is held, then refused, while the MAC is unknown.
+   Without touching the app, `ping` the device from the server: within about a second the app is
+   served by B. Note how long the MAC takes to appear without the ping (the bridge sends nothing to
+   make it appear), and whether `warnings` shows the ARP warning on a server that cannot read the table.
 

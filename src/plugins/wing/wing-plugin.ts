@@ -590,10 +590,12 @@ export class WingPlugin implements McpPlugin {
       // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
       const routingIssue = previous ? bridgeRoutingIssue(parsed) : null;
       if (previous && routingIssue !== null) {
+        // Only what decides routing: a profile's name or safes edited does not send anyone to B.
+        const routing = (c: WingConfig) => c.bridgeProfiles.map(({ id, match, console }) => ({ id, match, console }));
         const routingTouched =
           !previous.bridgeEnabled ||
           previous.bridgeDefaultConsole !== parsed.bridgeDefaultConsole ||
-          !isDeepStrictEqual(previous.bridgeProfiles, parsed.bridgeProfiles);
+          !isDeepStrictEqual(routing(previous), routing(parsed));
         if (routingTouched) throw new WingValueError(routingIssue);
       }
       // A box map or preset that is being changed must be sound; one already saved is left alone, so an

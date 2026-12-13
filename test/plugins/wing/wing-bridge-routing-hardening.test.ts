@@ -9,7 +9,7 @@ import { EventEmitter } from "node:events";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { MacResolver } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import { WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
+import { MAX_SESSIONS_PER_ADDRESS, WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
 import { WingBridgeOsc, type OscRoute } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { WingBridge, bridgeRoutingChangesNeedingConfirm, routingViewOfConfig, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
@@ -392,12 +392,12 @@ while True:
       await proxy.start();
       const clients: NativeTestClient[] = [];
       try {
-        for (let i = 0; i < 9; i += 1) clients.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3"));
+        for (let i = 0; i < MAX_SESSIONS_PER_ADDRESS + 1; i += 1) clients.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3"));
         await waitFor(() => clients.filter((c) => c.closed).length === 1, 2000, "one over the cap let go");
-        expect(proxy.getStatus().sessions.length).to.equal(8);
+        expect(proxy.getStatus().sessions.length).to.equal(MAX_SESSIONS_PER_ADDRESS);
         const other = await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.4");
         clients.push(other);
-        await waitFor(() => proxy.getStatus().sessions.length === 9, 2000, "another address served");
+        await waitFor(() => proxy.getStatus().sessions.length === MAX_SESSIONS_PER_ADDRESS + 1, 2000, "another address served");
         expect(other.closed).to.equal(false);
       } finally {
         for (const c of clients) c.close();
@@ -410,7 +410,8 @@ while True:
   describe("console B's input patches", () => {
     const settings = (): BridgeSettings =>
       ({
-        enabled: false,
+        // On (with no listener): B's patches are read again only while the bridge is on.
+        enabled: true,
         osc: false,
         native: false,
         oscPort: 0,
