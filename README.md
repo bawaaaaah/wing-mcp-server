@@ -74,7 +74,8 @@ relates to the environment variables — including the one thing that catches ev
 `WING_HOST` and friends only seed that file on the **first** boot and are ignored afterwards.
 
 [docs/bridge.md](docs/bridge.md) covers the bridge: tablets (WING-Q, Co-Pilot, WING Edit) and OSC apps
-connecting through this server instead of the console, with strips marked safe that they cannot change.
+connecting through this server instead of the console, with strips marked safe that they cannot change,
+and, with two consoles, each tablet routed to one of them by its profile.
 
 ## Connecting an MCP client
 

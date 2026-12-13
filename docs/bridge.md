@@ -131,3 +131,64 @@ whether changing a processing model renumbers the nodes under it (re-mapped in a
   Docker Desktop rewrites client addresses: not suitable.
 - **Console connections used.** The server's own OSC client and meter connection, plus one TCP connection
   while at least one native app is connected (closed 30 s after the last one leaves).
+  With a table B in use (see below), add for B: an OSC client (the same one sync uses, opened while sync
+  is on or any profile is routed to B), one TCP connection while a native app is on B (same 30 s
+  linger), and a meter connection while a native app on B streams meters.
+
+## Two consoles: one bridge, routed per tablet
+
+With two consoles on the network (table A, the server's own console `host`; table B, the second console
+set in the Sync tab as `sync.peerHost`), one bridge can serve both. Each device profile says which table
+it uses (`console: "A"` or `"B"`, set with the "Table" selector in the profile editor or
+`wing_bridge_set_profiles`), and `bridgeDefaultConsole` (`A` by default) serves devices no profile
+matches. Sync itself may stay off: the bridge only needs B's address.
+
+- **Everything goes to one table.** A device routed to B is served by B only: OSC reads, writes and
+  pushes, native tokens, the node map, readbacks, meters. It never sees a value from A, and A never
+  receives one of its writes. Pushes and native fan-out reach only the devices on the table they came
+  from.
+- **Safes are checked on the device's table.** Strip numbers are the same, but the input patch (used to
+  protect a safe channel's source) is read from that table: a safe channel patched to A3 on A and A7 on B
+  protects A3 on A and A7 on B. The strip names in the profile editor are A's.
+- **Native apps.** The bridge opens one console connection per table, when a native app on that table
+  connects, and keeps one node map per table. A native session is tied to a table once the device is
+  identified (MAC, model); until then its traffic is held (up to 5 s), then it is refused.
+- **Fail closed.** If B is not set (no `sync.peerHost`) or cannot be reached, devices routed to B are
+  refused (OSC writes are blocked with the reason, native sessions are closed): never served by A
+  instead. Saving a profile on B, or `bridgeDefaultConsole: "B"`, without `sync.peerHost` is rejected
+  while the bridge is on (allowed while it is off, so it can be prepared). Clearing `sync.peerHost` later
+  turns those devices away at once.
+- **Changing a table mid-session.** Changing a profile's table, the default table, or B's address
+  re-points the devices concerned: OSC clients get a fresh connection to the new table, native sessions
+  are closed so the app reconnects and resyncs on the new table.
+- **Show mode.** With `showMode` on, changing a profile's table, the default table, adding or removing a
+  profile not on the default table, or moving B while devices use it asks for confirmation (`confirm:
+  true` in the tools and routes, a dialog in the dashboard).
+- **Status.** `wing_bridge_status`, `GET /api/plugins/wing/bridge` and the Bridge tab list each client's
+  table (and why it is refused, if it is), and per table: its address, profiles, clients, native link,
+  node map and safes state.
+
+Limits:
+
+- A tablet sees one table at a time. To work on the other, change its profile (or use a second device).
+- Inputs differ per table: what is patched to a channel on A is not what is patched on B.
+- Native discovery shows one bridge, answering with A's name and serial; the table is picked by the
+  profile, not in the app.
+- No merging: buses, scenes and meters of the two tables are never combined. Keeping them in step is
+  sync's job, not the bridge's.
+- B's native port is the server's `meterTcpPort` (the same as A's); B's OSC port is `sync.peerOscPort`.
+
+Bench test (two consoles, or two `npm run fake-wing` on other ports):
+
+1. Set `sync.peerHost` to B (sync off), turn the bridge on with native apps, add two profiles: tablet 1
+   on A, tablet 2 on B.
+2. Connect WING-Q on both tablets to the bridge. Move a fader on each: only its own table moves; the
+   other tablet does not see it. Move a fader on each console's surface: only the tablet on that table
+   follows. Meters on each tablet follow its own table.
+3. Make channel 1 safe, patched differently on each table: on each tablet, a write to channel 1 and a
+   change of its input patch are refused, and the blocked list shows the right table.
+4. Unplug B (or clear `sync.peerHost`): tablet 2 is disconnected and refused, tablet 1 keeps working.
+   Plug B back: tablet 2 reconnects on B.
+5. With show mode on, move tablet 2's profile to A: the dashboard asks for confirmation; once confirmed,
+   tablet 2 reconnects and shows A.
+
