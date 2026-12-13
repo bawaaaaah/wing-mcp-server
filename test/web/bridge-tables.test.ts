@@ -71,7 +71,8 @@ describe("bridge tables (two consoles)", () => {
     expect(friendlyError(new TypeError("Failed to fetch"))).to.equal("Could not reach the server — nothing was changed");
     expect(friendlyError(Object.assign(new Error("boom"), { status: 0 }))).to.equal("Could not reach the server — nothing was changed");
     expect(friendlyError(new Error("console B is not set (sync.peerHost)"))).to.equal("Console B is not set");
-    expect(cleanDetail("x".repeat(100))).to.have.length(80);
+    expect(cleanDetail("word ".repeat(30))).to.match(/…$/);
+    expect(cleanDetail("connect ETIMEDOUT host:2222 (no answer for 30 seconds at all, really, truly)", 50)).to.equal("connect ETIMEDOUT host:2222…");
     expect(safesText({ configured: false, safesState: "none" })).to.equal("—");
     expect(safesText({ configured: true, safesState: "none" })).to.equal("no safes");
     expect(safesText({ configured: true, safesState: "resolving" })).to.equal("reading patch…");

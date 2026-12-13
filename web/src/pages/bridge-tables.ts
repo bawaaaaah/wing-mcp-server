@@ -48,7 +48,12 @@ export function cleanDetail(text: string, max = 80): string {
     .replace(/\s*\((?:[a-z]+\.[A-Za-z.]+)\)/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+  if (clean.length <= max) return clean;
+  // Cut at a word, and never inside an opened parenthesis.
+  const cut = clean.slice(0, max - 1);
+  const noParen = cut.replace(/\s*\([^)]*$/, "");
+  const head = noParen !== cut || /\s/.test(clean.charAt(max - 1)) ? noParen : noParen.replace(/\s+\S*$/, "");
+  return `${head}…`;
 }
 
 /** What an error reads as on screen: a network failure says nothing was changed; the rest is cleaned. */

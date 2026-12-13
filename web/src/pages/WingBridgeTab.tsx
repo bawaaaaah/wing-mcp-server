@@ -436,7 +436,12 @@ function TablesSection({ status }: { status: BridgeStatus }) {
                     <td role="cell" className="bridge-tables__host" data-label="Address">{side.configured ? side.host : <span className="error">not set</span>}</td>
                     <td role="cell" className="bridge-tables__status" data-label="Status">
                       <span className={`console-state console-state--${state.kind}`}>{state.text}</span>
-                      {state.detail && <small className={state.kind === "unreachable" ? "error" : undefined}> {state.detail}</small>}
+                      {state.detail && (
+                        <>
+                          {" "}
+                          <small className={state.kind === "unreachable" ? "error" : undefined}>{state.detail}</small>
+                        </>
+                      )}
                     </td>
                     <td role="cell" data-label="Apps">{side.clients}</td>
                     <td role="cell" data-label="Safes">{safesText(side)}</td>
