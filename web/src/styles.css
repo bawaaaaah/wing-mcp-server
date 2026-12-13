@@ -5351,3 +5351,73 @@ html {
 .confirm-dialog__message {
   overflow-wrap: anywhere;
 }
+
+.bridge-tab {
+  display: contents;
+}
+
+.bridge-tab .json-schema-form__field {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bridge-tab select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* Connected apps on portrait tablets: tighter cells and wrapping, so the table fits without a sideways scroll. */
+@media (max-width: 900px) {
+  .bridge-clients th,
+  .bridge-clients td {
+    padding: 0.5rem 0.35rem;
+  }
+
+  .bridge-clients {
+    font-size: 0.85rem;
+  }
+
+  .bridge-clients td {
+    overflow-wrap: anywhere;
+  }
+}
+
+.bridge-clients .client-app-cell small {
+  display: block;
+}
+
+.bridge-clients .client-app-cell,
+.bridge-clients .client-nowrap {
+  white-space: nowrap;
+}
+
+.bridge-clients td.client-app-cell,
+.bridge-clients td.client-nowrap {
+  overflow-wrap: normal;
+}
+
+.client-table-cell__host {
+  max-width: 5.5rem;
+}
+
+.client-table-cell__host {
+  max-width: 4rem;
+}
+
+.bridge-clients td:nth-child(3) {
+  min-width: 4.5rem;
+}
+
+.bridge-clients td:nth-child(4) {
+  min-width: 5.5rem;
+}
+
+.bridge-tab select {
+  box-sizing: border-box;
+  min-height: 44px;
+}
+
+.bridge-consoles .mixer-fade-actions {
+  align-items: flex-end;
+}

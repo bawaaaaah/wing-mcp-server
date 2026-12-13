@@ -138,14 +138,14 @@ export function WingBridgeTab(): JSX.Element {
   if (!status.data) return <></>;
 
   return (
-    <>
+    <div className="bridge-tab">
       <RoutingBanner status={status.data} />
       <BridgeStatusCard status={status.data} />
       <SafeStripsCard status={status.data} />
       <BridgeClientsCard status={status.data} onProfile={(client) => setDraft(profileFromClient(client, status.data.profiles, status.data.defaultConsole))} />
       <DeviceProfilesCard status={status.data} draft={draft} setDraft={setDraft} />
       <RecentBlocksCard status={status.data} />
-    </>
+    </div>
   );
 }
 
@@ -693,11 +693,11 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
         <p className="card-hint">No app has talked to the bridge recently.</p>
       ) : (
         <div className="table-scroll">
-          <table className="plugin-table">
+          <table className="plugin-table bridge-clients">
             <thead>
               <tr>
                 <th>App</th>
-                <th>Table</th>
+                <th>Console</th>
                 <th>Device</th>
                 <th>Rights</th>
                 <th>Writes</th>
@@ -713,7 +713,7 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
                 return (
                   <Fragment key={`${client.address}:${client.port}`}>
                     <tr className={refused ? "client-row client-row--refused" : "client-row"}>
-                      <td>
+                      <td className="client-app-cell">
                         {client.address}:{client.port} <small>{client.transport.toUpperCase()}</small>
                       </td>
                       <td className="client-table-cell">
@@ -731,8 +731,8 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
                       <td>{profileName(client.identity.profile)}</td>
                       <td>{client.writesForwarded}</td>
                       <td>{client.writesBlocked}</td>
-                      <td>{time(client.lastSeenAt)}</td>
-                      <td>
+                      <td className="client-nowrap">{new Date(client.lastSeenAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</td>
+                      <td className="client-nowrap">
                         {!client.identity.profile && (
                           <button type="button" onClick={() => onProfile(client)} title="Give this device its own rights">
                             Profile…
