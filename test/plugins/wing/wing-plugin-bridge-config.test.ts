@@ -219,6 +219,62 @@ describe("WingPlugin bridge config", () => {
     expect(health.detail?.bridge).to.deep.include({ enabled: true, oscListening: true, safes: 1 });
   });
 
+  it("reads a profile saved before two-console routing as console A, and the default console as A", async () => {
+    await plugin.setConfig({ ...store.stored(), bridgeProfiles: [{ id: "old", name: "Old", match: { ip: "10.0.0.9" }, mode: "safes" }] });
+    expect(store.stored().bridgeProfiles[0]).to.deep.include({ console: "A" });
+    expect(store.stored().bridgeDefaultConsole).to.equal("A");
+    expect((await callTool("wing_bridge_status", {})).consoles.B).to.deep.include({ configured: false, clients: 0, profiles: [] });
+  });
+
+  it("opens console B for the bridge with sync off, routes a device there, and lets it go when nothing uses B", async () => {
+    const consoleB = new WingMockServer();
+    consoleB.defineLeaf("/ch/2/name", "s", "B-Snare");
+    const { oscPort: peerOscPort } = await consoleB.start();
+    try {
+      await plugin.setConfig({ ...store.stored(), sync: { enabled: false, peerHost: "127.0.0.1", peerOscPort } });
+      const peerClient = () => (plugin as unknown as { peerClient: WingOscClient | null }).peerClient;
+      expect(peerClient()).to.equal(null);
+      const status = await callTool("wing_bridge_set_profiles", {
+        profiles: [{ id: "mon", name: "Monitors", match: { ip: "127.0.0.1" }, mode: "safes", console: "B" }],
+      });
+      expect(status.consoles.B).to.deep.include({ configured: true, host: "127.0.0.1", profiles: ["mon"] });
+      await waitUntil(() => peerClient() !== null);
+      expect((await readThroughBridge(bridgePort, "/ch/2/name"))[0]?.value).to.equal("B-Snare");
+      expect((await callTool("wing_bridge_status", {})).consoles.B.oscClient).to.equal("attached");
+      // Sync stays off: the shared client serves the bridge only.
+      const engine = (plugin as unknown as { syncEngine: { status(): Promise<{ peer: { state: string } }> } }).syncEngine;
+      expect((await engine.status()).peer.state).to.equal("disabled");
+
+      await callTool("wing_bridge_set_profiles", { mode: "remove", ids: ["mon"] });
+      await waitUntil(() => peerClient() === null);
+      expect((await readThroughBridge(bridgePort, "/ch/2/name"))[0]?.value).to.equal("Snare");
+    } finally {
+      await consoleB.stop();
+    }
+  });
+
+  it("asks for confirm in show mode before moving devices to another console, from the tools and the plugin config", async () => {
+    await plugin.setConfig({ ...store.stored(), showMode: true, sync: { enabled: false, peerHost: "10.0.0.2" } });
+    const mon = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" };
+    const refused = await mcp.callTool({ name: "wing_bridge_set_profiles", arguments: { profiles: [mon] } });
+    expect(refused.isError).to.equal(true);
+    expect(JSON.stringify(refused.content)).to.match(/new profile \\"Monitors\\" on console B.*confirm: true/);
+    expect(store.stored().bridgeProfiles).to.deep.equal([]);
+    await callTool("wing_bridge_set_profiles", { profiles: [mon], confirm: true });
+    expect(store.stored().bridgeProfiles[0]).to.deep.include({ console: "B" });
+    // A profile edit that keeps every device where it is needs no confirm.
+    await callTool("wing_bridge_set_profiles", { mode: "upsert", profiles: [{ ...mon, name: "Monitor desk" }] });
+
+    let gate: unknown = null;
+    await plugin.setConfig({ ...store.stored(), bridgeDefaultConsole: "B" }).catch((err: unknown) => (gate = err));
+    expect(String(gate)).to.match(/default console A -> B/);
+    expect(store.stored().bridgeDefaultConsole).to.equal("A");
+    // Moving console B while devices are routed to it is gated in the Sync route too.
+    const sync = await mcp.callTool({ name: "wing_sync_configure", arguments: { peerHost: "10.0.0.3" } });
+    expect(sync.isError).to.equal(true);
+    expect(JSON.stringify(sync.content)).to.match(/console B moved/);
+  });
+
   it("refuses a config the bridge cannot run with, leaving the saved one alone", async () => {
     const result = await mcp.callTool({ name: "wing_bridge_configure", arguments: { oscPort: store.stored().oscPort } });
     expect(result.isError).to.equal(true);

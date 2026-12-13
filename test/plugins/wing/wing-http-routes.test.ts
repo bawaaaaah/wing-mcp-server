@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
-import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingMeterClient } from "../../../src/plugins/wing/wing-meter-client.js";
 import { WingMicCalibrationStore } from "../../../src/plugins/wing/wing-mic-calibration-store.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT, MUTEGROUP_COUNT } from "../../../src/plugins/wing/wing-node-paths.js";
@@ -405,6 +405,38 @@ describe("WING REST routes", () => {
       expect((await send("PUT", "/bridge/safes", { mode: "toggle" })).status).to.equal(400);
       expect((await post("/bridge", { oscPort: 70000 })).status).to.equal(400);
       expect((await post("/bridge", {})).status).to.equal(422);
+    });
+
+    it("routes a profile to console B: needs the sync peer host while on, and confirm in show mode", async () => {
+      const mon = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" };
+      patchConfig({ bridgeEnabled: true });
+      const refused = await send("PUT", "/bridge/profiles", { profiles: [mon] });
+      expect(refused.status).to.equal(422);
+      expect(String(refused.body.error)).to.match(/peerHost/);
+      expect(currentConfig().bridgeProfiles).to.deep.equal([]);
+
+      // While the bridge is off it may be saved (as sync saves an empty peer while off).
+      patchConfig({ bridgeEnabled: false });
+      expect((await send("PUT", "/bridge/profiles", { profiles: [mon] })).status).to.equal(200);
+      expect(currentConfig().bridgeProfiles[0]).to.deep.include({ id: "mon", console: "B" });
+      // ...but turning the bridge on with it is refused until B has a host.
+      expect((await post("/bridge", { enabled: true })).status).to.equal(422);
+
+      patchConfig({ bridgeEnabled: true, showMode: true, sync: { ...WingSyncConfigSchema.parse({}), peerHost: "10.0.0.2" } });
+      const gated = await post("/bridge/profiles", { ...mon, console: "A" });
+      expect(gated.status).to.equal(403);
+      expect(gated.body.reasons).to.deep.equal(['profile "Monitors" console B -> A']);
+      expect((await post("/bridge/profiles", { ...mon, console: "A", confirm: true })).status).to.equal(200);
+      expect(currentConfig().bridgeProfiles[0]).to.deep.include({ console: "A" });
+      expect((await post("/bridge", { defaultConsole: "B" })).status).to.equal(403);
+      expect((await post("/bridge", { defaultConsole: "B", confirm: true })).status).to.equal(200);
+      expect(currentConfig().bridgeDefaultConsole).to.equal("B");
+      // Removing a profile whose devices then change console is gated too.
+      expect((await fetch(base + "/bridge/profiles/mon", { method: "DELETE" })).status).to.equal(403);
+      expect((await fetch(base + "/bridge/profiles/mon?confirm=1", { method: "DELETE" })).status).to.equal(200);
+
+      const status = (await (await fetch(base + "/bridge")).json()) as Record<string, unknown>;
+      expect(status).to.include.keys("defaultConsole", "consoles");
     });
   });
 

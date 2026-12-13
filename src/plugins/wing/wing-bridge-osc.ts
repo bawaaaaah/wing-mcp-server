@@ -19,6 +19,10 @@ export interface BridgeOscClientInfo {
   writesForwarded: number;
   writesBlocked: number;
   subscription: BridgeSubscriptionMode | null;
+  /** The console this app is served by; null while it is being identified or is refused. */
+  console: OscConsoleId | null;
+  /** Why it is refused everything (its console is not configured, ...); null when it is not. */
+  routeError: string | null;
 }
 
 export interface BridgeBlockedWrite {
@@ -27,19 +31,40 @@ export interface BridgeBlockedWrite {
   client: string;
   path: string;
   reason: string;
+  /** The console the write was meant for; null when it was refused before being routed. */
+  console?: "A" | "B" | null;
+}
+
+/** The consoles an app can be served by: "A" (the server's own) and "B" (the sync peer). */
+export type OscConsoleId = "A" | "B";
+
+/** Which console serves an app, or why none may (never a fallback to the other console). */
+export type OscRoute = { console: OscConsoleId } | { refuse: string };
+
+export interface OscEndpoint {
+  host: string;
+  port: number;
 }
 
 export interface WingBridgeOscOptions {
   port: number;
   /** Empty or omitted: every interface. */
   bindAddress?: string;
+  /** Console A. */
   consoleHost: string;
   consolePort: number;
+  /** Console B, null (or absent) while it is not configured: apps routed to it are refused. See setPeer. */
+  peer?: OscEndpoint | null;
   /**
-   * The policy of the client writing, read on every write so a change applies to the next datagram;
-   * null while the client is being identified (its writes are refused meanwhile).
+   * The console an app goes to, read on every datagram; null while it is being identified (nothing
+   * of it goes upstream meanwhile). Absent: every app goes to console A.
    */
-  getPolicy: (client: { address: string }) => ClientPolicy | null;
+  routeFor?: (client: { address: string; port: number }) => OscRoute | null;
+  /**
+   * The policy of the client writing on `console`, read on every write so a change applies to the
+   * next datagram; null while the client is being identified (its writes are refused meanwhile).
+   */
+  getPolicy: (client: { address: string }, console: OscConsoleId) => ClientPolicy | null;
   onBlocked?: (blocked: BridgeBlockedWrite) => void;
   /** An upstream socket (and a client without a subscription) is dropped after this long unused. */
   idleTimeoutMs?: number;
@@ -61,6 +86,8 @@ export interface WingBridgeOscStats {
   listening: boolean;
   port: number;
   upstreamSockets: number;
+  /** Per console: apps served, and upstream sockets open towards it. */
+  consoles?: Record<OscConsoleId, { configured: boolean; endpoint: string | null; clients: number; upstreamSockets: number }>;
   messagesIn: number;
   forwarded: number;
   blocked: number;
@@ -143,6 +170,8 @@ function shadowAddress(path: string): string {
 interface ClientState extends BridgeOscClientInfo {
   subscriptionExpiresAt: number;
   upstream: dgram.Socket | null;
+  /** "console|host:port" the upstream socket was opened for: replies are only taken from there. */
+  upstreamKey: string | null;
   /** Paths read back after a refused write, so their answer is also pushed to a subscriber. */
   snapBacks: Map<string, number>;
 }
@@ -165,11 +194,13 @@ const MAX_CLIENTS = 64;
  * the app (and pushed, if it subscribes) so its control snaps back to where the console is.
  */
 export class WingBridgeOsc {
-  private readonly opts: Required<Omit<WingBridgeOscOptions, "onBlocked" | "bindAddress">> &
-    Pick<WingBridgeOscOptions, "onBlocked" | "bindAddress">;
+  private readonly opts: Required<Omit<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "peer" | "routeFor">> &
+    Pick<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "routeFor">;
   private socket: dgram.Socket | null = null;
   private boundPort = 0;
-  private consoleSources: ConsoleSources = null;
+  private readonly endpoints: Record<OscConsoleId, OscEndpoint | null>;
+  /** Who may answer for each console (resolved from its host); see wing-source-filter.ts. */
+  private readonly consoleSources: Record<OscConsoleId, ConsoleSources> = { A: null, B: null };
   private readonly reportDrop: (address: string | undefined) => void;
   private readonly clients = new Map<string, ClientState>();
   private sweepTimer: NodeJS.Timeout | null = null;
@@ -186,11 +217,28 @@ export class WingBridgeOsc {
       maxClients: MAX_CLIENTS,
       ...opts,
     };
+    this.endpoints = { A: opts.consoleHost ? { host: opts.consoleHost, port: opts.consolePort } : null, B: opts.peer?.host ? opts.peer : null };
     this.reportDrop = createDropReporter("wing-bridge-osc", opts.consoleHost);
   }
 
+  /**
+   * Console B moved (or was configured, or removed): the apps routed to it lose their upstream
+   * socket, so their next request opens one towards the new address — and replies from the old one
+   * are no longer taken.
+   */
+  async setPeer(peer: OscEndpoint | null): Promise<void> {
+    const next = peer?.host ? peer : null;
+    if (endpointKey(next) === endpointKey(this.endpoints.B)) return;
+    this.endpoints.B = next;
+    this.consoleSources.B = next ? await resolveConsoleSources(next.host) : null;
+    for (const client of this.clients.values()) {
+      if (client.console === "B") this.closeUpstream(client);
+    }
+  }
+
   async start(): Promise<void> {
-    this.consoleSources = await resolveConsoleSources(this.opts.consoleHost);
+    this.consoleSources.A = await resolveConsoleSources(this.opts.consoleHost);
+    if (this.endpoints.B) this.consoleSources.B = await resolveConsoleSources(this.endpoints.B.host);
     const socket = dgram.createSocket("udp4");
     await new Promise<void>((resolve, reject) => {
       socket.once("error", reject);
@@ -236,6 +284,8 @@ export class WingBridgeOsc {
       writesForwarded: client.writesForwarded,
       writesBlocked: client.writesBlocked,
       subscription: client.subscription && client.subscriptionExpiresAt > now ? client.subscription : null,
+      console: client.console,
+      routeError: client.routeError,
     }));
   }
 
@@ -244,18 +294,36 @@ export class WingBridgeOsc {
       listening: this.socket !== null,
       port: this.boundPort,
       upstreamSockets: [...this.clients.values()].filter((client) => client.upstream !== null).length,
+      consoles: {
+        A: this.consoleStats("A"),
+        B: this.consoleStats("B"),
+      },
       ...this.stats,
       lastError: this.lastError,
     };
   }
 
-  /** One push from the plugin's own subscription, fanned out to every subscribed client. */
-  handleConsolePush(address: string, args: OscArgument[]): void {
+  private consoleStats(id: OscConsoleId): { configured: boolean; endpoint: string | null; clients: number; upstreamSockets: number } {
+    const clients = [...this.clients.values()].filter((client) => client.console === id);
+    return {
+      configured: this.endpoints[id] !== null,
+      endpoint: endpointKey(this.endpoints[id]),
+      clients: clients.length,
+      upstreamSockets: clients.filter((client) => client.upstream !== null).length,
+    };
+  }
+
+  /**
+   * One push from `console`'s subscription (the plugin's own for A, the sync peer's for B), fanned
+   * out to every client subscribed AND served by that console: an app on A never hears B's values.
+   */
+  handleConsolePush(address: string, args: OscArgument[], console: OscConsoleId = "A"): void {
     if (!this.socket || address.startsWith("/*")) return;
     const now = Date.now();
     let full: Uint8Array | null = null;
     let compact: Uint8Array | null = null;
     for (const client of this.clients.values()) {
+      if (client.console !== console) continue;
       if (!client.subscription || client.subscriptionExpiresAt <= now) continue;
       try {
         let packet: Uint8Array;
@@ -299,6 +367,8 @@ export class WingBridgeOsc {
     client.lastSeenAt = Date.now();
 
     const request = classifyOscRequest(address, message.args);
+    // Routed before anything of it goes upstream; a refused or unidentified app reaches no console.
+    const route = this.route(client);
     switch (request.kind) {
       case "subscribe":
         client.subscription = request.mode;
@@ -307,10 +377,14 @@ export class WingBridgeOsc {
       case "ignore":
         return;
       case "read":
+        if (!route) {
+          this.stats.dropped += 1;
+          return;
+        }
         this.forward(client, replyPort === null ? buf : null, { address, args: message.args });
         return;
       case "write": {
-        const reason = this.refusal(request, client);
+        const reason = route ? this.refusal(request, client, route) : (client.routeError ?? "identifying the device");
         if (reason === null) {
           client.writesForwarded += 1;
           this.forward(client, replyPort === null ? buf : null, { address, args: message.args });
@@ -321,8 +395,34 @@ export class WingBridgeOsc {
     }
   }
 
-  private refusal(request: Extract<OscRequestKind, { kind: "write" }>, client: { address: string }): string | null {
-    const policy = this.opts.getPolicy(client);
+  /**
+   * The console this app is served by now, null when it reaches none (being identified, or refused:
+   * `routeError` says why). An app whose console changed (profile edited) is re-pointed: its
+   * upstream socket is closed, so nothing of the previous console reaches it any more.
+   */
+  private route(client: ClientState): OscConsoleId | null {
+    let route: OscRoute | null = this.opts.routeFor ? this.opts.routeFor({ address: client.address, port: client.port }) : { console: "A" };
+    if (route && "console" in route && !this.endpoints[route.console]) {
+      route = { refuse: route.console === "B" ? "routed to console B, which is not configured (no sync peer host)" : `routed to console ${route.console}, which is not configured` };
+    }
+    const next = route && "console" in route ? route.console : null;
+    if (route === null) {
+      // Being identified: keep what it had, but send nothing anywhere until it is known.
+      client.routeError = null;
+      return null;
+    }
+    if (next !== client.console) {
+      this.closeUpstream(client);
+      client.snapBacks.clear();
+      client.console = next;
+    }
+    client.routeError = "refuse" in route ? route.refuse : null;
+    if ("refuse" in route) this.lastError = `${client.address}:${client.port}: ${route.refuse}`;
+    return next;
+  }
+
+  private refusal(request: Extract<OscRequestKind, { kind: "write" }>, client: { address: string }, console: OscConsoleId): string | null {
+    const policy = this.opts.getPolicy(client, console);
     if (policy === null) return "identifying the device";
     if (policy.empty) return null;
     // A `/#<hash>` address or a relative key names no path. The native proxy's node map could place a
@@ -346,6 +446,7 @@ export class WingBridgeOsc {
       client: `${client.address}:${client.port}`,
       path: request.bulk ? request.paths.join(", ") : address,
       reason,
+      console: client.console,
     });
     if (request.bulk) {
       this.sendToClient(client, osc.writeMessage({ address: "/*", args: [{ type: "s", value: "PROTECTED" }] }, { metadata: true }));
@@ -390,7 +491,10 @@ export class WingBridgeOsc {
         subscription: null,
         subscriptionExpiresAt: 0,
         upstream: null,
+        upstreamKey: null,
         snapBacks: new Map(),
+        console: null,
+        routeError: null,
       };
       this.clients.set(key, client);
     }
@@ -399,8 +503,10 @@ export class WingBridgeOsc {
 
   /** Sends `raw` as is when it can, otherwise re-encodes `message` (a `/%port/` prefix was removed). */
   private forward(client: ClientState, raw: Buffer | null, message: { address: string; args: OscArgument[] }): void {
-    // A client let go meanwhile (cap eviction, idle sweep) gets no new upstream socket from a late snap-back.
-    if (!this.opts.consoleHost || this.clients.get(`${client.address}:${client.port}`) !== client) {
+    // A client let go meanwhile (cap eviction, idle sweep) gets no new upstream socket from a late
+    // snap-back; one with no console (being identified, refused) reaches none.
+    const endpoint = client.console ? this.endpoints[client.console] : null;
+    if (!endpoint || this.clients.get(`${client.address}:${client.port}`) !== client) {
       this.stats.dropped += 1;
       return;
     }
@@ -412,9 +518,9 @@ export class WingBridgeOsc {
       this.stats.dropped += 1;
       return;
     }
-    const upstream = this.upstreamFor(client);
+    const upstream = this.upstreamFor(client, client.console as OscConsoleId, endpoint);
     try {
-      upstream.send(payload, this.opts.consolePort, this.opts.consoleHost, (err) => {
+      upstream.send(payload, endpoint.port, endpoint.host, (err) => {
         if (err) this.lastError = err.message;
       });
       this.stats.forwarded += 1;
@@ -423,14 +529,19 @@ export class WingBridgeOsc {
     }
   }
 
-  private upstreamFor(client: ClientState): dgram.Socket {
-    if (client.upstream) return client.upstream;
+  /** The client's socket towards `console`; one opened for another console or address is replaced. */
+  private upstreamFor(client: ClientState, console: OscConsoleId, endpoint: OscEndpoint): dgram.Socket {
+    const key = `${console}|${endpointKey(endpoint)}`;
+    if (client.upstream && client.upstreamKey === key) return client.upstream;
+    this.closeUpstream(client);
     const upstream = dgram.createSocket("udp4");
     upstream.on("error", (err) => {
       this.lastError = err.message;
     });
     upstream.on("message", (buf, rinfo) => {
-      if (!isFromConsole(this.consoleSources, rinfo.address)) {
+      // Only the console this socket was opened for may answer on it, and only while it still is
+      // this client's console.
+      if (client.upstream !== upstream || !isFromConsole(this.consoleSources[console], rinfo.address)) {
         this.reportDrop(rinfo.address);
         return;
       }
@@ -440,6 +551,7 @@ export class WingBridgeOsc {
     upstream.bind(0);
     upstream.unref();
     client.upstream = upstream;
+    client.upstreamKey = key;
     return upstream;
   }
 
@@ -484,6 +596,7 @@ export class WingBridgeOsc {
       // Already closed.
     }
     client.upstream = null;
+    client.upstreamKey = null;
   }
 
   private sweep(): void {
@@ -495,4 +608,8 @@ export class WingBridgeOsc {
       if (!client.subscription || client.subscriptionExpiresAt <= now) this.clients.delete(key);
     }
   }
+}
+
+function endpointKey(endpoint: OscEndpoint | null | undefined): string | null {
+  return endpoint?.host ? `${endpoint.host}:${endpoint.port}` : null;
 }

@@ -18,11 +18,25 @@ function formatSafes(status: BridgeStatus): string {
   return (parts.length === 0 ? "no safe strips" : `safe: ${parts.join("; ")} (${status.safesState})`) + profiles;
 }
 
+/** "; console A 192.168.1.20 (default): 2 client(s), native connected; console B ..." — only once B is in use. */
+function formatConsoles(status: BridgeStatus): string {
+  const used = (["A", "B"] as const).filter((id) => id === "A" || status.consoles.B.isDefault || status.consoles.B.profiles.length > 0 || status.consoles.B.clients > 0);
+  if (used.length < 2) return "";
+  return used
+    .map((id) => {
+      const c = status.consoles[id];
+      const where = c.configured ? c.host : "NOT CONFIGURED (no sync peer host): its devices are refused";
+      const native = c.native ? `, native ${c.native.upstream}` : "";
+      return `; console ${id} ${where}${c.isDefault ? " (default)" : ""}: ${c.clients} client(s)${native}`;
+    })
+    .join("");
+}
+
 function formatStatus(status: BridgeStatus): string {
   if (!status.enabled) return `Bridge is OFF (${formatSafes(status)})`;
   const osc = status.osc;
   const oscText = osc?.listening ? `OSC on port ${osc.port}` : `OSC not listening${status.lastError ? ` (${status.lastError})` : ""}`;
-  return `Bridge ON: ${oscText}, ${status.clients.length} client(s), ${osc?.blocked ?? 0} write(s) blocked; ${formatSafes(status)}`;
+  return `Bridge ON: ${oscText}, ${status.clients.length} client(s), ${osc?.blocked ?? 0} write(s) blocked; ${formatSafes(status)}${formatConsoles(status)}`;
 }
 
 function result(status: BridgeStatus) {
@@ -40,7 +54,8 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "sees one connection and strips marked safe cannot be changed from them. Returns whether it is on, the " +
         "OSC and native listeners and their counters, discovery, connected clients (OSC and native), the safe strips " +
         "and the paths they protect, the native node map's state (writes wait while it is mapped), and the " +
-        "most recent refused writes. Safes bind bridged clients only, never these MCP tools or the dashboard.",
+        "most recent refused writes. With two consoles, each client's console (A or B) and each console's side " +
+        "(`consoles`: address, clients, native connection and map). Safes bind bridged clients only, never these MCP tools or the dashboard.",
       inputSchema: {},
     },
     () => wrapWingTool(async () => result(ctx.bridge.getStatus())),
@@ -57,6 +72,7 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "(name, advertised address, serial), the interface, and whether safes also lock scene recall and /cfg. Any " +
         "subset of fields, merged onto the saved config; persisted like the dashboard's Config tab. Never reconnects " +
         "the console. Apps then point at this server's address (or pick it in discovery) instead of the console's. " +
+        'defaultConsole "B" serves devices no profile matches from the Sync settings\' second console (needs confirm: true in show mode). ' +
         "Safes only hold if the apps cannot reach the console directly (separate network, VLAN or firewall).",
       inputSchema: BRIDGE_CONFIGURE_SHAPE,
     },
@@ -95,9 +111,11 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         'mode "safes": `safes` are added to the global safes for that device. Global safes apply on top, unless an ' +
         '"allow" profile sets applyGlobal: false (its list then wins, even on strips safe for everyone else); a ' +
         "device no profile matches gets the global list only. wing_bridge_status lists connected clients with their " +
-        "MAC, model and matched profile, to write a profile from. Persisted.",
+        "MAC, model and matched profile, to write a profile from. `console` (\"A\" default, or \"B\": the Sync settings' second " +
+        "console, sync.peerHost, required while the bridge is on) is the console ALL of the device's traffic goes to and its rights " +
+        "are judged on; never the other one, even when it is down. Changing which console devices reach needs confirm: true in show mode. Persisted.",
       inputSchema: BRIDGE_PROFILES_SHAPE,
     },
-    ({ mode, profiles, ids }) => wrapWingTool(async () => result(await setBridgeProfiles(ctx, mode ?? "replace", profiles, ids))),
+    ({ mode, profiles, ids, confirm }) => wrapWingTool(async () => result(await setBridgeProfiles(ctx, mode ?? "replace", profiles, ids, { confirm }))),
   );
 }

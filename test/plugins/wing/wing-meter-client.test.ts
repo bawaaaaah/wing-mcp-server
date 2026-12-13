@@ -21,8 +21,7 @@ function sleep(ms: number): Promise<void> {
 
 // Spread test UDP listen ports out to avoid collisions between the tests in this file (each test
 // picks its own fixed-but-unique port rather than relying on the ephemeral port 0, since the real
-// WingMeterClient announces the *configured* udpListenPort to the console, not whatever the OS
-// happens to assign).
+// production client uses a fixed, published port; port 0 is covered by its own test below).
 let nextUdpListenPort = 25170 + Math.floor(Math.random() * 3000);
 function allocateUdpListenPort(): number {
   return nextUdpListenPort++;
@@ -56,6 +55,20 @@ describe("WingMeterClient (real WingMeterClient vs real WingMeterSimulator, loop
     client = c;
     return c;
   }
+
+  it("with UDP port 0, announces the port the OS picked (the bridge's console-B meter connection)", async () => {
+    simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 5000 });
+    ({ tcpPort } = await simulator.start());
+    const c = new WingMeterClient({ host: "127.0.0.1", tcpPort, udpListenPort: 0, keepaliveIntervalMs: 100 });
+    c.on("error", () => undefined);
+    client = c;
+    const snapshots: MeterSnapshot[] = [];
+    c.on("snapshot", (received: MeterSnapshot) => snapshots.push(received));
+    await c.connect();
+    await c.subscribe([{ type: "channel", indices: [1] }]);
+    await waitFor(() => snapshots.length > 0);
+    expect(snapshots[0].frames[0].type).to.equal("channel");
+  });
 
   it("connect() + subscribe() eventually emits a snapshot whose frames match the requested groups", async () => {
     simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 5000 });

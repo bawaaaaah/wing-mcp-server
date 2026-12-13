@@ -10,6 +10,7 @@ import {
   configureBridge,
   setBridgeProfiles,
   setBridgeSafes,
+  WingBridgeConfirmRequiredError,
   type BridgeProfilesMode,
   type BridgeSafesMode,
   type BridgeStatus,
@@ -23,8 +24,18 @@ async function respond(res: Response, run: () => Promise<BridgeStatus>): Promise
   try {
     res.json(await run());
   } catch (err) {
+    if (err instanceof WingBridgeConfirmRequiredError) {
+      res.status(403).json({ error: err.message, reasons: err.reasons });
+      return;
+    }
     res.status(err instanceof WingValueError ? 422 : 502).json({ error: err instanceof Error ? err.message : String(err) });
   }
+}
+
+/** `confirm` for show mode: in the body (`confirm: true`) or the query (`?confirm=1`). */
+function confirmed(req: Request): boolean {
+  const body = req.body as Record<string, unknown> | undefined;
+  return body?.confirm === true || req.query.confirm === "1" || req.query.confirm === "true";
 }
 
 export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): void {
@@ -48,11 +59,15 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   router.put("/bridge/safes", express.json(), safesRoute("replace"));
   router.post("/bridge/safes", express.json(), safesRoute("add"));
 
-  /** Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one. */
+  /**
+   * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
+   * A change that moves devices to another console (a profile's `console`) answers 403 in show mode
+   * without `confirm: true` (DELETE: `?confirm=1`). Console B needs sync.peerHost while the bridge is on (422).
+   */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_PROFILES_SHAPE, req, res);
     if (!body) return;
-    await respond(res, () => setBridgeProfiles(ctx, (body.mode ?? "replace") as BridgeProfilesMode, body.profiles, body.ids));
+    await respond(res, () => setBridgeProfiles(ctx, (body.mode ?? "replace") as BridgeProfilesMode, body.profiles, body.ids, { confirm: body.confirm }));
   });
   router.post("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const parsed = BridgeProfileSchema.safeParse(req.body);
@@ -60,9 +75,9 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
       res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".") || "profile"}: ${i.message}`).join("; ") });
       return;
     }
-    await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data]));
+    await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { confirm: confirmed(req) }));
   });
   router.delete("/bridge/profiles/:id", async (req: Request, res: Response) => {
-    await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [String(req.params.id)]));
+    await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [String(req.params.id)], { confirm: confirmed(req) }));
   });
 }

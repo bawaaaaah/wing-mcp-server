@@ -80,6 +80,13 @@ export function emptyBridgeSafes(): BridgeSafes {
  *   allowed channel/aux/DCA, whose processing reaches every mix. "full": everything about them.
  * - mode "safes": `safes` are added to the global safes for this device.
  */
+/**
+ * Which console a bridged device is served by: "A" is the top-level `host`, "B" the second console
+ * of the Sync settings (`sync.peerHost`). See docs/bridge.md, "Two consoles".
+ */
+export const BRIDGE_CONSOLES = ["A", "B"] as const;
+export type BridgeConsole = (typeof BRIDGE_CONSOLES)[number];
+
 export const BridgeProfileSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "id: lowercase letters, digits and dashes"),
   name: z.string().min(1).max(40),
@@ -100,6 +107,11 @@ export const BridgeProfileSchema = z.object({
   applyGlobal: z.boolean().default(true),
   allow: BridgeSafesSchema.default(emptyBridgeSafes()),
   safes: BridgeSafesSchema.default(emptyBridgeSafes()),
+  /**
+   * The console every bit of this device's traffic goes to (and the one its safes are judged on):
+   * "A" (default) or "B", the Sync settings' second console. Never falls back to the other one.
+   */
+  console: z.enum(BRIDGE_CONSOLES).default("A"),
 });
 export type BridgeProfile = z.infer<typeof BridgeProfileSchema>;
 
@@ -252,6 +264,8 @@ export const WingConfigSchema = z
     bridgeSafesScope: z.enum(["mix", "full"]).default("mix"),
     // Per-device rights (see BridgeProfileSchema); a device no profile matches gets the safes above.
     bridgeProfiles: z.array(BridgeProfileSchema).default([]),
+    // The console a device no profile matches is served by ("A" = host, "B" = sync.peerHost).
+    bridgeDefaultConsole: z.enum(BRIDGE_CONSOLES).default("A"),
     // Keeping a second console in step with this one (see WingSyncConfigSchema, wing-sync.ts).
     // Absent = off. Like the mirror and the bridge, changing it never reconnects console A.
     sync: WingSyncConfigSchema.optional(),
@@ -507,5 +521,6 @@ export function bridgeConfigDefaults(): Pick<WingConfig, Extract<keyof WingConfi
     bridgeSafesMode: "blacklist",
     bridgeSafesScope: "mix",
     bridgeProfiles: [],
+    bridgeDefaultConsole: "A",
   };
 }

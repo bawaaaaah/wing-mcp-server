@@ -9,6 +9,7 @@ import { WingValueError } from "./wing-errors.js";
 import type { WingPluginContext } from "./wing-plugin.js";
 import { listSyncedStrips, type SyncEdge, type WingSyncReport, type WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
+import { bridgeRoutingChangesNeedingConfirm } from "./wing-bridge.js";
 
 /** The stored sync settings, or null when none were ever saved. */
 export function readSyncConfig(ctx: WingPluginContext): WingSyncConfig | null {
@@ -116,10 +117,11 @@ export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): 
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
   const next = validateSyncConfig(ctx, candidate);
   if (ctx.getConfig().showMode && opts.confirm !== true) {
-    const reasons = syncChangesNeedingConfirm(readSyncConfig(ctx), next);
+    // Console B moving also re-points the bridge's devices routed to it.
+    const reasons = [...syncChangesNeedingConfirm(readSyncConfig(ctx), next), ...bridgeRoutingChangesNeedingConfirm(ctx.getConfig(), { ...ctx.getConfig(), sync: next })];
     if (reasons.length > 0) throw new WingSyncConfirmRequiredError(reasons);
   }
-  await ctx.updateConfig({ sync: next });
+  await ctx.updateConfig({ sync: next }, { bridgeConfirmed: true });
   return next;
 }
 

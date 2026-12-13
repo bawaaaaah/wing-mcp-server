@@ -24,7 +24,7 @@ import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
 import { WingOscMirror } from "./wing-osc-mirror.js";
-import { WingBridge, bridgeSettingsFromConfig } from "./wing-bridge.js";
+import { WingBridge, WingBridgeShowModeGateError, bridgeNeedsPeer, bridgeRoutingChangesNeedingConfirm, bridgeSettingsFromConfig } from "./wing-bridge.js";
 import {
   WingOscClient,
   type WingParamChange,
@@ -86,8 +86,13 @@ export interface WingPluginContext {
   cache: WingStateCache;
   eventBus: EventBus;
   getConfig(): WingConfig;
-  /** Merges `patch` into the plugin config and persists it (same path as the dashboard's Config tab). */
-  updateConfig(patch: Partial<WingConfig>): Promise<WingConfig>;
+  /**
+   * Merges `patch` into the plugin config and persists it (same path as the dashboard's Config tab).
+   * `bridgeConfirmed`: the caller already applied the show-mode check on moving bridged devices to
+   * another console (see bridgeRoutingChangesNeedingConfirm); otherwise such a change is refused in
+   * show mode.
+   */
+  updateConfig(patch: Partial<WingConfig>, opts?: { bridgeConfirmed?: boolean }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
   journal: WingWriteJournal;
   buildOverviewSnapshot(): Promise<unknown>;
@@ -229,11 +234,15 @@ export class WingPlugin implements McpPlugin {
   private readonly bridge = new WingBridge(this.cache);
   private subscriptionHandle: WingSubscriptionHandle | null = null;
   private readonly syncEngine = new WingSyncEngine();
-  /** Console B's OSC client, only while sync is on with a peer host. No journal: undo is A's. */
+  /** Console B's OSC client, while sync is on or the bridge routes a device to B (shared). No journal: undo is A's. */
   private peerClient: WingOscClient | null = null;
   /** "host:port" `peerClient` was made for, to reconnect only when that changes. */
   private peerKey = "";
   private peerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** Whether the sync engine is attached to `peerClient` (sync on), not only the bridge. */
+  private peerSyncAttached = false;
+  /** Why `peerClient` failed to connect, null when it did. */
+  private peerConnectError: string | null = null;
   /**
    * The stored sync section the schema refused at load, as stored (`raw`), and the repaired one
    * the plugin runs with (`repaired`). While the sync settings are not saved again, every save
@@ -543,9 +552,10 @@ export class WingPlugin implements McpPlugin {
    * confirm): a stored section repaired at load is then replaced even when saved exactly as shown.
    * Otherwise (the generic config route, or a patch without `sync`) a body without `sync` keeps the
    * current sync settings, and in show mode a sync change that makes more follow live, or console
-   * A's host changing while sync is on, is refused (see WingSyncShowModeGateError).
+   * A's host changing while sync is on, is refused (see WingSyncShowModeGateError), and so is moving
+   * bridged devices to another console unless `bridgeConfirmed` (see WingBridgeShowModeGateError).
    */
-  async setConfig(config: unknown, opts: { syncSaved?: boolean } = {}): Promise<void> {
+  async setConfig(config: unknown, opts: { syncSaved?: boolean; bridgeConfirmed?: boolean } = {}): Promise<void> {
     // Parsed before queueing, so an invalid config is refused at once rather than after whatever
     // reconnect is already in progress.
     const parsed = WingConfigSchema.parse(config);
@@ -568,6 +578,12 @@ export class WingPlugin implements McpPlugin {
             ? syncChangesNeedingConfirm(previous?.sync, parsed.sync, hostChanged && previous ? { before: previous.host, after: parsed.host } : undefined)
             : [];
         if (reasons.length > 0) throw new WingSyncShowModeGateError(reasons);
+      }
+      // Moving bridged devices to another console (a profile's console, the default one, console B's
+      // address) is gated like sync: the bridge routes and tools confirm it themselves.
+      if (!opts.bridgeConfirmed && (previous?.showMode || parsed.showMode)) {
+        const reasons = bridgeRoutingChangesNeedingConfirm(previous, parsed);
+        if (reasons.length > 0) throw new WingBridgeShowModeGateError(reasons);
       }
       // A box map or preset that is being changed must be sound; one already saved is left alone, so an
       // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
@@ -743,28 +759,46 @@ export class WingPlugin implements McpPlugin {
    * Like the mirror and the bridge, sync never reconnects console A: it only (re)connects console B
    * when its address changes, and hands the engine its new rules. Never throws: a peer that cannot
    * be reached is reported in the engine's status.
+   *
+   * Console B's OSC client is shared: it is open while sync is on, or while the bridge routes a
+   * device to B (bridgeNeedsPeer) — the console takes one OSC subscriber, so the two must not each
+   * open their own. Sync is attached to it only while sync is on.
    */
   private async applySyncConfig(config: WingConfig): Promise<void> {
     const sync = config.sync;
     this.syncEngine.configure(sync);
-    const wanted = sync?.enabled && sync.peerHost.trim() ? `${sync.peerHost.trim()}:${sync.peerOscPort}` : "";
-    if (wanted === this.peerKey) return;
-    await this.disconnectPeer();
-    if (!wanted || !sync) {
-      this.syncEngine.setPeerState("disabled");
-      return;
+    const syncOn = !!(sync?.enabled && sync.peerHost.trim());
+    const forBridge = bridgeNeedsPeer(config);
+    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost.trim()}:${sync.peerOscPort}` : "";
+    if (wanted !== this.peerKey) {
+      await this.disconnectPeer();
+      if (!wanted || !sync) {
+        this.syncEngine.setPeerState("disabled");
+        return;
+      }
+      this.peerKey = wanted;
+      const created = new WingOscClient({ host: sync.peerHost.trim(), port: sync.peerOscPort, subscriptionMode: "/*s" });
+      this.peerClient = created;
+      if (syncOn) this.syncEngine.setPeerState("connecting");
+      try {
+        await created.connect();
+        this.peerConnectError = null;
+      } catch (err) {
+        console.error("[wing-plugin] failed to connect the console B (sync peer) client:", err);
+        this.peerConnectError = err instanceof Error ? err.message : String(err);
+      }
+      this.bridge.attachPeerClient(created);
     }
-    this.peerKey = wanted;
-    const peer = new WingOscClient({ host: sync.peerHost.trim(), port: sync.peerOscPort, subscriptionMode: "/*s" });
-    this.peerClient = peer;
-    this.syncEngine.setPeerState("connecting");
-    try {
-      await peer.connect();
-      this.syncEngine.setPeerState("connected");
-    } catch (err) {
-      console.error("[wing-plugin] failed to connect the sync peer console:", err);
-      this.syncEngine.setPeerState("error", err instanceof Error ? err.message : String(err));
-    }
+    const peer = this.peerClient;
+    if (syncOn && peer && !this.peerSyncAttached) this.attachSyncPeer(peer);
+    else if (!syncOn && this.peerSyncAttached) this.detachSyncPeer();
+    else if (!syncOn) this.syncEngine.setPeerState("disabled");
+  }
+
+  private attachSyncPeer(peer: WingOscClient): void {
+    this.peerSyncAttached = true;
+    if (this.peerConnectError === null) this.syncEngine.setPeerState("connected");
+    else this.syncEngine.setPeerState("error", this.peerConnectError);
     this.syncEngine.attach("B", peer, { subscribe: true });
     // The subscription only pushes on a change, so an idle peer would look silent: the same cheap
     // read as console A's heartbeat keeps its last-activity time meaningful in the sync status.
@@ -779,12 +813,26 @@ export class WingPlugin implements McpPlugin {
     this.peerHeartbeatTimer.unref?.();
   }
 
+  /** Sync turned off while the bridge still uses console B: the client stays, sync lets go of it. */
+  private detachSyncPeer(): void {
+    if (this.peerHeartbeatTimer) {
+      clearInterval(this.peerHeartbeatTimer);
+      this.peerHeartbeatTimer = null;
+    }
+    this.syncEngine.attach("B", null);
+    this.peerSyncAttached = false;
+    this.syncEngine.setPeerState("disabled");
+  }
+
   private async disconnectPeer(): Promise<void> {
     if (this.peerHeartbeatTimer) {
       clearInterval(this.peerHeartbeatTimer);
       this.peerHeartbeatTimer = null;
     }
     this.syncEngine.attach("B", null);
+    this.bridge.attachPeerClient(null);
+    this.peerSyncAttached = false;
+    this.peerConnectError = null;
     this.peerKey = "";
     const peer = this.peerClient;
     this.peerClient = null;
@@ -1028,8 +1076,8 @@ export class WingPlugin implements McpPlugin {
       cache: this.cache,
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
-      updateConfig: async (patch) => {
-        await this.setConfig({ ...(this.config ?? defaultWingConfigFromEnv()), ...patch }, { syncSaved: "sync" in patch });
+      updateConfig: async (patch, opts) => {
+        await this.setConfig({ ...(this.config ?? defaultWingConfigFromEnv()), ...patch }, { syncSaved: "sync" in patch, bridgeConfirmed: opts?.bridgeConfirmed === true });
         return this.config ?? defaultWingConfigFromEnv();
       },
       journal: this.journal,

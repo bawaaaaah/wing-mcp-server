@@ -61,14 +61,38 @@ export interface NativeClientInfo {
   userAgent?: string;
 }
 
+/** The consoles a tablet can be served by: "A" (the server's own) and "B" (the sync peer). */
+export type NativeConsoleId = "A" | "B";
+export const NATIVE_CONSOLES: readonly NativeConsoleId[] = ["A", "B"];
+
+/** Where one console's native protocol answers. */
+export interface NativeEndpoint {
+  host: string;
+  port: number;
+}
+
+/**
+ * Which console serves a tablet, or why none may: `refuse` closes it (console not configured, ...).
+ * Never a fallback to another console.
+ */
+export type NativeRoute = { console: NativeConsoleId } | { refuse: string };
+
 /** What decides which writes are refused. Owned by the bridge; may change at any time. */
 export interface NativeSafety {
   /** Anything restricted for anyone (global safes or device profiles): writes then wait for the map. */
   hasSafes(): boolean;
-  /** This tablet's policy, or null while it is being identified (its writes are refused meanwhile). */
-  policyFor(client: NativeClientInfo): ClientPolicy | null;
-  /** Node patterns to map before writes are allowed: "/ch/5/**", "/ch/*\/send/3/**", ... */
-  walkTargets(): string[];
+  /**
+   * This tablet's policy on `console` (the one its session is tied to), or null while it is being
+   * identified or when it is now routed elsewhere (its writes are refused meanwhile).
+   */
+  policyFor(client: NativeClientInfo, console: NativeConsoleId): ClientPolicy | null;
+  /** Node patterns to map on `console` before writes are allowed: "/ch/5/**", "/ch/*\/send/3/**", ... */
+  walkTargets(console: NativeConsoleId): string[];
+  /**
+   * The console this tablet goes to, null while it is being identified (nothing of it goes upstream
+   * meanwhile). Absent: every tablet goes to console A.
+   */
+  routeFor?(client: NativeClientInfo): NativeRoute | null;
 }
 
 /** Per-tablet meter handling (channel 3); the bridge's meter fan-out provides it. */
@@ -78,14 +102,26 @@ export interface NativeMeterSession {
 }
 
 export interface NativeProxyOptions {
+  /** Console A. */
   consoleHost: () => string;
   consolePort: () => number;
+  /** Console B, or null while it is not configured: tablets routed to it are then refused. */
+  peerEndpoint?: () => NativeEndpoint | null;
   listenPort: number;
   bindAddress?: string;
   safety: NativeSafety;
-  createMeterSession?: (peer: { address: string; port: number }) => NativeMeterSession;
+  createMeterSession?: (peer: { address: string; port: number }, console: NativeConsoleId) => NativeMeterSession;
   /** Test hooks. */
-  timing?: Partial<{ keepaliveMs: number; requestTimeoutMs: number; readbackDelayMs: number; snapbackDelayMs: number; upstreamLingerMs: number; sessionIdleMs: number }>;
+  timing?: Partial<{
+    keepaliveMs: number;
+    requestTimeoutMs: number;
+    readbackDelayMs: number;
+    snapbackDelayMs: number;
+    upstreamLingerMs: number;
+    sessionIdleMs: number;
+    /** How long a tablet may stay unidentified before it is let go. */
+    identifyTimeoutMs: number;
+  }>;
 }
 
 export interface NativeBlockedWrite {
@@ -95,6 +131,10 @@ export interface NativeBlockedWrite {
   /** The node id written, when the position was resolved (useful when `path` is not known). */
   id: number | null;
   reason: string;
+  /** The console the tablet is tied to (null: refused before it was routed). */
+  console: NativeConsoleId | null;
+  /** Set when the tablet itself was refused or let go (not one write). */
+  session?: true;
 }
 
 export interface NativeSessionStatus {
@@ -107,14 +147,37 @@ export interface NativeSessionStatus {
   writesForwarded: number;
   writesBlocked: number;
   metering: boolean;
+  /** The console this tablet is served by; null while it is being identified. */
+  console: NativeConsoleId | null;
+}
+
+export interface NativeMapStatus {
+  state: "idle" | "walking" | "ready" | "error";
+  nodes: number;
+  stale: boolean;
+  lastError: string | null;
+}
+
+/** One console's side of the proxy: its connection, node map and tablets. */
+export interface NativeConsoleStatus {
+  /** False for console B while no peer host is set: tablets routed there are refused. */
+  configured: boolean;
+  endpoint: string | null;
+  upstream: "connected" | "connecting" | "disconnected";
+  sessions: number;
+  map: NativeMapStatus;
+  lastError: string | null;
 }
 
 export interface NativeProxyStatus {
   listening: boolean;
   listenPort: number;
+  /** Console A's connection (kept for a single-console reading; see `consoles`). */
   upstream: "connected" | "connecting" | "disconnected";
   sessions: NativeSessionStatus[];
-  map: { state: "idle" | "walking" | "ready" | "error"; nodes: number; stale: boolean; lastError: string | null };
+  /** Console A's node map (see `consoles`). */
+  map: NativeMapStatus;
+  consoles: Record<NativeConsoleId, NativeConsoleStatus>;
   lastError: string | null;
 }
 
@@ -141,6 +204,8 @@ interface PendingRequest {
 /** One shared connection to the console's control channel. */
 class NativeUpstream extends EventEmitter {
   private socket: net.Socket | null = null;
+  /** The connection being opened, until it connects (so close() can stop it). */
+  private opening: net.Socket | null = null;
   private readonly demuxer = new WingChannelDemuxer();
   private readonly tokenizer = new NativeTokenizer();
   private keepalive: NodeJS.Timeout | null = null;
@@ -154,18 +219,34 @@ class NativeUpstream extends EventEmitter {
   state: "connected" | "connecting" | "disconnected" = "disconnected";
   private connecting: Promise<void> | null = null;
 
-  constructor(private readonly opts: { host: () => string; port: () => number; keepaliveMs: number; requestTimeoutMs: number }) {
+  /** "host:port" the open (or opening) connection goes to. */
+  endpointKey: string | null = null;
+
+  constructor(private readonly opts: { endpoint: () => NativeEndpoint | null; keepaliveMs: number; requestTimeoutMs: number }) {
     super();
   }
 
   connect(): Promise<void> {
     if (this.state === "connected") return Promise.resolve();
     if (this.connecting) return this.connecting;
+    const endpoint = this.opts.endpoint();
+    // No address: refused here rather than handed to net.connect, which would read "" as localhost.
+    if (!endpoint || !endpoint.host) return Promise.reject(new Error("console not configured"));
     this.state = "connecting";
+    this.endpointKey = `${endpoint.host}:${endpoint.port}`;
     this.connecting = new Promise<void>((resolve, reject) => {
-      const socket = net.connect(this.opts.port(), this.opts.host());
+      const socket = net.connect(endpoint.port, endpoint.host);
+      this.opening = socket;
+      let settled = false;
       socket.setNoDelay(true);
       socket.once("connect", () => {
+        // Closed (or replaced) while it was opening: this connection is no longer wanted.
+        if (this.opening !== socket) {
+          socket.destroy();
+          return;
+        }
+        settled = true;
+        this.opening = null;
         this.socket = socket;
         this.state = "connected";
         this.demuxer.reset();
@@ -185,9 +266,21 @@ class NativeUpstream extends EventEmitter {
       );
       socket.on("error", (err) => {
         this.emit("error", err);
-        if (this.state === "connecting") reject(err);
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
       });
-      socket.on("close", () => this.onClosed());
+      socket.on("close", () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("connection closed while opening"));
+        }
+        const current = this.socket === socket || this.opening === socket;
+        if (this.opening === socket) this.opening = null;
+        // A connection closed earlier (and already replaced) must not take the current one down.
+        if (current) this.onClosed();
+      });
     }).finally(() => {
       this.connecting = null;
     });
@@ -195,7 +288,9 @@ class NativeUpstream extends EventEmitter {
   }
 
   close(): void {
-    this.socket?.destroy();
+    const socket = this.socket ?? this.opening;
+    this.opening = null;
+    socket?.destroy();
     this.onClosed();
   }
 
@@ -203,6 +298,7 @@ class NativeUpstream extends EventEmitter {
     if (this.state === "disconnected") return;
     this.state = "disconnected";
     this.socket = null;
+    this.endpointKey = null;
     this.pendingWrites.length = 0;
     if (this.keepalive) clearInterval(this.keepalive);
     this.keepalive = null;
@@ -363,6 +459,11 @@ function webSocketLink(ws: WebSocket, req: http.IncomingMessage): TabletLink {
   };
 }
 
+/** Bytes a tablet may send before it is routed (its start-up burst is a few hundred). */
+const MAX_UNROUTED_BYTES = 256 * 1024;
+const ROUTE_RETRY_MS = 20;
+const IDENTIFY_TIMEOUT_MS = 5000;
+
 /** One connected tablet. */
 class NativeSession {
   readonly id: number;
@@ -371,7 +472,12 @@ class NativeSession {
   readonly since = Date.now();
   private readonly demuxer = new WingChannelDemuxer();
   private readonly tokenizer = new NativeTokenizer();
-  readonly position: NativePosition;
+  /** The console this tablet is tied to, from the moment it was identified; null until then. */
+  lane: ConsoleLane | null = null;
+  private positionInLane: NativePosition | null = null;
+  /** What it sent before it was routed: replayed, in order, once it is (nothing goes upstream before). */
+  private unrouted: Buffer[] = [];
+  private unroutedBytes = 0;
   private meters: NativeMeterSession | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   requests = 0;
@@ -383,20 +489,39 @@ class NativeSession {
     id: number,
     readonly link: TabletLink,
     private readonly proxy: WingNativeProxy,
-    map: NativeNodeMap,
     private readonly idleMs: number,
   ) {
     this.id = id;
     this.peer = link.peer;
     this.address = `${this.peer.address}:${this.peer.port}`;
-    this.position = new NativePosition(map);
     link.onData((chunk) => this.onData(chunk));
     link.onClose(() => this.close());
     this.touch();
   }
 
+  get client(): NativeClientInfo {
+    return { ...this.peer, userAgent: this.link.userAgent };
+  }
+
+  /** Its navigation position on its console's node map (only once routed). */
+  get position(): NativePosition {
+    if (!this.positionInLane) throw new Error("tablet not routed yet");
+    return this.positionInLane;
+  }
+
   get metering(): boolean {
     return this.meters !== null;
+  }
+
+  /** Ties the tablet to `lane` for good, then plays what it sent meanwhile. */
+  route(lane: ConsoleLane): void {
+    if (this.closed || this.lane) return;
+    this.lane = lane;
+    this.positionInLane = new NativePosition(lane.map);
+    const pending = this.unrouted;
+    this.unrouted = [];
+    this.unroutedBytes = 0;
+    for (const chunk of pending) this.feed(chunk);
   }
 
   private touch(): void {
@@ -407,6 +532,21 @@ class NativeSession {
 
   private onData(chunk: Buffer): void {
     this.touch();
+    if (this.closed) return;
+    if (!this.lane) {
+      this.unroutedBytes += chunk.length;
+      if (this.unroutedBytes > MAX_UNROUTED_BYTES) {
+        this.proxy.noteSessionError(this, "sent too much before it could be identified");
+        this.close();
+        return;
+      }
+      this.unrouted.push(chunk);
+      return;
+    }
+    this.feed(chunk);
+  }
+
+  private feed(chunk: Buffer): void {
     this.demuxer.feed(chunk, (ch, byte) => {
       if (this.closed) return;
       if (ch === CONTROL_CHANNEL_ID) {
@@ -438,52 +578,39 @@ class NativeSession {
     if (this.closed) return;
     this.closed = true;
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.unrouted = [];
     this.meters?.close();
     this.link.destroy();
     this.proxy.sessionClosed(this);
   }
 }
 
-export class WingNativeProxy extends EventEmitter {
-  private server: net.Server | null = null;
-  /** Upgrades the connections that open with an HTTP GET (WING-Q) to WebSockets. */
-  private readonly upgrades = http.createServer((_req, res) => {
-    res.writeHead(426, { "Content-Type": "text/plain" });
-    res.end("WebSocket only");
-  });
-  private readonly webSockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
-  private readonly sessions = new Set<NativeSession>();
-  private nextSessionId = 1;
-  private readonly upstream: NativeUpstream;
+/**
+ * One console's side of the proxy: its own upstream connection (opened when its first tablet is
+ * routed to it, closed a linger after its last one leaves), its own node map (the strip numbering
+ * is the same on both consoles, what they hold is not), its own tablets. Values, passed-on writes
+ * and read-backs never leave a lane: a tablet on A hears nothing of B.
+ */
+class ConsoleLane {
+  readonly upstream: NativeUpstream;
   readonly map = new NativeNodeMap();
-  private mapState: NativeProxyStatus["map"]["state"] = "idle";
-  private mapStale = false;
-  private mapError: string | null = null;
+  readonly sessions = new Set<NativeSession>();
+  mapState: NativeMapStatus["state"] = "idle";
+  mapStale = false;
+  mapError: string | null = null;
+  lastError: string | null = null;
   private walking: Promise<void> | null = null;
-  private lastError: string | null = null;
   private lingerTimer: NodeJS.Timeout | null = null;
   private readonly readbacks = new Map<number, NodeJS.Timeout>();
   private readonly snapbacks = new Map<number, NodeJS.Timeout>();
-  readonly blocked: NativeBlockedWrite[] = [];
-  private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>;
 
-  constructor(private readonly opts: NativeProxyOptions) {
-    super();
-    this.timing = {
-      keepaliveMs: KEEPALIVE_MS,
-      requestTimeoutMs: REQUEST_TIMEOUT_MS,
-      readbackDelayMs: READBACK_DELAY_MS,
-      snapbackDelayMs: SNAPBACK_DELAY_MS,
-      upstreamLingerMs: UPSTREAM_LINGER_MS,
-      sessionIdleMs: SESSION_IDLE_MS,
-      ...opts.timing,
-    };
-    this.upstream = new NativeUpstream({
-      host: opts.consoleHost,
-      port: opts.consolePort,
-      keepaliveMs: this.timing.keepaliveMs,
-      requestTimeoutMs: this.timing.requestTimeoutMs,
-    });
+  constructor(
+    readonly consoleId: NativeConsoleId,
+    private readonly owner: WingNativeProxy,
+    private readonly endpoint: () => NativeEndpoint | null,
+    private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>,
+  ) {
+    this.upstream = new NativeUpstream({ endpoint, keepaliveMs: timing.keepaliveMs, requestTimeoutMs: timing.requestTimeoutMs });
     this.upstream.on("value", (id: number, value: Buffer) => this.broadcast(Buffer.concat([encodeNodeId(id), value])));
     this.upstream.on("def", (def: NativeNodeDef) => this.map.learn(def));
     this.upstream.on("listed", (request: PendingRequest) => {
@@ -498,6 +625,234 @@ export class WingNativeProxy extends EventEmitter {
       for (const session of [...this.sessions]) session.close();
       this.markMapStale();
     });
+  }
+
+  /** "host:port" this lane would connect to now; null when its console is not configured. */
+  endpointKey(): string | null {
+    const endpoint = this.endpoint();
+    return endpoint && endpoint.host ? `${endpoint.host}:${endpoint.port}` : null;
+  }
+
+  add(session: NativeSession): void {
+    if (this.lingerTimer) {
+      clearTimeout(this.lingerTimer);
+      this.lingerTimer = null;
+    }
+    this.sessions.add(session);
+  }
+
+  remove(session: NativeSession): void {
+    if (!this.sessions.delete(session)) return;
+    this.upstream.forget(session);
+    if (this.sessions.size === 0 && !this.lingerTimer) {
+      this.lingerTimer = setTimeout(() => {
+        this.lingerTimer = null;
+        if (this.sessions.size === 0) this.upstream.close();
+      }, this.timing.upstreamLingerMs);
+      this.lingerTimer.unref?.();
+    }
+  }
+
+  /** Lets every tablet go and closes the connection (console re-pointed, or the proxy stopping). */
+  reset(): void {
+    for (const session of [...this.sessions]) session.close();
+    for (const timer of [...this.readbacks.values(), ...this.snapbacks.values()]) clearTimeout(timer);
+    this.readbacks.clear();
+    this.snapbacks.clear();
+    if (this.lingerTimer) clearTimeout(this.lingerTimer);
+    this.lingerTimer = null;
+    this.upstream.close();
+    // Another console may sit at the new address: what was mapped says nothing about it.
+    this.map.clear();
+    this.mapState = "idle";
+    this.mapStale = false;
+  }
+
+  status(): NativeConsoleStatus {
+    return {
+      configured: this.endpointKey() !== null,
+      endpoint: this.endpointKey(),
+      upstream: this.upstream.state,
+      sessions: this.sessions.size,
+      map: { state: this.mapState, nodes: this.map.size, stale: this.mapStale, lastError: this.mapError },
+      lastError: this.lastError,
+    };
+  }
+
+  markMapStale(): void {
+    this.mapStale = true;
+    if (this.sessions.size > 0) void this.ensureMap();
+  }
+
+  forgetSubtree(path: string): void {
+    const id = this.map.idOf(path);
+    if (id !== null) this.map.forgetBelow(id);
+    this.markMapStale();
+  }
+
+  /** Maps this console's safe targets; resolves when done (or failed — writes then stay blocked). */
+  ensureMap(): Promise<void> {
+    if (!this.owner.safety.hasSafes()) {
+      this.mapState = "ready";
+      this.mapStale = false;
+      return Promise.resolve();
+    }
+    if (this.walking) return this.walking;
+    if (this.mapState === "ready" && !this.mapStale) return Promise.resolve();
+    this.mapState = "walking";
+    this.walking = (async () => {
+      try {
+        await this.upstream.connect();
+        // A stale map is re-walked from scratch for the targets: lists already complete are reused,
+        // forgotten ones (forgetSubtree) are listed again.
+        this.mapStale = false;
+        await walkNodeMap(this.map, (target) => this.requestDefinitions(target), this.owner.safety.walkTargets(this.consoleId));
+        this.mapState = this.mapStale ? "walking" : "ready";
+        this.mapError = null;
+      } catch (err) {
+        this.mapState = "error";
+        this.mapError = err instanceof Error ? err.message : String(err);
+      } finally {
+        this.walking = null;
+      }
+      if (this.mapStale && this.sessions.size > 0) await this.ensureMap();
+    })();
+    return this.walking;
+  }
+
+  private requestDefinitions(target: number | "root"): Promise<NativeNodeDef[]> {
+    return new Promise((resolve, reject) => {
+      if (this.upstream.state !== "connected") {
+        reject(new Error("console connection lost while mapping the safe strips"));
+        return;
+      }
+      const defs: NativeNodeDef[] = [];
+      this.upstream.request({
+        action: "def",
+        targetId: target === "root" ? null : target,
+        atRoot: target === "root",
+        requester: {
+          kind: "internal",
+          onDef: (def) => defs.push(def),
+          // A listing cut short is partial: failing the walk keeps writes blocked (map state "error")
+          // rather than letting walkNodeMap mark an incomplete child list complete.
+          onEnd: (completed) =>
+            completed ? resolve(defs) : reject(new Error("a definition listing from the console was cut short (timed out or connection lost)")),
+        },
+        bytes: Buffer.concat([target === "root" ? Buffer.from([TOKEN_ROOT]) : encodeNodeId(target), Buffer.from([TOKEN_DEF_REQUEST])]),
+      });
+    });
+  }
+
+  /** Values are state: every tablet of THIS console hears them, none of the other's. */
+  broadcast(logical: Buffer, except?: NativeSession): void {
+    for (const session of this.sessions) {
+      if (session !== except) session.deliver(logical);
+    }
+  }
+
+  request(session: NativeSession, token: NativeToken): void {
+    session.requests += 1;
+    this.upstream.request({
+      action: token.kind === "reqData" ? "data" : "def",
+      targetId: session.position.unresolved ? null : session.position.id,
+      atRoot: session.position.id !== null && session.position.id === this.map.rootId,
+      requester: { kind: "session", session },
+      bytes: Buffer.concat([session.position.replay(), Buffer.from([token.kind === "reqData" ? TOKEN_DATA_REQUEST : TOKEN_DEF_REQUEST])]),
+    });
+  }
+
+  write(session: NativeSession, token: NativeToken): void {
+    const verdict = nativeWriteVerdict({
+      map: this.map,
+      position: session.position,
+      // Judged on this lane's console: the policy says null if the tablet is now routed elsewhere.
+      policy: this.owner.safety.policyFor(session.client, this.consoleId),
+      mapReady: this.mapState === "ready",
+      mapStale: this.mapStale,
+    });
+    const id = session.position.unresolved ? null : session.position.id;
+    if (!verdict.allow) {
+      session.writesBlocked += 1;
+      this.owner.noteBlocked({ at: Date.now(), client: session.address, path: verdict.path, id, reason: verdict.reason, console: this.consoleId });
+      if (id !== null) this.scheduleRead(this.snapbacks, id, this.timing.snapbackDelayMs);
+      return;
+    }
+    session.writesForwarded += 1;
+    this.upstream.write(session.position.replay(), token.bytes);
+    if (id !== null) {
+      if (isValueToken(token)) this.broadcast(Buffer.concat([encodeNodeId(id), token.bytes]), session);
+      this.scheduleRead(this.readbacks, id, this.timing.readbackDelayMs);
+    }
+  }
+
+  /** A trailing read of `id`: its reply reaches every tablet of this console, so they all settle on its value. */
+  private scheduleRead(timers: Map<number, NodeJS.Timeout>, id: number, delayMs: number): void {
+    const existing = timers.get(id);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      timers.delete(id);
+      if (this.upstream.state !== "connected") return;
+      this.upstream.request({
+        action: "data",
+        targetId: id,
+        atRoot: false,
+        requester: { kind: "internal", onDef: () => undefined, onEnd: () => undefined },
+        bytes: Buffer.concat([encodeNodeId(id), Buffer.from([TOKEN_DATA_REQUEST])]),
+      });
+    }, delayMs);
+    timer.unref?.();
+    timers.set(id, timer);
+  }
+}
+
+export class WingNativeProxy extends EventEmitter {
+  private server: net.Server | null = null;
+  /** Upgrades the connections that open with an HTTP GET (WING-Q) to WebSockets. */
+  private readonly upgrades = http.createServer((_req, res) => {
+    res.writeHead(426, { "Content-Type": "text/plain" });
+    res.end("WebSocket only");
+  });
+  private readonly webSockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  private readonly sessions = new Set<NativeSession>();
+  private nextSessionId = 1;
+  private readonly lanes: Record<NativeConsoleId, ConsoleLane>;
+  private lastError: string | null = null;
+  readonly blocked: NativeBlockedWrite[] = [];
+  private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>;
+  private readonly routeTimers = new Set<NodeJS.Timeout>();
+
+  constructor(private readonly opts: NativeProxyOptions) {
+    super();
+    this.timing = {
+      keepaliveMs: KEEPALIVE_MS,
+      requestTimeoutMs: REQUEST_TIMEOUT_MS,
+      readbackDelayMs: READBACK_DELAY_MS,
+      snapbackDelayMs: SNAPBACK_DELAY_MS,
+      upstreamLingerMs: UPSTREAM_LINGER_MS,
+      sessionIdleMs: SESSION_IDLE_MS,
+      identifyTimeoutMs: IDENTIFY_TIMEOUT_MS,
+      ...opts.timing,
+    };
+    this.lanes = {
+      A: new ConsoleLane("A", this, () => ({ host: opts.consoleHost(), port: opts.consolePort() }), this.timing),
+      B: new ConsoleLane("B", this, () => opts.peerEndpoint?.() ?? null, this.timing),
+    };
+  }
+
+  /** @internal */
+  get safety(): NativeSafety {
+    return this.opts.safety;
+  }
+
+  /** Console A's node map. */
+  get map(): NativeNodeMap {
+    return this.lanes.A.map;
+  }
+
+  /** One console's node map. */
+  mapOf(console: NativeConsoleId): NativeNodeMap {
+    return this.lanes[console].map;
   }
 
   async start(): Promise<void> {
@@ -542,12 +897,10 @@ export class WingNativeProxy extends EventEmitter {
   }
 
   async stop(): Promise<void> {
+    for (const timer of this.routeTimers) clearTimeout(timer);
+    this.routeTimers.clear();
     for (const session of [...this.sessions]) session.close();
-    for (const timer of [...this.readbacks.values(), ...this.snapbacks.values()]) clearTimeout(timer);
-    this.readbacks.clear();
-    this.snapbacks.clear();
-    if (this.lingerTimer) clearTimeout(this.lingerTimer);
-    this.upstream.close();
+    for (const lane of Object.values(this.lanes)) lane.reset();
     for (const ws of this.webSockets.clients) ws.terminate();
     const server = this.server;
     this.server = null;
@@ -555,10 +908,11 @@ export class WingNativeProxy extends EventEmitter {
   }
 
   getStatus(): NativeProxyStatus {
+    const a = this.lanes.A.status();
     return {
       listening: this.server !== null,
       listenPort: this.port,
-      upstream: this.upstream.state,
+      upstream: a.upstream,
       sessions: [...this.sessions].map((s) => ({
         id: s.id,
         address: s.address,
@@ -569,80 +923,67 @@ export class WingNativeProxy extends EventEmitter {
         writesForwarded: s.writesForwarded,
         writesBlocked: s.writesBlocked,
         metering: s.metering,
+        console: s.lane?.consoleId ?? null,
       })),
-      map: { state: this.mapState, nodes: this.map.size, stale: this.mapStale, lastError: this.mapError },
+      map: a.map,
+      consoles: { A: a, B: this.lanes.B.status() },
       lastError: this.lastError,
     };
   }
 
   /**
    * The safes changed, or something under them did (a model change renumbers nodes; a re-patch moves
-   * a channel's source): writes wait until the targets are mapped again.
+   * a channel's source): writes wait until the targets are mapped again. Without `console`, both.
    */
-  markMapStale(): void {
-    this.mapStale = true;
-    if (this.sessions.size > 0) void this.ensureMap();
+  markMapStale(console?: NativeConsoleId): void {
+    for (const lane of console ? [this.lanes[console]] : Object.values(this.lanes)) lane.markMapStale();
   }
 
-  /** Called when the console's node tree under `path` changed shape (e.g. `/ch/5/dyn/mdl` was set). */
-  forgetSubtree(path: string): void {
-    const id = this.map.idOf(path);
-    if (id !== null) this.map.forgetBelow(id);
-    this.markMapStale();
+  /** Called when a console's node tree under `path` changed shape (e.g. `/ch/5/dyn/mdl` was set). */
+  forgetSubtree(path: string, console: NativeConsoleId = "A"): void {
+    this.lanes[console].forgetSubtree(path);
   }
 
-  /** Maps the safe targets; resolves when done (or failed — writes then stay blocked). */
-  ensureMap(): Promise<void> {
-    if (!this.opts.safety.hasSafes()) {
-      this.mapState = "ready";
-      this.mapStale = false;
-      return Promise.resolve();
+  /** Maps console A's safe targets (or `console`'s); resolves when done (or failed). */
+  ensureMap(console: NativeConsoleId = "A"): Promise<void> {
+    return this.lanes[console].ensureMap();
+  }
+
+  /**
+   * Routing settings changed (profiles, default console, console B's address): each tablet whose
+   * console is no longer the one it is tied to is let go, so it reconnects and is routed afresh — a
+   * session never moves to another console with the first one's position, map or pending replies.
+   * A console whose address changed is reset (its tablets let go, its connection closed).
+   */
+  recheckRoutes(): void {
+    for (const lane of Object.values(this.lanes)) {
+      const key = lane.endpointKey();
+      if (lane.upstream.endpointKey !== null && lane.upstream.endpointKey !== key) {
+        lane.lastError = key === null ? "console no longer configured: its tablets were let go" : `console moved to ${key}: its tablets were let go`;
+        lane.reset();
+      }
     }
-    if (this.walking) return this.walking;
-    if (this.mapState === "ready" && !this.mapStale) return Promise.resolve();
-    this.mapState = "walking";
-    this.walking = (async () => {
-      try {
-        await this.upstream.connect();
-        // A stale map is re-walked from scratch for the targets: lists already complete are reused,
-        // forgotten ones (forgetSubtree) are listed again.
-        this.mapStale = false;
-        await walkNodeMap(this.map, (target) => this.requestDefinitions(target), this.opts.safety.walkTargets());
-        this.mapState = this.mapStale ? "walking" : "ready";
-        this.mapError = null;
-      } catch (err) {
-        this.mapState = "error";
-        this.mapError = err instanceof Error ? err.message : String(err);
-      } finally {
-        this.walking = null;
+    for (const session of [...this.sessions]) {
+      if (!session.lane) continue;
+      const route = this.routeOf(session);
+      if (route === null) continue;
+      if ("refuse" in route) {
+        this.noteSessionError(session, route.refuse);
+        session.close();
+      } else if (route.console !== session.lane.consoleId) {
+        this.noteSessionError(session, `now routed to console ${route.console}: disconnected so it reconnects there`);
+        session.close();
       }
-      if (this.mapStale && this.sessions.size > 0) await this.ensureMap();
-    })();
-    return this.walking;
+    }
   }
 
-  private requestDefinitions(target: number | "root"): Promise<NativeNodeDef[]> {
-    return new Promise((resolve, reject) => {
-      if (this.upstream.state !== "connected") {
-        reject(new Error("console connection lost while mapping the safe strips"));
-        return;
-      }
-      const defs: NativeNodeDef[] = [];
-      this.upstream.request({
-        action: "def",
-        targetId: target === "root" ? null : target,
-        atRoot: target === "root",
-        requester: {
-          kind: "internal",
-          onDef: (def) => defs.push(def),
-          // A listing cut short is partial: failing the walk keeps writes blocked (map state "error")
-          // rather than letting walkNodeMap mark an incomplete child list complete.
-          onEnd: (completed) =>
-            completed ? resolve(defs) : reject(new Error("a definition listing from the console was cut short (timed out or connection lost)")),
-        },
-        bytes: Buffer.concat([target === "root" ? Buffer.from([TOKEN_ROOT]) : encodeNodeId(target), Buffer.from([TOKEN_DEF_REQUEST])]),
-      });
-    });
+  private routeOf(session: NativeSession): NativeRoute | null {
+    const route = this.opts.safety.routeFor ? this.opts.safety.routeFor(session.client) : { console: "A" as const };
+    if (route === null || "refuse" in route) return route;
+    if (this.lanes[route.console].endpointKey() === null) {
+      return { refuse: route.console === "B" ? "routed to console B, which is not configured (no sync peer host)" : `routed to console ${route.console}, which is not configured` };
+    }
+    return route;
   }
 
   private accept(link: TabletLink): void {
@@ -650,65 +991,94 @@ export class WingNativeProxy extends EventEmitter {
       link.destroy();
       return;
     }
-    if (this.lingerTimer) {
-      clearTimeout(this.lingerTimer);
-      this.lingerTimer = null;
-    }
-    const session = new NativeSession(this.nextSessionId++, link, this, this.map, this.timing.sessionIdleMs);
+    const session = new NativeSession(this.nextSessionId++, link, this, this.timing.sessionIdleMs);
     this.sessions.add(session);
     this.emit("session", session.address);
-    this.upstream.connect().then(
-      () => void this.ensureMap(),
+    this.routeSession(session, Date.now());
+  }
+
+  /**
+   * Ties a new tablet to its console before anything of it goes upstream. While it is being
+   * identified (a profile keyed on MAC waits for the ARP lookup), it is asked again shortly.
+   */
+  private routeSession(session: NativeSession, since: number): void {
+    if (session.closed) return;
+    const route = this.routeOf(session);
+    if (route === null) {
+      if (Date.now() - since > this.timing.identifyTimeoutMs) {
+        this.noteSessionError(session, "could not be identified in time");
+        session.close();
+        return;
+      }
+      const timer = setTimeout(() => {
+        this.routeTimers.delete(timer);
+        this.routeSession(session, since);
+      }, ROUTE_RETRY_MS);
+      timer.unref?.();
+      this.routeTimers.add(timer);
+      return;
+    }
+    if ("refuse" in route) {
+      // Fail closed: never served by the other console instead.
+      this.noteSessionError(session, route.refuse);
+      session.close();
+      return;
+    }
+    const lane = this.lanes[route.console];
+    lane.add(session);
+    // Opening first: what the tablet sent meanwhile (played now) is then held until it is open.
+    const opening = lane.upstream.connect();
+    session.route(lane);
+    opening.then(
+      () => void lane.ensureMap(),
       (err: unknown) => {
-        this.lastError = `cannot reach the console: ${err instanceof Error ? err.message : String(err)}`;
+        const message = `cannot reach console ${lane.consoleId}: ${err instanceof Error ? err.message : String(err)}`;
+        lane.lastError = message;
+        this.lastError = message;
         session.close();
       },
     );
   }
 
+  /** @internal A tablet refused or let go for a reason the operator should see. */
+  noteSessionError(session: NativeSession, reason: string): void {
+    this.lastError = `${session.address}: ${reason}`;
+    this.noteBlocked({ at: Date.now(), client: session.address, path: null, id: null, reason, console: session.lane?.consoleId ?? null, session: true });
+  }
+
+  /** @internal */
+  noteBlocked(entry: NativeBlockedWrite): void {
+    this.blocked.unshift(entry);
+    this.blocked.length = Math.min(this.blocked.length, 20);
+    this.emit("blocked", entry);
+  }
+
   /** @internal */
   sessionClosed(session: NativeSession): void {
     this.sessions.delete(session);
-    this.upstream.forget(session);
-    if (this.sessions.size === 0 && !this.lingerTimer) {
-      this.lingerTimer = setTimeout(() => {
-        this.lingerTimer = null;
-        if (this.sessions.size === 0) this.upstream.close();
-      }, this.timing.upstreamLingerMs);
-      this.lingerTimer.unref?.();
-    }
+    session.lane?.remove(session);
   }
 
   /** @internal */
   createMeters(session: NativeSession): NativeMeterSession | null {
-    return this.opts.createMeterSession?.(session.peer) ?? null;
+    if (!session.lane) return null;
+    return this.opts.createMeterSession?.(session.peer, session.lane.consoleId) ?? null;
   }
 
-  private broadcast(logical: Buffer, except?: NativeSession): void {
-    for (const session of this.sessions) {
-      if (session !== except) session.deliver(logical);
-    }
-  }
-
-  /** @internal Every control-channel token a tablet sends. */
+  /** @internal Every control-channel token a tablet sends (only once it is routed). */
   handleToken(session: NativeSession, token: NativeToken): void {
+    const lane = session.lane;
+    if (!lane) return;
     if (isNavToken(token)) {
       session.position.apply(token);
       return;
     }
     if (token.kind === "reqData" || token.kind === "reqDef") {
-      session.requests += 1;
-      this.upstream.request({
-        action: token.kind === "reqData" ? "data" : "def",
-        targetId: session.position.unresolved ? null : session.position.id,
-        atRoot: session.position.id !== null && session.position.id === this.map.rootId,
-        requester: { kind: "session", session },
-        bytes: Buffer.concat([session.position.replay(), Buffer.from([token.kind === "reqData" ? TOKEN_DATA_REQUEST : TOKEN_DEF_REQUEST])]),
-      });
+      lane.request(session, token);
       return;
     }
     if (isWriteToken(token)) {
-      this.handleWrite(session, token);
+      lane.write(session, token);
       return;
     }
     if (token.kind === "unknown") {
@@ -717,50 +1087,5 @@ export class WingNativeProxy extends EventEmitter {
       session.close();
     }
     // end / def from a tablet mean nothing to the console — dropped.
-  }
-
-  private handleWrite(session: NativeSession, token: NativeToken): void {
-    const verdict = nativeWriteVerdict({
-      map: this.map,
-      position: session.position,
-      policy: this.opts.safety.policyFor({ ...session.peer, userAgent: session.link.userAgent }),
-      mapReady: this.mapState === "ready",
-      mapStale: this.mapStale,
-    });
-    const id = session.position.unresolved ? null : session.position.id;
-    if (!verdict.allow) {
-      session.writesBlocked += 1;
-      const entry = { at: Date.now(), client: session.address, path: verdict.path, id, reason: verdict.reason };
-      this.blocked.unshift(entry);
-      this.blocked.length = Math.min(this.blocked.length, 20);
-      this.emit("blocked", entry);
-      if (id !== null) this.scheduleRead(this.snapbacks, id, this.timing.snapbackDelayMs);
-      return;
-    }
-    session.writesForwarded += 1;
-    this.upstream.write(session.position.replay(), token.bytes);
-    if (id !== null) {
-      if (isValueToken(token)) this.broadcast(Buffer.concat([encodeNodeId(id), token.bytes]), session);
-      this.scheduleRead(this.readbacks, id, this.timing.readbackDelayMs);
-    }
-  }
-
-  /** A trailing read of `id`: its reply reaches every tablet, so they all settle on the console's value. */
-  private scheduleRead(timers: Map<number, NodeJS.Timeout>, id: number, delayMs: number): void {
-    const existing = timers.get(id);
-    if (existing) clearTimeout(existing);
-    const timer = setTimeout(() => {
-      timers.delete(id);
-      if (this.upstream.state !== "connected") return;
-      this.upstream.request({
-        action: "data",
-        targetId: id,
-        atRoot: false,
-        requester: { kind: "internal", onDef: () => undefined, onEnd: () => undefined },
-        bytes: Buffer.concat([encodeNodeId(id), Buffer.from([TOKEN_DATA_REQUEST])]),
-      });
-    }, delayMs);
-    timer.unref?.();
-    timers.set(id, timer);
   }
 }

@@ -4,18 +4,18 @@ import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type 
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, countSafes, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
 import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
-import { WingNativeProxy, type NativeProxyStatus } from "./wing-bridge-native.js";
+import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
-import type { WingMeterClient } from "./wing-meter-client.js";
-import { BridgeProfileSchema, emptyBridgeSafes, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
+import { WingMeterClient } from "./wing-meter-client.js";
+import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
 import { WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingPluginContext } from "./wing-plugin.js";
-import type { WingOscClient, WingParamChange } from "./wing-osc-client.js";
+import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
 
-/** The bridge settings in force, plus where the console is (the OSC proxy forwards there). */
+/** The bridge settings in force, plus where the consoles are (the proxies forward there). */
 export interface BridgeSettings {
   enabled: boolean;
   osc: boolean;
@@ -37,6 +37,32 @@ export interface BridgeSettings {
   /** The console's native TCP port (the server's meter connection uses it too). */
   consoleNativePort: number;
   consoleDiscoveryPort: number;
+  /** The console a device no profile matches is served by. Absent: "A". */
+  defaultConsole?: BridgeConsole;
+  /** Console B (the Sync settings' peer); empty: not configured, devices routed to it are refused. */
+  peerHost?: string;
+  peerOscPort?: number;
+  peerNativePort?: number;
+}
+
+/** One console as the bridge sees it: where it is, and what of the bridge is on it. */
+export interface BridgeConsoleStatus {
+  /** False while the console has no address (B: no sync peer host): devices routed to it are refused. */
+  configured: boolean;
+  host: string;
+  /** Devices no profile matches go here. */
+  isDefault: boolean;
+  /** Profiles routing their devices here. */
+  profiles: string[];
+  /** Connected clients (OSC and native) served by it. */
+  clients: number;
+  /** The native proxy's connection to it and its node map (null while the native bridge is off). */
+  native: NativeConsoleStatus | null;
+  /** OSC upstream sockets open towards it. */
+  oscUpstreamSockets: number;
+  /** Console B only: whether the server's OSC client to it (shared with sync) is attached. */
+  oscClient: "attached" | "none";
+  safesState: "none" | "resolving" | "ready";
 }
 
 export interface BridgeStatus {
@@ -56,6 +82,10 @@ export interface BridgeStatus {
   safesState: "none" | "resolving" | "ready";
   protectedRoots: string[];
   profiles: BridgeProfile[];
+  /** The console a device no profile matches is served by. */
+  defaultConsole: BridgeConsole;
+  /** Each console's side of the bridge. */
+  consoles: Record<BridgeConsole, BridgeConsoleStatus>;
   clients: (BridgeOscClientInfo & { transport: "osc" | "native"; identity: BridgeClientIdentityStatus })[];
   recentBlocks: BridgeBlockedWrite[];
   lastError: string | null;
@@ -90,14 +120,32 @@ export function bridgeSettingsFromConfig(config: WingConfig): BridgeSettings {
     consoleOscPort: config.oscPort,
     consoleNativePort: config.meterTcpPort,
     consoleDiscoveryPort: config.discoveryPort,
+    defaultConsole: config.bridgeDefaultConsole,
+    // Whether or not sync itself is on: the peer is where console B is.
+    peerHost: config.sync?.peerHost.trim() ?? "",
+    peerOscPort: config.sync?.peerOscPort ?? 2223,
+    // Console B's native port is not configurable: the WING serves it where console A does.
+    peerNativePort: config.meterTcpPort,
   };
+}
+
+/** True when the bridge sends anything to console B: some device is routed there. */
+export function bridgeRoutesToB(config: Pick<WingConfig, "bridgeDefaultConsole" | "bridgeProfiles">): boolean {
+  return config.bridgeDefaultConsole === "B" || config.bridgeProfiles.some((p) => p.console === "B");
+}
+
+/** The bridge needs an OSC connection to console B (pushes, safes' input patches, I/O sizes). */
+export function bridgeNeedsPeer(config: WingConfig): boolean {
+  return config.bridgeEnabled && (config.bridgeOsc || config.bridgeNative) && bridgeRoutesToB(config) && !!config.sync?.peerHost.trim();
 }
 
 const MAX_RECENT_BLOCKS = 50;
 /** A push on one of these, for a safe strip, means its input patch changed: resolve it again. */
 const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
+/** How long console B's meter connection stays open after its last tablet stops metering. */
+const PEER_METER_LINGER_MS = 30_000;
 
-/** Only these change what the OSC listener is: the rest (safes, protection) apply in place. */
+/** Only these change what the OSC listener is: the rest (safes, protection, routing) apply in place. */
 function listenerKey(s: BridgeSettings): string {
   return JSON.stringify([s.enabled && s.osc, s.oscPort, s.bindAddress, s.consoleHost, s.consoleOscPort]);
 }
@@ -110,11 +158,63 @@ function discoveryKey(s: BridgeSettings): string {
   return JSON.stringify([s.enabled && s.native && s.discovery, s.nativePort, s.consoleHost, s.consoleDiscoveryPort, s.name, s.advertiseHost, s.serialMode]);
 }
 
+/** What decides which console each device reaches: a change re-points (or lets go) connected ones. */
+function routingKey(s: BridgeSettings): string {
+  return JSON.stringify([s.defaultConsole ?? "A", s.profiles.map((p) => [p.id, p.match, p.console]), peerEndpointKey(s)]);
+}
+
+function peerEndpointKey(s: BridgeSettings | null): string {
+  return s?.peerHost ? JSON.stringify([s.peerHost, s.peerOscPort ?? 2223, s.peerNativePort ?? s.consoleNativePort]) : "";
+}
+
 /** Which FX an insert holds: a mix profile may set that FX's parameters, so the bridge follows it. */
 const INSERT_PATH_RE = /^\/(bus|main|mtx)\/(\d+)\/(preins|postins)\/ins$/;
 
 /** A processing model leaf: changing it gives the nodes below its parent new ids (assumed, A15). */
 const MODEL_PATH_RE = /^(.*)\/\$?mdl$/i;
+
+/**
+ * One console's side of the bridge: the OSC client the bridge reads it through, what its safe
+ * strips are patched from and which FX its mix strips hold (both differ between consoles), the
+ * policies built from them, and the meter fan-out for its tablets.
+ */
+interface ConsoleSide {
+  readonly id: BridgeConsole;
+  client: WingOscClient | null;
+  sources: Map<string, StripSources>;
+  inserts: Map<string, number[]>;
+  insertGeneration: number;
+  resolveGeneration: number;
+  rules: SafeRules;
+  globalPolicy: ClientPolicy;
+  /** Profiles routed to this console only. */
+  profilePolicies: Map<string, ClientPolicy>;
+  meters: WingBridgeMeters;
+  ioSizesReading: Promise<void> | null;
+}
+
+function newSide(id: BridgeConsole): ConsoleSide {
+  const rules = buildSafeRules(emptyBridgeSafes(), () => undefined);
+  return {
+    id,
+    client: null,
+    sources: new Map(),
+    inserts: new Map(),
+    insertGeneration: 0,
+    resolveGeneration: 0,
+    rules,
+    globalPolicy: policyFromRules(rules),
+    profilePolicies: new Map(),
+    meters: new WingBridgeMeters(),
+    ioSizesReading: null,
+  };
+}
+
+/** Which console a client goes to, and under which profile (null: the global safes). */
+export interface BridgeRoute {
+  console: BridgeConsole;
+  profile: string | null;
+}
 
 /**
  * Tablets and OSC apps connect to this server instead of the console, so the console sees one
@@ -125,6 +225,11 @@ const MODEL_PATH_RE = /^(.*)\/\$?mdl$/i;
  * Three listeners, each started and stopped on its own: `osc` (OSC apps), `native` (WING-Q,
  * Co-Pilot, WING Edit: all of them on one console connection, meters served from the server's own
  * subscription by `meters`) and `discovery` (answers WING? so those apps list the bridge).
+ *
+ * Two consoles: each device is routed, by its profile (or `defaultConsole`), to console A (the
+ * server's own) or B (the sync peer, `attachPeerClient`), and everything of it — requests, writes,
+ * values, meters, safes — stays on that console. A device routed to a console that is not
+ * configured or not reachable is refused, never served by the other one.
  */
 export class WingBridge {
   private settings: BridgeSettings | null = null;
@@ -134,44 +239,53 @@ export class WingBridge {
   private nativeKeyInUse = "";
   private discovery: WingDiscoveryResponder | null = null;
   private discoveryKeyInUse = "";
-  private readonly meters = new WingBridgeMeters();
-  private ioSizesReading: Promise<void> | null = null;
-  private client: WingOscClient | null = null;
-  private rules: SafeRules = buildSafeRules(emptyBridgeSafes(), () => undefined);
-  private globalPolicy: ClientPolicy = policyFromRules(this.rules);
-  private readonly profilePolicies = new Map<string, ClientPolicy>();
+  private routingKeyInUse = "";
+  private readonly sides: Record<BridgeConsole, ConsoleSide> = { A: newSide("A"), B: newSide("B") };
+  /** Console B's meter connection, opened for the first tablet on B that asks for meters. */
+  private peerMeterClient: WingMeterClient | null = null;
+  private peerMeterLinger: NodeJS.Timeout | null = null;
+  private peerSubscription: WingSubscriptionHandle | null = null;
   private readonly macResolver = new MacResolver();
   /**
    * Identities by "ip|user agent", looked up once (MAC from ARP) and refreshed after a minute. Capped
    * (least recently used dropped): the key is client-supplied, so a flood of user agents can't grow it.
    */
   private readonly identities = new LruMap<string, { identity: ClientIdentity | null; at: number; looking: boolean }>(IDENTITY_CACHE_LIMIT);
-  private readonly sources = new Map<string, StripSources>();
-  /** FX slots inserted in each bus/main/matrix a mix profile allows ("bus:6" -> [3]). */
-  private readonly inserts = new Map<string, number[]>();
-  private insertGeneration = 0;
-  private resolveGeneration = 0;
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
   /** Serializes listener restarts: two quick config saves must not race to bind the same port. */
   private chain: Promise<void> = Promise.resolve();
 
   private readonly onPush = (msg: { address: string; args: OscArgument[] }): void => {
-    this.osc?.handleConsolePush(msg.address, msg.args);
+    this.osc?.handleConsolePush(msg.address, msg.args, "A");
   };
 
+  private readonly onPeerPush = (msg: { address: string; args: OscArgument[] }): void => {
+    this.osc?.handleConsolePush(msg.address, msg.args, "B");
+  };
+
+  private readonly onPeerChange = (change: WingParamChange): void => this.onConsoleChange("B", change);
+
   constructor(private readonly cache: WingStateCache) {
-    this.meters.onNeedIoSizes = (meterClient) => {
-      this.ioSizesReading ??= this.readIoSizes(meterClient).finally(() => (this.ioSizesReading = null));
-    };
+    for (const side of Object.values(this.sides)) {
+      side.meters.onNeedIoSizes = (meterClient) => {
+        side.ioSizesReading ??= this.readIoSizes(side, meterClient).finally(() => (side.ioSizesReading = null));
+      };
+    }
+  }
+
+  /** Console A's side (the single-console bridge, as before). */
+  private get rules(): SafeRules {
+    return this.sides.A.rules;
   }
 
   /**
-   * Reads how many inputs/outputs each I/O group has (`/io/in`, `/io/out`, in the console's order):
-   * a tablet's `source`/`output` meters are that long, and are held back until it is known.
+   * Reads how many inputs/outputs each I/O group has (`/io/in`, `/io/out`, in the console's order),
+   * from that console: a tablet's `source`/`output` meters are that long, and are held back until
+   * it is known.
    */
-  private async readIoSizes(meterClient: WingMeterClient): Promise<void> {
-    const client = this.client;
+  private async readIoSizes(side: ConsoleSide, meterClient: WingMeterClient): Promise<void> {
+    const client = side.client;
     if (!client) return;
     try {
       const sizesOf = async (direction: "in" | "out"): Promise<number[]> => {
@@ -186,7 +300,7 @@ export class WingBridge {
       };
       meterClient.setIoSizes({ source: await sizesOf("in"), output: await sizesOf("out") });
     } catch (err) {
-      this.lastError = `could not read the I/O group sizes for tablet meters: ${err instanceof Error ? err.message : String(err)}`;
+      this.lastError = `could not read console ${side.id}'s I/O group sizes for tablet meters: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
@@ -194,17 +308,28 @@ export class WingBridge {
   configure(next: BridgeSettings): Promise<void> {
     const previous = this.settings;
     this.settings = next;
+    const peerMoved = peerEndpointKey(previous) !== peerEndpointKey(next);
+    if (peerMoved) this.closePeerMeters();
     if (
       !previous ||
+      peerMoved ||
       JSON.stringify(previous.safes) !== JSON.stringify(next.safes) ||
       previous.protectGlobal !== next.protectGlobal ||
       previous.safesMode !== next.safesMode ||
       previous.safesScope !== next.safesScope ||
+      (previous.defaultConsole ?? "A") !== (next.defaultConsole ?? "A") ||
       JSON.stringify(previous.profiles) !== JSON.stringify(next.profiles)
     ) {
       this.rebuildRules();
       void this.resolveSources();
       void this.resolveInserts();
+    }
+    const route = routingKey(next);
+    if (route !== this.routingKeyInUse) {
+      this.routingKeyInUse = route;
+      // In place: a device whose console changed is re-pointed (OSC) or let go to reconnect (native).
+      void this.osc?.setPeer(this.peerOscEndpoint());
+      this.native?.recheckRoutes();
     }
     const steps: (() => Promise<void>)[] = [];
     const key = listenerKey(next);
@@ -229,9 +354,9 @@ export class WingBridge {
     return this.chain;
   }
 
-  /** The plugin's current meter client (null while disconnected): tablets' meters come from it. */
+  /** The plugin's current meter client (null while disconnected): tablets on console A get their meters from it. */
   attachMeterClient(client: WingMeterClient | null): void {
-    this.meters.attachMeterClient(client);
+    this.sides.A.meters.attachMeterClient(client);
   }
 
   /** True when a discovery result is this bridge answering, so a console search can leave it out. */
@@ -239,38 +364,82 @@ export class WingBridge {
     return this.discovery?.isOwnReply(result) ?? false;
   }
 
-  /** The plugin's current OSC client (or null while disconnected): its pushes feed subscribed clients. */
+  /** The plugin's current OSC client (or null while disconnected): its pushes feed subscribed clients on A. */
   attachClient(client: WingOscClient | null): void {
-    if (this.client === client) return;
-    this.client?.off("push", this.onPush);
-    this.client = client;
+    const side = this.sides.A;
+    if (side.client === client) return;
+    side.client?.off("push", this.onPush);
+    side.client = client;
     client?.on("push", this.onPush);
     if (client) {
-      void this.resolveSources();
-      void this.resolveInserts();
+      void this.resolveSources("A");
+      void this.resolveInserts("A");
     }
   }
 
-  /** Every subscription push, so a re-patch of a safe strip moves its protected source with it. */
+  /**
+   * Console B's OSC client (the one sync uses too; the plugin opens it while sync is on or a device
+   * is routed to B), or null. The bridge keeps a subscription on it of its own, so its OSC apps hear
+   * B's pushes and a re-patch of a safe strip on B is followed, with sync on or off.
+   */
+  attachPeerClient(client: WingOscClient | null): void {
+    const side = this.sides.B;
+    if (side.client === client) return;
+    if (side.client) {
+      side.client.off("push", this.onPeerPush);
+      this.peerSubscription?.off("change", this.onPeerChange);
+      this.peerSubscription?.close();
+      this.peerSubscription = null;
+    }
+    side.client = client;
+    if (client) {
+      client.on("push", this.onPeerPush);
+      try {
+        this.peerSubscription = client.subscribe();
+        this.peerSubscription.on("change", this.onPeerChange);
+      } catch (err) {
+        this.lastError = `could not subscribe to console B: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      void this.resolveSources("B");
+      void this.resolveInserts("B");
+    } else {
+      // Nothing known of B any more: its input patches are unknown (all of /io/in protected).
+      side.sources.clear();
+      side.inserts.clear();
+      this.rebuildRules();
+    }
+  }
+
+  /** Every subscription push of console A, so a re-patch of a safe strip moves its protected source with it. */
   onParamChange(change: WingParamChange): void {
+    this.onConsoleChange("A", change);
+  }
+
+  private onConsoleChange(console: BridgeConsole, change: WingParamChange): void {
     const model = MODEL_PATH_RE.exec(change.path);
     if (model && this.native && this.hasRestrictions()) {
-      this.native.forgetSubtree(model[1]);
+      this.native.forgetSubtree(model[1], console);
     }
     const insert = INSERT_PATH_RE.exec(change.path);
     if (insert && this.mixStrips().some((strip) => strip.kind === insert[1] && strip.index === Number(insert[2]))) {
-      void this.resolveInserts();
+      void this.resolveInserts(console);
     }
     const match = CONN_PATH_RE.exec(change.path);
     if (!match || !this.settings) return;
     const kind = match[1] as "ch" | "aux";
     if (!this.safeStrips(kind).includes(Number(match[2]))) return;
-    void this.resolveSources();
+    void this.resolveSources(console);
   }
 
   /** Anything restricted for anyone: global safes, or a device profile. */
   private hasRestrictions(): boolean {
-    return !this.globalPolicy.empty || (this.settings?.profiles.length ?? 0) > 0;
+    return !this.sides.A.globalPolicy.empty || (this.settings?.profiles.length ?? 0) > 0;
+  }
+
+  /** Console B is used by some device, so its patches and FX are worth reading. */
+  private usesB(): boolean {
+    const s = this.settings;
+    return !!s && ((s.defaultConsole ?? "A") === "B" || s.profiles.some((p) => p.console === "B"));
   }
 
   /** Buses/mains/matrices a "mix" profile allows: the FX inserted in them is followed (resolveInserts). */
@@ -292,35 +461,44 @@ export class WingBridge {
   }
 
   /**
-   * Reads which FX slot each insert of those strips holds — state cache first, then the console. A
-   * strip that cannot be read keeps no FX writable rather than guessing.
+   * Reads which FX slot each insert of those strips holds on each console (or `only` that one) —
+   * console A's state cache first, then the console itself. A strip that cannot be read keeps no
+   * FX writable rather than guessing.
    */
-  private async resolveInserts(): Promise<void> {
-    const generation = ++this.insertGeneration;
+  private async resolveInserts(only?: BridgeConsole): Promise<void> {
+    await Promise.all((only ? [only] : BRIDGE_CONSOLES).map((id) => this.resolveInsertsOn(this.sides[id])));
+  }
+
+  private async resolveInsertsOn(side: ConsoleSide): Promise<void> {
+    const generation = ++side.insertGeneration;
     const resolved = new Map<string, number[]>();
-    for (const { kind, index } of this.mixStrips()) {
-      const slots: number[] = [];
-      let known = true;
-      for (const insert of ["preins", "postins"]) {
-        const path = `/${kind}/${index}/${insert}/ins`;
-        let value = this.cache.get(path)?.value;
-        if (value === undefined && this.client) {
-          try {
-            const result = await this.client.get(path);
-            if (result.kind === "leaf") value = result.value;
-          } catch {
-            // Unknown: no FX writable for this strip.
+    if (side.id === "A" || this.usesB()) {
+      for (const { kind, index } of this.mixStrips()) {
+        const slots: number[] = [];
+        let known = true;
+        for (const insert of ["preins", "postins"]) {
+          const path = `/${kind}/${index}/${insert}/ins`;
+          // The state cache mirrors console A only.
+          let value = side.id === "A" ? this.cache.get(path)?.value : undefined;
+          if (value === undefined && side.client) {
+            try {
+              const result = await side.client.get(path);
+              if (result.kind === "leaf") value = result.value;
+            } catch {
+              // Unknown: no FX writable for this strip.
+            }
           }
+          if (value === undefined) known = false;
+          const slot = /^FX(\d+)$/i.exec(String(value ?? ""));
+          if (slot) slots.push(Number(slot[1]));
         }
-        if (value === undefined) known = false;
-        const slot = /^FX(\d+)$/i.exec(String(value ?? ""));
-        if (slot) slots.push(Number(slot[1]));
+        if (generation !== side.insertGeneration) return;
+        if (known) resolved.set(`${kind}:${index}`, slots);
       }
-      if (generation !== this.insertGeneration) return;
-      if (known) resolved.set(`${kind}:${index}`, slots);
     }
-    this.inserts.clear();
-    for (const [key, value] of resolved) this.inserts.set(key, value);
+    if (generation !== side.insertGeneration) return;
+    side.inserts.clear();
+    for (const [key, value] of resolved) side.inserts.set(key, value);
     this.rebuildRules();
   }
 
@@ -334,18 +512,33 @@ export class WingBridge {
   }
 
   /**
-   * The policy for one client. With no device profile, everyone gets the global safes. Otherwise the
-   * client is identified first — IP, model from its user agent, and MAC from the ARP table when a
-   * profile asks for one — and gets its profile's policy, or the global one when none matches. Null
-   * while that first lookup runs (a few ms): its writes are refused meanwhile, never let through.
+   * Which console a client goes to and under which profile. With no device profile, every client
+   * goes to the default console with the global safes. Otherwise the client is identified first —
+   * IP, model from its user agent, and MAC from the ARP table when a profile asks for one — and its
+   * profile's console is used, or the default one when none matches. Null while that first lookup
+   * runs (a few ms): nothing of it is sent anywhere meanwhile.
    */
-  policyFor(client: { address: string; userAgent?: string }): ClientPolicy | null {
+  routeFor(client: { address: string; userAgent?: string }): BridgeRoute | null {
     const profiles = this.settings?.profiles ?? [];
-    if (profiles.length === 0) return this.globalPolicy;
+    const fallback = this.settings?.defaultConsole ?? "A";
+    if (profiles.length === 0) return { console: fallback, profile: null };
     const identity = this.identify(client);
     if (!identity) return null;
     const profile = matchProfile(profiles, identity);
-    return profile ? (this.profilePolicies.get(profile.id) ?? null) : this.globalPolicy;
+    return profile ? { console: profile.console, profile: profile.id } : { console: fallback, profile: null };
+  }
+
+  /**
+   * The policy for one client, on the console it is routed to (or, given `console`, only if it is
+   * routed there: null otherwise, so a write is never judged by the other console's rules). Null
+   * too while the client is being identified: its writes are refused meanwhile, never let through.
+   */
+  policyFor(client: { address: string; userAgent?: string }, console?: BridgeConsole): ClientPolicy | null {
+    const route = this.routeFor(client);
+    if (!route) return null;
+    if (console && route.console !== console) return null;
+    const side = this.sides[route.console];
+    return route.profile ? (side.profilePolicies.get(route.profile) ?? null) : side.globalPolicy;
   }
 
   /**
@@ -376,31 +569,34 @@ export class WingBridge {
     return { mac: identity.mac, model: identity.model, profile: matchProfile(profiles, identity)?.id ?? null };
   }
 
-  getRules(): SafeRules {
-    return this.rules;
+  getRules(console: BridgeConsole = "A"): SafeRules {
+    return this.sides[console].rules;
+  }
+
+  private peerOscEndpoint(): { host: string; port: number } | null {
+    const s = this.settings;
+    return s?.peerHost ? { host: s.peerHost, port: s.peerOscPort ?? 2223 } : null;
+  }
+
+  private peerNativeEndpoint(): { host: string; port: number } | null {
+    const s = this.settings;
+    return s?.peerHost ? { host: s.peerHost, port: s.peerNativePort ?? s.consoleNativePort } : null;
+  }
+
+  private safesStateOf(side: ConsoleSide, safeCount: number): "none" | "resolving" | "ready" {
+    return safeCount === 0 ? "none" : side.rules.sourcesReady ? "ready" : "resolving";
   }
 
   getStatus(): BridgeStatus {
     const s = this.settings;
     const safes = s?.safes ?? emptyBridgeSafes();
     const safeCount = countSafes(safes);
-    return {
-      enabled: s?.enabled ?? false,
-      osc: this.osc ? { enabled: true, ...this.osc.getStats() } : s ? { enabled: false, ...idleOscStats(s.oscPort) } : null,
-      native: { enabled: s?.native ?? false, available: true, proxy: this.native?.getStatus() ?? null, meters: this.meters.getStatus() },
-      discovery: { enabled: s?.discovery ?? false, available: true, name: s?.name ?? "", responder: this.discovery?.getStatus() ?? null },
-      bindAddress: s?.bindAddress ?? "",
-      protectGlobal: s?.protectGlobal ?? true,
-      safes,
-      safesMode: s?.safesMode ?? "blacklist",
-      safesScope: s?.safesScope ?? "mix",
-      safeCount,
-      safesState: safeCount === 0 ? "none" : this.rules.sourcesReady ? "ready" : "resolving",
-      protectedRoots: this.rules.walkTargets(),
-      profiles: s?.profiles ?? [],
-      clients: [
-        ...(this.osc?.getClients() ?? []).map((client) => ({ ...client, transport: "osc" as const, identity: this.identityStatus(client) })),
-        ...(this.native?.getStatus().sessions ?? []).map((session) => ({
+    const nativeStatus = this.native?.getStatus() ?? null;
+    const clients: BridgeStatus["clients"] = [
+      ...(this.osc?.getClients() ?? []).map((client) => ({ ...client, transport: "osc" as const, identity: this.identityStatus(client) })),
+      ...(nativeStatus?.sessions ?? []).map((session) => {
+        const blocked = session.console === null ? this.nativeRouteError(session) : null;
+        return {
           address: session.address.replace(/:\d+$/, ""),
           port: Number(session.address.split(":").pop()),
           firstSeenAt: session.since,
@@ -409,20 +605,64 @@ export class WingBridge {
           writesForwarded: session.writesForwarded,
           writesBlocked: session.writesBlocked,
           subscription: null,
+          console: session.console,
+          routeError: blocked,
           transport: "native" as const,
           identity: this.identityStatus({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined }),
-        })),
-      ],
+        };
+      }),
+    ];
+    const defaultConsole = s?.defaultConsole ?? "A";
+    const consoleStatus = (id: BridgeConsole): BridgeConsoleStatus => {
+      const host = id === "A" ? (s?.consoleHost ?? "") : (s?.peerHost ?? "");
+      return {
+        configured: !!host,
+        host,
+        isDefault: defaultConsole === id,
+        profiles: (s?.profiles ?? []).filter((p) => p.console === id).map((p) => p.id),
+        clients: clients.filter((c) => c.console === id).length,
+        native: nativeStatus?.consoles[id] ?? null,
+        oscUpstreamSockets: this.osc?.getStats().consoles?.[id].upstreamSockets ?? 0,
+        oscClient: this.sides[id].client ? "attached" : "none",
+        safesState: this.safesStateOf(this.sides[id], safeCount),
+      };
+    };
+    return {
+      enabled: s?.enabled ?? false,
+      osc: this.osc ? { enabled: true, ...this.osc.getStats() } : s ? { enabled: false, ...idleOscStats(s.oscPort) } : null,
+      native: { enabled: s?.native ?? false, available: true, proxy: nativeStatus, meters: this.sides.A.meters.getStatus() },
+      discovery: { enabled: s?.discovery ?? false, available: true, name: s?.name ?? "", responder: this.discovery?.getStatus() ?? null },
+      bindAddress: s?.bindAddress ?? "",
+      protectGlobal: s?.protectGlobal ?? true,
+      safes,
+      safesMode: s?.safesMode ?? "blacklist",
+      safesScope: s?.safesScope ?? "mix",
+      safeCount,
+      safesState: this.safesStateOf(this.sides.A, safeCount),
+      protectedRoots: this.rules.walkTargets(),
+      profiles: s?.profiles ?? [],
+      defaultConsole,
+      consoles: { A: consoleStatus("A"), B: consoleStatus("B") },
+      clients,
       recentBlocks: [...this.recentBlocks].reverse(),
       lastError: this.lastError,
     };
   }
 
+  /** Why a native tablet not tied to a console is held: being identified, or its console is not configured. */
+  private nativeRouteError(session: { address: string; userAgent: string | null }): string | null {
+    const route = this.routeFor({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
+    if (!route) return null;
+    return route.console === "B" && !this.settings?.peerHost ? "routed to console B, which is not configured (no sync peer host)" : null;
+  }
+
   async close(): Promise<void> {
     this.attachClient(null);
+    this.attachPeerClient(null);
     this.oscKey = "";
     this.nativeKeyInUse = "";
     this.discoveryKeyInUse = "";
+    this.routingKeyInUse = "";
     const run = this.chain.then(async () => {
       await this.stopOsc();
       await this.stopNative();
@@ -430,7 +670,66 @@ export class WingBridge {
     });
     this.chain = run.catch(() => undefined);
     await this.chain;
-    this.meters.close();
+    for (const side of Object.values(this.sides)) side.meters.close();
+    this.closePeerMeters();
+  }
+
+  /** A tablet's meter session, fed from the meter stream of the console it is routed to. */
+  private createMeterSession(peer: { address: string; port: number }, console: BridgeConsole): NativeMeterSession {
+    if (console === "B") this.ensurePeerMeters();
+    const session = this.sides[console].meters.createSession(peer);
+    if (console !== "B") return session;
+    return {
+      feedByte: (byte) => session.feedByte(byte),
+      close: () => {
+        session.close();
+        if (this.sides.B.meters.getStatus().tablets === 0) this.schedulePeerMetersClose();
+      },
+    };
+  }
+
+  /** Opens console B's meter connection (its own; the server meters console A only). */
+  private ensurePeerMeters(): void {
+    if (this.peerMeterLinger) {
+      clearTimeout(this.peerMeterLinger);
+      this.peerMeterLinger = null;
+    }
+    const endpoint = this.peerNativeEndpoint();
+    if (this.peerMeterClient || !endpoint) return;
+    // UDP port 0: any free port, announced to the console (the server's own meter port is A's).
+    const client = new WingMeterClient({ host: endpoint.host, tcpPort: endpoint.port, udpListenPort: 0 });
+    client.on("error", (err: Error) => (this.lastError = `console B meters: ${err.message}`));
+    this.peerMeterClient = client;
+    this.sides.B.meters.attachMeterClient(client);
+    client
+      .connect()
+      .then(() => client.subscribe([]))
+      .catch((err: unknown) => {
+        this.lastError = `console B meters: ${err instanceof Error ? err.message : String(err)}`;
+      });
+  }
+
+  private schedulePeerMetersClose(): void {
+    if (this.peerMeterLinger || !this.peerMeterClient) return;
+    this.peerMeterLinger = setTimeout(() => {
+      this.peerMeterLinger = null;
+      if (this.sides.B.meters.getStatus().tablets === 0) this.closePeerMeters();
+    }, PEER_METER_LINGER_MS);
+    this.peerMeterLinger.unref?.();
+  }
+
+  private closePeerMeters(): void {
+    if (this.peerMeterLinger) clearTimeout(this.peerMeterLinger);
+    this.peerMeterLinger = null;
+    const client = this.peerMeterClient;
+    this.peerMeterClient = null;
+    this.sides.B.meters.attachMeterClient(null);
+    if (client) {
+      void client
+        .disconnect()
+        .catch(() => undefined)
+        .finally(() => client.removeAllListeners("error").on("error", () => undefined));
+    }
   }
 
   private async restartNative(settings: BridgeSettings): Promise<void> {
@@ -439,17 +738,33 @@ export class WingBridge {
     const native = new WingNativeProxy({
       consoleHost: () => settings.consoleHost,
       consolePort: () => settings.consoleNativePort,
+      // Read live: console B's address changes in place (recheckRoutes), never restarting A's tablets.
+      peerEndpoint: () => this.peerNativeEndpoint(),
       listenPort: settings.nativePort,
       bindAddress: settings.bindAddress || "0.0.0.0",
       safety: {
         hasSafes: () => this.hasRestrictions(),
-        policyFor: (client) => this.policyFor(client),
-        walkTargets: () => [...new Set([this.globalPolicy, ...this.profilePolicies.values()].flatMap((policy) => policy.walkPatterns()))],
+        policyFor: (client, console) => this.policyFor(client, console),
+        routeFor: (client) => {
+          const route = this.routeFor(client);
+          return route ? { console: route.console } : null;
+        },
+        walkTargets: (console) => {
+          const side = this.sides[console];
+          return [...new Set([side.globalPolicy, ...side.profilePolicies.values()].flatMap((policy) => policy.walkPatterns()))];
+        },
       },
-      createMeterSession: (peer) => this.meters.createSession(peer),
+      createMeterSession: (peer, console) => this.createMeterSession(peer, console),
     });
-    native.on("blocked", (entry: { at: number; client: string; path: string | null; id: number | null; reason: string }) =>
-      this.noteBlocked({ at: entry.at, transport: "native", client: entry.client, path: entry.path ?? (entry.id !== null ? `(node 0x${entry.id.toString(16)}, not mapped)` : "(position unknown)"), reason: entry.reason }),
+    native.on("blocked", (entry: { at: number; client: string; path: string | null; id: number | null; reason: string; console: BridgeConsole | null; session?: true }) =>
+      this.noteBlocked({
+        at: entry.at,
+        transport: "native",
+        client: entry.client,
+        path: entry.session ? "(tablet connection)" : (entry.path ?? (entry.id !== null ? `(node 0x${entry.id.toString(16)}, not mapped)` : "(position unknown)")),
+        reason: entry.reason,
+        console: entry.console,
+      }),
     );
     try {
       await native.start();
@@ -470,6 +785,7 @@ export class WingBridge {
   private async restartDiscovery(settings: BridgeSettings): Promise<void> {
     await this.stopDiscovery();
     if (!settings.enabled || !settings.native || !settings.discovery || !settings.consoleHost) return;
+    // One advertised bridge, whichever consoles its tablets end up on: it answers as console A.
     const discovery = new WingDiscoveryResponder({
       port: settings.nativePort,
       consoleHost: settings.consoleHost,
@@ -481,7 +797,7 @@ export class WingBridge {
     try {
       await discovery.start();
       this.discovery = discovery;
-      this.meters.setSender((packet, port, address) => discovery.send(packet, port, address));
+      for (const side of Object.values(this.sides)) side.meters.setSender((packet, port, address) => discovery.send(packet, port, address));
     } catch (err) {
       await discovery.close().catch(() => undefined);
       this.lastError = `discovery could not listen on UDP ${settings.nativePort}: ${err instanceof Error ? err.message : String(err)}`;
@@ -492,7 +808,7 @@ export class WingBridge {
   private async stopDiscovery(): Promise<void> {
     const discovery = this.discovery;
     this.discovery = null;
-    this.meters.setSender(null);
+    for (const side of Object.values(this.sides)) side.meters.setSender(null);
     if (discovery) await discovery.close();
   }
 
@@ -504,12 +820,19 @@ export class WingBridge {
       bindAddress: settings.bindAddress,
       consoleHost: settings.consoleHost,
       consolePort: settings.consoleOscPort,
-      getPolicy: (client) => this.policyFor(client),
+      peer: this.peerOscEndpoint(),
+      routeFor: (client) => {
+        const route = this.routeFor(client);
+        return route ? { console: route.console } : null;
+      },
+      getPolicy: (client, console) => this.policyFor(client, console),
       onBlocked: (blocked) => this.noteBlocked(blocked),
     });
     try {
       await osc.start();
       this.osc = osc;
+      // Console B may have moved while the listener was starting.
+      await osc.setPeer(this.peerOscEndpoint());
       this.lastError = null;
     } catch (err) {
       await osc.close().catch(() => undefined);
@@ -529,55 +852,64 @@ export class WingBridge {
     if (this.recentBlocks.length > MAX_RECENT_BLOCKS) this.recentBlocks.shift();
   }
 
+  /** Builds each console's rules and policies from its own input patches and inserted FX. */
   private rebuildRules(): void {
     const s = this.settings;
     if (!s) return;
-    const lookup = (kind: "ch" | "aux", index: number) => this.sources.get(`${kind}:${index}`);
-    const inserts = (kind: "bus" | "main" | "mtx", index: number) => this.inserts.get(`${kind}:${index}`);
     const opts = { protectGlobal: s.protectGlobal, mode: s.safesMode, scope: s.safesScope };
-    this.rules = s.safesMode === "blacklist" ? buildSafeRules(s.safes, lookup, opts) : buildSafeRules(emptyBridgeSafes(), lookup, opts);
-    this.globalPolicy = buildGlobalPolicy(s.safes, lookup, opts, inserts);
-    this.profilePolicies.clear();
-    for (const profile of s.profiles) {
-      this.profilePolicies.set(profile.id, buildClientPolicy(profile, this.globalPolicy, lookup, opts, inserts));
+    for (const side of Object.values(this.sides)) {
+      const lookup = (kind: "ch" | "aux", index: number) => side.sources.get(`${kind}:${index}`);
+      const inserts = (kind: "bus" | "main" | "mtx", index: number) => side.inserts.get(`${kind}:${index}`);
+      side.rules = s.safesMode === "blacklist" ? buildSafeRules(s.safes, lookup, opts) : buildSafeRules(emptyBridgeSafes(), lookup, opts);
+      side.globalPolicy = buildGlobalPolicy(s.safes, lookup, opts, inserts);
+      side.profilePolicies.clear();
+      for (const profile of s.profiles) {
+        if (profile.console !== side.id) continue;
+        side.profilePolicies.set(profile.id, buildClientPolicy(profile, side.globalPolicy, lookup, opts, inserts));
+      }
     }
     // What is protected moved: native writes wait until the node map covers it again.
     this.native?.markMapStale();
   }
 
   /**
-   * Reads the input patch of every safe channel/aux: from the state cache when it holds it,
-   * otherwise from the console. A strip that cannot be read stays unknown, which keeps all of
-   * `/io/in` protected rather than guessing.
+   * Reads the input patch of every safe channel/aux on each console (or `only` that one): console
+   * A from the state cache when it holds it, otherwise from the console. A strip that cannot be
+   * read stays unknown, which keeps all of `/io/in` protected rather than guessing.
    */
-  private async resolveSources(): Promise<void> {
+  private async resolveSources(only?: BridgeConsole): Promise<void> {
+    await Promise.all((only ? [only] : BRIDGE_CONSOLES).map((id) => this.resolveSourcesOn(this.sides[id])));
+  }
+
+  private async resolveSourcesOn(side: ConsoleSide): Promise<void> {
     const s = this.settings;
     if (!s) return;
-    const generation = ++this.resolveGeneration;
-    const wanted = (["ch", "aux"] as const).flatMap((kind) => this.safeStrips(kind).map((index) => ({ kind, index })));
+    const generation = ++side.resolveGeneration;
+    const wanted = side.id === "A" || this.usesB() ? (["ch", "aux"] as const).flatMap((kind) => this.safeStrips(kind).map((index) => ({ kind, index }))) : [];
     const resolved = new Map<string, StripSources>();
     for (const { kind, index } of wanted) {
-      const sources = await this.readSources(kind, index);
-      if (generation !== this.resolveGeneration) return;
+      const sources = await this.readSources(side, kind, index);
+      if (generation !== side.resolveGeneration) return;
       if (sources) resolved.set(`${kind}:${index}`, sources);
     }
-    this.sources.clear();
-    for (const [key, value] of resolved) this.sources.set(key, value);
+    side.sources.clear();
+    for (const [key, value] of resolved) side.sources.set(key, value);
     this.rebuildRules();
   }
 
-  private async readSources(kind: "ch" | "aux", index: number): Promise<StripSources | undefined> {
+  private async readSources(side: ConsoleSide, kind: "ch" | "aux", index: number): Promise<StripSources | undefined> {
     const base = `/${kind}/${index}/in/conn`;
     const values: Record<string, number | string> = {};
     for (const leaf of ["grp", "in", "altgrp", "altin"]) {
-      const cached = this.cache.get(`${base}/${leaf}`);
+      // The state cache mirrors console A only.
+      const cached = side.id === "A" ? this.cache.get(`${base}/${leaf}`) : undefined;
       if (cached) {
         values[leaf] = cached.value;
         continue;
       }
-      if (!this.client) return undefined;
+      if (!side.client) return undefined;
       try {
-        const result = await this.client.get(`${base}/${leaf}`);
+        const result = await side.client.get(`${base}/${leaf}`);
         if (result.kind !== "leaf") return undefined;
         values[leaf] = result.value;
       } catch {
@@ -622,6 +954,14 @@ export const BRIDGE_CONFIGURE_SHAPE = {
     .boolean()
     .optional()
     .describe("While any strip is safe, also refuse scene recall (/$ctl/lib) and /cfg writes from bridged clients."),
+  defaultConsole: z
+    .enum(BRIDGE_CONSOLES)
+    .optional()
+    .describe(
+      'The console a device no profile matches is served by: "A" (default, this server\'s console) or "B" (the Sync settings\' second console, sync.peerHost; ' +
+        "needed while the bridge is on). Never falls back to the other one.",
+    ),
+  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console."),
 };
 
 const indexList = (max: number) => z.array(z.number().int().min(1).max(max)).optional();
@@ -658,9 +998,86 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
   return next;
 }
 
-async function persist(ctx: WingPluginContext, patch: Partial<WingConfig>): Promise<BridgeStatus> {
+/**
+ * What going from `previous` to `next` would move to another console, live: the default console,
+ * a profile's console, a profile added or removed whose console is not the default one (the devices
+ * it matches change console), or console B's address while devices are routed to it. Empty when the
+ * bridge is off or nothing is re-pointed. In show mode each needs `confirm: true`.
+ */
+export function bridgeRoutingChangesNeedingConfirm(previous: WingConfig | null | undefined, next: WingConfig): string[] {
+  if (!previous || !next.bridgeEnabled) return [];
+  const reasons: string[] = [];
+  if (previous.bridgeDefaultConsole !== next.bridgeDefaultConsole) {
+    reasons.push(`default console ${previous.bridgeDefaultConsole} -> ${next.bridgeDefaultConsole}`);
+  }
+  const before = new Map(previous.bridgeProfiles.map((p) => [p.id, p]));
+  const after = new Map(next.bridgeProfiles.map((p) => [p.id, p]));
+  for (const profile of next.bridgeProfiles) {
+    const was = before.get(profile.id);
+    if (was && was.console !== profile.console) reasons.push(`profile "${profile.name}" console ${was.console} -> ${profile.console}`);
+    else if (!was && profile.console !== next.bridgeDefaultConsole) reasons.push(`new profile "${profile.name}" on console ${profile.console}`);
+  }
+  for (const profile of previous.bridgeProfiles) {
+    if (!after.has(profile.id) && profile.console !== next.bridgeDefaultConsole) {
+      reasons.push(`profile "${profile.name}" removed: its devices go from console ${profile.console} to ${next.bridgeDefaultConsole}`);
+    }
+  }
+  const peer = (c: WingConfig) => (c.sync?.peerHost.trim().toLowerCase() ?? "") + `:${c.sync?.peerOscPort ?? 2223}`;
+  if (bridgeRoutesToB(next) && bridgeRoutesToB(previous) && (previous.sync?.peerHost.trim() ?? "") !== "" && peer(previous) !== peer(next)) {
+    reasons.push(`console B moved (${previous.sync?.peerHost.trim()} -> ${next.sync?.peerHost.trim() || "none"}) while devices are routed to it`);
+  }
+  return reasons;
+}
+
+/** A routing change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
+export class WingBridgeConfirmRequiredError extends WingValueError {
+  constructor(readonly reasons: string[]) {
+    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    super(`Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`);
+  }
+}
+
+/**
+ * The generic plugin config route refusing, in show mode, a change that moves bridged devices to
+ * another console: that route has no `confirm`; the bridge routes and tools do.
+ */
+export class WingBridgeShowModeGateError extends WingValueError {
+  constructor(readonly reasons: string[]) {
+    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    super(
+      `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
+        "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
+    );
+  }
+}
+
+/**
+ * Console B is where the Sync settings say it is: routing a device there with no peer host would
+ * leave it refused everything. Refused at save time while the bridge is on; allowed while it is
+ * off (as sync allows an empty peer while off), and refused at run time either way (fail closed).
+ */
+export function bridgeRoutingIssue(config: WingConfig): string | null {
+  if (!config.bridgeEnabled || !bridgeRoutesToB(config) || config.sync?.peerHost.trim()) return null;
+  const where = [
+    ...(config.bridgeDefaultConsole === "B" ? ["the default console"] : []),
+    ...config.bridgeProfiles.filter((p) => p.console === "B").map((p) => `profile "${p.name}"`),
+  ].join(", ");
+  return `Console B is the Sync settings' second console, and it has no host (sync.peerHost) yet: set it in the Sync tab first (sync may stay off), or turn the bridge off to save this anyway. Routed to B: ${where}.`;
+}
+
+async function persist(ctx: WingPluginContext, patch: Partial<WingConfig>, opts: { confirm?: boolean | undefined } = {}): Promise<BridgeStatus> {
+  const current = ctx.getConfig();
+  const next = { ...current, ...patch } as WingConfig;
+  const routingIssue = bridgeRoutingIssue(next);
+  // Only when this change brings it on: an unrelated save does not trip over a state saved while off.
+  if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in patch || "bridgeDefaultConsole" in patch)) throw new WingValueError(routingIssue);
+  if (current.showMode && opts.confirm !== true) {
+    const reasons = bridgeRoutingChangesNeedingConfirm(current, next);
+    if (reasons.length > 0) throw new WingBridgeConfirmRequiredError(reasons);
+  }
   try {
-    await ctx.updateConfig(patch);
+    // Checked here (confirm given, or nothing re-pointed): the plugin's own gate is for the generic route.
+    await ctx.updateConfig(patch, { bridgeConfirmed: true });
   } catch (err) {
     if (err instanceof z.ZodError) {
       throw new WingValueError(err.issues.map((issue) => `${issue.path.join(".") || "config"}: ${issue.message}`).join("; "));
@@ -685,10 +1102,11 @@ export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureIn
   if (input.protectGlobal !== undefined) patch.bridgeProtectGlobal = input.protectGlobal;
   if (input.safesMode !== undefined) patch.bridgeSafesMode = input.safesMode;
   if (input.safesScope !== undefined) patch.bridgeSafesScope = input.safesScope;
+  if (input.defaultConsole !== undefined) patch.bridgeDefaultConsole = input.defaultConsole;
   if (Object.keys(patch).length === 0) {
-    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).join(", ")}.`);
+    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => k !== "confirm").join(", ")}.`);
   }
-  return persist(ctx, patch);
+  return persist(ctx, patch, { confirm: input.confirm });
 }
 
 /** What `wing_bridge_set_profiles` and the profile routes accept. */
@@ -699,6 +1117,7 @@ export const BRIDGE_PROFILES_SHAPE = {
     .describe("replace (default): `profiles` becomes the whole list. upsert: add or update `profiles` by id. remove: delete the profiles whose id is in `ids`."),
   profiles: z.array(BridgeProfileSchema).optional(),
   ids: z.array(z.string()).optional(),
+  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console (a profile's `console`)."),
 };
 
 export type BridgeProfilesMode = "replace" | "upsert" | "remove";
@@ -715,10 +1134,16 @@ export function applyProfilesChange(current: BridgeProfile[], mode: BridgeProfil
   return next;
 }
 
-export function setBridgeProfiles(ctx: WingPluginContext, mode: BridgeProfilesMode, profiles?: BridgeProfile[], ids?: string[]): Promise<BridgeStatus> {
+export function setBridgeProfiles(
+  ctx: WingPluginContext,
+  mode: BridgeProfilesMode,
+  profiles?: BridgeProfile[],
+  ids?: string[],
+  opts: { confirm?: boolean | undefined } = {},
+): Promise<BridgeStatus> {
   if (mode === "remove" && !ids?.length) throw new WingValueError("remove needs `ids`.");
   if (mode !== "remove" && !profiles) throw new WingValueError(`${mode} needs \`profiles\`.`);
-  return persist(ctx, { bridgeProfiles: applyProfilesChange(ctx.getConfig().bridgeProfiles, mode, profiles, ids) });
+  return persist(ctx, { bridgeProfiles: applyProfilesChange(ctx.getConfig().bridgeProfiles, mode, profiles, ids) }, opts);
 }
 
 export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange): Promise<BridgeStatus> {

@@ -102,7 +102,8 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "Turning sync on needs `peerHost` (not this server's own console). Does not copy anything by itself (see " +
         "wing_sync_now), but from then on live changes follow: in show mode, a change that turns sync on, changes " +
         "master, direction or the peer console (host/port) while on, makes a strip start syncing or adds any scope to a " +
-        "syncing strip needs `confirm: true`.",
+        "syncing strip needs `confirm: true`, and so does moving the peer console while the bridge routes devices to it " +
+        "(console B is where those devices go).",
       inputSchema: {
         enabled: z.boolean().optional(),
         peerHost: z.string().optional().describe("Console B's address."),

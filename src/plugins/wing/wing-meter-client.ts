@@ -39,7 +39,7 @@ export interface WingMeterClientOptions {
   host: string;
   /** default 2222 */
   tcpPort?: number;
-  /** default 14135 — fixed (not ephemeral) so it can be published in docker-compose */
+  /** default 14135 — fixed (not ephemeral) so it can be published in docker-compose; 0: any free port */
   udpListenPort?: number;
   /** default 3000 — must stay comfortably under the console's ~5s subscription window */
   keepaliveIntervalMs?: number;
@@ -142,7 +142,9 @@ export class WingMeterClient extends EventEmitter {
     }
     socket.write(encodeChannelSelect(METER_CHANNEL_ID));
     await this.bindUdpSocket();
-    this.writeChannelPayload(encodeUdpPortAnnouncement(this.udpListenPort));
+    // The port actually bound: the configured one, or the one the OS picked for port 0.
+    const bound = this.udpSocket?.address().port ?? this.udpListenPort;
+    this.writeChannelPayload(encodeUdpPortAnnouncement(bound));
     this.clearReconnectStableTimer();
     this.reconnectStableTimer = setTimeout(() => {
       this.reconnectStableTimer = null;

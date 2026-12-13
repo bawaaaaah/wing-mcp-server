@@ -397,8 +397,12 @@ export class NativeTestClient {
   }
 
   /** As WING-Q does: the same stream, as binary messages of a WebSocket on "/". */
-  async connectWebSocket(port: number, host = "127.0.0.1"): Promise<this> {
-    const ws = new WebSocket(`ws://${host}:${port}/`, { origin: "http://localhost" });
+  async connectWebSocket(port: number, host = "127.0.0.1", opts: { localAddress?: string; userAgent?: string } = {}): Promise<this> {
+    const ws = new WebSocket(`ws://${host}:${port}/`, {
+      origin: "http://localhost",
+      ...(opts.localAddress ? { localAddress: opts.localAddress } : {}),
+      ...(opts.userAgent ? { headers: { "User-Agent": opts.userAgent } } : {}),
+    });
     await new Promise<void>((resolve, reject) => {
       ws.once("open", () => resolve());
       ws.once("error", reject);
@@ -410,8 +414,9 @@ export class NativeTestClient {
     return this;
   }
 
-  async connect(port: number, host = "127.0.0.1"): Promise<this> {
-    const socket = net.connect(port, host);
+  /** `localAddress`: connect from another loopback address (127.0.0.2, ...), to look like another device. */
+  async connect(port: number, host = "127.0.0.1", localAddress?: string): Promise<this> {
+    const socket = net.connect({ port, host, ...(localAddress ? { localAddress } : {}) });
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", resolve);
       socket.once("error", reject);
