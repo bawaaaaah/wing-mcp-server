@@ -5250,3 +5250,104 @@ html {
 /* The bar is anchored at the bottom: the buttons are its last child, the text sits above them, so a message
    (a failed OFF, a save error) makes the bar grow UPWARD and the switch never moves under a thumb. No line is
    reserved in advance: an empty line takes no room. */
+
+/* Bridge: consoles block (touch-sized selects, no overflow on narrow screens, state pills). */
+.bridge-select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bridge-select select,
+.bridge-consoles select,
+.profile-editor select {
+  box-sizing: border-box;
+  min-height: 44px;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.bridge-consoles .mixer-fade-actions > button,
+.profile-editor .mixer-fade-actions > button {
+  min-height: 44px;
+}
+
+.bridge-consoles {
+  min-width: 0;
+}
+
+.bridge-tables-wrap {
+  margin-bottom: 1rem;
+}
+
+.bridge-tables__host {
+  overflow-wrap: anywhere;
+}
+
+.console-state {
+  font-weight: 600;
+}
+
+.console-state--reachable {
+  color: var(--success-text);
+}
+
+.console-state--unreachable,
+.console-state--unset {
+  color: var(--error-text);
+}
+
+.console-state--connecting {
+  color: var(--warning-text);
+}
+
+.console-state--idle {
+  color: var(--text-muted);
+}
+
+.bridge-banner {
+  margin-bottom: 1rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.bridge-banner p {
+  margin: 0;
+}
+
+.bridge-banner p + p {
+  margin-top: 0.35rem;
+}
+
+.table-badge--refused {
+  color: var(--error-text);
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px var(--error-text);
+}
+
+/* Connected apps: the badge alone in its column, the host small under it, the refusal on its own row. */
+.client-table-cell__host {
+  display: block;
+  max-width: 7rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.client-row--refused td {
+  border-bottom-color: transparent;
+}
+
+.client-row__reason td {
+  padding-top: 0;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog__message {
+  overflow-wrap: anywhere;
+}
