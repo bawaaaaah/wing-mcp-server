@@ -52,8 +52,13 @@ const SNAPBACK_DELAY_MS = 150;
 const MAX_SESSIONS = 64;
 /** Tablets one console may serve: a crowd on one console never locks the other out. */
 const MAX_SESSIONS_PER_CONSOLE = 32;
-/** Connections one source address may hold: a tablet opens one, a misbehaving host must not take every slot. */
-const MAX_SESSIONS_PER_ADDRESS = 8;
+/**
+ * Connections one source address may hold. A tablet opens one (how many WING-Q opens per app is
+ * still to check on the bench), but several devices can share an address (behind NAT), so the cap is
+ * generous; past it the address's least recently active connection is closed to make room (a client
+ * that reconnects without closing its old socket is never locked out), as on the OSC side.
+ */
+export const MAX_SESSIONS_PER_ADDRESS = 16;
 /** How long opening a console connection may take: a console that does not answer (unplugged, SYNs dropped) is given up on. */
 const CONNECT_TIMEOUT_MS = 2500;
 /**
@@ -183,7 +188,16 @@ export interface NativeConsoleStatus {
   upstream: "connected" | "connecting" | "disconnected";
   sessions: number;
   map: NativeMapStatus;
+  /** The last failure of this console's connection; null once it connects again. */
   lastError: string | null;
+  /** The last informational event (console moved, ...), kept apart from failures. */
+  notice: NativeLaneNotice | null;
+}
+
+/** An informational event on one console's side of the proxy. */
+export interface NativeLaneNotice {
+  message: string;
+  at: number;
 }
 
 export interface NativeProxyStatus {
@@ -276,6 +290,7 @@ class NativeUpstream extends EventEmitter {
         this.opening = null;
         this.socket = socket;
         this.state = "connected";
+        this.emit("open");
         this.demuxer.reset();
         this.tokenizer.reset();
         socket.write(encodeChannelSelect(CONTROL_CHANNEL_ID));
@@ -284,6 +299,7 @@ class NativeUpstream extends EventEmitter {
         resolve();
         // What tablets wrote while it was opening, if recent enough; older writes are dropped.
         const now = Date.now();
+        // Settled after resolve(): a dropped write's snap-back read (see ConsoleLane.write) can go out.
         for (const pending of this.pendingWrites.splice(0)) {
           const fresh = now - pending.at <= MAX_PENDING_WRITE_AGE_MS;
           if (fresh) socket.write(escapeBytes(pending.bytes));
@@ -524,6 +540,8 @@ class NativeSession {
   private unroutedBytes = 0;
   private meters: NativeMeterSession | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  /** When it last sent anything (or connected): the per-address cap lets the least active one go. */
+  lastActiveAt = Date.now();
   requests = 0;
   writesForwarded = 0;
   writesBlocked = 0;
@@ -569,6 +587,7 @@ class NativeSession {
   }
 
   private touch(): void {
+    this.lastActiveAt = Date.now();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.close(), this.idleMs);
     this.idleTimer.unref?.();
@@ -642,7 +661,10 @@ class ConsoleLane {
   mapState: NativeMapStatus["state"] = "idle";
   mapStale = false;
   mapError: string | null = null;
+  /** What went wrong with this console's connection; cleared when it connects. */
   lastError: string | null = null;
+  /** Something the operator should know that is not a failure ("console moved to ..."). */
+  notice: NativeLaneNotice | null = null;
   /**
    * The console address ("host:port") the node map and connection belong to; null while nothing is
    * mapped. Kept after the connection closes (the map outlives it), so a console that moved while
@@ -661,6 +683,12 @@ class ConsoleLane {
     private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>,
   ) {
     this.upstream = new NativeUpstream({ endpoint, keepaliveMs: timing.keepaliveMs, requestTimeoutMs: timing.requestTimeoutMs, connectTimeoutMs: timing.connectTimeoutMs });
+    this.upstream.on("open", () => {
+      // Whatever went wrong before is over. The map and connection now belong to this address, even
+      // with no safes (a map learned from tablets' own listings must be reset if the console moves).
+      this.lastError = null;
+      this.boundTo = this.upstream.endpointKey;
+    });
     this.upstream.on("value", (id: number, value: Buffer) => this.broadcast(Buffer.concat([encodeNodeId(id), value])));
     this.upstream.on("def", (def: NativeNodeDef) => this.map.learn(def));
     this.upstream.on("listed", (request: PendingRequest) => {
@@ -691,7 +719,10 @@ class ConsoleLane {
     const key = this.endpointKey();
     const bound = this.upstream.endpointKey ?? this.boundTo;
     if (bound === null || bound === key) return false;
-    this.lastError = key === null ? "console no longer configured: its tablets were let go" : `console moved to ${key}: its tablets were let go`;
+    this.notice = {
+      message: key === null ? "console no longer configured: its tablets were let go" : `console moved to ${key}: its tablets were let go`,
+      at: Date.now(),
+    };
     this.reset();
     return true;
   }
@@ -740,6 +771,7 @@ class ConsoleLane {
       sessions: this.sessions.size,
       map: { state: this.mapState, nodes: this.map.size, stale: this.mapStale, lastError: this.mapError },
       lastError: this.lastError,
+      notice: this.notice,
     };
   }
 
@@ -855,6 +887,9 @@ class ConsoleLane {
           reason: `console ${this.consoleId} not connected in time: write dropped`,
           console: this.consoleId,
         });
+        // The tablet's control still shows the value it wrote: read the node back so it snaps to the
+        // console's (only possible once the connection is open: dropped for age, not for a failure).
+        if (id !== null && this.upstream.state === "connected") this.scheduleRead(this.snapbacks, id, this.timing.snapbackDelayMs);
         return;
       }
       session.writesForwarded += 1;
@@ -1062,9 +1097,16 @@ export class WingNativeProxy extends EventEmitter {
   }
 
   private accept(link: TabletLink): void {
-    const fromSameAddress = [...this.sessions].filter((s) => s.peer.address === link.peer.address).length;
-    if (this.sessions.size >= MAX_SESSIONS || fromSameAddress >= MAX_SESSIONS_PER_ADDRESS) {
-      this.lastError = `${link.peer.address}:${link.peer.port}: refused, ${fromSameAddress >= MAX_SESSIONS_PER_ADDRESS ? `${MAX_SESSIONS_PER_ADDRESS} connections from that address already` : `${MAX_SESSIONS} tablets already`}`;
+    const fromSameAddress = [...this.sessions].filter((s) => s.peer.address === link.peer.address);
+    if (fromSameAddress.length >= MAX_SESSIONS_PER_ADDRESS) {
+      // The newcomer is the one in use (a client reconnecting before its old socket times out):
+      // that address's least recently active connection makes room.
+      const idlest = fromSameAddress.reduce((a, b) => (b.lastActiveAt < a.lastActiveAt ? b : a));
+      this.noteSessionError(idlest, `${MAX_SESSIONS_PER_ADDRESS} connections from ${link.peer.address}: the least recently active one was closed for a new one`);
+      idlest.close();
+    }
+    if (this.sessions.size >= MAX_SESSIONS) {
+      this.lastError = `${link.peer.address}:${link.peer.port}: refused, ${MAX_SESSIONS} tablets already`;
       link.destroy();
       return;
     }
