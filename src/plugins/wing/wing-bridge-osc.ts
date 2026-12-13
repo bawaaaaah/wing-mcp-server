@@ -406,19 +406,25 @@ export class WingBridgeOsc {
       route = { refuse: route.console === "B" ? "routed to console B, which is not configured (no sync peer host)" : `routed to console ${route.console}, which is not configured` };
     }
     const next = route && "console" in route ? route.console : null;
-    if (route === null) {
-      // Being identified: keep what it had, but send nothing anywhere until it is known.
-      client.routeError = null;
-      return null;
-    }
     if (next !== client.console) {
+      // Re-pointed, refused, or being identified (again): no console's pushes, replies or snap-back
+      // reads reach it until it is routed — never the previous console's.
       this.closeUpstream(client);
       client.snapBacks.clear();
       client.console = next;
     }
-    client.routeError = "refuse" in route ? route.refuse : null;
-    if ("refuse" in route) this.lastError = `${client.address}:${client.port}: ${route.refuse}`;
+    client.routeError = route && "refuse" in route ? route.refuse : null;
+    if (route && "refuse" in route) this.lastError = `${client.address}:${client.port}: ${route.refuse}`;
     return next;
+  }
+
+  /**
+   * Routing changed (profiles, default console, a device identified): every app is routed afresh at
+   * once, so one whose console changed stops hearing the previous console's pushes now rather than
+   * at its next message.
+   */
+  recheckRoutes(): void {
+    for (const client of this.clients.values()) this.route(client);
   }
 
   private refusal(request: Extract<OscRequestKind, { kind: "write" }>, client: { address: string }, console: OscConsoleId): string | null {

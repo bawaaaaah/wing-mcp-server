@@ -275,6 +275,39 @@ describe("WingPlugin bridge config", () => {
     expect(JSON.stringify(sync.content)).to.match(/console B moved/);
   });
 
+  it("in show mode, asks for confirm when a profile's criteria change or the bridge comes back on with another routing", async () => {
+    const mon = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" };
+    await plugin.setConfig({ ...store.stored(), sync: { enabled: false, peerHost: "10.0.0.2" }, bridgeProfiles: [mon] });
+    await plugin.setConfig({ ...store.stored(), showMode: true });
+    // Generic config route: a B profile now matching another device is gated.
+    let gate: unknown = null;
+    await plugin.setConfig({ ...store.stored(), bridgeProfiles: [{ ...mon, match: { ip: "10.0.0.8" } }] }).catch((err: unknown) => (gate = err));
+    expect(String(gate)).to.match(/"Monitors" now matches other devices/);
+    // Off (never gated), its routing changed while off (not gated), then on: gated against how it last ran.
+    await callTool("wing_bridge_configure", { enabled: false });
+    await callTool("wing_bridge_set_profiles", { profiles: [{ ...mon, console: "A" }] });
+    const on = await mcp.callTool({ name: "wing_bridge_configure", arguments: { enabled: true } });
+    expect(on.isError).to.equal(true);
+    expect(JSON.stringify(on.content)).to.match(/turned on.*console B -> A/);
+    expect(store.stored().bridgeEnabled).to.equal(false);
+    await callTool("wing_bridge_configure", { enabled: true, confirm: true });
+    expect(store.stored().bridgeEnabled).to.equal(true);
+  });
+
+  it("refuses, from the plugin config too, routing a device to console B while B has no host and the bridge is on", async () => {
+    const mon = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" };
+    let refused: unknown = null;
+    await plugin.setConfig({ ...store.stored(), bridgeProfiles: [mon] }).catch((err: unknown) => (refused = err));
+    expect(String(refused)).to.match(/Console B is the Sync settings' second console/);
+    expect(store.stored().bridgeProfiles ?? []).to.deep.equal([]);
+    // Prepared while the bridge is off: allowed; turning it on then is refused.
+    await plugin.setConfig({ ...store.stored(), bridgeEnabled: false, bridgeProfiles: [mon] });
+    refused = null;
+    await plugin.setConfig({ ...store.stored(), bridgeEnabled: true }).catch((err: unknown) => (refused = err));
+    expect(String(refused)).to.match(/no host \(sync\.peerHost\)/);
+    expect(store.stored().bridgeEnabled).to.equal(false);
+  });
+
   it("refuses a config the bridge cannot run with, leaving the saved one alone", async () => {
     const result = await mcp.callTool({ name: "wing_bridge_configure", arguments: { oscPort: store.stored().oscPort } });
     expect(result.isError).to.equal(true);

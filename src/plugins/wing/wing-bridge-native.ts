@@ -48,7 +48,22 @@ const SESSION_IDLE_MS = 30_000;
 const UPSTREAM_LINGER_MS = 30_000;
 const READBACK_DELAY_MS = 250;
 const SNAPBACK_DELAY_MS = 150;
-const MAX_SESSIONS = 32;
+/** Tablets held at once in all (identified or not). */
+const MAX_SESSIONS = 64;
+/** Tablets one console may serve: a crowd on one console never locks the other out. */
+const MAX_SESSIONS_PER_CONSOLE = 32;
+/** Connections one source address may hold: a tablet opens one, a misbehaving host must not take every slot. */
+const MAX_SESSIONS_PER_ADDRESS = 8;
+/** How long opening a console connection may take: a console that does not answer (unplugged, SYNs dropped) is given up on. */
+const CONNECT_TIMEOUT_MS = 2500;
+/**
+ * A write made while its console connection is still opening is sent once it opens only if it is
+ * this recent: a write must never land late on a console that comes back. Older ones are dropped
+ * (counted as refused).
+ */
+const MAX_PENDING_WRITE_AGE_MS = 2000;
+/** The largest WebSocket message a tablet may send (its start-up burst is a few hundred bytes). */
+const MAX_WS_PAYLOAD = 1024 * 1024;
 /** How long a new connection may stay silent before it is taken as raw TCP rather than a WebSocket. */
 const SNIFF_MS = 300;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
@@ -121,6 +136,8 @@ export interface NativeProxyOptions {
     sessionIdleMs: number;
     /** How long a tablet may stay unidentified before it is let go. */
     identifyTimeoutMs: number;
+    /** How long opening a console connection may take before its tablets are refused. */
+    connectTimeoutMs: number;
   }>;
 }
 
@@ -212,7 +229,7 @@ class NativeUpstream extends EventEmitter {
   private readonly waiting: PendingRequest[] = [];
   private readonly inFlight: PendingRequest[] = [];
   /** Writes made while the connection was still opening. */
-  private readonly pendingWrites: Buffer[] = [];
+  private readonly pendingWrites: { bytes: Buffer; at: number; settle: (sent: boolean) => void }[] = [];
   /** Node of the last `0xd7` received, until the reply it belongs to ends. */
   private rxNode: number | null = null;
   private consecutiveTimeouts = 0;
@@ -222,7 +239,7 @@ class NativeUpstream extends EventEmitter {
   /** "host:port" the open (or opening) connection goes to. */
   endpointKey: string | null = null;
 
-  constructor(private readonly opts: { endpoint: () => NativeEndpoint | null; keepaliveMs: number; requestTimeoutMs: number }) {
+  constructor(private readonly opts: { endpoint: () => NativeEndpoint | null; keepaliveMs: number; requestTimeoutMs: number; connectTimeoutMs: number }) {
     super();
   }
 
@@ -239,9 +256,19 @@ class NativeUpstream extends EventEmitter {
       this.opening = socket;
       let settled = false;
       socket.setNoDelay(true);
+      // A console that never answers (powered off, unplugged: SYNs dropped) would leave this opening
+      // for the OS's minutes-long timeout, its tablets neither served nor told.
+      const giveUp = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`no answer from ${endpoint.host}:${endpoint.port} within ${(this.opts.connectTimeoutMs / 1000).toFixed(1)} s`));
+        socket.destroy();
+      }, this.opts.connectTimeoutMs);
+      giveUp.unref?.();
       socket.once("connect", () => {
-        // Closed (or replaced) while it was opening: this connection is no longer wanted.
-        if (this.opening !== socket) {
+        clearTimeout(giveUp);
+        // Closed (or replaced) while it was opening, or given up on: this connection is no longer wanted.
+        if (this.opening !== socket || settled) {
           socket.destroy();
           return;
         }
@@ -255,8 +282,13 @@ class NativeUpstream extends EventEmitter {
         this.keepalive = setInterval(() => socket.write(encodeChannelSelect(CONTROL_CHANNEL_ID)), this.opts.keepaliveMs);
         this.keepalive.unref?.();
         resolve();
-        // What tablets sent while it was opening.
-        for (const bytes of this.pendingWrites.splice(0)) socket.write(escapeBytes(bytes));
+        // What tablets wrote while it was opening, if recent enough; older writes are dropped.
+        const now = Date.now();
+        for (const pending of this.pendingWrites.splice(0)) {
+          const fresh = now - pending.at <= MAX_PENDING_WRITE_AGE_MS;
+          if (fresh) socket.write(escapeBytes(pending.bytes));
+          pending.settle(fresh);
+        }
         this.pump();
       });
       socket.on("data", (chunk: Buffer) =>
@@ -265,6 +297,7 @@ class NativeUpstream extends EventEmitter {
         }),
       );
       socket.on("error", (err) => {
+        clearTimeout(giveUp);
         this.emit("error", err);
         if (!settled) {
           settled = true;
@@ -272,6 +305,7 @@ class NativeUpstream extends EventEmitter {
         }
       });
       socket.on("close", () => {
+        clearTimeout(giveUp);
         if (!settled) {
           settled = true;
           reject(new Error("connection closed while opening"));
@@ -299,7 +333,7 @@ class NativeUpstream extends EventEmitter {
     this.state = "disconnected";
     this.socket = null;
     this.endpointKey = null;
-    this.pendingWrites.length = 0;
+    for (const pending of this.pendingWrites.splice(0)) pending.settle(false);
     if (this.keepalive) clearInterval(this.keepalive);
     this.keepalive = null;
     const dropped = [...this.inFlight.splice(0), ...this.waiting.splice(0)];
@@ -310,11 +344,21 @@ class NativeUpstream extends EventEmitter {
     this.emit("closed");
   }
 
-  /** A write: no reply, so it skips the request queue — order on the wire is all that matters. */
-  write(position: Buffer, value: Buffer): void {
+  /**
+   * A write: no reply, so it skips the request queue — order on the wire is all that matters.
+   * `settle` says whether it was sent: at once while connected; while the connection is opening,
+   * once it opens if the write is still recent (MAX_PENDING_WRITE_AGE_MS), never if it fails.
+   */
+  write(position: Buffer, value: Buffer, settle: (sent: boolean) => void): void {
     const bytes = Buffer.concat([position, value]);
-    if (this.socket) this.socket.write(escapeBytes(bytes));
-    else if (this.state === "connecting") this.pendingWrites.push(bytes);
+    if (this.socket) {
+      this.socket.write(escapeBytes(bytes));
+      settle(true);
+    } else if (this.state === "connecting") {
+      this.pendingWrites.push({ bytes, at: Date.now(), settle });
+    } else {
+      settle(false);
+    }
   }
 
   request(request: Omit<PendingRequest, "timer">): void {
@@ -599,6 +643,12 @@ class ConsoleLane {
   mapStale = false;
   mapError: string | null = null;
   lastError: string | null = null;
+  /**
+   * The console address ("host:port") the node map and connection belong to; null while nothing is
+   * mapped. Kept after the connection closes (the map outlives it), so a console that moved while
+   * its lane was idle is noticed, and its map is not used for another console.
+   */
+  boundTo: string | null = null;
   private walking: Promise<void> | null = null;
   private lingerTimer: NodeJS.Timeout | null = null;
   private readonly readbacks = new Map<number, NodeJS.Timeout>();
@@ -610,7 +660,7 @@ class ConsoleLane {
     private readonly endpoint: () => NativeEndpoint | null,
     private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>,
   ) {
-    this.upstream = new NativeUpstream({ endpoint, keepaliveMs: timing.keepaliveMs, requestTimeoutMs: timing.requestTimeoutMs });
+    this.upstream = new NativeUpstream({ endpoint, keepaliveMs: timing.keepaliveMs, requestTimeoutMs: timing.requestTimeoutMs, connectTimeoutMs: timing.connectTimeoutMs });
     this.upstream.on("value", (id: number, value: Buffer) => this.broadcast(Buffer.concat([encodeNodeId(id), value])));
     this.upstream.on("def", (def: NativeNodeDef) => this.map.learn(def));
     this.upstream.on("listed", (request: PendingRequest) => {
@@ -631,6 +681,19 @@ class ConsoleLane {
   endpointKey(): string | null {
     const endpoint = this.endpoint();
     return endpoint && endpoint.host ? `${endpoint.host}:${endpoint.port}` : null;
+  }
+
+  /**
+   * Resets the lane when its console's address is no longer the one its connection and node map
+   * belong to (connected or not). True when it was reset.
+   */
+  checkEndpoint(): boolean {
+    const key = this.endpointKey();
+    const bound = this.upstream.endpointKey ?? this.boundTo;
+    if (bound === null || bound === key) return false;
+    this.lastError = key === null ? "console no longer configured: its tablets were let go" : `console moved to ${key}: its tablets were let go`;
+    this.reset();
+    return true;
   }
 
   add(session: NativeSession): void {
@@ -664,6 +727,7 @@ class ConsoleLane {
     this.upstream.close();
     // Another console may sit at the new address: what was mapped says nothing about it.
     this.map.clear();
+    this.boundTo = null;
     this.mapState = "idle";
     this.mapStale = false;
   }
@@ -703,6 +767,7 @@ class ConsoleLane {
     this.walking = (async () => {
       try {
         await this.upstream.connect();
+        this.boundTo = this.upstream.endpointKey;
         // A stale map is re-walked from scratch for the targets: lists already complete are reused,
         // forgotten ones (forgetSubtree) are listed again.
         this.mapStale = false;
@@ -778,12 +843,26 @@ class ConsoleLane {
       if (id !== null) this.scheduleRead(this.snapbacks, id, this.timing.snapbackDelayMs);
       return;
     }
-    session.writesForwarded += 1;
-    this.upstream.write(session.position.replay(), token.bytes);
-    if (id !== null) {
-      if (isValueToken(token)) this.broadcast(Buffer.concat([encodeNodeId(id), token.bytes]), session);
-      this.scheduleRead(this.readbacks, id, this.timing.readbackDelayMs);
-    }
+    this.upstream.write(session.position.replay(), token.bytes, (sent) => {
+      if (!sent) {
+        // Its console connection was still opening and took too long (or failed): never sent late.
+        session.writesBlocked += 1;
+        this.owner.noteBlocked({
+          at: Date.now(),
+          client: session.address,
+          path: verdict.path,
+          id,
+          reason: `console ${this.consoleId} not connected in time: write dropped`,
+          console: this.consoleId,
+        });
+        return;
+      }
+      session.writesForwarded += 1;
+      if (id !== null) {
+        if (isValueToken(token)) this.broadcast(Buffer.concat([encodeNodeId(id), token.bytes]), session);
+        this.scheduleRead(this.readbacks, id, this.timing.readbackDelayMs);
+      }
+    });
   }
 
   /** A trailing read of `id`: its reply reaches every tablet of this console, so they all settle on its value. */
@@ -813,7 +892,7 @@ export class WingNativeProxy extends EventEmitter {
     res.writeHead(426, { "Content-Type": "text/plain" });
     res.end("WebSocket only");
   });
-  private readonly webSockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  private readonly webSockets = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_WS_PAYLOAD });
   private readonly sessions = new Set<NativeSession>();
   private nextSessionId = 1;
   private readonly lanes: Record<NativeConsoleId, ConsoleLane>;
@@ -832,6 +911,7 @@ export class WingNativeProxy extends EventEmitter {
       upstreamLingerMs: UPSTREAM_LINGER_MS,
       sessionIdleMs: SESSION_IDLE_MS,
       identifyTimeoutMs: IDENTIFY_TIMEOUT_MS,
+      connectTimeoutMs: CONNECT_TIMEOUT_MS,
       ...opts.timing,
     };
     this.lanes = {
@@ -956,13 +1036,8 @@ export class WingNativeProxy extends EventEmitter {
    * A console whose address changed is reset (its tablets let go, its connection closed).
    */
   recheckRoutes(): void {
-    for (const lane of Object.values(this.lanes)) {
-      const key = lane.endpointKey();
-      if (lane.upstream.endpointKey !== null && lane.upstream.endpointKey !== key) {
-        lane.lastError = key === null ? "console no longer configured: its tablets were let go" : `console moved to ${key}: its tablets were let go`;
-        lane.reset();
-      }
-    }
+    // Connected or idle: a lane whose map was built for another address starts afresh.
+    for (const lane of Object.values(this.lanes)) lane.checkEndpoint();
     for (const session of [...this.sessions]) {
       if (!session.lane) continue;
       const route = this.routeOf(session);
@@ -987,7 +1062,9 @@ export class WingNativeProxy extends EventEmitter {
   }
 
   private accept(link: TabletLink): void {
-    if (this.sessions.size >= MAX_SESSIONS) {
+    const fromSameAddress = [...this.sessions].filter((s) => s.peer.address === link.peer.address).length;
+    if (this.sessions.size >= MAX_SESSIONS || fromSameAddress >= MAX_SESSIONS_PER_ADDRESS) {
+      this.lastError = `${link.peer.address}:${link.peer.port}: refused, ${fromSameAddress >= MAX_SESSIONS_PER_ADDRESS ? `${MAX_SESSIONS_PER_ADDRESS} connections from that address already` : `${MAX_SESSIONS} tablets already`}`;
       link.destroy();
       return;
     }
@@ -1025,16 +1102,27 @@ export class WingNativeProxy extends EventEmitter {
       return;
     }
     const lane = this.lanes[route.console];
+    // Its console moved while its lane was idle: the old map says nothing about the new one.
+    lane.checkEndpoint();
+    if (lane.sessions.size >= MAX_SESSIONS_PER_CONSOLE) {
+      this.noteSessionError(session, `console ${lane.consoleId} already serves ${MAX_SESSIONS_PER_CONSOLE} tablets`);
+      session.close();
+      return;
+    }
     lane.add(session);
-    // Opening first: what the tablet sent meanwhile (played now) is then held until it is open.
+    // Opening first: what the tablet sent meanwhile (played now) waits for it, briefly (see write()).
     const opening = lane.upstream.connect();
     session.route(lane);
     opening.then(
-      () => void lane.ensureMap(),
+      () => {
+        this.emit("connected", lane.consoleId);
+        void lane.ensureMap();
+      },
       (err: unknown) => {
         const message = `cannot reach console ${lane.consoleId}: ${err instanceof Error ? err.message : String(err)}`;
         lane.lastError = message;
-        this.lastError = message;
+        // Refused with the reason, never left waiting (its lane's other tablets go too: see "closed").
+        this.noteSessionError(session, message);
         session.close();
       },
     );

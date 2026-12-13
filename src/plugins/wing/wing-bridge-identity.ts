@@ -46,6 +46,8 @@ const runArp: ArpLookup = (ip) =>
   });
 
 const MAC_CACHE_MS = 60_000;
+/** "Not in the ARP table" is kept only briefly: the entry usually appears as soon as the device talks. */
+const NO_MAC_CACHE_MS = 1_000;
 /** Entries kept per identity cache: far more than a stage's devices, small enough that a flood of clients can't grow it. */
 export const IDENTITY_CACHE_LIMIT = 256;
 
@@ -117,7 +119,7 @@ export class MacResolver {
 
   async lookup(ip: string): Promise<string | null> {
     const cached = this.cache.get(ip);
-    if (cached && Date.now() - cached.at < MAC_CACHE_MS) return cached.mac;
+    if (cached && Date.now() - cached.at < (cached.mac ? MAC_CACHE_MS : NO_MAC_CACHE_MS)) return cached.mac;
     // One `arp` per IP at a time, however many clients (user agents) from it ask meanwhile.
     const running = this.inFlight.get(ip);
     if (running) return running;

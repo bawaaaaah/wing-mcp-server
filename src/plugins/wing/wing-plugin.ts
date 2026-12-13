@@ -24,14 +24,14 @@ import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
 import { WingOscMirror } from "./wing-osc-mirror.js";
-import { WingBridge, WingBridgeShowModeGateError, bridgeNeedsPeer, bridgeRoutingChangesNeedingConfirm, bridgeSettingsFromConfig } from "./wing-bridge.js";
+import { WingBridge, WingBridgeShowModeGateError, bridgeNeedsPeer, bridgeRoutingChangesNeedingConfirm, bridgeRoutingIssue, bridgeSettingsFromConfig } from "./wing-bridge.js";
 import {
   WingOscClient,
   type WingParamChange,
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { WingQueueOverflowError } from "./wing-errors.js";
+import { WingQueueOverflowError, WingValueError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
@@ -582,8 +582,19 @@ export class WingPlugin implements McpPlugin {
       // Moving bridged devices to another console (a profile's console, the default one, console B's
       // address) is gated like sync: the bridge routes and tools confirm it themselves.
       if (!opts.bridgeConfirmed && (previous?.showMode || parsed.showMode)) {
-        const reasons = bridgeRoutingChangesNeedingConfirm(previous, parsed);
+        const reasons = bridgeRoutingChangesNeedingConfirm(previous, parsed, () => this.bridge.routingGate());
         if (reasons.length > 0) throw new WingBridgeShowModeGateError(reasons);
+      }
+      // Routing a device to console B with no B to reach is refused while the bridge is on, from
+      // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's
+      // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
+      const routingIssue = previous ? bridgeRoutingIssue(parsed) : null;
+      if (previous && routingIssue !== null) {
+        const routingTouched =
+          !previous.bridgeEnabled ||
+          previous.bridgeDefaultConsole !== parsed.bridgeDefaultConsole ||
+          !isDeepStrictEqual(previous.bridgeProfiles, parsed.bridgeProfiles);
+        if (routingTouched) throw new WingValueError(routingIssue);
       }
       // A box map or preset that is being changed must be sound; one already saved is left alone, so an
       // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a

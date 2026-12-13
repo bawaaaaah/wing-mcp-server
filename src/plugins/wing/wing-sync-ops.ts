@@ -118,7 +118,7 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
   const next = validateSyncConfig(ctx, candidate);
   if (ctx.getConfig().showMode && opts.confirm !== true) {
     // Console B moving also re-points the bridge's devices routed to it.
-    const reasons = [...syncChangesNeedingConfirm(readSyncConfig(ctx), next), ...bridgeRoutingChangesNeedingConfirm(ctx.getConfig(), { ...ctx.getConfig(), sync: next })];
+    const reasons = [...syncChangesNeedingConfirm(readSyncConfig(ctx), next), ...bridgeRoutingChangesNeedingConfirm(ctx.getConfig(), { ...ctx.getConfig(), sync: next }, () => ctx.bridge.routingGate())];
     if (reasons.length > 0) throw new WingSyncConfirmRequiredError(reasons);
   }
   await ctx.updateConfig({ sync: next }, { bridgeConfirmed: true });

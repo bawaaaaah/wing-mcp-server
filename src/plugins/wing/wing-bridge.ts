@@ -2,7 +2,7 @@ import type { OscArgument } from "osc";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, countSafes, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
-import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
+import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
@@ -88,6 +88,8 @@ export interface BridgeStatus {
   consoles: Record<BridgeConsole, BridgeConsoleStatus>;
   clients: (BridgeOscClientInfo & { transport: "osc" | "native"; identity: BridgeClientIdentityStatus })[];
   recentBlocks: BridgeBlockedWrite[];
+  /** Setups that work but may not do what was meant (a profile on B matching on model only, ...). */
+  warnings: string[];
   lastError: string | null;
 }
 
@@ -140,8 +142,19 @@ export function bridgeNeedsPeer(config: WingConfig): boolean {
 }
 
 const MAX_RECENT_BLOCKS = 50;
+
+/** One client's identity as known: `since` is when it was first seen (the hold counts from there). */
+interface IdentityEntry {
+  identity: ClientIdentity | null;
+  at: number;
+  looking: boolean;
+  since: number;
+}
 /** A push on one of these, for a safe strip, means its input patch changed: resolve it again. */
 const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
+/** Backoff for reading console B's safe strips' input patches again while some are unknown. */
+const SOURCES_RETRY_MIN_MS = 1000;
+const SOURCES_RETRY_MAX_MS = 30_000;
 /** How long console B's meter connection stays open after its last tablet stops metering. */
 const PEER_METER_LINGER_MS = 30_000;
 
@@ -161,6 +174,10 @@ function discoveryKey(s: BridgeSettings): string {
 /** What decides which console each device reaches: a change re-points (or lets go) connected ones. */
 function routingKey(s: BridgeSettings): string {
   return JSON.stringify([s.defaultConsole ?? "A", s.profiles.map((p) => [p.id, p.match, p.console]), peerEndpointKey(s)]);
+}
+
+function identityKey(client: { address: string; userAgent?: string }): string {
+  return `${client.address}|${client.userAgent ?? ""}`;
 }
 
 function peerEndpointKey(s: BridgeSettings | null): string {
@@ -191,6 +208,9 @@ interface ConsoleSide {
   profilePolicies: Map<string, ClientPolicy>;
   meters: WingBridgeMeters;
   ioSizesReading: Promise<void> | null;
+  /** Reading the safe strips' input patches again after some could not be read (console B not answering yet). */
+  sourcesRetry: NodeJS.Timeout | null;
+  sourcesRetryMs: number;
 }
 
 function newSide(id: BridgeConsole): ConsoleSide {
@@ -207,14 +227,33 @@ function newSide(id: BridgeConsole): ConsoleSide {
     profilePolicies: new Map(),
     meters: new WingBridgeMeters(),
     ioSizesReading: null,
+    sourcesRetry: null,
+    sourcesRetryMs: SOURCES_RETRY_MIN_MS,
   };
 }
 
-/** Which console a client goes to, and under which profile (null: the global safes). */
+/**
+ * Which console a client goes to, and under which profile (null: the global safes; undefined: not
+ * identified yet, so its writes are refused — only while its console does not depend on who it is).
+ */
 export interface BridgeRoute {
   console: BridgeConsole;
-  profile: string | null;
+  profile: string | null | undefined;
 }
+
+/** A client no console may serve, and why (never served by the other console instead). */
+export interface BridgeRefusal {
+  refuse: string;
+}
+
+/**
+ * How long a device whose console depends on its MAC address is held while that MAC is unknown
+ * (ARP not answering yet) before it is refused. The native proxy holds a tablet as long.
+ */
+export const IDENTIFY_HOLD_MS = 5000;
+/** While a needed MAC is unknown, the ARP table is asked again this often (it is a minute otherwise). */
+const MAC_RETRY_MS = 1000;
+const IDENTITY_REFRESH_MS = 60_000;
 
 /**
  * Tablets and OSC apps connect to this server instead of the console, so the console sees one
@@ -240,6 +279,8 @@ export class WingBridge {
   private discovery: WingDiscoveryResponder | null = null;
   private discoveryKeyInUse = "";
   private routingKeyInUse = "";
+  /** How devices were routed when the bridge was last on (in this process): see bridgeRoutingChangesNeedingConfirm. */
+  private lastActiveRouting: BridgeRoutingView | null = null;
   private readonly sides: Record<BridgeConsole, ConsoleSide> = { A: newSide("A"), B: newSide("B") };
   /** Console B's meter connection, opened for the first tablet on B that asks for meters. */
   private peerMeterClient: WingMeterClient | null = null;
@@ -247,10 +288,10 @@ export class WingBridge {
   private peerSubscription: WingSubscriptionHandle | null = null;
   private readonly macResolver = new MacResolver();
   /**
-   * Identities by "ip|user agent", looked up once (MAC from ARP) and refreshed after a minute. Capped
+   * Identities by "ip|user agent", looked up once (MAC from ARP) and refreshed after a minute (see identify). Capped
    * (least recently used dropped): the key is client-supplied, so a flood of user agents can't grow it.
    */
-  private readonly identities = new LruMap<string, { identity: ClientIdentity | null; at: number; looking: boolean }>(IDENTITY_CACHE_LIMIT);
+  private readonly identities = new LruMap<string, IdentityEntry>(IDENTITY_CACHE_LIMIT);
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
   /** Serializes listener restarts: two quick config saves must not race to bind the same port. */
@@ -324,11 +365,14 @@ export class WingBridge {
       void this.resolveSources();
       void this.resolveInserts();
     }
+    if (next.enabled) this.lastActiveRouting = routingViewOfSettings(next);
     const route = routingKey(next);
     if (route !== this.routingKeyInUse) {
       this.routingKeyInUse = route;
       // In place: a device whose console changed is re-pointed (OSC) or let go to reconnect (native).
-      void this.osc?.setPeer(this.peerOscEndpoint());
+      const osc = this.osc;
+      void osc?.setPeer(this.peerOscEndpoint()).then(() => osc.recheckRoutes());
+      osc?.recheckRoutes();
       this.native?.recheckRoutes();
     }
     const steps: (() => Promise<void>)[] = [];
@@ -392,6 +436,10 @@ export class WingBridge {
       this.peerSubscription = null;
     }
     side.client = client;
+    // Whatever was still being read from the previous client must not land now.
+    side.resolveGeneration += 1;
+    side.insertGeneration += 1;
+    this.clearSourcesRetry(side);
     if (client) {
       client.on("push", this.onPeerPush);
       try {
@@ -512,18 +560,33 @@ export class WingBridge {
   }
 
   /**
-   * Which console a client goes to and under which profile. With no device profile, every client
-   * goes to the default console with the global safes. Otherwise the client is identified first —
-   * IP, model from its user agent, and MAC from the ARP table when a profile asks for one — and its
-   * profile's console is used, or the default one when none matches. Null while that first lookup
-   * runs (a few ms): nothing of it is sent anywhere meanwhile.
+   * Which console a client goes to and under which profile, or why it is refused. With no device
+   * profile, every client goes to the default console with the global safes. Otherwise the client is
+   * identified — IP, model from its user agent, and MAC from the ARP table when a profile asks for
+   * one — and its profile's console is used, or the default one when none matches.
+   *
+   * When its console depends on who it is (some device is routed to console B) it is held (null:
+   * nothing of it goes anywhere) until it is identified; while a profile keys on MAC and its MAC is
+   * unknown, it is held for IDENTIFY_HOLD_MS and then refused — never sent to the default console,
+   * which could be the wrong one. With everything on one console, it goes there at once and only its
+   * profile waits (`profile: undefined`, writes refused meanwhile; an unknown MAC then means "no MAC").
    */
-  routeFor(client: { address: string; userAgent?: string }): BridgeRoute | null {
+  routeFor(client: { address: string; userAgent?: string }): BridgeRoute | BridgeRefusal | null {
     const profiles = this.settings?.profiles ?? [];
     const fallback = this.settings?.defaultConsole ?? "A";
     if (profiles.length === 0) return { console: fallback, profile: null };
+    const routed = this.usesB();
     const identity = this.identify(client);
-    if (!identity) return null;
+    if (!identity) return routed ? null : { console: fallback, profile: undefined };
+    if (routed && identity.mac === null && this.needsMac()) {
+      const since = this.identities.get(identityKey(client))?.since ?? Date.now();
+      if (Date.now() - since < IDENTIFY_HOLD_MS) return null;
+      return {
+        refuse:
+          "MAC address unknown (not in this server's ARP table: another subnet, NAT or no arp tool) while a profile keyed on MAC decides its console: " +
+          "refused rather than served by the default console",
+      };
+    }
     const profile = matchProfile(profiles, identity);
     return profile ? { console: profile.console, profile: profile.id } : { console: fallback, profile: null };
   }
@@ -531,42 +594,85 @@ export class WingBridge {
   /**
    * The policy for one client, on the console it is routed to (or, given `console`, only if it is
    * routed there: null otherwise, so a write is never judged by the other console's rules). Null
-   * too while the client is being identified: its writes are refused meanwhile, never let through.
+   * too while the client is being identified or is refused: its writes are refused, never let through.
    */
   policyFor(client: { address: string; userAgent?: string }, console?: BridgeConsole): ClientPolicy | null {
     const route = this.routeFor(client);
-    if (!route) return null;
+    if (!route || "refuse" in route || route.profile === undefined) return null;
     if (console && route.console !== console) return null;
     const side = this.sides[route.console];
     return route.profile ? (side.profilePolicies.get(route.profile) ?? null) : side.globalPolicy;
   }
 
+  private needsMac(): boolean {
+    return (this.settings?.profiles ?? []).some((p) => p.match.mac);
+  }
+
   /**
-   * The client's identity. Its MAC is looked up (ARP, cached a minute) the first time it is seen,
-   * profiles or not, so the Bridge tab can show it and a profile can be keyed on it. Returns null only
-   * while a profile needs the MAC and the first lookup has not answered yet.
+   * The client's identity. Its MAC is looked up (ARP) the first time it is seen, profiles or not, so
+   * the Bridge tab can show it and a profile can be keyed on it, then refreshed every minute — every
+   * second while a profile needs it and it is not known. A MAC once known is kept when a refresh
+   * finds nothing (an ARP entry ages out while the device is idle); only another MAC replaces it.
+   * Returns null only while a profile needs the MAC and the first lookup has not answered yet.
+   * A change of identity re-checks every connected client's route.
    */
   private identify(client: { address: string; userAgent?: string }): ClientIdentity | null {
     const model = parseDeviceModel(client.userAgent);
-    const key = `${client.address}|${client.userAgent ?? ""}`;
+    const key = identityKey(client);
     const entry = this.identities.get(key);
-    if ((!entry || Date.now() - entry.at > 60_000) && !entry?.looking) {
-      this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? 0, looking: true });
-      void this.macResolver.lookup(client.address).then((mac) => {
-        this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false });
+    const needsMac = this.needsMac();
+    const refreshMs = needsMac && entry?.identity && entry.identity.mac === null ? MAC_RETRY_MS : IDENTITY_REFRESH_MS;
+    if ((!entry || Date.now() - entry.at > refreshMs) && !entry?.looking) {
+      const since = entry?.since ?? Date.now();
+      this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? 0, looking: true, since });
+      void this.macResolver.lookup(client.address).then((found) => {
+        const previous = this.identities.get(key)?.identity ?? null;
+        const mac = found ?? previous?.mac ?? null;
+        this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false, since });
+        if (!previous || previous.mac !== mac || previous.model !== model) this.recheckRoutes();
       });
     }
     const known = this.identities.get(key)?.identity;
     if (known) return known;
-    const needsMac = (this.settings?.profiles ?? []).some((p) => p.match.mac);
     return needsMac ? null : { ip: client.address, mac: null, model };
   }
 
+  /** Re-routes every connected client (OSC re-pointed, native let go when its console changed). */
+  private recheckRoutes(): void {
+    this.osc?.recheckRoutes();
+    this.native?.recheckRoutes();
+  }
+
   private identityStatus(client: { address: string; userAgent?: string }): BridgeClientIdentityStatus {
-    const profiles = this.settings?.profiles ?? [];
     const identity = this.identify(client);
-    if (!identity) return { mac: null, model: parseDeviceModel(client.userAgent), profile: undefined };
-    return { mac: identity.mac, model: identity.model, profile: matchProfile(profiles, identity)?.id ?? null };
+    const route = this.routeFor(client);
+    const model = identity?.model ?? parseDeviceModel(client.userAgent);
+    if (!route) return { mac: identity?.mac ?? null, model, profile: undefined };
+    return { mac: identity?.mac ?? null, model, profile: "refuse" in route ? null : route.profile };
+  }
+
+  /**
+   * What the show-mode gate needs from the running bridge: the routing it last ran with, and which
+   * connected clients a routing change would move (from what is known of them; nothing is looked up).
+   */
+  routingGate(): BridgeRoutingGateOptions {
+    return {
+      lastActive: this.lastActiveRouting,
+      movedClients: (before, after) => {
+        const moved = new Set<string>();
+        const seen = [
+          ...(this.osc?.getClients() ?? []).map((c) => ({ address: c.address, userAgent: undefined as string | undefined })),
+          ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined })),
+        ];
+        for (const client of seen) {
+          const identity = this.identities.get(identityKey(client))?.identity ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
+          const from = consoleUnder(before, identity);
+          const to = consoleUnder(after, identity);
+          if (from !== to) moved.add(`${client.address}${identity.model ? ` (${identity.model})` : ""}: ${from} -> ${to}`);
+        }
+        return [...moved];
+      },
+    };
   }
 
   getRules(console: BridgeConsole = "A"): SafeRules {
@@ -645,6 +751,7 @@ export class WingBridge {
       consoles: { A: consoleStatus("A"), B: consoleStatus("B") },
       clients,
       recentBlocks: [...this.recentBlocks].reverse(),
+      warnings: bridgeWarnings(s),
       lastError: this.lastError,
     };
   }
@@ -653,6 +760,7 @@ export class WingBridge {
   private nativeRouteError(session: { address: string; userAgent: string | null }): string | null {
     const route = this.routeFor({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
     if (!route) return null;
+    if ("refuse" in route) return route.refuse;
     return route.console === "B" && !this.settings?.peerHost ? "routed to console B, which is not configured (no sync peer host)" : null;
   }
 
@@ -670,7 +778,10 @@ export class WingBridge {
     });
     this.chain = run.catch(() => undefined);
     await this.chain;
-    for (const side of Object.values(this.sides)) side.meters.close();
+    for (const side of Object.values(this.sides)) {
+      side.meters.close();
+      this.clearSourcesRetry(side);
+    }
     this.closePeerMeters();
   }
 
@@ -747,7 +858,7 @@ export class WingBridge {
         policyFor: (client, console) => this.policyFor(client, console),
         routeFor: (client) => {
           const route = this.routeFor(client);
-          return route ? { console: route.console } : null;
+          return route && "console" in route ? { console: route.console } : route;
         },
         walkTargets: (console) => {
           const side = this.sides[console];
@@ -755,6 +866,13 @@ export class WingBridge {
         },
       },
       createMeterSession: (peer, console) => this.createMeterSession(peer, console),
+    });
+    // Console B's native link just opened: it answers, so patches it did not give earlier may come now.
+    native.on("connected", (console: BridgeConsole) => {
+      if (console === "B" && !this.sides.B.rules.sourcesReady) {
+        this.clearSourcesRetry(this.sides.B);
+        void this.resolveSources("B");
+      }
     });
     native.on("blocked", (entry: { at: number; client: string; path: string | null; id: number | null; reason: string; console: BridgeConsole | null; session?: true }) =>
       this.noteBlocked({
@@ -823,7 +941,7 @@ export class WingBridge {
       peer: this.peerOscEndpoint(),
       routeFor: (client) => {
         const route = this.routeFor(client);
-        return route ? { console: route.console } : null;
+        return route && "console" in route ? { console: route.console } : route;
       },
       getPolicy: (client, console) => this.policyFor(client, console),
       onBlocked: (blocked) => this.noteBlocked(blocked),
@@ -895,6 +1013,29 @@ export class WingBridge {
     side.sources.clear();
     for (const [key, value] of resolved) side.sources.set(key, value);
     this.rebuildRules();
+    // Console B booted after the server, or is not answering yet: its whole /io/in stays refused
+    // until every patch is known, so ask again (backing off) rather than wait for a re-patch.
+    if (side.id === "B" && resolved.size < wanted.length && this.usesB() && side.client) this.scheduleSourcesRetry(side);
+    else {
+      this.clearSourcesRetry(side);
+      side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+    }
+  }
+
+  private scheduleSourcesRetry(side: ConsoleSide): void {
+    if (side.sourcesRetry) return;
+    const delay = side.sourcesRetryMs;
+    side.sourcesRetryMs = Math.min(delay * 2, SOURCES_RETRY_MAX_MS);
+    side.sourcesRetry = setTimeout(() => {
+      side.sourcesRetry = null;
+      void this.resolveSources(side.id);
+    }, delay);
+    side.sourcesRetry.unref?.();
+  }
+
+  private clearSourcesRetry(side: ConsoleSide): void {
+    if (side.sourcesRetry) clearTimeout(side.sourcesRetry);
+    side.sourcesRetry = null;
   }
 
   private async readSources(side: ConsoleSide, kind: "ch" | "aux", index: number): Promise<StripSources | undefined> {
@@ -923,6 +1064,23 @@ export class WingBridge {
     };
     return { main: ref(values.grp, values.in), alt: ref(values.altgrp, values.altin) };
   }
+}
+
+/** See BridgeStatus.warnings. */
+function bridgeWarnings(s: BridgeSettings | null): string[] {
+  if (!s) return [];
+  const warnings: string[] = [];
+  for (const profile of s.profiles) {
+    if ((profile.console ?? "A") === (s.defaultConsole ?? "A")) continue;
+    const { ip, mac, model } = profile.match;
+    if (model && !ip && !mac) {
+      warnings.push(
+        `profile "${profile.name}" sends devices to console ${profile.console} on their model only: WING-Q sends its model, OSC apps and WING Edit do not, ` +
+          `so an OSC app on the same tablet goes to console ${s.defaultConsole ?? "A"}. Add the device's IP (and MAC) to keep it whole.`,
+      );
+    }
+  }
+  return warnings;
 }
 
 function idleOscStats(port: number): WingBridgeOscStats {
@@ -999,33 +1157,121 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
 }
 
 /**
- * What going from `previous` to `next` would move to another console, live: the default console,
- * a profile's console, a profile added or removed whose console is not the default one (the devices
- * it matches change console), or console B's address while devices are routed to it. Empty when the
- * bridge is off or nothing is re-pointed. In show mode each needs `confirm: true`.
+ * What decides which console each bridged device reaches: console A's address, the default console,
+ * the profiles' criteria, order and consoles, and console B's address. Built from a saved config or
+ * from the settings the bridge runs with.
  */
-export function bridgeRoutingChangesNeedingConfirm(previous: WingConfig | null | undefined, next: WingConfig): string[] {
+export interface BridgeRoutingView {
+  host: string;
+  defaultConsole: BridgeConsole;
+  profiles: Pick<BridgeProfile, "id" | "name" | "match" | "console">[];
+  peerHost: string;
+  peerOscPort: number;
+}
+
+export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
+  return {
+    host: config.host.trim().toLowerCase(),
+    defaultConsole: config.bridgeDefaultConsole,
+    profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
+    peerHost: config.sync?.peerHost.trim().toLowerCase() ?? "",
+    peerOscPort: config.sync?.peerOscPort ?? 2223,
+  };
+}
+
+function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
+  return {
+    host: s.consoleHost.trim().toLowerCase(),
+    defaultConsole: s.defaultConsole ?? "A",
+    profiles: s.profiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
+    peerHost: (s.peerHost ?? "").trim().toLowerCase(),
+    peerOscPort: s.peerOscPort ?? 2223,
+  };
+}
+
+function viewRoutesToB(view: BridgeRoutingView): boolean {
+  return view.defaultConsole === "B" || view.profiles.some((p) => p.console === "B");
+}
+
+function viewRoutesToA(view: BridgeRoutingView): boolean {
+  return view.defaultConsole === "A" || view.profiles.some((p) => p.console === "A");
+}
+
+/** The console `identity` reaches under `view` (the console it would be refused on counts as that one). */
+export function consoleUnder(view: BridgeRoutingView, identity: ClientIdentity): BridgeConsole {
+  return (matchProfile(view.profiles as BridgeProfile[], identity)?.console as BridgeConsole | undefined) ?? view.defaultConsole;
+}
+
+function matchKey(match: BridgeProfile["match"]): string {
+  return JSON.stringify([match.ip ?? "", match.mac ? (normalizeMac(match.mac) ?? match.mac) : "", (match.model ?? "").toLowerCase()]);
+}
+
+export interface BridgeRoutingGateOptions {
+  /**
+   * How devices were routed when the bridge was last on: turning it back on is compared with that
+   * (a routing change saved while it was off moves the devices that were on it). Null: it has not
+   * run in this process.
+   */
+  lastActive?: BridgeRoutingView | null;
+  /** The connected clients whose console differs between two routings ("10.0.0.21 (SM-X700): A -> B"). */
+  movedClients?: (before: BridgeRoutingView, after: BridgeRoutingView) => string[];
+}
+
+/**
+ * What going from `previous` to `next` would move to another console, live, while the bridge is on:
+ * - with a device routed to console B before or after, any change to what decides routing — the
+ *   default console, a profile's console, criteria (IP, MAC, model) or place in the list, a profile
+ *   added or removed (a more specific one takes devices from another);
+ * - console A's address while devices are routed to it, console B's while devices are routed to it;
+ * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`).
+ * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
+ * bridge off is never gated, and with every device on console A before and after, profile edits move
+ * nobody to another console. In show mode each needs `confirm: true`.
+ */
+export function bridgeRoutingChangesNeedingConfirm(
+  previous: WingConfig | null | undefined,
+  next: WingConfig,
+  gate: BridgeRoutingGateOptions | (() => BridgeRoutingGateOptions) = {},
+): string[] {
   if (!previous || !next.bridgeEnabled) return [];
+  // Read from the running bridge only when it matters (a check that refuses nothing touches nothing).
+  const opts = typeof gate === "function" ? gate() : gate;
+  const before = previous.bridgeEnabled ? routingViewOfConfig(previous) : (opts.lastActive ?? null);
+  if (!before) return [];
+  const after = routingViewOfConfig(next);
   const reasons: string[] = [];
-  if (previous.bridgeDefaultConsole !== next.bridgeDefaultConsole) {
-    reasons.push(`default console ${previous.bridgeDefaultConsole} -> ${next.bridgeDefaultConsole}`);
-  }
-  const before = new Map(previous.bridgeProfiles.map((p) => [p.id, p]));
-  const after = new Map(next.bridgeProfiles.map((p) => [p.id, p]));
-  for (const profile of next.bridgeProfiles) {
-    const was = before.get(profile.id);
-    if (was && was.console !== profile.console) reasons.push(`profile "${profile.name}" console ${was.console} -> ${profile.console}`);
-    else if (!was && profile.console !== next.bridgeDefaultConsole) reasons.push(`new profile "${profile.name}" on console ${profile.console}`);
-  }
-  for (const profile of previous.bridgeProfiles) {
-    if (!after.has(profile.id) && profile.console !== next.bridgeDefaultConsole) {
-      reasons.push(`profile "${profile.name}" removed: its devices go from console ${profile.console} to ${next.bridgeDefaultConsole}`);
+  const turnedOn = !previous.bridgeEnabled;
+  const twoConsoles = viewRoutesToB(before) || viewRoutesToB(after);
+  if (twoConsoles) {
+    if (before.defaultConsole !== after.defaultConsole) reasons.push(`default console ${before.defaultConsole} -> ${after.defaultConsole}`);
+    const was = new Map(before.profiles.map((p) => [p.id, p]));
+    const now = new Map(after.profiles.map((p) => [p.id, p]));
+    for (const profile of after.profiles) {
+      const old = was.get(profile.id);
+      if (!old) {
+        reasons.push(`new profile "${profile.name}" on console ${profile.console}`);
+        continue;
+      }
+      if (old.console !== profile.console) reasons.push(`profile "${profile.name}" console ${old.console} -> ${profile.console}`);
+      if (matchKey(old.match) !== matchKey(profile.match)) reasons.push(`profile "${profile.name}" now matches other devices (console ${profile.console})`);
     }
+    for (const profile of before.profiles) {
+      if (!now.has(profile.id)) reasons.push(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`);
+    }
+    const order = (v: BridgeRoutingView) => v.profiles.filter((p) => was.has(p.id) && now.has(p.id)).map((p) => p.id).join("\u0000");
+    if (order(before) !== order(after)) reasons.push("profiles reordered: a tie between equally specific profiles may now go the other way");
   }
-  const peer = (c: WingConfig) => (c.sync?.peerHost.trim().toLowerCase() ?? "") + `:${c.sync?.peerOscPort ?? 2223}`;
-  if (bridgeRoutesToB(next) && bridgeRoutesToB(previous) && (previous.sync?.peerHost.trim() ?? "") !== "" && peer(previous) !== peer(next)) {
-    reasons.push(`console B moved (${previous.sync?.peerHost.trim()} -> ${next.sync?.peerHost.trim() || "none"}) while devices are routed to it`);
+  if (before.host && before.host !== after.host && viewRoutesToA(before) && viewRoutesToA(after)) {
+    reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
   }
+  const peer = (v: BridgeRoutingView) => `${v.peerHost}:${v.peerOscPort}`;
+  if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after)) {
+    reasons.push(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`);
+  }
+  if (reasons.length === 0) return [];
+  if (turnedOn) reasons.unshift("bridge turned on with a routing other than the one it last ran with");
+  const moved = opts.movedClients?.(before, after) ?? [];
+  if (moved.length > 0) reasons.push(`connected now and moving: ${moved.join(", ")}`);
   return reasons;
 }
 
@@ -1072,7 +1318,7 @@ async function persist(ctx: WingPluginContext, patch: Partial<WingConfig>, opts:
   // Only when this change brings it on: an unrelated save does not trip over a state saved while off.
   if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in patch || "bridgeDefaultConsole" in patch)) throw new WingValueError(routingIssue);
   if (current.showMode && opts.confirm !== true) {
-    const reasons = bridgeRoutingChangesNeedingConfirm(current, next);
+    const reasons = bridgeRoutingChangesNeedingConfirm(current, next, () => ctx.bridge.routingGate());
     if (reasons.length > 0) throw new WingBridgeConfirmRequiredError(reasons);
   }
   try {
