@@ -3343,6 +3343,31 @@ label.json-schema-form__field--checkbox {
   font-weight: 600;
 }
 
+/* Bridge: which table (console A or B) serves a device. B gets the warning hue so the two never read alike. */
+.table-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.6rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.table-badge--b {
+  color: var(--text);
+  background: var(--warning-soft);
+  box-shadow: inset 0 0 0 1px var(--warning);
+}
+
+.table-badge--none {
+  color: var(--text-muted);
+  background: var(--bg-inset);
+}
+
 /* Group members editor: the group picker as a wrapping row of pills. */
 .group-editor__picker {
   display: flex;

@@ -1796,6 +1796,8 @@ export function useUpdateToolVisibility(): UseMutationResult<UpdateToolVisibilit
 
 export type BridgeSafeKind = "ch" | "aux" | "bus" | "main" | "mtx" | "dca";
 export type BridgeSafes = Record<BridgeSafeKind, number[]>;
+/** The console ("table") a device is served by: A is the server's own, B the Sync settings' second one. */
+export type BridgeConsole = "A" | "B";
 
 export interface BridgeClient {
   transport: "osc" | "native";
@@ -1807,6 +1809,9 @@ export interface BridgeClient {
   writesForwarded: number;
   writesBlocked: number;
   subscription: "/*s" | "/*S" | null;
+  /** The console serving it; null while it is being identified or refused (`routeError` says why). */
+  console?: BridgeConsole | null;
+  routeError?: string | null;
   /** MAC (ARP), model (WING-Q's user agent) and the matched profile id; profile undefined while identifying. */
   identity: { mac: string | null; model: string | null; profile?: string | null };
 }
@@ -1822,6 +1827,8 @@ export interface BridgeProfile {
   applyGlobal: boolean;
   allow: BridgeSafes;
   safes: BridgeSafes;
+  /** The console all of the device's traffic goes to (absent from a server that predates it: A). */
+  console?: BridgeConsole;
 }
 
 export interface BridgeBlockedWrite {
@@ -1830,6 +1837,23 @@ export interface BridgeBlockedWrite {
   client: string;
   path: string;
   reason: string;
+  console?: BridgeConsole | null;
+}
+
+type NativeLink = "connected" | "connecting" | "disconnected";
+type NativeMap = { state: "idle" | "walking" | "ready" | "error"; nodes: number; stale: boolean; lastError: string | null };
+
+/** One console's side of the bridge; mirrors BridgeConsoleStatus in src/plugins/wing/wing-bridge.ts. */
+export interface BridgeConsoleStatus {
+  configured: boolean;
+  host: string;
+  isDefault: boolean;
+  profiles: string[];
+  clients: number;
+  native: { configured: boolean; endpoint: string | null; upstream: NativeLink; sessions: number; map: NativeMap; lastError: string | null } | null;
+  oscUpstreamSockets: number;
+  oscClient: "attached" | "none";
+  safesState: "none" | "resolving" | "ready";
 }
 
 export interface BridgeStatus {
@@ -1852,9 +1876,9 @@ export interface BridgeStatus {
     proxy: {
       listening: boolean;
       listenPort: number;
-      upstream: "connected" | "connecting" | "disconnected";
-      sessions: { id: number; address: string; transport: "tcp" | "websocket"; since: number; requests: number; writesForwarded: number; writesBlocked: number; metering: boolean }[];
-      map: { state: "idle" | "walking" | "ready" | "error"; nodes: number; stale: boolean; lastError: string | null };
+      upstream: NativeLink;
+      sessions: { id: number; address: string; transport: "tcp" | "websocket"; since: number; requests: number; writesForwarded: number; writesBlocked: number; metering: boolean; console?: BridgeConsole | null }[];
+      map: NativeMap;
       lastError: string | null;
     } | null;
     meters: {
@@ -1890,6 +1914,9 @@ export interface BridgeStatus {
   safesState: "none" | "resolving" | "ready";
   protectedRoots: string[];
   profiles: BridgeProfile[];
+  /** Absent from a server that predates two-console routing: everything is on A. */
+  defaultConsole?: BridgeConsole;
+  consoles?: Record<BridgeConsole, BridgeConsoleStatus>;
   clients: BridgeClient[];
   recentBlocks: BridgeBlockedWrite[];
   lastError: string | null;
@@ -1909,6 +1936,9 @@ export interface BridgeConfigureRequest {
   protectGlobal?: boolean;
   safesMode?: "blacklist" | "whitelist";
   safesScope?: "mix" | "full";
+  defaultConsole?: BridgeConsole;
+  /** Show mode: moving devices to another console answers 403 without it. */
+  confirm?: boolean;
 }
 
 export interface BridgeSafesRequest extends Partial<BridgeSafes> {
@@ -1943,15 +1973,16 @@ export function useConfigureBridge(): UseMutationResult<BridgeStatus, Error, Bri
   );
 }
 
-export function useSaveBridgeProfile(): UseMutationResult<BridgeStatus, Error, BridgeProfile, unknown> {
-  return useBridgeMutation((profile: BridgeProfile) =>
+/** `confirm`: show mode answers 403 (with `reasons`) when the save moves devices to another console. */
+export function useSaveBridgeProfile(): UseMutationResult<BridgeStatus, Error, BridgeProfile & { confirm?: boolean }, unknown> {
+  return useBridgeMutation((profile: BridgeProfile & { confirm?: boolean }) =>
     apiFetch<BridgeStatus>("/api/plugins/wing/bridge/profiles", { method: "POST", body: JSON.stringify(profile) }),
   );
 }
 
-export function useDeleteBridgeProfile(): UseMutationResult<BridgeStatus, Error, string, unknown> {
-  return useBridgeMutation((id: string) =>
-    apiFetch<BridgeStatus>(`/api/plugins/wing/bridge/profiles/${encodeURIComponent(id)}`, { method: "DELETE" }),
+export function useDeleteBridgeProfile(): UseMutationResult<BridgeStatus, Error, { id: string; confirm?: boolean }, unknown> {
+  return useBridgeMutation(({ id, confirm }: { id: string; confirm?: boolean }) =>
+    apiFetch<BridgeStatus>(`/api/plugins/wing/bridge/profiles/${encodeURIComponent(id)}${confirm ? "?confirm=1" : ""}`, { method: "DELETE" }),
   );
 }
 
