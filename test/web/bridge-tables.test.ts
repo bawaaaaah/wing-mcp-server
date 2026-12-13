@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { affectedClients, consoleState, routingProblems, routingProblemText, shortRouteError, tableLabel, twoTables } from "../../web/src/pages/bridge-tables.js";
+import { affectedClients, cleanDetail, consoleState, friendlyError, safesText, unreachableNote, routingProblems, routingProblemText, shortRouteError, tableLabel, twoTables } from "../../web/src/pages/bridge-tables.js";
 
 function side(host: string): { configured: boolean; host: string } {
   return { configured: host !== "", host };
@@ -39,6 +39,8 @@ describe("bridge tables (two consoles)", () => {
     expect(consoleState(mk({}), "A")).to.include({ kind: "reachable", text: "Reachable" });
     expect(consoleState(mk({ native: native("connecting") }), "B").kind).to.equal("connecting");
     expect(consoleState(mk({ native: native("connecting", { lastError: "ETIMEDOUT" }) }), "B")).to.include({ kind: "unreachable", detail: "ETIMEDOUT" });
+    // A connected link wins over a stale lastError.
+    expect(consoleState(mk({ native: native("connected", { lastError: "ETIMEDOUT" }) }), "B")).to.include({ kind: "reachable", text: "Reachable" });
     const idle = consoleState(mk({ native: native("disconnected") }), "B");
     expect(idle.kind).to.equal("idle");
     expect(idle.text).to.equal("Idle");
@@ -52,15 +54,29 @@ describe("bridge tables (two consoles)", () => {
     };
     const [problem] = routingProblems(status);
     expect(problem).to.deep.include({ console: "B", kind: "unset", isDefault: true, profiles: ["Drummer"] });
-    expect(routingProblemText(problem!)).to.equal("1 profile (Drummer) and the default are routed to Console B, which has no address — those devices are refused.");
+    expect(routingProblemText(problem!)).to.equal("Console B has no address. Routed to it: 1 profile: Drummer; the default. Those devices are refused.");
     expect(routingProblems({ ...status, defaultConsole: "A", profiles: [status.profiles[1]!] })).to.deep.equal([]);
   });
 
   it("shortens a refusal and counts the apps a routing change moves", () => {
     expect(shortRouteError("routed to console B, which is not configured (no sync peer host)")).to.equal("Refused: Console B has no address");
     expect(shortRouteError("routed to console B, which did not answer")).to.equal("Refused: which did not answer");
+    expect(shortRouteError("routed to console B, which did not answer")).to.not.match(/console B/);
     const clients = [{ identity: { profile: null } }, { identity: { profile: "d" } }, { identity: { profile: undefined } }, { identity: { profile: null } }];
     expect(affectedClients(clients, { noProfile: true })).to.equal(2);
     expect(affectedClients(clients, { profileId: "d" })).to.equal(1);
+  });
+
+  it("words errors, notes and safes for the operator", () => {
+    expect(friendlyError(new TypeError("Failed to fetch"))).to.equal("Could not reach the server — nothing was changed");
+    expect(friendlyError(Object.assign(new Error("boom"), { status: 0 }))).to.equal("Could not reach the server — nothing was changed");
+    expect(friendlyError(new Error("console B is not set (sync.peerHost)"))).to.equal("Console B is not set");
+    expect(cleanDetail("x".repeat(100))).to.have.length(80);
+    expect(safesText({ configured: false, safesState: "none" })).to.equal("—");
+    expect(safesText({ configured: true, safesState: "none" })).to.equal("no safes");
+    expect(safesText({ configured: true, safesState: "resolving" })).to.equal("reading patch…");
+    const down = { consoles: { A: { ...side("10.0.0.1"), native: native("connected") }, B: { ...side("10.0.0.2"), native: native("disconnected", { lastError: "ETIMEDOUT" }) } } } as never;
+    expect(unreachableNote(down, "B")).to.equal("Console B is not answering now (ETIMEDOUT): these apps will be refused until it does.");
+    expect(unreachableNote(down, "A")).to.equal(undefined);
   });
 });

@@ -66,7 +66,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
     pending.resolve(ok);
     setPending(null);
     dialogRef.current?.close();
-    returnFocus.current?.focus();
+    // Back to the control that asked, unless the answer removes it (a deleted row, a button that
+    // only shows while something is pending): the caller then places the focus itself.
+    const target = returnFocus.current;
+    requestAnimationFrame(() => {
+      if (target?.isConnected) target.focus();
+    });
   }
 
   return (

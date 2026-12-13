@@ -1920,6 +1920,8 @@ export interface BridgeStatus {
   clients: BridgeClient[];
   recentBlocks: BridgeBlockedWrite[];
   lastError: string | null;
+  /** Configuration problems the server noticed (a profile that matches by model only, …); plain text. */
+  warnings?: string[];
 }
 
 export interface BridgeConfigureRequest {

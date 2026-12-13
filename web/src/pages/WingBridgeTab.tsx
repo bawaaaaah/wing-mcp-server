@@ -21,13 +21,26 @@ import { useConfirm, type ConfirmOptions } from "../components/ConfirmDialog.js"
 import {
   affectedClients,
   consoleState,
+  friendlyError,
+  normalizeConsoleNames,
   plural,
+  safesText,
+  unreachableNote,
   routingProblems,
   routingProblemText,
   shortRouteError,
   tableLabel,
   twoTables,
 } from "./bridge-tables.js";
+
+/** The profile the editor opens on: a new one (`isNew`, possibly from a connected app) or an existing one. */
+interface Draft {
+  profile: BridgeProfile;
+  isNew: boolean;
+  /** "192.168.20.9" or the model: the app a new profile was started from. */
+  from?: string;
+  key: number;
+}
 
 const SECTIONS: readonly { kind: BridgeSafeKind; list: keyof WingMixerState; title: string; short: string; count: number }[] = [
   { kind: "ch", list: "channels", title: "Channels", short: "Ch", count: 40 },
@@ -131,7 +144,25 @@ async function confirmAndSend(
 export function WingBridgeTab(): JSX.Element {
   const status = useBridgeStatus();
   // The profile being written, shared so a connected app's row can start one.
-  const [draft, setDraft] = useState<BridgeProfile | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const dirtyRef = useRef(false);
+  const counter = useRef(0);
+  const confirm = useConfirm();
+
+  /** Opens the editor on something; a half-typed one is not thrown away without asking. */
+  async function openDraft(profile: BridgeProfile, isNew: boolean, from?: string): Promise<void> {
+    if (draft && dirtyRef.current) {
+      const ok = await confirm({
+        title: "Discard the profile being edited?",
+        message: <p>“{draft.profile.name.trim() || "New profile"}” has changes that are not saved. Opening another profile loses them.</p>,
+        confirmLabel: "Discard and open",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    dirtyRef.current = false;
+    setDraft({ profile, isNew, ...(from ? { from } : {}), key: ++counter.current });
+  }
 
   if (status.isLoading) return <p>Loading bridge...</p>;
   if (status.isError) return <p className="error">{(status.error as Error).message}</p>;
@@ -142,8 +173,17 @@ export function WingBridgeTab(): JSX.Element {
       <RoutingBanner status={status.data} />
       <BridgeStatusCard status={status.data} />
       <SafeStripsCard status={status.data} />
-      <BridgeClientsCard status={status.data} onProfile={(client) => setDraft(profileFromClient(client, status.data.profiles, status.data.defaultConsole))} />
-      <DeviceProfilesCard status={status.data} draft={draft} setDraft={setDraft} />
+      <BridgeClientsCard status={status.data} onProfile={(client) => void openDraft(profileFromClient(client, status.data.defaultConsole), true, client.identity.model ?? client.address)} />
+      <DeviceProfilesCard
+        status={status.data}
+        draft={draft}
+        openDraft={(profile, isNew) => void openDraft(profile, isNew)}
+        closeDraft={() => {
+          dirtyRef.current = false;
+          setDraft(null);
+        }}
+        dirtyRef={dirtyRef}
+      />
       <RecentBlocksCard status={status.data} />
     </div>
   );
@@ -151,15 +191,31 @@ export function WingBridgeTab(): JSX.Element {
 
 /** A profile or the default routed to a console that is unset or not answering: those devices are refused. */
 function RoutingBanner({ status }: { status: BridgeStatus }) {
-  if (!status.enabled) return null;
-  const problems = routingProblems(status);
-  if (problems.length === 0) return null;
+  const problems = status.enabled ? routingProblems(status) : [];
+  const warnings = status.warnings ?? [];
+  if (problems.length === 0 && warnings.length === 0) return null;
   return (
-    <div className="bridge-banner" role="alert">
-      {problems.map((p) => (
-        <p key={p.console}>{routingProblemText(p)}</p>
-      ))}
-    </div>
+    <>
+      {problems.length > 0 && (
+        <div className="bridge-banner" role="alert">
+          {problems.map((p) => (
+            <p key={p.console}>{routingProblemText(p)}</p>
+          ))}
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div className="bridge-banner bridge-banner--notes">
+          <p>
+            <strong>{warnings.length === 1 ? "Warning" : "Warnings"}</strong>
+          </p>
+          <ul>
+            {warnings.map((w) => (
+              <li key={w}>{normalizeConsoleNames(w)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -215,7 +271,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
       </div>
       <NativeAppsSection status={status} />
       <TablesSection status={status} />
-      {configure.isError && <p className="error">{configure.error.message}</p>}
+      {configure.isError && <p className="error">{friendlyError(configure.error)}</p>}
       {status.lastError && <p className="error">{status.lastError}</p>}
       {status.osc && status.enabled && (
         <dl className="kv-list">
@@ -248,6 +304,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
   const showMode = useShowMode();
   // The picked console waits here until "Apply": a stray tap or arrow key never moves devices.
   const [choice, setChoice] = useState<BridgeConsole | null>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
   if (!status.consoles) return null;
   const consoles = status.consoles;
   if (!status.enabled) {
@@ -263,8 +320,11 @@ function TablesSection({ status }: { status: BridgeStatus }) {
   const value = choice ?? current;
   const dirty = value !== current;
   const apps = affectedClients(status.clients, { noProfile: true });
+  // The draft was B, then B lost its address: the choice cannot be applied.
+  const choiceUnset = value === "B" && !consoles.B.configured;
 
   async function apply() {
+    const down = unreachableNote(status, value);
     const ok = await confirmAndSend(confirm, {
       ask: {
         title: `Serve unmatched devices from Console ${value}?`,
@@ -277,6 +337,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
               Devices no profile matches, now and later, are served by Console {value}; they see that console only, and the global
               safes apply.{showMode ? " Show mode is on." : ""}
             </p>
+            {down && <p className="error">{down}</p>}
           </>
         ),
         confirmLabel: "Apply",
@@ -287,7 +348,11 @@ function TablesSection({ status }: { status: BridgeStatus }) {
       send: (confirmed) => configure.mutateAsync({ defaultConsole: value, ...(confirmed ? { confirm: true } : {}) }),
       reset: configure.reset,
     });
-    if (ok) setChoice(null);
+    if (ok) {
+      setChoice(null);
+      // The Apply button is gone: the select it sat beside takes the focus.
+      requestAnimationFrame(() => selectRef.current?.focus());
+    }
   }
 
   return (
@@ -302,9 +367,10 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         <label className="json-schema-form__field bridge-select">
           <span>Devices no profile matches</span>
           <select
+            ref={selectRef}
             value={value}
             disabled={configure.isPending}
-            aria-describedby={configure.isError ? "bridge-default-error" : undefined}
+            aria-describedby={configure.isError ? "bridge-default-error" : choiceUnset ? "bridge-default-unset" : undefined}
             onChange={(e) => {
               configure.reset();
               const next = e.target.value as BridgeConsole;
@@ -319,7 +385,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         </label>
         {dirty && (
           <>
-            <button type="button" className="button--primary" disabled={configure.isPending} onClick={() => void apply()}>
+            <button type="button" className="button--primary" disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
               Apply
             </button>
             <button
@@ -335,40 +401,45 @@ function TablesSection({ status }: { status: BridgeStatus }) {
           </>
         )}
       </div>
+      {dirty && choiceUnset && (
+        <p id="bridge-default-unset" className="error">
+          Console B has no address any more, so it cannot be applied. Set it in the Sync tab, or cancel.
+        </p>
+      )}
       {configure.isError && (
         <p id="bridge-default-error" role="alert" className="error">
-          {configure.error.message}
+          {friendlyError(configure.error)}
         </p>
       )}
       {shown && (
         <div className="table-scroll bridge-tables-wrap">
-          <table className="plugin-table bridge-tables">
-            <thead>
-              <tr>
-                <th>Console</th>
-                <th>Address</th>
-                <th>Status</th>
-                <th>Apps</th>
-                <th>Safes</th>
+          <table className="plugin-table bridge-tables" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">Console</th>
+                <th role="columnheader">Address</th>
+                <th role="columnheader">Status</th>
+                <th role="columnheader">Apps</th>
+                <th role="columnheader">Safes</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {(["A", "B"] as const).map((id) => {
                 const side = consoles[id];
                 const state = consoleState(status, id);
                 return (
-                  <tr key={id}>
-                    <td>
+                  <tr key={id} role="row">
+                    <td role="cell">
                       <TableBadge id={id} />
                       {side.isDefault && <small> default</small>}
                     </td>
-                    <td className="bridge-tables__host">{side.configured ? side.host : <span className="error">not set</span>}</td>
-                    <td>
+                    <td role="cell" className="bridge-tables__host" data-label="Address">{side.configured ? side.host : <span className="error">not set</span>}</td>
+                    <td role="cell" className="bridge-tables__status" data-label="Status">
                       <span className={`console-state console-state--${state.kind}`}>{state.text}</span>
                       {state.detail && <small className={state.kind === "unreachable" ? "error" : undefined}> {state.detail}</small>}
                     </td>
-                    <td>{side.clients}</td>
-                    <td>{side.safesState === "resolving" ? "reading patch…" : side.safesState}</td>
+                    <td role="cell" data-label="Apps">{side.clients}</td>
+                    <td role="cell" data-label="Safes">{safesText(side)}</td>
                   </tr>
                 );
               })}
@@ -449,7 +520,7 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
           Apply name
         </button>
       </div>
-      {configure.isError && <p className="error">{configure.error.message}</p>}
+      {configure.isError && <p className="error">{friendlyError(configure.error)}</p>}
       {status.enabled && status.native.enabled && (
         <dl className="kv-list">
           <dt>Listener</dt>
@@ -626,7 +697,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
         Applies to devices no profile below matches{whitelist ? ", and to profiles that apply the global list." : ", and to profiles that apply the global safes."}
       </p>
       <StripGrid isOn={isSafe} onToggle={flip} describe={(kind) => (whitelist ? "writable" : `safe: ${SAFE_HELP[kind]}`)} />
-      {setSafes.isError && <p className="error">{setSafes.error.message}</p>}
+      {setSafes.isError && <p className="error">{friendlyError(setSafes.error)}</p>}
     </section>
   );
 }
@@ -646,14 +717,19 @@ function slug(text: string): string {
   );
 }
 
-/** A new profile matching a connected app: its MAC when known (stable), else its IP, plus its model. */
-function profileFromClient(client: BridgeClient, existing: BridgeProfile[], defaultConsole: BridgeConsole | undefined): BridgeProfile {
-  const name = client.identity.model ?? client.address;
+/** A slug from the name that no existing profile has. */
+function uniqueId(name: string, existing: readonly BridgeProfile[]): string {
   let id = slug(name);
   for (let n = 2; existing.some((p) => p.id === id); n++) id = `${slug(name)}-${n}`;
+  return id;
+}
+
+/** A new profile matching a connected app: its MAC when known (stable), else its IP, plus its model. */
+function profileFromClient(client: BridgeClient, defaultConsole: BridgeConsole | undefined): BridgeProfile {
+  const name = client.identity.model ?? client.address;
   const match = client.identity.mac ? { mac: client.identity.mac } : { ip: client.address };
   return {
-    id,
+    id: "", // computed when saved
     name,
     match: { ...match, ...(client.identity.model ? { model: client.identity.model } : {}) },
     mode: "allow",
@@ -722,7 +798,11 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
                           refused={refused}
                           title={client.console ? tableLabel(status, client.console) : (client.routeError ?? "identifying…")}
                         />
-                        {shown && side?.configured && <small className="client-table-cell__host">{side.host}</small>}
+                        {shown && side?.configured && (
+                          <small className="client-table-cell__host" title={side.host}>
+                            {side.host}
+                          </small>
+                        )}
                       </td>
                       <td>
                         {client.identity.model ?? "—"}
@@ -759,7 +839,21 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
 }
 
 /** Per-device rights: who may change what, recognised by MAC, IP and/or model. */
-function DeviceProfilesCard({ status, draft, setDraft }: { status: BridgeStatus; draft: BridgeProfile | null; setDraft: (p: BridgeProfile | null) => void }) {
+function DeviceProfilesCard({
+  status,
+  draft,
+  openDraft,
+  closeDraft,
+  dirtyRef,
+}: {
+  status: BridgeStatus;
+  draft: Draft | null;
+  openDraft: (profile: BridgeProfile, isNew: boolean) => void;
+  closeDraft: () => void;
+  dirtyRef: { current: boolean };
+}) {
+  const cardRef = useRef<HTMLElement>(null);
+  const newRef = useRef<HTMLButtonElement>(null);
   const remove = useDeleteBridgeProfile();
   const confirm = useConfirm();
   const showMode = useShowMode();
@@ -771,7 +865,8 @@ function DeviceProfilesCard({ status, draft, setDraft }: { status: BridgeStatus;
     const apps = affectedClients(status.clients, { profileId: profile.id });
     const from = profile.console ?? "A";
     const moves = from !== defaultConsole;
-    await confirmAndSend(confirm, {
+    const index = status.profiles.findIndex((p) => p.id === profile.id);
+    const deleted = await confirmAndSend(confirm, {
       ask: {
         title: `Delete the profile “${profile.name}”?`,
         message: (
@@ -803,16 +898,24 @@ function DeviceProfilesCard({ status, draft, setDraft }: { status: BridgeStatus;
       send: (confirmed) => remove.mutateAsync({ id: profile.id, ...(confirmed ? { confirm: true } : {}) }),
       reset: remove.reset,
     });
+    if (deleted) {
+      // The row is gone: focus goes to the next row's Edit, else to "New profile".
+      setTimeout(() => {
+        const edits = cardRef.current?.querySelectorAll<HTMLButtonElement>("button[data-profile-edit]");
+        (edits?.[index] ?? edits?.[edits.length - 1] ?? newRef.current)?.focus();
+      }, 60);
+    }
   }
 
   return (
-    <section className="card">
+    <section className="card" ref={cardRef}>
       <div className="mixer-processing-card__header">
         <h3>Device profiles</h3>
         <button
           type="button"
+          ref={newRef}
           onClick={() =>
-            setDraft({ id: "", name: "", match: {}, mode: "allow", scope: "mix", applyGlobal: true, allow: emptySafes(), safes: emptySafes(), console: status.defaultConsole ?? "A" })
+            openDraft({ id: "", name: "", match: {}, mode: "allow", scope: "mix", applyGlobal: true, allow: emptySafes(), safes: emptySafes(), console: status.defaultConsole ?? "A" }, true)
           }
         >
           New profile
@@ -843,10 +946,15 @@ function DeviceProfilesCard({ status, draft, setDraft }: { status: BridgeStatus;
                       <TableBadge id={profile.console ?? "A"} title={tableLabel(status, profile.console ?? "A")} />
                     </td>
                   )}
-                  <td>{matchText(profile.match)}</td>
+                  <td>
+                    {matchText(profile.match)}
+                    {!profile.match.mac && !profile.match.ip && profile.match.model && (
+                      <small className="profile-flag" title="Matches every device of this model, not one device"> model only</small>
+                    )}
+                  </td>
                   <td>{rightsText(profile)}</td>
                   <td>
-                    <button type="button" aria-label={`Edit profile ${profile.name}`} onClick={() => setDraft(profile)}>
+                    <button type="button" data-profile-edit="" aria-label={`Edit profile ${profile.name}`} onClick={() => openDraft(profile, false)}>
                       Edit
                     </button>{" "}
                     <button
@@ -864,14 +972,28 @@ function DeviceProfilesCard({ status, draft, setDraft }: { status: BridgeStatus;
           </table>
         </div>
       )}
-      {remove.isError && <p role="alert" className="error">{remove.error.message}</p>}
-      {draft && <ProfileEditor key={draft.id || "new"} initial={draft} status={status} onDone={() => setDraft(null)} />}
+      {remove.isError && <p role="alert" className="error">{friendlyError(remove.error)}</p>}
+      {draft && <ProfileEditor key={draft.key} initial={draft.profile} isNew={draft.isNew} from={draft.from} status={status} dirtyRef={dirtyRef} onDone={closeDraft} />}
     </section>
   );
 }
 
 
-function ProfileEditor({ initial, status, onDone }: { initial: BridgeProfile; status: BridgeStatus; onDone: () => void }) {
+function ProfileEditor({
+  initial,
+  isNew,
+  from: source,
+  status,
+  dirtyRef,
+  onDone,
+}: {
+  initial: BridgeProfile;
+  isNew: boolean;
+  from?: string;
+  status: BridgeStatus;
+  dirtyRef: { current: boolean };
+  onDone: () => void;
+}) {
   const save = useSaveBridgeProfile();
   const confirm = useConfirm();
   const showMode = useShowMode();
@@ -884,23 +1006,30 @@ function ProfileEditor({ initial, status, onDone }: { initial: BridgeProfile; st
       const list = prev[kind].includes(index) ? prev[kind].filter((n) => n !== index) : [...prev[kind], index].sort((a, b) => a - b);
       return { ...prev, [kind]: list };
     });
+  const snapshot = useRef<string>("");
+  if (snapshot.current === "") snapshot.current = JSON.stringify([profile, strips]);
+  useEffect(() => {
+    dirtyRef.current = JSON.stringify([profile, strips]) !== snapshot.current;
+  }, [profile, strips, dirtyRef]);
+  useEffect(() => () => void (dirtyRef.current = false), [dirtyRef]);
   const set = (patch: Partial<BridgeProfile>) => setProfile((p) => ({ ...p, ...patch }));
   const setMatch = (key: "ip" | "mac" | "model", value: string) => set({ match: { ...profile.match, [key]: value.trim() || undefined } });
 
   // A server refusal appears next to the Save button; bring it into view (iPad portrait puts it below the fold).
   useEffect(() => {
-    if (save.isError) errorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (save.isError) errorRef.current?.focus();
   }, [save.isError, save.error]);
 
   function submit() {
-    const id = profile.id || slug(profile.name);
+    const id = isNew ? uniqueId(profile.name, status.profiles) : profile.id;
     const next = { ...profile, id, ...(profile.mode === "allow" ? { allow: strips, safes: emptySafes() } : { safes: strips, allow: emptySafes() }) };
     const from = initial.console ?? "A";
     const to = profile.console ?? "A";
-    const apps = initial.id ? affectedClients(status.clients, { profileId: initial.id }) : 0;
+    const apps = !isNew ? affectedClients(status.clients, { profileId: initial.id }) : 0;
+    const down = unreachableNote(status, to);
     // A console change with devices connected is confirmed with the count, show mode or not.
     const ask: ConfirmOptions | undefined =
-      initial.id && from !== to && apps > 0
+      !isNew && from !== to && apps > 0
         ? {
             title: `Move “${profile.name.trim() || initial.name}” to Console ${to}?`,
             message: (
@@ -911,6 +1040,7 @@ function ProfileEditor({ initial, status, onDone }: { initial: BridgeProfile; st
                 <p>
                   The device sees Console {to} only, its rights included.{showMode ? " Show mode is on." : ""}
                 </p>
+                {down && <p className="error">{down}</p>}
               </>
             ),
             confirmLabel: "Move and save",
@@ -934,7 +1064,7 @@ function ProfileEditor({ initial, status, onDone }: { initial: BridgeProfile; st
 
   return (
     <div className="profile-editor">
-      <h4>{initial.id ? `Edit “${initial.name}”` : "New profile"}</h4>
+      <h4>{isNew ? (source ? `New profile from ${source}` : "New profile") : `Edit “${initial.name}”`}</h4>
       <div className="mixer-fade-actions">
         <label className="json-schema-form__field">
           <span>Name</span>
@@ -1015,8 +1145,8 @@ function ProfileEditor({ initial, status, onDone }: { initial: BridgeProfile; st
         describe={() => (profile.mode === "allow" ? "this device may change it" : "safe for this device")}
       />
       {save.isError && (
-        <p ref={errorRef} role="alert" className="error">
-          {save.error.message}
+        <p ref={errorRef} tabIndex={-1} role="alert" className="error">
+          {friendlyError(save.error)}
         </p>
       )}
       <div className="mixer-fade-actions">

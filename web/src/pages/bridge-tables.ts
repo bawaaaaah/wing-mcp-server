@@ -37,6 +37,45 @@ export function twoTables(status: RoutingStatus): boolean {
   return status.consoles.B.configured || status.defaultConsole === "B" || status.profiles.some((p) => p.console === "B");
 }
 
+/** "console B" in a server message, as the page names it everywhere else: "Console B". */
+export function normalizeConsoleNames(text: string): string {
+  return text.replace(/\bconsole ([AB])\b/g, "Console $1");
+}
+
+/** A server's reason for operator text: no config keys like "(sync.peerHost)", console names normalised, one short line. */
+export function cleanDetail(text: string, max = 80): string {
+  const clean = normalizeConsoleNames(text)
+    .replace(/\s*\((?:[a-z]+\.[A-Za-z.]+)\)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+/** What an error reads as on screen: a network failure says nothing was changed; the rest is cleaned. */
+export function friendlyError(err: unknown): string {
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const status = (err as { status?: unknown } | null)?.status;
+  if (status === 0 || /failed to fetch|networkerror|load failed|network request failed|fetch failed/i.test(message)) {
+    return "Could not reach the server — nothing was changed";
+  }
+  return cleanDetail(message, 300);
+}
+
+/** Safes column of the consoles table: "—" when the console is not set, "no safes" for the raw "none". */
+export function safesText(side: { configured: boolean; safesState: string }): string {
+  if (!side.configured) return "—";
+  if (side.safesState === "none") return "no safes";
+  if (side.safesState === "resolving") return "reading patch…";
+  return side.safesState;
+}
+
+/** A red line for a confirmation that sends devices to a console that is not answering, else undefined. */
+export function unreachableNote(status: { consoles?: Record<Table, TableSide> }, id: Table): string | undefined {
+  const state = consoleState(status, id);
+  if (state.kind !== "unreachable" && state.kind !== "connecting") return undefined;
+  return `Console ${id} is not answering now${state.detail ? ` (${state.detail})` : ""}: these apps will be refused until it does.`;
+}
+
 export type ConsoleStateKind = "unset" | "reachable" | "connecting" | "unreachable" | "idle";
 
 /**
@@ -48,8 +87,9 @@ export function consoleState(status: { consoles?: Record<Table, TableSide> }, id
   const side = status.consoles?.[id];
   if (!side || !side.configured) return { kind: "unset", text: "Not set", detail: id === "B" ? "no address (Sync tab)" : "no address" };
   const native = side.native;
-  if (native?.lastError) return { kind: "unreachable", text: "Unreachable", detail: native.lastError };
+  // A live link wins: a lastError left over from an earlier failure is history, not the state.
   if (native?.upstream === "connected") return { kind: "reachable", text: "Reachable", detail: native.map.nodes > 0 ? `${native.map.nodes} nodes mapped` : "" };
+  if (native?.lastError) return { kind: "unreachable", text: "Unreachable", detail: cleanDetail(native.lastError) };
   if (native?.upstream === "connecting") return { kind: "connecting", text: "Connecting…", detail: "" };
   return { kind: "idle", text: "Idle", detail: native && native.sessions > 0 ? "" : "no native app connected" };
 }
@@ -77,24 +117,23 @@ export function routingProblems(status: RoutingStatus): RoutingProblem[] {
   return out;
 }
 
-/** "2 profiles (Drummer, Lead) and the default are routed to Console B, which has no address — those devices are refused." */
+/** "Console B has no address. Routed to it: 2 profiles (Drummer, Lead) and the default. Those devices are refused." */
 export function routingProblemText(p: RoutingProblem): string {
   const parts: string[] = [];
-  if (p.profiles.length > 0) parts.push(`${p.profiles.length} ${p.profiles.length === 1 ? "profile" : "profiles"} (${p.profiles.slice(0, 3).join(", ")}${p.profiles.length > 3 ? "…" : ""})`);
+  if (p.profiles.length > 0) parts.push(`${plural(p.profiles.length, "profile")}: ${p.profiles.slice(0, 3).join(", ")}${p.profiles.length > 3 ? "…" : ""}`);
   if (p.isDefault) parts.push("the default");
-  const joined = parts.join(" and ");
-  const who = joined.charAt(0).toUpperCase() + joined.slice(1);
-  const verb = p.profiles.length + (p.isDefault ? 1 : 0) === 1 ? "is" : "are";
+  const what = parts.join("; ");
+  const detail = p.detail ? `: ${cleanDetail(p.detail, 80)}` : "";
   return p.kind === "unset"
-    ? `${who} ${verb} routed to Console ${p.console}, which has no address — those devices are refused.`
-    : `${who} ${verb} routed to Console ${p.console}, which is not reachable (${p.detail.slice(0, 120)}) — those devices cannot connect until it answers.`;
+    ? `Console ${p.console} has no address. Routed to it: ${what}. Those devices are refused.`
+    : `Console ${p.console} is not reachable${detail}. Routed to it: ${what}. Those devices cannot connect until it answers.`;
 }
 
 /** The raw refusal ("routed to console B, which is not configured (no sync peer host)") in a few words. */
 export function shortRouteError(error: string): string {
   const id = /console ([AB])/i.exec(error)?.[1]?.toUpperCase();
   if (/not configured|no .*host/i.test(error)) return `Refused: Console ${id ?? "B"} has no address`;
-  const text = error.replace(/^routed to console [AB],? ?/i, "");
+  const text = normalizeConsoleNames(error.replace(/^routed to console [AB],? ?/i, ""));
   return `Refused: ${text.length > 80 ? `${text.slice(0, 79)}…` : text}`;
 }
 
