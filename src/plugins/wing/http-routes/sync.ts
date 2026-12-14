@@ -17,7 +17,8 @@
 // they are refused (400): send the OFF alone, and the settings without `enabled`. With
 // `confirm: true` (an older Sync tab's OFF button), `enabled: false` is the OFF while sync is on,
 // whole settings or not, and its answer names the changes it did not save (`ignored`, `note`); while
-// sync is off, the whole settings are an edit unless an ON queued before them lands first.
+// sync is off, the whole settings are an edit unless an ON queued before them lands first, checked as
+// if sent without `confirm` (what the checks find answers 403 again: the confirm was the OFF's).
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";

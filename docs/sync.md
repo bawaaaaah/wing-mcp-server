@@ -226,6 +226,12 @@ Sync tab sent its OFF button's body with it (the whole settings it last read, tu
 queued before it lands first. Like any OFF it stops sync at once, is never refused and saves nothing
 else; the answer names the changes it did not save (`ignored`, `note`). That tab's own confirmed
 Save made while sync was off is then an OFF too (its edits not saved, named) if an ON lands first.
+Sync still off when its turn comes, such a body is an edit, checked as if sent without `confirm`:
+the `confirm: true` was the OFF's, and the settings may be a copy that tab made before others were
+saved (its OFF pressed with sync already off would move console B back under the devices routed to
+it). What the checks find in it is asked again (`403` with the reasons, nothing saved); a change in
+which they find nothing is saved. To confirm such a change, send it without `enabled` (as the Sync
+tab's Save does) with `confirm: true`: an older tab cannot, reload it.
 The Sync tab's Save leaves `enabled` out: it never turns sync on or off. Answered with other
 settings than it sent (another change landed first), the tab keeps the edits on screen and says so
 rather than "Saved."; sync turned on or off meanwhile is said too. Its OFF button sends the OFF at

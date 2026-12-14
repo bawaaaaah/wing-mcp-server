@@ -17,7 +17,7 @@ import {
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { clearConfigChange } from "./wing-show-mode.js";
+import { clearConfigChange, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 
@@ -159,16 +159,24 @@ type SyncEdit = (sync: WingSyncConfig) => WingSyncConfig;
  * first). When the settings in force are others by then, the plugin checks the change it applies
  * again (assertConfigChangeAllowed). With `offIfOn` (an edit made while sync is off), sync on in the
  * settings in force when its turn comes (an ON queued before it) makes it the OFF instead, which
- * saves nothing of `edit` (ctx.turnSyncOff). Resolves with the sync settings saved.
+ * saves nothing of `edit` (ctx.turnSyncOff); a confirm it lacks is then asked for at that turn, only
+ * if sync is still off. Resolves with the sync settings saved.
  */
 async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { confirm?: boolean | undefined; offIfOn?: boolean }): Promise<WingSyncConfig> {
   const current = ctx.getConfig();
   const next = validateSyncConfig(ctx, edit(current.sync ?? defaultSyncConfig()));
-  const clearance = clearConfigChange(
-    { previous: current, patch: { sync: next } },
-    { bridgeRouting: () => ctx.bridge.routingGate() },
-    { confirm: opts.confirm, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
-  );
+  const sources = { bridgeRouting: () => ctx.bridge.routingGate() };
+  const refuse = (reasons: string[]): WingSyncConfirmRequiredError => new WingSyncConfirmRequiredError(reasons);
+  let clearance: ShowModeClearance;
+  try {
+    clearance = clearConfigChange({ previous: current, patch: { sync: next } }, sources, { confirm: opts.confirm, refuse });
+  } catch (err) {
+    // With offIfOn, not now: an ON queued before it makes it the OFF, which no gate refuses. A
+    // clearance for no change, which is never the change applied: the plugin runs every gate on that
+    // change at its turn, and refuses the edit with this same error if sync is still off.
+    if (!opts.offIfOn || !(err instanceof WingSyncConfirmRequiredError)) throw err;
+    clearance = clearConfigChange({ previous: current, patch: {} }, sources, { confirm: undefined, refuse });
+  }
   // Over the settings checked, the settings checked; over others, the edit made again, parsed here:
   // invalid with what landed first (two strips of A fed into one of B), it is refused with the issues
   // worded as when made alone (validateSyncConfig: "strips.2.b: ..."), not as the plugin's parse of
@@ -198,8 +206,8 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
  * force when it applies are turned off (saveSyncOff). Settings turning sync off that change anything
  * else are refused (WingValueError) without `confirm`: they may be a copy made before sync was turned
  * on, sent back with edits (a page's Save), which nothing tells from a deliberate OFF with changes;
- * each half sent alone is clear. With `confirm: true`, `enabled: false` is the OFF (see
- * saveConfirmedOff). Resolves with the sync settings saved.
+ * each half sent alone is clear. With `confirm: true`, `enabled: false` is the OFF while sync is on
+ * (see saveConfirmedOff). Resolves with the sync settings saved.
  */
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
   if (isOffAsAsked(candidate)) return saveSyncOff(ctx);
@@ -224,15 +232,19 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
  * Sync settings with `enabled: false` and `confirm: true`: what an older Sync tab's OFF button sent
  * (the whole settings it last read, turned off, confirmed). The OFF, never refused, saving nothing
  * else (saveSyncOff), while sync is on as they arrive, or when they leave settings out. Otherwise,
- * sync being off, `enabled: false` is as it was and the whole settings are an edit (that tab's Save
- * made while sync was off, confirmed), checked and saved as one, unless sync is on in the settings
- * in force when its turn comes (an ON queued before it): then it is the OFF.
+ * sync being off, `enabled: false` is as it was and the whole settings are an edit, unless sync is on
+ * in the settings in force when its turn comes (an ON queued before it): then it is the OFF. That
+ * edit is checked as sent without `confirm`: it confirmed the OFF, not settings that may be a copy
+ * made before (an OFF pressed in a tab left open: console B moved back under the devices routed to
+ * it), and nothing tells that tab's OFF from its confirmed Save. What a gate finds is asked for
+ * again (the Sync tab's Save, which leaves `enabled` out, confirms it); a change in which they find
+ * nothing is saved.
  */
 async function saveConfirmedOff(ctx: WingPluginContext, candidate: Record<string, unknown>, base: WingSyncConfig): Promise<WingSyncConfig> {
   if (base.enabled || !SYNC_CONFIG_REQUIRED_FIELDS.every((key) => Object.hasOwn(candidate, key))) return saveSyncOff(ctx);
   const next = validateSyncConfig(ctx, candidate);
   const changed = Object.fromEntries(changedFields(next, base).map((key) => [key, next[key]]));
-  return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), { confirm: true, offIfOn: true });
+  return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), { offIfOn: true });
 }
 
 /** What PUT /sync/config answers: the sync settings saved, and what an OFF sent with other changes did not save. */

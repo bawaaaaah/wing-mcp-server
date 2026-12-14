@@ -51,7 +51,8 @@
 // sent again and failing put the next try off (P6). Before enabled: false with confirm: true was
 // taken as the OFF (what an older Sync tab's OFF button sends), the whole settings turning sync off
 // with other changes were refused with it too (E8), and sent while an ON was queued they were an
-// edit, saved over that ON and answered with sync on (P2, P5).
+// edit, saved over that ON and answered with sync on (P2, P5). Later, sent while sync was off, they
+// were saved as a confirmed edit: an older tab's OFF moved console B under the bridged devices (E8).
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { expect } from "chai";
@@ -651,14 +652,21 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     });
   });
 
-  it("E8 with sync already off, enabled: false is an edit of the settings, checked as one: console B moved under the devices routed to it needs confirm: true (M1)", async () => {
+  it("E8 with sync already off, enabled: false is an edit of the settings, checked as one: console B moved under the devices routed to it needs confirm: true (M1), which does not come with enabled: false (an older tab's OFF of a copy made before); sent without enabled, it does", async () => {
     await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
-      const moved = { ...SYNC_OFF, peerHost: "10.0.0.3" };
+      const moved = { ...SYNC_OFF, peerHost: "10.0.0.3", syncAll: true };
       const reasons = ["console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
       expectRefused(await thrownBy(saveSyncConfig(ctx, moved)), WingSyncConfirmRequiredError, M1(reasons[0]!), reasons);
       expectSaved({});
-      // An older Sync tab's confirmed Save made while sync is off: the edit, nothing said not saved.
-      expect(await putSyncConfig(ctx, { ...moved, confirm: true })).to.deep.equal({ config: moved });
+      // What an older Sync tab's OFF button sends (the whole settings it last read, turned off,
+      // confirm: true), its confirmed Save made while sync is off too: the same question asked.
+      expectRefused(await thrownBy(putSyncConfig(ctx, { ...moved, confirm: true })), WingSyncConfirmRequiredError, M1(reasons[0]!), reasons);
+      expectSaved({});
+      // Changing nothing a gate finds anything in: the edit, nothing said not saved.
+      expect(await putSyncConfig(ctx, { ...SYNC_OFF, syncAll: true, confirm: true })).to.deep.equal({ config: { ...SYNC_OFF, syncAll: true } });
+      expectSaved({ sync: { ...SYNC_OFF, syncAll: true } });
+      const withoutEnabled = Object.fromEntries(Object.entries(moved).filter(([key]) => key !== "enabled"));
+      expect(await putSyncConfig(ctx, { ...withoutEnabled, confirm: true }), "confirmed as the Sync tab's Save sends it").to.deep.equal({ config: moved });
       expectSaved({ sync: moved });
     });
   });
