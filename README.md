@@ -187,10 +187,9 @@ install with its own lockfile, which `npm run lint` sets up on first use: the ty
 TypeScript's JavaScript API, which the TypeScript 7 compiler this project builds with does not ship,
 so the lint toolchain carries TypeScript 6 on its own.
 
-CI runs the typecheck, the suite and a build on Node 24 (the only version in its matrix) for every push to
-`main` or a `claude/**` branch and every pull request to `main`. Its lint, tarball check and CLI smoke-test
-steps are gated on `matrix.node == '22'`, so they are skipped while the matrix is Node 24 only: run
-`npm run lint` yourself. CI also builds the Docker image (without publishing it) on feature branches and pull requests, so a broken
+CI runs the typecheck, the lint, the suite, a build, a tarball check and a CLI smoke test on Node 24 (the only
+version in its matrix) for every push to `main` or a `claude/**` branch and every pull request to `main`.
+CI also builds the Docker image (without publishing it) on feature branches and pull requests, so a broken
 Dockerfile is caught before it reaches `main`.
 
 ## Releasing
