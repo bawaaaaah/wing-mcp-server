@@ -109,6 +109,8 @@ export class WingMeterClient extends EventEmitter {
   private reconnectAttempts = 0;
 
   private explicitlyDisconnected = false;
+  /** disconnect() calls so far: a connect() waiting for one that a disconnect() cut short gives up on a later one. */
+  private disconnects = 0;
   private connecting: Promise<void> | null = null;
 
   constructor(opts: WingMeterClientOptions) {
@@ -123,9 +125,17 @@ export class WingMeterClient extends EventEmitter {
    * Connects: the TCP control connection, then the UDP listen port, then the subscription asked so
    * far (see subscribe()). Rejects when that fails (the reconnect loop then keeps trying), except
    * when disconnect() cut it short: it then resolves without connecting, as the owner asked last (a
-   * subscribe() chained on it subscribes nothing, see subscribe()).
+   * subscribe() chained on it subscribes nothing, see subscribe()). Called while a connect that a
+   * disconnect() cut short is still settling, it waits for it to let go of its sockets, then
+   * connects afresh, unless disconnect() is called again meanwhile.
    */
   async connect(): Promise<void> {
+    const cutShort = this.explicitlyDisconnected ? this.connecting : null;
+    if (cutShort) {
+      const disconnects = this.disconnects;
+      await cutShort;
+      return this.disconnects === disconnects ? this.connect() : undefined;
+    }
     if (this.connecting) {
       return this.connecting;
     }
@@ -449,6 +459,7 @@ export class WingMeterClient extends EventEmitter {
 
   async disconnect(): Promise<void> {
     this.explicitlyDisconnected = true;
+    this.disconnects++;
     this.clearReconnectTimer();
     this.clearReconnectStableTimer();
     this.stopKeepalive();

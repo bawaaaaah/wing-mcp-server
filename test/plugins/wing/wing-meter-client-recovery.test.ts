@@ -376,6 +376,57 @@ describe("WingMeterClient disconnect() during a connect", () => {
       await simulator.stop();
     }
   });
+
+  it("connect(), disconnect(), connect() in one tick: the last connect connects (once the first let go), and streams what is subscribed", async () => {
+    const simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 2000, meterIntervalMs: 25 });
+    const { tcpPort } = await simulator.start();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort, udpListenPort: await freeUdpPort(), keepaliveIntervalMs: 200 });
+    meter.on("error", () => undefined);
+    const statuses: string[] = [];
+    meter.on("status", (status: string) => statuses.push(status));
+    let snapshots = 0;
+    meter.on("snapshot", () => snapshots++);
+    try {
+      const first = meter.connect();
+      const disconnecting = meter.disconnect();
+      const second = meter.connect();
+      expect(await outcome(first)).to.equal("resolved");
+      await disconnecting;
+      expect(await outcome(second)).to.equal("resolved");
+      expect(statuses).to.deep.equal(["connected"]);
+      expect(internals(meter).tcpSocket).to.not.equal(null);
+      await meter.subscribe([{ type: "channel", indices: [1] }]);
+      await waitFor(() => snapshots >= 3, 3000);
+    } finally {
+      await meter.disconnect();
+      await simulator.stop();
+    }
+  });
+
+  it("connect(), disconnect(), connect(), disconnect() in one tick: the last word is disconnect(): nothing connects", async () => {
+    const server = await acceptingServer();
+    const udpListenPort = await freeUdpPort();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort });
+    meter.on("error", () => undefined);
+    const statuses: string[] = [];
+    meter.on("status", (status: string) => statuses.push(status));
+    try {
+      const connects = [meter.connect()];
+      const disconnects = [meter.disconnect()];
+      connects.push(meter.connect());
+      disconnects.push(meter.disconnect());
+      for (const connect of connects) expect(await outcome(connect)).to.equal("resolved");
+      await Promise.all(disconnects);
+      await sleep(150);
+      expect(statuses).to.deep.equal([]);
+      expect(internals(meter).tcpSocket).to.equal(null);
+      expect(internals(meter).reconnectTimer).to.equal(null);
+      expect(await udpPortFree(udpListenPort)).to.equal(true);
+    } finally {
+      await meter.disconnect();
+      await server.close();
+    }
+  });
 });
 
 describe("WingPlugin's meter stream when its first meter connect fails", function () {
