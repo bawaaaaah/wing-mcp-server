@@ -82,7 +82,9 @@ are not taken for it beyond that. A client whose MAC so aged (a tablet quiet for
 nothing looked up meanwhile) is identified again as a new one: held (writes refused) from then and
 looked up at once, never judged as a device with no MAC before ARP has answered. Only if ARP then
 answers none is it served as unknown (the global safes on one console; refused when a profile keyed
-on MAC routes to B), and the status warns that profile's MAC is no longer in the ARP table at that IP. Another MAC answering at that IP replaces it at once, as when DHCP
+on MAC routes to B), and the status warns that profile's MAC is no longer in the ARP table at that IP,
+for as long as ARP keeps answering none there and 5 minutes after (a lookup that started before the
+MAC aged and answers none after warns too). Another MAC answering at that IP replaces it at once, as when DHCP
 hands the IP to another device (and a profile's MAC pinned there, see below, is unpinned). Identities are cached per
 IP and user agent: 8 user agents per IP and 256 IPs at most, so many user agents from one IP push out
 only that IP's own entries. A client whose entry was pushed out (or a new one at a known IP) is routed by
@@ -243,10 +245,13 @@ app whose address is not known yet is first identified: while a profile keys on 
 held until its address's ARP lookup answers, then handled once more, so a tablet a profile names by
 MAC gets in on its first datagram. With 16 addresses held already (a flood), it is not held but
 identified all the same, so its next datagram is decided knowing it. At most 16 addresses are held, each with 3 datagrams kept in order:
-the first (an app's subscription, often) and the latest 2. Those in between are replaced and counted
-dropped. Datagrams of every app on that device are kept, each replayed for its own client. One held for
-an app that was served meanwhile (a slot freed) is stale: it is dropped, not replayed over the newer
-value. An address whose lookup has not answered within 2.5 s (more than an ARP lookup takes) is
+the first (an app's subscription, often) and the latest 2. That is 3 per address, not per app: the
+apps of one device share them, each datagram replayed for its own client. Those in between are
+replaced and counted dropped. A write held for an app that was served meanwhile (a slot freed) is
+stale: it is dropped, not replayed over the newer value (its subscription and reads are replayed).
+Two new apps of one device replayed together at a full house take one place between them where every
+address holds as many apps: the second makes room from its own device (the cap's rule above), so the
+first is let go; the device's apps get in together only where another address holds more. An address whose lookup has not answered within 2.5 s (more than an ARP lookup takes) is
 released and its datagrams are dropped. An IP a profile names counts as known at once when that
 profile names no MAC. When it also names a MAC, the IP counts as known only once ARP finds that MAC
 there, so a forger at an absent device's IP is not taken for it (the address is held and looked up

@@ -743,9 +743,12 @@ export class WingBridge {
    * second while a profile needs it and it is not known. A MAC once known is kept when a refresh
    * finds nothing (an ARP entry ages out while the device is idle), for PROFILE_MAC_TTL_MS after ARP
    * last found it (see liveIdentity); another MAC replaces it at once, and unpins any other MAC there.
-   * Returns null only while a profile needs the MAC and the first lookup has not answered yet (or
-   * not started: past the resolver's caps, it is asked again at the client's next datagram or retry).
-   * A change from what was answered re-checks the routes of the clients at that address only.
+   * Returns null (being identified) only while a profile needs the MAC and no lookup has answered
+   * since the client was first seen or since its MAC aged (a lookup not started yet, past the
+   * resolver's caps, is asked again at the client's next datagram or retry); `{ mac: null }` only
+   * once ARP answered none. While ARP keeps answering none where a profile's MAC was, the status
+   * warns of it (see lostProfileMacs). A change from what was answered re-checks the routes of the
+   * clients at that address only.
    * `lane`: "reserved" for a client that is no forgery (a tablet holding a TCP session), which may
    * use the lookups kept in reserve (see MacResolver.tryLookup), as an IP a profile names always may.
    */
@@ -778,16 +781,19 @@ export class WingBridge {
         const previous = liveIdentity(current);
         const mac = found ?? previous?.mac ?? null;
         const macFoundAt = found !== null ? Date.now() : (current?.macFoundAt ?? 0);
-        this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false, since, macFoundAt });
+        // The MAC ARP no longer finds there: kept while it answers none (each answer renews the
+        // warning below), also one that aged while this lookup ran.
+        const lostMac = found !== null ? undefined : (current?.lostMac ?? (macAged(current) ? (current?.identity?.mac ?? undefined) : undefined));
+        this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false, since, macFoundAt, lostMac });
         // Seen there only when ARP found it now (not a MAC kept from an earlier answer): only the MAC
         // found stays pinned to that IP (another one found there: DHCP gave it to another device).
         if (found !== null) {
           for (const [pinned, pin] of this.profileMacAt) if (pin.ip === client.address) this.profileMacAt.delete(pinned);
           if (this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: Date.now() });
           for (const [lost, seen] of this.lostProfileMacs) if (lost === found || seen.ip === client.address) this.lostProfileMacs.delete(lost);
-        } else if (current?.lostMac && this.profileMacs().has(current.lostMac)) {
+        } else if (lostMac && this.profileMacs().has(lostMac)) {
           // A profile's MAC ARP no longer finds there: what is at that IP is served as unknown, said in the status.
-          this.lostProfileMacs.set(current.lostMac, { ip: client.address, at: Date.now() });
+          this.lostProfileMacs.set(lostMac, { ip: client.address, at: Date.now() });
         }
         // What identify() answered meanwhile: being identified while a profile needs the MAC, else no MAC.
         const answered = previous ?? fallback ?? (needsMac ? null : { mac: null, model });

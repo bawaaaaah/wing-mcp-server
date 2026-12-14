@@ -673,6 +673,70 @@ describe("wing-bridge-identity", () => {
     }
   });
 
+  it("WingBridge keeps warning of a profile's MAC lost for as long as ARP keeps answering none there, and when a lookup straddling the 5 minutes answers none", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as { macResolver: MacResolver; identify(client: { address: string }): unknown; macWarnings(): string[] };
+    let present = true;
+    let slow = false;
+    let answer = (): void => undefined;
+    internals.macResolver = new MacResolver(async (ip) => {
+      if (slow) await new Promise<void>((resolve) => (answer = resolve));
+      return present ? `? (${ip}) at aa:bb:cc:dd:ee:ff [ether] on eth0` : "";
+    });
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("foh", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+    try {
+      // S1: found, then gone from ARP for 16 minutes, asked every 20 s.
+      internals.identify({ address: "10.0.0.6" });
+      await tick();
+      present = false;
+      const states: string[] = [];
+      for (let s = 20; s <= 16 * 60; s += 20) {
+        offset = s * 1000;
+        internals.identify({ address: "10.0.0.6" });
+        await tick();
+        if (s > 5 * 60 + 20) states.push(internals.macWarnings().some((w) => /"foh"/.test(w)) ? "warned" : `silent at ${s} s`);
+      }
+      expect(states.filter((state) => state !== "warned")).to.deep.equal([]);
+      // Another device found there (DHCP gave the IP away), then none: the profile's MAC is not said lost there any more.
+      offset += 2000;
+      internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? `? (${ip}) at 02:00:00:00:00:01 [ether] on eth0` : ""));
+      internals.identify({ address: "10.0.0.6" });
+      await tick();
+      expect(internals.macWarnings().join("\n")).to.not.match(/"foh"/);
+      internals.macResolver = new MacResolver(async () => "");
+      offset += 70_000;
+      internals.identify({ address: "10.0.0.6" });
+      await tick();
+      expect(internals.macWarnings().join("\n")).to.not.match(/"foh"/);
+      internals.macResolver = new MacResolver(async (ip) => {
+        if (slow) await new Promise<void>((resolve) => (answer = resolve));
+        return present ? `? (${ip}) at aa:bb:cc:dd:ee:ff [ether] on eth0` : "";
+      });
+      // S2: a lookup started before the MAC aged answers none after: warned too.
+      present = true;
+      offset += 2000;
+      internals.identify({ address: "10.0.0.7" });
+      await tick();
+      const foundAt = offset;
+      present = false;
+      slow = true;
+      offset = foundAt + 5 * 60_000 - 500;
+      internals.identify({ address: "10.0.0.7" });
+      await tick();
+      offset = foundAt + 5 * 60_000 + 500;
+      answer();
+      await tick();
+      expect(internals.macWarnings().join("\n")).to.match(/"foh"'s MAC aa:bb:cc:dd:ee:ff .* at 10\.0\.0\.7 /);
+    } finally {
+      Date.now = realNow;
+      await bridge.close();
+    }
+  });
+
   it("WingBridge knows a device only from a profile naming its IP or MAC, never from a model alone", async () => {
     const bridge = new WingBridge(new WingStateCache());
     const internals = bridge as unknown as {

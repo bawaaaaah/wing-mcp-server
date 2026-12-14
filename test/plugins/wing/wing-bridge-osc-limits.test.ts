@@ -604,12 +604,14 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       expect(b.getStats().dropped).to.equal(2);
     });
 
-    it("a held datagram is dropped, not replayed, once a newer one from that client was served", async () => {
+    it("a held write is dropped, not replayed, once a newer one from that client was served; its held subscription is kept", async () => {
       let done = (): void => {};
       const b = await start({ maxClients: 4, isKnown: () => false, identify: () => new Promise<void>((resolve) => (done = resolve)) });
       await fill(b, 4);
       const got = consoleGot();
       const newcomer = await app("127.0.0.100");
+      newcomer.sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(10);
       newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: -10 }]), b.port, "127.0.0.1");
       await sleep(20);
       // A slot frees meanwhile: its next datagram is served at once.
@@ -621,6 +623,30 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       done();
       await sleep(40);
       expect(got).to.deep.equal(["/ch/1/fdr -5"]);
+      expect(b.getStats().dropped).to.equal(1);
+      expect(b.getClients().find((c) => c.port === newcomer.port)?.subscription).to.equal("/*s");
+    });
+
+    it("a hold released at its timeout is never replayed by its late answer, nor does that answer take a later hold's datagrams", async () => {
+      let known = false;
+      let answer = (): void => {};
+      // The same lookup still running when the address is held again: both holds wait on it.
+      const lookup = new Promise<void>((resolve) => (answer = resolve));
+      const b = await start({ maxClients: 4, isKnown: (c) => known && c.address === "127.0.0.100", identify: () => lookup });
+      await fill(b, 4);
+      const got = consoleGot();
+      const newcomer = await app("127.0.0.100");
+      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: -10 }]), b.port, "127.0.0.1");
+      await sleep(2600);
+      expect(b.getStats().dropped).to.equal(1);
+      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: -5 }]), b.port, "127.0.0.1");
+      await sleep(50);
+      known = true;
+      answer();
+      await sleep(50);
+      expect(got).to.deep.equal(["/ch/1/fdr -5"]);
+      // The second hold's own timer was cleared when it was replayed.
+      await sleep(2600);
       expect(b.getStats().dropped).to.equal(1);
     });
 

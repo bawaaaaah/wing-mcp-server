@@ -126,6 +126,14 @@ export interface WingBridgeOscOptions {
   identify?: (client: { address: string }) => Promise<void> | null;
 }
 
+/** Whether a held datagram (parsed before it was held) is a write: one held stale is dropped, a subscription or read never. */
+function heldWrite(buf: Buffer): boolean {
+  const parsed = osc.readMessage(buf, { metadata: true });
+  const args = Array.isArray(parsed.args) ? (parsed.args as OscArgument[]) : parsed.args ? [parsed.args as OscArgument] : [];
+  // A `/%port/` prefix left on: it changes nothing of whether the datagram writes.
+  return classifyOscRequest(parsed.address, args).kind === "write";
+}
+
 /** Newcomers' datagrams held at the global cap while their address is identified (see `identify`). */
 const MAX_AWAITING_IDENTITY = 16;
 /** Per held address, the first datagram (an app's subscription, often) and the latest ones after it. */
@@ -142,7 +150,7 @@ interface HeldDatagram {
 
 interface Hold {
   datagrams: HeldDatagram[];
-  /** Clients at the address served meanwhile: their held datagrams are stale, never replayed. */
+  /** Clients at the address served meanwhile: their held writes are stale, never replayed. */
   served: Set<string>;
   timer: NodeJS.Timeout;
 }
@@ -1220,8 +1228,9 @@ export class WingBridgeOsc {
    * Holds `datagram`, a newcomer's refused at the global cap, while its address is identified (see
    * `identify`), and handles the held datagrams again, once, in order, once that is done: true when
    * held. At most MAX_AWAITING_IDENTITY addresses at once, each with MAX_HELD_DATAGRAMS datagrams
-   * (the first, then the latest: those replaced are dropped). One held for a client served meanwhile
-   * is stale and dropped, not replayed over what was served since. Released, its datagrams dropped,
+   * (the first, then the latest: those replaced are dropped). A write held for a client served
+   * meanwhile is stale and dropped, not replayed over what was served since (its subscription or
+   * reads are replayed). Released, its datagrams dropped,
    * if identifying takes more than HOLD_TIMEOUT_MS.
    */
   private awaitIdentity(address: string, datagram: HeldDatagram): boolean {
@@ -1273,7 +1282,7 @@ export class WingBridgeOsc {
       this.retryingIdentity = address;
       try {
         for (const { buf, rinfo, key } of hold.datagrams) {
-          if (hold.served.has(key)) {
+          if (hold.served.has(key) && heldWrite(buf)) {
             this.stats.dropped += 1;
             continue;
           }
