@@ -163,6 +163,10 @@ describe("wing-bridge-identity", () => {
       // An address looked up before is not new: asked again past the budget for new ones.
       expect(await look("10.0.3.0")).to.equal(true);
       expect(await look("10.0.3.101")).to.equal(false);
+      // A reserved address (a TCP session, an IP a profile names) is not held to that budget.
+      const reserved = fast.tryLookup("10.0.3.102", true);
+      expect(reserved).to.not.equal(null);
+      await reserved;
     } finally {
       Date.now = realNow;
     }
@@ -539,6 +543,99 @@ describe("wing-bridge-identity", () => {
     } finally {
       Date.now = realNow;
       internals.osc = null;
+      await bridge.close();
+    }
+  });
+
+  it("WingBridge's MAC recheck looks every silent unknown client up in turn, however many wait: none starves", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
+      identify(client: { address: string; userAgent?: string }): unknown;
+      recheckUnknownMacs(): void;
+    };
+    const looked: string[] = [];
+    internals.macResolver = new MacResolver(async (ip) => {
+      looked.push(ip);
+      return ip === "10.0.6.99" ? "? (10.0.6.99) at aa:bb:cc:dd:ee:ff [ether] on eth0" : "";
+    });
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    // 12 OSC apps ARP never finds (silent, listed first), then the one a profile names.
+    const clients = [...Array.from({ length: 12 }, (_, n) => `10.0.6.${n + 1}`), "10.0.6.99"].map((address) => ({ address }));
+    internals.osc = { getClients: () => clients, recheckRoutes: () => undefined };
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      // 4 lookups a round at most: 13 clients take 4 rounds, the longest waiting first.
+      for (let round = 0; round < 4; round += 1) {
+        offset = round * 1100;
+        internals.recheckUnknownMacs();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(new Set(looked).size).to.equal(13);
+      expect(internals.identify({ address: "10.0.6.99" })).to.deep.equal({ ip: "10.0.6.99", mac: "aa:bb:cc:dd:ee:ff", model: null });
+    } finally {
+      Date.now = realNow;
+      internals.osc = null;
+      await bridge.close();
+    }
+  });
+
+  it("WingBridge holds a client the lookup caps keep refusing only as long as any other, then refuses it", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as { macResolver: MacResolver; identify(client: { address: string; userAgent?: string }): unknown };
+    // Lookups that never answer hold all 4 slots.
+    internals.macResolver = new MacResolver(() => new Promise<string>(() => undefined));
+    const toB = BridgeProfileSchema.parse({ id: "mon", name: "mon", match: { mac: "AA:BB:CC:DD:EE:FF" }, mode: "allow", console: "B" });
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [toB] })));
+    for (let n = 1; n <= 4; n += 1) internals.identify({ address: `10.0.7.${n}` });
+    const target = { address: "10.0.7.99" };
+    expect(bridge.decideRoute(target)).to.deep.equal({ kind: "identifying" });
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + 4000;
+      expect(bridge.decideRoute(target)).to.deep.equal({ kind: "identifying" });
+      Date.now = () => realNow() + 6000;
+      const route = bridge.decideRoute(target);
+      expect(route.kind).to.equal("refused");
+      expect(route.kind === "refused" ? route.reason : "").to.match(/^MAC address not looked up yet .*refused rather than served by the default console$/);
+    } finally {
+      Date.now = realNow;
+      await bridge.close();
+    }
+  });
+
+  it("WingBridge's MAC recheck keeps lookups in reserve for tablets holding a native session and addresses a profile names", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
+      native: { getStatus(): { sessions: { address: string; userAgent: string | null }[] }; recheckRoutes(address?: string): void } | null;
+      recheckUnknownMacs(): void;
+    };
+    const looked: string[] = [];
+    internals.macResolver = new MacResolver((ip) => {
+      looked.push(ip);
+      return new Promise<string>(() => undefined);
+    });
+    await bridge.configure(
+      bridgeSettingsFromConfig(
+        WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" }), profile("both", { ip: "10.0.8.50", mac: "11:22:33:44:55:66" })] }),
+      ),
+    );
+    // A crowd of OSC addresses (forged, say) holds every ordinary slot, its lookups never answering.
+    internals.osc = { getClients: () => [...Array.from({ length: 8 }, (_, n) => ({ address: `10.0.8.${n + 1}` })), { address: "10.0.8.50" }], recheckRoutes: () => undefined };
+    internals.native = { getStatus: () => ({ sessions: [{ address: "10.0.8.60:5000", userAgent: null }, { address: "10.0.8.61:5001", userAgent: null }, { address: "10.0.8.62:5002", userAgent: null }] }), recheckRoutes: () => undefined };
+    try {
+      internals.recheckUnknownMacs();
+      expect(looked.slice(0, 4)).to.deep.equal(["10.0.8.1", "10.0.8.2", "10.0.8.3", "10.0.8.4"]);
+      // Two more for the address a profile names and the first native tablet; no more than that.
+      expect(looked.slice(4)).to.deep.equal(["10.0.8.50", "10.0.8.60"]);
+    } finally {
+      internals.osc = null;
+      internals.native = null;
       await bridge.close();
     }
   });

@@ -72,17 +72,21 @@ device is first identified (a few milliseconds, when a profile keys on MAC), its
 let through.
 
 How identities are kept: a device's MAC is read from the server's ARP table when it is first seen and
-refreshed every minute (every second while a profile needs it and it is not known — for every connected
-client, even one that sends nothing meanwhile). On Linux the table is read from `/proc/net/arp`, with no
+refreshed every minute (every second while a profile needs it and it is not known, for every connected
+client in turn, the longest unanswered first, even one that sends nothing meanwhile). On Linux the table is read from `/proc/net/arp`, with no
 process started; elsewhere, or where that file cannot be read, from `arp -n`. A MAC once known is
 kept when a refresh finds nothing (the ARP entry aged out while the tablet was idle); only another MAC
 answering at that IP replaces it, as when DHCP hands the IP to another device. Identities are cached per
 IP and user agent: 8 user agents per IP and 256 IPs at most, so many user agents from one IP push out
 only that IP's own entries. A client whose entry was pushed out is answered from the MAC the ARP table
-showed at its IP in the last 5 minutes, if any, while it is looked up again. At most 4 ARP lookups run at once, one per IP at a time (an IP is looked
-up once a second at most), and 10 a second for IPs not seen before, so datagrams from many forged
-addresses cannot make the server read its ARP table without end; a client past those is still being
-identified, and is looked up at its next datagram. A resolved identity re-routes the clients at its IP only.
+showed at its IP in the last 5 minutes, if any, while it is looked up again. At most 4 ARP lookups run
+at once, one per IP at a time (an IP is looked up once a second at most), and 10 a second for IPs not
+seen before, so datagrams from many forged addresses cannot make the server read its ARP table without
+end. 2 more are kept for tablets holding a native (TCP) session and IPs a profile names, which the
+per-second budget does not hold back, so a crowd of forged addresses cannot lock those out. A client
+past those caps is still being identified, and is looked up at its next datagram or the next second's
+turn; the 5 s hold counts from when it was first seen, so it is refused once that is over, like a client
+whose MAC ARP does not know. A resolved identity re-routes the clients at its IP only.
 
 **Profiles are not authentication.** IP, MAC and model are all chosen by the device: anyone on the tablet
 network can set a static IP, clone a MAC or send another model in its user agent, and get that device's
@@ -280,7 +284,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   served at once and only its writes wait for its profile, as with a single console.
 - **Identification decides the table.** While a profile keys on MAC and the device's MAC is unknown
   (ARP not answering: another subnet, a router or Docker NAT in between, no `arp` tool), a device whose
-  table depends on it is held for 5 s, then refused — never sent to the default table, which could be the
+  table depends on it is held for 5 s, then refused (as is one the ARP lookup caps did not reach in
+  that time) — never sent to the default table, which could be the
   wrong one. OSC apps are held the same way: nothing of theirs goes to any table meanwhile, and they hear
   no table's pushes. When an identity changes (the MAC appears, another device takes the IP), the
   clients connected from that IP are re-routed at once. The bridge sends nothing to a device to make its MAC appear:

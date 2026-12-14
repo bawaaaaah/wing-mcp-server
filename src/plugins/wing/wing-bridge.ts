@@ -640,10 +640,16 @@ export class WingBridge {
     if (profiles.length === 0) return routedTo(fallback, POLICY_GLOBAL);
     const routed = this.usesB();
     const identity = this.identify(client);
-    if (!identity) return routed ? ROUTE_IDENTIFYING : routedTo(fallback, POLICY_PENDING);
-    if (routed && identity.mac === null && this.needsMac()) {
+    if (!identity && !routed) return routedTo(fallback, POLICY_PENDING);
+    if (!identity || (routed && identity.mac === null && this.needsMac())) {
       const since = this.identities.get(identityKey(client))?.since ?? Date.now();
       if (Date.now() - since < IDENTIFY_HOLD_MS) return ROUTE_IDENTIFYING;
+      if (identity === null) {
+        return refusedRoute(
+          "MAC address not looked up yet (too many ARP lookups waiting: a crowd of new addresses) while a profile keyed on MAC decides its console: " +
+            "refused rather than served by the default console",
+        );
+      }
       return refusedRoute(
         "MAC address unknown (not in this server's ARP table: another subnet, NAT or no arp tool) while a profile keyed on MAC decides its console: " +
           "refused rather than served by the default console",
@@ -709,7 +715,7 @@ export class WingBridge {
    * not started: past the resolver's caps, it is asked again at the client's next datagram or retry).
    * A change from what was answered re-checks the routes of the clients at that address only.
    */
-  private identify(client: { address: string; userAgent?: string }): ClientIdentity | null {
+  private identify(client: { address: string; userAgent?: string }, reserved = false): ClientIdentity | null {
     const model = parseDeviceModel(client.userAgent);
     const key = identityKey(client);
     const entry = this.identities.get(key);
@@ -717,7 +723,10 @@ export class WingBridge {
     const refreshMs = needsMac && entry?.identity && entry.identity.mac === null ? MAC_RETRY_MS : IDENTITY_REFRESH_MS;
     // What this call answers if it knows nothing of its own: what ARP last found at the address.
     const fallback = this.lastFoundIdentity(client.address, model);
-    const lookup = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking ? this.macResolver.tryLookup(client.address) : null;
+    const due = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking;
+    const lookup = due ? this.macResolver.tryLookup(client.address, reserved || this.profileIps().has(client.address)) : null;
+    // Refused (the resolver's caps): first seen now all the same, so the hold counts from here.
+    if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: 0, looking: false, since: Date.now() });
     if (lookup !== null) {
       const since = entry?.since ?? Date.now();
       this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? 0, looking: true, since });
@@ -789,14 +798,19 @@ export class WingBridge {
 
   private recheckUnknownMacs(): void {
     const clients = [
-      ...(this.osc?.getClients() ?? []).map((c) => ({ address: c.address, userAgent: undefined as string | undefined })),
-      ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined })),
+      ...(this.osc?.getClients() ?? []).map((c) => ({ address: c.address, userAgent: undefined as string | undefined, session: false })),
+      ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined, session: true })),
     ];
-    for (const client of clients) {
+    // The longest unanswered first (never answered, or refused by the lookup caps, first of all): the
+    // caps let a few lookups run at once, and every client gets its turn, not the first few listed.
+    const lastAnswered = (client: { address: string; userAgent?: string }) => this.identities.get(identityKey(client))?.at ?? 0;
+    const order = clients.map((client) => ({ client, at: lastAnswered(client) })).sort((a, b) => a.at - b.at);
+    for (const { client } of order) {
       const identity = this.cachedIdentity(client);
       // identify() asks ARP again once the last answer is older than MAC_RETRY_MS. A known one (a
-      // device still connected, idle maybe) keeps its profile's MAC pinned there.
-      if (identity?.mac == null) this.identify(client);
+      // device still connected, idle maybe) keeps its profile's MAC pinned there. A tablet holding a
+      // TCP session is no forgery: it may use the lookups kept in reserve.
+      if (identity?.mac == null) this.identify(client, client.session);
       else this.renewProfileMac(identity);
     }
   }
@@ -829,6 +843,11 @@ export class WingBridge {
       else if (seen.ip === client.address) identities.push({ ip: client.address, mac, model });
     }
     return identities.some((identity) => naming.some((profile) => matchProfile([profile], identity) !== null));
+  }
+
+  /** The IPs the profiles name: their lookups may use those kept in reserve. */
+  private profileIps(): Set<string> {
+    return new Set((this.settings?.profiles ?? []).flatMap((profile) => (profile.match.ip ? [profile.match.ip] : [])));
   }
 
   /** The MACs the profiles name, normalised as ARP's are. */

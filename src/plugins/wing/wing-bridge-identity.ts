@@ -104,6 +104,8 @@ const MAC_CACHE_MS = 60_000;
 const NO_MAC_CACHE_MS = 1_000;
 /** ARP lookups tryLookup lets run at once. */
 export const MAX_CONCURRENT_ARP_LOOKUPS = 4;
+/** Lookups tryLookup lets run on top of those for a reserved address (a tablet holding a TCP session, an IP a profile names). */
+export const RESERVED_ARP_LOOKUPS = 2;
 /** Lookups of addresses the cache does not hold that tryLookup starts per second, all addresses together. */
 export const NEW_ADDRESS_LOOKUPS_PER_SECOND = 10;
 /** Entries kept per identity cache: far more than a stage's devices, small enough that a flood of clients can't grow it. */
@@ -294,14 +296,17 @@ export class MacResolver {
    * or NEW_ADDRESS_LOOKUPS_PER_SECOND started for addresses the cache does not hold (each datagram
    * from a forged address would cost one). Null then: nothing was looked up, ask again later. One
    * address is looked up once a second at most anyway (cache and lookups running, see lookup()).
+   * `reserved`: an address that is no forgery (a TCP session) or that a profile names, which a crowd of
+   * others must not lock out: RESERVED_ARP_LOOKUPS more may run for such ones, and the per-second
+   * budget for new addresses does not apply.
    */
-  tryLookup(ip: string): Promise<string | null> | null {
+  tryLookup(ip: string, reserved = false): Promise<string | null> | null {
     const cached = this.cache.get(ip);
     if (cached && fresh(cached)) return this.lookup(ip);
     const running = this.inFlight.get(ip);
     if (running) return running;
-    if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS) return null;
-    if (!cached) {
+    if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
+    if (!cached && !reserved) {
       const now = Date.now();
       this.newAddressLookups = this.newAddressLookups.filter((at) => now - at < 1000);
       if (this.newAddressLookups.length >= NEW_ADDRESS_LOOKUPS_PER_SECOND) return null;
