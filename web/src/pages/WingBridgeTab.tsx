@@ -253,20 +253,22 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
         <button type="button" disabled={configure.isPending} onClick={() => configure.mutate({ enabled: !status.enabled })}>
           {status.enabled ? "Turn bridge off" : "Turn bridge on"}
         </button>
-        <label className="json-schema-form__field">
-          <span>OSC port</span>
-          <input type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
-        </label>
-        <button
-          type="button"
-          disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.osc?.port}
-          onClick={() => {
-            const oscPort = parsePort(port);
-            if (oscPort !== undefined) configure.mutate({ oscPort });
-          }}
-        >
-          Apply port
-        </button>
+        <div className="bridge-port-group">
+          <label className="json-schema-form__field">
+            <span>OSC port</span>
+            <input type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
+          </label>
+          <button
+            type="button"
+            disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.osc?.port}
+            onClick={() => {
+              const oscPort = parsePort(port);
+              if (oscPort !== undefined) configure.mutate({ oscPort });
+            }}
+          >
+            Apply port
+          </button>
+        </div>
         <label className="json-schema-form__field json-schema-form__field--checkbox">
           <input
             type="checkbox"
@@ -512,20 +514,22 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
           />
           <span>Answer discovery (apps list the bridge)</span>
         </label>
-        <label className="json-schema-form__field">
-          <span>Native port</span>
-          <input type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
-        </label>
-        <button
-          type="button"
-          disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === proxy?.listenPort}
-          onClick={() => {
-            const nativePort = parsePort(port);
-            if (nativePort !== undefined) configure.mutate({ nativePort });
-          }}
-        >
-          Apply port
-        </button>
+        <div className="bridge-port-group">
+          <label className="json-schema-form__field">
+            <span>Native port</span>
+            <input type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
+          </label>
+          <button
+            type="button"
+            disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === proxy?.listenPort}
+            onClick={() => {
+              const nativePort = parsePort(port);
+              if (nativePort !== undefined) configure.mutate({ nativePort });
+            }}
+          >
+            Apply port
+          </button>
+        </div>
         <label className="json-schema-form__field">
           <span>Discovery name</span>
           <input value={name} maxLength={16} placeholder={defaultName} onChange={(event) => setName(event.target.value)} />
