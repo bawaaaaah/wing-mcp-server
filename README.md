@@ -7,17 +7,36 @@ It speaks the WING's own OSC control protocol and its binary metering stream, an
 to an MCP client (Claude Desktop, claude.ai, any MCP-capable assistant) as 140 typed tools — plus a
 React dashboard for driving the same functionality by hand.
 
+## Ask your assistant
+
+Connect any MCP assistant and describe the job in your own words, shorthand included. This picture
+is a staged conversation, but the tool calls in it were really made, over MCP, against the simulated console
+(`npm run fake-wing`), and the results shown are what the console answered; only the assistant's wording was
+written by hand.
+
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mixer-dark.png">
-    <img alt="The dashboard's mixer: 40 strips with names, colours, icons, live meters, faders and pan" src="docs/screenshots/mixer-light.png" width="860">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/conversation-dark.png">
+    <img alt="A request to patch a Christmas show: names, colours and icons for singers, instruments and drums, and the drums rerouted to a bus; the assistant answers with the tool calls it made and a summary" src="docs/screenshots/conversation-light.png" width="760">
   </picture>
 </p>
 
+Four more steps follow the same show: auto gain and routing, a check of the patch against a message received for the
+concert, stereo pairs, and the patch sheet for the team. They are in the
+[full example conversation](docs/examples/conversation.md).
+
 ## The dashboard at a glance
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mixer-dark.png">
+    <img alt="The dashboard's mixer: strips with names, colours, icons, live meters, faders and pan" src="docs/screenshots/mixer-light.png" width="860">
+  </picture>
+</p>
+
 The dashboard follows your system's light or dark theme. A page-by-page tour is in the
-[dashboard guide](docs/ui/README.md). Pictures are taken on the simulated console of `npm run fake-wing`.
+[dashboard guide](docs/ui/README.md). Pictures are taken on the simulated console of `npm run fake-wing`, after the example conversation has set up
+its Christmas show.
 
 <table>
   <tr>
@@ -67,11 +86,12 @@ The dashboard follows your system's light or dark theme. A page-by-page tour is 
   strips, bus lighting, GPIO, USB player, RTA and metering, OSC mirroring.
 - **Patch and identity** — whole-table reads of the input/output patch (stereo pairs and internal
   bus/main taps decoded), user signals and sources; copy or clear name/color/icon (colors and icons by
-  word, in French or English); copy or swap whole channels; a stage-box map and a full patch export
-  (JSON/CSV).
-- **Safe writes** — every generic and identity write is read back (`MISMATCH`, not `OK`, when the
-  console stored something else), can be dry-run, is journaled with its previous value for
-  `wing_undo`, and says whether it is audible; an optional show mode refuses audible writes without
+  word, in French or English); copy or swap whole channels; a stage-box map, a full patch export
+  (JSON/CSV) and a printable PDF patch sheet.
+- **Safe writes** — writes through `wing_set` and `wing_bulk_set`, sends and identity copy/clear are read
+  back (`MISMATCH`, not `OK`, when the console stored something else) and can be dry-run; names written by
+  any tool are read back too. Every write is journaled with its previous value for `wing_undo`, and says
+  whether it is audible; an optional show mode refuses audible writes without
   explicit confirmation.
 - **Auth** — a static bearer token, an OAuth authorization-code flow for remote MCP clients, and
   WebAuthn passkeys for the dashboard.
@@ -139,7 +159,7 @@ claude mcp add --transport http wing http://192.168.1.10:8787/mcp \
 
 Every other client's exact steps differ — the dashboard's own **Connect** page (`/connect`, once
 the server is running) generates a ready-to-paste snippet (with your token filled in when you signed in with it) for
-Claude Code, Claude Desktop, claude.ai, Witsy, Hermes, MCP Inspector and raw `curl`.
+Claude Code, Claude Desktop, claude.ai, Local (stdio), Witsy, Hermes, MCP Inspector and raw HTTP.
 
 Using **VS Code with GitHub Copilot**? The [install guide](docs/install-npm.md#vs-code-github-copilot-chat-over-http)
 has a ready-made `.vscode/mcp.json` example.
@@ -185,9 +205,9 @@ passkeys (a passkey is bound to its origin by the authenticator, not by this ser
 exposure needs the hardening block switched on — the token is guessable from anywhere otherwise,
 and what it grants is the whole console.
 
-The full tool surface is ~26,000 tokens on every `tools/list`, some of it on clients that reconnect
+The full tool surface is ~40,000 tokens on every `tools/list`, some of it on clients that reconnect
 often. The dashboard's **Tools** page (and [docs/configuration.md](docs/configuration.md#servertools))
-lets you turn off whole families — the `core` profile alone cuts that to ~7,300.
+lets you turn off whole families — the `core` profile alone cuts that to ~10,000.
 
 ## From source
 
@@ -233,7 +253,7 @@ install with its own lockfile, which `npm run lint` sets up on first use: the ty
 TypeScript's JavaScript API, which the TypeScript 7 compiler this project builds with does not ship,
 so the lint toolchain carries TypeScript 6 on its own.
 
-CI runs the typecheck, the lint, the suite and a build on Node 22 and 24 for every push and pull request, and
+CI runs the typecheck, the lint, the suite and a build on Node 22 and 24 on pushes to `main` and to feature branches, and on pull requests, and
 builds the Docker image (without publishing it) on feature branches and pull requests, so a broken
 Dockerfile is caught before it reaches `main`.
 

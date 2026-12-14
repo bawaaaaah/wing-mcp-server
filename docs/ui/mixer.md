@@ -6,7 +6,7 @@ follows changes made elsewhere (on the desk, by a tablet, by an assistant).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../screenshots/mixer-dark.png">
-  <img alt="The channel list: coloured strips with icons, meters, faders and pan, one muted (red), overheads panned left and right" src="../screenshots/mixer-light.png">
+  <img alt="The channel list: coloured strips with icons, meters, faders and pan, strip 8 left empty between the HF mic and the guitars" src="../screenshots/mixer-light.png">
 </picture>
 
 ## Sections
@@ -32,7 +32,7 @@ with the strip's actions, and the **Shortcuts** button (or **?**) lists the keys
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../screenshots/mixer-menu-dark.png">
-  <img alt="The strip menu on channel 3: mute, solo, fader, pan, rename, colour, link to source, shortcuts" src="../screenshots/mixer-menu-light.png">
+  <img alt="The strip menu on channel 3: mute, solo, fader, pan, rename, colour, link name and colour to source, EQ, sends and identity, each with its key" src="../screenshots/mixer-menu-light.png">
 </picture>
 
 | Key | Action |
@@ -45,7 +45,7 @@ with the strip's actions, and the **Shortcuts** button (or **?**) lists the keys
 | Enter · F2 · double-click the name | Rename |
 | Shift+F2 | Rename the source a linked strip follows |
 | L | Link name, colour and icon to the source |
-| E · R · I | Open its EQ / Gate / Dyn, Sends, Identity |
+| E · R · I | Open its EQ / Gate / Dyn, Sends (the Routing section), Identity |
 
 The strip shortcuts work in *Channels*, *Aux*, *Bus / Main / Matrix* and *DCA*. Some actions exist only where the strip has the function: pan on strips that have a pan, *Link* on channels and aux, E / R / I where the matching section exists.
 

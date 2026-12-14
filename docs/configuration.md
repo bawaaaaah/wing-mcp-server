@@ -169,7 +169,7 @@ defaults all agreeing on nothing — refuses to start, with a message naming bot
 ### `server.tools`
 
 Every tool the server registers is sent to any connected MCP client on every `tools/list` —
-descriptions, parameter schemas and all. On a full install that is **~102 KiB, roughly 26,000
+descriptions, parameter schemas and all. On a full install that is **~156 KiB, roughly 40,000
 tokens**, before a client has called anything. This block lets you cut that down to what a given
 deployment actually needs, without touching what's registered — nothing here changes what a tool
 *does*, only whether it's advertised and callable at all. **Absent means every tool is exposed**,

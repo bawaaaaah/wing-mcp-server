@@ -1,4 +1,4 @@
-// Retakes every screenshot of the README and docs/features.md, from scratch and without a console:
+// Retakes every screenshot of the README and docs/ui/, from scratch and without a console:
 // it starts the simulated WING (scripts/fake-wing.ts) and the built server on spare ports with a
 // throw-away data directory, drives the dashboard with Playwright in light and dark mode, and builds
 // the demo patch-sheet PDFs. See docs/screenshots.md for the why and the options.
@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
+import { type Conversations, conversationHtml, runConversation } from "./demo-conversation.js";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 const OUT = join(ROOT, "docs/screenshots");
@@ -33,12 +34,11 @@ const BASE = `http://127.0.0.1:${SERVER_PORT}`;
 /** The size of every capture, in CSS pixels; the file is twice that (deviceScaleFactor 2) for sharp text. */
 const WIDTH = 1280;
 
-/** The stage the patch sheet is drawn from: the console's own inputs, plus a DL32 on AES50-A. */
 /** Strips the bridge protects in the Bridge screenshot: the monitor mixes and the main LR, out of a tablet's reach. */
 const SAFE_STRIPS = { ch: [], aux: [], bus: [1, 2, 3, 4, 5], main: [1], mtx: [], dca: [] };
 
 const BOX_MAP = {
-  LCL: [{ range: [1, 24], device: "Local", model: "Behringer WING Rack" }],
+  LCL: [{ range: [1, 8], device: "Local", model: "Behringer WING Full" }],
   A: [{ range: [1, 32], device: "DL32 Stage", model: "Midas DL32" }],
 };
 
@@ -59,34 +59,36 @@ const wing = async (page: Page, tab: string, sub?: string): Promise<void> => {
 
 const SHOTS: Shot[] = [
   {
-    // 40 strips with their colours, icons, meters, a muted tom, panned overheads.
+    // The Christmas show's strips, with their colours, icons, meters and faders (unnamed strips stay visible: strip 8 shows empty between the HF and the guitars).
     name: "mixer",
-    height: 800,
+    height: 772,
     prepare: async (page) => {
       await wing(page, "Mixer", "Channels");
-      await page.getByText("Kick In").first().waitFor();
+      await page.getByText("Karina").first().waitFor();
+      await page.getByLabel("Hide unnamed").uncheck();
       await page.waitForTimeout(1500); // let the meters move
     },
   },
   {
     // The strip menu (right-click, "..." or Shift+F10) with the whole set of per-strip actions.
     name: "mixer-menu",
-    height: 800,
+    height: 772,
     prepare: async (page) => {
       await wing(page, "Mixer", "Channels");
-      await page.getByText("Snare Top").first().waitFor();
-      await page.getByText("Snare Top").first().click({ button: "right" });
+      await page.getByText("Morgane").first().waitFor();
+      await page.getByLabel("Hide unnamed").uncheck();
+      await page.getByText("Morgane").first().click({ button: "right" });
       await page.getByRole("menu").waitFor();
     },
   },
   {
     // The RTA and the live level bars, fed by the metering stream.
     name: "meters",
-    height: 960,
+    height: 1180,
     prepare: async (page) => {
       await wing(page, "Meters");
       await page.getByText("Live stream connected").waitFor();
-      await page.getByText("Current source: channel 1").waitFor(); // the simulated console listens to the kick
+      await page.getByText("Current source: channel 1").waitFor(); // the simulated console listens to strip 1
       await page.waitForTimeout(2500);
     },
   },
@@ -101,7 +103,7 @@ const SHOTS: Shot[] = [
   {
     // The stage-box editor that drives the patch-sheet PDF.
     name: "patch",
-    height: 1000,
+    height: 1250,
     prepare: async (page) => {
       await wing(page, "Patch");
       await page.getByText("Stage boxes").waitFor();
@@ -145,7 +147,9 @@ const SHOTS: Shot[] = [
   },
 ];
 
-/** Pages of the demo patch sheet worth a picture: 1 overview, 3 the console's ports, 5 the DL32. */
+const CONVERSATION = "conversation";
+
+/** Pages of the demo patch sheet worth a picture: 1 overview, 3 the local ports (the WING back panel), 5 the DL32 on AES50-B. */
 const PDF_PAGES: { page: number; name: string }[] = [
   { page: 1, name: "patch-pdf-overview" },
   { page: 3, name: "patch-pdf-console" },
@@ -160,7 +164,9 @@ const children: ChildProcess[] = [];
 const died: string[] = [];
 
 function start(label: string, command: string, args: string[], env: NodeJS.ProcessEnv): ChildProcess {
-  const child = spawn(command, args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  // A developer's own MCP_* / WING_* settings (a bind address, a host allow-list...) must not reach the demo server.
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(MCP_|WING_)/.test(key)));
+  const child = spawn(command, args, { cwd: ROOT, env: { ...clean, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   const keep = (chunk: Buffer): void => {
     log = (log + chunk.toString()).slice(-4000);
@@ -178,6 +184,8 @@ function start(label: string, command: string, args: string[], env: NodeJS.Proce
 }
 
 let stopping = false;
+/** The throw-away data directory, removed by Ctrl-C too. */
+let tempDir = "";
 
 /** Stops the children and waits for them to be gone, so the data directory is not written to while it is removed. */
 async function stopAll(): Promise<void> {
@@ -296,6 +304,27 @@ async function shootDashboard(only: Set<string>): Promise<void> {
   }
 }
 
+/** Plays the README's conversations against the console and pictures them. */
+async function shootConversation({ setup, followups, check, finish }: Conversations): Promise<void> {
+  const executablePath = process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined;
+  const browser = await chromium.launch({ executablePath });
+  try {
+    for (const scheme of ["light", "dark"] as const) {
+      const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, deviceScaleFactor: 2, colorScheme: scheme });
+      const page = await context.newPage();
+      for (const [name, turns, note] of [["conversation", setup, true], ["conversation-more", followups, false], ["conversation-check", check, false], ["conversation-finish", finish, false]] as const) {
+        await page.setContent(conversationHtml(turns, note));
+        const file = join(OUT, `${name}-${scheme}.png`);
+        await page.locator("#chat").screenshot({ path: file });
+        console.log(`  ${file.replace(`${ROOT}/`, "")}`);
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 async function buildPdfs(): Promise<void> {
   mkdirSync(EXAMPLES, { recursive: true });
   for (const lang of ["en", "fr"] as const) {
@@ -310,6 +339,11 @@ async function buildPdfs(): Promise<void> {
     console.log(`  ${file.replace(`${ROOT}/`, "")}`);
   }
   // PDF -> PNG needs poppler's pdftoppm (apt install poppler-utils / brew install poppler).
+  // The pages are numbered by position: check that the one pictured is the box it is meant to show.
+  const pageText = (page: number): string => execFileSync("pdftotext", ["-f", String(page), "-l", String(page), join(EXAMPLES, "patch-demo.pdf"), "-"]).toString();
+  for (const [page, title] of [[3, /Local/], [5, /DL32 Stage/]] as const) {
+    if (!title.test(pageText(page))) throw new Error(`Page ${page} of the patch sheet is not the ${title.source} page any more:\n${pageText(page).slice(0, 300)}`);
+  }
   for (const { page, name } of PDF_PAGES) {
     execFileSync("pdftoppm", ["-r", "110", "-f", String(page), "-l", String(page), "-png", "-singlefile", join(EXAMPLES, "patch-demo.pdf"), join(OUT, name)]);
     console.log(`  docs/screenshots/${name}.png`);
@@ -319,25 +353,32 @@ async function buildPdfs(): Promise<void> {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("--list")) {
-    console.log([...SHOTS.map((s) => s.name), PDF_SHOT].join("\n"));
+    console.log([...SHOTS.map((s) => s.name), PDF_SHOT, CONVERSATION].join("\n"));
     return;
   }
-  const unknown = args.filter((a) => !SHOTS.some((s) => s.name === a) && a !== PDF_SHOT);
+  const unknown = args.filter((a) => !SHOTS.some((s) => s.name === a) && a !== PDF_SHOT && a !== CONVERSATION);
   if (unknown.length > 0) throw new Error(`Unknown shot: ${unknown.join(", ")} (see --list)`);
   const only = new Set(args);
   if (only.size === 0 || only.has(PDF_SHOT)) {
     try {
       execFileSync("pdftoppm", ["-v"], { stdio: "ignore" });
+      execFileSync("pdftotext", ["-v"], { stdio: "ignore" });
     } catch {
-      throw new Error("pdftoppm not found: it turns the PDF pages into pictures (apt install poppler-utils, or brew install poppler).");
+      throw new Error("pdftoppm or pdftotext not found: poppler turns the PDF pages into pictures and checks them (apt install poppler-utils, or brew install poppler).");
     }
   }
   mkdirSync(OUT, { recursive: true });
   const dataDir = mkdtempSync(join(tmpdir(), "wing-screenshots-"));
+  tempDir = dataDir;
   try {
     await boot(dataDir);
-    if (only.size === 0 || [...only].some((n) => n !== PDF_SHOT)) await shootDashboard(only);
+    // Every picture shows the Christmas show: the conversation is played first, and the dashboard pictures, the
+    // patch sheet and the conversation's own pictures are taken from the console as it leaves it.
+    const conversations = await runConversation(BASE, TOKEN);
+    await new Promise((done) => setTimeout(done, 1500)); // the dashboard follows the console's pushes
+    if (only.size === 0 || [...only].some((n) => SHOTS.some((shot) => shot.name === n))) await shootDashboard(only);
     if (only.size === 0 || only.has(PDF_SHOT)) await buildPdfs();
+    if (only.size === 0 || only.has(CONVERSATION)) await shootConversation(conversations);
   } finally {
     await stopAll();
     rmSync(dataDir, { recursive: true, force: true });
@@ -346,7 +387,10 @@ async function main(): Promise<void> {
 
 // Ctrl-C ends the children too, rather than leaving a server and a console running.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => void stopAll().then(() => process.exit(130)));
+  process.once(signal, () => void stopAll().then(() => {
+    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    process.exit(130);
+  }));
 }
 
 main().then(

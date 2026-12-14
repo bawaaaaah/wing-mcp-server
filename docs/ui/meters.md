@@ -3,7 +3,7 @@
 ## Meters
 
 **Wing › Meters** shows what the console's metering stream reports, live: a real-time
-analyser (**RTA**) and a bar per strip (green, then orange as it gets hot), with a peak hold.
+analyser (**RTA**) and a bar per strip (green, then orange, then red near clipping).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../screenshots/meters-dark.png">

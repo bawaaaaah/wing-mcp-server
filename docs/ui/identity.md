@@ -5,7 +5,7 @@ console: its **name**, **colour** (the console's palette) and **icon** (the cons
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../screenshots/identity-dark.png">
-  <img alt="Identity of channel 1: name, colour swatches, the drums & percussion icons, and the attached AES50 source" src="../screenshots/identity-light.png">
+  <img alt="Identity of channel 1 (Karina): name, colour swatches, the vocals & mics icons, and the attached AES50-A 1 source" src="../screenshots/identity-light.png">
 </picture>
 
 - Pick the strip type and number at the top. **Source** is a type of its own and edits the physical input

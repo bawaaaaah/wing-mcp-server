@@ -81,4 +81,9 @@ describe("README for the registry page", () => {
     const relative = targets.filter((t) => !/^([a-z][a-z0-9+.-]*:|\/\/|#|\/)/i.test(t));
     expect(relative, "relative targets left").to.deep.equal([]);
   });
+
+  it("leaves footnote definitions alone", () => {
+    const md = "Text[^1].\n\n[^1]: See docs/x.md for details\n";
+    expect(run(md)).to.equal(md);
+  });
 });

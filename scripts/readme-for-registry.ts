@@ -90,7 +90,7 @@ export function absolutizeReadme(markdown: string, repo: string, ref: string): s
             : piece
                 // One level of parentheses in a path is allowed: [a](docs/x(1).md)
                 .replace(/(\]\()((?:[^()\s]|\([^()\s]*\))+)/g, (_all, open: string, target: string) => open + rewriteTarget(target, repo, ref))
-                .replace(/^(\s{0,3}\[[^\]]+\]:\s*)(\S+)/, (_all, open: string, target: string) => open + rewriteTarget(target, repo, ref))
+                .replace(/^(\s{0,3}\[(?!\^)[^\]]+\]:\s*)(\S+)/, (_all, open: string, target: string) => open + rewriteTarget(target, repo, ref))
                 .replace(/\b(src|href)=(["'])([^"']*)\2/gi, (_all, attr: string, quote: string, target: string) => `${attr}=${quote}${rewriteTarget(target, repo, ref)}${quote}`)
                 .replace(/\bsrcset=(["'])([^"']*)\1/gi, (_all, quote: string, value: string) => `srcset=${quote}${rewriteSrcset(value, repo, ref)}${quote}`),
         )
@@ -102,8 +102,21 @@ export function absolutizeReadme(markdown: string, repo: string, ref: string): s
 function main(): void {
   const mode = process.argv[2];
   if (mode === "rewrite") {
-    // A leftover backup means a previous pack died before postpack: its backup is the real README.
-    if (existsSync(BACKUP)) renameSync(BACKUP, README);
+    // A leftover backup means a previous pack died before postpack: its backup is the real README. Put it
+    // back only if the README is still what that pack wrote; anything else is an edit made since, which a
+    // stale backup must not overwrite.
+    if (existsSync(BACKUP)) {
+      const pkgUrl = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { repository: { url: string } }).repository.url;
+      const current = readFileSync(README, "utf8");
+      const backup = readFileSync(BACKUP, "utf8");
+      const written = (atRef: string): string => absolutizeReadme(backup, repoSlug(pkgUrl), atRef);
+      const untouched = current === backup || current === written("main") || (process.env.GITHUB_REF_NAME ? current === written(process.env.GITHUB_REF_NAME) : false);
+      if (!untouched) {
+        console.error(`README.md changed since an interrupted pack, so ${BACKUP.replace(`${ROOT}/`, "")} was not restored over it. Merge by hand, then delete that file.`);
+        process.exit(1);
+      }
+      renameSync(BACKUP, README);
+    }
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { repository: { url: string } };
     const ref = process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME ? process.env.GITHUB_REF_NAME : "main";
     copyFileSync(README, BACKUP);

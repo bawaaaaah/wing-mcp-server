@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../screenshots/patch-dark.png">
-  <img alt="The Patch tab: patch sheet options and the stage-box map with a WING Rack and a DL32" src="../screenshots/patch-light.png">
+  <img alt="The Patch tab: patch sheet options and the stage-box map with the full-size WING's local ports, a DL8 on AES50-A and a DL32 on AES50-B" src="../screenshots/patch-light.png">
 </picture>
 
 ## Stage boxes
@@ -33,9 +33,9 @@ A demo made on the simulated console is in this repository:
 The page of a stage box: each connector wears the colour of the channel it feeds, inputs and outputs are
 listed under it with the channel name and the port, and unused ports are greyed out.
 
-| Overview | The console's ports |
+| Overview | The local ports (WING) |
 | --- | --- |
-| ![Overview page: the console, its local ports and the DL32 on AES50-A](../screenshots/patch-pdf-overview.png) | ![Local ports page: the rack's front panel and its inputs](../screenshots/patch-pdf-console.png) |
+| ![Overview page: the console, its local ports, a DL8 on AES50-A and a DL32 on AES50-B](../screenshots/patch-pdf-overview.png) | ![Local ports page: the rack's front panel and its inputs](../screenshots/patch-pdf-console.png) |
 
 The same sheet is available to an assistant as the `wing_patch_pdf` tool, and as
 `GET /api/plugins/wing/io/patch.pdf`.

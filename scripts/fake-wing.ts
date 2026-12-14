@@ -67,7 +67,7 @@ const AUXES = ["USB 1/2", "USB 3/4", "Playback", "Talkback", "", "", "", ""];
 /** Channels 1..N are patched from the AES50-A stage box (a DL32), the others from the local inputs. */
 const STAGE_BOX_PORTS = 24;
 const AUX_ICONS = [608, 608, 606, 603];
-const BUSES = ["Mon Drums", "Mon Bass", "Mon Gtr", "Mon Keys", "Mon Vox", "IEM 1", "IEM 2", "IEM 3", "Drum Bus", "Vox Bus", "Rev Hall", "Rev Plate", "Delay", "", "Stream L", "Stream R"];
+const BUSES = ["Mon Drums", "Mon Bass", "Mon Gtr", "Mon Keys", "Mon Vox", "Karina", "IEM 2", "IEM 3", "Drum Bus", "Vox Bus", "Rev Hall", "Rev Plate", "Delay", "", "Stream L", "Stream R"];
 const MAINS = ["Main LR", "Sub", "Fill", "Lobby"];
 const BUS_ICONS = [520, 522, 521, 522, 520, 602, 602, 602, 210, 112, 6, 6, 6, 0, 605, 605];
 const MAIN_ICONS = [519, 506, 503, 524];
@@ -135,7 +135,7 @@ const mock = new WingMockServer({ port: OSC_PORT, discoveryPort: DISCOVERY_PORT,
 const nativeMock = new WingNativeMock({ onWrite: (path, value) => mock.setParam(`/${path}`, value) });
 
 /** Switches, enums and indices are ints on the console; levels, frequencies and times are floats. */
-const INT_KEY = /\/(on|mute|col|icon|clink|knee|repeat|usbstate|in|altin|altsrc|solosafe|inv|rtasrc|\$act\w*|\$activeid|\$dim|\$mono|\$flip|\$srcsolo|\$srcsgrp|\$srcsin)$/;
+const INT_KEY = /\/(on|mute|col|icon|clink|knee|repeat|usbstate|in|altin|altsrc|solosafe|inv|rtasrc|lc|hc|busmono|\$act\w*|\$activeid|\$dim|\$mono|\$flip|\$srcsolo|\$srcsgrp|\$srcsin)$/;
 
 function leaf(path: string, value: number | string): void {
   mock.defineLeaf(path, typeof value === "string" ? "s" : INT_KEY.test(path) ? "i" : "f", value);
@@ -174,8 +174,9 @@ for (let n = 1; n <= CHANNEL_COUNT; n++) {
   const port = group === "A" ? n : n - STAGE_BOX_PORTS;
   block(`/ch/${n}/in/conn`, { grp: group, in: port, altgrp: "OFF", altin: 1 });
   leaf(`/ch/${n}/in/set/altsrc`, 0);
-  if (group === "LCL") block(`/io/in/LCL/${port}`, { name, col: color, icon: 0, mute: 0 });
-  else block(`/io/in/A/${n}`, { name, col: color, icon: linked ? CHANNEL_ICONS[n - 1] ?? 0 : 0, mute: 0 });
+  if (group === "LCL") block(`/io/in/LCL/${port}`, { name, col: color, icon: 0, mute: 0, g: 0 });
+  else block(`/io/in/A/${n}`, { name, col: color, icon: linked ? CHANNEL_ICONS[n - 1] ?? 0 : 0, mute: 0, g: 0 });
+  block(`/ch/${n}/flt`, { on: 1, lc: 0, lcf: 20, hc: 0, hcf: 20000 });
   block(`/ch/${n}/eq`, EQ_VALUES);
   block(`/ch/${n}/gate`, { ...GATE_VALUES, on: n <= 8 ? 1 : 0 });
   block(`/ch/${n}/dyn`, { ...DYN_VALUES, on: name ? 1 : 0 });
@@ -288,6 +289,10 @@ leaf("/cfg/rta/rtatap", "IN");
 // console's own ports, A the AES50-A stage box (the bass comes from it, above). The outputs feed the
 // bus/main taps, so the patch sheet can say "DL32 out 1 = Mon Drums".
 const range = (n: number): string[] => Array.from({ length: n }, (_, i) => String(i + 1));
+// The local inputs the channels do not use are free, but they exist and can be named.
+for (let port = CHANNEL_COUNT - STAGE_BOX_PORTS + 1; port <= 24; port++) block(`/io/in/LCL/${port}`, { name: "", col: 1, icon: 0, mute: 0 });
+// The AES50-B inputs exist and are free: a request can patch strips on them.
+for (let port = 1; port <= 48; port++) block(`/io/in/B/${port}`, { name: "", col: 1, icon: 0, mute: 0, mode: "M", g: 0 });
 mock.defineBranch("/io/in", ["LCL", "A", "B", "C"]);
 mock.defineBranch("/io/in/LCL", range(24));
 mock.defineBranch("/io/in/A", range(48));
@@ -306,6 +311,8 @@ block("/io/out/LCL/4", { grp: "MAIN", in: 5, name: "Fills", col: 1, icon: 0 });
 BUSES.forEach((name, i) => {
   for (const side of [1, 2]) leaf(`/io/in/$BUS/${i * 2 + side}/name`, name);
 });
+// The buses are stereo, except Karina's in-ear mix, which was left in mono.
+BUSES.forEach((_, i) => leaf(`/bus/${i + 1}/busmono`, i === 5 ? 1 : 0));
 MAINS.forEach((name, i) => {
   for (const side of [1, 2]) leaf(`/io/in/$MAIN/${i * 2 + side}/name`, name);
 });
@@ -391,7 +398,13 @@ setInterval(() => identityStrips.forEach(syncShownIdentity), 250).unref();
 
 /** What a channel's source is playing right now, in dBFS: drums hit on the beat, the rest breathe. */
 function sourceLevelDb(index: number, t: number): number {
-  const [name, , level] = CHANNELS[index - 1] ?? ["", 0, -90];
+  // The level is the input's: it follows the name the stage box (or local input) carries, so a strip that
+  // is re-patched to a renamed input plays that input. An input the old show did not know is a voice or
+  // an instrument at an ordinary level; an unpatched or unnamed one is silent.
+  const group = String(mock.getParam(`/ch/${index}/in/conn/grp`) ?? "OFF");
+  const inputName = group === "OFF" ? "" : String(mock.getParam(`/io/in/${group}/${mock.getParam(`/ch/${index}/in/conn/in`)}/name`) ?? "");
+  const known = CHANNELS.find(([n]) => n === inputName);
+  const [name, , level] = known ?? [inputName, 0, -16 - ((index * 5) % 9)];
   if (!name) return -90 + Math.random() * 4;
   const beat = (t * 2) % 1; // 120 BPM
   if (/Kick|Snare|Tom/.test(name)) {

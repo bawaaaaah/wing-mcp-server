@@ -9,7 +9,7 @@ that connected through the OAuth flow, each revocable on its own).
 
 ## Connect
 
-Setup for an MCP client, with your endpoint and token already filled in: Claude Code, Claude Desktop,
+Setup for an MCP client, with your endpoint filled in, and your token too when you signed in with it: Claude Code, Claude Desktop,
 claude.ai, Local (stdio), Witsy, Hermes, MCP Inspector and raw HTTP.
 
 <picture>
