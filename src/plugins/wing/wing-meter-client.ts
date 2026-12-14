@@ -165,7 +165,9 @@ export class WingMeterClient extends EventEmitter {
     socket.write(encodeChannelSelect(METER_CHANNEL_ID));
     try {
       await this.bindUdpSocket();
-      if (this.explicitlyDisconnected) throw new Error("WING meter client disconnected while connecting");
+      // Closed meanwhile (by the console, or disconnect()): not connected. A close by the console has
+      // scheduled the reconnect (handleTcpClosed), which binds nothing again (the port stays bound).
+      if (this.tcpSocket !== socket) throw new Error("WING meter TCP connection closed while its UDP listen port was being bound");
     } catch (err) {
       // The listen port could not be bound (another program holds it, say): a connection without a
       // meter stream is no connection. Dropping it schedules the reconnect (handleTcpClosed), which
@@ -207,21 +209,16 @@ export class WingMeterClient extends EventEmitter {
         else resolve();
       };
 
+      // Not after disconnect(): it destroys the pending socket, which then never connects.
       socket.once("connect", () => {
-        if (this.explicitlyDisconnected) {
-          // disconnect() ran while this connect was under way (it aborts the pending socket, so this is
-          // a last line): nobody wants this connection any more, and keeping it would leak it.
-          socket.destroy();
-          settle(new Error("WING meter client disconnected while connecting"));
-          return;
-        }
         this.tcpSocket = socket;
         settle();
       });
 
       socket.on("error", (err) => {
-        this.emitError(err);
-        settle(err);
+        // While connecting, connect() rejects with it (its caller reports it): reported once.
+        if (settled) this.emitError(err);
+        else settle(err);
       });
 
       socket.on("close", () => {
@@ -259,12 +256,13 @@ export class WingMeterClient extends EventEmitter {
       };
 
       socket.on("error", (err) => {
-        this.emitError(err);
         if (!settled) {
+          // The bind failed: connect() rejects with it (reported once), nothing to keep.
           settle(err);
-          closeQuietly(socket); // the bind failed: nothing to keep
+          closeQuietly(socket);
           return;
         }
+        this.emitError(err);
         this.handleUdpFailure(socket);
       });
 
@@ -280,15 +278,9 @@ export class WingMeterClient extends EventEmitter {
         this.handleUdpMessage(msg);
       });
 
+      // Bound: never after the socket failed to bind or was closed (by disconnect()). Bound while
+      // disconnect() waits for the TCP socket to close, it is closed with it (closeSockets).
       socket.bind(this.udpListenPort, () => {
-        if (settled) return;
-        if (this.explicitlyDisconnected) {
-          // disconnect() ran while the port was being bound (it aborts the pending socket, so this is
-          // a last line): the port goes back at once, or a replacement client could not bind it.
-          closeQuietly(socket);
-          settle(new Error("WING meter client disconnected while binding its UDP port"));
-          return;
-        }
         this.udpSocket = socket;
         settle();
       });
@@ -496,13 +488,11 @@ export class WingMeterClient extends EventEmitter {
   }
 
   /**
-   * Reports `err` to the "error" listeners. Not after disconnect(): the owner may have let go of its
-   * listener by then (the plugin does once disconnect() has settled), and an "error" emitted with none
-   * throws, from a socket's event an uncaught exception that takes the server down. With no listener
-   * at all, it is logged instead, for the same reason.
+   * Reports `err` to the "error" listeners, or logs it when there are none (the owner may have let go
+   * of its listener, as the plugin does once disconnect() has settled): an "error" emitted with no
+   * listener throws, from a socket's event an uncaught exception that takes the server down.
    */
   private emitError(err: unknown): void {
-    if (this.explicitlyDisconnected) return;
     const error = err instanceof Error ? err : new Error(String(err));
     if (this.listenerCount("error") === 0) {
       console.error("wing-meter-client:", error);

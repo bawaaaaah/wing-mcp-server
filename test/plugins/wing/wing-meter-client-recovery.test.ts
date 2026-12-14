@@ -120,8 +120,8 @@ describe("WingMeterClient disconnect() during a connect", () => {
     return port;
   }
 
-  /** A TCP server that accepts every connection and counts them (a console that answers). */
-  async function acceptingServer(): Promise<{ port: number; accepted: () => number; close: () => Promise<void> }> {
+  /** A TCP server that accepts every connection and counts them (a console that answers); dropAll() closes the ones it holds, resetAll() resets them. */
+  async function acceptingServer(): Promise<{ port: number; accepted: () => number; dropAll: () => void; resetAll: () => void; close: () => Promise<void> }> {
     const sockets = new Set<net.Socket>();
     let accepted = 0;
     const server = net.createServer((socket) => {
@@ -134,6 +134,12 @@ describe("WingMeterClient disconnect() during a connect", () => {
     return {
       port: (server.address() as net.AddressInfo).port,
       accepted: () => accepted,
+      dropAll: () => {
+        for (const socket of sockets) socket.destroy();
+      },
+      resetAll: () => {
+        for (const socket of sockets) socket.resetAndDestroy();
+      },
       close: async () => {
         for (const socket of sockets) socket.destroy();
         await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -221,7 +227,7 @@ describe("WingMeterClient disconnect() during a connect", () => {
     }
   });
 
-  it("disconnect() while the UDP listen port is being bound: the bind is aborted, the port is free once disconnect() resolves", async () => {
+  it("disconnect() while the UDP listen port is being bound: nothing reported, the port is free once disconnect() resolves", async () => {
     const server = await acceptingServer();
     const udpListenPort = await freeUdpPort();
     const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort });
@@ -300,20 +306,147 @@ describe("WingMeterClient disconnect() during a connect", () => {
   });
 
   it("an error with nobody listening is logged, not thrown (an \"error\" emitted with no listener throws)", async () => {
-    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: await refusedPort(), udpListenPort: await freeUdpPort() });
+    const server = await acceptingServer();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort: await freeUdpPort() });
     const logged: unknown[] = [];
     const consoleError = console.error;
     console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      await meter.connect();
+      internals(meter).udpSocket?.emit("error", new Error("simulated ICMP storm"));
+      expect(logged.map(String)).to.deep.equal(["wing-meter-client:,Error: simulated ICMP storm"]);
+    } finally {
+      console.error = consoleError;
+      await meter.disconnect();
+      await server.close();
+    }
+  });
+
+  // An error is reported once: a connect that fails rejects with it (the caller reports it: the
+  // plugin logs it, the reconnect loop emits it), its socket does not emit it as well.
+  it("a connect that fails rejects with its error, which is not emitted as well", async () => {
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: await refusedPort(), udpListenPort: await freeUdpPort() });
+    const errors: unknown[] = [];
+    meter.on("error", (err: unknown) => errors.push(err));
     try {
       const failure = await meter.connect().then(
         () => null,
         (err: unknown) => err,
       );
       expect(failure).to.have.property("code", "ECONNREFUSED");
-      expect(String(logged[0])).to.match(/^wing-meter-client:,Error: connect ECONNREFUSED/);
+      expect(errors).to.deep.equal([]);
     } finally {
-      console.error = consoleError;
       await meter.disconnect();
+    }
+  });
+
+  it("a connect whose UDP listen port cannot be bound rejects with the bind's error, which is not emitted as well; the socket is closed", async () => {
+    const server = await acceptingServer();
+    const holder = await bindUdp(0);
+    if (holder instanceof Error) throw holder;
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort: holder.address().port });
+    const errors: unknown[] = [];
+    meter.on("error", (err: unknown) => errors.push(err));
+    const bind = Object.getOwnPropertyDescriptor(dgram.Socket.prototype, "bind");
+    let closed: boolean | null = null;
+    Object.defineProperty(dgram.Socket.prototype, "bind", {
+      ...bind,
+      value: function (this: dgram.Socket, ...args: unknown[]): unknown {
+        Object.defineProperty(dgram.Socket.prototype, "bind", bind ?? {}); // the meter's socket only
+        closed = false;
+        this.once("close", () => (closed = true));
+        return (bind?.value as (...a: unknown[]) => unknown).apply(this, args);
+      },
+    });
+    try {
+      const failure = await meter.connect().then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(failure).to.have.property("code", "EADDRINUSE");
+      expect(errors).to.deep.equal([]);
+      await sleep(50);
+      expect(closed, "the socket that could not bind is closed, not left open").to.equal(true);
+    } finally {
+      Object.defineProperty(dgram.Socket.prototype, "bind", bind ?? {});
+      await meter.disconnect();
+      await closeUdp(holder);
+      await server.close();
+    }
+  });
+
+  it("an error on a connection made is emitted (once)", async () => {
+    const server = await acceptingServer();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort: await freeUdpPort() });
+    const errors: unknown[] = [];
+    meter.on("error", (err: unknown) => errors.push(err));
+    try {
+      await meter.connect();
+      await waitFor(() => server.accepted() > 0);
+      server.resetAll();
+      await waitFor(() => errors.length > 0);
+      await sleep(50);
+      expect(errors.map((err) => (err as NodeJS.ErrnoException).code)).to.deep.equal(["ECONNRESET"]);
+    } finally {
+      await meter.disconnect();
+      await server.close();
+    }
+  });
+
+  it("a reconnect that fails emits its error once", async () => {
+    const server = await acceptingServer();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort: await freeUdpPort() });
+    const errors: unknown[] = [];
+    meter.on("error", (err: unknown) => errors.push(err));
+    let before = -1;
+    meter.on("status", (status: string) => {
+      if (status === "reconnecting" && before < 0) before = errors.length;
+    });
+    try {
+      await meter.connect();
+      await server.close(); // the console goes away: its port refuses from now on
+      await waitFor(() => before >= 0 && errors.length > before, 4000);
+      await sleep(200);
+      expect(errors.slice(before).map((err) => (err as NodeJS.ErrnoException).code)).to.deep.equal(["ECONNREFUSED"]);
+    } finally {
+      await meter.disconnect();
+    }
+  });
+
+  it("the console drops the connection while the UDP listen port is being bound: connect() rejects, not reported connected, and the reconnect loop takes over", async () => {
+    const server = await acceptingServer();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort: await freeUdpPort() });
+    meter.on("error", () => undefined);
+    const statuses: string[] = [];
+    meter.on("status", (status: string) => statuses.push(status));
+    const bind = Object.getOwnPropertyDescriptor(dgram.Socket.prototype, "bind");
+    const realBind = bind?.value as (this: dgram.Socket, ...args: unknown[]) => unknown;
+    Object.defineProperty(dgram.Socket.prototype, "bind", {
+      ...bind,
+      value: function (this: dgram.Socket, ...args: unknown[]): dgram.Socket {
+        Object.defineProperty(dgram.Socket.prototype, "bind", bind ?? {}); // only the meter's bind is slow
+        // Lands once the console has dropped the connection and the client has seen it close.
+        void (async () => {
+          await waitFor(() => server.accepted() > 0);
+          server.dropAll();
+          await waitFor(() => internals(meter).tcpSocket === null);
+          realBind.apply(this, args);
+        })();
+        return this;
+      },
+    });
+    try {
+      const failure = await meter.connect().then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(String(failure)).to.equal("Error: WING meter TCP connection closed while its UDP listen port was being bound");
+      expect(statuses).to.deep.equal(["disconnected"]);
+      expect(internals(meter).reconnectTimer, "the reconnect loop takes over").to.not.equal(null);
+    } finally {
+      Object.defineProperty(dgram.Socket.prototype, "bind", bind ?? {});
+      await meter.disconnect();
+      await server.close();
     }
   });
 
