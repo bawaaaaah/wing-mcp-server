@@ -400,9 +400,9 @@ export const WingConfigSchema = z
       .max(32)
       .default([]),
     // Kept by the server, never taken from a saved body: how devices were routed when the bridge was
-    // last on (see lastActiveRoutingFor in wing-bridge.ts), so that turning it back on after a restart
+    // last on (see lastActiveRoutingFor in wing-show-mode.ts), so that turning it back on after a restart
     // with devices now routed elsewhere still needs confirm in show mode. Opaque here (a record, so the
-    // config form shows no field for it); wing-bridge.ts reads it.
+    // config form shows no field for it); wing-show-mode.ts reads it.
     bridgeLastActiveRouting: z.record(z.string(), z.unknown()).optional(),
     // Keeping a second console in step with this one (see WingSyncConfigSchema, wing-sync.ts).
     // Absent = off. Like the mirror and the bridge, changing it never reconnects console A.

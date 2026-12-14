@@ -5,7 +5,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { bridgeSettingsFromConfig, configureBridge, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
-import { lastActiveRoutingFor, routingViewOfConfig } from "../../../src/plugins/wing/wing-show-mode.js";
+import { lastActiveRoutingFor, routingViewOfConfig, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
@@ -29,16 +29,28 @@ async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 30
 }
 
 /** The config store, kept across plugin restarts like the file on disk. */
-function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => Record<string, unknown> } {
+function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => Record<string, unknown>; slow: (ms: number) => void } {
   let stored = initial;
+  let delay = 0;
   return {
     get: () => stored,
     set: async (config: unknown) => {
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       stored = JSON.parse(JSON.stringify(config)) as unknown;
     },
     stored: () => stored as Record<string, unknown>,
+    slow: (ms: number) => {
+      delay = ms;
+    },
   };
 }
+
+/** What `promise` rejects with, or null. */
+const thrown = async (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => null,
+    (err: unknown) => err,
+  );
 
 describe("bridge show-mode gate: the routing the bridge last ran with survives a restart", () => {
   let mockA: WingMockServer;
@@ -129,6 +141,45 @@ describe("bridge show-mode gate: the routing the bridge last ran with survives a
     expect(store.stored()).to.not.have.property("bridgeLastActiveRouting");
   });
 
+  it("a confirmed turn-on cleared before saves changed the routing the bridge last ran with: refused as changed meanwhile (M8)", async () => {
+    await configureBridge(ctx(), { enabled: false });
+    store.slow(100);
+    // All three cleared over the same config (off, last ran on A); they land in turn.
+    const onB = thrown(configureBridge(ctx(), { enabled: true, defaultConsole: "B", confirm: true }));
+    const offA = thrown(configureBridge(ctx(), { enabled: false, defaultConsole: "A" }));
+    const blind = thrown(configureBridge(ctx(), { enabled: true, confirm: true }));
+    expect(await onB).to.equal(null);
+    expect(await offA).to.equal(null);
+    // Confirmed over "last ran on A"; when it lands, it last ran on B: devices would move back to A.
+    const err = await blind;
+    expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
+    expect(String((err as Error).message)).to.match(/default console B -> A/);
+    expect((plugin.getConfig() as WingConfig).bridgeEnabled).to.equal(false);
+    store.slow(0);
+  });
+
+  it("the generic route refusing a turn-on with console A moved while off points to the Bridge tab and confirm, not to turning the bridge off", async () => {
+    await configureBridge(ctx(), { enabled: false });
+    await plugin.setConfig({ ...(plugin.getConfig() as object), host: "localhost" });
+    const err = await thrown(plugin.setConfig({ ...(plugin.getConfig() as object), bridgeEnabled: true }));
+    expect(String((err as Error | null)?.message)).to.match(/console A moved/);
+    expect(String((err as Error).message)).to.match(/Bridge tab or the wing_bridge_\* tools with confirm: true/);
+    expect(String((err as Error).message)).to.not.match(/bridge off to move console A/);
+    await configureBridge(ctx(), { enabled: true, confirm: true });
+    expect((plugin.getConfig() as WingConfig).bridgeEnabled).to.equal(true);
+  });
+
+  it("a body carrying a record that is not one (null, [], text, a number) is saved all the same, the record left as the server keeps it", async () => {
+    await configureBridge(ctx(), { enabled: false });
+    const record = store.stored().bridgeLastActiveRouting;
+    expect(record).to.not.equal(undefined);
+    for (const [i, odd] of [null, [], "x", 5, { host: 1 }].entries()) {
+      expect(await thrown(plugin.setConfig({ ...(plugin.getConfig() as object), bridgeName: `n${i}`, bridgeLastActiveRouting: odd })), JSON.stringify(odd)).to.equal(null);
+      expect((plugin.getConfig() as WingConfig).bridgeName).to.equal(`n${i}`);
+      expect(store.stored().bridgeLastActiveRouting).to.deep.equal(record);
+    }
+  });
+
   it("the generic config route refuses the same after a restart", async () => {
     await configureBridge(ctx(), { enabled: false });
     await configureBridge(ctx(), { defaultConsole: "B" });
@@ -184,5 +235,19 @@ describe("lastActiveRoutingFor", () => {
     const recorded = { ...off, bridgeLastActiveRouting: lastActiveRoutingFor(on, off) };
     const forged = { ...off, bridgeLastActiveRouting: { ...routingViewOfConfig(off) } };
     expect(lastActiveRoutingFor(recorded, forged)).to.deep.equal(routingViewOfConfig(on));
+  });
+
+  it("reads console A and B's addresses as the bridge does: trimmed, lower case", async () => {
+    const spelt = config({ host: " Desk-A.local ", sync: { peerHost: "Desk-B.local " } });
+    const view = routingViewOfConfig({ ...spelt, sync: spelt.sync ? { ...spelt.sync, peerHost: " Desk-B.local " } : undefined });
+    expect([view.host, view.peerHost]).to.deep.equal(["desk-a.local", "desk-b.local"]);
+    const bridge = new WingBridge(new WingStateCache());
+    try {
+      await bridge.configure({ ...bridgeSettingsFromConfig(spelt), enabled: true, osc: false, native: false, oscPort: 0, bindAddress: "127.0.0.1", peerHost: " Desk-B.local " });
+      await bridge.configure({ ...bridgeSettingsFromConfig(spelt), enabled: false });
+      expect(bridge.routingGate().lastActive).to.deep.include({ host: view.host, peerHost: view.peerHost });
+    } finally {
+      await bridge.close();
+    }
   });
 });

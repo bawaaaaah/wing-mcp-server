@@ -304,9 +304,19 @@ function buildDefaultMeterRequests(): MeterRequest[] {
   ];
 }
 
-/** The schema's parse, with one spelling per box-map group whichever client sent it. */
+/**
+ * The schema's parse, with one spelling per box-map group whichever client sent it. A body's
+ * `bridgeLastActiveRouting` is not read (the server keeps it, see lastActiveRoutingFor): one that is
+ * not a record does not fail the save.
+ */
 function parseWingConfig(config: unknown): WingConfig {
-  const parsed = WingConfigSchema.parse(config);
+  let body = config;
+  if (typeof config === "object" && config !== null && !Array.isArray(config) && "bridgeLastActiveRouting" in config) {
+    const fields: Record<string, unknown> = { ...config };
+    delete fields.bridgeLastActiveRouting;
+    body = fields;
+  }
+  const parsed = WingConfigSchema.parse(body);
   parsed.boxMap = normalizeBoxMap(parsed.boxMap);
   if (parsed.boxPresets) parsed.boxPresets = Object.fromEntries(Object.entries(parsed.boxPresets).map(([n, m]) => [n, normalizeBoxMap(m)]));
   return parsed;

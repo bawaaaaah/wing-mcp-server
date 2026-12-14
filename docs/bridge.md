@@ -419,11 +419,12 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
   there it is refused with "turn show mode off or the bridge off to move console A" (the bridge tools
-  cannot change `host`). When another save (two clients at once) changes the config between a change's
+  cannot change `host`); moved while the bridge was off, it is turning the bridge on that is refused,
+  and the Bridge tab or `wing_bridge_*` tools confirm that. When another save (two clients at once) changes the config between a change's
   check and its turn to be applied, the change is checked again on the config then in force: what it
   then moves asks for confirmation as above. After `confirm: true`, a save that changed anything the
   check reads (console A or B, the default console, a profile's criteria or console, the bridge turned
-  on or off, show mode) answers `403` with every reason it has now, even when they read as before (a
+  on or off, the routing it last ran with while it is off, show mode) answers `403` with every reason it has now, even when they read as before (a
   profile matching other devices, or more devices behind console B, gives the same words); one that
   changed nothing it reads (safes, a name) does not. The Bridge tab then shows those reasons and asks
   again: it never sends the change again on the confirmation given for what it did before. It asks

@@ -147,7 +147,7 @@ export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
     host: config.host.trim().toLowerCase(),
     defaultConsole: config.bridgeDefaultConsole,
     profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
-    peerHost: config.sync?.peerHost.toLowerCase() ?? "",
+    peerHost: config.sync?.peerHost.trim().toLowerCase() ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
   };
 }
@@ -241,7 +241,8 @@ export class WingBridgeShowModeGateError extends WingShowModeGateError {
   constructor(reasons: string[]) {
     const shown = shownReasons(reasons);
     super(
-      reasons.some((r) => r.startsWith("console A moved"))
+      // Turning the bridge on is what is refused then: the Bridge tab confirms it, as any other.
+      reasons.some((r) => r.startsWith("console A moved")) && !reasons.some((r) => r.startsWith("bridge turned on"))
         ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
           `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). ` +
             "Turn show mode off or the bridge off to move console A, then turn it back on."
@@ -301,7 +302,13 @@ const SYNC_GATE: ConfigGate = Object.freeze({
 
 const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
   id: "bridge-routing",
-  inputs: (config: WingConfig): unknown => ({ consoleA: consoleA(config), bridgeEnabled: config.bridgeEnabled, routing: routingViewOfConfig(config) }),
+  inputs: (config: WingConfig): unknown => ({
+    consoleA: consoleA(config),
+    bridgeEnabled: config.bridgeEnabled,
+    routing: routingViewOfConfig(config),
+    // While it is off, turning it on is compared with the routing it last ran with.
+    lastRan: config.bridgeEnabled ? null : parseRoutingView(config.bridgeLastActiveRouting),
+  }),
   reasons: ({ previous, next }: ConfigChange, sources: ConfigGateSources): string[] => bridgeRoutingChangesNeedingConfirm(previous, next, sources.bridgeRouting),
   refusal: (reasons: string[]): WingShowModeGateError => new WingBridgeShowModeGateError(reasons),
 });
