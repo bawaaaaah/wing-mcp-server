@@ -18,7 +18,7 @@ Prefer a container? See [install-docker.md](./install-docker.md).
 
 ## Requirements
 
-- Node.js **22.6 or newer** (`node --version`).
+- Node.js **24 or newer** (`node --version`).
 - A WING, WING Rack or WING Compact reachable over the network.
 
 ## Authenticating to GitHub Packages
@@ -400,7 +400,7 @@ first published. Either the token belongs to someone without access, or the pack
 has not been opened up yet in
 [its settings](https://github.com/users/bawaaaaah/packages/npm/wing-mcp-server/settings).
 
-**`Unsupported engine`** — Node is older than 22.
+**`Unsupported engine`** — Node is older than 24.
 
 **`EADDRINUSE`** — something else holds `PORT`, or a previous instance is still running.
 

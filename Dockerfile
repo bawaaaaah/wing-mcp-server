@@ -9,7 +9,7 @@
 # same commit gets the same base image (a moving `24-alpine` tag silently changes under the cache).
 # Bump both together: `docker buildx imagetools inspect node:<version>-alpine` prints the digest.
 # To build on another base, override both — the digest belongs to this tag only:
-#   docker build --build-arg NODE_VERSION=22-alpine --build-arg NODE_DIGEST= .
+#   docker build --build-arg NODE_VERSION=24-alpine --build-arg NODE_DIGEST= .
 ARG NODE_VERSION=24.22.2-alpine
 ARG NODE_DIGEST=@sha256:a34ab6d7f6f4813f4d0c5469d74685604b962fbdbf5793a7bc7b4998ecb867c8
 

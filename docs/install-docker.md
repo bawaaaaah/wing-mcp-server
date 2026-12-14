@@ -469,7 +469,7 @@ Pick another Node base with a build argument. The default base is also pinned by
 digest only matches the default tag, so clear it when you change the version:
 
 ```bash
-docker build --build-arg NODE_VERSION=22-alpine --build-arg NODE_DIGEST= -t wing-mcp-server:node22 .
+docker build --build-arg NODE_VERSION=24-alpine --build-arg NODE_DIGEST= -t wing-mcp-server:node24 .
 ```
 
 Multi-architecture, the way CI does it:

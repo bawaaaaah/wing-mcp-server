@@ -48,7 +48,7 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           registry-url: https://npm.pkg.github.com
           # Scoping the registry entry matters: without it setup-node can write a *default*

@@ -54,7 +54,7 @@
     "web"
   ],
   "engines": {
-    "node": ">=22.6"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "concurrently -k -n server,web \"tsx watch src/index.ts\" \"npm:dev -w web\"",

@@ -35,7 +35,7 @@ React dashboard for driving the same functionality by hand.
 
 ## Requirements
 
-Node >= 22.6, and a WING (or WING Rack / WING Compact) reachable on the network.
+Node >= 24, and a WING (or WING Rack / WING Compact) reachable on the network.
 
 ## Install
 
@@ -185,7 +185,7 @@ install with its own lockfile, which `npm run lint` sets up on first use: the ty
 TypeScript's JavaScript API, which the TypeScript 7 compiler this project builds with does not ship,
 so the lint toolchain carries TypeScript 6 on its own.
 
-CI runs the typecheck, the lint, the suite and a build on Node 22 and 24 for every push and pull request, and
+CI runs the typecheck, the lint, the suite and a build on Node 24 for every push and pull request, and
 builds the Docker image (without publishing it) on feature branches and pull requests, so a broken
 Dockerfile is caught before it reaches `main`.
 
