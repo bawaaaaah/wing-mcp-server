@@ -911,9 +911,9 @@ export class WingBridge {
 
   /**
    * For the OSC listener at its global cap: a newcomer whose MAC a profile may name, not known yet, is
-   * answered from the next read of the whole neighbour table (see MacResolver.tryHeldLookup: one read
-   * answers every newcomer waiting, 5 reads a second at most, so a flood of forged ones neither runs
-   * `arp` without end nor keeps a real one waiting); an IP a profile names is looked up in the reserved
+   * answered from the last read of the whole neighbour table, or the next (see MacResolver.tryHeldLookup:
+   * one read answers every newcomer waiting, reads start 200 ms apart, so a flood of forged ones neither
+   * runs `arp` without end nor keeps a real one waiting); an IP a profile names is looked up in the reserved
    * lane. This resolves once that answered (a MAC found is kept, so isKnownDevice reads it); null when
    * there is nothing to wait for (no profile keys on MAC, or no lookup is due or could start).
    */

@@ -191,8 +191,8 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     }
   });
 
-  for (const pps of [50, 200, 2000]) {
-    it(`a MAC-only profiled app at a full house under ${pps} forged datagrams a second: admitted within a second, the table read 5 times a second at most, one at a time`, async function () {
+  for (const pps of [50, 200, 2000, 5000]) {
+    it(`a MAC-only profiled app at a full house under ${pps} forged datagrams a second: admitted within about half a second, the table read every 200 ms at most, one at a time`, async function () {
       this.timeout(30_000);
       const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
       await fillWithForged(port);
@@ -232,7 +232,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
         const started = Date.now();
         // Writes every 120 ms until one is applied.
         expect(await writesUntilApplied(app, port, 20)).to.be.at.most(10);
-        expect(Date.now() - started).to.be.below(1300);
+        expect(Date.now() - started).to.be.below(700);
       } finally {
         flooding = false;
         await flood;
@@ -240,7 +240,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       expect(sent).to.be.at.least(pps / 2);
       expect(most).to.equal(1);
       expect(asked).to.be.above(0);
-      for (let i = 0; i + 5 < reads.length; i += 1) expect((reads[i + 5] as number) - (reads[i] as number)).to.be.at.least(990);
+      for (let i = 1; i < reads.length; i += 1) expect((reads[i] as number) - (reads[i - 1] as number)).to.be.at.least(195);
     });
   }
 

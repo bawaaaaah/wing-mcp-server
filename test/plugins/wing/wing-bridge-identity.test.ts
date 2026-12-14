@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+  arpCommand,
   crowdVictim,
   GroupedLruMap,
   IDENTITIES_PER_ADDRESS,
@@ -9,12 +10,18 @@ import {
   matchProfile,
   normalizeMac,
   parseArpOutput,
+  parseArpTable,
   parseDeviceModel,
+  systemArpLookup,
   systemArpTable,
+  TABLE_READ_INTERVAL_MS,
+  TABLE_READ_TIMEOUT_MS,
 } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { WingBridge, bridgeSettingsFromConfig } from "../../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { BridgeProfileSchema, WingConfigSchema, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const profile = (id: string, match: BridgeProfile["match"]): BridgeProfile => BridgeProfileSchema.parse({ id, name: id, match, mode: "allow" });
 
@@ -103,7 +110,7 @@ describe("wing-bridge-identity", () => {
     }
   });
 
-  it("MacResolver: newcomers held at a full house are answered from one read of the whole table: every one waiting, a read at a time, 5 a second", async function () {
+  it("MacResolver: newcomers held at a full house are answered from one read of the whole table: every one waiting, a read at a time, 200 ms apart", async function () {
     this.timeout(10_000);
     const reads: { at: number; ips: readonly string[] }[] = [];
     const pending: (() => void)[] = [];
@@ -131,12 +138,13 @@ describe("wing-bridge-identity", () => {
     );
     const settleAll = async () => {
       for (const settle of pending.splice(0)) settle();
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await sleep(5);
     };
     const first = resolver.tryHeldLookup("10.9.0.1");
     const waiting = Array.from({ length: 9 }, (_, i) => resolver.tryHeldLookup(`10.9.0.${i + 2}`));
     // Asked again while waiting: the same answer, the address waiting once.
     const again = resolver.tryHeldLookup("10.9.0.7");
+    await sleep(5);
     expect(reads.map((read) => read.ips.length)).to.deep.equal([1]);
     // The other lanes are untouched by it: 4 lookups, and 2 more for reserved addresses.
     for (let n = 1; n <= 4; n += 1) expect(resolver.tryLookup(`10.9.1.${n}`), `normal ${n}`).to.not.equal(null);
@@ -144,7 +152,9 @@ describe("wing-bridge-identity", () => {
     for (let n = 1; n <= 2; n += 1) expect(resolver.tryLookup(`10.9.2.${n}`, true), `reserved ${n}`).to.not.equal(null);
     expect(arpCalls).to.have.length(6);
     await settleAll();
-    // The second read answers the 9 that waited, at once.
+    // The second read, 200 ms after the first, answers the 9 that waited, at once.
+    expect(reads.map((read) => read.ips.length)).to.deep.equal([1]);
+    await sleep(TABLE_READ_INTERVAL_MS);
     expect(reads.map((read) => read.ips.length)).to.deep.equal([1, 9]);
     await settleAll();
     expect(await first).to.equal(null);
@@ -156,16 +166,14 @@ describe("wing-bridge-identity", () => {
     expect(resolver.lastFound("10.9.0.7", 1000)).to.equal("aa:bb:cc:dd:ee:07");
     expect(await resolver.tryHeldLookup("10.9.0.1")).to.equal(null);
     expect(reads).to.have.length(2);
-    // 5 reads a second, however fast each one answers.
+    // A read every 200 ms at most, however fast each one answers: those asking meanwhile wait for it.
     for (let n = 10; n < 17; n += 1) {
       void resolver.tryHeldLookup(`10.9.3.${n}`);
       await settleAll();
     }
-    expect(reads.length).to.equal(5);
-    // The 6th, a second after the first, answers the four still waiting.
-    while (reads.length < 6) await settleAll();
-    expect((reads[5] as { at: number; ips: readonly string[] }).ips).to.deep.equal(["10.9.3.13", "10.9.3.14", "10.9.3.15", "10.9.3.16"]);
-    expect((reads[5] as { at: number }).at - (reads[0] as { at: number }).at).to.be.at.least(990);
+    while (reads.length < 3) await settleAll();
+    expect(reads.slice(2).map((read) => read.ips)).to.deep.equal([["10.9.3.10", "10.9.3.11", "10.9.3.12", "10.9.3.13", "10.9.3.14", "10.9.3.15", "10.9.3.16"]]);
+    for (let i = 1; i < reads.length; i += 1) expect((reads[i] as { at: number }).at - (reads[i - 1] as { at: number }).at).to.be.at.least(TABLE_READ_INTERVAL_MS - 5);
     await settleAll();
     expect(most).to.equal(1);
   });
@@ -174,6 +182,172 @@ describe("wing-bridge-identity", () => {
     const resolver = new MacResolver(async () => "", undefined, () => new Promise(() => undefined));
     for (let n = 0; n <= 1024; n += 1) expect(resolver.tryHeldLookup(`10.8.${Math.floor(n / 256)}.${n % 256}`), String(n)).to.not.equal(null);
     expect(resolver.tryHeldLookup("10.8.9.9")).to.equal(null);
+  });
+
+  for (const [rate, every] of [
+    [5000, 1000],
+    [20_000, 120],
+    [20_000, 1000],
+  ] as const) {
+    it(`MacResolver: ${rate} new forged addresses a second, a {mac} app asking every ${every} ms: answered within half a second, reads ${TABLE_READ_INTERVAL_MS} ms apart, one at a time`, async function () {
+      this.timeout(20_000);
+      const APP = "10.0.0.50";
+      const reads: number[] = [];
+      let reading = 0;
+      let most = 0;
+      // The table holds the app (it ARPed for this server before sending), never a forged address.
+      const resolver = new MacResolver(async () => "", 256, async (ips) => {
+        reads.push(performance.now());
+        reading += 1;
+        most = Math.max(most, reading);
+        await sleep(3);
+        reading -= 1;
+        return new Map<string, string | null>([...ips.map((ip): [string, null] => [ip, null]), [APP, "aa:bb:cc:00:00:50"]]);
+      });
+      let sent = 0;
+      let flooding = true;
+      const started = performance.now();
+      const flood = (async () => {
+        while (flooding) {
+          const due = Math.floor(((performance.now() - started) / 1000) * rate);
+          for (; sent < due; sent += 1) void resolver.tryHeldLookup(`11.${Math.floor(sent / 65536) % 256}.${Math.floor(sent / 256) % 256}.${sent % 256}`);
+          await sleep(2);
+        }
+      })();
+      let answeredAfter: number | null = null;
+      try {
+        await sleep(1137);
+        const asking = performance.now();
+        while (performance.now() - asking < 4000) {
+          const answer = resolver.tryHeldLookup(APP);
+          if (answer !== null && (await answer) === "aa:bb:cc:00:00:50") {
+            answeredAfter = performance.now() - asking;
+            break;
+          }
+          await sleep(every);
+        }
+      } finally {
+        flooding = false;
+        await flood;
+      }
+      expect(sent).to.be.above(rate);
+      expect(answeredAfter, "the app answered").to.not.equal(null);
+      expect(answeredAfter as number).to.be.below(500);
+      expect(most).to.equal(1);
+      for (let i = 1; i < reads.length; i += 1) expect((reads[i] as number) - (reads[i - 1] as number), `read ${i}`).to.be.at.least(TABLE_READ_INTERVAL_MS - 5);
+      // Evenly paced: no second-long gap while newcomers wait.
+      for (let i = 1; i < reads.length; i += 1) expect((reads[i] as number) - (reads[i - 1] as number), `gap ${i}`).to.be.below(TABLE_READ_INTERVAL_MS + 150);
+    });
+  }
+
+  it("MacResolver: a newcomer not in the last table read waits for the next one, which starts no earlier than 200 ms after the last", async () => {
+    const reads: { at: number; ips: readonly string[] }[] = [];
+    let table = new Map<string, string>();
+    const resolver = new MacResolver(async () => "", undefined, async (ips) => {
+      reads.push({ at: performance.now(), ips });
+      return new Map<string, string | null>([...ips.map((ip): [string, null] => [ip, null]), ...table]);
+    });
+    expect(await resolver.tryHeldLookup("10.7.0.1")).to.equal(null);
+    // Joined the table since: not in the last read, so the next read answers it, 200 ms after the first.
+    table = new Map([["10.7.0.2", "aa:bb:cc:00:07:02"]]);
+    const t0 = performance.now();
+    expect(await resolver.tryHeldLookup("10.7.0.2")).to.equal("aa:bb:cc:00:07:02");
+    expect(reads).to.have.length(2);
+    expect((reads[1] as { at: number }).at - (reads[0] as { at: number }).at).to.be.at.least(TABLE_READ_INTERVAL_MS - 5);
+    expect(performance.now() - t0).to.be.below(TABLE_READ_INTERVAL_MS + 150);
+    // In the last read: answered from it at once, no read, no place among those waiting needed.
+    table = new Map([["10.7.0.3", "aa:bb:cc:00:07:03"]]);
+    void resolver.tryHeldLookup("10.7.0.4");
+    await sleep(TABLE_READ_INTERVAL_MS + 50);
+    expect(reads).to.have.length(3);
+    expect(await resolver.tryHeldLookup("10.7.0.3")).to.equal("aa:bb:cc:00:07:03");
+    expect(reads).to.have.length(3);
+    // Only while that read is recent (400 ms): later, a newcomer waits for a read of its own.
+    table = new Map([["10.7.0.5", "aa:bb:cc:00:07:05"]]);
+    void resolver.tryHeldLookup("10.7.0.6");
+    await sleep(TABLE_READ_INTERVAL_MS + 50);
+    expect(reads).to.have.length(4);
+    table = new Map();
+    await sleep(2 * TABLE_READ_INTERVAL_MS + 20);
+    expect(await resolver.tryHeldLookup("10.7.0.5")).to.equal(null);
+    expect(reads).to.have.length(5);
+  });
+
+  it("MacResolver: none found for a held newcomer never goes into the shared cache; a MAC found does", async () => {
+    let arpCalls = 0;
+    const resolver = new MacResolver(
+      async () => {
+        arpCalls += 1;
+        return "";
+      },
+      undefined,
+      async (ips) => new Map(ips.map((ip) => [ip, ip === "10.6.0.2" ? "aa:bb:cc:00:06:02" : null])),
+    );
+    expect(await resolver.tryHeldLookup("10.6.0.1")).to.equal(null);
+    expect(resolver.cacheSize).to.equal(0);
+    // The ordinary lane still looks it up: no "none" was shared with it.
+    await resolver.tryLookup("10.6.0.1");
+    expect(arpCalls).to.equal(1);
+    await sleep(TABLE_READ_INTERVAL_MS + 20);
+    expect(await resolver.tryHeldLookup("10.6.0.2")).to.equal("aa:bb:cc:00:06:02");
+    expect(resolver.lastFound("10.6.0.2", 1000)).to.equal("aa:bb:cc:00:06:02");
+  });
+
+  it("MacResolver: a table read that never settles is given up after 2.5 s, one that throws or rejects answers none; reads go on after each", async function () {
+    this.timeout(10_000);
+    let mode: "hang" | "throw" | "reject" | "ok" = "hang";
+    let reads = 0;
+    const resolver = new MacResolver(async () => "", undefined, (ips) => {
+      reads += 1;
+      if (mode === "hang") return new Promise(() => undefined);
+      if (mode === "throw") throw new Error("spawn failed");
+      if (mode === "reject") return Promise.reject(new Error("EIO"));
+      return Promise.resolve(new Map(ips.map((ip) => [ip, "aa:bb:cc:00:05:01"])));
+    });
+    const t0 = performance.now();
+    expect(await resolver.tryHeldLookup("10.5.0.1")).to.equal(null);
+    expect(performance.now() - t0).to.be.within(TABLE_READ_TIMEOUT_MS - 50, TABLE_READ_TIMEOUT_MS + 400);
+    mode = "throw";
+    const answers: (Promise<string | null> | null)[] = [];
+    expect(() => answers.push(resolver.tryHeldLookup("10.5.0.2"))).to.not.throw();
+    expect(answers[0], "held").to.be.instanceOf(Promise);
+    expect(await answers[0]).to.equal(null);
+    mode = "reject";
+    expect(await resolver.tryHeldLookup("10.5.0.3")).to.equal(null);
+    mode = "ok";
+    expect(await resolver.tryHeldLookup("10.5.0.4")).to.equal("aa:bb:cc:00:05:01");
+    expect(reads).to.equal(4);
+  });
+
+  it("runs arp from its absolute place, never from PATH, hidden on Windows; per address `arp -n ip`, on Windows `arp -a ip`", async () => {
+    const has = (...paths: string[]) => (path: string) => paths.includes(path);
+    expect(arpCommand("linux", has("/usr/sbin/arp", "/sbin/arp"))).to.equal("/usr/sbin/arp");
+    expect(arpCommand("linux", has("/sbin/arp"))).to.equal("/sbin/arp");
+    expect(arpCommand("darwin", has("/usr/sbin/arp"))).to.equal("/usr/sbin/arp");
+    expect(arpCommand("linux", has())).to.equal(null);
+    expect(arpCommand("win32", has(), { SystemRoot: "D:\\Win" })).to.equal("D:\\Win\\System32\\ARP.EXE");
+    const asked: string[][] = [];
+    for (const platform of ["win32", "darwin", "freebsd"] as const) {
+      await systemArpLookup({ platform, run: async (args) => (asked.push(args), "") })("10.0.0.5");
+    }
+    expect(asked).to.deep.equal([["-a", "10.0.0.5"], ["-n", "10.0.0.5"], ["-n", "10.0.0.5"]]);
+  });
+
+  it("takes each table line's own address, where its format puts it", () => {
+    const table = [
+      "1.2.3.4.5 aa:bb:cc:dd:ee:01",
+      "foo-10.0.0.9.example (10.0.0.77) at aa:bb:cc:dd:ee:04 on en0 [ethernet]",
+      "Interface: 10.0.0.2 --- 0x4 aa-bb-cc-dd-ee-09",
+      "  10.0.0.5              aa-bb-cc-dd-ee-05     dynamic",
+      "10.0.0.6         0x1         0x2         aa:bb:cc:dd:ee:06     *        eth0",
+      "? (10.0.0.7) at aa:bb:cc:dd:ee:07 on en0 ifscope [ethernet]",
+    ].join("\n");
+    expect(Object.fromEntries(parseArpTable(table))).to.deep.equal({
+      "10.0.0.77": "aa:bb:cc:dd:ee:04",
+      "10.0.0.5": "aa:bb:cc:dd:ee:05",
+      "10.0.0.6": "aa:bb:cc:dd:ee:06",
+      "10.0.0.7": "aa:bb:cc:dd:ee:07",
+    });
   });
 
   it("reads the whole neighbour table: Linux /proc/net/arp, arp -an, Windows arp -a", async () => {
@@ -190,6 +364,8 @@ describe("wing-bridge-identity", () => {
       expect(Object.fromEntries(await table(["10.0.0.5", "10.0.0.6", "10.0.0.2", "10.0.0.255"])), platform).to.deep.equal({ "10.0.0.5": "aa:bb:cc:dd:ee:05", "10.0.0.6": null, "10.0.0.2": null, "10.0.0.255": null });
     }
     expect(asked).to.deep.equal([["-an"], ["-a"]]);
+    // Every address the table holds a MAC for, asked or not (they answer later newcomers).
+    expect((await systemArpTable({ platform: "linux", readTable: async () => proc })(["10.0.0.6"])).get("10.0.0.5")).to.equal("aa:bb:cc:dd:ee:05");
     // /proc unreadable: arp all the same.
     const hidden = systemArpTable({ platform: "linux", readTable: async () => Promise.reject(new Error("EACCES")), exec: async () => bsd });
     expect((await hidden(["10.0.0.5"])).get("10.0.0.5")).to.equal("aa:bb:cc:dd:ee:05");

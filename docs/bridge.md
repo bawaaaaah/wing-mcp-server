@@ -96,11 +96,16 @@ seen before, so datagrams from many forged addresses cannot make the server read
 end. 2 more are kept for tablets holding a native (TCP) session and IPs a profile names, which the
 per-second budget does not hold back, so a crowd of forged addresses cannot lock those out. Newcomers
 at a full OSC house (see below) have a lane of their own: the whole neighbour table is read
-(`/proc/net/arp` on Linux, one `arp -an` elsewhere, `arp -a` on Windows), one read at a time and 5 a
-second at most, and each read answers every newcomer waiting (up to 1024). A flood of forged
-newcomers thus neither reads the table more than 5 times a second nor takes the others' lookups, and
-a tablet a profile names by MAC among them is answered within about a fifth of a second all the
-same. Only a MAC found is kept in the shared cache: forged addresses answered none leave nothing
+(`/proc/net/arp` on Linux, one `arp -an` elsewhere, `arp -a` on Windows, `arp` run from its system
+path, never from PATH), one read at a time, each starting at least 200 ms after the one before (5 a
+second, evenly), and given up after 2.5 s. Each read answers every newcomer waiting (up to 1024), and
+for 400 ms its MACs answer any newcomer at once, without waiting nor needing a place among those
+waiting. A flood of forged newcomers thus neither reads the table more than 5 times a second nor
+takes the others' lookups, and a tablet a profile names by MAC among them, which the table holds (it
+asked for this server's address before sending), is answered within about 200 ms however many forged
+addresses wait (tested at 20 000 new ones a second). One that is not in the table yet waits for the
+next read if there is room among those waiting, else its datagram is dropped and it is asked for again
+at its next one. Only a MAC found is kept in the shared cache: forged addresses answered none leave nothing
 there (they are answered none again for a second from a small map of their own). One whose profile
 names its IP (with a MAC too) is looked up in the 2 reserved ones, and one named by IP only is known
 at once. A client
