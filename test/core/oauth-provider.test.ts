@@ -105,6 +105,16 @@ describe("WingOAuthProvider", () => {
     expect(provider.clientsStore.getClient("one-too-many")).to.equal(undefined);
   });
 
+  it("keeps at most ten grants per client: the eleventh pushes out the oldest", async () => {
+    const client = await provider.clientsStore.registerClient(clientInfo("tabs"));
+    const oldest = await grant(client);
+    for (let i = 1; i < 10; i++) await grant(client);
+    const newest = await grant(client);
+    expect(await rejection(provider.verifyAccessToken(oldest.access_token))).to.be.instanceOf(InvalidTokenError);
+    expect((await provider.verifyAccessToken(newest.access_token)).clientId).to.equal("tabs");
+    expect(provider.listClients()[0]?.activeGrants).to.equal(10);
+  });
+
   it("rotates a refresh token with a single write of the token set", async () => {
     const client = await provider.clientsStore.registerClient(clientInfo("refresher"));
     const first = await grant(client);
@@ -468,6 +478,116 @@ describe("WingOAuthProvider", () => {
       expect((readServer().oauthTokens ?? []).map((stored) => stored.hash).sort()).to.deep.equal(
         [hashOf(landed.access_token), hashOf(landed.refresh_token as string)].sort(),
       );
+    });
+
+    it("eleven grants at once whose writes all fail: every one is taken back, and none puts back another (a grant on its way is never pushed out)", async () => {
+      const client = await provider.clientsStore.registerClient(clientInfo("burst"));
+      const failing = failRenames(() => true, 5);
+      let results: PromiseSettledResult<unknown>[];
+      try {
+        results = await Promise.allSettled(Array.from({ length: 11 }, () => grant(client)));
+      } finally {
+        failing.restore();
+      }
+      expect(results.map((result) => result.status)).to.deep.equal(Array<string>(11).fill("rejected"));
+      expect(provider.listClients()[0]?.activeGrants, "in memory").to.equal(0);
+      await provider.close();
+      expect(readServer().oauthTokens, "on disk").to.deep.equal([]);
+    });
+
+    it("a grant on its way neither counts toward the client's limit nor is pushed out: the grants that hold stay when it fails", async () => {
+      const client = await provider.clientsStore.registerClient(clientInfo("tabs"));
+      const oldest = await grant(client);
+      for (let i = 1; i < 9; i++) await grant(client);
+      const failing = failRenames(renames(1), 100);
+      let failed: unknown;
+      let landed: Awaited<ReturnType<typeof grant>>;
+      try {
+        // Nine grants hold: the first exchange makes the tenth, its write failing; the second, made while
+        // that write is on its way, would be the eleventh only if a grant that may yet fail counted.
+        [failed, landed] = await Promise.all([rejection(grant(client)), grant(client)]);
+      } finally {
+        failing.restore();
+      }
+      expect(failed).to.be.instanceOf(Error);
+      expect((await provider.verifyAccessToken(oldest.access_token)).clientId, "not pushed out for a grant that failed").to.equal("tabs");
+      expect((await provider.verifyAccessToken(landed.access_token)).clientId).to.equal("tabs");
+      expect(provider.listClients()[0]?.activeGrants).to.equal(10);
+      await provider.close();
+      expect(readServer().oauthTokens).to.have.lengthOf(20);
+    });
+
+    // No route gets there (a client holds a grant's refresh token only once the grant's write landed):
+    // the token store itself, the guard behind the rule above.
+    it("a grant taken back is not put back by another's undo, even by a refresh that spent it while both writes were on their way", async () => {
+      const client = await provider.clientsStore.registerClient(clientInfo("white-box"));
+      interface TokenStore {
+        tokens: Map<string, { clientId: string; grantId: string }>;
+        issue(clientId: string, scopes: string[], resource: string | undefined): Promise<unknown>;
+        rotate(oldGrantId: string, clientId: string, scopes: string[], resource: string | undefined): Promise<unknown>;
+      }
+      const tokens = (provider as unknown as { tokens: TokenStore }).tokens;
+      const failing = failRenames(renames(1, 2), 50);
+      try {
+        const issuing = rejection(tokens.issue(client.client_id, [], undefined));
+        const onItsWay = [...tokens.tokens.values()].find((stored) => stored.clientId === client.client_id);
+        if (!onItsWay) throw new Error("no grant on its way");
+        const rotating = rejection(tokens.rotate(onItsWay.grantId, client.client_id, [], undefined));
+        expect(await issuing).to.be.instanceOf(Error);
+        expect(await rotating).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(provider.listClients()[0]?.activeGrants).to.equal(0);
+      await provider.close();
+      expect(readServer().oauthTokens).to.deep.equal([]);
+    });
+
+    it("a registration taken back is not put back by another's undo: not even by one at the cap that pushed it out to make room", async () => {
+      await provider.close();
+      const clients: Record<string, OAuthClientInformationFull> = {};
+      const tokens: unknown[] = [];
+      const now = Date.now();
+      for (let i = 0; i < 999; i++) {
+        clients["busy-" + i] = clientInfo("busy-" + i);
+        tokens.push({ hash: "hash-" + i, kind: "access", clientId: "busy-" + i, grantId: "grant-" + i, scopes: [], createdAt: now, expiresAt: now + 3_600_000 });
+      }
+      await store.setOAuthClients(clients);
+      await store.setOAuthTokens(tokens);
+      provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [10_000] });
+      const failing = failRenames(renames(1, 2), 50);
+      try {
+        const first = rejection(provider.clientsStore.registerClient(clientInfo("first")));
+        await sleep(10);
+        // The cap reached, every other client holding a grant: "first", whose write is on its way, makes room.
+        const second = rejection(provider.clientsStore.registerClient(clientInfo("second")));
+        expect(await first).to.be.instanceOf(Error);
+        expect(await second).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(provider.clientsStore.peekClient("first"), "taken back, not put back").to.equal(undefined);
+      expect(provider.clientsStore.peekClient("second")).to.equal(undefined);
+      expect(provider.clientsStore.list()).to.have.lengthOf(999);
+      await provider.close();
+      expect(Object.keys(readServer().oauthClients ?? {})).to.have.lengthOf(999);
+    });
+
+    it("a refresh: the old grant does not come back when its client was revoked while the write was on its way", async () => {
+      const client = await provider.clientsStore.registerClient(clientInfo("refresher"));
+      const first = await grant(client);
+      const failing = failRenames(renames(1), 100);
+      try {
+        const refreshing = rejection(provider.exchangeRefreshToken(client, first.refresh_token as string));
+        await sleep(20);
+        expect(await provider.revokeClient("refresher")).to.equal(true);
+        expect(await refreshing).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      await provider.close();
+      // verifyAccessToken also refuses a token of a client gone: the file shows what was put back.
+      expect(readServer().oauthTokens, "nothing of the revoked client").to.deep.equal([]);
     });
 
     it("a registration is taken back: the client id is unknown, in memory and after a restart", async () => {

@@ -74,6 +74,8 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
   private readonly writer: WholeStateWriter | undefined;
   /** Counts the removals, found or not: a registration taken back puts back what it pushed out only if none came since. */
   private removals = 0;
+  /** The registrations taken back (their write failed): another's undo never puts one back. */
+  private readonly takenBack = new WeakSet<OAuthClientInformationFull>();
 
   constructor(
     configStore?: ConfigStore,
@@ -137,8 +139,10 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
     }
     this.clients.set(client.client_id, client);
     await this.writer?.saveAddition(() => {
+      this.takenBack.add(client);
       if (this.clients.get(client.client_id) === client) this.clients.delete(client.client_id);
-      if (victim === undefined || this.removals !== removals || this.clients.has(victim.client_id)) return;
+      // The victim may be a registration whose own write was on its way, and failed: it stays out.
+      if (victim === undefined || this.takenBack.has(victim) || this.removals !== removals || this.clients.has(victim.client_id)) return;
       putBackFirst(this.clients, victim.client_id, victim);
     });
     return client;
@@ -184,6 +188,10 @@ class OAuthTokenStore {
   private readonly writer: WholeStateWriter | undefined;
   /** Counts the revocations, found or not: a grant taken back puts back what it pushed out only if none came since. */
   private revocations = 0;
+  /** The grants whose write has not landed yet: they may still be taken back, so no other grant counts them or pushes them out. */
+  private readonly grantsOnTheirWay = new Set<string>();
+  /** The tokens of grants taken back (their write failed): another grant's undo never puts one back. */
+  private readonly takenBack = new WeakSet<StoredToken>();
 
   constructor(configStore?: ConfigStore, saveRetryDelaysMs?: RetryDelaysMs) {
     this.writer =
@@ -226,21 +234,30 @@ class OAuthTokenStore {
     this.sweep();
     const pushedOut = [...spent, ...this.enforceGrantLimit(clientId)];
     const { tokens, minted } = this.mint(clientId, scopes, resource);
-    await this.writer?.saveAddition(() => {
-      for (const stored of minted) if (this.tokens.get(stored.hash) === stored) this.tokens.delete(stored.hash);
-      if (this.revocations !== revocations) return;
-      for (const stored of pushedOut) if (!this.tokens.has(stored.hash)) this.tokens.set(stored.hash, stored);
-    });
+    const grantId = minted[0].grantId;
+    this.grantsOnTheirWay.add(grantId);
+    try {
+      await this.writer?.saveAddition(() => {
+        for (const stored of minted) {
+          this.takenBack.add(stored);
+          if (this.tokens.get(stored.hash) === stored) this.tokens.delete(stored.hash);
+        }
+        if (this.revocations !== revocations) return;
+        for (const stored of pushedOut) if (!this.takenBack.has(stored) && !this.tokens.has(stored.hash)) this.tokens.set(stored.hash, stored);
+      });
+    } finally {
+      this.grantsOnTheirWay.delete(grantId);
+    }
     return tokens;
   }
 
-  private mint(clientId: string, scopes: string[], resource: string | undefined): { tokens: OAuthTokens; minted: StoredToken[] } {
+  private mint(clientId: string, scopes: string[], resource: string | undefined): { tokens: OAuthTokens; minted: [StoredToken, StoredToken] } {
     const grantId = crypto.randomUUID();
     const now = Date.now();
     const accessToken = ACCESS_TOKEN_PREFIX + crypto.randomBytes(32).toString("base64url");
     const refreshToken = REFRESH_TOKEN_PREFIX + crypto.randomBytes(32).toString("base64url");
     const common = { clientId, grantId, scopes, ...(resource ? { resource } : {}), createdAt: now };
-    const minted: StoredToken[] = [
+    const minted: [StoredToken, StoredToken] = [
       { ...common, hash: hashToken(accessToken), kind: "access", expiresAt: now + ACCESS_TOKEN_TTL_MS },
       { ...common, hash: hashToken(refreshToken), kind: "refresh", expiresAt: now + REFRESH_TOKEN_TTL_MS },
     ];
@@ -324,11 +341,15 @@ class OAuthTokenStore {
     return changed;
   }
 
-  /** Makes room for one more grant of the client: what it removed. */
+  /**
+   * Makes room for one more grant of the client: what it removed. Among the grants that hold: one on
+   * its way neither counts nor is pushed out, since its write may yet fail and take it back (a burst
+   * of grants at once can then go over the limit, until the next grant).
+   */
   private enforceGrantLimit(clientId: string): StoredToken[] {
     const grants = new Map<string, number>();
     for (const stored of this.tokens.values()) {
-      if (stored.clientId === clientId) grants.set(stored.grantId, stored.createdAt);
+      if (stored.clientId === clientId && !this.grantsOnTheirWay.has(stored.grantId)) grants.set(stored.grantId, stored.createdAt);
     }
     const oldestFirst = [...grants.entries()].sort((a, b) => a[1] - b[1]);
     return oldestFirst
