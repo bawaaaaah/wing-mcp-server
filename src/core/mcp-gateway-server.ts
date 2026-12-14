@@ -736,14 +736,11 @@ export class McpGatewayServer {
         next();
         return;
       }
-      if (req.path.startsWith("/api") || req.path.startsWith("/mcp")) {
+      if (isApiPath(req.path)) {
         next();
         return;
       }
-      // A path with a file extension (/favicon.ico, /robots.txt, /apple-touch-icon.png, /assets/x.js.map) is a
-      // file that does not exist, and so is anything under a dot segment (/.env, /.git/config,
-      // /.well-known/...): none of them is a dashboard route, so answer 404 instead of index.html.
-      if (path.extname(req.path) !== "" || req.path.split("/").some((segment) => segment.startsWith("."))) {
+      if (!isDashboardRoute(req.path)) {
         res.status(404).type("text/plain").send("Not found");
         return;
       }
@@ -814,4 +811,27 @@ export class McpGatewayServer {
   async [Symbol.asyncDispose](): Promise<void> {
     await this.stop();
   }
+}
+
+/** /api and /mcp (whole first segment, any case): the server's own endpoints, never the dashboard. */
+function isApiPath(requestPath: string): boolean {
+  const first = requestPath.split("/")[1]?.toLowerCase();
+  return first === "api" || first === "mcp";
+}
+
+/**
+ * Whether a path is a dashboard (SPA) route rather than a file that does not exist: no file extension and no
+ * dot segment (/.env, /.git/config, /.well-known/...), judged on the decoded path so %2e cannot hide either.
+ * A dot inside a middle segment is fine (/v1.2/route): only the last segment decides about an extension.
+ */
+export function isDashboardRoute(requestPath: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch {
+    return false; // a malformed escape (a bare "/%") is no route of ours
+  }
+  const segments = decoded.split("/");
+  if (segments.some((segment) => segment.startsWith("."))) return false;
+  return path.extname(segments[segments.length - 1] ?? "") === "";
 }

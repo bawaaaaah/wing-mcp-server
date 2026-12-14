@@ -44,8 +44,9 @@ import { WingSyncTab } from "./WingSyncTab.js";
 import { WingIdentityTab } from "./WingIdentityTab.js";
 import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
+import { WING_TAB_IDS, type WingTabId } from "./wing-tabs.js";
 
-type Tab = "mixer" | "identity" | "config" | "meters" | "autoeq" | "scenes" | "media" | "presets" | "bridge" | "sync" | "patch";
+type Tab = WingTabId;
 
 const TABS: [Tab, string][] = [
   ["mixer", "Mixer"],
@@ -60,7 +61,7 @@ const TABS: [Tab, string][] = [
   ["sync", "Sync"],
   ["patch", "Patch"],
 ];
-const TAB_IDS = TABS.map(([id]) => id);
+const TAB_IDS: readonly Tab[] = WING_TAB_IDS;
 
 /** Labels and help for the wing config form — the schema itself carries only field names. */
 const CONFIG_HINTS: JsonSchemaFieldHints = {

@@ -395,8 +395,9 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         </label>
         {dirty && (
           <>
-            <button type="button" className="button--primary" data-pending={(configure.isPending && configure.variables?.defaultConsole !== undefined) || undefined} disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
-              Apply
+            {/* This card's mutation is only ever Apply's, so its pending state is Apply's own. */}
+            <button type="button" className="button--primary" data-pending={configure.isPending || undefined} disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
+              {configure.isPending ? "Applying…" : "Apply"}
             </button>
             <button
               type="button"

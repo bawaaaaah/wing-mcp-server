@@ -909,7 +909,7 @@ export function WingPatchTab(): JSX.Element {
                 {saveBlockedBy}
               </span>
             )}
-            <button type="button" className="button--primary" data-pending={saveBoxes.isPending || undefined} disabled={invalid || saveBoxes.isPending || savePreset.isPending || !dirty} onClick={saveAll} aria-describedby={saveBlockedBy ? "patch-save-why" : undefined}>
+            <button type="button" className="button--primary patch-actions__save" data-pending={saveBoxes.isPending || undefined} disabled={invalid || saveBoxes.isPending || savePreset.isPending || !dirty} onClick={saveAll} aria-describedby={saveBlockedBy ? "patch-save-why" : undefined}>
               {saveBoxes.isPending ? "Saving..." : "Save boxes"}
             </button>
             {dirty && (

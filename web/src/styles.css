@@ -215,7 +215,7 @@ textarea:focus-visible {
 }
 
 .button--primary:disabled[data-pending] {
-  opacity: 0.8;
+  opacity: 0.85;
 }
 
 /* Destructive confirm: the error hue, dark enough for white text in light mode (6.3:1), with dark
@@ -2069,13 +2069,17 @@ label.json-schema-form__field--checkbox {
 }
 
 .scene-list__item {
-  flex-wrap: wrap;
   gap: 0.5rem 0.75rem;
   background: var(--bg-card);
 }
 
 /* Name and details first, then the target field and its buttons: on a phone they wrap under the name. */
-.scene-list__item > .scene-list__label {
+/* Only a row with a field (a saved preset) wraps; scene and track rows keep their buttons on the line. */
+.scene-list__item:has(> input) {
+  flex-wrap: wrap;
+}
+
+.scene-list__item:has(> input) > .scene-list__label {
   flex: 1 1 16rem;
   overflow-wrap: anywhere;
 }
@@ -3853,6 +3857,11 @@ label.json-schema-form__field--checkbox {
   margin-left: auto;
 }
 
+/* "Save boxes" and "Saving..." take the same room. */
+.patch-actions__save {
+  min-width: 7.5rem;
+}
+
 .patch-actions__why {
   font-size: 0.8rem;
   color: var(--text-muted);
@@ -4972,7 +4981,7 @@ label.json-schema-form__field--checkbox {
 
 /* Busy, not unavailable ("Saving…"): the primary keeps its fill, only dimmer. */
 .sync-actions .button--primary[aria-disabled="true"][data-pending] {
-  opacity: 0.8;
+  opacity: 0.85;
 }
 
 .sync-dialog .button--danger[aria-disabled="true"],
@@ -5669,15 +5678,16 @@ html {
   min-height: 44px;
 }
 
-/* The rest of the dashboard stays compact for a mouse and grows on a touch screen: every control and
-   disclosure of the page is 44px there (buttons, selects and fields also by the block further up). */
+/* The rest of the dashboard stays compact for a mouse and grows on a touch screen: buttons, selects and
+   fields by the "Touch screens" block further up, disclosures here. */
 @media (pointer: coarse) {
-  :where(
-      main button,
-      main select,
-      main input:not([type="checkbox"], [type="radio"], [type="range"]),
-      main summary
-    ) {
+  :where(main summary) {
+    min-height: 44px;
+  }
+
+  /* The reorder arrows are the only way to reorder on a touch screen (the drag handle is hidden). */
+  .patch-icon-button {
+    min-width: 44px;
     min-height: 44px;
   }
 

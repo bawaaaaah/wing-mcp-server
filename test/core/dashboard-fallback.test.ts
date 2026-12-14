@@ -28,7 +28,8 @@ describe("dashboard fallback", () => {
       log: () => undefined,
     });
     await server.init();
-    base = "http://127.0.0.1:" + (server.port as number);
+    expect(server.port).to.be.a("number");
+    base = `http://127.0.0.1:${String(server.port)}`;
   });
 
   after(async () => {
@@ -58,15 +59,18 @@ describe("dashboard fallback", () => {
   });
 
   it("answers 404 for dotfiles and dot directories", async () => {
-    for (const p of ["/.env", "/.git/config", "/.well-known/security", "/wing/.hidden"]) {
+    for (const p of ["/.env", "/.git/config", "/.well-known/security", "/wing/.hidden", "/%2eenv", "/favicon%2eico", "/%"]) {
       expect((await fetch(base + p)).status, p).to.equal(404);
     }
   });
 
-  it("leaves /api and /mcp to their own handlers", async () => {
-    const res = await fetch(base + "/api/nothing-here.json");
-    expect(res.status).to.not.equal(200);
-    expect(await res.text()).to.not.include("<title>dash</title>");
+  it("leaves /api and /mcp to their own handlers, in any case", async () => {
+    for (const p of ["/api/nothing-here", "/API/nope", "/mcp/nothing-here", "/api"]) {
+      const res = await fetch(base + p);
+      const body = await res.text();
+      expect(body, p).to.not.include("<title>dash</title>");
+      expect(body, p).to.not.equal("Not found");
+    }
   });
 
   it("still serves a file that exists", async () => {
