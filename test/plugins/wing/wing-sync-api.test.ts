@@ -275,6 +275,38 @@ describe("wing sync routes", () => {
     expect((await send("PUT", "/sync/config", syncBody({ scopes: [] }))).status).to.equal(400);
   });
 
+  it("PUT /sync/config { enabled: false } turns sync off and keeps the peer and the strips", async () => {
+    await start(false);
+    expect((await send("PUT", "/sync/config", syncBody())).status).to.equal(200);
+    const off = await send("PUT", "/sync/config", { enabled: false });
+    expect(off.status).to.equal(200);
+    expect(rig.config().sync).to.include({ enabled: false, peerHost: "10.0.0.2" });
+    expect(rig.config().sync?.strips).to.have.length(1);
+    expect(rig.config().sync?.scopes).to.deep.equal(["eq"]);
+  });
+
+  it("PUT /sync/config refuses with 400, keeping the saved settings, a body missing peerHost or strips, or no JSON object", async () => {
+    await start(false);
+    expect((await send("PUT", "/sync/config", syncBody())).status).to.equal(200);
+    const saved = rig.config().sync;
+    const empty = await send("PUT", "/sync/config", {});
+    expect(empty.status).to.equal(400);
+    expect(empty.body.error).to.match(/peerHost, strips: required/);
+    const partial = await send("PUT", "/sync/config", { enabled: true, peerHost: "10.0.0.2" });
+    expect(partial.status).to.equal(400);
+    expect(partial.body.error).to.match(/^strips: required/);
+    const noPeer: Record<string, unknown> = syncBody();
+    delete noPeer.peerHost;
+    expect((await send("PUT", "/sync/config", noPeer)).status).to.equal(400);
+    expect((await send("PUT", "/sync/config", [])).status).to.equal(400);
+    // No Content-Type: express.json() leaves the body undefined.
+    const raw = await fetch(base + "/sync/config", { method: "PUT", body: JSON.stringify({ enabled: false }) });
+    expect(raw.status).to.equal(400);
+    const noBody = await fetch(base + "/sync/config", { method: "PUT" });
+    expect(noBody.status).to.equal(400);
+    expect(rig.config().sync).to.deep.equal(saved);
+  });
+
   it("POST /sync/now refuses a strip index past its kind's count", async () => {
     await start(false);
     expect((await send("POST", "/sync/now", { dryRun: true, strips: [{ kind: "aux", a: 9 }] })).status).to.equal(400);

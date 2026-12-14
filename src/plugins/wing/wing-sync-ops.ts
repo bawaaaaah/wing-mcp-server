@@ -110,6 +110,31 @@ export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): 
   return parsed.data;
 }
 
+/** The fields PUT /sync/config needs in a body that does not turn sync off (the others have defaults). */
+const SYNC_CONFIG_REQUIRED_FIELDS = ["peerHost", "strips"] as const;
+
+/**
+ * What PUT /sync/config saves for a request body (`confirm` already taken out). A body turning sync
+ * off (`enabled: false`) is laid over the saved settings, so a bare `{ "enabled": false }` panic-off
+ * keeps the peer and the strips. Any other body replaces the whole settings and must name `peerHost`
+ * and `strips`: without them every schema default would silently erase the saved ones. A body that
+ * is not a JSON object is refused (WingValueError).
+ */
+export function syncConfigFromBody(ctx: WingPluginContext, body: unknown): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new WingValueError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
+  }
+  const fields = body as Record<string, unknown>;
+  if (fields.enabled === false) return { ...(readSyncConfig(ctx) ?? defaultSyncConfig()), ...fields };
+  const missing = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => !Object.hasOwn(fields, key));
+  if (missing.length > 0) {
+    throw new WingValueError(
+      `${missing.join(", ")}: required (the body replaces the whole sync settings; send { "enabled": false } alone to turn sync off and keep them).`,
+    );
+  }
+  return fields;
+}
+
 /**
  * Validates and persists a whole sync config. In show mode a change that newly carries anything
  * between the consoles (see `syncChangesNeedingConfirm`) is refused unless `confirm`.

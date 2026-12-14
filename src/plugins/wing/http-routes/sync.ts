@@ -9,6 +9,9 @@
 //   peer console changed, a strip starting to sync, a new edge or any new scope on a syncing strip;
 //   see syncChangesNeedingConfirm).
 //   `confirm` rides in the config body itself and is never persisted.
+//
+// PUT /sync/config replaces the whole settings (peerHost and strips required), except a body with
+// `enabled: false`, laid over the saved settings so a bare `{ "enabled": false }` keeps them.
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
@@ -21,6 +24,7 @@ import {
   runSyncNow,
   saveSyncConfig,
   SYNC_NOW_SHAPE,
+  syncConfigFromBody,
   WingSyncConfirmRequiredError,
 } from "../wing-sync-ops.js";
 
@@ -37,11 +41,11 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
   });
 
   router.put("/sync/config", express.json(), async (req: Request, res: Response) => {
-    const body: unknown = req.body ?? {};
+    const body: unknown = req.body;
     const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
     const { confirm, ...fields } = isObject ? (body as Record<string, unknown>) : {};
-    const candidate = isObject ? fields : body;
     try {
+      const candidate = syncConfigFromBody(ctx, isObject ? fields : body);
       res.json({ config: await saveSyncConfig(ctx, candidate, { confirm: confirm === true }) });
     } catch (err) {
       if (err instanceof WingSyncConfirmRequiredError) {
