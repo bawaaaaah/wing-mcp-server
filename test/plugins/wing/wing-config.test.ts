@@ -145,6 +145,15 @@ describe("WingConfigSchema", () => {
       expect(() => WingConfigSchema.parse({ host: "192.168.1.10", bridgeOscPort: 0 })).to.throw();
     });
 
+    it("takes bridgeAllowedOrigins entries as scheme://host[:port] or \"null\" only", () => {
+      const parse = (origins: string[]) => WingConfigSchema.parse({ host: "192.168.1.10", bridgeAllowedOrigins: origins }).bridgeAllowedOrigins;
+      const good = ["https://ipad.local", "http://10.0.0.5:8080", "HTTPS://iPad.Local/", "null", "capacitor://localhost", "http://[fe80::1]:8080"];
+      expect(parse(good)).to.deep.equal(good);
+      for (const bad of ["https://ipad.local/app", "https://*.local", "*", "ipad.local", "https://ipad.local:port", "https://ipad.local?x=1", "https://ipad.local#x", "https://ip ad.local", "https://"]) {
+        expect(() => parse([bad]), bad).to.throw(/bridgeAllowedOrigins/);
+      }
+    });
+
     it("reads safes from WING_BRIDGE_SAFE_* lists", () => {
       const saved = { ...process.env };
       try {

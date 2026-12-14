@@ -98,6 +98,12 @@ export function unconfiguredConsoleRefusal(consoleId: ConsoleId): string {
 }
 export type BridgeConsole = ConsoleId;
 
+/**
+ * A `bridgeAllowedOrigins` entry: what a browser sends as Origin (`scheme://host[:port]`, a trailing
+ * slash tolerated), or "null". A path, query, fragment or wildcard would match nothing: refused at save.
+ */
+const ORIGIN_ENTRY = /^(?:null|[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9._~%-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?\/?)$/i;
+
 export const BridgeProfileSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "id: lowercase letters, digits and dashes"),
   name: z.string().min(1).max(40),
@@ -380,9 +386,19 @@ export const WingConfigSchema = z
     // The console a device no profile matches is served by ("A" = host, "B" = sync.peerHost).
     bridgeDefaultConsole: z.enum(BRIDGE_CONSOLES).default("A"),
     // Browser origins (`https://host:port`) whose pages may open the native bridge's WebSocket, on top
-    // of WING-Q's own (`http://localhost`), `file://` pages, and clients sending no Origin or "null".
-    // Every other http(s) Origin is refused: a web page on a LAN machine must not drive the console.
-    bridgeAllowedOrigins: z.array(z.string().trim().max(200)).max(32).default([]),
+    // of WING-Q's own (`http://localhost`, `https://localhost`), `file://` pages, and clients sending
+    // no Origin. Every other http(s) Origin, and "null" (a sandboxed iframe on any page) unless listed
+    // here, is refused: a web page on a LAN machine must not drive the console.
+    bridgeAllowedOrigins: z
+      .array(
+        z
+          .string()
+          .trim()
+          .max(200)
+          .regex(ORIGIN_ENTRY, 'an origin: scheme://host[:port], no path, query or wildcard (or "null")'),
+      )
+      .max(32)
+      .default([]),
     // Kept by the server, never taken from a saved body: how devices were routed when the bridge was
     // last on (see lastActiveRoutingFor in wing-bridge.ts), so that turning it back on after a restart
     // with devices now routed elsewhere still needs confirm in show mode. Opaque here (a record, so the

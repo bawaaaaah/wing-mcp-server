@@ -123,14 +123,31 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
   });
 
   describe("WebSocket Origin", () => {
-    it("lets WING-Q's origin, no origin, null and file:// pages in; refuses other web pages unless listed", () => {
-      for (const origin of [undefined, "", "null", "file://", "http://localhost", "HTTP://LocalHost/", "capacitor://localhost"]) {
+    it("lets WING-Q's origins, no origin and file:// pages in; refuses other web pages and null unless listed", () => {
+      for (const origin of [undefined, "", "file://", "http://localhost", "HTTP://LocalHost/", "https://localhost", "http://localhost:80", "https://localhost:443", "capacitor://localhost"]) {
         expect(originAllowed(origin), String(origin)).to.equal(true);
       }
-      for (const origin of ["http://evil.example", "https://localhost", "http://localhost:3000", "https://ipad.local", "http://127.0.0.1"]) {
+      // "null": a sandboxed iframe on any web page sends it. Not an origin at all: refused too.
+      for (const origin of ["null", "NULL", "http://evil.example", "http://localhost:3000", "https://localhost:80", "https://ipad.local", "http://127.0.0.1", "null, http://evil.example", "evil", "http:/x"]) {
         expect(originAllowed(origin), origin).to.equal(false);
       }
       expect(originAllowed("https://iPad.local", ["https://ipad.local/"])).to.equal(true);
+      expect(originAllowed("https://ipad.local:443", ["https://ipad.local"])).to.equal(true);
+      expect(originAllowed("http://ipad.local:80", ["http://ipad.local"])).to.equal(true);
+      expect(originAllowed("http://ipad.local", ["http://ipad.local:80/"])).to.equal(true);
+      expect(originAllowed("null", ["null"])).to.equal(true);
+      expect(originAllowed("null", ["https://ipad.local"])).to.equal(false);
+    });
+
+    it("refuses an Origin longer than 200 characters before reading it, in linear time", () => {
+      expect(originAllowed(`http://localhost${"/".repeat(185)}`)).to.equal(false);
+      expect(originAllowed(`http://localhost${"/".repeat(180)}`)).to.equal(true);
+      const slashes = `http://${"/".repeat(16_000)}x`;
+      const trailing = `http://localhost${"/".repeat(16_000)}`;
+      const started = process.hrtime.bigint();
+      expect(originAllowed(slashes, [trailing])).to.equal(false);
+      expect(originAllowed(trailing, [trailing])).to.equal(false);
+      expect(Number(process.hrtime.bigint() - started) / 1e6).to.be.below(5);
     });
 
     async function webPage(origin: string | undefined): Promise<{ ws: WebSocket; status: number | null }> {
@@ -155,10 +172,26 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect(proxy.blocked[0]?.reason).to.match(/Origin "http:\/\/evil\.example"/);
     });
 
+    it("refuses a sandboxed iframe's WebSocket (Origin: null) with 403 unless bridgeAllowedOrigins lists \"null\"", async () => {
+      const allowed: string[] = [];
+      await setup({ allowedOrigins: () => allowed });
+      const refused = await webPage("null");
+      refused.ws.terminate();
+      expect(refused.status).to.equal(403);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(proxy.getStatus().sessions).to.have.length(0);
+      expect(mock.connectionsAccepted).to.equal(0);
+      expect(proxy.blocked[0]?.reason).to.match(/Origin "null"/);
+      allowed.push("null");
+      const opened = await webPage("null");
+      opened.ws.terminate();
+      expect(opened.status).to.equal(101);
+    });
+
     it("accepts WING-Q's origin, a client sending none, and an origin listed in bridgeAllowedOrigins", async () => {
       const allowed: string[] = [];
       await setup({ allowedOrigins: () => allowed });
-      for (const origin of ["http://localhost", undefined]) {
+      for (const origin of ["http://localhost", "https://localhost", undefined]) {
         const opened = await webPage(origin);
         opened.ws.terminate();
         expect(opened.status, String(origin)).to.equal(101);

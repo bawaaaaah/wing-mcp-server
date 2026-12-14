@@ -103,10 +103,15 @@ itself in its list, or type its address. Put the console on a network the tablet
 network interface on the server, with `bridgeBindAddress` set to the tablet side, a VLAN, or a firewall).
 
 **Web pages cannot drive the bridge.** A browser lets any web page open a WebSocket to the native
-port, so the bridge refuses a WebSocket whose `Origin` is a web page (`http://` or `https://`) other than
-WING-Q's own (`http://localhost`), with 403; native clients sending no `Origin`, `null` or a `file://`
-page are served. An app that sends another web origin can be let in by listing it in
-`bridgeAllowedOrigins` (plugin config, e.g. `["https://ipad.local"]`; read on every connection). A
+port, so the bridge refuses, with 403, a WebSocket whose `Origin` is a web page (`http://` or
+`https://`) other than WING-Q's own (`http://localhost`, or `https://localhost` as newer Android app
+shells send), and one whose `Origin` is `null`: that is what a sandboxed iframe on any web page sends.
+An `Origin` longer than 200 characters, or that is not an origin at all, is refused too. Native
+clients sending no `Origin`, and pages of a non-web scheme (`file://`, an app's own scheme), are
+served. An app that sends another web origin, or `null`, can be let in by listing it in
+`bridgeAllowedOrigins` (plugin config, e.g. `["https://ipad.local"]` or `["null"]`; read on every
+connection). Entries are origins only, `scheme://host[:port]`: a path, query or wildcard is refused
+when the config is saved; case, a trailing slash and the default port (80, 443) do not count. A
 refused page shows in the Bridge tab's refusals.
 
 **Client caps never lock a new device out.** The native port holds 64 tablets (32 per table, 16 per
