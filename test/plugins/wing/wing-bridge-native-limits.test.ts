@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { MAX_USER_AGENT_LENGTH } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import { WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
+import { MAX_PENDING_PER_SESSION, WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
+import { encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
@@ -52,5 +53,63 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
     const kept = proxy.getStatus().sessions[0]?.userAgent ?? "";
     expect(kept).to.have.lengthOf(MAX_USER_AGENT_LENGTH);
     expect(ua.startsWith(kept)).to.equal(true);
+  });
+
+  /** The proxy's console-A request queue, read from outside (no status field carries it). */
+  function queueA(): { waiting: number; inFlight: number } {
+    const lane = (proxy as unknown as { lanes: { A: { upstream: { waiting: unknown[]; inFlight: unknown[] } } } }).lanes.A;
+    return { waiting: lane.upstream.waiting.length, inFlight: lane.upstream.inFlight.length };
+  }
+
+  it("closes a tablet that queues more than MAX_PENDING_PER_SESSION requests: 400 kB of 0xdc stays bounded", async () => {
+    await setup();
+    const flood = await new NativeTestClient().connect(proxy.port);
+    clients.push(flood);
+    await waitFor(() => proxy.getStatus().sessions.length === 1, 2000, "tablet registered");
+    const heapBefore = process.memoryUsage().heapUsed;
+    const fdr = mock.idOf("ch/1/fdr");
+    flood.send(encodeNodeId(fdr), Buffer.alloc(400_000, TOKEN_DATA_REQUEST));
+    let peak = 0;
+    const started = Date.now();
+    while (Date.now() - started < 1000 && !flood.closed) {
+      const now = queueA();
+      peak = Math.max(peak, now.waiting + now.inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await waitFor(() => flood.closed, 2000, "flooding tablet let go");
+    const q = queueA();
+    peak = Math.max(peak, q.waiting + q.inFlight);
+    expect(peak).to.be.at.most(MAX_PENDING_PER_SESSION);
+    expect(q.waiting).to.equal(0);
+    expect(process.memoryUsage().heapUsed - heapBefore).to.be.lessThan(40 * 1024 * 1024);
+    expect(proxy.getStatus().lastError).to.match(/requests/);
+    // Other tablets are still served.
+    const other = await new NativeTestClient().connect(proxy.port);
+    clients.push(other);
+    other.send(encodeNodeId(fdr), [TOKEN_DATA_REQUEST]);
+    await waitFor(() => other.count("end") === 1, 2000, "a well-behaved tablet answered");
+  });
+
+  it("stops reading from tablets while the shared queue is full, and reads again once it drains", async () => {
+    // Replies never end: requests pile up in the queue as they would behind a slow console.
+    await setup({ limits: { maxPendingPerSession: 400, maxWaiting: 250 } }, { dataReplyEnd: false });
+    const fdr = mock.idOf("ch/1/fdr");
+    const first = await new NativeTestClient().connect(proxy.port);
+    const second = await new NativeTestClient().connect(proxy.port);
+    clients.push(first, second);
+    await waitFor(() => proxy.getStatus().sessions.length === 2, 2000, "tablets registered");
+    first.send(encodeNodeId(fdr), Buffer.alloc(250, TOKEN_DATA_REQUEST));
+    await waitFor(() => queueA().waiting + queueA().inFlight === 250, 2000, "first batch queued");
+    second.send(encodeNodeId(fdr), Buffer.alloc(100, TOKEN_DATA_REQUEST));
+    await waitFor(() => queueA().waiting + queueA().inFlight === 350, 2000, "second batch queued");
+    // The queue is past its cap: the second tablet's next batch is not read meanwhile.
+    second.send(encodeNodeId(fdr), Buffer.alloc(100, TOKEN_DATA_REQUEST));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(queueA().waiting + queueA().inFlight).to.equal(350);
+    expect(second.closed).to.equal(false);
+    // The first tablet leaves: its queued requests go, and the second one is read again.
+    first.close();
+    await waitFor(() => queueA().waiting + queueA().inFlight === 264, 2000, "second tablet read again");
+    expect(second.closed).to.equal(false);
   });
 });

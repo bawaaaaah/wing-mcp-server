@@ -76,6 +76,17 @@ const MAX_WS_PAYLOAD = 1024 * 1024;
 /** How long a new connection may stay silent before it is taken as raw TCP rather than a WebSocket. */
 const SNIFF_MS = 300;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+/**
+ * Requests one tablet may have queued or in flight at once. Apps read the root once at start-up and
+ * then single nodes (A5, A9 in docs/bridge.md), so this is far above any real use; a tablet past it
+ * is flooding (each 0xdc byte is a request) and is let go.
+ */
+export const MAX_PENDING_PER_SESSION = 256;
+/**
+ * Requests waiting on one console connection, all tablets together. Past it, the tablets asking are
+ * no longer read (their sockets are paused) until the queue drains to half of it.
+ */
+export const MAX_WAITING_REQUESTS = 2048;
 
 /** A connected tablet as the policy sees it. */
 export interface NativeClientInfo {
@@ -142,6 +153,14 @@ export interface NativeProxyOptions {
     /** How long opening a console connection may take before its tablets are refused. */
     connectTimeoutMs: number;
   }>;
+  /** Test hooks: the request queue's caps (MAX_PENDING_PER_SESSION, MAX_WAITING_REQUESTS). */
+  limits?: Partial<NativeQueueLimits>;
+}
+
+/** How many requests the proxy queues for the console. */
+export interface NativeQueueLimits {
+  maxPendingPerSession: number;
+  maxWaiting: number;
 }
 
 export interface NativeBlockedWrite {
@@ -251,6 +270,10 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
   private keepalive: NodeJS.Timeout | null = null;
   private readonly waiting: PendingRequest[] = [];
   private readonly inFlight: PendingRequest[] = [];
+  /** Requests queued or in flight, per tablet (kept as counts: the queue itself is not scanned). */
+  private readonly pending = new Map<NativeSession, number>();
+  /** Tablets no longer read while the queue is full (see MAX_WAITING_REQUESTS). */
+  private readonly paused = new Set<NativeSession>();
   /** Writes made while the connection was still opening. */
   private readonly pendingWrites: { bytes: Buffer; at: number; settle: (sent: boolean) => void }[] = [];
   /** Node of the last `0xd7` received, until the reply it belongs to ends. */
@@ -262,7 +285,15 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
   /** "host:port" the open (or opening) connection goes to. */
   endpointKey: string | null = null;
 
-  constructor(private readonly opts: { endpoint: () => NativeEndpoint | null; keepaliveMs: number; requestTimeoutMs: number; connectTimeoutMs: number }) {
+  constructor(
+    private readonly opts: {
+      endpoint: () => NativeEndpoint | null;
+      keepaliveMs: number;
+      requestTimeoutMs: number;
+      connectTimeoutMs: number;
+      limits: NativeQueueLimits;
+    },
+  ) {
     super();
   }
 
@@ -362,10 +393,12 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     if (this.keepalive) clearInterval(this.keepalive);
     this.keepalive = null;
     const dropped = [...this.inFlight.splice(0), ...this.waiting.splice(0)];
+    this.pending.clear();
     for (const request of dropped) {
       if (request.timer) clearTimeout(request.timer);
       if (request.requester.kind === "internal") request.requester.onEnd(false);
     }
+    this.resumePaused();
     this.emit("closed");
   }
 
@@ -386,9 +419,42 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     }
   }
 
-  request(request: Omit<PendingRequest, "timer">): void {
+  /**
+   * Queues a request. A tablet's request is refused (false) when it already has
+   * `maxPendingPerSession` waiting or in flight; one that fills the queue stops being read until it
+   * drains.
+   */
+  request(request: Omit<PendingRequest, "timer">): boolean {
+    const { requester } = request;
+    if (requester.kind === "session") {
+      const count = this.pending.get(requester.session) ?? 0;
+      if (count >= this.opts.limits.maxPendingPerSession) return false;
+      this.pending.set(requester.session, count + 1);
+    }
     this.waiting.push({ ...request, timer: null });
     this.pump();
+    if (requester.kind === "session" && this.waiting.length >= this.opts.limits.maxWaiting && !this.paused.has(requester.session)) {
+      this.paused.add(requester.session);
+      requester.session.pause();
+    }
+    return true;
+  }
+
+  /** One of a tablet's requests is over (answered, timed out, or dropped from the queue). */
+  private settled(request: PendingRequest): void {
+    if (request.requester.kind !== "session") return;
+    const { session } = request.requester;
+    const count = (this.pending.get(session) ?? 0) - 1;
+    if (count > 0) this.pending.set(session, count);
+    else this.pending.delete(session);
+  }
+
+  /** Reads the paused tablets again once the queue has drained to half its cap. */
+  private resumePaused(): void {
+    if (this.paused.size === 0 || this.waiting.length >= this.opts.limits.maxWaiting / 2) return;
+    const paused = [...this.paused];
+    this.paused.clear();
+    for (const session of paused) session.resume();
   }
 
   /** Waiting requests are sent round-robin across requesters, so one tablet's start-up sync can't starve the rest. */
@@ -402,6 +468,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
       this.socket.write(escapeBytes(request.bytes));
       this.armTimer();
     }
+    this.resumePaused();
   }
 
   private armTimer(): void {
@@ -423,6 +490,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
   private finishHead(completed: boolean): void {
     const head = this.inFlight.shift();
     if (!head) return;
+    this.settled(head);
     if (head.timer) clearTimeout(head.timer);
     this.rxNode = null;
     if (head.requester.kind === "internal") head.requester.onEnd(completed);
@@ -463,15 +531,22 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     }
   }
 
+  /** Requests of `session` waiting or in flight. */
   pendingFor(session: NativeSession): number {
-    return [...this.waiting, ...this.inFlight].filter((r) => r.requester.kind === "session" && r.requester.session === session).length;
+    return this.pending.get(session) ?? 0;
   }
 
   forget(session: NativeSession): void {
+    this.paused.delete(session);
     for (let i = this.waiting.length - 1; i >= 0; i--) {
-      const r = this.waiting[i].requester;
-      if (r.kind === "session" && r.session === session) this.waiting.splice(i, 1);
+      const request = this.waiting[i];
+      const r = request.requester;
+      if (r.kind === "session" && r.session === session) {
+        this.waiting.splice(i, 1);
+        this.settled(request);
+      }
     }
+    this.resumePaused();
   }
 }
 
@@ -488,6 +563,9 @@ interface TabletLink {
   /** Bytes queued and not yet sent. */
   backlog(): number;
   destroy(): void;
+  /** Stops reading from the tablet (its bytes wait in the OS buffers), until resume(). */
+  pause(): void;
+  resume(): void;
   onData(listener: (chunk: Buffer) => void): void;
   onClose(listener: () => void): void;
 }
@@ -500,6 +578,8 @@ function tcpLink(socket: net.Socket): TabletLink {
     send: (bytes) => socket.write(bytes),
     backlog: () => socket.writableLength,
     destroy: () => socket.destroy(),
+    pause: () => socket.pause(),
+    resume: () => socket.resume(),
     onData: (listener) => socket.on("data", listener),
     onClose: (listener) => {
       socket.on("close", listener);
@@ -517,6 +597,8 @@ function webSocketLink(ws: WebSocket, req: http.IncomingMessage): TabletLink {
     send: (bytes) => ws.send(bytes, { binary: true }),
     backlog: () => ws.bufferedAmount,
     destroy: () => ws.terminate(),
+    pause: () => ws.pause(),
+    resume: () => ws.resume(),
     onData: (listener) =>
       ws.on("message", (data: Buffer, isBinary: boolean) => {
         // Only binary messages carry the native stream; nothing else has been seen from WING-Q.
@@ -647,6 +729,15 @@ class NativeSession {
     this.deliver(Buffer.from([TOKEN_REQUEST_END]));
   }
 
+  /** Stops reading from the tablet while its console's request queue is full. */
+  pause(): void {
+    if (!this.closed) this.link.pause();
+  }
+
+  resume(): void {
+    if (!this.closed) this.link.resume();
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -692,7 +783,13 @@ class ConsoleLane {
     private readonly endpoint: () => NativeEndpoint | null,
     private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>,
   ) {
-    this.upstream = new NativeUpstream({ endpoint, keepaliveMs: timing.keepaliveMs, requestTimeoutMs: timing.requestTimeoutMs, connectTimeoutMs: timing.connectTimeoutMs });
+    this.upstream = new NativeUpstream({
+      endpoint,
+      keepaliveMs: timing.keepaliveMs,
+      requestTimeoutMs: timing.requestTimeoutMs,
+      connectTimeoutMs: timing.connectTimeoutMs,
+      limits: owner.limits,
+    });
     this.upstream.on("open", () => {
       // Whatever went wrong before is over. The map and connection now belong to this address, even
       // with no safes (a map learned from tablets' own listings must be reset if the console moves).
@@ -860,13 +957,18 @@ class ConsoleLane {
 
   request(session: NativeSession, token: NativeToken): void {
     session.requests += 1;
-    this.upstream.request({
+    const queued = this.upstream.request({
       action: token.kind === "reqData" ? "data" : "def",
       targetId: session.position.unresolved ? null : session.position.id,
       atRoot: session.position.id !== null && session.position.id === this.map.rootId,
       requester: { kind: "session", session },
       bytes: Buffer.concat([session.position.replay(), Buffer.from([token.kind === "reqData" ? TOKEN_DATA_REQUEST : TOKEN_DEF_REQUEST])]),
     });
+    if (!queued) {
+      // Flooding: every 0xdc byte is a request, and the queue must not hold the console's work for it.
+      this.owner.noteSessionError(session, `more than ${this.owner.limits.maxPendingPerSession} requests waiting for replies: let go`);
+      session.close();
+    }
   }
 
   write(session: NativeSession, token: NativeToken): void {
@@ -951,6 +1053,8 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   private lastError: string | null = null;
   readonly blocked: NativeBlockedWrite[] = [];
   private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>;
+  /** @internal */
+  readonly limits: NativeQueueLimits;
   private readonly routeTimers = new Set<NodeJS.Timeout>();
 
   constructor(private readonly opts: NativeProxyOptions) {
@@ -966,6 +1070,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       connectTimeoutMs: CONNECT_TIMEOUT_MS,
       ...opts.timing,
     };
+    this.limits = { maxPendingPerSession: MAX_PENDING_PER_SESSION, maxWaiting: MAX_WAITING_REQUESTS, ...opts.limits };
     this.lanes = {
       A: new ConsoleLane("A", this, () => ({ host: opts.consoleHost(), port: opts.consolePort() }), this.timing),
       B: new ConsoleLane("B", this, () => opts.peerEndpoint?.() ?? null, this.timing),
