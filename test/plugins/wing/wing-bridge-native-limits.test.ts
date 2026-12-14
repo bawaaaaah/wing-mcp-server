@@ -551,6 +551,41 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       });
     }
 
+    it("a full house: the caps make room in bounded steps even should a tablet let go stay listed (the event loop never spins)", async () => {
+      const { crowd: all, stopB } = await fullHouse(() => routedTo("A"));
+      // Break the invariant the cap loops rely on: a tablet closed stays listed, in its lane and in all.
+      const internals = proxy as unknown as { sessionClosed(session: unknown): void };
+      const sessionClosed = internals.sessionClosed.bind(proxy);
+      internals.sessionClosed = () => undefined;
+      try {
+        const late = await newcomer();
+        await waitFor(() => all.some((c) => c.closed), 5000, "a tablet let go");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(late.closed).to.equal(false);
+      } finally {
+        internals.sessionClosed = sessionClosed;
+        for (const c of clients.splice(0)) c.close();
+        await stopB();
+      }
+    });
+
+    it("16 from one address: a 17th makes room in bounded steps even should the one let go stay listed", async () => {
+      await setup();
+      const same = await crowd([2], 16);
+      const internals = proxy as unknown as { sessionClosed(session: unknown): void };
+      const sessionClosed = internals.sessionClosed.bind(proxy);
+      internals.sessionClosed = () => undefined;
+      try {
+        const late = await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.2");
+        clients.push(late);
+        await waitFor(() => same.some((c) => c.closed), 5000, "the least recently active let go");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(late.closed).to.equal(false);
+      } finally {
+        internals.sessionClosed = sessionClosed;
+      }
+    });
+
     it("a full house: a newcomer whose console cannot be reached costs no tablet its slot", async () => {
       const { crowd: all, stopB } = await fullHouse(() => routedTo("B"));
       try {
