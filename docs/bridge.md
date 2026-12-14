@@ -94,8 +94,9 @@ seen before, so datagrams from many forged addresses cannot make the server read
 end. 2 more are kept for tablets holding a native (TCP) session and IPs a profile names, which the
 per-second budget does not hold back, so a crowd of forged addresses cannot lock those out. Newcomers
 held at a full OSC house (see below) have a lane of their own: 1 lookup at a time, 5 a second, so a flood of forged newcomers neither reads the ARP table without end nor takes the others'
-lookups; under such a flood a tablet a profile names by MAC may wait its turn (one named by IP is
-known at once). A client
+lookups; under such a flood a tablet a profile names by MAC only may wait its turn. One whose
+profile names its IP (with a MAC too) is looked up in the 2 reserved ones, and one named by IP only
+is known at once. A client
 past those caps is still being identified, and is looked up at its next datagram or the next second's
 turn; the 5 s hold counts from when it was first seen, so it is refused once that is over, like a client
 whose MAC ARP does not know. A resolved identity re-routes the clients at its IP only.
@@ -153,11 +154,14 @@ is judged as `/main/1/fdr` too. After a known node they are not: the console's o
 descending (`in.set.trim=0,inv=0`), and judging shorter contexts there refused ordinary bulk-sets
 (`ch.1.fdr=1,mute=1` at `/ch` whenever a bus was safe). A lone `a=b` (no comma, not starting with a
 dot) written to a text parameter (`/bus/1/name`) is that parameter's value, judged as a plain write. A bulk-set (one `s` or `S` string with `key=value` pairs)
-longer than 16 KB, with more than 2048 pairs or keys nested more than 8 below its node, or a message
+longer than 16 KB, with more than 512 pairs or keys nested more than 8 below its node, or a message
 with more than one argument where one of them assigns (`"fdr=-90"`), is not split up and judged as a
 write nobody can place (it costs the server no more than reading it once); below that, a whole strip
 pasted (a channel's dump is about 280 pairs, 2.1 KB) is judged pair by pair and passes when none of its
-nodes is protected. Such writes are refused; a refused bulk-set logs its first 8 paths and how
+nodes is protected. 8 channels pasted into one bulk-set (about 1850 pairs) are refused whole while
+anything is protected: send them one strip each. Judging stops at the first pair nobody can place
+(the whole write is refused then), and text the bridge cannot split as the encoder writes it is
+refused before any pair is judged. Such writes are refused; a refused bulk-set logs its first 8 paths and how
 many more, and reads back at most 16. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
 
 **Safes only hold if the apps cannot reach the console directly.** Otherwise a tablet can pick the console
@@ -227,8 +231,10 @@ the first (an app's subscription, often) and the latest 2. Those in between are 
 dropped. Datagrams of every app on that device are kept, each replayed for its own client. One held for
 an app that was served meanwhile (a slot freed) is stale: it is dropped, not replayed over the newer
 value. An address whose lookup has not answered within 2.5 s (more than an ARP lookup takes) is
-released and its datagrams are dropped. An IP a profile names counts as known while its MAC is not
-known yet. A `/%port/` reply-port prefix may open at most 2 reply ports per address and 4 new ones per
+released and its datagrams are dropped. An IP a profile names counts as known at once when that
+profile names no MAC. When it also names a MAC, the IP counts as known only once ARP finds that MAC
+there, so a forger at an absent device's IP is not taken for it (the address is held and looked up
+like any newcomer's, in the reserved lane). A `/%port/` reply-port prefix may open at most 2 reply ports per address and 4 new ones per
 address in 10 s, so it cannot aim the bridge's pushes at many ports. A held newcomer is charged its
 reply port once, when admitted. Only distinct new ports count against those 4: a port the address was served on in the
 last minute (the 8 it used last) is not new, so forged datagrams from an app's address cannot use up

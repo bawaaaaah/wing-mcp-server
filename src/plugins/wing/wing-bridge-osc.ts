@@ -184,9 +184,10 @@ const READ_ARGS = new Set(["*", "?", "#"]);
 
 /**
  * A bulk-set with more pairs than this is not split up: it is judged as one write nobody can place
- * (refused while anything is restricted). A whole channel's dump is about 280 pairs.
+ * (refused while anything is restricted). A whole channel's dump is about 280 pairs; 8 channels pasted
+ * into one bulk-set (about 1850) are refused.
  */
-export const MAX_BULK_PAIRS = 2048;
+export const MAX_BULK_PAIRS = 512;
 /** Nor is one longer than this (characters): a whole channel's dump is about 2.1 K. */
 export const MAX_BULK_TEXT = 16_384;
 /** Nor one whose keys nest more than this below the node it is sent to (`in.set.trim` from a strip is 2, from the root 4). */
@@ -296,12 +297,15 @@ function bulkIndexIssue(segments: readonly string[]): boolean {
 function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string[]; alsoJudged: string[]; placeable: boolean } {
   const base = normalizeBridgePath(address);
   let placeable = KNOWN_BRANCHES.has(shapeOf(base));
+  const paths: string[] = [];
   const alsoJudged = new Set<string>();
   // Whether the pair before named a real node: the console then surely descended to its parent, as
   // its own dumps rely on (`in.set.trim=0,inv=0`); after one it may not have (an unknown leaf), the
   // next pairs may land under a shorter context.
   let contextSure = true;
-  const paths = resolved.map(({ key, path, value, poppedPastStart, tooDeep, own }) => {
+  // Up to the first pair nobody can place: the request is refused whole then, the rest left unjudged.
+  for (const { key, path, value, poppedPastStart, tooDeep, own } of resolved) {
+    if (!placeable) break;
     // A key that is not a plain node path, pops past `address` or nests too deep: fail closed.
     if (poppedPastStart || tooDeep || !BULK_KEY.test(key)) placeable = false;
     // A quote that does not wrap the whole value, a stray backslash, or a separator outside quotes:
@@ -322,8 +326,8 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
     }
     const full = joinNodePath(address, path.join("."));
     contextSure = namesRealNode(full);
-    return full;
-  });
+    paths.push(full);
+  }
   return { paths, alsoJudged: [...alsoJudged], placeable };
 }
 
@@ -370,8 +374,10 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
         const plain = resolveFlatAssignments(text, MAX_BULK_DEPTH, splitIgnoringEscapes);
         placeable = plain.length === resolved.length && plain.every((a, i) => a.path.join("/") === resolved[i]?.path.join("/"));
       }
+      // Split otherwise than the encoder writes it: refused whole, no pair judged.
+      if (!placeable) return { kind: "write", paths: [address], bulk: true, unresolved: true };
       const judged = judgeBulk(address, resolved);
-      return { kind: "write", paths: judged.paths, bulk: true, unresolved: unresolved || !placeable || !judged.placeable, alsoJudged: judged.alsoJudged };
+      return { kind: "write", paths: judged.paths, bulk: true, unresolved: unresolved || !judged.placeable, alsoJudged: judged.alsoJudged };
     }
   }
   return { kind: "write", paths: [address], bulk: false, unresolved };
@@ -715,7 +721,7 @@ export class WingBridgeOsc {
     }
 
     const { replyPort, address } = splitReplyPortPrefix(message.address);
-    const client = this.clientFor(rinfo.address, replyPort ?? rinfo.port, replyPort !== null && replyPort !== rinfo.port, { buf, rinfo });
+    const client = this.clientFor({ address: rinfo.address, port: replyPort ?? rinfo.port, viaReplyPort: replyPort !== null && replyPort !== rinfo.port, datagram: { buf, rinfo } });
     const hold = this.awaitingIdentity.get(rinfo.address);
     if (!client) {
       // Held while its address is identified (see awaitIdentity): not dropped yet.
@@ -878,7 +884,7 @@ export class WingBridgeOsc {
    * `/%port/` prefix); null when it may not be (too many new reply ports from that IP, or the global
    * cap is reached and no client may make room).
    */
-  private clientFor(address: string, port: number, viaReplyPort: boolean, datagram: { buf: Buffer; rinfo: dgram.RemoteInfo }): ClientState | null {
+  private clientFor({ address, port, viaReplyPort, datagram }: { address: string; port: number; viaReplyPort: boolean; datagram: { buf: Buffer; rinfo: dgram.RemoteInfo } }): ClientState | null {
     const key = `${address}:${port}`;
     let client = this.clients.get(key);
     if (!client) {
@@ -895,10 +901,10 @@ export class WingBridgeOsc {
         }
         // The cap holds for a remembered port too: cycling through them must not push a live one out.
         const replyPorts = [...this.clients.entries()].filter(([, c]) => c.address === address && c.viaReplyPort);
-        if (!this.makeRoomAtAddress(address, replyPorts, this.opts.maxReplyPortsPerAddress, `${address}: ${this.opts.maxReplyPortsPerAddress} /%port/ reply ports in use`, key, known, now)) return null;
+        if (!this.makeRoomAtAddress(replyPorts, this.opts.maxReplyPortsPerAddress, `${address}: ${this.opts.maxReplyPortsPerAddress} /%port/ reply ports in use`, { address, key, remembered: known, now })) return null;
       }
       const sameHost = [...this.clients.entries()].filter(([, c]) => c.address === address);
-      if (!this.makeRoomAtAddress(address, sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, key, known, now)) return null;
+      if (!this.makeRoomAtAddress(sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, { address, key, remembered: known, now })) return null;
       if (this.clients.size >= this.opts.maxClients) {
         // Full: the least recently seen client of the address holding more than the newcomer's (or of
         // its own) makes room, so forged clients from a few addresses make room from their own; at a
@@ -1093,7 +1099,12 @@ export class WingBridgeOsc {
    * restarted) takes the least recently seen one's place; otherwise says false (the newcomer `key` is
    * ignored, nobody let go). Either way lastError says what happened.
    */
-  private makeRoomAtAddress(address: string, held: [string, ClientState][], cap: number, what: string, key: string, remembered: boolean, now: number): boolean {
+  private makeRoomAtAddress(
+    held: [string, ClientState][],
+    cap: number,
+    what: string,
+    { address, key, remembered, now }: { address: string; key: string; remembered: boolean; now: number },
+  ): boolean {
     if (held.length < cap) return true;
     const free = held.filter(([, c]) => !this.inUse(c, now));
     if (free.length > 0) {

@@ -280,8 +280,8 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
     expect(paths("/", "ch.41.zz=0,ch.99.fdr=0")).to.deep.include({ alsoJudged: [] });
     expect(paths("/", "bus.1.mute=0,send.MX2.lvl=-144")).to.deep.include({ paths: ["/bus/1/mute", "/bus/1/send/MX2/lvl"] });
     expect(paths("/bus/4", "preins.on=1,ins=FX1")).to.deep.include({ paths: ["/bus/4/preins/on", "/bus/4/preins/ins"] });
-    // Resolved all the same through a node no catalog nor dump shows as a branch, but not placeable.
-    expect(paths("/", "io.altsw=0,in.LCL.5.g=45")).to.deep.include({ paths: ["/io/altsw", "/io/in/LCL/5/g"], unresolved: true });
+    // Through a node no catalog nor dump shows as a branch: not placeable, judged no further.
+    expect(paths("/", "io.altsw=0,in.LCL.5.g=45")).to.deep.include({ paths: ["/io/altsw"], unresolved: true });
     expect(paths("/ch/1", "in.set.trim=0,.conn.grp=A,..fdr=0")).to.deep.include({ paths: ["/ch/1/in/set/trim", "/ch/1/in/conn/grp", "/ch/1/fdr"], unresolved: false });
     expect(paths("/ch/1", "eq.on=1,1g=3")).to.deep.include({ paths: ["/ch/1/eq/on", "/ch/1/eq/1g"], unresolved: false });
   });
@@ -314,11 +314,21 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
     expect(await writesForwarded(blacklistCh5(), ["/ch/5"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal([]);
   });
 
-  it("does not split a bulk-set of more than 2048 pairs: judged as one write nobody can place", () => {
-    const huge = Array.from({ length: 2049 }, () => "fdr=0").join(",");
+  it("does not split a bulk-set of more than 512 pairs: judged as one write nobody can place", () => {
+    const huge = Array.from({ length: 513 }, () => "fdr=0").join(",");
     expect(paths("/ch/1", huge)).to.deep.equal({ kind: "write", paths: ["/ch/1"], bulk: true, unresolved: true });
-    const fine = Array.from({ length: 2048 }, () => "fdr=0").join(",");
+    const fine = Array.from({ length: 512 }, () => "fdr=0").join(",");
     expect(paths("/ch/1", fine)).to.deep.include({ unresolved: false });
+  });
+
+  it("stops judging a bulk-set at its first pair nobody can place", () => {
+    // 512 pairs of `send.1.on=1`: the second already lands under /ch/1/send/1/send, no branch.
+    const text = "send.1.on=1,".repeat(512).slice(0, -1);
+    const request = classifyOscRequest("/ch/1", [{ type: "s", value: text }]);
+    expect(request).to.deep.include({ kind: "write", bulk: true, unresolved: true });
+    expect(request.kind === "write" ? request.paths : []).to.deep.equal(["/ch/1/send/1/on", "/ch/1/send/1/send/1/on"]);
+    // Text the bridge would not split as the encoder writes it: no pair judged at all.
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: `fdr=0,mute=1,${"send.1.on=1, ".repeat(1000)}` }])).to.deep.include({ paths: ["/ch/1"], unresolved: true });
   });
 });
 

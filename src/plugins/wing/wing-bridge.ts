@@ -767,9 +767,9 @@ export class WingBridge {
     const due = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking;
     const lookup = !due
       ? null
-      : reserved === "held"
+      : reserved === "held" && !this.profileIps().has(client.address)
         ? this.macResolver.tryHeldLookup(client.address)
-        : this.macResolver.tryLookup(client.address, reserved || this.profileIps().has(client.address));
+        : this.macResolver.tryLookup(client.address, reserved === true || this.profileIps().has(client.address));
     // Refused (the resolver's caps): first seen now all the same, so the hold counts from here.
     if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: 0, looking: false, since: Date.now(), macFoundAt: 0 });
     if (lookup !== null) {
@@ -888,14 +888,13 @@ export class WingBridge {
   /**
    * A device some profile names by IP or MAC, from what is known of it (nothing is looked up): when a
    * transport's client cap is reached, its connection is never closed for an unknown one. A model
-   * alone does not count: any client can send one.
+   * alone does not count: any client can send one. Nor does an IP a profile names with a MAC while that
+   * MAC is not found there: a forger at an absent device's IP is not taken for it.
    */
   isKnownDevice(client: { address: string; userAgent?: string }): boolean {
     const naming = (this.settings?.profiles ?? []).filter((p) => p.match.ip || p.match.mac);
     if (naming.length === 0) return false;
     const cached = this.cachedIdentity(client, PROFILE_MAC_TTL_MS);
-    // An IP a profile names, its MAC not known (yet): known, whatever MAC the profile also asks for.
-    if (cached?.mac == null && naming.some((profile) => profile.match.ip === client.address)) return true;
     const model = cached?.model ?? parseDeviceModel(client.userAgent);
     const identities = [cached ?? { ip: client.address, mac: null, model }];
     // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
@@ -909,7 +908,8 @@ export class WingBridge {
   /**
    * For the OSC listener at its global cap: a newcomer whose MAC a profile may name, not known yet, is
    * looked up in a lane of its own (see MacResolver.tryHeldLookup: one at a time, 5 new addresses a
-   * second; the crowd holding every slot may have spent the others' budget), and this resolves once
+   * second; the crowd holding every slot may have spent the others' budget; an IP a profile names in
+   * the reserved lane, so forged newcomers cannot keep it out), and this resolves once
    * that lookup has answered (so isKnownDevice reads it); null when there is nothing to wait for (no profile
    * keys on MAC, or no lookup is due: its last answer is fresh, see identify; or none could start).
    */

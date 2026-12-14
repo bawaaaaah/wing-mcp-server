@@ -695,7 +695,8 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
         maxClients: 4,
         identify: (c) => {
           calls.push(c.address);
-          return Promise.resolve();
+          // Settled at once; past a few calls, nothing to wait for: an endless retry fails here, not hangs.
+          return calls.length > 5 ? null : Promise.resolve();
         },
       });
       await fill(b, 4);
@@ -719,18 +720,21 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       expect(b.getStats().dropped).to.equal(1);
     });
 
-    for (const [what, identify] of [
+    for (const [what, fail] of [
       ["throws", (): Promise<void> => { throw new Error("arp"); }],
       ["fails", (): Promise<void> => Promise.reject(new Error("arp"))],
     ] as const) {
       it(`identifying it ${what}: tried again (or at once) as not known, ignored`, async () => {
-        const b = await start({ maxClients: 4, identify });
+        let calls = 0;
+        // Past a few calls, nothing to wait for: an endless retry fails here, not hangs.
+        const b = await start({ maxClients: 4, identify: () => (++calls > 5 ? null : fail()) });
         await fill(b, 4);
         const stranger = await app("127.0.0.100");
         stranger.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
         await sleep(30);
         expect(b.getStats().lastError).to.match(/ignoring 127\.0\.0\.100/);
         expect(b.getStats().dropped).to.equal(1);
+        expect(calls).to.equal(1);
       });
     }
 

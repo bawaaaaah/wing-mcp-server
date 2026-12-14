@@ -78,15 +78,16 @@ describe("classifyOscRequest", () => {
     expect(classifyOscRequest("/#1234abcd", [{ type: "f", value: 0 }])).to.deep.include({ kind: "write", unresolved: true });
   });
 
-  it("judges every assigning pair of a bulk-set, even when other pairs don't assign", () => {
-    // Not every pair has "=": formerly a plain write to "/" — which no safe rule covers.
+  it("judges a bulk-set as one when any pair assigns, even when other pairs don't: refused whole", () => {
+    // Not every pair has "=": formerly a plain write to "/" — which no safe rule covers. Now a bulk-set
+    // nobody can place (no pair judged: it is refused whole while anything is restricted).
     expect(classifyOscRequest("/", [{ type: "s", value: "ch.5.fdr=-144,x" }])).to.deep.include({
       kind: "write",
-      paths: ["/ch/5/fdr"],
+      paths: ["/"],
       bulk: true,
       unresolved: true,
     });
-    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "x,fdr=0" }])).to.deep.include({ paths: ["/ch/1/fdr"], bulk: true, unresolved: true });
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "x,fdr=0" }])).to.deep.include({ paths: ["/ch/1"], bulk: true, unresolved: true });
     // A key that is no plain node path cannot be placed.
     expect(classifyOscRequest("/", [{ type: "s", value: "'ch.5.fdr'=0" }])).to.deep.include({ bulk: true, unresolved: true });
     expect(classifyOscRequest("/", [{ type: "s", value: "=0" }])).to.deep.include({ bulk: true, unresolved: true });

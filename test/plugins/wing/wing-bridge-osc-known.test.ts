@@ -101,9 +101,9 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       const port = await boot([profile(match)]);
       await fillWithForged(port);
       const app = await udp(APP);
-      // {mac}: its first datagram, held while its MAC is looked up, is handled then. {ip, mac}: its IP
-      // makes it known at once, so it gets in; its first write is refused while its MAC (its policy) is pending.
-      expect(await writesUntilApplied(app, port)).to.equal(match.ip && match.mac ? 2 : 1);
+      // {mac}, {ip, mac}: its first datagram, held while its MAC is looked up, is handled then. {ip}:
+      // known at once.
+      expect(await writesUntilApplied(app, port)).to.equal(1);
       expect(bridge.isKnownDevice({ address: APP })).to.equal(true);
     });
   }
@@ -125,15 +125,26 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     expect(await writesUntilApplied(back, port)).to.equal(1);
   });
 
-  it("an IP a profile names is known while its MAC is not known yet; once ARP finds another MAC there, it is not", async () => {
-    await boot([profile({ ip: APP, mac: "aa:bb:cc:00:00:51" })]);
+  it("an IP a profile names with a MAC is known once ARP finds that MAC there, not before: a forger at an absent device's IP is not", async () => {
+    for (const [mac, known] of [
+      ["aa:bb:cc:00:00:50", true],
+      ["aa:bb:cc:00:00:51", false],
+    ] as const) {
+      await boot([profile({ ip: APP, mac })]);
+      expect(bridge.isKnownDevice({ address: APP })).to.equal(false);
+      const internals = bridge as unknown as { identify(client: { address: string }): unknown; macResolver: MacResolver };
+      internals.identify({ address: APP });
+      await internals.macResolver.running(APP);
+      await sleep(10);
+      expect(bridge.isKnownDevice({ address: APP }), mac).to.equal(known);
+      await bridge.close();
+      await native.stop();
+      await console_.stop();
+    }
+    // IP only: known at once.
+    await boot([profile({ ip: APP })]);
     expect(bridge.isKnownDevice({ address: APP })).to.equal(true);
     expect(bridge.isKnownDevice({ address: "127.0.0.51" })).to.equal(false);
-    const internals = bridge as unknown as { identify(client: { address: string }): unknown; macResolver: MacResolver };
-    internals.identify({ address: APP });
-    await internals.macResolver.running(APP);
-    await sleep(10);
-    expect(bridge.isKnownDevice({ address: APP })).to.equal(false);
   });
 
   it("profiles keyed on IP only: a newcomer at a full house is decided on at once, nothing looked up for it", async () => {
@@ -208,6 +219,21 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     const seconds = (Date.now() - started) / 1000;
     expect(most).to.equal(1);
     expect(calls.length).to.be.at.most(5 * Math.ceil(seconds) + 5);
+  });
+
+  it("an IP a {ip, mac} profile names is looked up in the reserved lane: forged newcomers jamming theirs do not keep it out", async () => {
+    const port = await boot([profile({ ip: APP, mac: "aa:bb:cc:00:00:50" })]);
+    await fillWithForged(port);
+    await sleep(1100);
+    // The newcomers' lane, jammed: a forged newcomer's lookup that never ends.
+    (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => {
+      if (ip.startsWith("127.2.")) await new Promise(() => undefined);
+      return ip === APP ? ARP_APP : "";
+    });
+    (await udp("127.2.0.1")).send(msg("/ch/1/fdr"), port, "127.0.0.1");
+    await sleep(50);
+    const app = await udp(APP);
+    expect(await writesUntilApplied(app, port)).to.equal(1);
   });
 
   it("an unprofiled newcomer at a full house is still refused, and costs one lookup at most", async () => {
