@@ -427,6 +427,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
       if (request.timer) clearTimeout(request.timer);
       if (request.requester.kind === "internal") request.requester.onEnd(false);
     }
+    // No tablet stays paused on a queue that is gone (its lane also lets them go on "closed").
     this.resumePaused();
     this.emit("closed");
   }

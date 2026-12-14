@@ -13,7 +13,7 @@ import {
   WingNativeProxy,
   type NativeSafety,
 } from "../../../src/plugins/wing/wing-bridge-native.js";
-import { encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
+import { encodeFloat, encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
@@ -381,9 +381,15 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       await setup({ safety: { ...openSafety, isKnown: (c) => c.address !== "127.0.0.100" } });
       const known = await crowd([2, 3], 16);
       const stranger = await newcomer();
+      // It speaks at once: nothing of it may reach the console before it is refused.
+      stranger.send(encodeNodeId(mock.idOf("ch/1/fdr")), encodeFloat(-33), [TOKEN_DATA_REQUEST]);
       await waitFor(() => stranger.closed, 2000, "stranger refused");
+      await new Promise((resolve) => setTimeout(resolve, 100));
       expect(known.filter((c) => c.closed)).to.have.length(0);
       expect(proxy.getStatus().lastError).to.match(/already serves 32 tablets/);
+      expect(mock.writes.filter((w) => w.value === -33)).to.deep.equal([]);
+      expect(mock.get("ch/1/fdr")).to.not.equal(-33);
+      expect(stranger.tokens).to.deep.equal([]);
     });
 
     it("all 64 tablet slots taken (32 per console): a new tablet still gets in", async () => {

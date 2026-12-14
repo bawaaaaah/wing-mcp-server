@@ -601,17 +601,8 @@ export class WingBridgeOsc {
    * at its next message.
    */
   recheckRoutes(): void {
-    for (const client of this.clients.values()) {
-      try {
-        this.route(client);
-      } catch (err) {
-        // Never out of the loop: this app reaches no console until its next message routes it.
-        this.closeUpstream(client);
-        client.console = null;
-        client.routeError = `route could not be checked again: ${errorMessage(err)}`;
-        this.lastError = `${client.address}:${client.port}: ${client.routeError}`;
-      }
-    }
+    // route() never throws: a lookup or a route that cannot be read is held as a refusal there.
+    for (const client of this.clients.values()) this.route(client);
   }
 
   private refusal(request: Extract<OscRequestKind, { kind: "write" }>, client: { address: string }, console: OscConsoleId): string | null {
