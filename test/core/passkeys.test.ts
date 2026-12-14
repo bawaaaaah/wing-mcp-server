@@ -7,14 +7,34 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
-import { VITE_DEV_ORIGIN } from "../../src/core/passkeys.js";
+import { PasskeyService, VITE_DEV_ORIGIN } from "../../src/core/passkeys.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const authToken = "passkey-test-token";
 const publicOrigin = "https://wing.example.com";
+
+/** Makes the renames (the last step of each config write) numbered `failing`, from now on, fail. */
+function failRenames(...failing: number[]): { restore: () => void } {
+  const rename = fs.promises.rename;
+  let calls = 0;
+  fs.promises.rename = async (from, to) => {
+    calls += 1;
+    if (failing.includes(calls)) throw new Error("disk full");
+    return rename(from, to);
+  };
+  return { restore: () => (fs.promises.rename = rename) };
+}
+
+/** Silences console.error (the logged write failures) until the returned function is called. */
+function quietErrors(): () => void {
+  const original = console.error;
+  console.error = () => undefined;
+  return () => (console.error = original);
+}
 
 interface CallOpts {
   method?: string;
@@ -289,6 +309,34 @@ describe("Passkey authentication", () => {
     expect(await login(authenticator)).to.be.a("string");
   });
 
+  it("gives a revocation whose write failed one last try when it stops: neither the passkey nor the OAuth client comes back", async () => {
+    const authenticator = new SoftAuthenticator();
+    await register(authenticator);
+    const registerRes = await call("/register", {
+      body: { redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" },
+    });
+    const client = (await registerRes.json()) as { client_id: string };
+
+    const loud = quietErrors();
+    const failing = failRenames(1, 2);
+    try {
+      const passkey = await call("/api/auth/passkeys/" + encodeURIComponent(authenticator.id), { method: "DELETE", token: authToken });
+      expect(passkey.status).to.equal(500);
+      const oauthClient = await call("/api/auth/oauth-clients/" + encodeURIComponent(client.client_id), { method: "DELETE", token: authToken });
+      expect(oauthClient.status).to.equal(500);
+    } finally {
+      failing.restore();
+      loud();
+    }
+
+    await server.stop();
+    server = await startServer();
+    baseUrl = "http://127.0.0.1:" + (server.port as number);
+    expect(await (await call("/api/auth/passkeys/status")).json()).to.deep.equal({ available: false });
+    const clients = (await (await call("/api/auth/oauth-clients", { token: authToken })).json()) as { clients: { clientId: string }[] };
+    expect(clients.clients.map((listed) => listed.clientId)).to.not.include(client.client_id);
+  });
+
   it("approves a pending OAuth authorization with a passkey instead of the token", async () => {
     const authenticator = new SoftAuthenticator();
     await register(authenticator);
@@ -341,5 +389,88 @@ describe("Passkey authentication", () => {
     const accessToken = ((await tokenRes.json()) as { access_token: string }).access_token;
     expect(accessToken).to.match(/^wmcp_at_/);
     expect(accessToken).to.not.equal(authToken);
+  });
+});
+
+// The service on its own: a revocation is in force at once, in memory; writing it to the config file
+// can still fail. It is written again until a write lands, otherwise a restart would read the file
+// from before it and bring the passkey or the session back.
+describe("PasskeyService: a revocation whose write fails", () => {
+  const PASSKEY = {
+    id: "lost-phone",
+    publicKey: "AAAA",
+    counter: 0,
+    name: "Lost phone",
+    rpId: "localhost",
+    createdAt: new Date(0).toISOString(),
+  };
+  let dir: string;
+  let configPath: string;
+  let store: ConfigStore;
+  let loud: () => void;
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-passkey-revocation-"));
+    configPath = path.join(dir, "config.json");
+    store = new ConfigStore({ filePath: configPath });
+    await store.load();
+    await store.setPasskeyState({ credentials: [PASSKEY], sessions: [] });
+    loud = quietErrors();
+  });
+
+  afterEach(() => {
+    loud();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function restarted(): Promise<PasskeyService> {
+    const reloaded = new ConfigStore({ filePath: configPath });
+    await reloaded.load();
+    return new PasskeyService(reloaded, new URL(publicOrigin));
+  }
+
+  /** Until `done()` holds of the file (not of the store's getters, which read a write before it lands), for at most a second. */
+  async function onDisk(done: (passkeys: { credentials: unknown[]; sessions: unknown[] }) => boolean): Promise<void> {
+    const read = () => (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { credentials: unknown[]; sessions: unknown[] } } }).server.passkeys;
+    for (let i = 0; i < 100 && !done(read()); i++) await sleep(10);
+  }
+
+  it("a removed passkey stays removed, with its sessions, after a restart", async () => {
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
+    const { token } = await passkeys.createSession(PASSKEY.id);
+    const failing = failRenames(1);
+    try {
+      expect(await passkeys.remove(PASSKEY.id).catch((e: unknown) => e)).to.be.instanceOf(Error);
+    } finally {
+      failing.restore();
+    }
+    expect(passkeys.hasPasskeys(), "in force at once").to.equal(false);
+    expect(passkeys.isValidSession(token), "in force at once").to.equal(false);
+
+    await onDisk((state) => !JSON.stringify(state).includes(PASSKEY.id));
+    const reloaded = await restarted();
+    expect(reloaded.hasPasskeys()).to.equal(false);
+    expect(reloaded.isValidSession(token)).to.equal(false);
+    await passkeys.close();
+    await reloaded.close();
+  });
+
+  it("a session signed out stays signed out after a restart", async () => {
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
+    const { token } = await passkeys.createSession(PASSKEY.id);
+    const failing = failRenames(1);
+    try {
+      expect(await passkeys.revokeSession(token).catch((e: unknown) => e)).to.be.instanceOf(Error);
+    } finally {
+      failing.restore();
+    }
+    expect(passkeys.isValidSession(token), "in force at once").to.equal(false);
+
+    await onDisk((state) => state.sessions.length === 0);
+    const reloaded = await restarted();
+    expect(reloaded.isValidSession(token)).to.equal(false);
+    expect(reloaded.hasPasskeys(), "only the session was signed out").to.equal(true);
+    await passkeys.close();
+    await reloaded.close();
   });
 });

@@ -764,7 +764,6 @@ export class McpGatewayServer {
 
   async stop(): Promise<void> {
     this.unregisterSignalHandlers();
-    this.oauth.provider.close();
     if (this.sessionSweepTimer) {
       clearInterval(this.sessionSweepTimer);
       this.sessionSweepTimer = null;
@@ -796,6 +795,10 @@ export class McpGatewayServer {
       }
     }
     this.transports.clear();
+
+    // Once no request can change them any more: a revocation whose write is still failing gets one
+    // last try (bounded), since the next start reads the file.
+    await Promise.all([this.oauth.provider.close(), this.passkeys.close()]);
 
     if (this.opts.managePlugins ?? true) {
       await Promise.allSettled(this.plugins.map((plugin) => plugin.stop()));

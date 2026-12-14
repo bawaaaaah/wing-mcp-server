@@ -2,7 +2,8 @@ import { expect } from "chai";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ConfigFileUnreadableError, ConfigStore } from "../../src/core/config-store.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ConfigFileUnreadableError, ConfigStore, WholeStateWriter } from "../../src/core/config-store.js";
 
 describe("ConfigStore", () => {
   let dir: string;
@@ -206,6 +207,155 @@ describe("ConfigStore", () => {
         failing.restore();
       }
       expect((await reloaded()).getPluginConfig("wing")).to.deep.equal({ sync: "on", peerHost: "b" });
+    });
+  });
+
+  // What a setter is given stays the caller's: the store keeps a copy of it, so changing that
+  // object in place afterwards (even before its write's turn) changes nothing stored or saved.
+  describe("keeps its own copy of what it is given", () => {
+    async function reloaded(): Promise<ConfigStore> {
+      const store = new ConfigStore({ filePath });
+      await store.load();
+      return store;
+    }
+
+    it("a value changed in place after set() is neither read nor saved by a later write", async () => {
+      const store = await reloaded();
+      const wing = { sync: { enabled: false } };
+      await store.setPluginConfig("wing", wing);
+      wing.sync.enabled = true;
+      expect(store.getPluginConfig("wing")).to.deep.equal({ sync: { enabled: false } });
+      await store.setServerPublicUrl("http://x");
+      expect((await reloaded()).getPluginConfig("wing")).to.deep.equal({ sync: { enabled: false } });
+    });
+
+    it("nor by its own write, when changed while the write waits for its turn", async () => {
+      const store = await reloaded();
+      const first = store.setServerAuthToken("t");
+      const tokens = [{ hash: "a" }];
+      const second = store.setOAuthTokens(tokens);
+      tokens.push({ hash: "b" });
+      await Promise.all([first, second]);
+      expect(store.getOAuthTokens()).to.deep.equal([{ hash: "a" }]);
+      expect((await reloaded()).getOAuthTokens()).to.deep.equal([{ hash: "a" }]);
+    });
+
+    it("a value it cannot copy is refused with a rejection, not a throw, and changes nothing", async () => {
+      const store = await reloaded();
+      await store.setPluginConfig("wing", { a: 1 });
+      let set: Promise<void> | undefined;
+      expect(() => (set = store.setPluginConfig("wing", { a: 2, f: () => 1 }))).to.not.throw();
+      expect(await set?.catch((e: unknown) => e)).to.be.instanceOf(Error);
+      expect(store.getPluginConfig("wing")).to.deep.equal({ a: 1 });
+      await store.setServerAuthToken("t");
+      expect((await reloaded()).getPluginConfig("wing")).to.deep.equal({ a: 1 });
+    });
+  });
+
+  // OAuth clients and tokens, passkeys and their sessions live in memory first and are written whole:
+  // a revocation is in force at once, so a write that failed must be tried again, or a restart would
+  // bring the revoked credential back.
+  describe("WholeStateWriter", () => {
+    /** A write that fails its first `failures` calls, then lands; each call's time is kept. */
+    function flakyWrite(failures: number): { calls: number[]; write: () => Promise<void> } {
+      const calls: number[] = [];
+      const start = Date.now();
+      return {
+        calls,
+        write: async () => {
+          calls.push(Date.now() - start);
+          if (calls.length <= failures) throw new Error("disk full");
+        },
+      };
+    }
+
+    const gaps = (calls: number[]): number[] => calls.slice(1).map((at, i) => at - calls[i]);
+
+    let originalError: typeof console.error;
+    let logged: unknown[][];
+    beforeEach(() => {
+      originalError = console.error;
+      logged = [];
+      console.error = (...args: unknown[]) => void logged.push(args);
+    });
+    afterEach(() => {
+      console.error = originalError;
+    });
+
+    it("tells the caller its write failed, then tries again in the background until one lands, the last pause repeating", async () => {
+      const flaky = flakyWrite(4);
+      const writer = new WholeStateWriter(flaky.write, "test state", [40, 80]);
+      const err = await writer.save().catch((e: unknown) => e);
+      expect(err).to.be.instanceOf(Error).with.property("message", "disk full");
+      for (let i = 0; i < 100 && flaky.calls.length < 5; i++) await sleep(10);
+      await sleep(250);
+      expect(flaky.calls, "the foreground write, three background tries that failed, the one that landed").to.have.lengthOf(5);
+      const [first, ...rest] = gaps(flaky.calls);
+      expect(first).to.be.within(35, 140);
+      for (const gap of rest) expect(gap).to.be.within(75, 180);
+      expect(logged.map((args) => String(args[0])).join("\n")).to.include("test state");
+      await writer.close();
+    });
+
+    it("a write that lands ends the retries: the caller's next one carries the state", async () => {
+      const flaky = flakyWrite(1);
+      const writer = new WholeStateWriter(flaky.write, "test state", [100]);
+      await writer.save().catch(() => undefined);
+      await writer.save();
+      await sleep(250);
+      await writer.close();
+      expect(flaky.calls, "no background try, and nothing left for close() to try").to.have.lengthOf(2);
+    });
+
+    it("only the background tries lengthen the pause; a caller's failed write neither lengthens nor pushes it back", async () => {
+      const flaky = flakyWrite(3);
+      const writer = new WholeStateWriter(flaky.write, "test state", [200, 300, 1_000]);
+      await writer.save().catch(() => undefined);
+      await sleep(100);
+      await writer.save().catch(() => undefined);
+      for (let i = 0; i < 150 && flaky.calls.length < 4; i++) await sleep(10);
+      expect(flaky.calls, "two failed writes of the caller, a background try that failed, the one that landed").to.have.lengthOf(4);
+      const [first, second, background, landed] = flaky.calls;
+      expect(second - first).to.be.below(190);
+      expect(background - first, "the first pause, counted from the first failure").to.be.within(190, 260);
+      expect(landed - background, "the second pause, after one background try").to.be.within(290, 600);
+      await writer.close();
+    });
+
+    it("close(): one last try of a write still failing, then no more tries", async () => {
+      const flaky = flakyWrite(1);
+      const writer = new WholeStateWriter(flaky.write, "test state", [10_000]);
+      await writer.save().catch(() => undefined);
+      await writer.close();
+      expect(flaky.calls, "the failed write, the last try that landed").to.have.lengthOf(2);
+
+      const failing = flakyWrite(9);
+      const stopped = new WholeStateWriter(failing.write, "test state", [20]);
+      await stopped.save().catch(() => undefined);
+      await stopped.close();
+      await stopped.save().catch(() => undefined);
+      await sleep(120);
+      expect(failing.calls, "the failed write, the last try, a write after close: no retry of any").to.have.lengthOf(3);
+    });
+
+    it("close() writes nothing when nothing failed, and waits at most lastTryMs for the last try", async () => {
+      const flaky = flakyWrite(0);
+      const writer = new WholeStateWriter(flaky.write, "test state", [20]);
+      await writer.save();
+      await writer.close();
+      expect(flaky.calls).to.have.lengthOf(1);
+
+      let calls = 0;
+      const hanging = new WholeStateWriter(
+        () => (++calls === 1 ? Promise.reject(new Error("disk full")) : new Promise<void>(() => undefined)),
+        "test state",
+        [10_000],
+      );
+      await hanging.save().catch(() => undefined);
+      const start = Date.now();
+      await hanging.close(100);
+      expect(Date.now() - start).to.be.within(90, 600);
+      expect(calls).to.equal(2);
     });
   });
 

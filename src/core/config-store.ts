@@ -165,13 +165,19 @@ export class ConfigStore {
     }
   }
 
+  // The getters return the stored value itself, not a copy (a setter stores a copy of what it is
+  // given, and the store keeps no other): read it, never change it in place. A change made there
+  // skips the write queue, so a failed write does not take it back and any later write saves it.
+  // Nor build a value to set from a getter (read-modify-write) while a write may still be waiting:
+  // the getters already read the changes waiting for their write, so the value built carries them,
+  // and its write saves them even if theirs then fails.
   getServerAuthToken(): string | undefined {
     return this.data.server.authToken;
   }
 
   setServerAuthToken(token: string): Promise<void> {
-    return this.update((data) => {
-      data.server.authToken = token;
+    return this.update(token, (data, value) => {
+      data.server.authToken = value;
     });
   }
 
@@ -180,8 +186,8 @@ export class ConfigStore {
   }
 
   setServerPublicUrl(url: string): Promise<void> {
-    return this.update((data) => {
-      data.server.publicUrl = url;
+    return this.update(url, (data, value) => {
+      data.server.publicUrl = value;
     });
   }
 
@@ -194,8 +200,8 @@ export class ConfigStore {
   }
 
   setOAuthClients(clients: Record<string, unknown>): Promise<void> {
-    return this.update((data) => {
-      data.server.oauthClients = clients;
+    return this.update(clients, (data, value) => {
+      data.server.oauthClients = value;
     });
   }
 
@@ -204,8 +210,8 @@ export class ConfigStore {
   }
 
   setOAuthTokens(tokens: unknown): Promise<void> {
-    return this.update((data) => {
-      data.server.oauthTokens = tokens;
+    return this.update(tokens, (data, value) => {
+      data.server.oauthTokens = value;
     });
   }
 
@@ -214,8 +220,8 @@ export class ConfigStore {
   }
 
   setServerSecurity(security: unknown): Promise<void> {
-    return this.update((data) => {
-      data.server.security = security;
+    return this.update(security, (data, value) => {
+      data.server.security = value;
     });
   }
 
@@ -235,8 +241,8 @@ export class ConfigStore {
   }
 
   setServerTools(tools: unknown): Promise<void> {
-    return this.update((data) => {
-      data.server.tools = tools;
+    return this.update(tools, (data, value) => {
+      data.server.tools = value;
     });
   }
 
@@ -245,8 +251,8 @@ export class ConfigStore {
   }
 
   setPasskeyState(state: unknown): Promise<void> {
-    return this.update((data) => {
-      data.server.passkeys = state;
+    return this.update(state, (data, value) => {
+      data.server.passkeys = value;
     });
   }
 
@@ -255,8 +261,8 @@ export class ConfigStore {
   }
 
   setPluginConfig(id: string, config: unknown): Promise<void> {
-    return this.update((data) => {
-      data.plugins[id] = config;
+    return this.update(config, (data, value) => {
+      data.plugins[id] = value;
     });
   }
 
@@ -268,12 +274,26 @@ export class ConfigStore {
   }
 
   /**
-   * Makes `change` now (the getters read it at once) and writes it at its turn in the write queue:
-   * what is saved with this change, not with the changes still waiting behind it. A write that fails
-   * takes its change back, so that no later write saves what its caller was told is not saved (the
-   * changes waiting behind it stay).
+   * Puts a copy of `value` in place now (the getters read it at once) and writes it at its turn in the
+   * write queue: what is saved with this change, not with the changes still waiting behind it. A
+   * write that fails takes its change back, so that no later write saves what its caller was told is
+   * not saved (the changes waiting behind it stay). That holds for what this store keeps: a caller
+   * that keeps its own state and writes it whole (OAuth clients and tokens, passkeys) still has the
+   * change, and its next write saves it, which is what WholeStateWriter relies on.
+   *
+   * The copy (structuredClone, taken at the call) is the store's own: what the caller changes in
+   * place afterwards, even before this write's turn, is neither read nor saved. A value it cannot
+   * copy (a function, a class with internal state) is refused as a failed write is, by a rejection,
+   * before any getter reads it.
    */
-  private update(change: (data: PersistedConfigFile) => void): Promise<void> {
+  private update<T>(value: T, put: (data: PersistedConfigFile, value: T) => void): Promise<void> {
+    let copy: T;
+    try {
+      copy = structuredClone(value);
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+    const change = (data: PersistedConfigFile): void => put(data, copy);
     change(this.data);
     this.waiting.push(change);
     const result = this.writeQueue.then(async () => {
@@ -321,5 +341,97 @@ export class ConfigStore {
       await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
       throw err;
     }
+  }
+}
+
+/** The pauses before each new try of a whole-state write that failed; the last one repeats. */
+export const WHOLE_STATE_RETRY_DELAYS_MS: readonly number[] = [1_000, 5_000, 30_000, 60_000];
+/** How long close() waits for the last try of a write still failing. */
+export const WHOLE_STATE_LAST_TRY_MS = 2_000;
+
+/**
+ * Saves state that a caller keeps in memory and writes whole each time: OAuth clients and tokens,
+ * passkeys and their sessions. Those callers change their memory first, so a revocation is in force
+ * at once; a write that then fails leaves the file behind, and a restart would read it and bring the
+ * revoked credential back. So a failed write is tried again in the background until one lands, and
+ * once more at close() (the server is stopping: the next start reads the file). The caller is still
+ * told its write failed. Each try writes the state as it is at that moment, so any write that lands
+ * (a retry, or the caller's next change) carries every change before it and ends the retries.
+ */
+export class WholeStateWriter {
+  /** The next background try, while a write is failing. */
+  private retryTimer: NodeJS.Timeout | undefined;
+  /** A write failed and none has landed since. */
+  private unsaved = false;
+  /** Background tries failed since the last write that landed: picks the next pause. */
+  private failedTries = 0;
+  private closed = false;
+
+  constructor(
+    /** Writes the caller's whole state as it is when called. */
+    private readonly write: () => Promise<void>,
+    /** What the state is, for the log. */
+    private readonly what: string,
+    private readonly retryDelaysMs: readonly number[] = WHOLE_STATE_RETRY_DELAYS_MS,
+  ) {}
+
+  /** Writes now. A failure is thrown to the caller, and tried again in the background until a write lands. */
+  async save(): Promise<void> {
+    try {
+      await this.write();
+    } catch (err) {
+      this.unsaved = true;
+      this.retryLater();
+      throw err;
+    }
+    this.landed();
+  }
+
+  /**
+   * Stops the background tries, after one last try when a write is still failing, waited for at most
+   * `lastTryMs`. Writes asked for later are still made, but not tried again.
+   */
+  async close(lastTryMs = WHOLE_STATE_LAST_TRY_MS): Promise<void> {
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    if (!this.unsaved) return;
+    let timeout: NodeJS.Timeout | undefined;
+    const lastTry = this.write().then(
+      () => this.landed(),
+      (err: unknown) => console.error(`[config] ${this.what}: still not saved as the server stops:`, err),
+    );
+    await Promise.race([lastTry, new Promise<void>((resolve) => (timeout = setTimeout(resolve, lastTryMs)))]);
+    clearTimeout(timeout);
+  }
+
+  private retryLater(): void {
+    if (this.closed || this.retryTimer !== undefined) return;
+    const delay = this.retryDelaysMs[Math.min(this.failedTries, this.retryDelaysMs.length - 1)];
+    const timer = setTimeout(() => void this.retry(timer), delay);
+    timer.unref();
+    this.retryTimer = timer;
+  }
+
+  private async retry(timer: NodeJS.Timeout): Promise<void> {
+    if (this.retryTimer !== timer) return;
+    this.retryTimer = undefined;
+    try {
+      await this.write();
+    } catch (err) {
+      this.failedTries += 1;
+      console.error(`[config] ${this.what}: still not saved (try ${this.failedTries + 1} failed), trying again:`, err);
+      this.retryLater();
+      return;
+    }
+    console.error(`[config] ${this.what}: saved now.`);
+    this.landed();
+  }
+
+  private landed(): void {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.unsaved = false;
+    this.failedTries = 0;
   }
 }

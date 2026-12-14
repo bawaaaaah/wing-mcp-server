@@ -12,7 +12,7 @@ import {
 } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { AuthMiddleware } from "./auth.js";
-import type { ConfigStore } from "./config-store.js";
+import { WholeStateWriter, type ConfigStore } from "./config-store.js";
 import { bodyField, bodyString } from "./http-body.js";
 import { HttpError } from "./http-errors.js";
 import { createRateLimit } from "./rate-limit.js";
@@ -84,6 +84,8 @@ export interface PasskeyServiceOptions {
   /** Further origins allowed to run a ceremony — the Vite dev server, a remapped Docker port.
    * Each must be a localhost origin or an HTTPS one; anything else is ignored with a warning. */
   extraOrigins?: readonly string[];
+  /** The pauses before each new try of a write that failed (tests shorten them). */
+  saveRetryDelaysMs?: readonly number[];
 }
 
 /** Login options are reachable pre-auth: per source IP, at most this many per window. */
@@ -187,7 +189,9 @@ function summarize(passkey: StoredPasskey): PasskeySummary {
  * context, and an IP address can't be a WebAuthn RP ID).
  *
  * Passkeys and sessions are persisted through the config store, so neither a registered passkey nor
- * an open dashboard session is lost on restart.
+ * an open dashboard session is lost on restart. They change in memory first, then are written whole:
+ * a removal or a sign-out is in force at once, and its write, if it fails, is tried again until one
+ * lands (see WholeStateWriter), so that a restart does not bring them back.
  */
 export class PasskeyService {
   private readonly passkeys: StoredPasskey[];
@@ -195,12 +199,18 @@ export class PasskeyService {
   private readonly challenges = new Map<string, { purpose: "register" | "login"; expiresAt: number }>();
   private listeningPort: number | undefined;
   private readonly extraOrigins: string[];
+  private readonly writer: WholeStateWriter;
 
   constructor(
-    private readonly configStore: ConfigStore,
+    configStore: ConfigStore,
     private readonly publicUrl: URL,
     options: PasskeyServiceOptions = {},
   ) {
+    this.writer = new WholeStateWriter(
+      () => configStore.setPasskeyState({ credentials: this.passkeys, sessions: [...this.sessions.values()] }),
+      "Passkeys and their sessions",
+      options.saveRetryDelaysMs,
+    );
     const state = configStore.getPasskeyState();
     const field = (key: string): unknown =>
       state !== null && typeof state === "object" ? (state as Record<string, unknown>)[key] : undefined;
@@ -432,11 +442,16 @@ export class PasskeyService {
     };
   }
 
+  /**
+   * Stops retrying a write that failed, after one last try (bounded) — call on shutdown: the next
+   * start reads the file.
+   */
+  close(): Promise<void> {
+    return this.writer.close();
+  }
+
   private persist(): Promise<void> {
-    return this.configStore.setPasskeyState({
-      credentials: this.passkeys,
-      sessions: [...this.sessions.values()],
-    });
+    return this.writer.save();
   }
 }
 

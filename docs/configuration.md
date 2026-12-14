@@ -300,6 +300,16 @@ stat -c %a data/config.json    # 600
 Presets and mic calibrations (`data/presets/`, `data/mic-calibrations/`) contain no credentials and
 are left at the usual permissions.
 
+### A revocation whose write fails
+
+Removing a passkey, signing a passkey session out, and revoking an OAuth client or grant take effect
+at once, in memory; the file is written after. If that write fails (a full disk, a read-only mount),
+the request answers with the error, and the server writes the state again in the background — after
+1 s, 5 s, 30 s, then every minute, logging `still not saved` on stderr each time — until a write
+lands, and once more when it stops (waiting up to 2 s for it). **Until one lands, the file still holds
+the revoked credential, and a restart brings it back**: fix the disk before restarting, or revoke it
+again after the restart.
+
 ## Changing a persisted value
 
 Because the file wins over the environment, changing `WING_HOST`, `MCP_AUTH_TOKEN` or `PUBLIC_URL`

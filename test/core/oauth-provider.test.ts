@@ -1,7 +1,12 @@
 // WingOAuthProvider on its own, without the HTTP layer: the registration cap, refresh rotation's
 // single write, the RFC 8707 resource check, and loading persisted clients.
 
-import { InvalidTargetError, InvalidTokenError, TooManyRequestsError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import {
+  InvalidGrantError,
+  InvalidTargetError,
+  InvalidTokenError,
+  TooManyRequestsError,
+} from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { AuthorizationParams } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { expect } from "chai";
@@ -9,6 +14,7 @@ import type { Response } from "express";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { WingOAuthProvider } from "../../src/core/oauth.js";
 
@@ -51,14 +57,14 @@ describe("WingOAuthProvider", () => {
     provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE);
   });
 
-  afterEach(() => {
-    provider.close();
+  afterEach(async () => {
+    await provider.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   /** 1000 clients written to disk one by one would be slow and prove nothing more. */
-  function useInMemoryProvider(): void {
-    provider.close();
+  async function useInMemoryProvider(): Promise<void> {
+    await provider.close();
     provider = new WingOAuthProvider(AUTH_TOKEN, undefined, RESOURCE);
   }
 
@@ -72,7 +78,7 @@ describe("WingOAuthProvider", () => {
   }
 
   it("at the client cap, evicts the least recently used client without a live grant — never one that has one", async () => {
-    useInMemoryProvider();
+    await useInMemoryProvider();
     const approved = await provider.clientsStore.registerClient(clientInfo("approved"));
     const tokens = await grant(approved);
     for (let i = 1; i < 1000; i++) await provider.clientsStore.registerClient(clientInfo("idle-" + i));
@@ -87,7 +93,7 @@ describe("WingOAuthProvider", () => {
   });
 
   it("refuses to register when every client at the cap holds a live grant", async () => {
-    useInMemoryProvider();
+    await useInMemoryProvider();
     for (let i = 0; i < 1000; i++) {
       const client = await provider.clientsStore.registerClient(clientInfo("busy-" + i));
       await grant(client);
@@ -139,10 +145,10 @@ describe("WingOAuthProvider", () => {
       try {
         expect(await rejection(reloaded.verifyAccessToken(tokens.access_token))).to.be.instanceOf(InvalidTokenError);
       } finally {
-        reloaded.close();
+        await reloaded.close();
       }
     } finally {
-      other.close();
+      await other.close();
     }
   });
 
@@ -163,7 +169,116 @@ describe("WingOAuthProvider", () => {
     try {
       expect(reloaded.clientsStore.list().map((client) => client.client_id)).to.deep.equal(["good"]);
     } finally {
-      reloaded.close();
+      await reloaded.close();
     }
+  });
+
+  // A revocation is in force at once, in memory; writing it to the config file can still fail. The
+  // provider writes it again until a write lands, and once more at close(): otherwise a restart
+  // would read the file from before the revocation and bring the grant back.
+  describe("a revocation whose write fails", () => {
+    /** Makes the renames (the last step of each config write) numbered `failing`, from now on, fail. */
+    function failRenames(...failing: number[]): { restore: () => void } {
+      const rename = fs.promises.rename;
+      let calls = 0;
+      fs.promises.rename = async (from, to) => {
+        calls += 1;
+        if (failing.includes(calls)) throw new Error("disk full");
+        return rename(from, to);
+      };
+      return { restore: () => (fs.promises.rename = rename) };
+    }
+
+    async function reloadedProvider(): Promise<WingOAuthProvider> {
+      const reloadedStore = new ConfigStore({ filePath: path.join(dir, "config.json") });
+      await reloadedStore.load();
+      return new WingOAuthProvider(AUTH_TOKEN, reloadedStore, RESOURCE);
+    }
+
+    /** Until `done()` holds of the file (not of the store's getters, which read a write before it lands), for at most a second. */
+    async function onDisk(done: (server: { oauthClients?: Record<string, unknown>; oauthTokens?: unknown[] }) => boolean): Promise<void> {
+      const read = () => (JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8")) as { server: object }).server;
+      for (let i = 0; i < 100 && !done(read()); i++) await sleep(10);
+    }
+
+    let originalError: typeof console.error;
+    beforeEach(() => {
+      originalError = console.error;
+      console.error = () => undefined;
+    });
+    afterEach(() => {
+      console.error = originalError;
+    });
+
+    it("is in force at once and written again until it lands: a restart brings neither token of the grant back", async () => {
+      await provider.close();
+      provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [30] });
+      const client = await provider.clientsStore.registerClient(clientInfo("revoked"));
+      const tokens = await grant(client);
+      const failing = failRenames(1);
+      try {
+        expect(await rejection(provider.revokeToken(client, { token: tokens.access_token }))).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(await rejection(provider.verifyAccessToken(tokens.access_token)), "in force at once").to.be.instanceOf(InvalidTokenError);
+
+      await onDisk((server) => server.oauthTokens?.length === 0);
+      const reloaded = await reloadedProvider();
+      try {
+        expect(await rejection(reloaded.verifyAccessToken(tokens.access_token))).to.be.instanceOf(InvalidTokenError);
+        expect(await rejection(reloaded.exchangeRefreshToken(client, tokens.refresh_token as string))).to.be.instanceOf(InvalidGrantError);
+      } finally {
+        await reloaded.close();
+      }
+    });
+
+    it("a revoked client whose registration's write fails does not come back either", async () => {
+      await provider.close();
+      provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [30] });
+      const client = await provider.clientsStore.registerClient(clientInfo("cut-off"));
+      const tokens = await grant(client);
+      const failing = failRenames(2);
+      try {
+        expect(await rejection(provider.revokeClient("cut-off"))).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(provider.clientsStore.peekClient("cut-off"), "forgotten at once").to.equal(undefined);
+
+      await onDisk((server) => !("cut-off" in (server.oauthClients ?? {})));
+      const reloaded = await reloadedProvider();
+      try {
+        expect(reloaded.clientsStore.peekClient("cut-off")).to.equal(undefined);
+        expect(await rejection(reloaded.verifyAccessToken(tokens.access_token))).to.be.instanceOf(InvalidTokenError);
+      } finally {
+        await reloaded.close();
+      }
+    });
+
+    it("close() gives both writes still failing one last try", async () => {
+      await provider.close();
+      provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [10_000] });
+      const granted = await provider.clientsStore.registerClient(clientInfo("granted"));
+      const tokens = await grant(granted);
+      await provider.clientsStore.registerClient(clientInfo("registered"));
+      const failing = failRenames(1, 2);
+      try {
+        expect(await rejection(provider.revokeToken(granted, { token: tokens.refresh_token as string }))).to.be.instanceOf(Error);
+        expect(await rejection(provider.revokeClient("registered"))).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      await provider.close();
+
+      const reloaded = await reloadedProvider();
+      try {
+        expect(await rejection(reloaded.verifyAccessToken(tokens.access_token))).to.be.instanceOf(InvalidTokenError);
+        expect(reloaded.clientsStore.peekClient("registered")).to.equal(undefined);
+        expect(reloaded.clientsStore.peekClient("granted")).to.not.equal(undefined);
+      } finally {
+        await reloaded.close();
+      }
+    });
   });
 });

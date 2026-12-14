@@ -21,7 +21,7 @@ import {
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import { tokensMatch } from "./auth.js";
 import { bodyField, bodyString } from "./http-body.js";
-import type { ConfigStore } from "./config-store.js";
+import { WholeStateWriter, type ConfigStore } from "./config-store.js";
 import { PasskeyError, type PasskeyService } from "./passkeys.js";
 
 /**
@@ -67,14 +67,20 @@ function hashToken(token: string): string {
 class InMemoryClientsStore implements OAuthRegisteredClientsStore {
   /** Kept in least-recently-used-first order (in memory; a restart falls back to registration order). */
   private readonly clients = new Map<string, OAuthClientInformationFull>();
+  /** Writes the registrations whole; a write that fails (a revocation's too) is tried again. */
+  private readonly writer: WholeStateWriter | undefined;
 
   constructor(
-    private readonly configStore?: ConfigStore,
+    configStore?: ConfigStore,
     /** Whether a registration may be dropped to make room: only one nothing depends on. */
     private readonly isEvictable: (clientId: string) => boolean = () => true,
     /** Told about a registration evicted to make room, so anything left of it dies with it. */
     private readonly onEvicted?: (clientId: string) => void,
+    saveRetryDelaysMs?: readonly number[],
   ) {
+    this.writer =
+      configStore &&
+      new WholeStateWriter(() => configStore.setOAuthClients(Object.fromEntries(this.clients)), "OAuth clients", saveRetryDelaysMs);
     if (configStore) {
       for (const [clientId, raw] of Object.entries(configStore.getOAuthClients())) {
         const parsed = OAuthClientInformationFullSchema.safeParse(raw);
@@ -134,8 +140,13 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
     return true;
   }
 
+  /** Stops retrying a write that failed, after one last try. */
+  async close(): Promise<void> {
+    await this.writer?.close();
+  }
+
   private async persist(): Promise<void> {
-    await this.configStore?.setOAuthClients(Object.fromEntries(this.clients));
+    await this.writer?.save();
   }
 }
 
@@ -158,8 +169,12 @@ type StoredToken = z.infer<typeof storedTokenSchema>;
  */
 class OAuthTokenStore {
   private readonly tokens = new Map<string, StoredToken>();
+  /** Writes the token set whole; a write that fails (a revocation's too) is tried again. */
+  private readonly writer: WholeStateWriter | undefined;
 
-  constructor(private readonly configStore?: ConfigStore) {
+  constructor(configStore?: ConfigStore, saveRetryDelaysMs?: readonly number[]) {
+    this.writer =
+      configStore && new WholeStateWriter(() => configStore.setOAuthTokens([...this.tokens.values()]), "OAuth tokens", saveRetryDelaysMs);
     const raw = configStore?.getOAuthTokens();
     if (!Array.isArray(raw)) return;
     const now = Date.now();
@@ -288,8 +303,13 @@ class OAuthTokenStore {
     }
   }
 
+  /** Stops retrying a write that failed, after one last try. */
+  async close(): Promise<void> {
+    await this.writer?.close();
+  }
+
   private async persist(): Promise<void> {
-    await this.configStore?.setOAuthTokens([...this.tokens.values()]);
+    await this.writer?.save();
   }
 }
 
@@ -315,6 +335,11 @@ export interface OAuthClientSummary {
   lastTokenIssuedAt: string | null;
 }
 
+export interface WingOAuthProviderOptions {
+  /** The pauses before each new try of a client or token write that failed (tests shorten them). */
+  saveRetryDelaysMs?: readonly number[];
+}
+
 /**
  * A minimal OAuth 2.1 authorization server in front of /mcp, for the clients (most remote "web AI"
  * connectors) that require an OAuth flow and refuse to let a user paste a token. The user approves
@@ -336,20 +361,26 @@ export class WingOAuthProvider implements OAuthServerProvider {
     /** The protected resource (this server's /mcp URL). When given, an authorization request naming
      * another resource is refused, and a token bound to another resource is not accepted. */
     private readonly resourceServerUrl?: URL,
+    options: WingOAuthProviderOptions = {},
   ) {
-    this.tokens = new OAuthTokenStore(configStore);
+    this.tokens = new OAuthTokenStore(configStore, options.saveRetryDelaysMs);
     this.clientsStore = new InMemoryClientsStore(
       configStore,
       (clientId) => this.isEvictable(clientId),
       (clientId) => this.forgetInFlight(clientId),
+      options.saveRetryDelaysMs,
     );
     this.sweepTimer = setInterval(() => this.sweepExpired(), SWEEP_INTERVAL_MS);
     this.sweepTimer.unref();
   }
 
-  /** Stops the background sweep — call on shutdown. */
-  close(): void {
+  /**
+   * Stops the background sweep and the retries of a write that failed — call on shutdown. A revocation
+   * whose write is still failing gets one last try first (bounded), since the next start reads the file.
+   */
+  async close(): Promise<void> {
     clearInterval(this.sweepTimer);
+    await Promise.all([this.tokens.close(), this.clientsStore.close()]);
   }
 
   private sweepExpired(): void {
