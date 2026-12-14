@@ -19,7 +19,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, setBridgeSafes } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
-import { WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
+import { routingViewOfConfig, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { saveSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
@@ -29,6 +29,15 @@ const KEYS_A = BridgeProfileSchema.parse({ id: "keys", name: "Keys", match: { ip
 const DRUMS_A = BridgeProfileSchema.parse({ id: "drums", name: "Drums", match: { ip: "10.0.0.9" }, mode: "safes", console: "A" });
 /** Show mode on, the bridge on, a device routed to console B. */
 const SHOW_ROUTED_TO_B = { showMode: true, bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [MON_B] };
+
+/**
+ * `config` as a save leaves it: with the routing the bridge last ran with (lastActiveRoutingFor),
+ * its own while the bridge is on, else `previous`'s when that had it on.
+ */
+function asSaved(config: WingConfig, previous: WingConfig): WingConfig {
+  const ran = config.bridgeEnabled ? config : previous.bridgeEnabled ? previous : null;
+  return ran ? { ...config, bridgeLastActiveRouting: { ...routingViewOfConfig(ran) } } : config;
+}
 
 async function freeUdpPort(): Promise<number> {
   const socket = dgram.createSocket("udp4");
@@ -68,7 +77,8 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
     const ctx = (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
     const before = structuredClone(plugin.getConfig() as WingConfig);
     const expectSaved = (changes: Partial<WingConfig>): void => {
-      const expected = { ...before, ...changes };
+      // Nothing saved: the config the test gave; saved: with the routing the bridge last ran with.
+      const expected = Object.keys(changes).length === 0 ? before : asSaved({ ...before, ...changes }, before);
       expect(disk, "saved").to.deep.equal(expected);
       expect(plugin.getConfig(), "in force").to.deep.equal(expected);
     };

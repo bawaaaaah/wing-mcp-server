@@ -66,7 +66,7 @@ import { WingSyncOffNotSavedError, WingUnavailableError, WingValueError, type Wi
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext, type WingPluginOptions } from "../../../src/plugins/wing/wing-plugin.js";
-import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
+import { clearConfigChange, type ConfigGateSources, routingViewOfConfig, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
 import {
   configureSync,
   putSyncConfig,
@@ -179,7 +179,8 @@ async function withPlugin(initial: Record<string, unknown>, body: (rig: Rig) => 
     const before = structuredClone(plugin.getConfig() as WingConfig);
     const stored0 = disk;
     const expectSaved = (changes: Partial<WingConfig>): void => {
-      const expected = { ...before, ...changes };
+      // Nothing written yet: the config the test gave; written: with the routing the bridge last ran with.
+      const expected = disk === stored0 ? before : asSaved({ ...before, ...changes }, before);
       expect(plugin.getConfig(), "in force").to.deep.equal(expected);
       // Nothing written yet: the store still holds what the test gave it.
       if (disk === stored0) expect(changes, "nothing saved").to.deep.equal({});
@@ -255,6 +256,15 @@ async function withNextConnectHeld(body: (connect: { started: Promise<void>; rel
 type ToolHandler = (args: Record<string, unknown>, extra: unknown) => Promise<{ isError?: boolean; content: { text?: string }[] }>;
 
 /** The sync MCP tools' handlers, over `ctx`. */
+/**
+ * `config` as a save leaves it: with the routing the bridge last ran with (lastActiveRoutingFor),
+ * its own while the bridge is on, else `previous`'s when that had it on.
+ */
+function asSaved(config: WingConfig, previous: WingConfig): WingConfig {
+  const ran = config.bridgeEnabled ? config : previous.bridgeEnabled ? previous : null;
+  return ran ? { ...config, bridgeLastActiveRouting: { ...routingViewOfConfig(ran) } } : config;
+}
+
 function syncTools(ctx: WingPluginContext): Map<string, ToolHandler> {
   const tools = new Map<string, ToolHandler>();
   const server = { registerTool: (name: string, _config: unknown, handler: ToolHandler) => void tools.set(name, handler) } as unknown as McpServer;
@@ -1354,7 +1364,7 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
         await stopping;
         expect(Date.now() - startedAt, "bounded").to.be.within(90, 700);
         held.release();
-        await waitUntil(() => isDeepStrictEqual(stored(), { ...before, sync: SYNC_ON_OFF }));
+        await waitUntil(() => isDeepStrictEqual(stored(), asSaved({ ...before, sync: SYNC_ON_OFF }, before)));
         await sleep(100);
         expect(writeTimes(), "nothing else written").to.have.length(3);
         expect(await udpPortFree(before.bridgeOscPort), "nothing bound again").to.equal(true);
@@ -1379,7 +1389,7 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
         expect(refused, String(refused)).to.be.instanceOf(WingUnavailableError);
         expect((refused as Error).message).to.equal("The Wing plugin is stopping: this change was not saved.");
         expect(off, `a panic OFF too: ${String(off)}`).to.be.instanceOf(WingUnavailableError);
-        expect(stored(), "the save queued before stop()").to.deep.equal({ ...before, bridgeName: "x" });
+        expect(stored(), "the save queued before stop()").to.deep.equal(asSaved({ ...before, bridgeName: "x" }, before));
         expect(writeTimes()).to.have.length(1);
         expect(await udpPortFree(before.bridgeOscPort), "nothing bound again").to.equal(true);
       },

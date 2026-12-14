@@ -72,6 +72,7 @@ import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import {
   WingBridgeShowModeGateError,
   WingConfigChangedMeanwhileError,
+  routingViewOfConfig,
   WingSyncShowModeGateError,
   type BridgeRoutingGateOptions,
 } from "../../../src/plugins/wing/wing-show-mode.js";
@@ -1155,6 +1156,9 @@ describe("show-mode matrix: every path that saves a change", function () {
               const expected = structuredClone(live) as Json;
               if (to !== undefined) expected.showMode = to === "on";
               for (const [key, value] of expectation.saved) put(expected, key, value);
+              // The routing the bridge last ran with is recorded with every save (lastActiveRoutingFor).
+              const ran = (expected.bridgeEnabled === true ? expected : (live as WingConfig).bridgeEnabled ? live : null) as WingConfig | null;
+              if (ran) expected.bridgeLastActiveRouting = { ...routingViewOfConfig(ran) };
               expect(store.stored(), "persisted").to.deep.equal(expected);
               expect(plugin.getConfig(), "applied").to.deep.equal(expected);
             } else expect(store.stored(), "a sync run saves nothing").to.deep.equal(before);
