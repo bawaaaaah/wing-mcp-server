@@ -1,0 +1,1329 @@
+// Characterization matrix of show mode's config gates: every path that saves a config change, every
+// kind of change, show mode off / on / toggled in the same save, confirm absent / present. It pins
+// what the current code does, so the planned refactor (one registry of gates, a branded clearance
+// instead of the `syncSaved` / `bridgeConfirmed` booleans, a shared error base) cannot change a
+// refusal, a message, a status or a write without a red row here.
+//
+// Paths (the plan's numbering):
+//   P1 wing_sync_configure · P2 wing_sync_strip_set · P3 PUT /sync/config · P4 wing_sync_now ·
+//   P5 POST /sync/now · P6 wing_bridge_configure · P7 wing_bridge_set_profiles ·
+//   P8 wing_bridge_set_safes · P9 POST /bridge · P10 PUT/POST /bridge/safes ·
+//   P11 PUT/POST/DELETE /bridge/profiles · P12 generic PUT /api/plugins/wing/config ·
+//   P13 ctx.updateConfig(patch, opts) / plugin.setConfig(config, opts) and the tools built on them
+//   (box map, OSC mirror) · P14 plugin start · P15 the generic audible-tool wrapper.
+// Change kinds: K1 sync turned on · K2 master / direction · K3 peer host / port · K4 a strip starts,
+//   gains an edge or a scope · K5 narrowing or sync off · K6 console A's host changed with sync on ·
+//   K7 bridge default console · K8 profile added / console changed / criteria changed / removed /
+//   reordered · K9 bridge turned on with another routing than it last ran with · K10 console B moved
+//   while devices are routed to it · K11 unrelated (safes, box map, OSC mirror, a profile's name).
+//   Turning something OFF is never gated.
+//
+// Everything runs on a real WingPlugin (loopback mock console + meter simulator), its MCP tools
+// over an in-memory transport, and its HTTP routes through a real McpGatewayServer (auth, the
+// generic config route's 400 mapping). `existing` names a test elsewhere that already covers the
+// case, usually with a regex or a fake context (its rows end in "[E]" in the run): the rows here add
+// the exact text, the status and body shape, and the persistence check on the real plugin.
+//
+// Not gated today, pinned as such so that gating them is a visible decision: a stored config
+// applied at start (P14: there is no config reload), the bridge turned on in a process where it
+// never ran (no last routing to compare with: P6.K9-fresh, P12.K9-fresh), safes (P8, P10), and
+// turning anything off.
+//
+// ONE INTENDED BEHAVIOUR CHANGE in the refactor's step 2 (refactor plan, item 3, "behaviour changes"):
+// `ctx.updateConfig({ sync })` derives `syncSaved: "sync" in patch` today, so ANY caller that passes
+// a `sync` section skips the sync gate without having checked anything (no such caller exists in
+// src: the only one, saveSyncConfig, checks first). After step 2 only a ShowModeClearance issued by
+// the gate skips it. The rows asserting today's behaviour there are marked `// CHANGES IN STEP 2`:
+// the `updateConfig({ sync })` row is that change; the two rows next to it (setConfig's raw
+// `syncSaved` / `bridgeConfirmed` options and updateConfig's `{ bridgeConfirmed: true }`) are the
+// same change seen through the options it replaces. Every other row must stay green, unchanged.
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { expect } from "chai";
+import express, { type Router } from "express";
+import dgram from "node:dgram";
+import fs from "node:fs";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { ConfigStore, type ScopedConfigStore } from "../../../src/core/config-store.js";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { McpGatewayServer } from "../../../src/core/mcp-gateway-server.js";
+import type { McpPlugin, PluginHealth } from "../../../src/core/plugin.js";
+import {
+  configureBridge,
+  setBridgeProfiles,
+  setBridgeSafes,
+  WingBridge,
+  WingBridgeConfirmRequiredError,
+  WingBridgeShowModeGateError,
+  type BridgeRoutingGateOptions,
+} from "../../../src/plugins/wing/wing-bridge.js";
+import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingConfirmRequiredError, WingError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
+import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
+import { saveSyncConfig, WingSyncConfirmRequiredError, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { assertShowModeAllows } from "../../../src/plugins/wing/wing-write.js";
+import { WingMeterSimulator } from "./wing-meter-simulator.js";
+import { WingMockServer } from "./wing-mock-server.js";
+
+// ---------------------------------------------------------------------------------------------
+// The messages, byte for byte. Literal text on purpose: a refactor that rewords one fails here.
+// ---------------------------------------------------------------------------------------------
+
+type MessageId = "M1" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M5" | "M6" | "M7";
+
+/** `shown` is the reasons as the errors list them: "a; b" (the matrix rows stay under six reasons). */
+const MESSAGE: Record<MessageId, (shown: string) => string> = {
+  M1: (shown) =>
+    `Show mode is on and this sync change makes one console follow the other live (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M2a: (shown) =>
+    `Show mode is on and this config change makes one console follow the other live (${shown}). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host.`,
+  M2b: (shown) =>
+    `Show mode is on and this config change makes one console follow the other live (${shown}). Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config.`,
+  M3: (shown) =>
+    `Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M4a: (shown) =>
+    `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`,
+  M4b: (shown) =>
+    `Show mode is on and this config change moves bridged devices to another console (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
+  M5: () => "Show mode is on and this write is audible (/sync (strip writes on both consoles)). Confirm with the operator, then call again with confirm: true.",
+  M6: () => "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).",
+  M7: () => "Show mode is on and wing_channel_set_fader changes the sound. Confirm with the operator, then call again with confirm: true.",
+};
+
+/** The error class behind each config-gate message, and whether it carries `reasons`. */
+const MESSAGE_CLASS: Partial<Record<MessageId, abstract new (...args: never[]) => Error>> = {
+  M1: WingSyncConfirmRequiredError,
+  M2a: WingSyncShowModeGateError,
+  M2b: WingSyncShowModeGateError,
+  M3: WingBridgeConfirmRequiredError,
+  M4a: WingBridgeShowModeGateError,
+  M4b: WingBridgeShowModeGateError,
+};
+
+const SEVEN = ["r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+
+describe("show-mode matrix: the messages, byte for byte", () => {
+  const cases: { name: string; make: (reasons: string[]) => Error & { reasons: string[] }; one: string[]; oneText: string; sevenText: string; className: string; confirmable: boolean }[] = [
+    {
+      name: "M1 WingSyncConfirmRequiredError",
+      make: (r) => new WingSyncConfirmRequiredError(r),
+      one: ["turns sync on"],
+      oneText:
+        "Show mode is on and this sync change makes one console follow the other live (turns sync on). Confirm with the operator, then send it again with confirm: true.",
+      sevenText:
+        "Show mode is on and this sync change makes one console follow the other live (r1; r2; r3; r4; r5; … 2 more). Confirm with the operator, then send it again with confirm: true.",
+      className: "WingSyncConfirmRequiredError",
+      confirmable: true,
+    },
+    {
+      name: "M2a WingSyncShowModeGateError, console A's host only",
+      make: (r) => new WingSyncShowModeGateError(r),
+      one: ["console A host changed"],
+      oneText:
+        "Show mode is on and this config change makes one console follow the other live (console A host changed). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host.",
+      sevenText: "",
+      className: "WingSyncShowModeGateError",
+      confirmable: false,
+    },
+    {
+      name: "M2b WingSyncShowModeGateError",
+      make: (r) => new WingSyncShowModeGateError(r),
+      one: ["turns sync on"],
+      oneText:
+        "Show mode is on and this config change makes one console follow the other live (turns sync on). Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config.",
+      sevenText:
+        "Show mode is on and this config change makes one console follow the other live (r1; r2; r3; r4; r5; … 2 more). Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config.",
+      className: "WingSyncShowModeGateError",
+      confirmable: false,
+    },
+    {
+      name: "M3 WingBridgeConfirmRequiredError",
+      make: (r) => new WingBridgeConfirmRequiredError(r),
+      one: ["default console A -> B"],
+      oneText:
+        "Show mode is on and this bridge change moves devices to another console (default console A -> B). Confirm with the operator, then send it again with confirm: true.",
+      sevenText:
+        "Show mode is on and this bridge change moves devices to another console (r1; r2; r3; r4; r5; … 2 more). Confirm with the operator, then send it again with confirm: true.",
+      className: "WingBridgeConfirmRequiredError",
+      confirmable: true,
+    },
+    {
+      name: "M4a WingBridgeShowModeGateError, console A moving",
+      make: (r) => new WingBridgeShowModeGateError(r),
+      one: ["console A moved (10.0.0.1 -> 10.0.0.9) while devices are routed to it"],
+      oneText:
+        "Show mode is on and console A's address is changing while bridged devices are routed to it (console A moved (10.0.0.1 -> 10.0.0.9) while devices are routed to it). Turn show mode off or the bridge off to move console A, then turn it back on.",
+      sevenText: "",
+      className: "WingBridgeShowModeGateError",
+      confirmable: false,
+    },
+    {
+      name: "M4b WingBridgeShowModeGateError",
+      make: (r) => new WingBridgeShowModeGateError(r),
+      one: ["default console A -> B"],
+      oneText:
+        "Show mode is on and this config change moves bridged devices to another console (default console A -> B). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
+      sevenText:
+        "Show mode is on and this config change moves bridged devices to another console (r1; r2; r3; r4; r5; … 2 more). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
+      className: "WingBridgeShowModeGateError",
+      confirmable: false,
+    },
+  ];
+
+  for (const c of cases) {
+    it(`${c.name}: text with one reason${c.sevenText ? " and with seven" : ""}, name, reasons, class chain`, () => {
+      const one = c.make(c.one);
+      expect(one.message).to.equal(c.oneText);
+      expect(one.name).to.equal(c.className);
+      expect(one.reasons).to.deep.equal(c.one);
+      if (c.sevenText) expect(c.make(SEVEN).message).to.equal(c.sevenText);
+      expect(one).to.be.instanceOf(WingValueError).and.instanceOf(WingError);
+      // The generic route has no confirm: its refusals must never become a "send it again with confirm" 403.
+      if (c.confirmable) expect(one).to.be.instanceOf(WingConfirmRequiredError);
+      else expect(one).to.not.be.instanceOf(WingConfirmRequiredError);
+    });
+  }
+
+  it("the variant of M2 is chosen by the reasons: host-only gives M2a, anything else with it gives M2b", () => {
+    expect(new WingSyncShowModeGateError(["console A host changed", "console A host changed"]).message).to.equal(MESSAGE.M2a("console A host changed; console A host changed"));
+    expect(new WingSyncShowModeGateError(["console A host changed", "master A -> B"]).message).to.equal(MESSAGE.M2b("console A host changed; master A -> B"));
+  });
+
+  it("the variant of M4 is chosen by the reasons: any 'console A moved' gives M4a", () => {
+    const moved = "console A moved (a -> b) while devices are routed to it";
+    expect(new WingBridgeShowModeGateError(["default console A -> B", moved]).message).to.equal(MESSAGE.M4a(`default console A -> B; ${moved}`));
+  });
+
+  it("the builders above agree with the literal texts (a sanity check of the table itself)", () => {
+    for (const c of cases) {
+      const id = c.name.slice(0, c.name.indexOf(" ")) as MessageId;
+      expect(MESSAGE[id](c.one.join("; ")), id).to.equal(c.oneText);
+      expect(c.make(c.one), id).to.be.instanceOf(MESSAGE_CLASS[id]!);
+    }
+  });
+
+  it("M5 (assertShowModeAllows, wing_sync_now): five paths shown, then ', …'; a plain WingValueError", () => {
+    const ctx = { getConfig: () => ({ showMode: true }) } as unknown as WingPluginContext;
+    const thrown = (paths: string[]): Error => {
+      try {
+        assertShowModeAllows(ctx, paths, undefined);
+      } catch (err) {
+        return err as Error;
+      }
+      throw new Error("not refused");
+    };
+    expect(thrown(["/sync (strip writes on both consoles)"]).message).to.equal(MESSAGE.M5(""));
+    const six = thrown(["/a", "/b", "/c", "/d", "/e", "/f"]);
+    expect(six.message).to.equal("Show mode is on and this write is audible (/a, /b, /c, /d, /e, …). Confirm with the operator, then call again with confirm: true.");
+    expect(six).to.be.instanceOf(WingValueError).and.not.instanceOf(WingConfirmRequiredError);
+    expect(six.name).to.equal("WingValueError");
+    expect(() => assertShowModeAllows(ctx, ["/a"], true)).to.not.throw();
+    expect(() => assertShowModeAllows({ getConfig: () => ({ showMode: false }) } as unknown as WingPluginContext, ["/a"], undefined)).to.not.throw();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The rig: a real plugin per row, its tools, and its routes behind a real gateway.
+// ---------------------------------------------------------------------------------------------
+
+async function freeUdpPort(): Promise<number> {
+  const socket = dgram.createSocket("udp4");
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
+  const { port } = socket.address() as AddressInfo;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
+
+function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => WingConfig } {
+  let stored = initial;
+  return {
+    get: () => stored,
+    set: async (config: unknown) => {
+      stored = config;
+    },
+    stored: () => stored as WingConfig,
+  };
+}
+
+/**
+ * The gateway is built once, with its plugin list fixed; this stands in for "the wing plugin" and
+ * forwards to the WingPlugin of the current row, its routes included. It also keeps the error the
+ * generic config route got, to check its class (the route itself answers 400 with the text only).
+ */
+class CurrentWingPlugin implements McpPlugin {
+  readonly id = "wing";
+  readonly name = "WING (show-mode matrix)";
+  plugin: WingPlugin | null = null;
+  lastSetConfigError: unknown = undefined;
+  private router: Router = express.Router();
+
+  use(plugin: WingPlugin): void {
+    this.plugin = plugin;
+    this.lastSetConfigError = undefined;
+    const router = express.Router();
+    plugin.registerHttpRoutes(router);
+    this.router = router;
+  }
+  private get current(): WingPlugin {
+    if (!this.plugin) throw new Error("no plugin booted");
+    return this.plugin;
+  }
+  async start(): Promise<void> {}
+  async stop(): Promise<void> {}
+  getHealth(): Promise<PluginHealth> {
+    return this.current.getHealth();
+  }
+  registerTools(server: McpServer): void {
+    this.current.registerTools(server);
+  }
+  getConfigSchema(): object {
+    return this.current.getConfigSchema();
+  }
+  getConfig(): unknown {
+    return this.current.getConfig();
+  }
+  async setConfig(config: unknown): Promise<void> {
+    try {
+      await this.current.setConfig(config);
+    } catch (err) {
+      this.lastSetConfigError = err;
+      throw err;
+    }
+  }
+  registerHttpRoutes(router: Router): void {
+    router.use((req, res, next) => this.router(req, res, next));
+  }
+}
+
+const AUTH = "show-mode-matrix-token";
+
+// ---- fixtures -------------------------------------------------------------------------------
+
+const SYNC_ON = {
+  enabled: true,
+  peerHost: "10.0.0.2",
+  peerOscPort: 2223,
+  master: "A",
+  direction: "toSlave",
+  scopes: ["eq"],
+  syncAll: false,
+  strips: [{ kind: "ch", a: 1, direction: "inherit", scopes: "inherit" }],
+} as const;
+const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
+const MON_B = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" } as const;
+const KEYS_A = { id: "keys", name: "Keys", match: { ip: "10.0.0.8" }, mode: "safes", console: "A" } as const;
+const DRUMS_A = { id: "drums", name: "Drums", match: { ip: "10.0.0.9" }, mode: "safes", console: "A" } as const;
+/** The bridge on, a device routed to console B (sync off: B is only the bridge's second console). */
+const ROUTED_TO_B = { bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [MON_B] };
+const BRIDGE_ON = { bridgeEnabled: true, sync: SYNC_OFF };
+
+// ---- rows -----------------------------------------------------------------------------------
+
+type Json = Record<string, unknown>;
+type Show = "off" | "on" | "off->on" | "on->off";
+/** How `confirm` rides: absent, `confirm: true` where the path takes it, a string, or the query. */
+type Confirm = "absent" | "true" | 'string "true"' | "?confirm=1" | "?confirm=true" | "?confirm=yes";
+
+type Send =
+  | { kind: "tool"; name: string; args: Json }
+  | { kind: "http"; method: "PUT" | "POST" | "DELETE"; route: string; body?: Json }
+  /** P12: PUT /api/plugins/wing/config with the stored config edited. */
+  | { kind: "generic"; edit: (c: WingConfig) => Json }
+  /** P13: the plugin context's updateConfig, with whatever options are given. */
+  | { kind: "update"; patch: (c: WingConfig) => Json; opts?: unknown }
+  /** P13: plugin.setConfig with internal options. */
+  | { kind: "setConfig"; edit: (c: WingConfig) => Json; opts: unknown };
+
+type Expect =
+  | { saved: [string, unknown][] }
+  /** wing_sync_now / POST /sync/now: went past the gate (the report itself is not the point). */
+  | { ran: true }
+  | { refused: MessageId; reasons: string[] };
+
+interface Column {
+  show: Show;
+  confirm: Confirm;
+  expect: Expect;
+  /** Marks a row whose expectation the refactor's step 2 changes on purpose (see the header). */
+  changesInStep2?: true;
+}
+
+interface Case {
+  id: string;
+  path: string;
+  change: string;
+  /** Stored config at boot, laid over the base (show mode comes from the column). */
+  given: Json;
+  /** Run before the row, confirmed, to reach a state a boot cannot give (the bridge's last routing). */
+  prepare?: Send[];
+  send: Send;
+  columns: Column[];
+  /** E: an existing test elsewhere already covers this case (where, and how loosely). */
+  existing?: string;
+}
+
+const saved = (...pairs: [string, unknown][]): Expect => ({ saved: pairs });
+const refused = (message: MessageId, ...reasons: string[]): Expect => ({ refused: message, reasons });
+const RAN: Expect = { ran: true };
+const off = (outcome: Expect): Column => ({ show: "off", confirm: "absent", expect: outcome });
+const on = (outcome: Expect): Column => ({ show: "on", confirm: "absent", expect: outcome });
+const onConfirmed = (outcome: Expect): Column => ({ show: "on", confirm: "true", expect: outcome });
+const at = (show: Show, confirm: Confirm, outcome: Expect): Column => ({ show, confirm, expect: outcome });
+
+const tool = (name: string, args: Json): Send => ({ kind: "tool", name, args });
+const http = (method: "PUT" | "POST" | "DELETE", route: string, body?: Json): Send => ({ kind: "http", method, route, ...(body ? { body } : {}) });
+const generic = (edit: (c: WingConfig) => Json): Send => ({ kind: "generic", edit });
+const withSync = (c: WingConfig, sync: Json): Json => ({ ...c, sync: { ...c.sync, ...sync } });
+
+const CONSOLE_B_MOVED = "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it";
+const CONSOLE_A_CLEARED = "console A moved (127.0.0.1 -> none) while devices are routed to it";
+
+const CASES: Case[] = [
+  // ---- P1 wing_sync_configure -------------------------------------------------------------------
+  {
+    id: "P1.K1", path: "P1 wing_sync_configure", change: "K1 sync turned on",
+    given: { sync: SYNC_OFF }, send: tool("wing_sync_configure", { enabled: true }),
+    columns: [off(saved(["sync.enabled", true])), on(refused("M1", "turns sync on")), onConfirmed(saved(["sync.enabled", true]))],
+    existing: "wing-sync-api.test.ts:164 (fake ctx, /Show mode is on/)",
+  },
+  {
+    id: "P1.K2a", path: "P1 wing_sync_configure", change: "K2 master changed (the strip's toSlave edge flips)",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_configure", { master: "B" }),
+    columns: [off(saved(["sync.master", "B"])), on(refused("M1", "master A -> B", "ch 1 gains B->A")), onConfirmed(saved(["sync.master", "B"]))],
+    existing: "wing-sync-api.test.ts:164 (regex)",
+  },
+  {
+    id: "P1.K2b", path: "P1 wing_sync_configure", change: "K2 direction changed (the inheriting strip gains an edge)",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_configure", { direction: "both" }),
+    columns: [
+      off(saved(["sync.direction", "both"])),
+      on(refused("M1", "direction toSlave -> both", "ch 1 gains B->A")),
+      onConfirmed(saved(["sync.direction", "both"])),
+    ],
+    existing: "wing-sync-api.test.ts:164 (regex)",
+  },
+  {
+    id: "P1.K3", path: "P1 wing_sync_configure", change: "K3 peer host changed",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_configure", { peerHost: "10.0.0.3" }),
+    columns: [
+      off(saved(["sync.peerHost", "10.0.0.3"])),
+      on(refused("M1", "peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)")),
+      onConfirmed(saved(["sync.peerHost", "10.0.0.3"])),
+    ],
+    existing: "wing-sync-api.test.ts:164 (regex)",
+  },
+  {
+    id: "P1.K4", path: "P1 wing_sync_configure", change: "K4 a global scope widened",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_configure", { scopes: ["eq", "fader"] }),
+    columns: [off(saved(["sync.scopes", ["eq", "fader"]])), on(refused("M1", "ch 1 gains fader")), onConfirmed(saved(["sync.scopes", ["eq", "fader"]]))],
+    existing: "wing-sync-api.test.ts:164 (regex)",
+  },
+  {
+    id: "P1.K5a", path: "P1 wing_sync_configure", change: "K5 scopes narrowed",
+    given: { sync: { ...SYNC_ON, scopes: ["eq", "dyn"] } }, send: tool("wing_sync_configure", { scopes: ["eq"] }),
+    columns: [off(saved(["sync.scopes", ["eq"]])), on(saved(["sync.scopes", ["eq"]])), onConfirmed(saved(["sync.scopes", ["eq"]]))],
+    existing: "wing-sync-api.test.ts:164 (partly)",
+  },
+  {
+    id: "P1.K5b", path: "P1 wing_sync_configure", change: "K5 sync turned off (never gated)",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: tool("wing_sync_configure", { enabled: false }),
+    columns: [off(saved(["sync.enabled", false])), on(saved(["sync.enabled", false])), onConfirmed(saved(["sync.enabled", false]))],
+    existing: "wing-sync-api.test.ts:164 (fake ctx, no bridge)",
+  },
+  {
+    id: "P1.K10", path: "P1 wing_sync_configure", change: "K10 console B moved while a device is routed to it (sync off): the SYNC error class",
+    given: ROUTED_TO_B, send: tool("wing_sync_configure", { peerHost: "10.0.0.3" }),
+    columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(saved(["sync.peerHost", "10.0.0.3"]))],
+    existing: "wing-plugin-bridge-config.test.ts:274 (/console B moved/)",
+  },
+  {
+    id: "P1.K3+K10", path: "P1 wing_sync_configure", change: "K3 + K10 peer changed with sync on and a device on B: sync reasons first, then bridge ones",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: tool("wing_sync_configure", { peerHost: "10.0.0.3" }),
+    columns: [on(refused("M1", "peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", CONSOLE_B_MOVED)), onConfirmed(saved(["sync.peerHost", "10.0.0.3"]))],
+  },
+
+  // ---- P2 wing_sync_strip_set -------------------------------------------------------------------
+  {
+    id: "P2.K4a", path: "P2 wing_sync_strip_set", change: "K4 a strip starts syncing",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_strip_set", { kind: "ch", a: 2 }),
+    columns: [off(saved(["sync.strips.1.a", 2])), on(refused("M1", "ch 2 starts syncing to ch 2")), onConfirmed(saved(["sync.strips.1.a", 2]))],
+    existing: "wing-sync-api.test.ts:164 (regex)",
+  },
+  {
+    id: "P2.K4b", path: "P2 wing_sync_strip_set", change: "K4 a strip remapped to another strip of B",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_strip_set", { kind: "ch", a: 1, b: 5 }),
+    columns: [off(saved(["sync.strips.0.b", 5])), on(refused("M1", "ch 1 starts syncing to ch 5")), onConfirmed(saved(["sync.strips.0.b", 5]))],
+  },
+  {
+    id: "P2.K4c", path: "P2 wing_sync_strip_set", change: "K4 a strip gains an edge",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_strip_set", { kind: "ch", a: 1, direction: "both" }),
+    columns: [off(saved(["sync.strips.0.direction", "both"])), on(refused("M1", "ch 1 gains B->A")), onConfirmed(saved(["sync.strips.0.direction", "both"]))],
+  },
+  {
+    id: "P2.K4d", path: "P2 wing_sync_strip_set", change: "K4 a strip gains a scope",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_strip_set", { kind: "ch", a: 1, scopes: ["eq", "fader"] }),
+    columns: [off(saved(["sync.strips.0.scopes", ["eq", "fader"]])), on(refused("M1", "ch 1 gains fader")), onConfirmed(saved(["sync.strips.0.scopes", ["eq", "fader"]]))],
+    existing: "wing-sync-api.test.ts:164 (regex)",
+  },
+  {
+    id: "P2.K5", path: "P2 wing_sync_strip_set", change: "K5 a strip removed",
+    given: { sync: SYNC_ON }, send: tool("wing_sync_strip_set", { kind: "ch", a: 1, remove: true }),
+    columns: [off(saved(["sync.strips", []])), on(saved(["sync.strips", []])), onConfirmed(saved(["sync.strips", []]))],
+    existing: "wing-sync-api.test.ts:164",
+  },
+
+  // ---- P3 PUT /sync/config -----------------------------------------------------------------------
+  {
+    id: "P3.K1", path: "P3 PUT /sync/config", change: "K1 sync turned on (with a strip)",
+    given: { sync: SYNC_OFF }, send: http("PUT", "/sync/config", { ...SYNC_ON }),
+    columns: [
+      off(saved(["sync.enabled", true])),
+      on(refused("M1", "turns sync on", "ch 1 starts syncing to ch 1")),
+      onConfirmed(saved(["sync.enabled", true])),
+      at("on", 'string "true"', refused("M1", "turns sync on", "ch 1 starts syncing to ch 1")),
+    ],
+    existing: "wing-sync-api.test.ts:288 (fake ctx, regex); the string confirm is new",
+  },
+  {
+    id: "P3.K2", path: "P3 PUT /sync/config", change: "K2 master changed (the strip's toSlave edge flips)",
+    given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { ...SYNC_ON, master: "B" }),
+    columns: [off(saved(["sync.master", "B"])), on(refused("M1", "master A -> B", "ch 1 gains B->A")), onConfirmed(saved(["sync.master", "B"]))],
+  },
+  {
+    id: "P3.K3", path: "P3 PUT /sync/config", change: "K3 peer port changed",
+    given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { ...SYNC_ON, peerOscPort: 2224 }),
+    columns: [off(saved(["sync.peerOscPort", 2224])), on(refused("M1", "peer changed (10.0.0.2:2223 -> 10.0.0.2:2224)")), onConfirmed(saved(["sync.peerOscPort", 2224]))],
+  },
+  {
+    id: "P3.K4", path: "P3 PUT /sync/config", change: "K4 a strip added",
+    given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { ...SYNC_ON, strips: [...SYNC_ON.strips, { kind: "aux", a: 2, direction: "inherit", scopes: "inherit" }] }),
+    columns: [off(saved(["sync.strips.1.kind", "aux"])), on(refused("M1", "aux 2 starts syncing to aux 2")), onConfirmed(saved(["sync.strips.1.kind", "aux"]))],
+  },
+  {
+    id: "P3.K10", path: "P3 PUT /sync/config", change: "K10 console B moved while a device is routed to it",
+    given: ROUTED_TO_B, send: http("PUT", "/sync/config", { ...SYNC_OFF, peerHost: "10.0.0.3" }),
+    columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(saved(["sync.peerHost", "10.0.0.3"]))],
+  },
+  {
+    id: "P3.K5a", path: "P3 PUT /sync/config", change: "K5 a bare { enabled: false } (the panic switch)",
+    given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { enabled: false }),
+    columns: [off(saved(["sync.enabled", false], ["sync.peerHost", "10.0.0.2"])), on(saved(["sync.enabled", false], ["sync.strips.0.a", 1]))],
+    existing: "wing-sync-api.test.ts:307 (show off)",
+  },
+  {
+    id: "P3.K5b", path: "P3 PUT /sync/config", change: "K5 { enabled: false } with an invalid field: turned off anyway",
+    given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { enabled: false, scopes: [] }),
+    columns: [off(saved(["sync.enabled", false], ["sync.scopes", ["eq"]])), on(saved(["sync.enabled", false], ["sync.scopes", ["eq"]])), onConfirmed(saved(["sync.enabled", false]))],
+    existing: "wing-sync-live.test.ts:891 (saveSyncConfig, show off)",
+  },
+
+  // ---- P4 wing_sync_now, P5 POST /sync/now (audible-write rule, not a config gate) ----------------
+  {
+    id: "P4", path: "P4 wing_sync_now", change: "a real run",
+    given: { sync: SYNC_OFF }, send: tool("wing_sync_now", {}),
+    columns: [off(RAN), on(refused("M5")), onConfirmed(RAN)],
+    existing: "wing-sync-api.test.ts:146 (regex)",
+  },
+  {
+    id: "P4.dry", path: "P4 wing_sync_now", change: "a dry run",
+    given: { sync: SYNC_OFF }, send: tool("wing_sync_now", { dryRun: true }),
+    columns: [off(RAN), on(RAN)],
+    existing: "wing-sync-api.test.ts:146",
+  },
+  {
+    id: "P5", path: "P5 POST /sync/now", change: "a real run: 403 WITHOUT a reasons key",
+    given: { sync: SYNC_OFF }, send: http("POST", "/sync/now", {}),
+    columns: [off(RAN), on(refused("M6")), onConfirmed(RAN)],
+    existing: "wing-sync-api.test.ts:373 (status only)",
+  },
+  {
+    id: "P5.dry", path: "P5 POST /sync/now", change: "a dry run",
+    given: { sync: SYNC_OFF }, send: http("POST", "/sync/now", { dryRun: true }),
+    columns: [off(RAN), on(RAN)],
+    existing: "wing-sync-api.test.ts:373",
+  },
+
+  // ---- P6 wing_bridge_configure, P9 POST /bridge ------------------------------------------------
+  {
+    id: "P6.K7", path: "P6 wing_bridge_configure", change: "K7 default console A -> B",
+    given: BRIDGE_ON, send: tool("wing_bridge_configure", { defaultConsole: "B" }),
+    columns: [off(saved(["bridgeDefaultConsole", "B"])), on(refused("M3", "default console A -> B")), onConfirmed(saved(["bridgeDefaultConsole", "B"]))],
+  },
+  {
+    id: "P6.K9", path: "P6 wing_bridge_configure", change: "K9 turned back on with another routing than it last ran with",
+    given: ROUTED_TO_B,
+    prepare: [tool("wing_bridge_configure", { enabled: false }), tool("wing_bridge_set_profiles", { profiles: [{ ...MON_B, console: "A" }] })],
+    send: tool("wing_bridge_configure", { enabled: true }),
+    columns: [
+      off(saved(["bridgeEnabled", true])),
+      on(refused("M3", "bridge turned on with a routing other than the one it last ran with", 'profile "Monitors" console B -> A')),
+      onConfirmed(saved(["bridgeEnabled", true])),
+    ],
+    existing: "wing-plugin-bridge-config.test.ts:278 (regex)",
+  },
+  {
+    id: "P6.K9-fresh", path: "P6 wing_bridge_configure", change: "bridge turned on in a process where it never ran, devices routed to B: not gated (no last routing)",
+    given: { ...ROUTED_TO_B, bridgeEnabled: false }, send: tool("wing_bridge_configure", { enabled: true }),
+    columns: [off(saved(["bridgeEnabled", true])), on(saved(["bridgeEnabled", true]))],
+  },
+  {
+    id: "P6.off", path: "P6 wing_bridge_configure", change: "bridge turned off with devices on B (never gated)",
+    given: ROUTED_TO_B, send: tool("wing_bridge_configure", { enabled: false }),
+    columns: [off(saved(["bridgeEnabled", false])), on(saved(["bridgeEnabled", false])), onConfirmed(saved(["bridgeEnabled", false]))],
+  },
+  {
+    id: "P6.K11", path: "P6 wing_bridge_configure", change: "K11 the bridge's name, devices on B",
+    given: ROUTED_TO_B, send: tool("wing_bridge_configure", { name: "FOH" }),
+    columns: [off(saved(["bridgeName", "FOH"])), on(saved(["bridgeName", "FOH"])), onConfirmed(saved(["bridgeName", "FOH"]))],
+  },
+  {
+    id: "P9.K7", path: "P9 POST /bridge", change: "K7 default console A -> B",
+    given: BRIDGE_ON, send: http("POST", "/bridge", { defaultConsole: "B" }),
+    columns: [
+      off(saved(["bridgeDefaultConsole", "B"])),
+      on(refused("M3", "default console A -> B")),
+      onConfirmed(saved(["bridgeDefaultConsole", "B"])),
+      // POST /bridge reads confirm from the body only.
+      at("on", "?confirm=1", refused("M3", "default console A -> B")),
+    ],
+    existing: "wing-http-routes.test.ts:425-432 (fake ctx, status only)",
+  },
+  {
+    id: "P9.off", path: "P9 POST /bridge", change: "bridge turned off with devices on B (never gated)",
+    given: ROUTED_TO_B, send: http("POST", "/bridge", { enabled: false }),
+    columns: [on(saved(["bridgeEnabled", false]))],
+  },
+
+  // ---- P7 wing_bridge_set_profiles, P11 /bridge/profiles ------------------------------------------
+  {
+    id: "P7.K8a", path: "P7 wing_bridge_set_profiles", change: "K8 a profile added on B",
+    given: BRIDGE_ON, send: tool("wing_bridge_set_profiles", { profiles: [MON_B] }),
+    columns: [off(saved(["bridgeProfiles.0.console", "B"])), on(refused("M3", 'new profile "Monitors" on console B')), onConfirmed(saved(["bridgeProfiles.0.console", "B"]))],
+    existing: "wing-plugin-bridge-config.test.ts:256 (regex)",
+  },
+  {
+    id: "P7.K8b", path: "P7 wing_bridge_set_profiles", change: "K8 a profile's console B -> A",
+    given: ROUTED_TO_B, send: tool("wing_bridge_set_profiles", { mode: "upsert", profiles: [{ ...MON_B, console: "A" }] }),
+    columns: [off(saved(["bridgeProfiles.0.console", "A"])), on(refused("M3", 'profile "Monitors" console B -> A')), onConfirmed(saved(["bridgeProfiles.0.console", "A"]))],
+  },
+  {
+    id: "P7.K8c", path: "P7 wing_bridge_set_profiles", change: "K8 a B profile's criteria changed",
+    given: ROUTED_TO_B, send: tool("wing_bridge_set_profiles", { mode: "upsert", profiles: [{ ...MON_B, match: { ip: "10.0.0.17" } }] }),
+    columns: [
+      off(saved(["bridgeProfiles.0.match.ip", "10.0.0.17"])),
+      on(refused("M3", 'profile "Monitors" now matches other devices (console B)')),
+      onConfirmed(saved(["bridgeProfiles.0.match.ip", "10.0.0.17"])),
+    ],
+  },
+  {
+    id: "P7.K8d", path: "P7 wing_bridge_set_profiles", change: "K8 a B profile removed",
+    given: ROUTED_TO_B, send: tool("wing_bridge_set_profiles", { mode: "remove", ids: ["mon"] }),
+    columns: [
+      off(saved(["bridgeProfiles", []])),
+      on(refused("M3", `profile "Monitors" removed: its devices go from console B to another profile's or A`)),
+      onConfirmed(saved(["bridgeProfiles", []])),
+    ],
+  },
+  {
+    id: "P7.K8e", path: "P7 wing_bridge_set_profiles", change: "K8 profiles reordered, one on B",
+    given: { ...ROUTED_TO_B, bridgeProfiles: [MON_B, KEYS_A] }, send: tool("wing_bridge_set_profiles", { profiles: [KEYS_A, MON_B] }),
+    columns: [
+      off(saved(["bridgeProfiles.0.id", "keys"])),
+      on(refused("M3", "profiles reordered: a tie between equally specific profiles may now go the other way")),
+      onConfirmed(saved(["bridgeProfiles.0.id", "keys"])),
+    ],
+  },
+  {
+    id: "P7.K11", path: "P7 wing_bridge_set_profiles", change: "K11 a B profile renamed",
+    given: ROUTED_TO_B, send: tool("wing_bridge_set_profiles", { mode: "upsert", profiles: [{ ...MON_B, name: "Monitor desk" }] }),
+    columns: [off(saved(["bridgeProfiles.0.name", "Monitor desk"])), on(saved(["bridgeProfiles.0.name", "Monitor desk"]))],
+    existing: "wing-plugin-bridge-config.test.ts:264",
+  },
+  {
+    id: "P7.K8-A-only", path: "P7 wing_bridge_set_profiles", change: "K8 a profile added with every device on A before and after: nobody moves console",
+    given: { ...BRIDGE_ON, bridgeProfiles: [KEYS_A] }, send: tool("wing_bridge_set_profiles", { mode: "upsert", profiles: [DRUMS_A] }),
+    columns: [off(saved(["bridgeProfiles.1.id", "drums"])), on(saved(["bridgeProfiles.1.id", "drums"]))],
+  },
+  {
+    id: "P11.PUT.K8a", path: "P11 PUT /bridge/profiles", change: "K8 a profile added on B",
+    given: BRIDGE_ON, send: http("PUT", "/bridge/profiles", { profiles: [MON_B] }),
+    columns: [
+      off(saved(["bridgeProfiles.0.console", "B"])),
+      on(refused("M3", 'new profile "Monitors" on console B')),
+      onConfirmed(saved(["bridgeProfiles.0.console", "B"])),
+      // PUT reads confirm from the body only.
+      at("on", "?confirm=1", refused("M3", 'new profile "Monitors" on console B')),
+    ],
+  },
+  {
+    id: "P11.POST.K8a", path: "P11 POST /bridge/profiles", change: "K8 a profile added on B",
+    given: BRIDGE_ON, send: http("POST", "/bridge/profiles", { ...MON_B }),
+    columns: [
+      off(saved(["bridgeProfiles.0.console", "B"])),
+      on(refused("M3", 'new profile "Monitors" on console B')),
+      onConfirmed(saved(["bridgeProfiles.0.console", "B"])),
+      at("on", "?confirm=1", saved(["bridgeProfiles.0.console", "B"])),
+      at("on", "?confirm=true", saved(["bridgeProfiles.0.console", "B"])),
+      at("on", "?confirm=yes", refused("M3", 'new profile "Monitors" on console B')),
+    ],
+    existing: "wing-http-routes.test.ts:425-429 (fake ctx, status only)",
+  },
+  {
+    id: "P11.DELETE.K8d", path: "P11 DELETE /bridge/profiles/:id", change: "K8 a B profile removed",
+    given: ROUTED_TO_B, send: http("DELETE", "/bridge/profiles/mon"),
+    columns: [
+      off(saved(["bridgeProfiles", []])),
+      on(refused("M3", `profile "Monitors" removed: its devices go from console B to another profile's or A`)),
+      at("on", "?confirm=1", saved(["bridgeProfiles", []])),
+      at("on", "?confirm=true", saved(["bridgeProfiles", []])),
+      at("on", "?confirm=yes", refused("M3", `profile "Monitors" removed: its devices go from console B to another profile's or A`)),
+    ],
+    existing: "wing-http-routes.test.ts:435-436 (fake ctx, ?confirm=1 status only)",
+  },
+
+  // ---- P8 wing_bridge_set_safes, P10 /bridge/safes (no confirm parameter; never gated) ----------------
+  {
+    id: "P8.K11", path: "P8 wing_bridge_set_safes", change: "K11 safes, devices on B",
+    given: ROUTED_TO_B, send: tool("wing_bridge_set_safes", { ch: [1] }),
+    columns: [off(saved(["bridgeSafes.ch", [1]])), on(saved(["bridgeSafes.ch", [1]]))],
+  },
+  {
+    id: "P10.PUT.K11", path: "P10 PUT /bridge/safes", change: "K11 safes, devices on B",
+    given: ROUTED_TO_B, send: http("PUT", "/bridge/safes", { ch: [2] }),
+    columns: [off(saved(["bridgeSafes.ch", [2]])), on(saved(["bridgeSafes.ch", [2]]))],
+  },
+  {
+    id: "P10.POST.K11", path: "P10 POST /bridge/safes", change: "K11 safes added, devices on B",
+    given: ROUTED_TO_B, send: http("POST", "/bridge/safes", { bus: [3] }),
+    columns: [on(saved(["bridgeSafes.bus", [3]]))],
+  },
+
+  // ---- P12 the generic config route: no confirm exists (a `confirm` key changes nothing) ------------
+  {
+    id: "P12.K1", path: "P12 PUT /config", change: "K1 sync turned on",
+    given: { sync: SYNC_OFF }, send: generic((c) => withSync(c, { enabled: true })),
+    columns: [off(saved(["sync.enabled", true])), on(refused("M2b", "turns sync on")), at("on", "true", refused("M2b", "turns sync on"))],
+  },
+  {
+    id: "P12.K2", path: "P12 PUT /config", change: "K2 master changed (the strip's toSlave edge flips)",
+    given: { sync: SYNC_ON }, send: generic((c) => withSync(c, { master: "B" })),
+    columns: [off(saved(["sync.master", "B"])), on(refused("M2b", "master A -> B", "ch 1 gains B->A"))],
+  },
+  {
+    id: "P12.K3", path: "P12 PUT /config", change: "K3 peer host changed",
+    given: { sync: SYNC_ON }, send: generic((c) => withSync(c, { peerHost: "10.0.0.3" })),
+    columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M2b", "peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)"))],
+  },
+  {
+    id: "P12.K4", path: "P12 PUT /config", change: "K4 a strip added",
+    given: { sync: SYNC_ON },
+    send: generic((c) => withSync(c, { strips: [...(c.sync?.strips ?? []), { kind: "ch", a: 2, direction: "inherit", scopes: "inherit" }] })),
+    columns: [off(saved(["sync.strips.1.a", 2])), on(refused("M2b", "ch 2 starts syncing to ch 2")), at("on", "true", refused("M2b", "ch 2 starts syncing to ch 2"))],
+    existing: "wing-sync-live.test.ts:915 (regex)",
+  },
+  {
+    id: "P12.K5", path: "P12 PUT /config", change: "K5 sync turned off",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: generic((c) => withSync(c, { enabled: false })),
+    columns: [off(saved(["sync.enabled", false])), on(saved(["sync.enabled", false]))],
+    existing: "wing-sync-live.test.ts:915",
+  },
+  {
+    id: "P12.K6", path: "P12 PUT /config", change: "K6 console A's host changed (cleared) with sync on",
+    given: { sync: SYNC_ON }, send: generic((c) => ({ ...c, host: "" })),
+    columns: [off(saved(["host", ""])), on(refused("M2a", "console A host changed"))],
+    existing: "wing-sync-live.test.ts:915 (regex)",
+  },
+  {
+    id: "P12.K6+K2", path: "P12 PUT /config", change: "K6 + K2 host and master in one save: M2b, not the host-only text",
+    given: { sync: SYNC_ON }, send: generic((c) => ({ ...withSync(c, { master: "B" }), host: "" })),
+    columns: [on(refused("M2b", "console A host changed", "master A -> B", "ch 1 gains B->A"))],
+  },
+  {
+    id: "P12.K6+bridge", path: "P12 PUT /config", change: "K6 with sync on and the bridge on: the sync refusal wins, bridge reasons left out",
+    given: { bridgeEnabled: true, sync: SYNC_ON }, send: generic((c) => ({ ...c, host: "" })),
+    columns: [on(refused("M2a", "console A host changed"))],
+  },
+  {
+    id: "P12.A-moved", path: "P12 PUT /config", change: "console A's host changed (cleared) with the bridge on, sync off",
+    given: BRIDGE_ON, send: generic((c) => ({ ...c, host: "" })),
+    columns: [off(saved(["host", ""])), on(refused("M4a", CONSOLE_A_CLEARED))],
+    existing: "wing-plugin-bridge-config.test.ts:325 (regex), wing-bridge-routing-review2.test.ts:273",
+  },
+  {
+    id: "P12.K7", path: "P12 PUT /config", change: "K7 default console A -> B",
+    given: BRIDGE_ON, send: generic((c) => ({ ...c, bridgeDefaultConsole: "B" })),
+    columns: [off(saved(["bridgeDefaultConsole", "B"])), on(refused("M4b", "default console A -> B")), at("on", "true", refused("M4b", "default console A -> B"))],
+    existing: "wing-plugin-bridge-config.test.ts:268 (regex)",
+  },
+  {
+    id: "P12.K8a", path: "P12 PUT /config", change: "K8 a profile added on B",
+    given: BRIDGE_ON, send: generic((c) => ({ ...c, bridgeProfiles: [MON_B] })),
+    columns: [off(saved(["bridgeProfiles.0.console", "B"])), on(refused("M4b", 'new profile "Monitors" on console B'))],
+  },
+  {
+    id: "P12.K8c", path: "P12 PUT /config", change: "K8 a B profile's criteria changed",
+    given: ROUTED_TO_B, send: generic((c) => ({ ...c, bridgeProfiles: [{ ...MON_B, match: { ip: "10.0.0.17" } }] })),
+    columns: [off(saved(["bridgeProfiles.0.match.ip", "10.0.0.17"])), on(refused("M4b", 'profile "Monitors" now matches other devices (console B)'))],
+    existing: "wing-plugin-bridge-config.test.ts:283 (regex)",
+  },
+  {
+    id: "P12.K10", path: "P12 PUT /config", change: "K10 console B moved while a device is routed to it (sync off)",
+    given: ROUTED_TO_B, send: generic((c) => withSync(c, { peerHost: "10.0.0.3" })),
+    columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M4b", CONSOLE_B_MOVED))],
+  },
+  {
+    id: "P12.K9", path: "P12 PUT /config", change: "K9 bridge turned back on with another routing than it last ran with",
+    given: ROUTED_TO_B,
+    prepare: [tool("wing_bridge_configure", { enabled: false }), tool("wing_bridge_set_profiles", { profiles: [{ ...MON_B, console: "A" }] })],
+    send: generic((c) => ({ ...c, bridgeEnabled: true })),
+    columns: [on(refused("M4b", "bridge turned on with a routing other than the one it last ran with", 'profile "Monitors" console B -> A'))],
+  },
+  {
+    id: "P12.K9-fresh", path: "P12 PUT /config", change: "bridge turned on in a process where it never ran, devices routed to B: not gated (no last routing)",
+    given: { ...ROUTED_TO_B, bridgeEnabled: false }, send: generic((c) => ({ ...c, bridgeEnabled: true })),
+    columns: [on(saved(["bridgeEnabled", true]))],
+  },
+  {
+    id: "P12.off", path: "P12 PUT /config", change: "bridge and sync turned off in one save, devices on B (never gated)",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: generic((c) => ({ ...withSync(c, { enabled: false }), bridgeEnabled: false })),
+    columns: [on(saved(["bridgeEnabled", false], ["sync.enabled", false]))],
+  },
+  {
+    id: "P12.K11", path: "P12 PUT /config", change: "K11 unrelated field, sync on and devices on B",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: generic((c) => ({ ...c, bridgeName: "FOH" })),
+    columns: [off(saved(["bridgeName", "FOH"])), on(saved(["bridgeName", "FOH"])), at("on", "true", saved(["bridgeName", "FOH"]))],
+  },
+  {
+    id: "P12.no-sync-key", path: "P12 PUT /config", change: "a body without `sync`, sync on: kept as saved",
+    given: { sync: SYNC_ON },
+    send: generic((c) => {
+      const body: Json = { ...c, bridgeName: "FOH" };
+      delete body.sync;
+      return body;
+    }),
+    columns: [off(saved(["sync.enabled", true], ["sync.strips.0.a", 1], ["bridgeName", "FOH"])), on(saved(["sync.enabled", true], ["sync.strips.0.a", 1], ["bridgeName", "FOH"]))],
+    existing: "wing-sync-live.test.ts:915 (show on)",
+  },
+  {
+    id: "P12.toggle-K1", path: "P12 PUT /config", change: "show mode toggled in the same save as K1: gated either way (previous || next)",
+    given: { sync: SYNC_OFF }, send: generic((c) => withSync(c, { enabled: true })),
+    columns: [at("off->on", "absent", refused("M2b", "turns sync on")), at("on->off", "absent", refused("M2b", "turns sync on"))],
+  },
+  {
+    id: "P12.toggle-K7", path: "P12 PUT /config", change: "show mode toggled in the same save as K7: gated either way",
+    given: BRIDGE_ON, send: generic((c) => ({ ...c, bridgeDefaultConsole: "B" })),
+    columns: [at("off->on", "absent", refused("M4b", "default console A -> B")), at("on->off", "absent", refused("M4b", "default console A -> B"))],
+  },
+  {
+    id: "P12.toggle-only", path: "P12 PUT /config", change: "show mode toggled alone, sync on and devices on B",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: generic((c) => ({ ...c })),
+    columns: [at("off->on", "absent", saved(["showMode", true])), at("on->off", "absent", saved(["showMode", false]))],
+  },
+
+  // ---- P13 updateConfig / setConfig and the tools on them ----------------------------------------
+  {
+    id: "P13.box-map", path: "P13 wing_set_box_map (updateConfig, no options)", change: "K11 box map, sync on and devices on B",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: tool("wing_set_box_map", { boxMap: { A: [{ range: [1, 8], device: "DL16" }] } }),
+    columns: [off(saved(["boxMap.A.0.device", "DL16"])), on(saved(["boxMap.A.0.device", "DL16"]))],
+  },
+  {
+    id: "P13.osc-mirror", path: "P13 wing_set_osc_mirror (updateConfig, no options)", change: "K11 OSC mirror target, sync on and devices on B",
+    given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: tool("wing_set_osc_mirror", { host: "127.0.0.1", port: 9000 }),
+    columns: [off(saved(["oscMirrorPort", 9000])), on(saved(["oscMirrorPort", 9000]))],
+  },
+  {
+    id: "P13.update-K7", path: "P13 ctx.updateConfig(patch)", change: "K7 default console A -> B, no options: the generic route's refusal",
+    given: BRIDGE_ON, send: { kind: "update", patch: () => ({ bridgeDefaultConsole: "B" }) },
+    columns: [off(saved(["bridgeDefaultConsole", "B"])), on(refused("M4b", "default console A -> B"))],
+  },
+  {
+    id: "P13.update-sync-K10", path: "P13 ctx.updateConfig({ sync })", change: "K10 console B moved via a sync patch, no options: the bridge gate still runs",
+    given: ROUTED_TO_B, send: { kind: "update", patch: (c) => ({ sync: { ...c.sync, peerHost: "10.0.0.3" } }) },
+    columns: [on(refused("M4b", CONSOLE_B_MOVED))],
+  },
+  {
+    id: "P13.update-sync-K1", path: "P13 ctx.updateConfig({ sync })", change: "K1 sync turned on through updateConfig without having checked anything",
+    given: { sync: SYNC_OFF }, send: { kind: "update", patch: (c) => ({ sync: { ...c.sync, enabled: true } }) },
+    columns: [
+      off(saved(["sync.enabled", true])),
+      // CHANGES IN STEP 2: "sync" in patch skips the sync gate today; after the refactor a caller without a clearance is refused (M2b, "turns sync on").
+      { ...on(saved(["sync.enabled", true])), changesInStep2: true },
+    ],
+  },
+  {
+    id: "P13.update-bridgeConfirmed", path: "P13 ctx.updateConfig(patch, { bridgeConfirmed: true })", change: "K7 with the raw flag",
+    given: BRIDGE_ON, send: { kind: "update", patch: () => ({ bridgeDefaultConsole: "B" }), opts: { bridgeConfirmed: true } },
+    // CHANGES IN STEP 2: the flag skips the bridge gate today; after the refactor only an issued clearance does (M4b).
+    columns: [{ ...on(saved(["bridgeDefaultConsole", "B"])), changesInStep2: true }],
+  },
+  {
+    id: "P13.setConfig-flags", path: "P13 plugin.setConfig(config, { syncSaved, bridgeConfirmed })", change: "K1 + K7 with both raw flags",
+    given: BRIDGE_ON, send: { kind: "setConfig", edit: (c) => ({ ...withSync(c, { enabled: true }), bridgeDefaultConsole: "B" }), opts: { syncSaved: true, bridgeConfirmed: true } },
+    // CHANGES IN STEP 2: the flags skip both gates today; after the refactor only an issued clearance does (M2b first).
+    columns: [{ ...on(saved(["sync.enabled", true], ["bridgeDefaultConsole", "B"])), changesInStep2: true }],
+  },
+  {
+    id: "P13.setConfig-forged", path: "P13 plugin.setConfig(config, { clearance: <forged> })", change: "K1 with a look-alike clearance object",
+    given: { sync: SYNC_OFF },
+    send: { kind: "setConfig", edit: (c) => withSync(c, { enabled: true }), opts: { clearance: Object.freeze({ confirmed: true }) } },
+    columns: [on(refused("M2b", "turns sync on"))],
+  },
+];
+
+// ---------------------------------------------------------------------------------------------
+
+function dig(value: unknown, dotted: string): unknown {
+  let node: unknown = value;
+  for (const key of dotted.split(".")) {
+    if (node === null || typeof node !== "object") return undefined;
+    node = (node as Record<string, unknown>)[key];
+  }
+  return node;
+}
+
+interface Outcome {
+  /** Tool calls. */
+  isError?: boolean;
+  text?: string;
+  /** HTTP calls. */
+  status?: number;
+  body?: Json;
+  /** Direct calls, and the error the generic route got. */
+  thrown?: unknown;
+}
+
+describe("show-mode matrix: every path that saves a change", function () {
+  this.timeout(20000);
+
+  let mock: WingMockServer;
+  let meters: WingMeterSimulator;
+  let oscPort: number;
+  let meterTcpPort: number;
+  let dir: string;
+  let gateway: McpGatewayServer;
+  let base: string;
+  const current = new CurrentWingPlugin();
+
+  let plugin: WingPlugin;
+  let store: ReturnType<typeof memoryStore>;
+  let mcp: Client;
+
+  before(async () => {
+    mock = new WingMockServer();
+    ({ oscPort } = await mock.start());
+    meters = new WingMeterSimulator();
+    ({ tcpPort: meterTcpPort } = await meters.start());
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-show-mode-matrix-"));
+    const configStore = new ConfigStore({ filePath: path.join(dir, "config.json") });
+    await configStore.load();
+    gateway = new McpGatewayServer([current], { port: 0, authToken: AUTH, configStore, eventBus: new EventBus(), managePlugins: false, manageSignals: false, log: () => {} });
+    await gateway.init();
+    base = `http://127.0.0.1:${gateway.port}`;
+  });
+
+  after(async () => {
+    await gateway.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+    await meters.stop();
+    await mock.stop();
+  });
+
+  async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("condition not met in time");
+  }
+
+  async function boot(stored: Json): Promise<void> {
+    store = memoryStore({
+      host: "127.0.0.1",
+      oscPort,
+      meterTcpPort,
+      meterUdpPort: await freeUdpPort(),
+      warmCacheOnConnect: false,
+      bridgeOscPort: await freeUdpPort(),
+      bridgeBindAddress: "127.0.0.1",
+      ...stored,
+    });
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    current.use(plugin);
+    const server = new McpServer({ name: "show-mode-matrix", version: "0.0.0" });
+    plugin.registerTools(server);
+    const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+    mcp = new Client({ name: "show-mode-matrix-client", version: "0.0.0" });
+    await Promise.all([server.connect(serverTransport), mcp.connect(clientTransport)]);
+  }
+
+  async function shutdown(): Promise<void> {
+    // A meter connection still opening when the plugin stops resets later, uncaught.
+    await waitUntil(async () => {
+      const { detail } = await plugin.getHealth();
+      return !detail?.host || detail.meterStatus === "connected";
+    });
+    await mcp.close();
+    await plugin.stop();
+  }
+
+  const ctx = (): WingPluginContext => (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
+
+  async function callTool(name: string, args: Json): Promise<Outcome> {
+    const result = await mcp.callTool({ name, arguments: args });
+    const text = (result.content as { text?: string }[]).map((part) => part.text ?? "").join("\n");
+    return { isError: result.isError === true, text };
+  }
+
+  async function fetchJson(method: string, route: string, body?: Json): Promise<Outcome> {
+    const res = await fetch(base + route, {
+      method,
+      headers: { Authorization: `Bearer ${AUTH}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: (await res.json()) as Json };
+  }
+
+  async function run(send: Send, confirm: Confirm, showTo: boolean | null): Promise<Outcome> {
+    const stored = structuredClone(store.stored());
+    const toggled = (body: Json): Json => (showTo === null ? body : { ...body, showMode: showTo });
+    switch (send.kind) {
+      case "tool": {
+        expect(["absent", "true"], "a tool takes confirm: true only").to.include(confirm);
+        expect(showTo, "a tool cannot toggle show mode").to.equal(null);
+        return callTool(send.name, confirm === "true" ? { ...send.args, confirm: true } : send.args);
+      }
+      case "http": {
+        expect(showTo, "a dedicated route cannot toggle show mode").to.equal(null);
+        let route = `/api/plugins/wing${send.route}`;
+        let body = send.body;
+        if (confirm === "true") body = { ...body, confirm: true };
+        else if (confirm === 'string "true"') body = { ...body, confirm: "true" };
+        else if (confirm.startsWith("?")) route += confirm;
+        return fetchJson(send.method, route, body);
+      }
+      case "generic": {
+        const body = toggled(send.edit(stored));
+        const out = await fetchJson("PUT", "/api/plugins/wing/config", confirm === "true" ? { ...body, confirm: true } : body);
+        return { ...out, thrown: current.lastSetConfigError };
+      }
+      case "update": {
+        expect(confirm).to.equal("absent");
+        // Loosely typed on purpose: the refactor changes this parameter's type, not what is sent here.
+        const context = ctx();
+        const update = (patch: unknown, opts?: unknown): Promise<unknown> =>
+          (context.updateConfig as (this: WingPluginContext, p: unknown, o?: unknown) => Promise<unknown>).call(context, patch, opts);
+        try {
+          await update(send.patch(stored), send.opts);
+          return {};
+        } catch (err) {
+          return { thrown: err };
+        }
+      }
+      case "setConfig": {
+        expect(confirm).to.equal("absent");
+        const setConfig = plugin.setConfig.bind(plugin) as (config: unknown, opts?: unknown) => Promise<void>;
+        try {
+          await setConfig(toggled(send.edit(stored)), send.opts);
+          return {};
+        } catch (err) {
+          return { thrown: err };
+        }
+      }
+    }
+  }
+
+  function checkRefused(send: Send, out: Outcome, id: MessageId, reasons: string[]): void {
+    const message = MESSAGE[id](reasons.join("; "));
+    const cls = MESSAGE_CLASS[id];
+    const checkThrown = (thrown: unknown) => {
+      expect(thrown, "the thrown error").to.be.instanceOf(cls!);
+      expect((thrown as Error).message).to.equal(message);
+      expect((thrown as { reasons: string[] }).reasons).to.deep.equal(reasons);
+      expect(thrown).to.not.be.instanceOf(WingConfirmRequiredError);
+    };
+    switch (send.kind) {
+      case "tool":
+        expect(out.isError, out.text).to.equal(true);
+        expect(out.text).to.equal(message);
+        return;
+      case "http":
+        expect(out.status, JSON.stringify(out.body)).to.equal(403);
+        // The confirmable refusals carry their reasons; POST /sync/now's own answer has none.
+        expect(out.body).to.deep.equal(id === "M6" ? { error: message } : { error: message, reasons });
+        return;
+      case "generic":
+        expect(out.status, JSON.stringify(out.body)).to.equal(400);
+        expect(out.body).to.deep.equal({ error: message });
+        checkThrown(out.thrown);
+        return;
+      case "update":
+      case "setConfig":
+        checkThrown(out.thrown);
+        return;
+    }
+  }
+
+  function checkSucceeded(send: Send, out: Outcome): void {
+    if (send.kind === "tool") expect(out.isError, out.text).to.equal(false);
+    else if (send.kind === "http" || send.kind === "generic") expect(out.status, JSON.stringify(out.body)).to.equal(200);
+    else expect(out.thrown, String(out.thrown)).to.equal(undefined);
+  }
+
+  for (const c of CASES) {
+    for (const col of c.columns) {
+      const title =
+        `${c.id} ${c.path} | ${c.change} | show ${col.show} | confirm ${col.confirm} -> ` +
+        ("saved" in col.expect ? "saved" : "ran" in col.expect ? "ran" : `refused ${col.expect.refused}`) +
+        (col.changesInStep2 ? " [CHANGES IN STEP 2]" : "") +
+        (c.existing ? " [E]" : "");
+      it(title, async () => {
+        const [from, to] = col.show.split("->") as ["off" | "on", ("off" | "on")?];
+        await boot({ ...c.given, showMode: from === "on" });
+        try {
+          for (const step of c.prepare ?? []) {
+            const prepared = await run(step, "true", null);
+            checkSucceeded(step, prepared);
+          }
+          const before = structuredClone(store.stored());
+          const live = structuredClone(plugin.getConfig());
+          const out = await run(c.send, col.confirm, to === undefined ? null : to === "on");
+          const expectation = col.expect;
+          if ("refused" in expectation) {
+            checkRefused(c.send, out, expectation.refused, expectation.reasons);
+            expect(store.stored(), "nothing persisted").to.deep.equal(before);
+            expect(plugin.getConfig(), "nothing applied").to.deep.equal(live);
+          } else {
+            checkSucceeded(c.send, out);
+            if ("saved" in expectation) for (const [key, value] of expectation.saved) expect(dig(store.stored(), key), key).to.deep.equal(value);
+            else expect(store.stored(), "a sync run saves nothing").to.deep.equal(before);
+          }
+          // `confirm` is a request flag, never a setting.
+          expect(JSON.stringify(store.stored())).to.not.include("confirm");
+        } finally {
+          await shutdown();
+        }
+      });
+    }
+  }
+
+  // ---- P14 start, P15 the generic wrapper, the generic route's class through HTTP ---------------------
+
+  it("P14 start: a stored config with show mode, sync on and a device on B starts as stored, nothing refused, the routing gate never read", async () => {
+    let gateReads = 0;
+    const proto = WingBridge.prototype as unknown as { routingGate: (this: WingBridge) => BridgeRoutingGateOptions };
+    const original = proto.routingGate;
+    proto.routingGate = function (this: WingBridge): BridgeRoutingGateOptions {
+      gateReads += 1;
+      return original.call(this);
+    };
+    try {
+      await boot({ ...ROUTED_TO_B, sync: SYNC_ON, showMode: true });
+      try {
+        const config = plugin.getConfig() as WingConfig;
+        expect(config).to.deep.include({ showMode: true, bridgeEnabled: true });
+        expect(config.sync).to.deep.include({ enabled: true, peerHost: "10.0.0.2" });
+        expect(config.bridgeProfiles[0]).to.deep.include({ id: "mon", console: "B" });
+        expect(gateReads).to.equal(0);
+      } finally {
+        await shutdown();
+      }
+    } finally {
+      proto.routingGate = original;
+    }
+  });
+
+  it("P14 restart: a routing edited on disk between two runs is applied at the next start, ungated (no config reload exists)", async () => {
+    await boot({ ...BRIDGE_ON, bridgeProfiles: [KEYS_A], showMode: true });
+    const disk = store.stored();
+    await shutdown();
+    await boot({ ...disk, bridgeProfiles: [{ ...KEYS_A, console: "B" }], bridgeDefaultConsole: "B" });
+    try {
+      const config = plugin.getConfig() as WingConfig;
+      expect(config.bridgeDefaultConsole).to.equal("B");
+      expect(config.bridgeProfiles[0]).to.deep.include({ console: "B" });
+    } finally {
+      await shutdown();
+    }
+  });
+
+  it("P15 the generic audible-tool wrapper: M7 without confirm in show mode, nothing sent; runs with confirm", async () => {
+    await boot({ showMode: true });
+    try {
+      const before = mock.getParam("/ch/1/fdr");
+      const out = await callTool("wing_channel_set_fader", { channel: 1, db: -10 });
+      expect(out).to.deep.equal({ isError: true, text: MESSAGE.M7("") });
+      expect(mock.getParam("/ch/1/fdr"), "nothing reached the console").to.equal(before);
+      const confirmed = await callTool("wing_channel_set_fader", { channel: 1, db: -10, confirm: true });
+      expect(confirmed.isError, confirmed.text).to.equal(false);
+      expect(mock.getParam("/ch/1/fdr")).to.equal(-10);
+    } finally {
+      await shutdown();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Laziness: a gate that cannot find anything reads nothing. The sync tests' fake context has no
+// `bridge` at all, and wing-show-mode-coverage.test.ts builds every context member but the config
+// as a proxy that throws on first use; a registry that reads `ctx.bridge` (or calls routingGate)
+// eagerly breaks both. These rows pin when the running bridge is consulted, and how often.
+// ---------------------------------------------------------------------------------------------
+
+describe("show-mode matrix: the gates read the running bridge lazily", () => {
+  function baseConfig(over: Partial<WingConfig>): WingConfig {
+    return {
+      host: "10.0.0.1", oscPort: 2223, discoveryPort: 2222, meterTcpPort: 2222, meterUdpPort: 14135,
+      warmCacheOnConnect: false, oscMirrorEnabled: false, oscMirrorHost: "", oscMirrorPort: 0,
+      showMode: false, boxMap: {}, ...bridgeConfigDefaults(), ...over,
+    };
+  }
+
+  /**
+   * A context whose `bridge` is either absent (as in wing-sync-api.test.ts) or counts every
+   * routingGate() read; `getStatus` answers so the bridge paths can finish.
+   */
+  function fakeCtx(config: WingConfig, bridge: "absent" | "counted"): { ctx: WingPluginContext; reads: () => number; saved: () => WingConfig } {
+    let current = config;
+    let reads = 0;
+    const ctx = {
+      getConfig: () => current,
+      updateConfig: async (patch: Partial<WingConfig>) => {
+        current = { ...current, ...patch };
+        return current;
+      },
+    } as unknown as WingPluginContext;
+    if (bridge === "counted") {
+      (ctx as { bridge: unknown }).bridge = {
+        routingGate: (): BridgeRoutingGateOptions => {
+          reads += 1;
+          return { lastActive: null, movedClients: () => [] };
+        },
+        getStatus: () => ({}),
+      };
+    } else {
+      Object.defineProperty(ctx, "bridge", {
+        get() {
+          throw new Error("show-mode matrix: ctx.bridge was read");
+        },
+      });
+    }
+    return { ctx, reads: () => reads, saved: () => current };
+  }
+
+  const SYNC = { ...SYNC_ON } as unknown as WingConfig["sync"];
+  const SYNC_DISABLED = { ...SYNC_OFF } as unknown as WingConfig["sync"];
+
+  interface LazyRow {
+    id: string;
+    what: string;
+    config: Partial<WingConfig>;
+    bridge: "absent" | "counted";
+    act: (ctx: WingPluginContext) => Promise<unknown>;
+    /** routingGate() reads expected (always 0 with an absent bridge, which throws when read). */
+    reads: number;
+    refused?: MessageId;
+  }
+
+  const LAZY: LazyRow[] = [
+    {
+      id: "L1", what: "sync path, show on, bridge off, K1: refused with no bridge in the context",
+      config: { showMode: true, sync: SYNC_DISABLED }, bridge: "absent",
+      act: (ctx) => saveSyncConfig(ctx, { ...SYNC_ON }), reads: 0, refused: "M1",
+    },
+    {
+      id: "L2", what: "sync path, show off, bridge on with a device on B, K3: saved, bridge never read",
+      config: { showMode: false, sync: SYNC, bridgeEnabled: true, bridgeProfiles: [MON_B as never] }, bridge: "absent",
+      act: (ctx) => saveSyncConfig(ctx, { ...SYNC_ON, peerHost: "10.0.0.3" }), reads: 0,
+    },
+    {
+      id: "L3", what: "sync path, show on, confirm true, bridge on with a device on B, K3: saved, bridge never read",
+      config: { showMode: true, sync: SYNC, bridgeEnabled: true, bridgeProfiles: [MON_B as never] }, bridge: "absent",
+      act: (ctx) => saveSyncConfig(ctx, { ...SYNC_ON, peerHost: "10.0.0.3" }, { confirm: true }), reads: 0,
+    },
+    {
+      id: "L4", what: "sync path, show on, bridge on, K3: the running bridge read exactly once",
+      config: { showMode: true, sync: SYNC, bridgeEnabled: true, bridgeProfiles: [MON_B as never] }, bridge: "counted",
+      act: (ctx) => saveSyncConfig(ctx, { ...SYNC_ON, peerHost: "10.0.0.3" }), reads: 1, refused: "M1",
+    },
+    {
+      id: "L5", what: "bridge path, show off, K7: saved, routingGate never called",
+      config: { showMode: false, sync: SYNC_DISABLED, bridgeEnabled: true }, bridge: "counted",
+      act: (ctx) => configureBridge(ctx, { defaultConsole: "B" }), reads: 0,
+    },
+    {
+      id: "L6", what: "bridge path, show on, confirm true, K7: saved, routingGate never called",
+      config: { showMode: true, sync: SYNC_DISABLED, bridgeEnabled: true }, bridge: "counted",
+      act: (ctx) => configureBridge(ctx, { defaultConsole: "B", confirm: true }), reads: 0,
+    },
+    {
+      id: "L7", what: "bridge path, show on, the bridge off before and after (a B profile prepared): routingGate never called",
+      config: { showMode: true, sync: SYNC_DISABLED, bridgeEnabled: false }, bridge: "counted",
+      act: (ctx) => setBridgeProfiles(ctx, "replace", [MON_B as never]), reads: 0,
+    },
+    {
+      id: "L8", what: "bridge path, show on, safes only: routingGate called once (it finds nothing)",
+      config: { showMode: true, sync: SYNC_DISABLED, bridgeEnabled: true, bridgeProfiles: [MON_B as never] }, bridge: "counted",
+      act: (ctx) => setBridgeSafes(ctx, "replace", { ch: [1] }), reads: 1,
+    },
+    {
+      id: "L9", what: "bridge path, show on, K7: routingGate called exactly once",
+      config: { showMode: true, sync: SYNC_DISABLED, bridgeEnabled: true }, bridge: "counted",
+      act: (ctx) => configureBridge(ctx, { defaultConsole: "B" }), reads: 1, refused: "M3",
+    },
+  ];
+
+  for (const row of LAZY) {
+    it(`${row.id} ${row.what}`, async () => {
+      const { ctx, reads, saved: savedConfig } = fakeCtx(baseConfig(row.config), row.bridge);
+      const before = savedConfig();
+      let thrown: unknown;
+      try {
+        await row.act(ctx);
+      } catch (err) {
+        thrown = err;
+      }
+      if (row.refused) {
+        expect(thrown, String(thrown)).to.be.instanceOf(MESSAGE_CLASS[row.refused]!);
+        expect(savedConfig()).to.equal(before);
+      } else {
+        expect(thrown, String(thrown)).to.equal(undefined);
+        expect(savedConfig()).to.not.equal(before);
+      }
+      expect(reads()).to.equal(row.reads);
+    });
+  }
+
+  it("L10 the generic route on the real plugin: show off or the bridge off reads nothing, show on with the bridge on reads once per save", async () => {
+    const plugin = new WingPlugin(memoryStore({ host: "", showMode: false }), new EventBus());
+    await plugin.start();
+    let reads = 0;
+    const bridge = (plugin as unknown as { bridge: WingBridge }).bridge;
+    const original = bridge.routingGate.bind(bridge);
+    bridge.routingGate = () => {
+      reads += 1;
+      return original();
+    };
+    try {
+      const config = () => plugin.getConfig() as WingConfig;
+      await plugin.setConfig({ ...config(), bridgeName: "A" });
+      await plugin.setConfig({ ...config(), bridgeEnabled: true, bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1" });
+      expect(reads, "show off").to.equal(0);
+      await plugin.setConfig({ ...config(), showMode: true, bridgeEnabled: false });
+      await plugin.setConfig({ ...config(), bridgeName: "B" });
+      expect(reads, "show on, bridge off").to.equal(0);
+      await plugin.setConfig({ ...config(), bridgeEnabled: true });
+      expect(reads, "show on, bridge turned on (compared with how it last ran)").to.equal(1);
+      await plugin.setConfig({ ...config(), bridgeName: "C" });
+      expect(reads, "show on, bridge on, unrelated change").to.equal(2);
+    } finally {
+      await plugin.stop();
+    }
+  });
+});
