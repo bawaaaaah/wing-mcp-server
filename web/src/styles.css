@@ -205,15 +205,16 @@ textarea:focus-visible {
   font-weight: 500;
 }
 
-/* Destructive confirm: the error hue, dark enough for white text in light mode (6.3:1), with dark
-   ink on the lighter red in dark mode (6.1:1). */
+/* A disabled primary is a dashed ghost, never a dim live button. */
 .button--primary:disabled {
   border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--text-muted);
-  opacity: 0.6;
+  opacity: 0.8;
 }
 
+/* Destructive confirm: the error hue, dark enough for white text in light mode (6.3:1), with dark
+   ink on the lighter red in dark mode (6.1:1). */
 .button--danger {
   background: var(--error-fill, var(--error));
   border-color: var(--error-fill, var(--error));
@@ -745,6 +746,7 @@ textarea:focus-visible {
 /* --- Tabs: a segmented control that scrolls sideways when it runs out of room --------------- */
 
 .tabs {
+  --scroll-cue: rgba(0, 0, 0, 0.3);
   display: flex;
   gap: 0.2rem;
   margin-bottom: 1.25rem;
@@ -761,14 +763,31 @@ textarea:focus-visible {
   background:
     linear-gradient(to right, var(--bg-inset) 30%, transparent) left center / 1.5rem 100% no-repeat local,
     linear-gradient(to left, var(--bg-inset) 30%, transparent) right center / 1.5rem 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.3), transparent) left center / 0.6rem 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.3), transparent) right center / 0.6rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-cue), transparent) left center / 0.6rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-cue), transparent) right center / 0.6rem 100% no-repeat scroll,
     var(--bg-inset);
+}
+
+@media (prefers-color-scheme: dark) {
+  .tabs {
+    --scroll-cue: rgba(255, 255, 255, 0.28);
+  }
 }
 
 @media (max-width: 900px) {
   .tabs:not(.tabs--sub) .tabs__button {
     padding-inline: 0.6rem;
+  }
+}
+
+/* A 712px tablet (Galaxy Tab S4 portrait): every tab fits. */
+@media (max-width: 720px) {
+  .tabs:not(.tabs--sub) {
+    gap: 0.1rem;
+  }
+
+  .tabs:not(.tabs--sub) .tabs__button {
+    padding-inline: 0.5rem;
   }
 }
 
@@ -4756,6 +4775,13 @@ label.json-schema-form__field--checkbox {
   display: none;
 }
 
+/* The summary line keeps its room even when empty (Live sync on, nothing to say): the first edit adds
+   "Unsaved" without moving the switch. One badge row plus the gap under it. */
+.sync-bar__line:not(.sync-bar__alert):not(:has(*)) {
+  display: block;
+  min-height: calc(1.5rem + 0.45rem);
+}
+
 .sync-bar__line > p {
   display: flex;
   align-items: baseline;
@@ -4916,7 +4942,7 @@ label.json-schema-form__field--checkbox {
   border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--text-muted);
-  opacity: 0.6;
+  opacity: 0.8;
 }
 
 .sync-dialog .button--danger[aria-disabled="true"],
@@ -5093,7 +5119,7 @@ html {
 }
 
 /* "Save changes" and "Saving…" take the same room: the buttons beside it do not shift during a save. */
-.sync-actions__row .button--primary {
+.sync-actions__row .sync-actions__save {
   min-width: 9.5rem;
 }
 
@@ -5228,6 +5254,17 @@ html {
   .sync-actions__row button {
     flex: 1 1 auto;
     padding-inline: 0.7rem;
+  }
+
+  /* Phones: "Unsaved" plus the sentence wraps onto two lines; keep both reserved. */
+  .sync-bar__line:not(.sync-bar__alert):not(:has(*)),
+  .sync-bar__line:not(.sync-bar__alert):has(> p) {
+    min-height: calc(2 * 1.3 * 0.9rem + 0.45rem);
+  }
+
+  /* Same basis for "Save changes" and "Saving…": the row does not re-share its width during a save. */
+  .sync-actions__row .sync-actions__save {
+    flex: 1 1 9.5rem;
   }
 
   .card.sync-actions {

@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 web/dist/
 # Runtime state: the real config.json holds the auth token, OAuth clients and passkeys, and presets

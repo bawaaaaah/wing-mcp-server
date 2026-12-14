@@ -62,6 +62,7 @@ describe("bridge tables (two consoles)", () => {
     expect(shortRouteError("routed to console B, which is not configured (no sync peer host)")).to.equal("Refused: Console B has no address");
     // The prefix goes only when the rest stands alone: never "Refused: which did not answer".
     expect(shortRouteError("routed to console B, which did not answer")).to.equal("Refused: routed to Console B, which did not answer");
+    expect(shortRouteError("routed to console B: socket closed")).to.equal("Refused: socket closed");
     expect(shortRouteError("routed to console A, handshake failed")).to.equal("Refused: handshake failed");
     expect(shortRouteError("routed to console B: MAC address unknown (no ARP entry)")).to.match(/^Refused: MAC unknown here.*Key that profile on IP\.$/);
     const longDetail = routingProblemText({ console: "B", kind: "unreachable", profiles: ["A1", "A2", "A3", "A4", "A5"], isDefault: false, detail: "x".repeat(120) });

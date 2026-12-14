@@ -605,7 +605,7 @@ export function WingSyncTab(): JSX.Element {
           <button
             type="button"
             ref={saveRef}
-            className="button--primary"
+            className="button--primary sync-actions__save"
             aria-disabled={!dirty || problems.length > 0 || save.isPending || liveBusy}
             onClick={() => {
               if (dirty && problems.length === 0 && !save.isPending && !liveBusy) void commit();

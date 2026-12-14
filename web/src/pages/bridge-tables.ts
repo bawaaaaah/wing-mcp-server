@@ -166,7 +166,7 @@ export function shortRouteError(error: string): string {
   if (/MAC address unknown/i.test(error)) return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
   if (/not configured|no .*host/i.test(error)) return `Refused: Console ${id ?? "B"} has no address`;
   // "routed to console B, which did not answer": drop the prefix only when what is left stands alone.
-  const rest = error.replace(/^routed to console [AB],? ?/i, "");
+  const rest = error.replace(/^routed to console [AB][,:]? ?/i, "");
   const text = normalizeConsoleNames(/^which\b/i.test(rest) ? error : rest);
   return `Refused: ${text.length > 80 ? `${text.slice(0, 79)}…` : text}`;
 }
