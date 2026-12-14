@@ -82,7 +82,12 @@ export interface WingBridgeOscOptions {
    * clientIdleMs), or else the newcomer is ignored.
    */
   maxClientsPerAddress?: number;
-  /** Clients held at once in all; past it, the least recently seen one is let go for a new one. */
+  /**
+   * Clients held at once in all. Past it, the least recently seen client of the address holding the
+   * most (the newcomer's counted with it) is let go, never a profiled device's for an unknown one nor
+   * an app in use for a datagram from its own IP; at a tie the newcomer is ignored, unless it is a
+   * profiled device (see crowdVictim, isKnown).
+   */
   maxClients?: number;
   /**
    * Clients one IP may hold through a `/%port/` prefix (a reply port other than the one it sends
@@ -558,11 +563,6 @@ export class WingBridgeOsc {
     }
   }
 
-  /**
-   * The console this app is served by now, null when it reaches none (being identified, or refused:
-   * `routeError` says why). An app whose console changed (profile edited) is re-pointed: its
-   * upstream socket is closed, so nothing of the previous console reaches it any more.
-   */
   /** Where `asked` sends an app, or why nowhere (a console with no endpoint refuses). */
   private decide(asked: TransportRoute): { next: OscConsoleId | null; refusal: string | null } {
     // Only A and B have an endpoint slot (requireConfigured asks about nothing else).
@@ -581,6 +581,11 @@ export class WingBridgeOsc {
     }
   }
 
+  /**
+   * The console this app is served by now, null when it reaches none (being identified, or refused:
+   * `routeError` says why). An app whose console changed (profile edited) is re-pointed: its
+   * upstream socket is closed, so nothing of the previous console reaches it any more.
+   */
   private route(client: ClientState): OscConsoleId | null {
     // Without routeFor, console A; with it, only what it says: nothing it returns falls back to A.
     let asked: TransportRoute;

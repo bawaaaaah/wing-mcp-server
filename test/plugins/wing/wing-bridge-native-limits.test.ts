@@ -292,6 +292,18 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect(c.closed).to.equal(false);
     }
 
+    it("ties each tablet to its console as it is served: one that is not fails here at once, never hangs the caps", async () => {
+      await setup();
+      const first = await newcomer();
+      await waitFor(() => proxy.getStatus().sessions.some((s) => s.console === "A"), 2000, "the tablet tied to console A");
+      await served(first);
+      // Past the per-console cap, the caps let tablets go in bounded steps, whatever state they are in.
+      const idle = [...(await crowd([2], 16)), ...(await crowd([3], 15))];
+      await served(await newcomer());
+      await waitFor(() => idle.some((c) => c.closed), 2000, "one idle tablet let go");
+      expect(proxy.getStatus().sessions.every((s) => s.console === "A")).to.equal(true);
+    });
+
     it("a console full of idle tablets from two addresses makes room for a new one (its least recently active goes)", async () => {
       await setup();
       const idle = await crowd([2, 3], 16);

@@ -1487,12 +1487,14 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       victim.close();
       return true;
     };
-    while (lane.sessions.size > MAX_SESSIONS_PER_CONSOLE) {
+    // Each loop makes one step per tablet it started with at most: bounded even should a tablet let
+    // go stay listed (it never spins; a tablet never tied to its lane would).
+    for (let left = lane.sessions.size; lane.sessions.size > MAX_SESSIONS_PER_CONSOLE && left > 0; left -= 1) {
       const victim = this.makeRoomFor(session.client, others(lane.sessions));
       const why = `console ${lane.consoleId} serves ${MAX_SESSIONS_PER_CONSOLE} tablets: the least recently active one was closed for ${session.address}`;
       if (!closeFor(victim, why, `console ${lane.consoleId} already serves ${MAX_SESSIONS_PER_CONSOLE} tablets`)) return false;
     }
-    while (this.routedSessions().length > MAX_SESSIONS) {
+    for (let left = this.sessions.size; this.routedSessions().length > MAX_SESSIONS && left > 0; left -= 1) {
       const victim = this.makeRoomFor(session.client, others(this.routedSessions()));
       const why = `${MAX_SESSIONS} tablets: the least recently active one was closed for ${session.address}`;
       if (!closeFor(victim, why, `refused, ${MAX_SESSIONS} tablets already (none of them may be closed for it)`)) return false;
@@ -1500,7 +1502,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     // The newcomer is the one in use (a client reconnecting before its old socket times out): that
     // address's least recently active connection makes room.
     const sameAddress = (): NativeSession[] => others(this.routedSessions()).filter((s) => s.peer.address === session.peer.address);
-    for (let same = sameAddress(); same.length >= MAX_SESSIONS_PER_ADDRESS; same = sameAddress()) {
+    for (let same = sameAddress(), left = same.length; same.length >= MAX_SESSIONS_PER_ADDRESS && left > 0; same = sameAddress(), left -= 1) {
       const idlest = same.reduce((a, b) => (b.lastActiveAt < a.lastActiveAt ? b : a));
       closeFor(idlest, `${MAX_SESSIONS_PER_ADDRESS} connections from ${session.peer.address}: the least recently active one was closed for a new one`, "");
     }
