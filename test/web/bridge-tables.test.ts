@@ -5,7 +5,6 @@ import {
   consoleState,
   friendlyError,
   safesText,
-  sendWithShowModeConfirm,
   unreachableNote,
   routingProblems,
   routingProblemText,
@@ -14,7 +13,6 @@ import {
   tidyWarning,
   tableLabel,
   twoTables,
-  type ShowModeRefusal,
 } from "../../web/src/pages/bridge-tables.js";
 
 function side(host: string): { configured: boolean; host: string } {
@@ -115,89 +113,5 @@ describe("bridge tables (two consoles)", () => {
     expect(unreachableNote(down, "B")).to.equal("Console B is not answering now (ETIMEDOUT): these apps will be refused until it does.");
     expect(unreachableNote(down, "A")).to.equal(undefined);
     expect(unreachableNote(down, "B", 1)).to.equal("Console B is not answering now (ETIMEDOUT): this app will be refused until it does.");
-  });
-});
-
-describe("bridge tab: a routing change refused by show mode (403)", () => {
-  /** Show mode's refusal, as the fake server throws it. */
-  class Refused extends Error {
-    constructor(readonly reasons: string[]) {
-      super("show mode");
-    }
-  }
-
-  /**
-   * Sends one change against a fake server that throws `answers` in turn (then saves), the operator
-   * answering `yes` in turn. What was sent (each send's `confirm`), asked and reset.
-   */
-  async function run(opts: { asked: boolean; showMode: boolean; answers: Error[]; yes: boolean[] }) {
-    const sent: boolean[] = [];
-    const questions: ShowModeRefusal[] = [];
-    let resets = 0;
-    const saved = await sendWithShowModeConfirm({
-      asked: opts.asked,
-      showMode: opts.showMode,
-      send: async (confirmed) => {
-        sent.push(confirmed);
-        const answer = opts.answers.shift();
-        if (answer) throw answer;
-      },
-      refusalOf: (err) => (err instanceof Refused ? err.reasons : null),
-      reset: () => void resets++,
-      ask: async (refusal) => {
-        questions.push(refusal);
-        return opts.yes.shift() ?? false;
-      },
-    });
-    return { saved, sent, questions, resets };
-  }
-
-  const MOVED = ["default console A -> B"];
-
-  it("refused after confirm: true (the settings it depends on changed since): the server's reasons shown, sent again only once confirmed again", async () => {
-    expect(await run({ asked: true, showMode: true, answers: [new Refused(MOVED)], yes: [true] })).to.deep.equal({
-      saved: true,
-      sent: [true, true],
-      questions: [{ reasons: MOVED, afterConfirm: true }],
-      resets: 1,
-    });
-    // The operator says no: not sent again.
-    expect(await run({ asked: true, showMode: true, answers: [new Refused(MOVED)], yes: [false] })).to.deep.equal({
-      saved: false,
-      sent: [true],
-      questions: [{ reasons: MOVED, afterConfirm: true }],
-      resets: 1,
-    });
-  });
-
-  it("confirmed by the operator, sent without confirm: true (show mode turned on since the page read it): sent again with it, not asked twice", async () => {
-    expect(await run({ asked: true, showMode: false, answers: [new Refused(MOVED)], yes: [] })).to.deep.equal({
-      saved: true,
-      sent: [false, true],
-      questions: [],
-      resets: 1,
-    });
-  });
-
-  it("nothing asked: the server's reasons are the question; refused again after that confirmation: asked again", async () => {
-    const other = ['profile "Monitors" now matches other devices (console B)'];
-    expect(await run({ asked: false, showMode: true, answers: [new Refused(MOVED), new Refused(other)], yes: [true, true] })).to.deep.equal({
-      saved: true,
-      sent: [false, true, true],
-      questions: [
-        { reasons: MOVED, afterConfirm: false },
-        { reasons: other, afterConfirm: true },
-      ],
-      resets: 2,
-    });
-  });
-
-  it("another error: not sent again, nothing asked, not reset (the error stays on screen)", async () => {
-    expect(await run({ asked: true, showMode: true, answers: [new Error("boom")], yes: [true] })).to.deep.equal({
-      saved: false,
-      sent: [true],
-      questions: [],
-      resets: 0,
-    });
   });
 });

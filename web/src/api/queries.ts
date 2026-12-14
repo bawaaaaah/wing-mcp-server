@@ -2023,7 +2023,11 @@ export function useWingSyncCompare(): UseMutationResult<WingSyncOverview, Error,
 }
 
 export interface SaveWingSyncConfigRequest {
-  config: WingSyncConfig;
+  /**
+   * The whole settings, or `{ enabled: false }` alone: the OFF, which turns off the settings in force
+   * on the server when it applies, whatever they are by then (see docs/sync.md).
+   */
+  config: WingSyncConfig | { enabled: false };
   /** Sent as `confirm: true` in the body, only after the operator accepted the confirmation. */
   confirm: boolean;
 }

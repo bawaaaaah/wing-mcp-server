@@ -411,9 +411,20 @@ export function sameAsConfigIssue(issue: string | null | undefined, lastErrorTex
   return a !== "" && a === b;
 }
 
-/** True when the server answered an OFF with settings other than the ones sent (it kept its own). */
-export function offKeptServerSettings(sent: WingSyncConfig, returned: WingSyncConfig): boolean {
-  return JSON.stringify({ ...sent, enabled: false }) !== JSON.stringify({ ...returned, enabled: false });
+/**
+ * What the Sync tab's OFF button sends: `{ enabled: false }` alone, with confirm: true (an OFF is
+ * never refused; it costs nothing). The server turns off the settings in force when it applies,
+ * whatever they are by then (another client's ON included). A copy of the page's settings would not
+ * be an OFF when sync was already off: an edit, saving that copy back over another client's changes.
+ */
+export const SYNC_OFF_REQUEST = { config: { enabled: false }, confirm: true } as const;
+
+/**
+ * True when the server answered an OFF with settings other than the ones the page showed (`shown`,
+ * as last read from it): another client saved others meanwhile, or the server repaired them.
+ */
+export function offKeptServerSettings(shown: WingSyncConfig, returned: WingSyncConfig): boolean {
+  return JSON.stringify({ ...shown, enabled: false }) !== JSON.stringify({ ...returned, enabled: false });
 }
 
 /**

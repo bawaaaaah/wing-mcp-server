@@ -3,6 +3,7 @@ import type { WingSyncConfig, WingSyncStripStatus } from "../../web/src/api/sync
 import {
   configIssueText,
   offKeptServerSettings,
+  SYNC_OFF_REQUEST,
   pausedKeysLine,
   pausedKeysParts,
   differPhrase,
@@ -427,6 +428,10 @@ describe("sync status additions", () => {
     const a = { enabled: true, peerHost: "10.0.0.2", peerOscPort: 2223, master: "A", direction: "toSlave", scopes: ["eq"], syncAll: false, strips: [] } as WingSyncConfig;
     expect(offKeptServerSettings(a, { ...a, enabled: false })).to.equal(false);
     expect(offKeptServerSettings(a, { ...a, enabled: false, peerHost: "10.0.0.3" })).to.equal(true);
+  });
+
+  it("the OFF button sends { enabled: false } alone (confirmed), never a copy of the page's settings", () => {
+    expect(SYNC_OFF_REQUEST).to.deep.equal({ config: { enabled: false }, confirm: true });
   });
 });
 

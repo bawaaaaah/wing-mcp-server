@@ -167,7 +167,9 @@ what is then in force. What it then makes more follow needs `confirm: true` as a
 sync settings, console B, the bridge's routing, show mode) makes it answer `403` too, with every
 reason it has now, even when they read as before (the same words can stand for another effect:
 another console B, more devices routed to it): review it against the current settings, then send it
-again. A save that changed nothing they read (the box map, the safes, a name) does not.
+again. A save that changed nothing they read (the box map, the safes, a name) does not. The Sync tab
+shows the reasons of any `403` and asks: it never sends a change again with `confirm: true` before
+the operator has answered them, after a `confirm: true` of its own included.
 
 Turning sync off is never refused, in show mode or not, confirmed or not: it turns off the sync
 settings in force when it applies (saved after it was sent included), everything else kept, and
@@ -176,18 +178,17 @@ is saved: the saves queued before it (a reconnect to a console that does not ans
 keep sync running meanwhile, and one of them landing first with sync on does not start it again. If
 saving the OFF fails (`500`, the tool's error), sync stays stopped all the same, until the next save
 of any setting (or a restart) puts the saved settings, still on, back into effect: send the OFF
-again. Nothing else an OFF carries is saved: a copy of
-the settings sent with it may predate a change saved elsewhere, and saving that copy would move
-console B back where it was, under the devices routed to it. `{ "enabled": false }` alone and
+again.
+
+Nothing else an OFF carries is saved: a copy of the settings sent with it may predate a change saved
+elsewhere, and saving that copy would move console B back where it was, under the devices routed to
+it. `{ "enabled": false }` alone (what the Sync tab's OFF button sends, with `confirm: true`) and
 `wing_sync_configure` with `enabled: false` are an OFF whatever the state when they arrive: an ON
 saved meanwhile (another client, a tool, the plugin config) is turned off too. The whole settings
 with `enabled: false` are an OFF only while sync is on as they arrive. With sync already off they
 are an edit of the settings, checked and saved like any other: they cannot be told from the Sync
 tab's Save on a page that read the settings while sync was off, `enabled: false` sent as it was,
-which must not cancel an ON confirmed and saved meanwhile. Known limit: the OFF button sends its copy
-with `confirm: true`, so pressed on a page that still shows sync on after another client turned it
-off and changed the settings, it saves that copy back, confirmed (a bare `{ "enabled": false }` from
-the button would not).
+which must not cancel an ON confirmed and saved meanwhile.
 
 ### The generic plugin config route
 

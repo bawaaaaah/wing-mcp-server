@@ -1,0 +1,49 @@
+// Show mode's question, as the Bridge and Sync tabs ask it: a change the server refuses with 403 in
+// show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
+// has said yes.
+
+/** Show mode refusing a change (HTTP 403): what the operator is asked about. */
+export interface ShowModeRefusal {
+  /** The server's reasons (what the change does now). */
+  reasons: readonly string[];
+  /**
+   * The change refused already carried `confirm: true`: the settings it depends on changed after the
+   * operator confirmed it, so what it does now needs a new confirmation.
+   */
+  afterConfirm: boolean;
+}
+
+/** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */
+export type ShowModeSendOutcome = "saved" | "declined" | "failed";
+
+/**
+ * Sends a change, with `confirm: true` from the start only when the page asked the operator about it
+ * before sending (`confirmed`: the page's own question, answered yes, while show mode looked on).
+ * Whenever show mode refuses it (`refusalOf`: the server's reasons for a 403, null for any other
+ * error), the mutation is reset and the operator is asked with those reasons (`ask`), and it is sent
+ * again, with `confirm: true`, only on a yes. Never silently: not after `confirm: true` (the settings
+ * it depends on changed since), nor when it went without (show mode turned on since the page read
+ * it), the page's own question answered or not: the server's reasons are what the operator confirms.
+ * Any other error is never sent again, and not reset (it stays on screen).
+ */
+export async function sendWithShowModeConfirm(opts: {
+  confirmed: boolean;
+  send: (confirmed: boolean) => Promise<unknown>;
+  refusalOf: (err: unknown) => readonly string[] | null;
+  reset: () => void;
+  ask: (refusal: ShowModeRefusal) => Promise<boolean>;
+}): Promise<ShowModeSendOutcome> {
+  let confirmed = opts.confirmed;
+  for (;;) {
+    try {
+      await opts.send(confirmed);
+      return "saved";
+    } catch (err) {
+      const reasons = opts.refusalOf(err);
+      if (reasons === null) return "failed";
+      opts.reset();
+      if (!(await opts.ask({ reasons, afterConfirm: confirmed }))) return "declined";
+      confirmed = true;
+    }
+  }
+}

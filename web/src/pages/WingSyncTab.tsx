@@ -28,6 +28,7 @@ import {
   compareHeadline,
   configIssueText,
   offKeptServerSettings,
+  SYNC_OFF_REQUEST,
   pausedKeysParts,
   repeatedSuffix,
   differPhrase,
@@ -69,6 +70,7 @@ import {
   type LiveToggleEvent,
   type LiveToggleState,
 } from "./sync-model.js";
+import { sendWithShowModeConfirm } from "./show-mode-confirm.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 
 const EMPTY_CONFIG: WingSyncConfig = {
@@ -225,8 +227,9 @@ export function WingSyncTab(): JSX.Element {
 
   /**
    * Saves `config` through `mutation`. `confirm: true` goes out only after the operator accepted a
-   * dialog: ours (the edit looks risky) or, when the server answers 403 in show mode, one that shows
-   * the server's own reasons. Resolves true once saved.
+   * dialog: ours (the edit looks risky) or, whenever the server answers 403 in show mode (after
+   * `confirm: true` too: the settings the change depends on changed since), one that shows the
+   * server's own reasons (see sendWithShowModeConfirm). Resolves true once saved.
    */
   async function persist(
     mutation: typeof save,
@@ -245,35 +248,35 @@ export function WingSyncTab(): JSX.Element {
       if (!ok) return false;
       confirmed = true;
     }
-    for (;;) {
-      try {
-        await mutation.mutateAsync({ config, confirm: confirmed });
-        return true;
-      } catch (err) {
-        if (confirmed || !(err instanceof ApiError) || err.status !== 403) {
-          if (mutation === save) saveFailedRef.current = true;
-          return false;
-        }
-        mutation.reset();
+    const outcome = await sendWithShowModeConfirm({
+      confirmed,
+      send: (withConfirm) => mutation.mutateAsync({ config, confirm: withConfirm }),
+      refusalOf: (err) => (err instanceof ApiError && err.status === 403 ? err.reasons : null),
+      reset: () => mutation.reset(),
+      ask: async ({ reasons, afterConfirm }) => {
         // The operator already hit the panic OFF: it must not wait behind a question about this save.
         if (liveRef.current.offWanted) {
           abandonedRef.current = true;
           return false;
         }
-        const reasons = [...new Set(err.reasons.map(humaniseSyncText))];
-        const ok = await confirm({
-          title: "Show mode asks for a confirmation",
+        const shown = [...new Set(reasons.map(humaniseSyncText))];
+        return confirm({
+          title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
           message: confirmBody(
-            reasons,
-            reasons.length > 0 ? "Show mode is on. This change needs your confirmation for these reasons:" : "Show mode is on. This change needs your confirmation.",
+            shown,
+            afterConfirm
+              ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
+              : shown.length > 0
+                ? "Show mode is on. This change needs your confirmation for these reasons:"
+                : "Show mode is on. This change needs your confirmation.",
           ),
           confirmLabel: "Confirm and save",
           danger: true,
         });
-        if (!ok) return false;
-        confirmed = true;
-      }
-    }
+      },
+    });
+    if (outcome === "failed" && mutation === save) saveFailedRef.current = true;
+    return outcome === "saved";
   }
 
   async function commit(): Promise<void> {
@@ -327,9 +330,10 @@ export function WingSyncTab(): JSX.Element {
   }
 
   /**
-   * The panic button: OFF always wins. It skips validation and every confirmation, always sends
-   * confirm:true, and when a save is in flight it waits for it and then turns off the config that save
-   * left on the server (never the stale one on screen), so it cannot be overridden or override a save.
+   * The panic button: OFF always wins. It skips validation and every confirmation, and sends
+   * `{ enabled: false }` alone with confirm:true, after this page's own save in flight: the server
+   * turns off the settings in force when it applies (that save's, or another client's ON, included),
+   * never a stale copy from the screen, so it cannot be overridden or override a save.
    * Turning ON asks the usual questions.
    */
   async function setLive(enabled: boolean): Promise<void> {
@@ -364,11 +368,13 @@ export function WingSyncTab(): JSX.Element {
 
   async function turnOff(): Promise<boolean> {
     await savingRef.current;
-    const next = { ...(latestConfig() ?? saved), enabled: false };
+    // What the page last read from the server, to tell whether the settings the OFF answers are others.
+    const shown = latestConfig() ?? saved;
     let answered: WingSyncConfig;
     try {
-      // An OFF always succeeds: for a body the server finds invalid it answers with its current settings, turned off.
-      answered = (await live.mutateAsync({ config: next, confirm: true })).config;
+      // `{ enabled: false }` alone: the server turns off its settings in force when the OFF applies (an
+      // ON saved meanwhile elsewhere included), never refused, and answers them. Never a copy of ours.
+      answered = (await live.mutateAsync(SYNC_OFF_REQUEST)).config;
     } catch {
       return false; // the error is shown in the bar; the switch goes back to what the server has
     }
@@ -381,7 +387,7 @@ export function WingSyncTab(): JSX.Element {
     setNotice(
       abandonedRef.current
         ? "Your edits were not saved: live sync was turned off."
-        : answered && offKeptServerSettings(next, answered)
+        : answered && offKeptServerSettings(shown, answered)
           ? "Live sync is off. The server kept its own settings. Your screen still shows your unsaved edits; Discard shows the server's version."
           : failedSave
             ? "Live sync is off. Your edits were not saved."

@@ -28,13 +28,13 @@ import {
   unreachableNote,
   routingProblems,
   routingProblemText,
-  sendWithShowModeConfirm,
   shortRouteError,
   tableLabel,
   tidyWarning,
   twoTables,
   consoleNotice,
 } from "./bridge-tables.js";
+import { sendWithShowModeConfirm } from "./show-mode-confirm.js";
 
 /** The profile the editor opens on: a new one (`isNew`, possibly from a connected app) or an existing one. */
 interface Draft {
@@ -94,22 +94,21 @@ function useShowMode(): boolean {
 }
 
 /**
- * A routing change (default console, a profile's console, a profile removed) in ONE confirmation:
- * the operator is asked first (`ask`: what moves and how many connected apps), then it is sent, with
- * `confirm: true` when show mode is on. When the server still answers 403 (show mode turned on since
- * the config was read) and nothing was asked yet, its reasons go into the one question. A 403 to a
- * change sent with `confirm: true` (the settings it depends on changed after it was confirmed) shows
- * the server's reasons and asks again: see sendWithShowModeConfirm. The 403 is a question, not an
- * error, so the mutation is reset and nothing stays on screen after a Cancel.
+ * A routing change (default console, a profile's console, a profile removed): the operator is asked
+ * first (`ask`: what moves and how many connected apps), then it is sent, with `confirm: true` when
+ * show mode is on. When the server answers 403 all the same, its reasons are shown and the operator
+ * asked again, whatever the page asked before: show mode turned on since the config was read, or the
+ * settings the change depends on changed after it was confirmed (see sendWithShowModeConfirm). The
+ * 403 is a question, not an error, so the mutation is reset and nothing stays on screen after a
+ * Cancel.
  */
 async function confirmAndSend(
   confirm: AskConfirm,
   opts: { ask?: ConfirmOptions; showMode: boolean; apps: number; send: (confirmed: boolean) => Promise<unknown>; reset: () => void },
 ): Promise<boolean> {
   if (opts.ask && !(await confirm(opts.ask))) return false;
-  return sendWithShowModeConfirm({
-    asked: opts.ask !== undefined,
-    showMode: opts.showMode,
+  const outcome = await sendWithShowModeConfirm({
+    confirmed: opts.ask !== undefined && opts.showMode,
     send: opts.send,
     reset: opts.reset,
     refusalOf: (err) => (err instanceof ApiError && err.status === 403 ? (err.reasons.length > 0 ? err.reasons : [err.message]) : null),
@@ -141,6 +140,7 @@ async function confirmAndSend(
         danger: true,
       }),
   });
+  return outcome === "saved";
 }
 
 /**
