@@ -421,6 +421,17 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     }
   }
 
+  it("E8 turning sync off (confirm: true) with another console B, behind the bridge turned on (confirmed): never refused (not M8), the settings in force turned off, the bridge on", async () => {
+    await withPlugin({ ...SHOW_ROUTED_TO_B, bridgeEnabled: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const bridgeOn = configureBridge(ctx, { enabled: true, confirm: true });
+      // Checked with the bridge off: console B moving then moves no device. Applied with it on.
+      const off = saveSyncConfig(ctx, { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false }, { confirm: true });
+      await bridgeOn;
+      expect(await off, "resolves with the settings saved").to.deep.equal({ ...SYNC_ON, enabled: false });
+      expectSaved({ bridgeEnabled: true, sync: { ...SYNC_ON, enabled: false } });
+    });
+  });
+
   it("E8 wing_sync_configure turning sync off with other fields: never refused, the settings in force turned off, the other fields not saved", async () => {
     await withPlugin({ ...SHOW_ROUTED_TO_B, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
       const off = { ...SYNC_ON, enabled: false };

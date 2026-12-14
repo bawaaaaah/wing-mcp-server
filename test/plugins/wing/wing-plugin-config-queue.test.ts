@@ -7,14 +7,19 @@
 // every field the first had just changed (show mode turned back off, the safes wiped, the bridge
 // back on, sync back off), and the bridge's profile and safe lists were computed from the list of
 // that moment (a profile or a safe saved meanwhile was dropped, a removed one came back).
+//
+// The queue itself: an invalid config is refused at once, not behind the save being applied, and a
+// save refused in the queue does not hold up the ones after it.
 
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
+import { z } from "zod";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, setBridgeSafes } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { saveSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
@@ -40,12 +45,24 @@ interface Rig {
   before: WingConfig;
   /** Both saves are in, nothing else: `before` with `changes`, on disk and in force. */
   expectSaved: (changes: Partial<WingConfig>) => void;
+  /** Holds the next save's write until `release()`: that save holds the queue until then. */
+  holdNextWrite: () => { started: Promise<void>; release: () => void };
 }
 
 /** A real plugin with no console A (host unset, nothing to connect to), its bridge on loopback. */
 async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
   let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...stored };
-  const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config) }, new EventBus());
+  let hold: { started: () => void; released: Promise<void> } | null = null;
+  const set = async (config: unknown): Promise<void> => {
+    const held = hold;
+    hold = null;
+    if (held) {
+      held.started();
+      await held.released;
+    }
+    disk = config;
+  };
+  const plugin = new WingPlugin({ get: () => disk, set }, new EventBus());
   await plugin.start();
   try {
     const ctx = (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
@@ -55,9 +72,28 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
       expect(disk, "saved").to.deep.equal(expected);
       expect(plugin.getConfig(), "in force").to.deep.equal(expected);
     };
-    await body({ plugin, ctx, before, expectSaved });
+    const holdNextWrite = (): { started: Promise<void>; release: () => void } => {
+      let started = (): void => undefined;
+      let release = (): void => undefined;
+      const begun = new Promise<void>((resolve) => (started = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      hold = { started, released };
+      return { started: begun, release };
+    };
+    await body({ plugin, ctx, before, expectSaved, holdNextWrite });
   } finally {
     await plugin.stop();
+  }
+}
+
+/** What `promise` settled with (its error when it rejected), or "still pending" after `ms`. */
+async function settledWithin(promise: Promise<unknown>, ms: number): Promise<unknown> {
+  let timer: NodeJS.Timeout | undefined;
+  const pending = new Promise((resolve) => (timer = setTimeout(() => resolve("still pending"), ms)));
+  try {
+    return await Promise.race([promise.then((value) => value, (err: unknown) => err), pending]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -140,6 +176,34 @@ describe("wing plugin config saves: each is laid over the config in force when i
     await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, before, expectSaved }) => {
       await Promise.all([setBridgeSafes(ctx, "add", { ch: [1] }), setBridgeSafes(ctx, "add", { ch: [2] })]);
       expectSaved({ bridgeSafes: { ...before.bridgeSafes, ch: [1, 2] } });
+    });
+  });
+});
+
+describe("wing plugin config saves: the queue", function () {
+  this.timeout(10000);
+
+  it("an invalid config is refused at once, not after the save ahead of it in the queue", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_OFF }, async ({ plugin, ctx, before, expectSaved, holdNextWrite }) => {
+      const hold = holdNextWrite();
+      const rename = configureBridge(ctx, { name: "FOH" });
+      await hold.started;
+      // The rename is being written, and holds the queue until it is.
+      const invalid = await settledWithin(plugin.setConfig({ ...before, oscPort: "2223" }), 200);
+      hold.release();
+      await rename;
+      expect(invalid, String(invalid)).to.be.instanceOf(z.ZodError);
+      expectSaved({ bridgeName: "FOH" });
+    });
+  });
+
+  it("a save refused in the queue does not hold it up: a save made after it applies", async () => {
+    await withPlugin({ showMode: true, sync: SYNC_OFF }, async ({ plugin, ctx, before, expectSaved }) => {
+      // A valid config (it passes the parse made before queueing), refused in the queue by show mode.
+      const refused = await settledWithin(plugin.setConfig({ ...before, sync: SYNC_ON }), 2000);
+      expect(refused, String(refused)).to.be.instanceOf(WingSyncShowModeGateError);
+      expect(await settledWithin(configureBridge(ctx, { name: "FOH" }), 2000), "the next save").to.not.be.instanceOf(Error);
+      expectSaved({ bridgeName: "FOH" });
     });
   });
 });

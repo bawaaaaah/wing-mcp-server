@@ -77,7 +77,10 @@ function hasFiles(dir: string): boolean {
 /**
  * What ctx.updateConfig() lays over the config in force: the fields to set, or a function of that
  * config returning them, for a change computed from it (a profile added to the list). A function is
- * called once when the update is made, to refuse an invalid one at once, and again when it applies.
+ * called up to three times, each time with the config in force then: by the path itself, to check
+ * and clear the change (the bridge's persist(), the sync saves); when the update is made, to refuse
+ * an invalid one at once; and when it applies. So it must be pure: no side effect, the same fields
+ * for the same config.
  */
 export type WingConfigPatch = Partial<WingConfig> | ((current: WingConfig) => Partial<WingConfig>);
 
