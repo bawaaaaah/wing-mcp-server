@@ -730,7 +730,20 @@ const keyPath = (base: string, key: string): string => `${base}/${key.replace(/\
  * (WingSyncError) on a failed one — not "error", which would throw without a listener. Errors are
  * rate-limited (SYNC_ERROR_COALESCE_MS); `status().counters.errors` counts every one.
  */
-export class WingSyncEngine extends EventEmitter {
+/** One write sync made: the strip base it went to and the keys it set there. */
+export interface WingSyncWrite {
+  edge: SyncEdge;
+  base: string;
+  assignments: Record<string, number | string>;
+}
+
+/** The engine's events and their arguments. */
+export interface WingSyncEngineEvents {
+  "sync-error": [WingSyncError];
+  write: [WingSyncWrite];
+}
+
+export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private sync: WingSyncConfig | undefined;
   /** Bumped by every configure() that changes the settings: a run that started under older ones re-resolves or stops. */
   private generation = 0;
@@ -1645,7 +1658,8 @@ export class WingSyncEngine extends EventEmitter {
         }
       }
       if (done.length > 0 && !this.stopped) {
-        this.emitGuarded("write", { edge, base: dstBase, assignments: Object.fromEntries(done.map((c) => [c.key, c.next])) });
+        const assignments = Object.fromEntries(done.map((c) => [c.key, c.next]));
+        this.emitGuarded("write", () => this.emit("write", { edge, base: dstBase, assignments }));
       }
       return { changed: done, status, ...(error !== undefined ? { error } : {}) };
     } finally {
@@ -1932,7 +1946,7 @@ export class WingSyncEngine extends EventEmitter {
           this.counters.writes++;
           this.counters.keysWritten += Object.keys(chunk).length;
           // Guarded: a throwing listener must not turn this acked write into a failed one below.
-          this.emitGuarded("write", { edge: entry.edge, base: entry.base, assignments: chunk });
+          this.emitGuarded("write", () => this.emit("write", { edge: entry.edge, base: entry.base, assignments: chunk }));
         } catch (err) {
           if (this.stopped || this.epoch !== epoch || this.endpoints[target] !== endpoint) return;
           // A timeout or a socket error says nothing about whether the console applied the write;
@@ -2264,13 +2278,13 @@ export class WingSyncEngine extends EventEmitter {
   }
 
   private emitError(e: WingSyncError): void {
-    this.emitGuarded("sync-error", e);
+    this.emitGuarded("sync-error", () => this.emit("sync-error", e));
   }
 
   /** Emits without letting a throwing listener reach the engine's own control flow. */
-  private emitGuarded(event: "sync-error" | "write", payload: unknown): void {
+  private emitGuarded(event: keyof WingSyncEngineEvents, emit: () => void): void {
     try {
-      this.emit(event, payload);
+      emit();
     } catch (err) {
       console.warn(`[wing-sync] a ${event} listener threw:`, err);
     }

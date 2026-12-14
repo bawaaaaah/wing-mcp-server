@@ -234,7 +234,18 @@ interface PendingRequest {
 }
 
 /** One shared connection to the console's control channel. */
-class NativeUpstream extends EventEmitter {
+/** NativeUpstream's events and their arguments. */
+interface NativeUpstreamEvents {
+  open: [];
+  closed: [];
+  error: [Error];
+  desync: [];
+  value: [id: number, bytes: Buffer];
+  def: [def: NativeNodeDef, head: PendingRequest | undefined];
+  listed: [request: PendingRequest];
+}
+
+class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
   private socket: net.Socket | null = null;
   /** The connection being opened, until it connects (so close() can stop it). */
   private opening: net.Socket | null = null;
@@ -921,7 +932,14 @@ class ConsoleLane {
   }
 }
 
-export class WingNativeProxy extends EventEmitter {
+/** WingNativeProxy's events and their arguments. */
+export interface WingNativeProxyEvents {
+  session: [address: string];
+  connected: [consoleId: ConsoleId];
+  blocked: [entry: NativeBlockedWrite];
+}
+
+export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   private server: net.Server | null = null;
   /** Upgrades the connections that open with an HTTP GET (WING-Q) to WebSockets. */
   private readonly upgrades = http.createServer((_req, res) => {

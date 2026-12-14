@@ -104,7 +104,8 @@ export interface WingPluginContext {
   /** Tablets and OSC apps connected through this server, and the strips they may not change. */
   bridge: WingBridge;
   /** Two-console sync (wing-sync.ts). Always present; inert while `sync.enabled` is off. */
-  sync: WingSyncEngine;
+  /** Only what the sync tools and routes call (wing-sync-ops.ts); the plugin drives the rest. */
+  sync: Pick<WingSyncEngine, "initialSync" | "status">;
 }
 
 /** The RTA (real-time spectrum analyzer) is a singleton, index-less meter group (token 0xaa) — see
@@ -382,7 +383,7 @@ export class WingPlugin implements McpPlugin {
     private readonly configStore: ScopedConfigStore,
     private readonly eventBus: EventBus,
   ) {
-    this.syncEngine.on("sync-error", (e: unknown) => {
+    this.syncEngine.on("sync-error", (e) => {
       console.warn("[wing-plugin] sync error:", e);
       this.eventBus.publish({ pluginId: this.id, type: "sync-error", payload: e, timestamp: Date.now() });
     });

@@ -927,13 +927,13 @@ export class WingBridge {
       createMeterSession: (peer, console) => this.createMeterSession(peer, console),
     });
     // Console B's native link just opened: it answers, so patches it did not give earlier may come now.
-    native.on("connected", (console: BridgeConsole) => {
-      if (console === "B" && !this.sides.B.rules.sourcesReady) {
+    native.on("connected", (consoleId) => {
+      if (consoleId === "B" && !this.sides.B.rules.sourcesReady) {
         this.clearSourcesRetry(this.sides.B);
         void this.resolveSources("B");
       }
     });
-    native.on("blocked", (entry: { at: number; client: string; path: string | null; id: number | null; reason: string; console: BridgeConsole | null; session?: true }) =>
+    native.on("blocked", (entry) =>
       this.noteBlocked({
         at: entry.at,
         transport: "native",
