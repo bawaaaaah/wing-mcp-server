@@ -5,7 +5,7 @@ import { ApiError } from "../api/api-error.js";
 import type { WingSyncConfig, WingSyncSettings } from "../api/sync-types.js";
 import { offKeptServerSettings, SYNC_OFF_REQUEST } from "./sync-model.js";
 
-/** The settings a Save sends: the page's draft without `enabled`, which the Live switch alone sets. */
+/** The page's settings without `enabled`, which the Live switch alone sets: what a Save sends of them (see settingsToSaveOver). */
 export function settingsToSave({ enabled: _enabled, ...settings }: WingSyncConfig): WingSyncSettings {
   return settings;
 }
@@ -52,20 +52,50 @@ function sameSetting(key: SettingKey, a: WingSyncConfig[SettingKey], b: WingSync
 }
 
 /**
+ * The settings a Save sends (settingsToSave), each one the operator left as it was when the edits
+ * started (`started`: the server's settings then) taken from the server's latest (`latest`): the page
+ * holds a whole copy of the settings from its first edit, and sending back what it holds of the
+ * others would revert a change made elsewhere meanwhile. The ones edited are sent as on screen.
+ */
+export function settingsToSaveOver(draft: WingSyncConfig, started: WingSyncConfig, latest: WingSyncConfig): WingSyncSettings {
+  const pick = <K extends SettingKey>(key: K): WingSyncConfig[K] => (sameSetting(key, draft[key], started[key]) ? latest[key] : draft[key]);
+  return {
+    peerHost: pick("peerHost"),
+    peerOscPort: pick("peerOscPort"),
+    master: pick("master"),
+    direction: pick("direction"),
+    scopes: pick("scopes"),
+    syncAll: pick("syncAll"),
+    strips: pick("strips"),
+  } satisfies Record<SettingKey, unknown>;
+}
+
+/** The tab's names of `keys`, joined. */
+const labelsOf = (keys: readonly SettingKey[]): string => keys.map((key) => SETTING_LABELS[key]).join(", ");
+
+/**
  * What the page says once its Save is answered, and whether its edits stay on screen. `sent`: the
  * settings sent (no `enabled`); `base`: the server's settings the Save was made over (what the
- * switch showed included); `answered`: the settings the server saved. A setting the Save changed is
- * the server's now, as it saved it (a host trimmed, its brackets dropped): nothing to compare. One it
- * left as it was reads otherwise only when another change landed first (another client, a tool, laid
- * under the Save): the edits then stay, Discard showing the server's version, and the settings are
- * named. Sync turned on or off meanwhile is said too: the Save itself never switches it.
+ * switch showed included); `answered`: the settings the server saved; `started`: the server's
+ * settings the edits started from. A setting the Save changed is the server's now, as it saved it (a
+ * host trimmed, its brackets dropped): nothing to compare, but when it was changed elsewhere while
+ * the edits were made (`base` differs from `started`), the Save replaced that change: it is named,
+ * never "Saved." alone. One the Save left as it was reads otherwise only when another change landed
+ * first (another client, a tool, laid under the Save): the edits then stay, Discard showing the
+ * server's version, and the settings are named. Sync turned on or off meanwhile is said too: the
+ * Save itself never switches it.
  */
-export function saveOutcome(sent: WingSyncSettings, base: WingSyncConfig, answered: WingSyncConfig): { notice: string; keepEdits: boolean } {
+export function saveOutcome(sent: WingSyncSettings, base: WingSyncConfig, answered: WingSyncConfig, started: WingSyncConfig): { notice: string; keepEdits: boolean } {
   const switched = answered.enabled === base.enabled ? "" : answered.enabled ? " Live sync was turned on meanwhile: it is on." : " Live sync was turned off meanwhile: it is off.";
   const landed = SETTING_KEYS.filter((key) => sameSetting(key, sent[key], base[key]) && !sameSetting(key, answered[key], base[key]));
-  if (landed.length === 0) return { notice: `Saved.${switched}`, keepEdits: false };
+  const replaced = SETTING_KEYS.filter((key) => !sameSetting(key, sent[key], base[key]) && !sameSetting(key, base[key], started[key]));
+  if (landed.length === 0) {
+    const over = replaced.length === 0 ? "Saved." : `Saved, over a change made elsewhere while you were editing (${labelsOf(replaced)}): yours replaced it.`;
+    return { notice: `${over}${switched}`, keepEdits: false };
+  }
+  const also = replaced.length === 0 ? "" : ` It also replaced a change made elsewhere while you were editing (${labelsOf(replaced)}).`;
   return {
-    notice: `Saved, but another change landed first (${landed.map((key) => SETTING_LABELS[key]).join(", ")}): the server's settings differ from your screen, which still shows your edits (Discard shows the server's).${switched}`,
+    notice: `Saved, but another change landed first (${labelsOf(landed)}): the server's settings differ from your screen, which still shows your edits (Discard shows the server's).${also}${switched}`,
     keepEdits: true,
   };
 }

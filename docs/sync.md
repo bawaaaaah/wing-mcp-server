@@ -232,9 +232,13 @@ saved (its OFF pressed with sync already off would move console B back under the
 it). What the checks find in it is asked again (`403` with the reasons, nothing saved); a change in
 which they find nothing is saved. To confirm such a change, send it without `enabled` (as the Sync
 tab's Save does) with `confirm: true`: an older tab cannot, reload it.
-The Sync tab's Save leaves `enabled` out: it never turns sync on or off. Answered with other
-settings than it sent (another change landed first), the tab keeps the edits on screen and says so
-rather than "Saved."; sync turned on or off meanwhile is said too. Its OFF button sends the OFF at
+The Sync tab's Save leaves `enabled` out: it never turns sync on or off. A setting the operator left
+as it was when they started editing is sent as the server has it at Save, not as the page read it
+then: a change made elsewhere meanwhile (another tab, a tool) is not reverted. One they changed that
+was also changed elsewhere meanwhile is saved as theirs, and the tab names it ("yours replaced it")
+rather than saying "Saved." alone. Answered with other settings than it sent (another change landed
+first), the tab keeps the edits on screen and says so rather than "Saved."; sync turned on or off
+meanwhile is said too. Its OFF button sends the OFF at
 once, even while the tab's own Save is in flight (the server applies the two in the order they
 arrive, the OFF over what that Save saved); an ON answered with sync off (an OFF sent elsewhere
 landed first) says so.
