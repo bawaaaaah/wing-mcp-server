@@ -10,12 +10,12 @@
 // devices behind B, another profile match). Turning sync off is never refused (E8): the sync
 // settings in force when it applies are turned off, whatever else the OFF body carries. R5, R6 and
 // R8 hand a clearance over by hand: with another patch, a second time, or with its patch changed
-// afterwards; R7 pins that an exact clearance is not evaluated again. The second block: sync saves
-// made at the same time as an OFF or as another sync save (same tick, or while the first is being
-// saved) each change what they changed, over the sync settings in force: a copy made before an OFF
-// never turns sync back on (P1, show mode off too), a strip excluded while sync was off does not
-// cancel a confirmed ON (P2), two strip or settings edits both stay. Each test checks the whole
-// config saved, on disk and in force.
+// afterwards; R7 pins that an exact clearance is not evaluated again. The second block: saves made
+// at the same time as an OFF or as another save (same tick, or while the first is being saved) each
+// change what they changed, over the settings in force: a sync save or a whole plugin config made
+// before an OFF never turns sync back on (P1, P4b, show mode off too), a strip excluded while sync was
+// off does not cancel a confirmed ON (P2), two strip or settings edits both stay. Each test checks
+// the whole config saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -23,8 +23,9 @@
 // dropped). Until the step 2 rework, an OFF body that differed from the settings in force was saved
 // as sent: in show mode, one that moved console B under the bridged devices refused the OFF itself
 // (sync left on), and with confirm: true it moved console B; a sync save was the whole section as
-// its caller read it: P1 turned sync back on, P2 turned it off, the second edit undid the first; and
-// a confirmed change passed when its reasons were among those confirmed: R9-R12 were saved.
+// its caller read it: P1 turned sync back on, P2 turned it off, the second edit undid the first; a
+// confirmed change passed when its reasons were among those confirmed: R9-R12 were saved; and the
+// plugin config route saved its body as sent, over whatever had landed meanwhile (P4b).
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -440,7 +441,7 @@ describe("show mode: a clearance clears its patch over the config it was issued 
   });
 });
 
-describe("sync saves in the plugin's queue: each changes what it changed, over the sync settings in force (a real plugin)", function () {
+describe("saves in the plugin's queue: each changes what it changed, over the settings in force (a real plugin)", function () {
   this.timeout(10000);
 
   type SyncSave = (ctx: WingPluginContext) => Promise<WingSyncConfig>;
@@ -488,6 +489,29 @@ describe("sync saves in the plugin's queue: each changes what it changed, over t
       });
     });
   }
+
+  // The plugin config route (PUT /api/plugins/wing/config) sends a whole config: what it sends as it
+  // was when it arrived is taken from the config in force when it applies.
+  for (const busy of [false, true]) {
+    it(`P4b show mode off: a panic OFF, then the plugin config as it was with another bridge name, sent ${busy ? "while the OFF is being saved" : "in the same tick"}: sync stays off, the name saved`, async () => {
+      await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ plugin, ctx, before, expectSaved, holdNextWrite }) => {
+        const write = busy ? holdNextWrite() : null;
+        const turningOff = routeOff(ctx);
+        await write?.started;
+        const put = plugin.setConfig({ ...before, bridgeName: "x" });
+        write?.release();
+        await Promise.all([turningOff, put]);
+        expectSaved({ sync: { ...SYNC_ON, enabled: false }, bridgeName: "x" });
+      });
+    });
+  }
+
+  it("show mode turned on, then the plugin config as it was with another bridge name, sent in the same tick: show mode stays on, the name saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_OFF }, async ({ plugin, before, expectSaved }) => {
+      await Promise.all([plugin.setConfig({ ...before, showMode: true }), plugin.setConfig({ ...before, bridgeName: "x" })]);
+      expectSaved({ showMode: true, bridgeName: "x" });
+    });
+  });
 
   it("P2 show mode on: a confirmed sync ON, then a strip excluded (made while sync was off) in the same tick: both saved, sync stays on", async () => {
     await withPlugin({ showMode: true, sync: { ...SYNC_ON, enabled: false } }, async ({ ctx, expectSaved }) => {

@@ -178,7 +178,10 @@ and saving that copy would move console B back where it was, under the devices r
   this route has no `confirm`. Narrowing still works here;
 - changing console A's `host` while sync is on is a show-mode reason too (`console A host changed`):
   refused here in show mode; turn sync off (or show mode off) first. Outside show mode the change
-  is applied and `needsResync` set on both sides.
+  is applied and `needsResync` set on both sides;
+- a body that sends `sync` as it was when it arrived does not put it back over a save that lands
+  while it waits (an OFF from the Sync tab, say); a body built from an older copy of the config does
+  (see the note in [configuration.md](configuration.md#pluginswing)).
 
 ## Loop guard
 

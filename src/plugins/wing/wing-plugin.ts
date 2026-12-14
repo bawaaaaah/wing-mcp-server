@@ -82,6 +82,27 @@ function hasFiles(dir: string): boolean {
 export type WingConfigPatch = Partial<WingConfig> | ((current: WingConfig) => Partial<WingConfig>);
 
 /**
+ * A whole plugin config sent to setConfig(), laid over `current`, the config in force when its turn
+ * in the queue comes: each top-level field the body sends as it was in `arrivedOver` (the config in
+ * force when it arrived, compared by value) is taken from `current`, so a save that landed in between
+ * (sync turned off, show mode turned on, safes set) is kept; the fields it changed are its own. The
+ * body as sent when nothing landed in between, or when it is not an object (refused by the parse).
+ */
+function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, current: WingConfig | null): unknown {
+  if (arrivedOver === null || current === null || current === arrivedOver) return body;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body;
+  const fields: Record<string, unknown> = { ...(body as Record<string, unknown>) };
+  const before = arrivedOver as Record<string, unknown>;
+  const now = current as Record<string, unknown>;
+  for (const key of Object.keys(fields)) {
+    if (!isDeepStrictEqual(fields[key], before[key])) continue;
+    if (Object.hasOwn(now, key)) fields[key] = now[key];
+    else delete fields[key];
+  }
+  return fields;
+}
+
+/**
  * The seam handed to the tools/resources/HTTP-routes layer (owned by another
  * module): everything it needs to read/write console state, subscribe to
  * live updates, and report a snapshot, without reaching back into
@@ -575,9 +596,13 @@ export class WingPlugin implements McpPlugin {
    * mode a sync change that makes more follow live, console A's host changing while sync is on (see
    * WingSyncShowModeGateError), or bridged devices moving to another console (see
    * WingBridgeShowModeGateError) is refused: this path has no confirm.
+   * A save that lands while this one waits in the queue is kept where the body sends a field as it
+   * was when it arrived (see bodyOverConfigInForce). Which copy a client built its body from is not
+   * known here: a body built from an older one still puts back what was saved since.
    */
   async setConfig(config: unknown): Promise<void> {
-    await this.applyConfig(() => ({ config }));
+    const arrivedOver = this.config;
+    await this.applyConfig((current) => ({ config: bodyOverConfigInForce(config, arrivedOver, current) }));
   }
 
   /**
