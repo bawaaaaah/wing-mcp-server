@@ -135,8 +135,14 @@ export function edgesFor(direction: SyncStripDirection, master: SyncSide): SyncE
       return [toMaster];
     case "both":
       return [toSlave, toMaster];
-    default:
+    case "off":
       return [];
+    default: {
+      // Compile-time exhaustiveness: a new direction fails the build here. At run time, as before, none.
+      const unhandled: never = direction;
+      void unhandled;
+      return [];
+    }
   }
 }
 

@@ -399,6 +399,12 @@ export class WingBridgeOsc {
           return;
         }
         this.block(client, request, address, reason);
+        return;
+      }
+      default: {
+        // Compile-time exhaustiveness: a new request kind fails the build here.
+        const unhandled: never = request;
+        void unhandled;
       }
     }
   }
