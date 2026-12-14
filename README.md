@@ -75,7 +75,8 @@ relates to the environment variables — including the one thing that catches ev
 
 [docs/bridge.md](docs/bridge.md) covers the bridge: tablets (WING-Q, Co-Pilot, WING Edit) and OSC apps
 connecting through this server instead of the console, with strips marked safe that they cannot change,
-and, with two consoles, each tablet routed to one of them by its profile.
+and, with two consoles, each tablet routed to one of them by its profile. Its bench plan is part of the
+two-console checklist in [docs/bench-test.md](docs/bench-test.md).
 
 ## Connecting an MCP client
 
@@ -140,9 +141,10 @@ passkeys (a passkey is bound to its origin by the authenticator, not by this ser
 exposure needs the hardening block switched on — the token is guessable from anywhere otherwise,
 and what it grants is the whole console.
 
-The full tool surface is ~26,000 tokens on every `tools/list`, some of it on clients that reconnect
-often. The dashboard's **Tools** page (and [docs/configuration.md](docs/configuration.md#servertools))
-lets you turn off whole families — the `core` profile alone cuts that to ~7,300.
+The full tool surface (144 tools) is ~163 KiB, about 42,000 tokens, on every `tools/list`, some of it on
+clients that reconnect often. The dashboard's **Tools** page (and
+[docs/configuration.md](docs/configuration.md#servertools)) lets you turn off whole families — the `core`
+profile (48 tools) alone cuts that to ~40 KiB, about 10,000 tokens.
 
 ## From source
 
@@ -185,8 +187,10 @@ install with its own lockfile, which `npm run lint` sets up on first use: the ty
 TypeScript's JavaScript API, which the TypeScript 7 compiler this project builds with does not ship,
 so the lint toolchain carries TypeScript 6 on its own.
 
-CI runs the typecheck, the lint, the suite and a build on Node 24 for every push and pull request, and
-builds the Docker image (without publishing it) on feature branches and pull requests, so a broken
+CI runs the typecheck, the suite and a build on Node 24 (the only version in its matrix) for every push to
+`main` or a `claude/**` branch and every pull request to `main`. Its lint, tarball check and CLI smoke-test
+steps are gated on `matrix.node == '22'`, so they are skipped while the matrix is Node 24 only: run
+`npm run lint` yourself. CI also builds the Docker image (without publishing it) on feature branches and pull requests, so a broken
 Dockerfile is caught before it reaches `main`.
 
 ## Releasing

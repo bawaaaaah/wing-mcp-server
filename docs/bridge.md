@@ -214,8 +214,11 @@ matches. Sync itself may stay off: the bridge only needs B's address.
 - **Status.** `wing_bridge_status`, `GET /api/plugins/wing/bridge` and the Bridge tab list each client's
   table (and why it is refused, if it is), and per table: its address, profiles, clients, native link,
   node map and safes state. A table's native `lastError` is the last failure of its connection and is
-  cleared when it connects again; `notice` (`{ message, at }`) holds informational events kept apart
-  from failures ("console moved to …: its tablets were let go"). `warnings` flags setups that work but
+  cleared when it connects again, and sits at `consoles.A.native.lastError` / `consoles.B.native.lastError`;
+  `consoles.<A|B>.native.notice` (`{ message, at }`, `at` in milliseconds since the epoch, null when
+  there is none) holds informational events kept apart from failures ("console moved to …: its tablets
+  were let go", "console no longer configured: its tablets were let go"). The top-level `warnings`
+  (an array of strings, empty when all is well) flags setups that work but
   may not do what was meant: a profile sending devices to the non-default table on their model only
   (WING-Q sends its model, OSC apps and WING Edit do not, so on the same tablet WING-Q goes to that table
   and an OSC app to the default one); and a profile keyed on MAC while none of the server's ARP lookups
@@ -236,6 +239,8 @@ Limits:
   it, that address's least recently active connection is closed for the new one (an app reconnecting
   before its old socket timed out is never locked out), as OSC does. A WebSocket message from a tablet
   is 1 MiB at most. OSC: 8 clients per address (the oldest let go past it), 64 in all.
+- A native tablet that sends nothing for 30 s is dropped. Before it is identified, what it sends is
+  buffered (256 KiB at most) and replayed in order once it is routed.
 - Show mode's "last ran with" (the routing compared with when the bridge is turned back on) is kept in
   memory only: after a server restart, turning the bridge on is not compared with anything. Not
   persisted on purpose for now; confirm by hand after a restart if the routing was edited while off.
@@ -243,7 +248,23 @@ Limits:
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so
   nothing moves from one table to the other. Intentional.
 
-Bench test (two consoles, or two `npm run fake-wing` on other ports):
+Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
+
+| Route | |
+| --- | --- |
+| `GET /bridge` | the status above |
+| `POST /bridge` | `wing_bridge_configure` |
+| `PUT /bridge/safes`, `POST /bridge/safes` | replace the safes, or add / remove (`mode`) |
+| `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one |
+
+A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
+`403 { error, reasons: string[] }` until `confirm: true` is sent (in the body, or `?confirm=1` for the
+`DELETE`); a refused value, such as console B without `sync.peerHost` while the bridge is on, with `422`;
+anything else with `502`.
+
+Bench test (two consoles, or two `npm run fake-wing` on other ports). The same steps, reordered into one
+safe sequence with blanks to fill in and a decision table, are in the printable checklist
+[bench-test.md](bench-test.md):
 
 1. Set `sync.peerHost` to B (sync off), turn the bridge on with native apps, add two profiles: tablet 1
    on A, tablet 2 on B.
