@@ -88,6 +88,15 @@ rights and table. Use profiles to keep honest devices apart, and the network (a 
 SSID, see below) to keep others out. Prefer profiles giving both IP and MAC for anything routed to table
 B: a model alone matches every tablet of that model, and only WING-Q sends one (see "Two consoles").
 
+**On the OSC port, a profile is no boundary at all.** UDP is not authenticated: a datagram claims its
+source IP, and the MAC the bridge matches is the one the ARP table holds for that IP. So a profile's
+rights (an allow list, a whitelist, `applyGlobal: false`, its table) belong to whoever sends from its
+IP, the forged datagram of any host on the network included. On OSC, the global safe strips apply to
+every source no profile names by IP or MAC; a profile that relaxes them for an OSC app relaxes them
+for anyone who can send as that app's IP. Only the network (filtering forged source addresses, a
+separate VLAN) keeps that out. The native port is TCP: a connection's address cannot be forged without
+taking the IP over, which a MAC-keyed profile does not prevent either.
+
 **An "allow" profile restricts only the devices it recognises.** With no global safe strips (blacklist
 mode, empty list), every other device may change everything, scene recall included: a guest, but also
 the musician's own tablet through an OSC app or WING Edit (no model sent), or sending another model. The
@@ -143,11 +152,19 @@ When a cap is reached:
 
 These rules count source addresses. On a shared Wi-Fi, one machine can take dozens of addresses, so the
 only real protection is a profile naming each tablet by IP and MAC (and a network the public cannot
-join). A connection must become a tablet (raw TCP recognised, or its WebSocket upgrade done) within 2 s,
-and at most 64 may be on their way at once (16 per address, the oldest closed first; past 64, the oldest
-from the address holding the most, and with 64 addresses holding one each, the new one is closed). A
-silent raw-TCP client still being recognised can be kept out the same way by a churn from many
-addresses.
+join). Known limits, by design:
+
+- Native: a crowd from about 40 distinct addresses or more (32 on one table, 64 for both) holds every
+  slot and locks new unprofiled tablets out until it leaves; profiled ones are let in by closing a
+  crowd member.
+- Native: a silent raw-TCP client (WING Edit) still being recognised can be kept out by a churn of
+  half-open connections from about 100 addresses (the handshake cap is 64).
+- OSC: forged UDP from an app's own IP can still disturb that app (take its address's free slots, write
+  or subscribe as it, with its rights); only network filtering stops that.
+
+A connection must become a tablet (raw TCP recognised, or its WebSocket upgrade done) within 2 s, and
+at most 64 may be on their way at once (16 per address, the oldest closed first; past 64, the oldest
+from the address holding the most, and with 64 addresses holding one each, the new one is closed).
 On the OSC port, 64 apps are held (8 per address) and, when all are taken, the same rule applies:
 the least recently seen app of an address holding more, a profiled device never for an unprofiled one,
 and with every address holding one, the new app is ignored. A `/%port/` reply-port prefix may open at
