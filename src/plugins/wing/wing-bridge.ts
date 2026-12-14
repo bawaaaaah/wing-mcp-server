@@ -178,6 +178,8 @@ interface IdentityEntry {
   since: number;
   /** 0: never. */
   macFoundAt: number;
+  /** The MAC it was answered until that aged out (see identify), while it is looked up again. */
+  lostMac?: string;
 }
 /** A push on one of these, for a safe strip, means its input patch changed: resolve it again. */
 const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
@@ -305,11 +307,17 @@ const IDENTITY_REFRESH_MS = 60_000;
  */
 const PROFILE_MAC_TTL_MS = 5 * 60_000;
 
-/** An entry's identity, its MAC dropped once ARP has not found it there for PROFILE_MAC_TTL_MS. */
+/** A MAC kept from an earlier answer that ARP has not found there for PROFILE_MAC_TTL_MS. */
+function macAged(entry: IdentityEntry | undefined): boolean {
+  return entry?.identity?.mac != null && Date.now() - entry.macFoundAt > PROFILE_MAC_TTL_MS;
+}
+
+/**
+ * An entry's identity, none (not answered) once its MAC has aged (see macAged): never "no MAC",
+ * which only ARP answering none means.
+ */
 function liveIdentity(entry: IdentityEntry | undefined): ClientIdentity | null {
-  const identity = entry?.identity ?? null;
-  if (identity?.mac == null || Date.now() - (entry?.macFoundAt ?? 0) <= PROFILE_MAC_TTL_MS) return identity;
-  return { ...identity, mac: null };
+  return macAged(entry) ? null : (entry?.identity ?? null);
 }
 
 /**
@@ -360,6 +368,12 @@ export class WingBridge {
    * PROFILE_MAC_TTL_MS after ARP last found it there: an IP reused by another device is not known for good.
    */
   private readonly profileMacAt = new Map<string, { ip: string; at: number }>();
+  /**
+   * Profiles' MACs a client at an IP was answered until they aged, which ARP then no longer found
+   * there: that client is served as unknown (no MAC), which the status warns about (see macWarnings)
+   * until ARP finds it again or PROFILE_MAC_TTL_MS after it last did not. Bounded by the profiles.
+   */
+  private readonly lostProfileMacs = new Map<string, { ip: string; at: number }>();
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
   /** Serializes listener restarts: two quick config saves must not race to bind the same port. */
@@ -419,6 +433,7 @@ export class WingBridge {
     this.settings = next;
     const macs = this.profileMacs();
     for (const mac of [...this.profileMacAt.keys()]) if (!macs.has(mac)) this.profileMacAt.delete(mac);
+    for (const mac of [...this.lostProfileMacs.keys()]) if (!macs.has(mac)) this.lostProfileMacs.delete(mac);
     const peerMoved = peerEndpointKey(previous) !== peerEndpointKey(next);
     if (peerMoved) this.closePeerMeters();
     if (
@@ -735,7 +750,14 @@ export class WingBridge {
   private identify(client: { address: string; userAgent?: string }, reserved = false): ClientIdentity | null {
     const model = parseDeviceModel(client.userAgent);
     const key = identityKey(client);
-    const entry = this.identities.get(key);
+    let entry = this.identities.get(key);
+    // Its MAC aged (a device quiet for minutes, nothing looked it up): it is identified again, held
+    // from now and looked up at once; until ARP answers it is answered nothing (a profile keyed on
+    // MAC: identifying), never "no MAC" (judged by the global safes, or refused for good).
+    if (entry && macAged(entry)) {
+      entry = { identity: null, at: 0, looking: entry.looking, since: Date.now(), macFoundAt: 0, lostMac: entry.identity?.mac ?? undefined };
+      this.identities.set(key, entry);
+    }
     const needsMac = this.needsMac();
     const live = liveIdentity(entry);
     const refreshMs = needsMac && live && live.mac === null ? MAC_RETRY_MS : IDENTITY_REFRESH_MS;
@@ -748,7 +770,7 @@ export class WingBridge {
     if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: 0, looking: false, since: Date.now(), macFoundAt: 0 });
     if (lookup !== null) {
       const since = entry?.since ?? Date.now();
-      this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? 0, looking: true, since, macFoundAt: entry?.macFoundAt ?? 0 });
+      this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? 0, looking: true, since, macFoundAt: entry?.macFoundAt ?? 0, lostMac: entry?.lostMac });
       void lookup.then((found) => {
         const current = this.identities.get(key);
         const previous = liveIdentity(current);
@@ -760,6 +782,10 @@ export class WingBridge {
         if (found !== null) {
           for (const [pinned, pin] of this.profileMacAt) if (pin.ip === client.address) this.profileMacAt.delete(pinned);
           if (this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: Date.now() });
+          for (const [lost, seen] of this.lostProfileMacs) if (lost === found || seen.ip === client.address) this.lostProfileMacs.delete(lost);
+        } else if (current?.lostMac && this.profileMacs().has(current.lostMac)) {
+          // A profile's MAC ARP no longer finds there: what is at that IP is served as unknown, said in the status.
+          this.lostProfileMacs.set(current.lostMac, { ip: client.address, at: Date.now() });
         }
         // What identify() answered meanwhile: being identified while a profile needs the MAC, else no MAC.
         const answered = previous ?? fallback ?? (needsMac ? null : { mac: null, model });
@@ -828,12 +854,28 @@ export class WingBridge {
     for (const { client } of order) this.identify(client, client.session);
   }
 
-  /** See BridgeStatus.warnings: MAC lookups that never find anything while a profile needs one. */
+  /**
+   * See BridgeStatus.warnings: MAC lookups that never find anything while a profile needs one, and
+   * profiles' MACs ARP no longer finds where a client was known by them (see lostProfileMacs).
+   */
   private macWarnings(): string[] {
     if (!this.needsMac()) return [];
+    const lost: string[] = [];
+    for (const [mac, seen] of this.lostProfileMacs) {
+      if (Date.now() - seen.at > PROFILE_MAC_TTL_MS) {
+        this.lostProfileMacs.delete(mac);
+        continue;
+      }
+      const names = (this.settings?.profiles ?? []).filter((p) => normalizeMac(p.match.mac) === mac).map((p) => `"${p.name}"`);
+      lost.push(
+        `profile ${names.join(", ")}'s MAC ${mac} is no longer in this server's ARP table at ${seen.ip} (not found for over ${PROFILE_MAC_TTL_MS / 60_000} minutes): ` +
+          "a device there is served as unknown (no MAC) until ARP finds it again",
+      );
+    }
     const { lookups, found } = this.macResolver.stats;
-    if (lookups < MAC_LOOKUPS_BEFORE_WARNING || found > 0) return [];
+    if (lookups < MAC_LOOKUPS_BEFORE_WARNING || found > 0) return lost;
     return [
+      ...lost,
       `a profile is keyed on MAC address, but none of this server's ${lookups} ARP lookups found one: the devices may be on another subnet, behind NAT, ` +
         "or this server cannot read its ARP table (/proc/net/arp, or the arp tool). Devices those profiles route to another console are refused; key them on IP instead.",
     ];

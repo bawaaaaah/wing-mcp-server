@@ -412,6 +412,7 @@ describe("wing-bridge-identity", () => {
       identify(client: { address: string; userAgent?: string }): { mac: string | null } | null;
       osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
       recheckUnknownMacs(): void;
+      macWarnings(): string[];
     };
     let arpHasIt = true;
     let lookups = 0;
@@ -437,13 +438,16 @@ describe("wing-bridge-identity", () => {
         expect(internals.identify({ address: "10.0.0.6" })?.mac).to.equal("aa:bb:cc:dd:ee:ff");
       }
       offset = 5 * 60_000 + 1000;
-      // Before anything is looked up again: neither known nor answered by it any more ...
+      // Before anything is looked up again: not known by it any more, and being identified again
+      // (never answered "no MAC" before ARP says so), looked up at once.
       expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(false);
       const before = lookups;
-      expect(internals.identify({ address: "10.0.0.6" })?.mac ?? null).to.equal(null);
-      // ... and, unknown, looked up again every second (not every minute).
+      expect(internals.identify({ address: "10.0.0.6" })).to.equal(null);
       expect(lookups).to.equal(before + 1);
       await new Promise((resolve) => setTimeout(resolve, 10));
+      // ARP answered none: no MAC, and the status says the profile's device is served as unknown.
+      expect(internals.identify({ address: "10.0.0.6" })).to.deep.equal({ ip: "10.0.0.6", mac: null, model: null });
+      expect(internals.macWarnings().join("\n")).to.match(/profile "by-mac".*aa:bb:cc:dd:ee:ff.*10\.0\.0\.6.*served as unknown/);
       // Back in the ARP table: known again, and its address re-routed (it was answered no MAC meanwhile).
       arpHasIt = true;
       offset = 5 * 60_000 + 2500;
@@ -452,9 +456,126 @@ describe("wing-bridge-identity", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       expect(rechecked).to.include("10.0.0.6");
       expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+      expect(internals.macWarnings().join("\n")).to.not.match(/served as unknown/);
     } finally {
       Date.now = realNow;
       internals.osc = null;
+      await bridge.close();
+    }
+  });
+
+  for (const [what, toB] of [
+    ["an allow-list profile on console A", false],
+    ["a profile routing to console B", true],
+  ] as const) {
+    it(`WingBridge: a device ${what}, keyed on MAC, back after 6 quiet minutes is identified again, never routed as "no MAC"`, async () => {
+      const bridge = new WingBridge(new WingStateCache());
+      const internals = bridge as unknown as { macResolver: MacResolver };
+      let lookups = 0;
+      let answer = (): void => undefined;
+      // ARP lists it all along; each lookup answers when the test says so.
+      internals.macResolver = new MacResolver(async (ip) => {
+        lookups += 1;
+        await new Promise<void>((resolve) => (answer = () => resolve()));
+        return `? (${ip}) at aa:bb:cc:dd:ee:ff [ether] on eth0`;
+      });
+      const mus = BridgeProfileSchema.parse({ id: "mus", name: "mus", match: { mac: "AA:BB:CC:DD:EE:FF" }, mode: "allow", ...(toB ? { console: "B" } : {}) });
+      await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [mus] })));
+      const realNow = Date.now;
+      let offset = 0;
+      Date.now = () => realNow() + offset;
+      const routed = { kind: "routed", console: toB ? "B" : "A", policy: { kind: "profile", id: "mus" } };
+      try {
+        // An OSC app, then a native tablet (a user agent) at another address, 20 minutes later.
+        for (const [base, client] of [
+          [0, { address: "10.0.0.6" }],
+          [20 * 60_000, { address: "10.0.0.7", userAgent: "WING-Q (SM-X700)" }],
+        ] as const) {
+          offset = base;
+          bridge.decideRoute(client);
+          answer();
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          expect(bridge.decideRoute(client)).to.deep.equal(routed);
+          // Quiet for 6 minutes (nothing listed it meanwhile): looked up again, held meanwhile, never
+          // routed nor judged as a device with no MAC (the global safes, or refused for B).
+          offset = base + 6 * 60_000;
+          const before = lookups;
+          expect(bridge.decideRoute(client)).to.deep.equal(toB ? { kind: "identifying" } : { kind: "routed", console: "A", policy: { kind: "pending" } });
+          expect(lookups).to.equal(before + 1);
+          // The hold counts from now, not from when it was first seen.
+          offset = base + 6 * 60_000 + 4000;
+          expect(bridge.decideRoute(client).kind).to.not.equal("refused");
+          answer();
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          expect(bridge.decideRoute(client)).to.deep.equal(routed);
+        }
+      } finally {
+        Date.now = realNow;
+        answer();
+        await bridge.close();
+      }
+    });
+  }
+
+  it("WingBridge warns of a profile's MAC no longer in the ARP table where a client was known by it, until ARP finds it or for 5 minutes", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      identities: LruMap<string, unknown>;
+      identify(client: { address: string }): unknown;
+      macWarnings(): string[];
+    };
+    const arp = new Map<string, string>();
+    internals.macResolver = new MacResolver(async (ip) => (arp.has(ip) ? `? (${ip}) at ${arp.get(ip)} [ether] on eth0` : ""));
+    const profiles = [profile("foh", { mac: "AA:BB:CC:DD:EE:FF" }), profile("mon", { mac: "11:22:33:44:55:66" })];
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: profiles })));
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    const lost = (): string => internals.macWarnings().join("\n");
+    /** A client at `ip` known by `mac` until it aged; ARP then finds what `arp` holds. */
+    const lose = async (ip: string, mac: string): Promise<void> => {
+      internals.identities.set(`${ip}|`, { identity: { ip, mac, model: null }, at: 0, looking: false, since: 0, macFoundAt: Date.now() - 6 * 60_000 });
+      internals.identify({ address: ip });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+    try {
+      await lose("10.0.0.6", "aa:bb:cc:dd:ee:ff");
+      expect(lost()).to.match(/profile "foh"'s MAC aa:bb:cc:dd:ee:ff .* at 10\.0\.0\.6 /);
+      // Not a profile's MAC: nothing to say.
+      await lose("10.0.0.8", "99:99:99:99:99:99");
+      expect(lost()).to.not.match(/99:99/);
+      // Found again elsewhere (it moved): no longer lost.
+      arp.set("10.0.0.9", "aa:bb:cc:dd:ee:ff");
+      internals.identify({ address: "10.0.0.9" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(lost()).to.equal("");
+      // Another MAC found where it was lost (DHCP gave the IP to another device): no longer said there.
+      offset = 1000;
+      await lose("10.0.0.6", "11:22:33:44:55:66");
+      expect(lost()).to.match(/"mon"/);
+      arp.set("10.0.0.6", "02:00:00:00:00:01");
+      offset = 2500;
+      internals.identities.clear();
+      internals.identify({ address: "10.0.0.6" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(lost()).to.equal("");
+      // Said for 5 minutes after ARP last answered none there.
+      arp.clear();
+      offset = 4000;
+      await lose("10.0.0.7", "11:22:33:44:55:66");
+      offset = 4000 + 5 * 60_000 - 1000;
+      expect(lost()).to.match(/"mon"/);
+      offset = 4000 + 5 * 60_000 + 1000;
+      expect(lost()).to.equal("");
+      offset = 4000;
+      // A profile removed: its MAC is no longer said lost.
+      await lose("10.0.0.7", "11:22:33:44:55:66");
+      expect(lost()).to.match(/"mon"/);
+      await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profiles[0]] })));
+      expect(lost()).to.equal("");
+    } finally {
+      Date.now = realNow;
       await bridge.close();
     }
   });

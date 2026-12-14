@@ -149,6 +149,37 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     expect(lastError).to.match(/ignoring 127\.0\.0\.60/);
   });
 
+  it("an allow-list app keyed on MAC, quiet for 6 minutes: its writes are still judged by its profile, never the global safes", async () => {
+    const mus = BridgeProfileSchema.parse({
+      id: "mus",
+      name: "mus",
+      match: { mac: "aa:bb:cc:00:00:50" },
+      mode: "allow",
+      allow: { ...emptyBridgeSafes(), bus: [3] },
+      applyGlobal: false,
+    });
+    const port = await boot([mus]);
+    const realNow = Date.now;
+    try {
+      const app = await udp(APP);
+      const allowed = async (value: number): Promise<boolean> => {
+        app.send(msg("/bus/3/fdr", [{ type: "f", value }]), port, "127.0.0.1");
+        await sleep(150);
+        return Math.abs(Number(console_.getParam("/bus/3/fdr")) - value) < 1e-3;
+      };
+      expect((await allowed(-1)) || (await allowed(-2))).to.equal(true);
+      console_.setParam("/ch/1/fdr", 0);
+      // Six minutes on, nothing having looked it up meanwhile: a burst of writes its profile refuses.
+      Date.now = () => realNow() + 6 * 60_000 + 1000;
+      for (let i = 0; i < 5; i += 1) app.send(msg("/ch/1/fdr", [{ type: "f", value: -20 - i }]), port, "127.0.0.1");
+      await sleep(300);
+      expect(console_.getParam("/ch/1/fdr")).to.equal(0);
+      expect(await allowed(-3)).to.equal(true);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it("an unprofiled newcomer at a full house is still refused, and costs one lookup at most", async () => {
     const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
     await fillWithForged(port);
