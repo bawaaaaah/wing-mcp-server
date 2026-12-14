@@ -69,7 +69,17 @@ import {
   type LiveToggleState,
 } from "./sync-model.js";
 import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
-import { offFailedLead, onBase, onOutcomeNotice, sameSettings, saveOutcome, sendSyncOff, settingsToSaveOver } from "./sync-actions.js";
+import {
+  editsFromAfterSave,
+  offFailedLead,
+  onBase,
+  onOutcomeNotice,
+  sameSettings,
+  saveOutcome,
+  saveRisks,
+  sendSyncOff,
+  settingsToSaveOver,
+} from "./sync-actions.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 
 const EMPTY_CONFIG: WingSyncConfig = {
@@ -120,7 +130,11 @@ export function WingSyncTab(): JSX.Element {
   const confirm = useConfirm();
   const latestConfig = useLatestSyncConfig();
   const [edits, setEdits] = useState<WingSyncConfig | null>(null);
-  /** The server's settings the edits started from (set at the first edit): a setting still as it was then is sent as the server's latest (see settingsToSaveOver). */
+  /**
+   * The server's settings the edits started from (set at the first edit, re-based by each Save the edits
+   * outlive, cleared by Discard): a setting still as it was then is sent as the server's latest (see
+   * settingsToSaveOver, editsFromAfterSave).
+   */
   const [editsFrom, setEditsFrom] = useState<WingSyncConfig | null>(null);
   const [selectedRaw, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [preview, setPreview] = useState<SyncPreviewRequest | null>(null);
@@ -312,7 +326,7 @@ export function WingSyncTab(): JSX.Element {
     const started = editsFrom ?? base;
     const offsBefore = offsSentRef.current;
     const sent = settingsToSaveOver(draft, started, base);
-    const run = persist(save, sent, riskySyncChanges(saved, { ...sent, enabled: draft.enabled }), { title: "Change a running sync?", confirmLabel: "Save changes" });
+    const run = persist(save, sent, saveRisks(sent, base), { title: "Change a running sync?", confirmLabel: "Save changes" });
     savingRef.current = run;
     let answered: WingSyncConfig | null = null;
     try {
@@ -325,6 +339,8 @@ export function WingSyncTab(): JSX.Element {
     // Edits typed while the save was in flight stay: only an exact match with what was saved from is dropped.
     // Another change that landed first made the server's settings differ from the screen: the edits stay as well.
     if (!outcome.keepEdits) setEdits((current) => (current !== null && !sameSettings(current, draft) ? current : null));
+    // Edits that stay now start from what this Save saved (none left: the next edit starts afresh).
+    setEditsFrom(editsFromAfterSave(started, draft, answered));
     resetCompare();
     setComparedAt(null);
     // A repair of rejected settings: the server decides whether it is repaired, so look at what it says now.
@@ -695,6 +711,7 @@ export function WingSyncTab(): JSX.Element {
             onClick={() => {
               if (!dirty || save.isPending || liveBusy) return;
               setEdits(null);
+              setEditsFrom(null);
               setNotice(null);
             }}
           >

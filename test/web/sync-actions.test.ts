@@ -1,7 +1,18 @@
 import { expect } from "chai";
 import { ApiError, errorCode } from "../../web/src/api/api-error.js";
 import type { WingSyncConfig } from "../../web/src/api/sync-types.js";
-import { offFailedLead, onBase, onOutcomeNotice, sameSettings, saveOutcome, sendSyncOff, settingsToSave, settingsToSaveOver } from "../../web/src/pages/sync-actions.js";
+import {
+  editsFromAfterSave,
+  offFailedLead,
+  onBase,
+  onOutcomeNotice,
+  sameSettings,
+  saveOutcome,
+  saveRisks,
+  sendSyncOff,
+  settingsToSave,
+  settingsToSaveOver,
+} from "../../web/src/pages/sync-actions.js";
 import { SYNC_OFF_REQUEST } from "../../web/src/pages/sync-model.js";
 
 // What the Sync tab's Save, OFF and ON send, and what the page says once they are answered
@@ -136,6 +147,47 @@ describe("Sync tab actions: the Save sends the settings without `enabled`", () =
     expect(settingsToSaveOver(draft, ON, ON)).to.deep.equal({ ...settingsToSave(ON), master: "B" });
     // Edited back to what it was when the edits started: left as it was, the server's latest.
     expect(settingsToSaveOver({ ...ON }, ON, latest)).to.deep.equal(settingsToSave(latest));
+  });
+
+  it("editsFromAfterSave: edits still on screen after a Save start from what it saved; a setting saved, then edited back, is sent as edited back", () => {
+    // The port 2223 -> 3000, saved; the edits stay on screen (typing during the save, or another change landed first).
+    const started = ON;
+    const draft: WingSyncConfig = { ...ON, peerOscPort: 3000 };
+    const sent = settingsToSaveOver(draft, started, ON);
+    const answered: WingSyncConfig = { ...ON, peerOscPort: 3000 };
+    expect(saveOutcome(sent, ON, answered, started).notice).to.equal("Saved.");
+    const from = editsFromAfterSave(started, draft, answered);
+    expect(from.peerOscPort).to.equal(3000);
+    // The operator types 2223 back and saves: 2223 goes out, not the server's 3000.
+    const back: WingSyncConfig = { ...ON, peerOscPort: 2223 };
+    expect(settingsToSaveOver(back, from, answered).peerOscPort).to.equal(2223);
+    // Without the re-base, it read as "left as it was" and went out as the server's.
+    expect(settingsToSaveOver(back, started, answered).peerOscPort).to.equal(3000);
+  });
+
+  it("editsFromAfterSave: a setting the Save left as it was keeps where the edits started: a change that landed there elsewhere is not sent back over", () => {
+    const started = ON;
+    const draft: WingSyncConfig = { ...ON, master: "B" }; // master edited, syncAll left as it was
+    const answered: WingSyncConfig = { ...ON, master: "B", syncAll: true }; // syncAll turned on elsewhere, landed first
+    const outcome = saveOutcome(settingsToSaveOver(draft, started, ON), ON, answered, started);
+    expect(outcome.keepEdits, "the screen differs from the server: the edits stay").to.equal(true);
+    const from = editsFromAfterSave(started, draft, answered);
+    expect(from).to.deep.equal({ ...ON, master: "B" });
+    // Saved again as the screen shows it (syncAll still off there): syncAll is the server's, master the operator's.
+    expect(settingsToSaveOver(draft, from, answered)).to.deep.equal(settingsToSave(answered));
+    expect(settingsToSaveOver({ ...draft, master: "A" }, from, answered)).to.deep.equal({ ...settingsToSave(answered), master: "A" });
+  });
+
+  it("saveRisks: asked over the settings the Save is made over, sync on or off as there, not over those last shown", () => {
+    const shown = OFF;
+    const base: WingSyncConfig = { ...ON, peerHost: "10.0.0.9" }; // turned on elsewhere, console B moved there: not shown yet
+    // Left as it was on screen, console B is sent as the server has it: not a change of this Save's.
+    const sent = settingsToSaveOver({ ...shown, syncAll: true }, shown, base);
+    const lines = saveRisks(sent, base);
+    expect(lines.join("\n"), "sync is on there: the Save's own change is asked about").to.match(/Sync all turns on/);
+    expect(lines.join("\n"), "console B as the server has it: no change to ask about").to.not.match(/Console B/);
+    expect(saveRisks(settingsToSave(base), base)).to.deep.equal([]);
+    expect(saveRisks({ ...settingsToSave(base), syncAll: true }, { ...base, enabled: false }), "sync off there: nothing runs").to.deep.equal([]);
   });
 });
 

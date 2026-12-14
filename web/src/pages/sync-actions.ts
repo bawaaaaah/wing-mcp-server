@@ -3,7 +3,7 @@
 
 import { ApiError } from "../api/api-error.js";
 import type { WingSyncConfig, WingSyncSettings } from "../api/sync-types.js";
-import { offKeptServerSettings, SYNC_OFF_REQUEST } from "./sync-model.js";
+import { offKeptServerSettings, riskySyncChanges, SYNC_OFF_REQUEST } from "./sync-model.js";
 
 /** The page's settings without `enabled`, which the Live switch alone sets: what a Save sends of them (see settingsToSaveOver). */
 export function settingsToSave({ enabled: _enabled, ...settings }: WingSyncConfig): WingSyncSettings {
@@ -68,6 +68,39 @@ export function settingsToSaveOver(draft: WingSyncConfig, started: WingSyncConfi
     syncAll: pick("syncAll"),
     strips: pick("strips"),
   } satisfies Record<SettingKey, unknown>;
+}
+
+/**
+ * What the edits still on screen after an answered Save start from (the page's `editsFrom`, the
+ * `started` of its next Save): a setting the Save sent as edited (on screen otherwise than where the
+ * edits started) from the server's answer, which holds it as saved; one the Save left as it was from
+ * where the edits started still, as the screen shows it: a change that landed there elsewhere is the
+ * server's, and the next Save must not send the screen's value back over it. Not re-based, a setting
+ * saved and then edited back to where the edits started read as left as it was, and went out as the
+ * server's latest: the change back silently lost.
+ */
+export function editsFromAfterSave(started: WingSyncConfig, draft: WingSyncConfig, answered: WingSyncConfig): WingSyncConfig {
+  const from = <K extends SettingKey>(key: K): WingSyncConfig[K] => (sameSetting(key, draft[key], started[key]) ? started[key] : answered[key]);
+  return {
+    enabled: answered.enabled,
+    peerHost: from("peerHost"),
+    peerOscPort: from("peerOscPort"),
+    master: from("master"),
+    direction: from("direction"),
+    scopes: from("scopes"),
+    syncAll: from("syncAll"),
+    strips: from("strips"),
+  } satisfies Record<keyof WingSyncConfig, unknown>;
+}
+
+/**
+ * What a Save asks about before it goes ("Change a running sync?"): what `sent` changes from `base`,
+ * the server's settings the Save is made over, sync on or off as it is there (the Save never switches
+ * it). Not over the settings last shown: a change made elsewhere and not shown yet (sync turned on,
+ * console B moved) would be missed, or asked about as this Save's own.
+ */
+export function saveRisks(sent: WingSyncSettings, base: WingSyncConfig): string[] {
+  return riskySyncChanges(base, { ...sent, enabled: base.enabled });
 }
 
 /** The tab's names of `keys`, joined. */
