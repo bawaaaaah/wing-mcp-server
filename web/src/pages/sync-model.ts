@@ -306,8 +306,8 @@ export function syncProblems(config: WingSyncConfig): SyncProblem[] {
     const field = `b:${stripKey(strip.kind, strip.a)}`;
     if (!Number.isInteger(strip.a) || strip.a < 1 || strip.a > max) problems.push({ message: `${name}: the index on A must be 1 to ${max}.`, field });
     if (!Number.isInteger(b) || b < 1 || b > max) problems.push({ message: `${name}: the index on B must be 1 to ${max}.`, field });
-    if (seenA.has(stripKey(strip.kind, strip.a))) problems.push({ message: `${name} is listed twice on console A.`, field });
-    if (seenB.has(stripKey(strip.kind, b))) problems.push({ message: `${stripLabel(strip.kind, b)} is the target of two rows on console B.`, field });
+    if (seenA.has(stripKey(strip.kind, strip.a))) problems.push({ message: `${name} is listed twice on Console A.`, field });
+    if (seenB.has(stripKey(strip.kind, b))) problems.push({ message: `${stripLabel(strip.kind, b)} is the target of two rows on Console B.`, field });
     seenA.add(stripKey(strip.kind, strip.a));
     seenB.add(stripKey(strip.kind, b));
   }
@@ -338,7 +338,7 @@ const RESYNC_REASON_TEXT: Record<WingSyncResyncReason, string> = {
  * server's reason when it sent one, else the first time (nothing compared yet) reads differently from after an outage.
  */
 export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean; reason?: WingSyncResyncReason | null }): string {
-  if (opts.differs) return "The compare found differences: use Sync now… to bring console B back in step.";
+  if (opts.differs) return "The compare found differences: use Sync now… to bring Console B back in step.";
   if (opts.compared) return "Compared: the consoles match. Sync now only if you want to write A over B anyway.";
   const known = opts.reason ? RESYNC_REASON_TEXT[opts.reason] : undefined;
   if (known) return known;
@@ -437,7 +437,8 @@ export function friendlyError(message: string): FriendlyError {
   if (dns) return { text: `The address ${dns[1]} cannot be found. Check the host name.`, raw };
   if (/ECONNREFUSED/.test(raw)) return { text: "The console refused the connection. Check the address and port.", raw };
   if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(raw)) return { text: "The console cannot be reached on the network.", raw };
-  return { text: humaniseSyncText(raw), raw: null };
+  // "WingTimeoutError: console B did not answer…": the class name is the developer's, not the operator's.
+  return { text: humaniseSyncText(raw.replace(/^(?:[A-Za-z]+\.)?[A-Z][A-Za-z]*(?:Error|Exception):\s+/, "")).replace(/\bconsole ([AB])\b/g, "Console $1"), raw: null };
 }
 
 /** One clock format for every time on the tab: the device's own, with seconds. */

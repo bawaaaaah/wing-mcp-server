@@ -41,6 +41,7 @@ import {
   formatClock,
   friendlyError,
   humaniseSyncText,
+  lastErrorMessage,
   otherSide,
   parseOptionalIndex,
   parseWhole,
@@ -879,7 +880,7 @@ function ConnectionCard({
       <dl className="kv-list">
         <dt>Connection</dt>
         <dd>
-          {peer.host ? `${peer.host}:${peer.port}` : "not set"} · console A {status.consoleAttached ? "attached" : "not attached"} · console B{" "}
+          {peer.host ? `${peer.host}:${peer.port}` : "not set"} · Console A {status.consoleAttached ? "attached" : "not attached"} · Console B{" "}
           {status.peerAttached ? "attached" : "not attached"}
         </dd>
         <dt>Last activity</dt>
@@ -899,7 +900,7 @@ function ConnectionCard({
               </span>{" "}
               {resolvedAt !== null ? (
                 <span className="sync-resolved">
-                  {stripLastErrorPrefix(lastError.message)} <strong>(resolved by your save at {formatClock(resolvedAt)})</strong>
+                  {lastErrorMessage(lastError.message)} <strong>(resolved by your save at {formatClock(resolvedAt)})</strong>
                 </span>
               ) : (
                 <ErrorText message={stripLastErrorPrefix(lastError.message)} />
@@ -1117,7 +1118,7 @@ function StripsCard({
       <p className="card-hint sync-lead">
         {draft.syncAll
           ? "Every channel and aux is already synced with the settings above. List a strip here to change its direction, scopes or mapping, or to sync a bus, main or matrix."
-          : "Only the strips listed here are synced. Each row maps a strip of console A to a strip of console B."}
+          : "Only the strips listed here are synced. Each row maps a strip of Console A to a strip of Console B."}
       </p>
 
       {compared && <CompareSummary strips={compared.strips} at={compared.at} />}
@@ -1298,7 +1299,7 @@ function StripRow({
           </span>
           <label className="sync-map__side">
             <span className="sync-map__label">B</span>
-            <span id={bLabelId} className="sr-only">{`${STRIP_KIND_LABEL[strip.kind]} index on console B for ${name}`}</span>
+            <span id={bLabelId} className="sr-only">{`${STRIP_KIND_LABEL[strip.kind]} index on Console B for ${name}`}</span>
             <span className="sync-map__kind">{strip.kind}</span>
             <input
               className="sync-map__input"

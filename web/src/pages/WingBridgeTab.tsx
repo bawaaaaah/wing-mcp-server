@@ -30,7 +30,9 @@ import {
   routingProblemText,
   shortRouteError,
   tableLabel,
+  tidyWarning,
   twoTables,
+  consoleNotice,
 } from "./bridge-tables.js";
 
 /** The profile the editor opens on: a new one (`isNew`, possibly from a connected app) or an existing one. */
@@ -117,10 +119,16 @@ async function confirmAndSend(
             <p>Show mode is on. This change moves devices to another console:</p>
             <ul>
               {(err.reasons.length > 0 ? err.reasons : [err.message]).map((reason) => (
-                <li key={reason}>{reason}</li>
+                <li key={reason}>{normalizeConsoleNames(reason)}</li>
               ))}
             </ul>
-            <p>{plural(opts.apps, "connected app")} affected; they reconnect and then see the other console.</p>
+            <p>
+              {opts.apps === 0
+                ? "No connected app is affected."
+                : opts.apps === 1
+                  ? "1 connected app affected; it reconnects and then sees the other console."
+                  : `${opts.apps} connected apps affected; they reconnect and then see the other console.`}
+            </p>
           </>
         ),
         confirmLabel: "Confirm and save",
@@ -197,7 +205,7 @@ function RoutingBanner({ status }: { status: BridgeStatus }) {
   return (
     <>
       {problems.length > 0 && (
-        <div className="bridge-banner" role="alert">
+        <div className="bridge-banner bridge-banner--error" role="alert">
           {problems.map((p) => (
             <p key={p.console}>{routingProblemText(p)}</p>
           ))}
@@ -210,7 +218,7 @@ function RoutingBanner({ status }: { status: BridgeStatus }) {
           </p>
           <ul>
             {warnings.map((w) => (
-              <li key={w}>{normalizeConsoleNames(w)}</li>
+              <li key={w}>{tidyWarning(w)}</li>
             ))}
           </ul>
         </div>
@@ -269,8 +277,6 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           <span>Also lock scene recall and console config while anything is safe</span>
         </label>
       </div>
-      <NativeAppsSection status={status} />
-      <TablesSection status={status} />
       {configure.isError && <p className="error">{friendlyError(configure.error)}</p>}
       {status.lastError && <p className="error">{status.lastError}</p>}
       {status.osc && status.enabled && (
@@ -283,6 +289,8 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           </dd>
         </dl>
       )}
+      <NativeAppsSection status={status} />
+      <TablesSection status={status} />
     </section>
   );
 }
@@ -324,7 +332,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
   const choiceUnset = value === "B" && !consoles.B.configured;
 
   async function apply() {
-    const down = unreachableNote(status, value);
+    const down = unreachableNote(status, value, apps);
     const ok = await confirmAndSend(confirm, {
       ask: {
         title: `Serve unmatched devices from Console ${value}?`,
@@ -427,13 +435,14 @@ function TablesSection({ status }: { status: BridgeStatus }) {
               {(["A", "B"] as const).map((id) => {
                 const side = consoles[id];
                 const state = consoleState(status, id);
+                const notice = consoleNotice(status, id);
                 return (
                   <tr key={id} role="row">
                     <td role="cell">
                       <TableBadge id={id} />
                       {side.isDefault && <small> default</small>}
                     </td>
-                    <td role="cell" className="bridge-tables__host" data-label="Address">{side.configured ? side.host : <span className="error">not set</span>}</td>
+                    <td role="cell" className="bridge-tables__host" data-label="Address">{side.configured ? side.host : "—"}</td>
                     <td role="cell" className="bridge-tables__status" data-label="Status">
                       <span className={`console-state console-state--${state.kind}`}>{state.text}</span>
                       {state.detail && (
@@ -441,6 +450,11 @@ function TablesSection({ status }: { status: BridgeStatus }) {
                           {" "}
                           <small className={state.kind === "unreachable" ? "error" : undefined}>{state.detail}</small>
                         </>
+                      )}
+                      {notice && (
+                        <small className="console-notice">
+                          {time(notice.at)} · {notice.message}
+                        </small>
                       )}
                     </td>
                     <td role="cell" data-label="Apps">{side.clients}</td>
@@ -530,7 +544,7 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
         <dl className="kv-list">
           <dt>Listener</dt>
           <dd>{proxy?.listening ? `TCP ${proxy.listenPort}` : "not listening"}</dd>
-          <dt>Console link</dt>
+          <dt>{twoTables(status) ? "Console A link" : "Console link"}</dt>
           <dd>{proxy?.upstream ?? "disconnected"} (one connection for every native app)</dd>
           <dt>Node map</dt>
           <dd>
@@ -813,7 +827,7 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
                         {client.identity.model ?? "—"}
                         {client.identity.mac && <small> {client.identity.mac}</small>}
                       </td>
-                      <td>{profileName(client.identity.profile)}</td>
+                      <td>{refused ? <span className="client-rights--refused">refused</span> : profileName(client.identity.profile)}</td>
                       <td>{client.writesForwarded}</td>
                       <td>{client.writesBlocked}</td>
                       <td className="client-nowrap">{new Date(client.lastSeenAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</td>
@@ -937,7 +951,7 @@ function DeviceProfilesCard({
               <tr>
                 <th>Name</th>
                 {tables && <th>Console</th>}
-                <th>Recognised by</th>
+                <th className="profile-match">Recognised by</th>
                 <th>Rights</th>
                 <th />
               </tr>
@@ -951,17 +965,17 @@ function DeviceProfilesCard({
                       <TableBadge id={profile.console ?? "A"} title={tableLabel(status, profile.console ?? "A")} />
                     </td>
                   )}
-                  <td>
+                  <td className="profile-match">
                     {matchText(profile.match)}
                     {!profile.match.mac && !profile.match.ip && profile.match.model && (
                       <small className="profile-flag" title="Matches every device of this model, not one device"> model only</small>
                     )}
                   </td>
                   <td>{rightsText(profile)}</td>
-                  <td>
+                  <td className="profile-actions">
                     <button type="button" data-profile-edit="" aria-label={`Edit profile ${profile.name}`} onClick={() => openDraft(profile, false)}>
                       Edit
-                    </button>{" "}
+                    </button>
                     <button
                       type="button"
                       aria-label={`Delete profile ${profile.name}`}
@@ -1031,7 +1045,7 @@ function ProfileEditor({
     const from = initial.console ?? "A";
     const to = profile.console ?? "A";
     const apps = !isNew ? affectedClients(status.clients, { profileId: initial.id }) : 0;
-    const down = unreachableNote(status, to);
+    const down = unreachableNote(status, to, apps);
     // A console change with devices connected is confirmed with the count, show mode or not.
     const ask: ConfirmOptions | undefined =
       !isNew && from !== to && apps > 0
@@ -1154,8 +1168,8 @@ function ProfileEditor({
           {friendlyError(save.error)}
         </p>
       )}
-      <div className="mixer-fade-actions">
-        <button type="button" disabled={save.isPending || !profile.name.trim() || tableMissing} onClick={submit}>
+      <div className="mixer-fade-actions profile-editor__actions">
+        <button type="button" className="button--primary" disabled={save.isPending || !profile.name.trim() || tableMissing} onClick={submit}>
           Save profile
         </button>
         <button type="button" onClick={onDone}>

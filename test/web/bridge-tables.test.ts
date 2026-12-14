@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { affectedClients, cleanDetail, consoleState, friendlyError, safesText, unreachableNote, routingProblems, routingProblemText, shortRouteError, tableLabel, twoTables } from "../../web/src/pages/bridge-tables.js";
+import { affectedClients, cleanDetail, consoleState, friendlyError, safesText, unreachableNote, routingProblems, routingProblemText, shortRouteError, consoleNotice, tidyWarning, tableLabel, twoTables } from "../../web/src/pages/bridge-tables.js";
 
 function side(host: string): { configured: boolean; host: string } {
   return { configured: host !== "", host };
@@ -54,7 +54,7 @@ describe("bridge tables (two consoles)", () => {
     };
     const [problem] = routingProblems(status);
     expect(problem).to.deep.include({ console: "B", kind: "unset", isDefault: true, profiles: ["Drummer"] });
-    expect(routingProblemText(problem!)).to.equal("Console B has no address. Routed to it: 1 profile: Drummer; the default. Those devices are refused.");
+    expect(routingProblemText(problem!)).to.equal("Console B has no address. Routed to it: the profile Drummer, and every device no profile matches. Those devices are refused.");
     expect(routingProblems({ ...status, defaultConsole: "A", profiles: [status.profiles[1]!] })).to.deep.equal([]);
   });
 
@@ -62,6 +62,12 @@ describe("bridge tables (two consoles)", () => {
     expect(shortRouteError("routed to console B, which is not configured (no sync peer host)")).to.equal("Refused: Console B has no address");
     expect(shortRouteError("routed to console B, which did not answer")).to.equal("Refused: which did not answer");
     expect(shortRouteError("routed to console B, which did not answer")).to.not.match(/console B/);
+    expect(shortRouteError("routed to console B: MAC address unknown (no ARP entry)")).to.match(/^Refused: MAC unknown here.*Key that profile on IP\.$/);
+    const longDetail = routingProblemText({ console: "B", kind: "unreachable", profiles: ["A1", "A2", "A3", "A4", "A5"], isDefault: false, detail: "x".repeat(120) });
+    expect(longDetail).to.not.match(/…\./);
+    expect(longDetail).to.include("5 profiles (A1, A2, A3, and 2 more)");
+    expect(tidyWarning("profile matches by model.… and so on….")).to.equal("Profile matches by model.… and so on…");
+    expect(consoleNotice({ consoles: { A: side("a"), B: { ...side("b"), native: { ...native("connected"), notice: { message: "console B moved", at: 5 } } } } } as never, "B")).to.deep.equal({ message: "Console B moved", at: 5 });
     const clients = [{ identity: { profile: null } }, { identity: { profile: "d" } }, { identity: { profile: undefined } }, { identity: { profile: null } }];
     expect(affectedClients(clients, { noProfile: true })).to.equal(2);
     expect(affectedClients(clients, { profileId: "d" })).to.equal(1);
@@ -79,5 +85,6 @@ describe("bridge tables (two consoles)", () => {
     const down = { consoles: { A: { ...side("10.0.0.1"), native: native("connected") }, B: { ...side("10.0.0.2"), native: native("disconnected", { lastError: "ETIMEDOUT" }) } } } as never;
     expect(unreachableNote(down, "B")).to.equal("Console B is not answering now (ETIMEDOUT): these apps will be refused until it does.");
     expect(unreachableNote(down, "A")).to.equal(undefined);
+    expect(unreachableNote(down, "B", 1)).to.equal("Console B is not answering now (ETIMEDOUT): this app will be refused until it does.");
   });
 });

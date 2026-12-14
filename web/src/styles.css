@@ -4905,8 +4905,9 @@ label.json-schema-form__field--checkbox {
 }
 
 @media (prefers-color-scheme: dark) {
-  /* White ink on a deeper red: 6:1, where the light red with dark ink looked washed out. */
-  .sync-dialog .button--danger:not([aria-disabled="true"], :disabled) {
+  /* White ink on a deeper red: 6:1, where the light red with dark ink looked washed out. The one
+     danger look: the Sync preview, the Bridge and every other confirm dialog. */
+  .button--danger:not([aria-disabled="true"], :disabled) {
     border-color: #b3282d;
     background: #b3282d;
     color: #fff;
@@ -5509,5 +5510,75 @@ html {
 }
 
 .bridge-consoles .mixer-fade-actions {
+  align-items: flex-end;
+}
+
+/* --- Bridge / Sync round 11 ------------------------------------------------------------------ */
+
+/* A routing problem (devices refused) is an error, not an advisory warning. */
+.bridge-banner--error {
+  border-color: var(--error);
+  background: var(--error-soft);
+}
+
+.console-notice {
+  display: block;
+  color: var(--text-muted);
+}
+
+.client-rights--refused {
+  color: var(--text-muted);
+}
+
+/* Profile list: Edit and Delete the same width on one row; the match text never breaks mid-value. */
+.profile-actions {
+  white-space: nowrap;
+}
+
+.profile-actions button {
+  min-width: 5rem;
+}
+
+.profile-actions button + button {
+  margin-left: 0.4rem;
+}
+
+.profile-match {
+  white-space: nowrap;
+}
+
+/* The count sits next to its heading, the action at the far end. */
+.mixer-processing-card__header > h3 + .card-hint {
+  margin: 0 auto 0 0;
+}
+
+/* Touch targets: 44px for the controls of the Bridge and Sync tabs and their dialogs. */
+.bridge-tab :is(button, select, input:not([type="checkbox"], [type="radio"], [type="range"])),
+.confirm-dialog button,
+.tabs__button,
+.safe-chip {
+  min-height: 44px;
+}
+
+.safe-chip {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Portrait: Save / Cancel stay reachable at the foot of a long strip list. */
+@media (max-width: 900px) {
+  .profile-editor__actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-top: 0.75rem;
+    padding: 0.5rem 0;
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-card);
+  }
+}
+
+/* Buttons sit on the baseline of the field row, not stretched to the height of a labelled input. */
+.bridge-tab .mixer-fade-actions {
   align-items: flex-end;
 }

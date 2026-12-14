@@ -112,7 +112,7 @@ describe("Sync tab model", () => {
     expect(validateSyncConfig({ ...CONFIG, peerOscPort: Number.NaN })[0]).to.match(/port/);
     const clash = addStrip(addStrip(CONFIG, "ch", 1), "ch", 2);
     const mapped = updateStrip(clash, "ch:2", { b: 1 });
-    expect(validateSyncConfig(mapped).join(" ")).to.match(/two rows on console B/);
+    expect(validateSyncConfig(mapped).join(" ")).to.match(/two rows on Console B/);
     expect(validateSyncConfig(updateStrip(clash, "ch:1", { b: 9 }))).to.deep.equal([]);
     expect(validateSyncConfig(updateStrip(addStrip(CONFIG, "main", 1), "main:1", { b: 5 }))[0]).to.match(/1 to 4/);
   });
@@ -329,7 +329,7 @@ describe("sync status additions", () => {
   it("resyncHint reads differently for the first time, after an outage and after a compare", () => {
     expect(resyncHint({ compared: false, differs: false, afterOutage: false })).to.equal("Consoles have not been compared yet: run Compare, then Sync now.");
     expect(resyncHint({ compared: false, differs: false, afterOutage: true })).to.match(/changed while disconnected/u);
-    expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.equal("The compare found differences: use Sync now… to bring console B back in step.");
+    expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.equal("The compare found differences: use Sync now… to bring Console B back in step.");
     expect(resyncHint({ compared: true, differs: false, afterOutage: true })).to.match(/consoles match/u);
   });
 

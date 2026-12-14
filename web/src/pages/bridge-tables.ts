@@ -8,6 +8,8 @@ interface NativeSide {
   upstream: "connected" | "connecting" | "disconnected";
   sessions: number;
   lastError: string | null;
+  /** A neutral event worth showing (a console moved, its tablets were let go): not a fault. */
+  notice?: { message: string; at: number } | null;
   map: { nodes: number };
 }
 
@@ -75,10 +77,18 @@ export function safesText(side: { configured: boolean; safesState: string }): st
 }
 
 /** A red line for a confirmation that sends devices to a console that is not answering, else undefined. */
-export function unreachableNote(status: { consoles?: Record<Table, TableSide> }, id: Table): string | undefined {
+export function unreachableNote(status: { consoles?: Record<Table, TableSide> }, id: Table, apps = 2): string | undefined {
   const state = consoleState(status, id);
   if (state.kind !== "unreachable" && state.kind !== "connecting") return undefined;
-  return `Console ${id} is not answering now${state.detail ? ` (${state.detail})` : ""}: these apps will be refused until it does.`;
+  return `Console ${id} is not answering now${state.detail ? ` (${state.detail})` : ""}: ${apps === 1 ? "this app" : "these apps"} will be refused until it does.`;
+}
+
+/** The neutral note under a console's state ("console moved to …: its tablets were let go"), kept apart from lastError. */
+export function consoleNotice(status: { consoles?: Record<Table, TableSide> }, id: Table): { message: string; at: number } | null {
+  const notice = status.consoles?.[id]?.native?.notice;
+  if (!notice) return null;
+  const message = normalizeConsoleNames(notice.message.trim());
+  return { message: message.charAt(0).toUpperCase() + message.slice(1), at: notice.at };
 }
 
 export type ConsoleStateKind = "unset" | "reachable" | "connecting" | "unreachable" | "idle";
@@ -122,21 +132,38 @@ export function routingProblems(status: RoutingStatus): RoutingProblem[] {
   return out;
 }
 
-/** "Console B has no address. Routed to it: 2 profiles (Drummer, Lead) and the default. Those devices are refused." */
+/** Ends a sentence once: no second full stop after "…" or an existing one. */
+export function endSentence(text: string): string {
+  const t = text.trim();
+  return /[.…!?]$/.test(t) ? t : `${t}.`;
+}
+
+/** A server warning as a sentence of the page: Console names normalised, first letter capital, no "…." */
+export function tidyWarning(text: string): string {
+  const t = normalizeConsoleNames(text.trim()).replace(/…\.+/g, "…").replace(/\.{3,}\./g, "…");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** "Console B has no address. Routed to it: 2 profiles (Drummer, Lead), and every device no profile matches. Those devices are refused." */
 export function routingProblemText(p: RoutingProblem): string {
   const parts: string[] = [];
-  if (p.profiles.length > 0) parts.push(`${plural(p.profiles.length, "profile")}: ${p.profiles.slice(0, 3).join(", ")}${p.profiles.length > 3 ? "…" : ""}`);
-  if (p.isDefault) parts.push("the default");
-  const what = parts.join("; ");
+  if (p.profiles.length === 1) parts.push(`the profile ${p.profiles[0]}`);
+  else if (p.profiles.length > 1) {
+    const more = p.profiles.length - 3;
+    parts.push(`${p.profiles.length} profiles (${p.profiles.slice(0, 3).join(", ")}${more > 0 ? `, and ${more} more` : ""})`);
+  }
+  if (p.isDefault) parts.push("every device no profile matches");
+  const what = parts.join(", and ");
   const detail = p.detail ? `: ${cleanDetail(p.detail, 80)}` : "";
   return p.kind === "unset"
     ? `Console ${p.console} has no address. Routed to it: ${what}. Those devices are refused.`
-    : `Console ${p.console} is not reachable${detail}. Routed to it: ${what}. Those devices cannot connect until it answers.`;
+    : `${endSentence(`Console ${p.console} is not reachable${detail}`)} Routed to it: ${what}. Those devices cannot connect until it answers.`;
 }
 
 /** The raw refusal ("routed to console B, which is not configured (no sync peer host)") in a few words. */
 export function shortRouteError(error: string): string {
   const id = /console ([AB])/i.exec(error)?.[1]?.toUpperCase();
+  if (/MAC address unknown/i.test(error)) return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
   if (/not configured|no .*host/i.test(error)) return `Refused: Console ${id ?? "B"} has no address`;
   const text = normalizeConsoleNames(error.replace(/^routed to console [AB],? ?/i, ""));
   return `Refused: ${text.length > 80 ? `${text.slice(0, 79)}…` : text}`;
