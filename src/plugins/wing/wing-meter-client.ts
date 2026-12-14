@@ -125,9 +125,9 @@ export class WingMeterClient extends EventEmitter {
    * Connects: the TCP control connection, then the UDP listen port, then the subscription asked so
    * far (see subscribe()). Rejects when that fails (the reconnect loop then keeps trying), except
    * when disconnect() cut it short: it then resolves without connecting, as the owner asked last (a
-   * subscribe() chained on it subscribes nothing, see subscribe()). Called while a connect that a
-   * disconnect() cut short is still settling, it waits for it to let go of its sockets, then
-   * connects afresh, unless disconnect() is called again meanwhile.
+   * subscribe() chained on it is kept for the next connect(), see subscribe()). Called while a
+   * connect that a disconnect() cut short is still settling, it waits for it to let go of its
+   * sockets, then connects afresh, unless disconnect() is called again meanwhile.
    */
   async connect(): Promise<void> {
     const cutShort = this.explicitlyDisconnected ? this.connecting : null;
@@ -197,6 +197,8 @@ export class WingMeterClient extends EventEmitter {
   }
 
   private connectTcp(): Promise<void> {
+    // The disconnect() calls before this connection: one called after it has let go of it.
+    const disconnects = this.disconnects;
     return new Promise((resolve, reject) => {
       const socket = new net.Socket();
       this.pendingTcpSocket = socket;
@@ -224,7 +226,10 @@ export class WingMeterClient extends EventEmitter {
       socket.on("close", () => {
         // Closed before "connect" without an error: aborted by disconnect().
         settle(new Error("WING meter TCP connection closed before it was established"));
-        this.handleTcpClosed();
+        // Let go of by disconnect() (closeSockets), its close may come once a connect() made after it
+        // holds another connection (disconnect() not awaited): that one is not dropped, and no
+        // reconnect is scheduled for it.
+        if (this.disconnects === disconnects) this.handleTcpClosed();
       });
 
       socket.on("data", (chunk: Buffer) => {
@@ -278,8 +283,8 @@ export class WingMeterClient extends EventEmitter {
         this.handleUdpMessage(msg);
       });
 
-      // Bound: never after the socket failed to bind or was closed (by disconnect()). Bound while
-      // disconnect() waits for the TCP socket to close, it is closed with it (closeSockets).
+      // Bound: never after the socket failed to bind or was closed (by disconnect(), which closes a
+      // socket still binding at once, see closeSockets).
       socket.bind(this.udpListenPort, () => {
         this.udpSocket = socket;
         settle();
@@ -337,13 +342,11 @@ export class WingMeterClient extends EventEmitter {
 
   /**
    * Subscribes `requests`: now when connected, and on every connection made later (connect(), the
-   * reconnect loop's), so it may be called before connect() or after one that failed. Kept until
-   * unsubscribe() or disconnect().
+   * reconnect loop's), so it may be called before connect(), after one that failed, or after
+   * disconnect() (for the next connect(), one already waiting included). Kept until unsubscribe() or
+   * disconnect().
    */
   async subscribe(requests: MeterRequest[]): Promise<void> {
-    // After disconnect() (a subscribe chained on a connect it cut short): nobody connects this client
-    // again, and nothing should be kept for it.
-    if (this.explicitlyDisconnected) return;
     this.lastRequests = requests;
     this.flattenedGroups = flattenRequests(requests);
     // A new id every time, deliberately. handleUdpMessage() drops packets whose report id is not
@@ -465,26 +468,27 @@ export class WingMeterClient extends EventEmitter {
    * Closes both sockets, and aborts a connect or a bind still under way: left alone, it would connect
    * (or fail) after disconnect() returned, holding a connection and the fixed UDP listen port that
    * nothing releases (a replacement client then fails to bind it), or emit an error after the owner
-   * let go of its listener. Resolves once every socket has closed.
+   * let go of its listener. All of them at once, the ones of this moment: a connect() made before
+   * this resolves (disconnect() not awaited) has sockets of its own, which it keeps, and the listen
+   * port is free for it. Resolves once every socket has closed.
    */
   private async closeSockets(): Promise<void> {
     const tcpSockets = [this.pendingTcpSocket, this.tcpSocket].filter((socket) => socket !== null);
+    const udpSockets = [this.pendingUdpSocket, this.udpSocket].filter((socket) => socket !== null);
     this.pendingTcpSocket = null;
     this.tcpSocket = null;
-    await Promise.all(
-      tcpSockets.map(
+    this.pendingUdpSocket = null;
+    this.udpSocket = null;
+    await Promise.all([
+      ...tcpSockets.map(
         (tcp) =>
           new Promise<void>((resolve) => {
             tcp.once("close", () => resolve());
             tcp.destroy();
           }),
       ),
-    );
-
-    const udpSockets = [this.pendingUdpSocket, this.udpSocket].filter((socket) => socket !== null);
-    this.pendingUdpSocket = null;
-    this.udpSocket = null;
-    await Promise.all(udpSockets.map((udp) => new Promise<void>((resolve) => closeQuietly(udp, resolve))));
+      ...udpSockets.map((udp) => new Promise<void>((resolve) => closeQuietly(udp, resolve))),
+    ]);
   }
 
   /**
