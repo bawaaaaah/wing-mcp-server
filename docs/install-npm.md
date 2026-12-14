@@ -326,7 +326,9 @@ claude mcp add --transport http wing http://192.168.1.10:8787/mcp \
 
 ### VS Code (GitHub Copilot chat), over HTTP
 
-VS Code supports remote HTTP MCP servers. Create `.vscode/mcp.json` in your workspace (or run
+VS Code supports remote HTTP MCP servers. This section exists thanks to
+[ANGR77](https://github.com/ANGR77), who ran the server this way and shared it in
+[issue #17](https://github.com/bawaaaaah/wing-mcp-server/issues/17). Create `.vscode/mcp.json` in your workspace (or run
 **MCP: Add Server** from the command palette). Use `inputs` so the token is prompted for rather than
 committed:
 
