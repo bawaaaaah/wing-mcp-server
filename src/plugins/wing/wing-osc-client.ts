@@ -18,6 +18,7 @@ import {
 export interface WingOscClientOptions {
   host: string;
   port?: number;
+  /** Not used by the client (discovery has its own socket); accepted so callers can pass the whole config. */
   discoveryPort?: number;
   requestTimeoutMs?: number;
   subscriptionMode?: "/*S" | "/*s";
@@ -258,7 +259,6 @@ function canonicalizeShadowAddress(address: string): string {
 export class WingOscClient extends EventEmitter {
   private readonly host: string;
   private readonly remotePort: number;
-  private readonly discoveryPort: number;
   private readonly requestTimeoutMs: number;
   private readonly defaultSubscriptionMode: "/*S" | "/*s";
   private readonly subscriptionRenewalIntervalMs: number;
@@ -289,7 +289,6 @@ export class WingOscClient extends EventEmitter {
     super();
     this.host = opts.host;
     this.remotePort = opts.port ?? 2223;
-    this.discoveryPort = opts.discoveryPort ?? 2222;
     this.requestTimeoutMs = opts.requestTimeoutMs ?? 1000;
     this.defaultSubscriptionMode = opts.subscriptionMode ?? "/*S";
     this.subscriptionRenewalIntervalMs = opts.subscriptionRenewalIntervalMs ?? 4000;
