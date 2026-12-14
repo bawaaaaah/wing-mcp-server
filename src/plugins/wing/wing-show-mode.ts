@@ -9,8 +9,9 @@
 // - The plugin runs assertConfigChangeAllowed() in its save queue, on the change it actually applies.
 //   A clearance passes its patch over the config it was issued for. If a save landed in between (or
 //   another patch came with it), every gate runs again on the change applied, and what they find
-//   refuses it with the path's own error; after confirm: true, only what was not there to confirm
-//   refuses it (WingConfigChangedMeanwhileError).
+//   refuses it with the path's own error; after confirm: true, it passes only if what every gate
+//   reads (ConfigGate.inputs) is what it was before and after the change confirmed, and anything it
+//   finds otherwise refuses it (WingConfigChangedMeanwhileError).
 //   Without a clearance (the generic config route, other updateConfig callers) no confirm exists:
 //   the first gate that finds something refuses with its WingShowModeGateError (400).
 //
@@ -234,14 +235,24 @@ export interface ConfigGateSources {
 /** One show-mode gate on saved config changes. */
 export interface ConfigGate {
   readonly id: ConfigGateId;
+  /**
+   * What the gate reads of a config, by value: with these the same before and after two changes,
+   * the gate finds the same for both (the running bridge aside). A reason names an effect, not all
+   * that decides it ("console B moved" holds the same with more devices routed to B).
+   */
+  inputs(config: WingConfig): unknown;
   /** What `change` would newly do live. [] without touching `sources` when nothing can. */
   reasons(change: ConfigChange, sources: ConfigGateSources): string[];
   /** Its refusal on the generic config route, which has no confirm. */
   refusal(reasons: string[]): WingShowModeGateError;
 }
 
+/** Console A's address, as the gates compare it. */
+const consoleA = (config: WingConfig): { host: string; oscPort: number } => ({ host: config.host.trim().toLowerCase(), oscPort: config.oscPort });
+
 const SYNC_GATE: ConfigGate = Object.freeze({
   id: "sync",
+  inputs: (config: WingConfig): unknown => ({ consoleA: consoleA(config), sync: config.sync ?? null }),
   reasons({ previous, next }: ConfigChange): string[] {
     if (!next.sync) return [];
     // Console A replaced while sync stays on: neither console is known to match the other any more.
@@ -253,6 +264,7 @@ const SYNC_GATE: ConfigGate = Object.freeze({
 
 const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
   id: "bridge-routing",
+  inputs: (config: WingConfig): unknown => ({ consoleA: consoleA(config), bridgeEnabled: config.bridgeEnabled, routing: routingViewOfConfig(config) }),
   reasons: ({ previous, next }: ConfigChange, sources: ConfigGateSources): string[] => bridgeRoutingChangesNeedingConfirm(previous, next, sources.bridgeRouting),
   refusal: (reasons: string[]): WingShowModeGateError => new WingBridgeShowModeGateError(reasons),
 });
@@ -335,14 +347,35 @@ function changeOf({ previous, patch }: ConfigPatchChange): ConfigChange {
 }
 
 /**
- * A change confirmed with `confirm: true` that a save landing first made do more than what was
- * confirmed (show mode on): refused with every reason it has now, for the operator to review (403
- * with the reasons on a route).
+ * What every gate reads of `config` (ConfigGate.inputs), and show mode: the same for two configs,
+ * every gate finds the same in a change from either (the running bridge aside).
+ */
+function gateInputs(config: WingConfig): unknown {
+  return { showMode: config.showMode, gates: CONFIG_GATES.map((gate) => gate.inputs(config)) };
+}
+
+/**
+ * Whether `patch` over `previous` (the config in force) is, for every gate, the change `confirmed`
+ * was: what the gates read the same before it and after it. Then they find what was confirmed.
+ */
+function sameForTheGates(confirmed: ConfigPatchChange, previous: WingConfig | null, patch: Partial<WingConfig>): boolean {
+  if (previous === null) return false;
+  return (
+    isDeepStrictEqual(gateInputs(confirmed.previous), gateInputs(previous)) &&
+    isDeepStrictEqual(gateInputs({ ...confirmed.previous, ...confirmed.patch }), gateInputs({ ...previous, ...patch }))
+  );
+}
+
+/**
+ * A change confirmed with `confirm: true` that is another one for the gates by the time it applies: a
+ * save landing first changed what they read (console A or B, sync, the bridge's routing, show mode),
+ * so what the operator confirmed is not what it does (show mode on). Refused with every reason it has
+ * now, for the operator to review (403 with the reasons on a route).
  */
 export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
   constructor(reasons: string[]) {
     super(
-      `Show mode is on and the configuration changed after this change was confirmed: what it does now (${shownReasons(reasons)}) goes beyond what was confirmed. ` +
+      `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
         "Review it with the operator against the current settings, then send it again with confirm: true.",
       reasons,
     );
@@ -378,10 +411,11 @@ export function clearConfigChange(
  * - With a clearance (spent here, whatever comes of it), `cleared.patch` is the patch the plugin laid
  *   over `change.previous`. Issued for that patch over that config (both compared by value): nothing
  *   left to check. Otherwise a save landed in between (show mode turned on, sync or the routing
- *   changed under it), or the clearance came with another patch: when show mode applies, every gate
- *   runs on the change applied, and what they find refuses it with the path's own error. After
- *   `confirm: true`, what the same patch finds over the config it was issued for counts as
- *   confirmed: only a reason beyond those refuses it (WingConfigChangedMeanwhileError).
+ *   changed under it), or the clearance came with another patch. After `confirm: true`, a change that
+ *   is the same for every gate (what they read, ConfigGate.inputs, the same before and after it as
+ *   for the change confirmed: only an unrelated setting landed) passes, evaluating nothing. Otherwise,
+ *   when show mode applies, every gate runs on the change applied and what they find refuses it: with
+ *   the path's own error, or after `confirm: true` with WingConfigChangedMeanwhileError.
  * - Without one (the generic config route, other updateConfig() callers) no confirm exists: when show
  *   mode applies, the first gate that finds something refuses with its own error.
  */
@@ -394,12 +428,10 @@ export function assertConfigChangeAllowed(
   if (issuedFor !== undefined && isDeepStrictEqual(issuedFor.previous, change.previous) && isDeepStrictEqual(issuedFor.patch, cleared?.patch)) return;
   if (!showModeApplies(change)) return;
   if (issuedFor !== undefined) {
+    if (issuedFor.confirmed && sameForTheGates(issuedFor, change.previous, cleared?.patch ?? {})) return;
     const reasons = reasonsOf(change, sources);
     if (reasons.length === 0) return;
-    if (!issuedFor.confirmed) throw issuedFor.refuse(reasons);
-    const confirmed = new Set(reasonsOf(changeOf(issuedFor), sources));
-    if (reasons.every((reason) => confirmed.has(reason))) return;
-    throw new WingConfigChangedMeanwhileError(reasons);
+    throw issuedFor.confirmed ? new WingConfigChangedMeanwhileError(reasons) : issuedFor.refuse(reasons);
   }
   for (const gate of CONFIG_GATES) {
     const reasons = gate.reasons(change, sources);

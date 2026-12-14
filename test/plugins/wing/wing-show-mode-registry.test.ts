@@ -17,6 +17,7 @@ import {
   WingConfigChangedMeanwhileError,
   WingSyncShowModeGateError,
   type ConfigChange,
+  type ConfigGateId,
   type ConfigGateSources,
   type ConfigPatchChange,
   type ShowModeClearance,
@@ -87,6 +88,29 @@ describe("show mode gate registry", () => {
     expect(CONFIG_GATES.map((gate) => gate.id)).to.deep.equal(["sync", "bridge-routing"]);
     expect(Object.isFrozen(CONFIG_GATES)).to.equal(true);
     for (const gate of CONFIG_GATES) expect(Object.isFrozen(gate), gate.id).to.equal(true);
+  });
+
+  it("each gate reads console A's address and its own sections (inputs, by value): a setting it does not read leaves them as they are", () => {
+    const base = config({ sync: SYNC_ON, bridgeEnabled: true, bridgeProfiles: [MON_B] });
+    const inputs = (c: WingConfig) => CONFIG_GATES.map((gate) => gate.inputs(c));
+    expect(inputs(structuredClone(base)), "by value").to.deep.equal(inputs(base));
+    for (const unread of [{ boxMap: { A: [] } }, { bridgeName: "FOH" }, { oscMirrorPort: 9000 }, { host: " 10.0.0.1 " }, { bridgeProfiles: [{ ...MON_B, mode: "allow" as const }] }]) {
+      expect(inputs({ ...base, ...unread }), JSON.stringify(unread)).to.deep.equal(inputs(base));
+    }
+    const read: [ConfigGateId, Partial<WingConfig>][] = [
+      ["sync", { host: "10.0.0.9" }],
+      ["sync", { oscPort: 2224 }],
+      ["sync", { sync: { ...SYNC_ON, syncAll: true } }],
+      ["bridge-routing", { host: "10.0.0.9" }],
+      ["bridge-routing", { bridgeEnabled: false }],
+      ["bridge-routing", { bridgeDefaultConsole: "B" }],
+      ["bridge-routing", { bridgeProfiles: [{ ...MON_B, match: { ip: "10.0.0.70" } }] }],
+      ["bridge-routing", { sync: { ...SYNC_ON, peerHost: "10.0.0.3" } }],
+    ];
+    for (const [id, change] of read) {
+      const gate = CONFIG_GATES.find((g) => g.id === id)!;
+      expect(gate.inputs({ ...base, ...change }), `${id} ${JSON.stringify(change)}`).to.not.deep.equal(gate.inputs(base));
+    }
   });
 
   it("show mode applies when it is on before or after the change", () => {
@@ -257,13 +281,12 @@ describe("show mode gate registry", () => {
       expect((err as WingSyncConfirmRequiredError).reasons).to.deep.equal([SYNC_REASON, BRIDGE_REASON]);
     });
 
-    it("confirm: true, a save landing first, the same reasons: they were confirmed, it passes", () => {
+    it("confirm: true, a save landing first that leaves what every gate reads as it was (the box map): it passes, nothing evaluated again", () => {
       const change = bothGatesFind();
       const clearance = issue(change, true);
-      // An unrelated save landed first (the box map): the patch finds what it found before.
       const { sources, reads } = counted();
       expect(() => apply({ ...change.previous, boxMap: { A: [] } }, change.patch, clearance, sources)).to.not.throw();
-      expect(reads(), "the change applied, then the change confirmed").to.equal(2);
+      expect(reads()).to.equal(0);
     });
 
     it("confirm: true, a save landing first that makes it do more: refused with every reason it has now (WingConfigChangedMeanwhileError)", () => {
@@ -274,6 +297,58 @@ describe("show mode gate registry", () => {
       const err = thrownBy(() => apply(syncOff, change.patch, clearance, counted().sources));
       expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
       expect((err as WingConfigChangedMeanwhileError).reasons).to.deep.equal(["turns sync on", "ch 1 starts syncing to ch 1", BRIDGE_REASON]);
+    });
+
+    // A save landing first under a confirmed console B move (sync on, a device routed to B): the move
+    // then finds the same reasons, word for word (or fewer), which no longer stand for what the
+    // operator confirmed.
+    const KEYS_B = BridgeProfileSchema.parse({ id: "keys", name: "Keys", match: { ip: "10.0.0.8" }, mode: "safes", console: "B" });
+    const MEANWHILE: { what: string; landed: (previous: WingConfig) => WingConfig; reasons?: string[] }[] = [
+      { what: "console A's host replaced", landed: (c) => ({ ...c, host: "10.0.0.9" }), reasons: [SYNC_REASON, BRIDGE_REASON] },
+      { what: "console A's port changed", landed: (c) => ({ ...c, oscPort: 2224 }), reasons: [SYNC_REASON, BRIDGE_REASON] },
+      { what: "a strip added to sync", landed: (c) => ({ ...c, sync: { ...SYNC_ON, strips: [...SYNC_ON.strips, { kind: "ch", a: 2, direction: "inherit", scopes: "inherit" }] } }), reasons: [SYNC_REASON, BRIDGE_REASON] },
+      { what: "the default console moved to B (more devices behind console B)", landed: (c) => ({ ...c, bridgeDefaultConsole: "B" }), reasons: [SYNC_REASON, BRIDGE_REASON] },
+      { what: "another profile on console B", landed: (c) => ({ ...c, bridgeProfiles: [MON_B, KEYS_B] }), reasons: [SYNC_REASON, BRIDGE_REASON] },
+      { what: "the bridge turned off (it moves fewer devices now, still not what was confirmed)", landed: (c) => ({ ...c, bridgeEnabled: false }), reasons: [SYNC_REASON] },
+      // Passes: what every gate reads is as it was.
+      { what: "the box map", landed: (c) => ({ ...c, boxMap: { A: [] } }) },
+      { what: "the bridge's safes and name", landed: (c) => ({ ...c, bridgeName: "FOH", bridgeSafes: { ...c.bridgeSafes, ch: [1, 2] } }) },
+      { what: "the OSC mirror", landed: (c) => ({ ...c, oscMirrorEnabled: true, oscMirrorHost: "10.0.0.50", oscMirrorPort: 9000 }) },
+      { what: "a profile's safes mode", landed: (c) => ({ ...c, bridgeProfiles: [{ ...MON_B, mode: "allow" }] }) },
+      // Passes: no gate applies with show mode off before and after.
+      { what: "show mode turned off", landed: (c) => ({ ...c, showMode: false }) },
+    ];
+    for (const { what, landed, reasons } of MEANWHILE) {
+      it(`confirm: true, then ${what} landing first: ${reasons ? "another change for the gates, refused with the reasons it has now (WingConfigChangedMeanwhileError)" : "passes, nothing read"}`, () => {
+        const change = bothGatesFind();
+        const clearance = issue(change, true);
+        const { sources, reads } = counted();
+        const err = reasons ? thrownBy(() => apply(landed(change.previous), change.patch, clearance, sources)) : undefined;
+        if (reasons) {
+          expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
+          expect((err as WingConfigChangedMeanwhileError).reasons).to.deep.equal(reasons);
+        } else {
+          expect(() => apply(landed(change.previous), change.patch, clearance, sources)).to.not.throw();
+          expect(reads()).to.equal(0);
+        }
+      });
+    }
+
+    it("confirm: true, console A replaced while sync was off (not gated) under a confirmed sync ON: the same reasons, refused (WingConfigChangedMeanwhileError)", () => {
+      const previous = config({ sync: { ...SYNC_ON, enabled: false } });
+      const clearance = issue({ previous, patch: { sync: SYNC_ON } }, true);
+      const err = thrownBy(() => apply({ ...previous, host: "10.0.0.9" }, { sync: SYNC_ON }, clearance, counted().sources));
+      expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
+      expect((err as WingConfigChangedMeanwhileError).reasons).to.deep.equal(["turns sync on", "ch 1 starts syncing to ch 1"]);
+    });
+
+    it("confirm: true, handed over with another patch that finds the same reasons (sync on with another peer and direction): refused (WingConfigChangedMeanwhileError)", () => {
+      const previous = config({ sync: { ...SYNC_ON, enabled: false } });
+      const clearance = issue({ previous, patch: { sync: SYNC_ON } }, true);
+      const other = { sync: { ...SYNC_ON, peerHost: "10.0.0.3", direction: "both" as const } };
+      const err = thrownBy(() => apply(previous, other, clearance, counted().sources));
+      expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
+      expect((err as WingConfigChangedMeanwhileError).reasons).to.deep.equal(["turns sync on", "ch 1 starts syncing to ch 1"]);
     });
 
     it("another change that finds nothing passes; with show mode off before and after, nothing is read", () => {

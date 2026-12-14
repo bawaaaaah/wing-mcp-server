@@ -156,10 +156,12 @@ answers `403 { error, reasons: string[] }` without it; `confirm` is sent in the 
 
 A change is checked against the settings in force when it arrives, then applied in turn with every
 other save (another client, the Bridge tab, a tool): if one lands first, the change is checked again on
-what is then in force. What it then makes more follow needs `confirm: true` as above, and after
-`confirm: true` a reason that was not there to confirm (sync turned off meanwhile: the change now turns
-it back on) answers `403` too, with every reason it has now: review it against the current settings,
-then send it again. Turning sync off is never refused, in show mode or not, confirmed or not: it turns
+what is then in force. What it then makes more follow needs `confirm: true` as above. After
+`confirm: true`, a save landing first that changed anything the checks read (console A's address, the
+sync settings, console B, the bridge's routing, show mode) makes it answer `403` too, with every
+reason it has now, even when they read as before (the same words can stand for another effect:
+another console B, more devices routed to it): review it against the current settings, then send it
+again. A save that changed nothing they read (the box map, the safes, a name) does not. Turning sync off is never refused, in show mode or not, confirmed or not: it turns
 off the sync settings in force when it applies (saved after it was sent included), everything else
 kept, and `PUT .../sync/config` answers the settings saved. Nothing else an OFF carries is saved: the
 Sync tab's OFF button sends its own copy of the settings, which may predate a change saved elsewhere,

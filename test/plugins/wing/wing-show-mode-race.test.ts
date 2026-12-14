@@ -1,27 +1,30 @@
 // Show mode's clearance on a real plugin (wing-show-mode.ts): it clears its patch over the config it
 // was issued for, once. The confirmable paths (saveSyncConfig, the bridge's persist) check their
 // patch over the config in force, then hand it to the plugin, whose queue may apply another save
-// first. R1-R4 and the E8 races start two saves in the same tick, so the second is checked before the
-// first is applied: the plugin lays it over the config then in force and, that config being another
-// one, runs every gate again on the change it applies. What they find refuses it with the second
-// path's own error (a 403 with the reasons on its route); after confirm: true, only a reason beyond
-// what the same patch found over the config it was confirmed on (WingConfigChangedMeanwhileError,
-// M8). Turning sync off is never refused (E8): the sync settings in force when it applies are turned
-// off, whatever else the OFF body carries. R5, R6 and R8 hand a clearance over by hand: with
-// another patch, a second time, or with its patch changed afterwards; R7 pins that an exact
-// clearance is not evaluated again. The second block: sync saves made at the same time as an OFF or
-// as another sync save (same tick, or while the first is being saved) each change what they changed,
-// over the sync settings in force: a copy made before an OFF never turns sync back on (P1, show mode
-// off too), a strip excluded while sync was off does not cancel a confirmed ON (P2), two strip or
-// settings edits both stay. Each test checks the whole config saved, on disk and in force.
+// first. R1-R4, R9-R12 and the E8 races start two saves in the same tick, so the second is checked
+// before the first is applied: the plugin lays it over the config then in force and, that config
+// being another one, runs every gate again on the change it applies. What they find refuses it with
+// the second path's own error (a 403 with the reasons on its route); after confirm: true it is
+// refused (WingConfigChangedMeanwhileError, M8) unless what every gate reads is what it was for the
+// change confirmed (R3), even when its reasons read the same (R9-R12: another console A or B, more
+// devices behind B, another profile match). Turning sync off is never refused (E8): the sync
+// settings in force when it applies are turned off, whatever else the OFF body carries. R5, R6 and
+// R8 hand a clearance over by hand: with another patch, a second time, or with its patch changed
+// afterwards; R7 pins that an exact clearance is not evaluated again. The second block: sync saves
+// made at the same time as an OFF or as another sync save (same tick, or while the first is being
+// saved) each change what they changed, over the sync settings in force: a copy made before an OFF
+// never turns sync back on (P1, show mode off too), a strip excluded while sync was off does not
+// cancel a confirmed ON (P2), two strip or settings edits both stay. Each test checks the whole
+// config saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
 // (E8, console B moved or a strip added: the peer moved back under the bridged devices, the strip
 // dropped). Until the step 2 rework, an OFF body that differed from the settings in force was saved
 // as sent: in show mode, one that moved console B under the bridged devices refused the OFF itself
-// (sync left on), and with confirm: true it moved console B; and a sync save was the whole section
-// as its caller read it: P1 turned sync back on, P2 turned it off, the second edit undid the first.
+// (sync left on), and with confirm: true it moved console B; a sync save was the whole section as
+// its caller read it: P1 turned sync back on, P2 turned it off, the second edit undid the first; and
+// a confirmed change passed when its reasons were among those confirmed: R9-R12 were saved.
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -50,7 +53,7 @@ const M3 = (shown: string) =>
 const M4b = (shown: string) =>
   `Show mode is on and this config change moves bridged devices to another console (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`;
 const M8 = (shown: string) =>
-  `Show mode is on and the configuration changed after this change was confirmed: what it does now (${shown}) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.`;
+  `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (${shown}) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.`;
 
 async function freeUdpPort(): Promise<number> {
   const socket = dgram.createSocket("udp4");
@@ -181,15 +184,103 @@ describe("show mode: a clearance clears its patch over the config it was issued 
   const rename: Save = (ctx) => configureBridge(ctx, { name: "FOH" });
   const LANDINGS: { first: string; second: string; given: Record<string, unknown>; saves: [Save, Save]; changes: Partial<WingConfig> }[] = [
     { first: "an unrelated save (the OSC mirror)", second: "a default console change confirmed", given: SHOW_ROUTED_TO_B, saves: [(ctx) => ctx.updateConfig({ oscMirrorPort: 9999 }), confirmDefaultB], changes: { oscMirrorPort: 9999, bridgeDefaultConsole: "B" } },
-    { first: "a profile moved from console B to A (confirmed)", second: "a default console change confirmed", given: SHOW_ROUTED_TO_B, saves: [moveMonToA, confirmDefaultB], changes: { bridgeProfiles: [MON_A], bridgeDefaultConsole: "B" } },
     { first: "a profile moved from console B to A (confirmed)", second: "a rename", given: SHOW_ROUTED_TO_B, saves: [moveMonToA, rename], changes: { bridgeProfiles: [MON_A], bridgeName: "FOH" } },
     { first: "sync turned off", second: "a rename", given: { showMode: true, sync: SYNC_ON }, saves: [(ctx) => saveSyncConfig(ctx, { ...SYNC_ON, enabled: false }), rename], changes: { sync: { ...SYNC_ON, enabled: false }, bridgeName: "FOH" } },
   ];
   for (const { first, second, given, saves, changes } of LANDINGS) {
-    it(`R3 ${second}, checked before ${first} landed: it does no more than what was checked or confirmed, both saved`, async () => {
+    it(`R3 ${second}, checked before ${first} landed: what every gate reads is unchanged, or it finds nothing: both saved`, async () => {
       await withPlugin(given, async ({ ctx, expectSaved }) => {
         await Promise.all(saves.map((save) => save(ctx)));
         expectSaved(changes);
+      });
+    });
+  }
+
+  // A save landing first changes what a gate reads, but not the words of its reasons: what the
+  // operator confirmed is not what the change does now. Each first save is one the gates let through
+  // (nobody routed to B, sync off, the bridge off), the second was confirmed before it landed.
+  const FOH_A = BridgeProfileSchema.parse({ id: "foh", name: "FOH", match: { ip: "10.0.0.21" }, mode: "safes", console: "A" });
+  const monitorsOn = (ip: string) => ({ ...MON_B, match: { ip } });
+  const MEANWHILE: { id: string; first: string; second: string; given: Record<string, unknown>; prepare?: Save; saves: [(rig: Rig) => Promise<unknown>, Save]; reasons: string[]; changes: Partial<WingConfig> }[] = [
+    {
+      id: "R9",
+      first: "console B moved (sync off, nobody on B)",
+      second: "a default console change to B confirmed",
+      given: { showMode: true, bridgeEnabled: true, sync: SYNC_OFF },
+      saves: [({ ctx }) => saveSyncConfig(ctx, { ...SYNC_OFF, peerHost: "10.0.0.9" }), confirmDefaultB],
+      reasons: ["default console A -> B"],
+      changes: { sync: { ...SYNC_OFF, peerHost: "10.0.0.9" } },
+    },
+    {
+      id: "R9",
+      first: "console B moved by the plugin config (sync off, nobody on B)",
+      second: "a default console change to B confirmed",
+      given: { showMode: true, bridgeEnabled: true, sync: SYNC_OFF },
+      saves: [({ plugin, before }) => plugin.setConfig({ ...before, sync: { ...SYNC_OFF, peerHost: "10.0.0.9" } }), confirmDefaultB],
+      reasons: ["default console A -> B"],
+      changes: { sync: { ...SYNC_OFF, peerHost: "10.0.0.9" } },
+    },
+    {
+      id: "R10",
+      // Its host is wing-show-mode-registry.test.ts's (this rig has no console A to connect to).
+      first: "console A's port changed by the plugin config (sync off)",
+      second: "sync turned on confirmed",
+      given: { showMode: true, sync: SYNC_OFF },
+      saves: [({ plugin, before }) => plugin.setConfig({ ...before, oscPort: 2224 }), (ctx) => saveSyncConfig(ctx, SYNC_ON, { confirm: true })],
+      reasons: ["turns sync on", "ch 1 starts syncing to ch 1"],
+      changes: { oscPort: 2224 },
+    },
+    {
+      id: "R10",
+      first: "console B moved (sync off)",
+      second: "sync turned on confirmed",
+      given: { showMode: true, sync: SYNC_OFF },
+      saves: [({ ctx }) => saveSyncConfig(ctx, { ...SYNC_OFF, peerHost: "10.0.0.9" }), (ctx) => saveSyncConfig(ctx, SYNC_ON, { confirm: true })],
+      reasons: ["turns sync on", "ch 1 starts syncing to ch 1"],
+      changes: { sync: { ...SYNC_OFF, peerHost: "10.0.0.9" } },
+    },
+    {
+      id: "R11",
+      first: "a profile pinning a device to console A removed (everything on A)",
+      second: "a default console change to B confirmed",
+      given: { showMode: true, bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [FOH_A] },
+      saves: [({ ctx }) => setBridgeProfiles(ctx, "remove", undefined, ["foh"], {}), confirmDefaultB],
+      reasons: ["default console A -> B"],
+      changes: { bridgeProfiles: [] },
+    },
+    {
+      id: "R11",
+      first: "a profile moved from console B to A (confirmed)",
+      second: "a default console change to B confirmed",
+      given: SHOW_ROUTED_TO_B,
+      saves: [({ ctx }) => moveMonToA(ctx), confirmDefaultB],
+      reasons: ["default console A -> B"],
+      changes: { bridgeProfiles: [MON_A] },
+    },
+    {
+      id: "R12",
+      // The bridge ran with Monitors on 10.0.0.7, was turned off, and Monitors moved to 10.0.0.60.
+      first: "Monitors moved again, to 10.0.0.70 (the bridge off)",
+      second: "the bridge turned on confirmed (over Monitors on 10.0.0.60)",
+      given: SHOW_ROUTED_TO_B,
+      prepare: async (ctx) => {
+        await configureBridge(ctx, { enabled: false });
+        await setBridgeProfiles(ctx, "replace", [monitorsOn("10.0.0.60")], undefined, {});
+      },
+      saves: [({ ctx }) => setBridgeProfiles(ctx, "replace", [monitorsOn("10.0.0.70")], undefined, {}), (ctx) => configureBridge(ctx, { enabled: true, confirm: true })],
+      reasons: ["bridge turned on with a routing other than the one it last ran with", 'profile "Monitors" now matches other devices (console B)'],
+      changes: { bridgeEnabled: false, bridgeProfiles: [monitorsOn("10.0.0.70")] },
+    },
+  ];
+  for (const { id, first, second, given, prepare, saves, reasons, changes } of MEANWHILE) {
+    it(`${id} ${second}, checked before ${first} landed: its reasons read the same, but what the gates read changed: refused (M8), the first saved`, async () => {
+      await withPlugin(given, async (rig) => {
+        await prepare?.(rig.ctx);
+        const landing = saves[0](rig);
+        const confirmed = thrownBy(saves[1](rig.ctx));
+        await landing;
+        expectRefused(await confirmed, WingConfigChangedMeanwhileError, M8(reasons.join("; ")), reasons);
+        rig.expectSaved(changes);
       });
     });
   }

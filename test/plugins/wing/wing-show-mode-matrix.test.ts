@@ -98,7 +98,7 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
   M6: () => "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).",
   M7: () => "Show mode is on and wing_channel_set_fader changes the sound. Confirm with the operator, then call again with confirm: true.",
   M8: (shown) =>
-    `Show mode is on and the configuration changed after this change was confirmed: what it does now (${shown}) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.`,
+    `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (${shown}) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.`,
 };
 
 /** The error class behind each config-gate message, and whether it carries `reasons`. */
@@ -181,13 +181,13 @@ describe("show-mode matrix: the messages, byte for byte", () => {
       confirmable: false,
     },
     {
-      name: "M8 WingConfigChangedMeanwhileError, a confirmed change that a save landing first made do more",
+      name: "M8 WingConfigChangedMeanwhileError, a confirmed change that a save landing first made another one for the gates",
       make: (r) => new WingConfigChangedMeanwhileError(r),
       one: ["turns sync on"],
       oneText:
-        "Show mode is on and the configuration changed after this change was confirmed: what it does now (turns sync on) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.",
+        "Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (turns sync on) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.",
       sevenText:
-        "Show mode is on and the configuration changed after this change was confirmed: what it does now (r1; r2; r3; r4; r5; … 2 more) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.",
+        "Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (r1; r2; r3; r4; r5; … 2 more) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.",
       className: "WingConfigChangedMeanwhileError",
       confirmable: true,
     },
