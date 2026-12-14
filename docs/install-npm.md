@@ -324,6 +324,30 @@ claude mcp add --transport http wing http://192.168.1.10:8787/mcp \
   --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
+### VS Code (GitHub Copilot chat), over HTTP
+
+VS Code supports remote HTTP MCP servers. Create `.vscode/mcp.json` in your workspace (or run
+**MCP: Add Server** from the command palette). Use `inputs` so the token is prompted for rather than
+committed:
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "wing-token", "description": "Wing MCP token", "password": true }
+  ],
+  "servers": {
+    "wing": {
+      "type": "http",
+      "url": "http://192.168.1.10:8787/mcp",
+      "headers": { "Authorization": "Bearer ${input:wing-token}" }
+    }
+  }
+}
+```
+
+Then switch Copilot chat to **Agent** mode and enable the `wing` tools. This also works when the
+server runs on another machine, such as a Raspberry Pi on the venue network.
+
 ### A client that spawns the server itself (stdio)
 
 ```json
