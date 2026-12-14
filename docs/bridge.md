@@ -95,10 +95,16 @@ profiles on IP and MAC.
 A refused write never reaches the console. The app is sent the real value right after, so its control
 snaps back. While anything is restricted for an OSC app, its writes must name plain nodes: every address
 segment a name or index (`$` allowed in front), never a pattern (`*`, `?`, `[...]`, `{...}`), `.`, `..`,
-a sign, a decimal point or a space; a strip's index (after `ch`, `aux`, `bus`, `main`, `mtx`, `dca`) all
-digits (`5`, `05`, not `5a`, `-5` or `0x5`); and a bulk-set's values one way to read: quoted values whole
-(`name='a,b c'`, not `a'b`), no backslash, and no space, `;` or line break outside quotes — the console
-could read those as other nodes or other pairs than the safes judged. Such writes are refused. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
+a sign, a decimal point or a space; every index, at the strip or deeper, 1 to 3 digits (`5`, `05`, not
+`5a`, `-5`, `0x5`, `3-` or `4294967299`; only the catalog's own `eq/1g`, `dyn/1-thr` and `MX1`..`MX8`
+besides); a strip's index (after `ch`, `aux`, `bus`, `main`, `mtx`, `dca`, `$`-prefixed or not) within
+the strip's range (`/ch/1`..`/ch/40`, not `/ch/41` or `/ch/261`); and a bulk-set's values one way to
+read: quoted values whole (`name='a,b c'`, not `a'b`), no backslash, and outside quotes only printable
+ASCII without space or `;` (no control character or line break) — the console could read those as other
+nodes or other pairs than the safes judged. A bulk-set (one `s` or `S` string with `key=value` pairs)
+longer than 4096 characters or with more than 128 pairs, or a message with more than one argument where
+one of them assigns (`"fdr=-90"`), is not split up and judged as a write nobody can place. Such writes
+are refused; a refused bulk-set logs its first 8 paths and how many more, and reads back at most 16. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
 
 **Safes only hold if the apps cannot reach the console directly.** Otherwise a tablet can pick the console
 itself in its list, or type its address. Put the console on a network the tablets cannot reach (a second

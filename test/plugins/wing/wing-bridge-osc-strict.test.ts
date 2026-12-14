@@ -2,7 +2,9 @@ import { expect } from "chai";
 import dgram from "node:dgram";
 import osc from "osc";
 import type { OscArgument } from "osc";
-import { WingBridgeOsc, classifyOscRequest } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { WingBridgeOsc, classifyOscRequest, strictAddressIssue, type BridgeBlockedWrite } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { WING_PARAM_CATALOG } from "../../../src/plugins/wing/wing-param-catalog.js";
+import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "../../../src/plugins/wing/wing-node-paths.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { BridgeProfileSchema, emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 
@@ -132,5 +134,123 @@ describe("WingBridgeOsc strict addresses while anything is restricted", () => {
     const text = [{ type: "s", value: "ch.1.name=a'b,ch.5.fdr=-90,x='" }] as OscArgument[];
     expect(await writesForwarded(blacklistCh5(), ["/"], text)).to.deep.equal([]);
     expect(await writesForwarded(null, ["/"], text)).to.deep.equal(["/"]);
+  });
+});
+
+describe("WingBridgeOsc strict addresses: every index, every spelling", () => {
+  it("refuses an index that is not a plain number in range, at the strip or nested, and odd MX spellings", async () => {
+    const odd = [
+      "/ch/1/send/16a/lvl",
+      "/ch/1/send/-16/lvl",
+      "/ch/1/send/16_/lvl",
+      "/ch/1/send/3a/lvl",
+      "/ch/1/send/3-/lvl",
+      "/ch/1/send/4294967299/lvl",
+      "/ch/1/send/MX1a/lvl",
+      "/ch/1/send/MX/lvl",
+      "/ch/1/send/mx-1/lvl",
+      "/ch/1/send/MX9/lvl",
+      "/ch/1/main/1a/lvl",
+      "/$ch/5a/fdr",
+      "/$ch/-5/fdr",
+      "/$CH/0x5/fdr",
+      "/$ch/41/fdr",
+      "/$ch/0/fdr",
+      "/ch/1/send/$5a/lvl",
+      "/ch/4294967301/fdr",
+      "/ch/65541/fdr",
+      "/ch/261/fdr",
+      "/ch/41/fdr",
+      "/ch/0/fdr",
+      "/bus/17/fdr",
+      "/ch/1/eq/1x",
+      "/ch/1/eq/12345g",
+      "/ch/1/send/1g/lvl",
+      "/ch/1/dyn/1-",
+    ];
+    for (const path of odd) expect(strictAddressIssue(path), path).to.not.equal(null);
+    expect(await writesForwarded(blacklistCh5(), odd)).to.deep.equal([]);
+    for (const [address, text] of [
+      ["/ch/1", "send.16a.lvl=-90"],
+      ["/", "$ch.5a.fdr=-90"],
+      ["/", "ch.4294967301.fdr=-90"],
+    ]) {
+      expect(await writesForwarded(blacklistCh5(), [address as string], [{ type: "s", value: text as string }]), text).to.deep.equal([]);
+    }
+    expect(await writesForwarded(null, odd)).to.deep.equal(odd);
+  });
+
+  it("passes every writable path of the parameter catalog, at the first and last index of its strip", () => {
+    const counts: Record<string, number> = { ch: CHANNEL_COUNT, aux: AUX_COUNT, bus: BUS_COUNT, main: MAIN_COUNT, mtx: MATRIX_COUNT, dca: DCA_COUNT };
+    let checked = 0;
+    for (const meta of WING_PARAM_CATALOG) {
+      if (meta.readOnly) continue;
+      const kind = meta.pathTemplate.split("/")[1] ?? "";
+      for (const n of [1, counts[kind] ?? 1]) {
+        const path = meta.pathTemplate.replace("{n}", String(n));
+        expect(strictAddressIssue(path), path).to.equal(null);
+        checked += 1;
+      }
+    }
+    expect(checked).to.be.above(500);
+    for (const path of ["/ch/1/dyn/1-thr", "/ch/40/dyn/2-thr", "/bus/16/eq/6q", "/ch/1/send/MX8/lvl", "/ch/1/send/16/lvl", "/ch/01/fdr", "/$ctl/lib/$actionidx", "/ch/1/$fdr"]) {
+      expect(strictAddressIssue(path), path).to.equal(null);
+    }
+  });
+
+  it("judges a bulk-set sent as an `S` string, or with a second argument, as a bulk-set, never a plain write", () => {
+    expect(classifyOscRequest("/", [{ type: "S", value: "ch.5.fdr=-90" }] as OscArgument[])).to.deep.equal({ kind: "write", paths: ["/ch/5/fdr"], bulk: true, unresolved: false });
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "..5.fdr=-90" }, { type: "i", value: 0 }])).to.deep.include({ kind: "write", unresolved: true });
+    expect(classifyOscRequest("/ch/1", [{ type: "i", value: 0 }, { type: "S", value: "fdr=-90" }] as OscArgument[])).to.deep.include({ kind: "write", unresolved: true });
+    // A plain value with a second argument stays a plain write.
+    expect(classifyOscRequest("/ch/1/name", [{ type: "s", value: "Vox" }, { type: "i", value: 1 }])).to.deep.equal({ kind: "write", paths: ["/ch/1/name"], bulk: false, unresolved: false });
+  });
+
+  it("takes a control character in an unquoted bulk value as unplaceable", () => {
+    const bulk = (text: string) => classifyOscRequest("/", [{ type: "s", value: text }]);
+    for (const text of ["ch.1.name=a\u0000b", "ch.1.fdr=-90\u007f", "ch.1.fdr=0\u001bch.5.fdr=-90", "ch.1.name=S\u00e4ng"]) {
+      expect(bulk(text), JSON.stringify(text)).to.deep.include({ unresolved: true });
+    }
+    expect(bulk("ch.1.name='S\u00e4ng'")).to.deep.include({ unresolved: false });
+  });
+
+  it("does not split a bulk-set of more than 4 KB or 128 pairs: unplaceable, judged as one write", () => {
+    const many = Array.from({ length: 200 }, (_, i) => `ch.${(i % 40) + 1}.fdr=0`).join(",");
+    expect(classifyOscRequest("/", [{ type: "s", value: many }])).to.deep.equal({ kind: "write", paths: ["/"], bulk: true, unresolved: true });
+    const long = `ch.1.name='${"x".repeat(5000)}'`;
+    expect(classifyOscRequest("/", [{ type: "s", value: long }])).to.deep.equal({ kind: "write", paths: ["/"], bulk: true, unresolved: true });
+    const fine = Array.from({ length: 128 }, (_, i) => `ch.${(i % 40) + 1}.fdr=0`).join(",");
+    expect(classifyOscRequest("/", [{ type: "s", value: fine }])).to.deep.include({ unresolved: false });
+  });
+
+  it("keeps a refused bulk-set's logged path list short", async () => {
+    const consoleSock = dgram.createSocket("udp4");
+    await new Promise<void>((resolve) => consoleSock.bind(0, "127.0.0.1", () => resolve()));
+    const blocked: BridgeBlockedWrite[] = [];
+    const policy = blacklistCh5();
+    const bridge = new WingBridgeOsc({
+      port: 0,
+      bindAddress: "127.0.0.1",
+      consoleHost: "127.0.0.1",
+      consolePort: (consoleSock.address() as { port: number }).port,
+      getPolicy: () => policy,
+      snapBackDelayMs: 60_000,
+      onBlocked: (b) => blocked.push(b),
+    });
+    await bridge.start();
+    const app = dgram.createSocket("udp4");
+    await new Promise<void>((resolve) => app.bind(0, "127.0.0.1", () => resolve()));
+    try {
+      const text = Array.from({ length: 100 }, (_, i) => `ch.${(i % 40) + 1}.fdr=0`).join(",");
+      app.send(Buffer.from(osc.writeMessage({ address: "/", args: [{ type: "s", value: text }] }, { metadata: true })), bridge.port, "127.0.0.1");
+      await sleep(150);
+      expect(blocked).to.have.length(1);
+      expect(blocked[0]?.path?.length).to.be.at.most(600);
+      expect(blocked[0]?.path).to.match(/\(\+\d+ more\)$/);
+    } finally {
+      app.close();
+      await bridge.close();
+      consoleSock.close();
+    }
   });
 });
