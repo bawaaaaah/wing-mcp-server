@@ -191,35 +191,58 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     }
   });
 
-  it("300 forged newcomers at a full house: their lookups run one at a time, 5 a second at most", async () => {
-    let running = 0;
-    let most = 0;
-    const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
-    await fillWithForged(port);
-    await sleep(1100);
-    const calls: number[] = [];
-    // The newcomers' lookups (the crowd already in is looked up meanwhile too, in the other lanes).
-    (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => {
-      if (!ip.startsWith("127.2.")) return "";
-      calls.push(Date.now());
-      running += 1;
-      most = Math.max(most, running);
-      await sleep(20);
-      running -= 1;
-      return "";
+  for (const pps of [50, 200, 2000]) {
+    it(`a MAC-only profiled app at a full house under ${pps} forged datagrams a second: admitted within a second, the table read 5 times a second at most, one at a time`, async function () {
+      this.timeout(30_000);
+      const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
+      await fillWithForged(port);
+      const reads: number[] = [];
+      let reading = 0;
+      let most = 0;
+      let asked = 0;
+      // One read of the neighbour table answers every address waiting; per-address lookups are not used for them.
+      (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(
+        async (ip) => (ip === APP ? ARP_APP : ""),
+        undefined,
+        async (ips) => {
+          reads.push(Date.now());
+          asked += ips.length;
+          reading += 1;
+          most = Math.max(most, reading);
+          await sleep(20);
+          reading -= 1;
+          return new Map(ips.map((ip) => [ip, ip === APP ? "aa:bb:cc:00:00:50" : null]));
+        },
+      );
+      const forgers: dgram.Socket[] = [];
+      for (let i = 0; i < 300; i += 1) forgers.push(await udp(`127.2.${Math.floor(i / 200)}.${(i % 200) + 1}`));
+      let flooding = true;
+      let sent = 0;
+      const flood = (async () => {
+        const started = performance.now();
+        while (flooding) {
+          const due = Math.floor(((performance.now() - started) / 1000) * pps);
+          for (; sent < due; sent += 1) (forgers[sent % forgers.length] as dgram.Socket).send(msg("/ch/1/fdr"), port, "127.0.0.1");
+          await sleep(5);
+        }
+      })();
+      try {
+        await sleep(600);
+        const app = await udp(APP);
+        const started = Date.now();
+        // Writes every 120 ms until one is applied.
+        expect(await writesUntilApplied(app, port, 20)).to.be.at.most(10);
+        expect(Date.now() - started).to.be.below(1300);
+      } finally {
+        flooding = false;
+        await flood;
+      }
+      expect(sent).to.be.at.least(pps / 2);
+      expect(most).to.equal(1);
+      expect(asked).to.be.above(0);
+      for (let i = 0; i + 5 < reads.length; i += 1) expect((reads[i + 5] as number) - (reads[i] as number)).to.be.at.least(990);
     });
-    const forgers: dgram.Socket[] = [];
-    for (let i = 0; i < 300; i += 1) forgers.push(await udp(`127.2.${Math.floor(i / 200)}.${(i % 200) + 1}`));
-    const started = Date.now();
-    for (const [i, forger] of forgers.entries()) {
-      forger.send(msg("/ch/1/fdr"), port, "127.0.0.1");
-      if (i % 30 === 29) await sleep(100);
-    }
-    await sleep(300);
-    const seconds = (Date.now() - started) / 1000;
-    expect(most).to.equal(1);
-    expect(calls.length).to.be.at.most(5 * Math.ceil(seconds) + 5);
-  });
+  }
 
   it("an IP a {ip, mac} profile names is looked up in the reserved lane: forged newcomers jamming theirs do not keep it out", async () => {
     const port = await boot([profile({ ip: APP, mac: "aa:bb:cc:00:00:50" })]);

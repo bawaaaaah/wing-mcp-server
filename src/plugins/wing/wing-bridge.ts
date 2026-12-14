@@ -746,8 +746,10 @@ export class WingBridge {
    * Returns null only while a profile needs the MAC and the first lookup has not answered yet (or
    * not started: past the resolver's caps, it is asked again at the client's next datagram or retry).
    * A change from what was answered re-checks the routes of the clients at that address only.
+   * `lane`: "reserved" for a client that is no forgery (a tablet holding a TCP session), which may
+   * use the lookups kept in reserve (see MacResolver.tryLookup), as an IP a profile names always may.
    */
-  private identify(client: { address: string; userAgent?: string }, reserved: boolean | "held" = false): ClientIdentity | null {
+  private identify(client: { address: string; userAgent?: string }, lane: "normal" | "reserved" = "normal"): ClientIdentity | null {
     const model = parseDeviceModel(client.userAgent);
     const key = identityKey(client);
     let entry = this.identities.get(key);
@@ -765,11 +767,7 @@ export class WingBridge {
     // (within its cache's minute: the device found then is likely the one still there).
     const fallback = this.lastFoundIdentity(client.address, model, MAC_CACHE_MS);
     const due = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking;
-    const lookup = !due
-      ? null
-      : reserved === "held" && !this.profileIps().has(client.address)
-        ? this.macResolver.tryHeldLookup(client.address)
-        : this.macResolver.tryLookup(client.address, reserved === true || this.profileIps().has(client.address));
+    const lookup = due ? this.macResolver.tryLookup(client.address, lane === "reserved" || this.profileIps().has(client.address)) : null;
     // Refused (the resolver's caps): first seen now all the same, so the hold counts from here.
     if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: 0, looking: false, since: Date.now(), macFoundAt: 0 });
     if (lookup !== null) {
@@ -855,7 +853,7 @@ export class WingBridge {
     // identify() asks ARP again once the last answer is older than MAC_RETRY_MS (a minute for a MAC
     // known: a device still connected, idle maybe, keeps its profile's MAC pinned there while ARP
     // finds it). A tablet holding a TCP session is no forgery: it may use the lookups kept in reserve.
-    for (const { client } of order) this.identify(client, client.session);
+    for (const { client } of order) this.identify(client, client.session ? "reserved" : "normal");
   }
 
   /**
@@ -907,17 +905,20 @@ export class WingBridge {
 
   /**
    * For the OSC listener at its global cap: a newcomer whose MAC a profile may name, not known yet, is
-   * looked up in a lane of its own (see MacResolver.tryHeldLookup: one at a time, 5 new addresses a
-   * second; the crowd holding every slot may have spent the others' budget; an IP a profile names in
-   * the reserved lane, so forged newcomers cannot keep it out), and this resolves once
-   * that lookup has answered (so isKnownDevice reads it); null when there is nothing to wait for (no profile
-   * keys on MAC, or no lookup is due: its last answer is fresh, see identify; or none could start).
+   * answered from the next read of the whole neighbour table (see MacResolver.tryHeldLookup: one read
+   * answers every newcomer waiting, 5 reads a second at most, so a flood of forged ones neither runs
+   * `arp` without end nor keeps a real one waiting); an IP a profile names is looked up in the reserved
+   * lane. This resolves once that answered (a MAC found is kept, so isKnownDevice reads it); null when
+   * there is nothing to wait for (no profile keys on MAC, or no lookup is due or could start).
    */
   private whenIdentified(client: { address: string }): Promise<void> | null {
     if (!this.needsMac()) return null;
-    this.identify(client, "held");
-    // Once it settles, the resolver holds the answer: cachedIdentity reads it (see lastFoundIdentity).
-    return this.macResolver.running(client.address)?.then(() => undefined) ?? null;
+    if (this.profileIps().has(client.address)) {
+      this.identify(client, "reserved");
+      // Once it settles, the resolver holds the answer: cachedIdentity reads it (see lastFoundIdentity).
+      return this.macResolver.running(client.address)?.then(() => undefined) ?? null;
+    }
+    return this.macResolver.tryHeldLookup(client.address)?.then(() => undefined) ?? null;
   }
 
   /** The IPs the profiles name: their lookups may use those kept in reserve. */

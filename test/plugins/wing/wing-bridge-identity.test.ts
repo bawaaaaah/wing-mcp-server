@@ -10,6 +10,7 @@ import {
   normalizeMac,
   parseArpOutput,
   parseDeviceModel,
+  systemArpTable,
 } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { WingBridge, bridgeSettingsFromConfig } from "../../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
@@ -102,41 +103,96 @@ describe("wing-bridge-identity", () => {
     }
   });
 
-  it("MacResolver: lookups for newcomers held at a full house have a lane of their own: 1 at once, 5 a second", async () => {
+  it("MacResolver: newcomers held at a full house are answered from one read of the whole table: every one waiting, a read at a time, 5 a second", async function () {
+    this.timeout(10_000);
+    const reads: { at: number; ips: readonly string[] }[] = [];
     const pending: (() => void)[] = [];
+    let running = 0;
+    let most = 0;
+    const arpCalls: string[] = [];
     const resolver = new MacResolver(
       () =>
         new Promise<string>((resolve) => {
+          arpCalls.push("x");
           pending.push(() => resolve(""));
         }),
+      undefined,
+      (ips) => {
+        reads.push({ at: Date.now(), ips });
+        running += 1;
+        most = Math.max(most, running);
+        return new Promise((resolve) =>
+          pending.push(() => {
+            running -= 1;
+            resolve(new Map(ips.map((ip) => [ip, ip === "10.9.0.7" ? "aa:bb:cc:dd:ee:07" : null])));
+          }),
+        );
+      },
     );
-    const realNow = Date.now;
-    let offset = 0;
-    Date.now = () => realNow() + offset;
-    try {
-      // One at once; the others' lanes are untouched by it.
-      expect(resolver.tryHeldLookup("10.9.0.1")).to.not.equal(null);
-      expect(resolver.tryHeldLookup("10.9.0.2")).to.equal(null);
-      for (let n = 1; n <= 4; n += 1) expect(resolver.tryLookup(`10.9.1.${n}`), `normal ${n}`).to.not.equal(null);
-      expect(resolver.tryLookup("10.9.1.5")).to.equal(null);
-      for (let n = 1; n <= 2; n += 1) expect(resolver.tryLookup(`10.9.2.${n}`, true), `reserved ${n}`).to.not.equal(null);
-      expect(resolver.tryLookup("10.9.2.3", true)).to.equal(null);
+    const settleAll = async () => {
       for (const settle of pending.splice(0)) settle();
       await new Promise((resolve) => setTimeout(resolve, 5));
-      // 5 new addresses a second, however fast each one answers.
-      let started = 1;
-      for (let n = 10; n < 30; n += 1) {
-        if (resolver.tryHeldLookup(`10.9.3.${n}`) !== null) started += 1;
-        for (const settle of pending.splice(0)) settle();
-        await new Promise((resolve) => setTimeout(resolve, 2));
-      }
-      expect(started).to.equal(5);
-      offset = 1100;
-      expect(resolver.tryHeldLookup("10.9.4.1")).to.not.equal(null);
-      for (const settle of pending.splice(0)) settle();
-    } finally {
-      Date.now = realNow;
+    };
+    const first = resolver.tryHeldLookup("10.9.0.1");
+    const waiting = Array.from({ length: 9 }, (_, i) => resolver.tryHeldLookup(`10.9.0.${i + 2}`));
+    // Asked again while waiting: the same answer, the address waiting once.
+    const again = resolver.tryHeldLookup("10.9.0.7");
+    expect(reads.map((read) => read.ips.length)).to.deep.equal([1]);
+    // The other lanes are untouched by it: 4 lookups, and 2 more for reserved addresses.
+    for (let n = 1; n <= 4; n += 1) expect(resolver.tryLookup(`10.9.1.${n}`), `normal ${n}`).to.not.equal(null);
+    expect(resolver.tryLookup("10.9.1.5")).to.equal(null);
+    for (let n = 1; n <= 2; n += 1) expect(resolver.tryLookup(`10.9.2.${n}`, true), `reserved ${n}`).to.not.equal(null);
+    expect(arpCalls).to.have.length(6);
+    await settleAll();
+    // The second read answers the 9 that waited, at once.
+    expect(reads.map((read) => read.ips.length)).to.deep.equal([1, 9]);
+    await settleAll();
+    expect(await first).to.equal(null);
+    expect(await Promise.all(waiting.map(async (answer) => answer))).to.deep.equal([null, null, null, null, null, "aa:bb:cc:dd:ee:07", null, null, null]);
+    expect(await again).to.equal("aa:bb:cc:dd:ee:07");
+    // Found lately: answered from the cache, no read.
+    expect(await resolver.tryHeldLookup("10.9.0.7")).to.equal("aa:bb:cc:dd:ee:07");
+    // A MAC found is kept (shared cache); none found is answered again for a second without reading.
+    expect(resolver.lastFound("10.9.0.7", 1000)).to.equal("aa:bb:cc:dd:ee:07");
+    expect(await resolver.tryHeldLookup("10.9.0.1")).to.equal(null);
+    expect(reads).to.have.length(2);
+    // 5 reads a second, however fast each one answers.
+    for (let n = 10; n < 17; n += 1) {
+      void resolver.tryHeldLookup(`10.9.3.${n}`);
+      await settleAll();
     }
+    expect(reads.length).to.equal(5);
+    // The 6th, a second after the first, answers the four still waiting.
+    while (reads.length < 6) await settleAll();
+    expect((reads[5] as { at: number; ips: readonly string[] }).ips).to.deep.equal(["10.9.3.13", "10.9.3.14", "10.9.3.15", "10.9.3.16"]);
+    expect((reads[5] as { at: number }).at - (reads[0] as { at: number }).at).to.be.at.least(990);
+    await settleAll();
+    expect(most).to.equal(1);
+  });
+
+  it("MacResolver: no more than 1024 addresses wait for the next table read", () => {
+    const resolver = new MacResolver(async () => "", undefined, () => new Promise(() => undefined));
+    for (let n = 0; n <= 1024; n += 1) expect(resolver.tryHeldLookup(`10.8.${Math.floor(n / 256)}.${n % 256}`), String(n)).to.not.equal(null);
+    expect(resolver.tryHeldLookup("10.8.9.9")).to.equal(null);
+  });
+
+  it("reads the whole neighbour table: Linux /proc/net/arp, arp -an, Windows arp -a", async () => {
+    const proc = "IP address       HW type     Flags       HW address            Mask     Device\n10.0.0.5         0x1         0x2         aa:bb:cc:dd:ee:05     *        eth0\n10.0.0.5         0x1         0x2         aa:bb:cc:dd:ee:99     *        eth1\n10.0.0.6         0x1         0x0         00:00:00:00:00:00     *        eth0\n";
+    const bsd = "? (10.0.0.5) at aa:bb:cc:dd:ee:05 on en0 ifscope [ethernet]\n? (10.0.0.6) at (incomplete) on en0 ifscope [ethernet]\n";
+    const win = "\nInterface: 10.0.0.2 --- 0x4\n  Internet Address      Physical Address      Type\n  10.0.0.5              aa-bb-cc-dd-ee-05     dynamic\n  10.0.0.255            ff-ff-ff-ff-ff-ff     static\n";
+    const asked: string[][] = [];
+    for (const [platform, text] of [
+      ["linux", proc],
+      ["darwin", bsd],
+      ["win32", win],
+    ] as const) {
+      const table = systemArpTable({ platform, readTable: async () => text, exec: async (args) => (asked.push(args), text) });
+      expect(Object.fromEntries(await table(["10.0.0.5", "10.0.0.6", "10.0.0.2", "10.0.0.255"])), platform).to.deep.equal({ "10.0.0.5": "aa:bb:cc:dd:ee:05", "10.0.0.6": null, "10.0.0.2": null, "10.0.0.255": null });
+    }
+    expect(asked).to.deep.equal([["-an"], ["-a"]]);
+    // /proc unreadable: arp all the same.
+    const hidden = systemArpTable({ platform: "linux", readTable: async () => Promise.reject(new Error("EACCES")), exec: async () => bsd });
+    expect((await hidden(["10.0.0.5"])).get("10.0.0.5")).to.equal("aa:bb:cc:dd:ee:05");
   });
 
   it("caps the MAC cache and runs one arp per IP however many ask at once", async () => {

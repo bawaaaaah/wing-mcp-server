@@ -1235,7 +1235,16 @@ export class WingBridgeOsc {
       held.datagrams.push(datagram);
       return true;
     }
-    if (this.awaitingIdentity.size >= MAX_AWAITING_IDENTITY) return false;
+    if (this.awaitingIdentity.size >= MAX_AWAITING_IDENTITY) {
+      // Not held (a flood holds every place), but identified all the same: its next datagram is
+      // decided on knowing it.
+      try {
+        void this.opts.identify({ address })?.catch(() => undefined);
+      } catch {
+        // Nothing to identify it by: decided on as not known.
+      }
+      return false;
+    }
     let identified: Promise<void> | null;
     try {
       identified = this.opts.identify({ address });

@@ -93,10 +93,15 @@ at once, one per IP at a time (an IP is looked up once a second at most), and 10
 seen before, so datagrams from many forged addresses cannot make the server read its ARP table without
 end. 2 more are kept for tablets holding a native (TCP) session and IPs a profile names, which the
 per-second budget does not hold back, so a crowd of forged addresses cannot lock those out. Newcomers
-held at a full OSC house (see below) have a lane of their own: 1 lookup at a time, 5 a second, so a flood of forged newcomers neither reads the ARP table without end nor takes the others'
-lookups; under such a flood a tablet a profile names by MAC only may wait its turn. One whose
-profile names its IP (with a MAC too) is looked up in the 2 reserved ones, and one named by IP only
-is known at once. A client
+at a full OSC house (see below) have a lane of their own: the whole neighbour table is read
+(`/proc/net/arp` on Linux, one `arp -an` elsewhere, `arp -a` on Windows), one read at a time and 5 a
+second at most, and each read answers every newcomer waiting (up to 1024). A flood of forged
+newcomers thus neither reads the table more than 5 times a second nor takes the others' lookups, and
+a tablet a profile names by MAC among them is answered within about a fifth of a second all the
+same. Only a MAC found is kept in the shared cache: forged addresses answered none leave nothing
+there (they are answered none again for a second from a small map of their own). One whose profile
+names its IP (with a MAC too) is looked up in the 2 reserved ones, and one named by IP only is known
+at once. A client
 past those caps is still being identified, and is looked up at its next datagram or the next second's
 turn; the 5 s hold counts from when it was first seen, so it is refused once that is over, like a client
 whose MAC ARP does not know. A resolved identity re-routes the clients at its IP only.
@@ -236,7 +241,8 @@ and with every address holding one, the new app is ignored (a profiled one still
 unprofiled app, when its address holds nothing yet; its further clients make room from its own). A new
 app whose address is not known yet is first identified: while a profile keys on MAC, its datagram is
 held until its address's ARP lookup answers, then handled once more, so a tablet a profile names by
-MAC gets in on its first datagram. At most 16 addresses are held, each with 3 datagrams kept in order:
+MAC gets in on its first datagram. With 16 addresses held already (a flood), it is not held but
+identified all the same, so its next datagram is decided knowing it. At most 16 addresses are held, each with 3 datagrams kept in order:
 the first (an app's subscription, often) and the latest 2. Those in between are replaced and counted
 dropped. Datagrams of every app on that device are kept, each replayed for its own client. One held for
 an app that was served meanwhile (a slot freed) is stale: it is dropped, not replayed over the newer

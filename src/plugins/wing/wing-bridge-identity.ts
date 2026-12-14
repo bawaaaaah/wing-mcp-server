@@ -99,6 +99,65 @@ export function systemArpLookup(deps: { platform?: NodeJS.Platform; readTable?: 
   };
 }
 
+/**
+ * Answers, for each of `ips`, the MAC the neighbour table holds for it (null for none), from one
+ * read of the whole table.
+ */
+export type ArpTableLookup = (ips: readonly string[]) => Promise<ReadonlyMap<string, string | null>>;
+
+/**
+ * Each IP a neighbour table lists, with its MAC: Linux's `/proc/net/arp` (`10.0.0.5 0x1 0x2
+ * aa:bb:..`), BSD and macOS `arp -an` (`? (10.0.0.5) at aa:bb:..`) and Windows `arp -a` (`10.0.0.5
+ * aa-bb-..`) alike. Lines with no IP or no device MAC (a header, an incomplete entry) are left out.
+ */
+export function parseArpTable(table: string): Map<string, string> {
+  const macs = new Map<string, string>();
+  for (const line of table.split("\n")) {
+    const ip = /\d{1,3}(?:\.\d{1,3}){3}/.exec(line)?.[0];
+    const mac = parseArpOutput(line);
+    if (ip && mac && !macs.has(ip)) macs.set(ip, mac);
+  }
+  return macs;
+}
+
+/**
+ * The system's neighbour table, read whole: `/proc/net/arp` on Linux (no process started), else one
+ * `arp -an` (`arp -a` on Windows), with a 2 s timeout.
+ */
+export function systemArpTable(deps: { platform?: NodeJS.Platform; readTable?: () => Promise<string>; exec?: (args: string[]) => Promise<string> } = {}): ArpTableLookup {
+  const platform = deps.platform ?? process.platform;
+  const readTable = deps.readTable ?? (() => readFile("/proc/net/arp", "utf8"));
+  const exec =
+    deps.exec ??
+    ((args: string[]) =>
+      new Promise<string>((resolve) => {
+        execFile("arp", args, { timeout: 2000 }, (_err, stdout) => resolve(String(stdout ?? "")));
+      }));
+  const read = async (): Promise<string> => {
+    if (platform === "linux") {
+      try {
+        return await readTable();
+      } catch {
+        // Not readable (a sandbox hiding /proc): `arp` below.
+      }
+    }
+    return exec(platform === "win32" ? ["-a"] : ["-an"]);
+  };
+  return async (ips) => {
+    const macs = parseArpTable(await read());
+    return new Map(ips.map((ip) => [ip, macs.get(ip) ?? null]));
+  };
+}
+
+/** A table lookup made of per-address lookups, one after the other: for an ArpLookup given alone (tests). */
+function eachAddress(arp: ArpLookup): ArpTableLookup {
+  return async (ips) => {
+    const macs = new Map<string, string | null>();
+    for (const ip of ips) macs.set(ip, parseArpOutput(await arp(ip).catch(() => "")));
+    return macs;
+  };
+}
+
 /** How long a MAC ARP found is answered again without looking it up: also how long a client is routed by it. */
 export const MAC_CACHE_MS = 60_000;
 /** "Not in the ARP table" is kept only briefly: the entry usually appears as soon as the device talks. */
@@ -109,10 +168,10 @@ export const MAX_CONCURRENT_ARP_LOOKUPS = 4;
 export const RESERVED_ARP_LOOKUPS = 2;
 /** Lookups of addresses the cache does not hold that tryLookup starts per second, all addresses together. */
 export const NEW_ADDRESS_LOOKUPS_PER_SECOND = 10;
-/** Lookups tryHeldLookup lets run at once, on top of all the others: newcomers held at a full house. */
-export const HELD_ARP_LOOKUPS = 1;
-/** Lookups tryHeldLookup starts per second (a budget of its own). */
-export const HELD_LOOKUPS_PER_SECOND = 5;
+/** Reads of the whole neighbour table tryHeldLookup makes per second, one at a time (each answers every address waiting). */
+export const TABLE_READS_PER_SECOND = 5;
+/** Addresses waiting for the next table read at most: past it, null (each one costs a map entry until then). */
+export const MAX_HELD_WAITING = 1024;
 /** Entries kept per identity cache: far more than a stage's devices, small enough that a flood of clients can't grow it. */
 export const IDENTITY_CACHE_LIMIT = 256;
 /** User agents whose identity is kept per address: a device runs one or two apps, a flood churns only its own address. */
@@ -277,14 +336,20 @@ export class MacResolver {
   readonly stats = { lookups: 0, found: 0 };
   /** When tryLookup last started lookups of addresses the cache did not hold (the last second's). */
   private newAddressLookups: number[] = [];
-  /** The same for tryHeldLookup, and the addresses it is looking up. */
-  private heldLookups: number[] = [];
-  private readonly heldRunning = new Set<string>();
+  /** Addresses tryHeldLookup has waiting for the next table read, and when the last second's reads started. */
+  private readonly heldWaiting = new Map<string, { answer: Promise<string | null>; settle: (mac: string | null) => void }>();
+  private tableReads: number[] = [];
+  /** Held newcomers the last reads found no MAC for, and when: answered none again for NO_MAC_CACHE_MS, apart from the shared cache. */
+  private readonly heldNone = new LruMap<string, number>(MAX_HELD_WAITING);
+  private readingTable = false;
+  private tableTimer: NodeJS.Timeout | null = null;
+  private readonly arp: ArpLookup;
+  private readonly table: ArpTableLookup;
 
-  constructor(
-    private readonly arp: ArpLookup = systemArpLookup(),
-    cacheLimit = IDENTITY_CACHE_LIMIT,
-  ) {
+  /** `table`: how the neighbour table is read whole; by default the system's, or `arp` per address when only that is given. */
+  constructor(arp?: ArpLookup, cacheLimit = IDENTITY_CACHE_LIMIT, table?: ArpTableLookup) {
+    this.arp = arp ?? systemArpLookup();
+    this.table = table ?? (arp ? eachAddress(arp) : systemArpTable());
     this.cache = new LruMap(cacheLimit);
   }
 
@@ -318,7 +383,7 @@ export class MacResolver {
     if (cached && fresh(cached)) return this.lookup(ip);
     const running = this.inFlight.get(ip);
     if (running) return running;
-    if (this.inFlight.size - this.heldRunning.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
+    if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
     if (!cached && !reserved) {
       const now = Date.now();
       this.newAddressLookups = this.newAddressLookups.filter((at) => now - at < 1000);
@@ -329,25 +394,69 @@ export class MacResolver {
   }
 
   /**
-   * As tryLookup, for a newcomer held while its address is identified at a full house (see
-   * WingBridgeOsc's identify): a lane of its own, HELD_ARP_LOOKUPS at once and HELD_LOOKUPS_PER_SECOND
-   * a second, so a flood of forged newcomers neither runs `arp` without end nor takes
-   * the lookups of the others (those kept in reserve included).
+   * For a newcomer held while its address is identified at a full house (see WingBridgeOsc's
+   * identify): its MAC from the next read of the whole neighbour table, which answers every address
+   * waiting at once, so a flood of forged newcomers costs TABLE_READS_PER_SECOND reads a second (one
+   * at a time), and one among them is answered within a fifth of a second all the same. Only a MAC
+   * found is kept in the cache (it is shared: forged addresses answered none leave nothing there; a
+   * small map of their own answers them none again for a second). Null
+   * when MAX_HELD_WAITING addresses are waiting already.
    */
   tryHeldLookup(ip: string): Promise<string | null> | null {
     const cached = this.cache.get(ip);
-    if (cached && fresh(cached)) return this.lookup(ip);
-    const running = this.inFlight.get(ip);
+    if (cached && fresh(cached)) return Promise.resolve(cached.mac);
+    const running = this.inFlight.get(ip) ?? this.heldWaiting.get(ip)?.answer;
     if (running) return running;
-    if (this.heldRunning.size >= HELD_ARP_LOOKUPS) return null;
+    const none = this.heldNone.get(ip);
+    if (none !== undefined && Date.now() - none < NO_MAC_CACHE_MS) return Promise.resolve(null);
+    if (this.heldWaiting.size >= MAX_HELD_WAITING) return null;
+    let settle: (mac: string | null) => void = () => undefined;
+    const answer = new Promise<string | null>((resolve) => (settle = resolve));
+    this.heldWaiting.set(ip, { answer, settle });
+    this.readTableSoon();
+    return answer;
+  }
+
+  /** Reads the table for the addresses waiting, now or once the per-second budget allows (one read at a time). */
+  private readTableSoon(): void {
+    if (this.readingTable || this.tableTimer || this.heldWaiting.size === 0) return;
     const now = Date.now();
-    this.heldLookups = this.heldLookups.filter((at) => now - at < 1000);
-    if (this.heldLookups.length >= HELD_LOOKUPS_PER_SECOND) return null;
-    this.heldLookups.push(now);
-    this.heldRunning.add(ip);
-    const lookup = this.lookup(ip);
-    void lookup.finally(() => this.heldRunning.delete(ip));
-    return lookup;
+    this.tableReads = this.tableReads.filter((at) => now - at < 1000);
+    if (this.tableReads.length >= TABLE_READS_PER_SECOND) {
+      this.tableTimer = setTimeout(
+        () => {
+          this.tableTimer = null;
+          this.readTableSoon();
+        },
+        1000 - (now - (this.tableReads[0] as number)),
+      );
+      this.tableTimer.unref?.();
+      return;
+    }
+    this.tableReads.push(now);
+    this.readingTable = true;
+    const waiting = [...this.heldWaiting.entries()];
+    this.heldWaiting.clear();
+    void this.table(waiting.map(([ip]) => ip))
+      .catch(() => new Map<string, string | null>())
+      .then((macs) => {
+        const at = Date.now();
+        for (const [ip, { settle }] of waiting) {
+          const mac = macs.get(ip) ?? null;
+          this.stats.lookups += 1;
+          if (mac) {
+            this.stats.found += 1;
+            this.cache.set(ip, { mac, at, found: { mac, at } });
+          } else {
+            this.heldNone.set(ip, at);
+          }
+          settle(mac);
+        }
+      })
+      .finally(() => {
+        this.readingTable = false;
+        this.readTableSoon();
+      });
   }
 
   async lookup(ip: string): Promise<string | null> {

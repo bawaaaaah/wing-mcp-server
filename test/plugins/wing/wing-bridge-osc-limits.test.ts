@@ -738,7 +738,7 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       });
     }
 
-    it("at most 16 addresses held at once; none handled after close", async () => {
+    it("at most 16 addresses held at once, the others identified unheld; none handled after close", async () => {
       const calls: string[] = [];
       const pending: (() => void)[] = [];
       const b = await start({
@@ -754,7 +754,10 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       (b as unknown as { opts: { isKnown: (c: { address: string }) => boolean } }).opts.isKnown = () => false;
       for (let i = 0; i < 20; i += 1) (await app(`127.0.1.${i + 1}`)).sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
       await sleep(60);
-      expect(calls).to.have.length(16);
+      // 16 held; the 4 others not held, but identified all the same (their next datagram is decided knowing them).
+      expect(calls).to.have.length(20);
+      expect((b as unknown as { awaitingIdentity: Map<string, unknown> }).awaitingIdentity.size).to.equal(16);
+      expect(b.getStats().dropped).to.equal(4);
       await b.close();
       open.delete(b);
       for (const resolve of pending) resolve();
