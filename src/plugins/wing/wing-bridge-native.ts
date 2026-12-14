@@ -38,6 +38,7 @@ import {
 import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "./wing-native-node-map.js";
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
+import { truncateUserAgent } from "./wing-bridge-identity.js";
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
@@ -511,7 +512,8 @@ function webSocketLink(ws: WebSocket, req: http.IncomingMessage): TabletLink {
   return {
     kind: "websocket",
     peer: { address: plainIpv4(req.socket.remoteAddress ?? ""), port: req.socket.remotePort ?? 0 },
-    userAgent: req.headers["user-agent"],
+    // Cut at capture: it is read on every routing decision (see MAX_USER_AGENT_LENGTH).
+    userAgent: truncateUserAgent(req.headers["user-agent"]),
     send: (bytes) => ws.send(bytes, { binary: true }),
     backlog: () => ws.bufferedAmount,
     destroy: () => ws.terminate(),

@@ -24,6 +24,35 @@ describe("wing-bridge-identity", () => {
     expect(parseDeviceModel(undefined)).to.equal(null);
   });
 
+  it("reads the model in linear time, whatever the user agent holds (no ReDoS on a long run of spaces)", () => {
+    const long = 50_000;
+    const crafted = [
+      "Mozilla/5.0 (Linux;" + " ".repeat(long) + "x",
+      "Mozilla/5.0 (Linux; a" + " ".repeat(long) + "x",
+      "Mozilla/5.0 (Linux; a" + " b".repeat(long / 2) + " Buil",
+      "; ".repeat(long / 2) + "x",
+      ";" + "\t".repeat(long) + "Build/",
+    ];
+    for (const ua of crafted) {
+      const start = performance.now();
+      expect(parseDeviceModel(ua)).to.equal(null);
+      expect(performance.now() - start, `parse of a ${ua.length}-character user agent`).to.be.lessThan(50);
+    }
+  });
+
+  it("reads the same model as before from the forms a WebView sends", () => {
+    const cases: [string, string | null][] = [
+      ["Mozilla/5.0 (Linux; Android 14; SM-T500 Build/UP1A; wv)", "SM-T500"],
+      ["Mozilla/5.0 (Linux; Android 14;   Pixel Tablet   Build/AP2A)", "Pixel Tablet"],
+      ["Mozilla/5.0 (Linux; U; Android 4.0; Galaxy Nexus\tBuild/ICL53F)", "Galaxy Nexus"],
+      ["Mozilla/5.0 (Linux; Android 14; Build/AP2A)", null],
+      ["Mozilla/5.0 (Linux; Android 14; a Build/x Build/y)", "a"],
+      ["Mozilla/5.0 (Linux; Android 14; (x) Build/AP2A)", null],
+      ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", "iPhone"],
+    ];
+    for (const [ua, model] of cases) expect(parseDeviceModel(ua), ua).to.equal(model);
+  });
+
   it("normalises MAC addresses and reads them from arp output on macOS and Linux", () => {
     expect(normalizeMac("A:b:C:1:2:3")).to.equal("0a:0b:0c:01:02:03");
     expect(normalizeMac("0A-0B-0C-01-02-03")).to.equal("0a:0b:0c:01:02:03");

@@ -12,10 +12,28 @@ export interface ClientIdentity {
   model: string | null;
 }
 
+/**
+ * The longest user agent kept from a client (WING-Q's is about 150 characters): what a client sends
+ * is read on every routing decision, so it must not be able to make that slow.
+ */
+export const MAX_USER_AGENT_LENGTH = 256;
+
+/** `userAgent` cut to MAX_USER_AGENT_LENGTH; undefined stays undefined. */
+export function truncateUserAgent(userAgent: string | undefined): string | undefined {
+  return userAgent === undefined ? undefined : userAgent.slice(0, MAX_USER_AGENT_LENGTH);
+}
+
+/**
+ * The model in an Android user agent: after a ";", words (runs of anything but spaces, ";" and
+ * parentheses) separated by spaces, then " Build/". Words and the spaces between them never overlap,
+ * so a long run of spaces costs linear time (an earlier `[^;()]+?\s+` was cubic on one).
+ */
+const ANDROID_MODEL = /;\s*([^;()\s]+(?:\s+[^;()\s]+)*?)\s+Build\//;
+
 /** "SM-X700" from an Android WebView user agent; "iPad"/"iPhone" from an Apple one; else null. */
 export function parseDeviceModel(userAgent: string | undefined): string | null {
   if (!userAgent) return null;
-  const android = /;\s*([^;()]+?)\s+Build\//.exec(userAgent);
+  const android = ANDROID_MODEL.exec(userAgent);
   if (android) return android[1].trim();
   const apple = /\((iPad|iPhone|iPod)\b/.exec(userAgent);
   return apple ? apple[1] : null;
