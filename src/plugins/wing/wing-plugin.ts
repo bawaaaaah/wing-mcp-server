@@ -19,7 +19,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { defaultWingConfigFromEnv, parseStoredWingConfig, WingConfigSchema, wingConfigJsonSchema, type WingConfig } from "./wing-config.js";
+import { defaultWingConfigFromEnv, parseStoredWingConfig, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -87,20 +87,36 @@ export type WingConfigPatch = Partial<WingConfig> | ((current: WingConfig) => Pa
 /**
  * A whole plugin config sent to setConfig(), laid over `current`, the config in force when its turn
  * in the queue comes: each top-level field the body sends as it was in `arrivedOver` (the config in
- * force when it arrived, compared by value) is taken from `current`, so a save that landed in between
- * (sync turned off, show mode turned on, safes set) is kept; the fields it changed are its own. The
- * body as sent when nothing landed in between, or when it is not an object (refused by the parse).
+ * force when it arrived) is taken from `current`, so a save that landed in between (sync turned off,
+ * show mode turned on, safes set) is kept; the fields it changed are its own. Compared as parsed,
+ * defaults filled in: `{}` for empty safes, or a sync strip without its defaults, is as it was.
+ * `sync` one level deeper: each sync setting sent as it was is taken from the settings in force too,
+ * so a body that changes syncAll does not turn back on a sync turned off meanwhile (the strips are
+ * one setting: changed, the whole list is the body's). The body as sent when nothing landed in
+ * between, or when it does not parse (refused by the parse in the queue).
  */
 function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, current: WingConfig | null): unknown {
   if (arrivedOver === null || current === null || current === arrivedOver) return body;
   if (typeof body !== "object" || body === null || Array.isArray(body)) return body;
+  let parsed: WingConfig;
+  try {
+    parsed = parseWingConfig(body);
+  } catch {
+    return body;
+  }
   const fields: Record<string, unknown> = { ...(body as Record<string, unknown>) };
-  const before = arrivedOver as Record<string, unknown>;
-  const now = current as Record<string, unknown>;
+  const sent = parsed as unknown as Record<string, unknown>;
+  const before = arrivedOver as unknown as Record<string, unknown>;
+  const now = current as unknown as Record<string, unknown>;
   for (const key of Object.keys(fields)) {
-    if (!isDeepStrictEqual(fields[key], before[key])) continue;
-    if (Object.hasOwn(now, key)) fields[key] = now[key];
-    else delete fields[key];
+    if (isDeepStrictEqual(sent[key], before[key])) {
+      if (Object.hasOwn(now, key)) fields[key] = now[key];
+      else delete fields[key];
+    } else if (key === "sync" && parsed.sync && arrivedOver.sync && current.sync) {
+      const was = arrivedOver.sync;
+      const changed = Object.entries(parsed.sync).filter(([name, value]) => !isDeepStrictEqual(value, was[name as keyof WingSyncConfig]));
+      fields.sync = { ...current.sync, ...Object.fromEntries(changed) };
+    }
   }
   return fields;
 }

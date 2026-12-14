@@ -16,8 +16,9 @@
 // before an OFF never turns sync back on (P1, P4b, show mode off too), a strip excluded while sync was
 // off does not cancel a confirmed ON (P2), two strip or settings edits both stay, and the OFF as
 // asked for (`{ "enabled": false }` alone, wing_sync_configure with enabled: false) turns off an ON
-// that lands first, from any path, show mode on or off (P5). Each test checks the whole config saved,
-// on disk and in force.
+// that lands first, from any path, show mode on or off (P5). The plugin config route compares a body
+// as parsed, defaults filled in, and `sync` setting by setting (P4c). Each test checks the whole
+// config saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -30,7 +31,9 @@
 // plugin config route saved its body as sent, over whatever had landed meanwhile (P4b). Before the
 // OFF as asked for was carried into the queue, an OFF was told from an edit by the settings in force
 // when it arrived: one sent while an ON was queued or being saved was an edit, saved over the ON, and
-// answered with sync on (P5).
+// answered with sync on (P5). The plugin config route compared what a body sent as sent (safes or a
+// strip without their defaults put back over a save that landed meanwhile), and a sync section that
+// changed one setting replaced the whole section (sync turned back on behind an OFF) (P4c).
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -649,4 +652,47 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
       });
     });
   }
+
+  // The plugin config route compares what a body sends, parsed (defaults filled in), with the config
+  // it arrived over, and goes one level into `sync`: a sync setting sent as it was is taken from the
+  // settings in force too (the strips are one setting).
+  it("P4c show mode off: a panic OFF, then the plugin config with syncAll turned on in its sync section, sent in the same tick: sync stays off, syncAll saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ plugin, ctx, before, expectSaved }) => {
+      const turningOff = routeOff(ctx);
+      const put = plugin.setConfig({ ...before, sync: { ...SYNC_ON, syncAll: true } });
+      await Promise.all([turningOff, put]);
+      expectSaved({ sync: { ...SYNC_ON_OFF, syncAll: true } });
+    });
+  });
+
+  it("P4c show mode off: a panic OFF, then the plugin config as it was, its sync strips without their defaults, with another bridge name, sent while the OFF is being saved: sync stays off, the name saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ plugin, ctx, before, expectSaved, holdNextWrite }) => {
+      const write = holdNextWrite();
+      const turningOff = routeOff(ctx);
+      await write.started;
+      const put = plugin.setConfig({ ...before, bridgeName: "x", sync: { ...SYNC_ON, strips: [{ kind: "ch", a: 1 }] } });
+      write.release();
+      await Promise.all([turningOff, put]);
+      expectSaved({ sync: SYNC_ON_OFF, bridgeName: "x" });
+    });
+  });
+
+  it("P4c show mode off: a strip set, then the plugin config with syncAll turned on, its strips as they were but without their defaults, in the same tick: the strip kept, syncAll saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ plugin, ctx, before, expectSaved }) => {
+      const strip = setSyncStrip(ctx, { kind: "ch", a: 2 });
+      const put = plugin.setConfig({ ...before, sync: { ...SYNC_ON, syncAll: true, strips: [{ kind: "ch", a: 1 }] } });
+      await Promise.all([strip, put]);
+      expectSaved({ sync: { ...SYNC_PLUS, syncAll: true } });
+    });
+  });
+
+  it("P4c the safes set, then the plugin config as it was, its safes without their defaults ({}), with another bridge name, in the same tick: the safes kept, the name saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_OFF }, async ({ plugin, ctx, before, expectSaved }) => {
+      const safes = { ch: [3], aux: [], bus: [], main: [], mtx: [], dca: [] };
+      const set = ctx.updateConfig({ bridgeSafes: safes });
+      const put = plugin.setConfig({ ...before, bridgeSafes: {}, bridgeName: "x" });
+      await Promise.all([set, put]);
+      expectSaved({ bridgeSafes: safes, bridgeName: "x" });
+    });
+  });
 });

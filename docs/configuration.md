@@ -261,7 +261,9 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > **Saving the whole plugin config (the Config tab, `PUT /api/plugins/wing/config`):** the body is the
 > whole config. Two saves made at the same time are applied one after the other, and a field the body
 > sends as it was when it arrived is taken from the config in force when it is applied, so a save
-> that lands in between (sync turned off, show mode turned on, safes set) is kept. Which copy a body
+> that lands in between (sync turned off, show mode turned on, safes set) is kept. Fields are compared
+> as the config reads them, defaults filled in (`{}` for empty safes is as it was), and `sync` setting
+> by setting (see [sync.md](sync.md#the-generic-plugin-config-route)). Which copy a body
 > was built from is not known, though: a body built from an older copy (read before another client's
 > save) puts that save's fields back, and a body without `showMode` turns show mode off (its
 > default). The Config tab reads the config again right before saving; another client should too, or

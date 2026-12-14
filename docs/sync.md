@@ -195,8 +195,13 @@ the button would not).
   refused here in show mode; turn sync off (or show mode off) first. Outside show mode the change
   is applied and `needsResync` set on both sides;
 - a body that sends `sync` as it was when it arrived does not put it back over a save that lands
-  while it waits (an OFF from the Sync tab, say); a body built from an older copy of the config does
-  (see the note in [configuration.md](configuration.md#pluginswing)).
+  while it waits (an OFF from the Sync tab, say), and one that changes some sync settings changes
+  only those: each sync setting it sends as it was (`enabled` among them) is taken from the
+  settings then in force. The strips are one setting: a body that changes them replaces the whole
+  list, a strip saved meanwhile included. Fields are compared as the config reads them, defaults
+  filled in, so a strip sent without its defaults is as it was. A body built from an older copy
+  of the config puts back what was saved since (see the note in
+  [configuration.md](configuration.md#pluginswing)).
 
 ## Loop guard
 
