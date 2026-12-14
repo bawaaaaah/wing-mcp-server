@@ -15,6 +15,7 @@ import {
 } from "../wing-bridge.js";
 import { BridgeProfileSchema } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
+import { formatZodIssues } from "../wing-errors.js";
 import { parseBodyOr400, respond } from "./shared.js";
 
 /** `confirm` for show mode: in the body (`confirm: true`) or the query (`?confirm=1`). */
@@ -57,7 +58,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   router.post("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const parsed = BridgeProfileSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".") || "profile"}: ${i.message}`).join("; ") });
+      res.status(400).json({ error: formatZodIssues(parsed.error.issues, "profile") });
       return;
     }
     await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { confirm: confirmed(req) }));

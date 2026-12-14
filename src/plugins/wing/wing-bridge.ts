@@ -8,8 +8,8 @@ import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, typ
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
-import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
-import { WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
+import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, unconfiguredConsoleRefusal, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
+import { errorMessage, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
@@ -345,7 +345,7 @@ export class WingBridge {
       };
       meterClient.setIoSizes({ source: await sizesOf("in"), output: await sizesOf("out") });
     } catch (err) {
-      this.lastError = `could not read console ${side.id}'s I/O group sizes for tablet meters: ${err instanceof Error ? err.message : String(err)}`;
+      this.lastError = `could not read console ${side.id}'s I/O group sizes for tablet meters: ${errorMessage(err)}`;
     }
   }
 
@@ -454,7 +454,7 @@ export class WingBridge {
         this.peerSubscription = client.subscribe();
         this.peerSubscription.on("change", this.onPeerChange);
       } catch (err) {
-        this.lastError = `could not subscribe to console B: ${err instanceof Error ? err.message : String(err)}`;
+        this.lastError = `could not subscribe to console B: ${errorMessage(err)}`;
       }
       void this.resolveSources("B");
       void this.resolveInserts("B");
@@ -814,7 +814,7 @@ export class WingBridge {
     const route = this.routeFor({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
     if (!route) return null;
     if ("refuse" in route) return route.refuse;
-    return route.console === "B" && !this.settings?.peerHost ? "routed to console B, which is not configured (no sync peer host)" : null;
+    return route.console === "B" && !this.settings?.peerHost ? unconfiguredConsoleRefusal("B") : null;
   }
 
   async close(): Promise<void> {
@@ -875,7 +875,7 @@ export class WingBridge {
       .connect()
       .then(() => client.subscribe([]))
       .catch((err: unknown) => {
-        this.lastError = `console B meters: ${err instanceof Error ? err.message : String(err)}`;
+        this.lastError = `console B meters: ${errorMessage(err)}`;
       });
   }
 
@@ -948,7 +948,7 @@ export class WingBridge {
       this.native = native;
     } catch (err) {
       await native.stop().catch(() => undefined);
-      this.lastError = `native bridge could not listen on port ${settings.nativePort}: ${err instanceof Error ? err.message : String(err)}`;
+      this.lastError = `native bridge could not listen on port ${settings.nativePort}: ${errorMessage(err)}`;
       console.error(`[wing-bridge] ${this.lastError}`);
     }
   }
@@ -977,7 +977,7 @@ export class WingBridge {
       for (const side of Object.values(this.sides)) side.meters.setSender((packet, port, address) => discovery.send(packet, port, address));
     } catch (err) {
       await discovery.close().catch(() => undefined);
-      this.lastError = `discovery could not listen on UDP ${settings.nativePort}: ${err instanceof Error ? err.message : String(err)}`;
+      this.lastError = `discovery could not listen on UDP ${settings.nativePort}: ${errorMessage(err)}`;
       console.error(`[wing-bridge] ${this.lastError}`);
     }
   }
@@ -1013,7 +1013,7 @@ export class WingBridge {
       this.lastError = null;
     } catch (err) {
       await osc.close().catch(() => undefined);
-      this.lastError = `OSC bridge could not listen on port ${settings.oscPort}: ${err instanceof Error ? err.message : String(err)}`;
+      this.lastError = `OSC bridge could not listen on port ${settings.oscPort}: ${errorMessage(err)}`;
       console.error(`[wing-bridge] ${this.lastError}`);
     }
   }
@@ -1339,7 +1339,7 @@ export function bridgeRoutingChangesNeedingConfirm(
 /** A routing change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
 export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
   constructor(reasons: string[]) {
-    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    const shown = shownReasons(reasons);
     super(`Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`, reasons);
   }
 }
@@ -1350,7 +1350,7 @@ export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
  */
 export class WingBridgeShowModeGateError extends WingValueError {
   constructor(readonly reasons: string[]) {
-    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    const shown = shownReasons(reasons);
     super(
       reasons.some((r) => r.startsWith("console A moved"))
         ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
@@ -1391,7 +1391,7 @@ async function persist(ctx: WingPluginContext, patch: Partial<WingConfig>, opts:
     await ctx.updateConfig(patch, { bridgeConfirmed: true });
   } catch (err) {
     if (err instanceof z.ZodError) {
-      throw new WingValueError(err.issues.map((issue) => `${issue.path.join(".") || "config"}: ${issue.message}`).join("; "));
+      throw new WingValueError(formatZodIssues(err.issues, "config"));
     }
     throw err;
   }

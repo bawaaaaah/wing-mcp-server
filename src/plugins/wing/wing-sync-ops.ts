@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, syncPeerHostClash } from "./wing-config.js";
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
-import { WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
+import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import type { WingPluginContext } from "./wing-plugin.js";
 import { listSyncedStrips, type WingSyncReport, type WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
@@ -17,7 +17,7 @@ export function readSyncConfig(ctx: WingPluginContext): WingSyncConfig | null {
 }
 
 export function describeSyncIssues(error: z.ZodError): string {
-  return error.issues.map((i) => `${i.path.join(".") || "sync"}: ${i.message}`).join("; ");
+  return formatZodIssues(error.issues, "sync");
 }
 
 const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}`;
@@ -67,7 +67,7 @@ export function syncChangesNeedingConfirm(
 /** A sync change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
 export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
   constructor(reasons: string[]) {
-    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    const shown = shownReasons(reasons);
     super(
       `Show mode is on and this sync change makes one console follow the other live (${shown}). ` +
         "Confirm with the operator, then send it again with confirm: true.",
@@ -82,7 +82,7 @@ export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
  */
 export class WingSyncShowModeGateError extends WingValueError {
   constructor(readonly reasons: string[]) {
-    const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
+    const shown = shownReasons(reasons);
     const hostOnly = reasons.every((r) => r === "console A host changed");
     super(
       `Show mode is on and this config change makes one console follow the other live (${shown}). ` +

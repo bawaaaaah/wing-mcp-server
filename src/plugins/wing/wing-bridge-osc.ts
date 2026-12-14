@@ -6,7 +6,8 @@ import { normalizeBridgePath, type ClientPolicy } from "./wing-bridge-safes.js";
 import { joinNodePath } from "./wing-osc-client.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { splitTopLevelAssignments } from "./wing-value-codec.js";
-import type { ConsoleId } from "./wing-config.js";
+import { unconfiguredConsoleRefusal, type ConsoleId } from "./wing-config.js";
+import { errorMessage } from "./wing-errors.js";
 
 export type BridgeSubscriptionMode = "/*s" | "/*S";
 
@@ -344,7 +345,7 @@ export class WingBridgeOsc {
         this.sendToClient(client, packet);
         this.stats.pushesSent += 1;
       } catch (err) {
-        this.lastError = err instanceof Error ? err.message : String(err);
+        this.lastError = errorMessage(err);
       }
     }
   }
@@ -417,7 +418,7 @@ export class WingBridgeOsc {
   private route(client: ClientState): OscConsoleId | null {
     let route: OscRoute | null = this.opts.routeFor ? this.opts.routeFor({ address: client.address, port: client.port }) : { console: "A" };
     if (route && "console" in route && !this.endpoints[route.console]) {
-      route = { refuse: route.console === "B" ? "routed to console B, which is not configured (no sync peer host)" : `routed to console ${route.console}, which is not configured` };
+      route = { refuse: unconfiguredConsoleRefusal(route.console) };
     }
     const next = route && "console" in route ? route.console : null;
     if (next !== client.console) {
@@ -535,7 +536,7 @@ export class WingBridgeOsc {
     try {
       payload = raw ?? osc.writeMessage(message, { metadata: true });
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+      this.lastError = errorMessage(err);
       this.stats.dropped += 1;
       return;
     }
@@ -546,7 +547,7 @@ export class WingBridgeOsc {
       });
       this.stats.forwarded += 1;
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+      this.lastError = errorMessage(err);
     }
   }
 
@@ -593,7 +594,7 @@ export class WingBridgeOsc {
     try {
       this.sendToClient(client, osc.writeMessage({ address: shadowAddress(reply.address), args }, { metadata: true }));
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+      this.lastError = errorMessage(err);
     }
   }
 
@@ -605,7 +606,7 @@ export class WingBridgeOsc {
         if (err) this.lastError = err.message;
       });
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+      this.lastError = errorMessage(err);
     }
   }
 

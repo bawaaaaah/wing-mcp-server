@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
 import type { KeyedChannelScope } from "./wing-channel-copy.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
+import { formatZodIssues } from "./wing-errors.js";
 
 /**
  * One stage box plugged into a range of an AES50/StageConnect port, e.g. ports 9..16 of AES50-A are
@@ -88,6 +89,11 @@ export function emptyBridgeSafes(): BridgeSafes {
 export const CONSOLE_IDS = ["A", "B"] as const;
 export type ConsoleId = (typeof CONSOLE_IDS)[number];
 export const BRIDGE_CONSOLES = CONSOLE_IDS;
+
+/** Why a device routed to a console without an address is refused (console B: no sync peer host). */
+export function unconfiguredConsoleRefusal(consoleId: ConsoleId): string {
+  return consoleId === "B" ? "routed to console B, which is not configured (no sync peer host)" : `routed to console ${consoleId}, which is not configured`;
+}
 export type BridgeConsole = ConsoleId;
 
 export const BridgeProfileSchema = z.object({
@@ -370,7 +376,7 @@ export interface StoredWingConfig {
   otherIssue: string | null;
 }
 
-const describeIssues = (issues: z.core.$ZodIssue[]): string => issues.map((i) => `${i.path.join(".") || "config"}: ${i.message}`).join("; ");
+const describeIssues = (issues: z.core.$ZodIssue[]): string => formatZodIssues(issues, "config");
 
 /**
  * Parses a persisted config without losing more than it must. Valid: as is. Otherwise:

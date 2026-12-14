@@ -16,6 +16,7 @@
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
 import type { WingPluginContext } from "../wing-plugin.js";
+import { errorMessage } from "../wing-errors.js";
 import {
   describeSyncIssues,
   readSyncConfig,
@@ -35,7 +36,7 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
       const compare = req.query.compare === "1" || req.query.compare === "true";
       res.json({ config: readSyncConfig(ctx), status: await readSyncStatus(ctx, compare) });
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: errorMessage(err) });
     }
   });
 

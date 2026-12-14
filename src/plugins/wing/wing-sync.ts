@@ -16,7 +16,7 @@ import {
   type SyncStripKind,
   type WingSyncConfig,
 } from "./wing-config.js";
-import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
+import { errorMessage, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
 import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
 import { parseDumpNumber } from "./wing-value-codec.js";
 
@@ -2367,8 +2367,4 @@ function neverSent(err: unknown): boolean {
 function splitKeyId(id: string): [string, string] {
   const bar = id.indexOf("|");
   return [id.slice(0, bar), id.slice(bar + 1)];
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

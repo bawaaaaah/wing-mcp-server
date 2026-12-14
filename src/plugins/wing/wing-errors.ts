@@ -5,6 +5,23 @@
  * `{isError: true, content: [...]}` result instead of a JSON-RPC error.
  */
 
+import type { z } from "zod";
+
+/** An error's message, or the thrown value as text when it is not an Error. */
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** "path.to.field: message; ..." for each zod issue; an issue on the root is named `root`. */
+export function formatZodIssues(issues: readonly z.core.$ZodIssue[], root: string): string {
+  return issues.map((issue) => `${issue.path.join(".") || root}: ${issue.message}`).join("; ");
+}
+
+/** The first `max` reasons joined with "; ", then "; … N more" for the rest. */
+export function shownReasons(reasons: readonly string[], max = 5): string {
+  return reasons.slice(0, max).join("; ") + (reasons.length > max ? `; … ${reasons.length - max} more` : "");
+}
+
 export class WingError extends Error {
   constructor(message: string) {
     super(message);

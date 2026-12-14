@@ -13,6 +13,7 @@ import { encodeMeterPacket, meterGroupWordCount, MeterRequestParser, type Flatte
 import type { MeterRequest } from "./wing-meter-types.js";
 import type { NativeMeterSession } from "./wing-bridge-native.js";
 import { meterGroupKey } from "./wing-meter-client.js";
+import { errorMessage } from "./wing-errors.js";
 
 /** The console stops streaming 5 s after the last report-id keepalive; so does the bridge. */
 const KEEPALIVE_TIMEOUT_MS = 5000;
@@ -258,7 +259,7 @@ export class WingBridgeMeters {
         else this.packetsSent += 1;
       });
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+      this.lastError = errorMessage(err);
     }
   }
 }

@@ -38,7 +38,8 @@ import {
 import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "./wing-native-node-map.js";
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
-import type { ConsoleId } from "./wing-config.js";
+import { unconfiguredConsoleRefusal, type ConsoleId } from "./wing-config.js";
+import { errorMessage } from "./wing-errors.js";
 
 const METER_CHANNEL_ID = 3;
 const KEEPALIVE_MS = 5000;
@@ -820,7 +821,7 @@ class ConsoleLane {
         this.mapError = null;
       } catch (err) {
         this.mapState = "error";
-        this.mapError = err instanceof Error ? err.message : String(err);
+        this.mapError = errorMessage(err);
       } finally {
         this.walking = null;
       }
@@ -1110,7 +1111,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     const route = this.opts.safety.routeFor ? this.opts.safety.routeFor(session.client) : { console: "A" as const };
     if (route === null || "refuse" in route) return route;
     if (this.lanes[route.console].endpointKey() === null) {
-      return { refuse: route.console === "B" ? "routed to console B, which is not configured (no sync peer host)" : `routed to console ${route.console}, which is not configured` };
+      return { refuse: unconfiguredConsoleRefusal(route.console) };
     }
     return route;
   }
@@ -1180,7 +1181,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
         void lane.ensureMap();
       },
       (err: unknown) => {
-        const message = `cannot reach console ${lane.consoleId}: ${err instanceof Error ? err.message : String(err)}`;
+        const message = `cannot reach console ${lane.consoleId}: ${errorMessage(err)}`;
         lane.lastError = message;
         // Refused with the reason, never left waiting (its lane's other tablets go too: see "closed").
         this.noteSessionError(session, message);

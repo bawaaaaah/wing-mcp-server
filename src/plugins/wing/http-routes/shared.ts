@@ -3,7 +3,7 @@
 
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { WingConfirmRequiredError, WingValueError } from "../wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingValueError } from "../wing-errors.js";
 import { AUX_COUNT, CHANNEL_COUNT, resolveBusMainMatrixPath } from "../wing-node-paths.js";
 
 /** Number formatting helper for values pulled out of a `dump()` flat map. */
@@ -68,7 +68,7 @@ export function parseBodyOr400<Shape extends z.ZodRawShape>(
 ): z.infer<z.ZodObject<Shape>> | null {
   const parsed = z.object(shape).safeParse(req.body ?? {});
   if (parsed.success) return parsed.data;
-  const error = parsed.error.issues.map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`).join("; ");
+  const error = formatZodIssues(parsed.error.issues, "body");
   res.status(400).json({ error });
   return null;
 }
@@ -91,6 +91,6 @@ export async function respond(
       return;
     }
     const status = err instanceof WingValueError ? (statuses.valueStatus ?? 422) : (statuses.otherStatus ?? 502);
-    res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+    res.status(status).json({ error: errorMessage(err) });
   }
 }
