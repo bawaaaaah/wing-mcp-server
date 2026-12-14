@@ -180,6 +180,36 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     }
   });
 
+  it("300 forged newcomers at a full house: their lookups run one at a time, 5 a second at most", async () => {
+    let running = 0;
+    let most = 0;
+    const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
+    await fillWithForged(port);
+    await sleep(1100);
+    const calls: number[] = [];
+    // The newcomers' lookups (the crowd already in is looked up meanwhile too, in the other lanes).
+    (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => {
+      if (!ip.startsWith("127.2.")) return "";
+      calls.push(Date.now());
+      running += 1;
+      most = Math.max(most, running);
+      await sleep(20);
+      running -= 1;
+      return "";
+    });
+    const forgers: dgram.Socket[] = [];
+    for (let i = 0; i < 300; i += 1) forgers.push(await udp(`127.2.${Math.floor(i / 200)}.${(i % 200) + 1}`));
+    const started = Date.now();
+    for (const [i, forger] of forgers.entries()) {
+      forger.send(msg("/ch/1/fdr"), port, "127.0.0.1");
+      if (i % 30 === 29) await sleep(100);
+    }
+    await sleep(300);
+    const seconds = (Date.now() - started) / 1000;
+    expect(most).to.equal(1);
+    expect(calls.length).to.be.at.most(5 * Math.ceil(seconds) + 5);
+  });
+
   it("an unprofiled newcomer at a full house is still refused, and costs one lookup at most", async () => {
     const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
     await fillWithForged(port);

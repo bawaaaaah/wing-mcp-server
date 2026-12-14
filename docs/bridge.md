@@ -92,7 +92,10 @@ identified, as a new client. The client caps (below) still count it as that MAC'
 at once, one per IP at a time (an IP is looked up once a second at most), and 10 a second for IPs not
 seen before, so datagrams from many forged addresses cannot make the server read its ARP table without
 end. 2 more are kept for tablets holding a native (TCP) session and IPs a profile names, which the
-per-second budget does not hold back, so a crowd of forged addresses cannot lock those out. A client
+per-second budget does not hold back, so a crowd of forged addresses cannot lock those out. Newcomers
+held at a full OSC house (see below) have a lane of their own: 1 lookup at a time, 5 a second, so a flood of forged newcomers neither reads the ARP table without end nor takes the others'
+lookups; under such a flood a tablet a profile names by MAC may wait its turn (one named by IP is
+known at once). A client
 past those caps is still being identified, and is looked up at its next datagram or the next second's
 turn; the 5 s hold counts from when it was first seen, so it is refused once that is over, like a client
 whose MAC ARP does not know. A resolved identity re-routes the clients at its IP only.

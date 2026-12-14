@@ -102,6 +102,43 @@ describe("wing-bridge-identity", () => {
     }
   });
 
+  it("MacResolver: lookups for newcomers held at a full house have a lane of their own: 1 at once, 5 a second", async () => {
+    const pending: (() => void)[] = [];
+    const resolver = new MacResolver(
+      () =>
+        new Promise<string>((resolve) => {
+          pending.push(() => resolve(""));
+        }),
+    );
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      // One at once; the others' lanes are untouched by it.
+      expect(resolver.tryHeldLookup("10.9.0.1")).to.not.equal(null);
+      expect(resolver.tryHeldLookup("10.9.0.2")).to.equal(null);
+      for (let n = 1; n <= 4; n += 1) expect(resolver.tryLookup(`10.9.1.${n}`), `normal ${n}`).to.not.equal(null);
+      expect(resolver.tryLookup("10.9.1.5")).to.equal(null);
+      for (let n = 1; n <= 2; n += 1) expect(resolver.tryLookup(`10.9.2.${n}`, true), `reserved ${n}`).to.not.equal(null);
+      expect(resolver.tryLookup("10.9.2.3", true)).to.equal(null);
+      for (const settle of pending.splice(0)) settle();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      // 5 new addresses a second, however fast each one answers.
+      let started = 1;
+      for (let n = 10; n < 30; n += 1) {
+        if (resolver.tryHeldLookup(`10.9.3.${n}`) !== null) started += 1;
+        for (const settle of pending.splice(0)) settle();
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      expect(started).to.equal(5);
+      offset = 1100;
+      expect(resolver.tryHeldLookup("10.9.4.1")).to.not.equal(null);
+      for (const settle of pending.splice(0)) settle();
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it("caps the MAC cache and runs one arp per IP however many ask at once", async () => {
     let calls = 0;
     const resolver = new MacResolver(async () => {

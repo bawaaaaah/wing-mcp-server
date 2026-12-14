@@ -109,6 +109,10 @@ export const MAX_CONCURRENT_ARP_LOOKUPS = 4;
 export const RESERVED_ARP_LOOKUPS = 2;
 /** Lookups of addresses the cache does not hold that tryLookup starts per second, all addresses together. */
 export const NEW_ADDRESS_LOOKUPS_PER_SECOND = 10;
+/** Lookups tryHeldLookup lets run at once, on top of all the others: newcomers held at a full house. */
+export const HELD_ARP_LOOKUPS = 1;
+/** Lookups tryHeldLookup starts per second (a budget of its own). */
+export const HELD_LOOKUPS_PER_SECOND = 5;
 /** Entries kept per identity cache: far more than a stage's devices, small enough that a flood of clients can't grow it. */
 export const IDENTITY_CACHE_LIMIT = 256;
 /** User agents whose identity is kept per address: a device runs one or two apps, a flood churns only its own address. */
@@ -273,6 +277,9 @@ export class MacResolver {
   readonly stats = { lookups: 0, found: 0 };
   /** When tryLookup last started lookups of addresses the cache did not hold (the last second's). */
   private newAddressLookups: number[] = [];
+  /** The same for tryHeldLookup, and the addresses it is looking up. */
+  private heldLookups: number[] = [];
+  private readonly heldRunning = new Set<string>();
 
   constructor(
     private readonly arp: ArpLookup = systemArpLookup(),
@@ -311,7 +318,7 @@ export class MacResolver {
     if (cached && fresh(cached)) return this.lookup(ip);
     const running = this.inFlight.get(ip);
     if (running) return running;
-    if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
+    if (this.inFlight.size - this.heldRunning.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
     if (!cached && !reserved) {
       const now = Date.now();
       this.newAddressLookups = this.newAddressLookups.filter((at) => now - at < 1000);
@@ -319,6 +326,28 @@ export class MacResolver {
       this.newAddressLookups.push(now);
     }
     return this.lookup(ip);
+  }
+
+  /**
+   * As tryLookup, for a newcomer held while its address is identified at a full house (see
+   * WingBridgeOsc's identify): a lane of its own, HELD_ARP_LOOKUPS at once and HELD_LOOKUPS_PER_SECOND
+   * a second, so a flood of forged newcomers neither runs `arp` without end nor takes
+   * the lookups of the others (those kept in reserve included).
+   */
+  tryHeldLookup(ip: string): Promise<string | null> | null {
+    const cached = this.cache.get(ip);
+    if (cached && fresh(cached)) return this.lookup(ip);
+    const running = this.inFlight.get(ip);
+    if (running) return running;
+    if (this.heldRunning.size >= HELD_ARP_LOOKUPS) return null;
+    const now = Date.now();
+    this.heldLookups = this.heldLookups.filter((at) => now - at < 1000);
+    if (this.heldLookups.length >= HELD_LOOKUPS_PER_SECOND) return null;
+    this.heldLookups.push(now);
+    this.heldRunning.add(ip);
+    const lookup = this.lookup(ip);
+    void lookup.finally(() => this.heldRunning.delete(ip));
+    return lookup;
   }
 
   async lookup(ip: string): Promise<string | null> {

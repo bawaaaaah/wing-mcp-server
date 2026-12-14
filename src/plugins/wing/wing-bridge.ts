@@ -747,7 +747,7 @@ export class WingBridge {
    * not started: past the resolver's caps, it is asked again at the client's next datagram or retry).
    * A change from what was answered re-checks the routes of the clients at that address only.
    */
-  private identify(client: { address: string; userAgent?: string }, reserved = false): ClientIdentity | null {
+  private identify(client: { address: string; userAgent?: string }, reserved: boolean | "held" = false): ClientIdentity | null {
     const model = parseDeviceModel(client.userAgent);
     const key = identityKey(client);
     let entry = this.identities.get(key);
@@ -765,7 +765,11 @@ export class WingBridge {
     // (within its cache's minute: the device found then is likely the one still there).
     const fallback = this.lastFoundIdentity(client.address, model, MAC_CACHE_MS);
     const due = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking;
-    const lookup = due ? this.macResolver.tryLookup(client.address, reserved || this.profileIps().has(client.address)) : null;
+    const lookup = !due
+      ? null
+      : reserved === "held"
+        ? this.macResolver.tryHeldLookup(client.address)
+        : this.macResolver.tryLookup(client.address, reserved || this.profileIps().has(client.address));
     // Refused (the resolver's caps): first seen now all the same, so the hold counts from here.
     if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: 0, looking: false, since: Date.now(), macFoundAt: 0 });
     if (lookup !== null) {
@@ -904,15 +908,14 @@ export class WingBridge {
 
   /**
    * For the OSC listener at its global cap: a newcomer whose MAC a profile may name, not known yet, is
-   * looked up, with the lookups kept in reserve (the crowd holding every slot has spent the others'
-   * budget for new addresses; the listener holds MAX_AWAITING_IDENTITY such newcomers at most, and
-   * each address is looked up once a second at most), and this resolves once that lookup has answered
-   * (so isKnownDevice reads it); null when there is nothing to wait for (no profile
+   * looked up in a lane of its own (see MacResolver.tryHeldLookup: one at a time, 5 new addresses a
+   * second; the crowd holding every slot may have spent the others' budget), and this resolves once
+   * that lookup has answered (so isKnownDevice reads it); null when there is nothing to wait for (no profile
    * keys on MAC, or no lookup is due: its last answer is fresh, see identify; or none could start).
    */
   private whenIdentified(client: { address: string }): Promise<void> | null {
     if (!this.needsMac()) return null;
-    this.identify(client, true);
+    this.identify(client, "held");
     // Once it settles, the resolver holds the answer: cachedIdentity reads it (see lastFoundIdentity).
     return this.macResolver.running(client.address)?.then(() => undefined) ?? null;
   }
