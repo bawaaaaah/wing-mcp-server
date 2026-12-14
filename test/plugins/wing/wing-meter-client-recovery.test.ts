@@ -253,6 +253,24 @@ describe("WingMeterClient disconnect() during a connect", () => {
     }
   });
 
+  it("an error with nobody listening is logged, not thrown (an \"error\" emitted with no listener throws)", async () => {
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: await refusedPort(), udpListenPort: await freeUdpPort() });
+    const logged: unknown[] = [];
+    const consoleError = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      const failure = await meter.connect().then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(failure).to.have.property("code", "ECONNREFUSED");
+      expect(String(logged[0])).to.match(/^wing-meter-client:,Error: connect ECONNREFUSED/);
+    } finally {
+      console.error = consoleError;
+      await meter.disconnect();
+    }
+  });
+
   it("a listen port another program holds: the connection is dropped and tried again, not left connected and deaf", async () => {
     const server = await acceptingServer();
     const holder = await bindUdp(0);

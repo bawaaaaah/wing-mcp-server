@@ -213,7 +213,7 @@ export class WingMeterClient extends EventEmitter {
       socket.on("close", () => {
         // Closed before "connect" without an error: aborted by disconnect().
         settle(new Error("WING meter TCP connection closed before it was established"));
-        this.handleTcpClosed(socket);
+        this.handleTcpClosed();
       });
 
       socket.on("data", (chunk: Buffer) => {
@@ -490,9 +490,7 @@ export class WingMeterClient extends EventEmitter {
     this.emit("error", error);
   }
 
-  private handleTcpClosed(socket: net.Socket): void {
-    // Another socket is the connection in use: this one closing late changes nothing about it.
-    if (this.tcpSocket !== null && this.tcpSocket !== socket) return;
+  private handleTcpClosed(): void {
     // Node never re-emits "close" for a socket that's already closed/destroyed — closeSockets()
     // awaits exactly that event, so leaving `tcpSocket` pointing at this now-dead socket would make
     // a disconnect() called during the "disconnected"/reconnecting window hang forever.
