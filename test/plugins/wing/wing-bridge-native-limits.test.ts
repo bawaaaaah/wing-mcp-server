@@ -115,7 +115,17 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
     const first = await new NativeTestClient().connect(proxy.port);
     const second = await new NativeTestClient().connect(proxy.port);
     clients.push(first, second);
-    await waitFor(() => proxy.getStatus().sessions.length === 2, 2000, "tablets registered");
+    // Both tied to A, its connection open: each request then goes out at once up to the in-flight
+    // window, so the first batch alone never fills the queue (under load, a connection still opening
+    // held all 250 waiting, and paused the first tablet too).
+    await waitFor(
+      () => {
+        const status = proxy.getStatus();
+        return status.upstream === "connected" && status.sessions.length === 2 && status.sessions.every((s) => s.console === "A");
+      },
+      10_000,
+      "tablets tied to a connected console A",
+    );
     first.send(encodeNodeId(fdr), Buffer.alloc(250, TOKEN_DATA_REQUEST));
     await waitFor(() => queueA().waiting + queueA().inFlight === 250, 2000, "first batch queued");
     second.send(encodeNodeId(fdr), Buffer.alloc(100, TOKEN_DATA_REQUEST));
@@ -302,6 +312,24 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       await served(await newcomer());
       await waitFor(() => idle.some((c) => c.closed), 2000, "one idle tablet let go");
       expect(proxy.getStatus().sessions.every((s) => s.console === "A")).to.equal(true);
+    });
+
+    it("makes room in bounded steps even should a tablet let go stay listed in its lane (the event loop never spins)", async () => {
+      await setup();
+      const idle = [...(await crowd([2], 16)), ...(await crowd([3], 16))];
+      // Break the invariant the cap loops rely on: a tablet closed stays in its lane's list.
+      const lane = (proxy as unknown as { lanes: { A: { remove(session: unknown): void } } }).lanes.A;
+      const remove = lane.remove.bind(lane);
+      lane.remove = () => undefined;
+      try {
+        const late = await newcomer();
+        await waitFor(() => idle.some((c) => c.closed), 5000, "an idle tablet let go");
+        // Timers still fire: the caps made a bounded number of steps and returned.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(late.closed).to.equal(false);
+      } finally {
+        lane.remove = remove;
+      }
     });
 
     it("a console full of idle tablets from two addresses makes room for a new one (its least recently active goes)", async () => {

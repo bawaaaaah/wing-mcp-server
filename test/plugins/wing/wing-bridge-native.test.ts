@@ -278,10 +278,19 @@ describe("WingNativeProxy (tablets multiplexed onto one console connection)", ()
     // The console connection it opened is still usable by the next tablet.
     safety.broken = false;
     const b = await tablet();
-    // While anything is safe, writes wait for the node map (slow under load: never assumed ready).
-    await waitFor(() => proxy.getStatus().map.state === "ready", 3000, "node map ready");
+    // Only once b is tied to A, A's connection is open and the node map read (while anything is safe,
+    // writes wait for it): a write made while the connection is still opening is dropped once too old,
+    // which under load it can be.
+    await waitFor(
+      () => {
+        const status = proxy.getStatus();
+        return status.upstream === "connected" && status.map.state === "ready" && status.sessions.length === 1 && status.sessions[0]?.console === "A";
+      },
+      10_000,
+      "the next tablet tied to a connected console A, its node map read",
+    );
     b.send(encodeNodeId(mock.idOf("ch/3/fdr")), encodeFloat(-30));
-    await waitFor(() => mock.get("ch/3/fdr") === -30, 2000, "the next tablet is served");
+    await waitFor(() => mock.get("ch/3/fdr") === -30, 10_000, "the next tablet is served");
   });
 
   it("does not re-arm a closed tablet's idle timer when data arrives after it was closed", async () => {
