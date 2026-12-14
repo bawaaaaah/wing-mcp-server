@@ -1536,23 +1536,23 @@ describe("wing sync (sixth review)", () => {
     B.echo = false;
     for (const n of [1, 2]) for (const band of [1, 2, 3, 4]) A.state.set(`/ch/${n}/eq/${band}g`, band);
     await engine.initialSync();
-    const written = (engine as unknown as { written: Record<"A" | "B", Map<string, unknown[]>> }).written;
-    expect(written.B.size).to.equal(8);
+    const writtenToB = (engine as unknown as { sides: Record<"A" | "B", { written: Map<string, unknown[]> }> }).sides.B.written;
+    expect(writtenToB.size).to.equal(8);
     advance(5000);
     B.operator("/ch/1/eq/5g", 1); // any push of B
-    expect(written.B.size).to.equal(0);
+    expect(writtenToB.size).to.equal(0);
     engine.stop();
   });
 
   it("5: a write left unanswered is weighed SYNC_UNANSWERED_MS after its ack, with no push or status needed", async () => {
     const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
     B.echo = false;
-    const silent = (engine as unknown as { silent: Record<"A" | "B", boolean> }).silent;
+    const sideB = (engine as unknown as { sides: Record<"A" | "B", { silent: boolean }> }).sides.B;
     A.operator("/ch/1/eq/1g", 3);
     await wait(30);
-    expect(silent.B).to.equal(false);
+    expect(sideB.silent).to.equal(false);
     await wait(SYNC_UNANSWERED_MS + 50);
-    expect(silent.B).to.equal(true);
+    expect(sideB.silent).to.equal(true);
     engine.stop();
   });
 
@@ -1590,16 +1590,16 @@ describe("wing sync (sixth review)", () => {
       c.latency = 2;
       c.echo = false;
     }
-    const internals = engine as unknown as { silent: Record<"A" | "B", boolean>; pushesBack: Record<"A" | "B", boolean> };
+    const internals = engine as unknown as { sides: Record<"A" | "B", { silent: boolean; pushesBack: boolean }> };
     A.operator("/ch/1/eq/2g", 1);
     await wait(SYNC_UNANSWERED_MS + 60);
-    expect(internals.silent.B, "B left a write unanswered").to.equal(true);
+    expect(internals.sides.B.silent, "B left a write unanswered").to.equal(true);
     await engine.status({ compare: true });
     A.operator("/ch/1/fdr", -5);
     await wait(12);
     B.operator("/ch/1/fdr", -5); // by chance, at once: looks like an exact prompt echo
     await wait(30);
-    expect(internals.pushesBack.B).to.equal(false);
+    expect(internals.sides.B.pushesBack).to.equal(false);
     A.operator("/ch/1/eq/1g", 3);
     await wait(12);
     B.operator("/ch/1/eq/1g", 3.02); // a nudge right after the write
