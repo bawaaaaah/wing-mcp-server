@@ -170,7 +170,7 @@ defaults all agreeing on nothing — refuses to start, with a message naming bot
 ### `server.tools`
 
 Every tool the server registers is sent to any connected MCP client on every `tools/list` —
-descriptions, parameter schemas and all. On a full install that is **~102 KiB, roughly 26,000
+descriptions, parameter schemas and all. On a full install (144 tools) that is **~163 KiB, roughly 42,000
 tokens**, before a client has called anything. This block lets you cut that down to what a given
 deployment actually needs, without touching what's registered — nothing here changes what a tool
 *does*, only whether it's advertised and callable at all. **Absent means every tool is exposed**,
@@ -190,7 +190,7 @@ section describes and writes this block for you. To edit by hand:
 - `profile` picks a named, plugin-declared starting point. The WING plugin ships four: `all`
   (every group — the default), `core` (the families a live show actually touches day to day —
   channels, buses, DCAs, scenes, sends, fades, names, history/undo/status, the generic escape hatch —
-  48 tools instead of 144), `safe` (every tool that only reads — no fader move, scene recall or any other write is
+  48 tools instead of 144, about 40 KiB / 10,000 tokens instead of 163 KiB / 42,000), `safe` (every tool that only reads — no fader move, scene recall or any other write is
   possible — for a client you don't want touching the console at all), and `none` (nothing, as a
   blank slate for `enable`). `safe` is computed from each tool's own read/write nature rather than
   picking whole groups, since almost every group mixes a read tool with the write it pairs with.
@@ -242,15 +242,8 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 | `warmCacheOnConnect` | — | `true` | Pre-reads console state on connect. |
 | `oscMirrorEnabled` / `oscMirrorHost` / `oscMirrorPort` | `WING_OSC_MIRROR_*` | off | Forwards every OSC message and meter packet verbatim to another host. |
 | `showMode` | `WING_SHOW_MODE` | `false` | Refuses any audible write — from any MCP tool: faders, mutes, sends, patch, processing, scene recall... anything but name, color, icon, LED, tags, `clink` — unless the call passes `confirm: true`. For running a show. **MCP tools only:** the dashboard's REST writes (`POST /api/plugins/wing/set`, `/bulk-set` and the other write routes, also when sent over the WebSocket) are not gated by it — see the note below the table. |
+| `boxPresets` | — | absent | Named stage-box setups (one per venue or rig, name 1-60 characters, each a `boxMap`), saved from the dashboard's Patch tab. |
 | `boxMap` | — | `{}` | Which stage box sits on which port range, e.g. `{"A": [{"range": [9, 16], "device": "DL8-2", "model": "Midas DL8"}]}`. Labels patch listings and exports ("AES50-A 11 = DL8-2 port 3"). Set it with the `wing_set_box_map` tool; not shown in the Config tab form (use the Patch tab). A personal mixer hung off another box (a P16-M on an Ultranet OUT) carries `"via": "<host device>"` and owns no console port; `"feed": {"group": "A", "range": [33, 48]}` says which console output ports (16 at most, numbered 1.. on the P16) it plays — default: tracks 33-48 on a DL16/DL32/S16/S32/X32/HUB4, the first 16 ports on a DN4816U. One entry per P16, each with its own `feed`. A box plugged into a HUB4 (DL8s on its ports 1-4 = A 1-8, 9-16, 17-24, 25-32) keeps its own range and adds `"hub": "<hub device>"`; the hub itself is an entry over the ports it serves (`"range": [33, 48]`). A DL16 or S16 has output modes (its front buttons): `"outOffset": 8` (or `16`) makes its eight XLR outputs follow AES50 ch 9-16 (or 17-24) of the box instead of ch 1-8, and `"splitter": true` makes its Ultranet carry the box's own inputs 1-16 instead of ch 33-48, so a P16-M plugged into it shows those inputs. Give `model` so the patch sheet recognises the hardware (Midas DL8, Klark Teknik DN4816U, Behringer X32 Rack, Behringer WING Rack, Behringer WING Compact, Behringer WING Full, Behringer S16, Behringer S32, Behringer P16-M, Midas DL16/DL32 and HUB4). Key `LCL` describes the console's own local ports (e.g. `"LCL": [{"range": [1, 24], "device": "Local", "model": "Behringer WING Rack"}]`); anything else gets a generic page). |
-
-> **Show mode and the dashboard (current behaviour):** the dashboard's own write routes (`POST /api/plugins/wing/set`, `/bulk-set` and the other `/api/plugins/wing/...` write routes, over HTTP or over REST-over-WebSocket) do **not** go through show mode: they write without `confirm`, even while show mode is on. They are not opened as a journal batch either, so `wing_history` / `wing_undo` cannot see or revert them (they only count towards the unsaved-changes total), and only text keys (names) are read back — a fader or mute value is not verified the way `wing_set` / `wing_bulk_set` verify it. Show mode, the undo journal and full read-back verification apply to MCP tool calls.
-
-### Patch sheet (PDF)
-
-`wing_patch_pdf` (tool) and the dashboard's "Patch PDF" button (`GET /api/plugins/wing/io/patch.pdf?naming=`) render the stage patch from the live console and `boxMap`: an overview page, then one page per box listing its inputs and outputs (stereo pairs and L/R bus outputs are merged). `naming` picks the labels: `io` the input's/output's own name, `channel` (default) the channel's name first then the input's then the output's, `full` input + channel(s) + output. Only table rendering exists so far.
-
-
 | `bridgeEnabled` | `WING_BRIDGE_ENABLED` | `false` | Tablets and OSC apps connect to this server instead of the console: the console sees one connection, and strips marked safe cannot be changed from them. Never reconnects the console when changed. |
 | `bridgeOsc` / `bridgeOscPort` | `WING_BRIDGE_OSC` / `WING_BRIDGE_OSC_PORT` | on / `2223` | The OSC listener (TouchOSC, Companion...). Apps' subscriptions (`/*s`, `/*S`) are served by the server, which holds the console's one subscription. |
 | `bridgeBindAddress` | `WING_BRIDGE_BIND_ADDRESS` | `""` | Interface to listen on, e.g. the tablet-side NIC of a two-NIC server. Empty: every interface. |
@@ -260,15 +253,22 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 | `bridgeProfiles` | — | `[]` | Per-device rights: `[{"id": "drums", "name": "Drums", "match": {"mac": "d2:e2:2d:b9:f4:86"}, "mode": "allow", "scope": "mix", "allow": {"bus": [6]}}]`. A profile matches on every one of `match.ip`, `match.mac` (from the server's ARP table) and `match.model` (WING-Q's device model) it gives — none given, every device — and the most specific match wins. `mode: "allow"` makes everything read-only for that device except the listed strips — with `scope: "mix"`, an allowed bus/main/matrix entirely but only the mixing controls of the sends into it (level, on, pan, pre/post, pan links), and only fader/mute/pan of an allowed channel/aux/DCA; `mode: "safes"` adds `safes` to the global ones. Global safes apply on top, unless an `allow` profile sets `applyGlobal: false`: its list then wins. A profile can also set `console: "A"` (this server's console, the default) or `"B"` (the second console, `sync.peerHost`): that device is then served by that table only. Set from the Bridge tab or `wing_bridge_set_profiles`. See [bridge.md](bridge.md). |
 | `bridgeDefaultConsole` | — | `A` | The table (`A` or `B`) serving devices no profile matches. `B` needs `sync.peerHost` while the bridge is on; with show mode on, changing it asks for confirmation. See [bridge.md](bridge.md#two-consoles-one-bridge-routed-per-tablet). |
 | `bridgeNative` / `bridgeNativePort`, `bridgeDiscovery`, `bridgeName`, `bridgeAdvertiseHost`, `bridgeSerialMode` | `WING_BRIDGE_NATIVE`, `_NATIVE_PORT`, `_DISCOVERY`, `_NAME`, `_ADVERTISE_HOST`, `_SERIAL_MODE` | off / `2222` / off / `""` / `""` / `derived` | The native listener for WING-Q, Co-Pilot and WING Edit (TCP), all multiplexed onto one console connection with meters from the server's own stream, and `WING?` discovery on the same port number (UDP) so they list the bridge as `bridgeName` (default `<console name>-BR`), advertising `bridgeAdvertiseHost` (default: the interface facing each app) and the serial `<serial>-BR` (`derived`) or the console's own (`real`). Beta, off by default — see [bridge.md](bridge.md). |
-| `sync` | — | off | Keeps a second console in step with this one: `{enabled, peerHost, peerOscPort, master, direction, scopes, syncAll, strips}`. Set from the dashboard's Sync tab or the `wing_sync_*` tools; changing it never reconnects the main console. See [sync.md](sync.md). |
+| `sync` | — | absent (off) | Keeps a second console in step with this one: `{enabled, peerHost, peerOscPort, master, direction, scopes, syncAll, strips}`, defaulting to `false`, `""`, `2223`, `"A"`, `"toSlave"`, `["eq", "dyn", "gate", "filters"]`, `false`, `[]`; enabling needs `peerHost`, which must not be `host`. Set from the dashboard's Sync tab or the `wing_sync_*` tools; changing it never reconnects the main console. See [sync.md](sync.md). |
 
-All port fields are validated as integers in 1–65535; enabling the mirror requires a host and
-a valid port. With the bridge on and the console on this machine (`localhost`/`127.0.0.1`, e.g.
+> **Show mode and the dashboard (current behaviour):** the dashboard's own write routes (`POST /api/plugins/wing/set`, `/bulk-set` and the other `/api/plugins/wing/...` write routes, over HTTP or over REST-over-WebSocket) do **not** go through show mode: they write without `confirm`, even while show mode is on. They are not opened as a journal batch either, so `wing_history` / `wing_undo` cannot see or revert them (they only count towards the unsaved-changes total), and only text keys (names) are read back — a fader or mute value is not verified the way `wing_set` / `wing_bulk_set` verify it. Show mode, the undo journal and full read-back verification apply to MCP tool calls.
+
+All port fields (`sync.peerOscPort` included) are validated as integers in 1–65535; enabling the
+mirror requires a host and a valid port. With the bridge on, `bridgeOscPort` and `bridgeNativePort` must
+differ when both listeners are on. With the bridge on and the console on this machine (`localhost`/`127.0.0.1`, e.g.
 fake-wing), the bridge may not take the console's own ports: use 3223 (and 3222) instead.
 
 Safes are only enforced if the apps cannot reach the console directly. Put the console on its own
 network or VLAN, give the server a second interface and set `bridgeBindAddress` to the tablet
 side, or firewall the console; otherwise the bridge is a convenience, not a guarantee.
+
+### Patch sheet (PDF)
+
+`wing_patch_pdf` (tool) and the dashboard's "Patch PDF" button (`GET /api/plugins/wing/io/patch.pdf?naming=`) render the stage patch from the live console and `boxMap`: an overview page, then one page per box listing its inputs and outputs (stereo pairs and L/R bus outputs are merged). `naming` picks the labels: `io` the input's/output's own name, `channel` (default) the channel's name first then the input's then the output's, `full` input + channel(s) + output. Only table rendering exists so far.
 
 ## Secrets
 

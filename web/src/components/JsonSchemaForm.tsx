@@ -82,15 +82,21 @@ export function JsonSchemaForm({ schema, value, onSubmit, hints }: JsonSchemaFor
   function updateField(path: string[], fieldValue: unknown): void {
     setState((prev) => {
       const next = cloneValue(prev);
+      const key = path.at(-1);
+      // An empty path names no field: nothing to write (callers always pass at least one segment).
+      if (key === undefined) return prev;
       let target: FormObject = next;
-      for (let i = 0; i < path.length - 1; i++) {
-        const child = target[path[i]];
-        if (!isFormObject(child)) {
-          target[path[i]] = {};
+      for (const segment of path.slice(0, -1)) {
+        const child = target[segment];
+        if (isFormObject(child)) {
+          target = child;
+        } else {
+          const fresh: FormObject = {};
+          target[segment] = fresh;
+          target = fresh;
         }
-        target = target[path[i]] as FormObject;
       }
-      target[path[path.length - 1]] = fieldValue;
+      target[key] = fieldValue;
       return next;
     });
   }

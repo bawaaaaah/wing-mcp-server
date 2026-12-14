@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type JSX } from "react";
+import { useState, type SyntheticEvent, type JSX } from "react";
 import { ApiError, apiFetch } from "../api/client.js";
 import { usePasskeys, type PasskeySummary } from "../api/queries.js";
 import { describePasskeyError, passkeysUsableHere, registerPasskey } from "../auth/passkeys.js";
@@ -18,7 +18,7 @@ export function PasskeysCard(): JSX.Element {
   const usable = passkeysUsableHere();
   const confirm = useConfirm();
 
-  async function handleAdd(event: FormEvent): Promise<void> {
+  async function handleAdd(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setBusy(true);
     setError(null);

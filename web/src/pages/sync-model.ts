@@ -47,6 +47,11 @@ export const SCOPE_LABEL: Record<SyncScope, string> = {
   mains: "Mains",
 };
 
+/** Compile-time exhaustiveness check for a `switch`/`if` chain's tail: a new member of the union fails the build there. A no-op at run time. */
+function exhaustive(_value: never): void {
+  // The check is the parameter's type; nothing to do.
+}
+
 export const otherSide = (side: SyncSide): SyncSide => (side === "A" ? "B" : "A");
 
 /** "A → B" for master A and toSlave; "A ⇄ B" for both; direction is relative to the master. */
@@ -57,8 +62,7 @@ export function directionArrow(direction: SyncStripDirection, master: SyncSide):
   if (direction === "both") return `${master} ⇄ ${slave}`;
   if (direction === "off") return "off";
   // Compile-time exhaustiveness: a new direction fails the build here. At run time, as before, "off".
-  const unhandled: never = direction;
-  void unhandled;
+  exhaustive(direction);
   return "off";
 }
 

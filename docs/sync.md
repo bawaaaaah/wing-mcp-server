@@ -7,6 +7,9 @@ console that must share the same EQ, gate and dynamics on the input channels.
 Off by default. Everything lives under `plugins.wing.sync` (see [configuration.md](configuration.md)),
 edited from the dashboard's Sync tab or the `wing_sync_*` tools.
 
+Not yet tried on two real consoles. [bench-test.md](bench-test.md) is the printable checklist for the first
+hardware test (this page's "First hardware test" and the bridge's bench plan, in one safe order).
+
 ## Concept
 
 - **Master / slave.** `master` ("A" or "B") is the console whose settings win. The other is the slave.
@@ -72,7 +75,7 @@ edited from the dashboard's Sync tab or the `wing_sync_*` tools.
    changed, or another endpoint took its place) while sync is on, either console came back after being
    unreachable (two heartbeats missed in a row; a single miss only makes sync forget what that
    console was thought to hold), a live write failed, timed out or was dropped (console not attached,
-   key paused by the loop breaker), or a move was dropped as a conflict. `status.peer.needsResync` is
+   key paused by the loop breaker), the loop breaker paused a key, or a move was dropped as a conflict. `status.peer.needsResync` is
    the same for console B. It is cleared only by a check that verified something: a complete, real
    `wing_sync_now` over every synced strip in which at least one strip is `OK` and every strip is
    `OK` (a forced `edge` that leaves strips `SKIPPED` does not clear it), or a status compare
@@ -97,6 +100,11 @@ edited from the dashboard's Sync tab or the `wing_sync_*` tools.
 | `wing_sync_configure` | `PUT /api/plugins/wing/sync/config` (whole config) | global settings |
 | `wing_sync_strip_set` | via `PUT .../sync/config` | per-strip override |
 | `wing_sync_now` | `POST /api/plugins/wing/sync/now` | initial sync / diff |
+
+Route statuses: `GET .../sync` answers `{ config, status }` (`502` if it cannot be read). `400` for a body
+that does not fit; `403` when show mode needs `confirm: true` (see below; `PUT .../sync/config` adds
+`reasons: string[]`); `422` for a value `POST .../sync/now` refuses; `500` for any other failure of
+`PUT .../sync/config`, `502` for any other failure of `POST .../sync/now`.
 
 The tools and the route do not take the same shape:
 
@@ -269,7 +277,10 @@ not chase each other.
 `GET /api/plugins/wing/sync` / `wing_sync_status` return, besides the settings and counters:
 `needsResync`, `peer.needsResync` and `resyncReason` (above), `configIssue` (string or null, sticky, see
 Validation), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
-(`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset), and `consoles`, what sync
+(`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset), `counters` (`changesSeen`,
+`writes`, `keysWritten`, `echoesIgnored`, `skippedMatching`, `dropped`, `conflicts`, `errors`), `peer`
+(`host`, `port`, `state`, `lastActivityAt`, `error`, `needsResync`), `consoleAttached` / `peerAttached`,
+`strips` (one entry per synced strip, with `inSync` / `outOfSync` / `differing` after a compare), and `consoles`, what sync
 has seen each console do with its writes (learned again when it is attached): `{ A: { pushesBack,
 silent, lastEchoLagMs, lastEchoBeforeAck }, B: { ... } }`. `pushesBack`: seen to push our writes
 back; `silent`: seen to leave one unanswered; `lastEchoLagMs`: how long after its acknowledgement the
@@ -278,7 +289,8 @@ sent (null: no echo yet). `wing_sync_status` prints them on its `Echo:` line; th
 show them yet. A strip is always named
 the same way, by its kind and index on console A, `"ch 1"`, whichever console a write went to (in
 `lastError.strip`, `pausedKeys[].strip` and the loop breaker's message); the message itself names
-the address written (`/ch/5: VALUE ERROR` for console B's ch 5).
+the address written (`/ch/5: VALUE ERROR` for console B's ch 5). The bridge's own `notice` and
+`warnings` fields are in the bridge status, not here: see [bridge.md](bridge.md#two-consoles-one-bridge-routed-per-tablet).
 
 ## Limits
 
@@ -365,10 +377,15 @@ consoles.
 
 ## First hardware test (no audience)
 
+[bench-test.md](bench-test.md) puts these steps and the echo checklist below in one printable sequence
+(read-only checks first, the fader and mute scopes last), together with the bridge's bench plan, and ends
+with a table turning what you write down into the verdicts above.
+
 1. Snapshot both consoles (save a scene on each). Turn show mode ON. Configure sync: `direction:
    "toSlave"`, `master` = the console you mix on, `scopes: ["eq"]`, one strip (`ch 1`), no `syncAll`.
 2. Compare (`wing_sync_status` with `compare: true`, or the Sync tab) and run `wing_sync_now` with
-   `dryRun: true`; then the real sync, then compare again: 0 differing keys, `needsResync` false.
+   `dryRun: true`; then the real sync (with show mode on it needs `confirm: true`), then compare again: 0 differing keys,
+   `needsResync` false.
 3. Move one EQ gain on the master: the slave follows in under 100 ms, `counters.conflicts` stays 0.
    Watch whether `counters.echoesIgnored` rises: that tells whether a WING echoes a write back to the
    client that sent it.

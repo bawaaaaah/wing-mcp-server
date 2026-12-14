@@ -73,7 +73,8 @@ export function SoloProvider({ children }: { children: ReactNode }): JSX.Element
     "wing:param-change",
     (change) => {
       const match = SOLO_PATH_RE.exec(change.path);
-      if (match) set([[PATH_TYPE[match[1]], Number(match[2]), Number(change.value) === 1]]);
+      const type = match ? PATH_TYPE[match[1] ?? ""] : undefined;
+      if (match && type) set([[type, Number(match[2]), Number(change.value) === 1]]);
     },
     () => {
       setOverrides(new Map());

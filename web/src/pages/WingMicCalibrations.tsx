@@ -23,7 +23,10 @@ function formatHz(hz: number): string {
 }
 
 function describeCurve(curve: { points: { hz: number }[] }): string {
-  return `${curve.points.length} points, ${formatHz(curve.points[0].hz)}–${formatHz(curve.points[curve.points.length - 1].hz)}`;
+  const first = curve.points[0];
+  const last = curve.points.at(-1);
+  if (!first || !last) return `${curve.points.length} points`;
+  return `${curve.points.length} points, ${formatHz(first.hz)}–${formatHz(last.hz)}`;
 }
 
 function toBase64(buffer: ArrayBuffer): string {
@@ -203,7 +206,8 @@ function CurveField({
     setReadError(null);
     try {
       const { candidates } = await parse.mutateAsync({ fileName: file.name, contentBase64: toBase64(await file.arrayBuffer()) });
-      if (candidates.length === 1) applyCandidate(candidates[0], file.name);
+      const [only] = candidates;
+      if (only && candidates.length === 1) applyCandidate(only, file.name);
       else setChoices({ fileName: file.name, candidates });
     } catch (err) {
       setReadError(err instanceof Error ? err.message : String(err));
@@ -234,7 +238,8 @@ function CurveField({
         <select
           value=""
           onChange={(e) => {
-            applyCandidate(choices.candidates[Number(e.target.value)], choices.fileName);
+            const candidate = choices.candidates[Number(e.target.value)];
+            if (candidate) applyCandidate(candidate, choices.fileName);
             setChoices(null);
           }}
           aria-label="Pick the calibration curve"

@@ -155,9 +155,11 @@ for every user on the machine. Use `MCP_AUTH_TOKEN` in the environment or an env
 | `WING_PRESETS_DIR` | `presets/` next to the config file | Saved node-tree presets. |
 | `WING_JOURNAL_FILE` | `journal.json` next to the config file | The undo journal (last 200 write batches, 4 MB at most), kept across restarts: a batch from another session can still be undone by its id (see `wing_history`). |
 | `WING_MIC_CALIBRATIONS_DIR` | `mic-calibrations/` next to the config file | Measurement-mic calibration curves used by auto-EQ. |
+| `WING_SHOW_MODE` | `false` | Start with show mode on (audible MCP writes need `confirm: true`). |
 | `WING_OSC_MIRROR_ENABLED` | `false` | Mirror raw OSC traffic to a second host. |
 | `WING_OSC_MIRROR_HOST` | *(empty)* | Mirror target host. Required when the mirror is on. |
 | `WING_OSC_MIRROR_PORT` | *(empty)* | Mirror target port. Required when the mirror is on. |
+| `WING_BRIDGE_*` | bridge off | Tablet/OSC-app bridge (`WING_BRIDGE_ENABLED`, `_OSC`, `_OSC_PORT`, `_NATIVE`, `_NATIVE_PORT`, `_DISCOVERY`, `_BIND_ADDRESS`, `_NAME`, `_ADVERTISE_HOST`, `_SERIAL_MODE`, `_PROTECT_GLOBAL`, `_SAFE_CH`/`_AUX`/`_BUS`/`_MAIN`/`_MTX`/`_DCA`). Listed with their defaults in [configuration.md](configuration.md#pluginswing) and [bridge.md](bridge.md). |
 
 ### Where the console settings actually come from
 

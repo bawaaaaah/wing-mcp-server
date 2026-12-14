@@ -112,7 +112,7 @@ export function faderDbToPosition(db: number): number {
 
 export function faderPositionToDb(position: number): number {
   if (position <= 0) return FADER_MIN_DB;
-  const seg = FADER_SEGMENTS.find((s) => position >= s.from) ?? FADER_SEGMENTS[FADER_SEGMENTS.length - 1];
+  const seg = FADER_SEGMENTS.find((s) => position >= s.from) ?? FADER_SEGMENTS[3]; // the last, from 0: what no other segment catches (NaN)
   // Hundredths: near unity one step is 0.04 dB, so tenths would round a nudge straight back.
   return Math.round((position * seg.dbPerUnit + seg.offset) * 100) / 100;
 }

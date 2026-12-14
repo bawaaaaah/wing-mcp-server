@@ -59,6 +59,7 @@ choice you make here.
 | OSC control | sends to console `2223/udp` from an ephemeral source port | outbound | No |
 | Console discovery | broadcasts to `255.255.255.255:2222/udp` | outbound | No — and see below |
 | OSC mirror (off by default) | sends to whatever target you configure | outbound | No |
+| Bridge (off by default) | binds `2223/udp` (OSC apps), `2222/tcp` (native apps) and `2222/udp` (discovery), configurable | inbound | **Yes**, if you turn it on: not in the image's `EXPOSE`, see [bridge.md](bridge.md#deployment-notes) |
 
 The outbound flows need nothing published. The console answers on the source port of the request it
 received, so the NAT mapping created by the outgoing packet carries the reply back — and that

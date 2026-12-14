@@ -60,9 +60,8 @@ export function decodeMeterFrames(frame: MetersWireFrame, ack: MetersAck): Meter
     const columns = ack.columns[type];
     if (!columns) continue;
     const values: Record<string, number | null> = {};
-    for (let i = 0; i < columns.length; i++) {
+    for (const [i, column] of columns.entries()) {
       const raw = tuple[i + 2];
-      const column = columns[i];
       values[column] = typeof raw !== "number" ? null : column.endsWith("_dB") ? raw / ack.scale : raw;
     }
     readings.push({ type, index, values });

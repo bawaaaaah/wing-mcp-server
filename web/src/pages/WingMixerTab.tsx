@@ -512,21 +512,24 @@ function StageSection({
     <div className="mixer-stage-group">
       <h3>{title}</h3>
       <div className="mixer-strip-list">
-        {items.map((item) => (
-          <StageRow
-            key={item.index}
-            list={list}
-            pathPrefix={pathPrefix}
-            strip={item}
-            kind={kind}
-            onLocal={onLocal}
-            meterRef={meterRef(item.index)}
-            mutedBy={mutedBy && kind !== "dcas" ? mutedBy(MEMBER_TYPE[kind], item.index) : []}
-          >
-            {/* An unused DCA stays one line high: its empty member list says nothing its "Unnamed" doesn't. */}
-            {membersOf && members.data?.dca[item.index] && <GroupMemberList members={members.data.dca[item.index]} state={membersOf} />}
-          </StageRow>
-        ))}
+        {items.map((item) => {
+          const dcaMembers = membersOf ? members.data?.dca[item.index] : undefined;
+          return (
+            <StageRow
+              key={item.index}
+              list={list}
+              pathPrefix={pathPrefix}
+              strip={item}
+              kind={kind}
+              onLocal={onLocal}
+              meterRef={meterRef(item.index)}
+              mutedBy={mutedBy && kind !== "dcas" ? mutedBy(MEMBER_TYPE[kind], item.index) : []}
+            >
+              {/* An unused DCA stays one line high: its empty member list says nothing its "Unnamed" doesn't. */}
+              {membersOf && dcaMembers && <GroupMemberList members={dcaMembers} state={membersOf} />}
+            </StageRow>
+          );
+        })}
       </div>
     </div>
   );
@@ -2203,7 +2206,8 @@ function groupOptionLabel(group: string): string {
 /** How many physical/tap items exist in `group`, or null if genuinely unknown (falls back to the field's own describe() range). */
 function groupItemCount(group: string, ioGroups: WingIoGroup[] | undefined): number | null {
   if (group === "OFF") return null;
-  if (group in INTERNAL_GROUP_COUNT) return INTERNAL_GROUP_COUNT[group];
+  const internal = INTERNAL_GROUP_COUNT[group];
+  if (internal !== undefined) return internal;
   return ioGroups?.find((g) => g.group === group)?.count ?? null;
 }
 

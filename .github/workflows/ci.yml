@@ -47,7 +47,7 @@ jobs:
       - name: Lint
         # Once is enough: nothing it checks depends on the Node version. Installs tools/eslint on
         # first use, then runs the type-aware rules against the whole repository.
-        if: matrix.node == '22'
+        if: matrix.node == '24'
         run: npm run lint
 
       - name: Test
@@ -59,7 +59,7 @@ jobs:
       - name: Check the published tarball
         # Runs once, and after the build: --ignore-scripts skips the prepack rebuild (dist/ is
         # already there from the step above) and keeps the build log out of the --json output.
-        if: matrix.node == '22'
+        if: matrix.node == '24'
         run: |
           npm pack --dry-run --json --ignore-scripts > pack.json
           node -e '
@@ -75,7 +75,7 @@ jobs:
           '
 
       - name: Smoke-test the CLI
-        if: matrix.node == '22'
+        if: matrix.node == '24'
         run: |
           node dist/cli.js --version
           node dist/cli.js --help > /dev/null
@@ -85,7 +85,7 @@ jobs:
         # source under tsx, so this is what would actually catch a build- or packaging-only
         # regression in it. Runs from $RUNNER_TEMP, not the checkout, so it can never pick up a
         # ./.env (cli.ts auto-loads one if present) and connect the smoke test to a real console.
-        if: matrix.node == '22'
+        if: matrix.node == '24'
         working-directory: ${{ runner.temp }}
         run: |
           printf '%s\n' \

@@ -113,7 +113,7 @@ const METER_TYPE_ORDER = ["channel", "aux", "bus", "main", "matrix", "dca"];
 
 /** Entry keys are "type:index" (see WingMetersTab below); sorts by signal-flow type order first, then numerically by index within each type. */
 function meterSortKey(key: string): [number, number] {
-  const [type, indexStr] = key.split(":");
+  const [type = "", indexStr] = key.split(":");
   const rank = METER_TYPE_ORDER.indexOf(type);
   return [rank === -1 ? METER_TYPE_ORDER.length : rank, Number(indexStr)];
 }
