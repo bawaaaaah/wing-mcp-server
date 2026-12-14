@@ -6,6 +6,7 @@ import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, normalizeMac, 
 import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
+import { POLICY_GLOBAL, POLICY_PENDING, ROUTE_IDENTIFYING, assertNever, refusedRoute, routedTo, type RouteDecision } from "./wing-bridge-route.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, unconfiguredConsoleRefusal, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
@@ -176,6 +177,43 @@ function routingKey(s: BridgeSettings): string {
   return JSON.stringify([s.defaultConsole ?? "A", s.profiles.map((p) => [p.id, p.match, p.console]), peerEndpointKey(s)]);
 }
 
+/** The status's `identity.profile`: undefined while identifying or pending, null when refused or under the global safes. */
+function statusProfile(route: RouteDecision): string | null | undefined {
+  switch (route.kind) {
+    case "identifying":
+      return undefined;
+    case "refused":
+      return null;
+    case "routed":
+      switch (route.policy.kind) {
+        case "pending":
+          return undefined;
+        case "global":
+          return null;
+        case "profile":
+          return route.policy.id;
+        default:
+          return assertNever(route.policy);
+      }
+    default:
+      return assertNever(route);
+  }
+}
+
+/** A RouteDecision in WingBridge.routeFor's legacy shape (`profile` present, undefined, while pending). */
+function toLegacyRoute(route: RouteDecision): BridgeRoute | BridgeRefusal | null {
+  switch (route.kind) {
+    case "identifying":
+      return null;
+    case "refused":
+      return { refuse: route.reason };
+    case "routed":
+      return { console: route.console, profile: statusProfile(route) };
+    default:
+      return assertNever(route);
+  }
+}
+
 function identityKey(client: { address: string; userAgent?: string }): string {
   return `${client.address}|${client.userAgent ?? ""}`;
 }
@@ -233,8 +271,8 @@ function newSide(id: BridgeConsole): ConsoleSide {
 }
 
 /**
- * Which console a client goes to, and under which profile (null: the global safes; undefined: not
- * identified yet, so its writes are refused — only while its console does not depend on who it is).
+ * The legacy shape of a routed RouteDecision (see WingBridge.routeFor): profile null for the global
+ * safes, undefined while the policy is pending.
  */
 export interface BridgeRoute {
   console: BridgeConsole;
@@ -568,35 +606,40 @@ export class WingBridge {
   }
 
   /**
-   * Which console a client goes to and under which profile, or why it is refused. With no device
+   * Which console a client goes to and under which policy, or why it is refused. With no device
    * profile, every client goes to the default console with the global safes. Otherwise the client is
    * identified — IP, model from its user agent, and MAC from the ARP table when a profile asks for
    * one — and its profile's console is used, or the default one when none matches.
    *
-   * When its console depends on who it is (some device is routed to console B) it is held (null:
-   * nothing of it goes anywhere) until it is identified; while a profile keys on MAC and its MAC is
-   * unknown, it is held for IDENTIFY_HOLD_MS and then refused — never sent to the default console,
-   * which could be the wrong one. With everything on one console, it goes there at once and only its
-   * profile waits (`profile: undefined`, writes refused meanwhile; an unknown MAC then means "no MAC").
+   * When its console depends on who it is (some device is routed to console B) it is held
+   * (`identifying`: nothing of it goes anywhere) until it is identified; while a profile keys on MAC
+   * and its MAC is unknown, it is held for IDENTIFY_HOLD_MS and then refused — never sent to the
+   * default console, which could be the wrong one. With everything on one console, it goes there at
+   * once and only its policy waits (`pending`, writes refused meanwhile; an unknown MAC then means
+   * "no MAC").
    */
-  routeFor(client: { address: string; userAgent?: string }): BridgeRoute | BridgeRefusal | null {
+  decideRoute(client: { address: string; userAgent?: string }): RouteDecision {
     const profiles = this.settings?.profiles ?? [];
     const fallback = this.settings?.defaultConsole ?? "A";
-    if (profiles.length === 0) return { console: fallback, profile: null };
+    if (profiles.length === 0) return routedTo(fallback, POLICY_GLOBAL);
     const routed = this.usesB();
     const identity = this.identify(client);
-    if (!identity) return routed ? null : { console: fallback, profile: undefined };
+    if (!identity) return routed ? ROUTE_IDENTIFYING : routedTo(fallback, POLICY_PENDING);
     if (routed && identity.mac === null && this.needsMac()) {
       const since = this.identities.get(identityKey(client))?.since ?? Date.now();
-      if (Date.now() - since < IDENTIFY_HOLD_MS) return null;
-      return {
-        refuse:
-          "MAC address unknown (not in this server's ARP table: another subnet, NAT or no arp tool) while a profile keyed on MAC decides its console: " +
+      if (Date.now() - since < IDENTIFY_HOLD_MS) return ROUTE_IDENTIFYING;
+      return refusedRoute(
+        "MAC address unknown (not in this server's ARP table: another subnet, NAT or no arp tool) while a profile keyed on MAC decides its console: " +
           "refused rather than served by the default console",
-      };
+      );
     }
     const profile = matchProfile(profiles, identity);
-    return profile ? { console: profile.console, profile: profile.id } : { console: fallback, profile: null };
+    return profile ? routedTo(profile.console, { kind: "profile", id: profile.id }) : routedTo(fallback, POLICY_GLOBAL);
+  }
+
+  /** decideRoute in its legacy shape: null while identifying, `{refuse}`, or `{console, profile}`. Kept until the tests use decideRoute. */
+  routeFor(client: { address: string; userAgent?: string }): BridgeRoute | BridgeRefusal | null {
+    return toLegacyRoute(this.decideRoute(client));
   }
 
   /**
@@ -605,11 +648,21 @@ export class WingBridge {
    * too while the client is being identified or is refused: its writes are refused, never let through.
    */
   policyFor(client: { address: string; userAgent?: string }, consoleId?: BridgeConsole): ClientPolicy | null {
-    const route = this.routeFor(client);
-    if (!route || "refuse" in route || route.profile === undefined) return null;
+    const route = this.decideRoute(client);
+    if (route.kind !== "routed") return null;
     if (consoleId && route.console !== consoleId) return null;
     const side = this.sides[route.console];
-    return route.profile ? (side.profilePolicies.get(route.profile) ?? null) : side.globalPolicy;
+    switch (route.policy.kind) {
+      case "pending":
+        return null;
+      case "global":
+        return side.globalPolicy;
+      case "profile":
+        // A profile with no policy built (yet): nothing passes, never the global safes instead.
+        return side.profilePolicies.get(route.policy.id) ?? null;
+      default:
+        return assertNever(route.policy);
+    }
   }
 
   private needsMac(): boolean {
@@ -698,10 +751,9 @@ export class WingBridge {
 
   private identityStatus(client: { address: string; userAgent?: string }): BridgeClientIdentityStatus {
     const identity = this.identify(client);
-    const route = this.routeFor(client);
+    const route = this.decideRoute(client);
     const model = identity?.model ?? parseDeviceModel(client.userAgent);
-    if (!route) return { mac: identity?.mac ?? null, model, profile: undefined };
-    return { mac: identity?.mac ?? null, model, profile: "refuse" in route ? null : route.profile };
+    return { mac: identity?.mac ?? null, model, profile: statusProfile(route) };
   }
 
   /**
@@ -811,10 +863,17 @@ export class WingBridge {
 
   /** Why a native tablet not tied to a console is held: being identified, or its console is not configured. */
   private nativeRouteError(session: { address: string; userAgent: string | null }): string | null {
-    const route = this.routeFor({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
-    if (!route) return null;
-    if ("refuse" in route) return route.refuse;
-    return route.console === "B" && !this.settings?.peerHost ? unconfiguredConsoleRefusal("B") : null;
+    const route = this.decideRoute({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
+    switch (route.kind) {
+      case "identifying":
+        return null;
+      case "refused":
+        return route.reason;
+      case "routed":
+        return route.console === "B" && !this.settings?.peerHost ? unconfiguredConsoleRefusal("B") : null;
+      default:
+        return assertNever(route);
+    }
   }
 
   async close(): Promise<void> {
@@ -915,10 +974,7 @@ export class WingBridge {
       safety: {
         hasSafes: () => this.hasRestrictions(),
         policyFor: (client, consoleId) => this.policyFor(client, consoleId),
-        routeFor: (client) => {
-          const route = this.routeFor(client);
-          return route && "console" in route ? { console: route.console } : route;
-        },
+        routeFor: (client) => this.decideRoute(client),
         walkTargets: (consoleId) => {
           const side = this.sides[consoleId];
           return [...new Set([side.globalPolicy, ...side.profilePolicies.values()].flatMap((policy) => policy.walkPatterns()))];
@@ -998,10 +1054,7 @@ export class WingBridge {
       consoleHost: settings.consoleHost,
       consolePort: settings.consoleOscPort,
       peer: this.peerOscEndpoint(),
-      routeFor: (client) => {
-        const route = this.routeFor(client);
-        return route && "console" in route ? { console: route.console } : route;
-      },
+      routeFor: (client) => this.decideRoute(client),
       getPolicy: (client, consoleId) => this.policyFor(client, consoleId),
       onBlocked: (blocked) => this.noteBlocked(blocked),
     });

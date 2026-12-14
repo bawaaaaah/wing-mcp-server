@@ -38,7 +38,8 @@ import {
 import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "./wing-native-node-map.js";
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
-import { unconfiguredConsoleRefusal, type ConsoleId } from "./wing-config.js";
+import type { ConsoleId } from "./wing-config.js";
+import { assertNever, requireConfigured, routedTo, transportRouteOf, type LegacyTransportRoute, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage } from "./wing-errors.js";
 
 const METER_CHANNEL_ID = 3;
@@ -92,11 +93,8 @@ export interface NativeEndpoint {
   port: number;
 }
 
-/**
- * Which console serves a tablet, or why none may: `refuse` closes it (console not configured, ...).
- * Never a fallback to another console.
- */
-export type NativeRoute = { console: NativeConsoleId } | { refuse: string };
+/** The legacy shape of a tablet's route (`null` while identifying); routeFor may still return it. */
+export type NativeRoute = Exclude<LegacyTransportRoute, null>;
 
 /** What decides which writes are refused. Owned by the bridge; may change at any time. */
 export interface NativeSafety {
@@ -110,10 +108,11 @@ export interface NativeSafety {
   /** Node patterns to map on `console` before writes are allowed: "/ch/5/**", "/ch/*\/send/3/**", ... */
   walkTargets(console: NativeConsoleId): string[];
   /**
-   * The console this tablet goes to, null while it is being identified (nothing of it goes upstream
-   * meanwhile). Absent: every tablet goes to console A.
+   * The console this tablet goes to, `identifying` while it is being identified (nothing of it goes
+   * upstream meanwhile), or `refused` (it is let go). Never a fallback to another console. Absent:
+   * every tablet goes to console A.
    */
-  routeFor?(client: NativeClientInfo): NativeRoute | null;
+  routeFor?(client: NativeClientInfo): TransportRoute | NativeRoute | null;
 }
 
 /** Per-tablet meter handling (channel 3); the bridge's meter fan-out provides it. */
@@ -1095,24 +1094,29 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     for (const session of [...this.sessions]) {
       if (!session.lane) continue;
       const route = this.routeOf(session);
-      if (route === null) continue;
-      if ("refuse" in route) {
-        this.noteSessionError(session, route.refuse);
-        session.close();
-      } else if (route.console !== session.lane.consoleId) {
-        this.noteSessionError(session, `now routed to console ${route.console}: disconnected so it reconnects there`);
-        session.close();
+      switch (route.kind) {
+        case "identifying":
+          break;
+        case "refused":
+          this.noteSessionError(session, route.reason);
+          session.close();
+          break;
+        case "routed":
+          if (route.console !== session.lane.consoleId) {
+            this.noteSessionError(session, `now routed to console ${route.console}: disconnected so it reconnects there`);
+            session.close();
+          }
+          break;
+        default:
+          assertNever(route);
       }
     }
   }
 
-  private routeOf(session: NativeSession): NativeRoute | null {
-    const route = this.opts.safety.routeFor ? this.opts.safety.routeFor(session.client) : { console: "A" as const };
-    if (route === null || "refuse" in route) return route;
-    if (this.lanes[route.console].endpointKey() === null) {
-      return { refuse: unconfiguredConsoleRefusal(route.console) };
-    }
-    return route;
+  /** The tablet's route; one to a console with no address is refused, never sent to the other console. */
+  private routeOf(session: NativeSession): TransportRoute {
+    const route = this.opts.safety.routeFor ? transportRouteOf(this.opts.safety.routeFor(session.client)) : routedTo("A");
+    return requireConfigured(route, (consoleId) => this.lanes[consoleId].endpointKey() !== null);
   }
 
   private accept(link: TabletLink): void {
@@ -1142,25 +1146,30 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   private routeSession(session: NativeSession, since: number): void {
     if (session.closed) return;
     const route = this.routeOf(session);
-    if (route === null) {
-      if (Date.now() - since > this.timing.identifyTimeoutMs) {
-        this.noteSessionError(session, "could not be identified in time");
-        session.close();
+    switch (route.kind) {
+      case "identifying": {
+        if (Date.now() - since > this.timing.identifyTimeoutMs) {
+          this.noteSessionError(session, "could not be identified in time");
+          session.close();
+          return;
+        }
+        const timer = setTimeout(() => {
+          this.routeTimers.delete(timer);
+          this.routeSession(session, since);
+        }, ROUTE_RETRY_MS);
+        timer.unref?.();
+        this.routeTimers.add(timer);
         return;
       }
-      const timer = setTimeout(() => {
-        this.routeTimers.delete(timer);
-        this.routeSession(session, since);
-      }, ROUTE_RETRY_MS);
-      timer.unref?.();
-      this.routeTimers.add(timer);
-      return;
-    }
-    if ("refuse" in route) {
-      // Fail closed: never served by the other console instead.
-      this.noteSessionError(session, route.refuse);
-      session.close();
-      return;
+      case "refused":
+        // Fail closed: never served by the other console instead.
+        this.noteSessionError(session, route.reason);
+        session.close();
+        return;
+      case "routed":
+        break;
+      default:
+        assertNever(route);
     }
     const lane = this.lanes[route.console];
     // Its console moved while its lane was idle: the old map says nothing about the new one.
