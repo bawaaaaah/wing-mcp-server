@@ -559,7 +559,7 @@ export interface WingSyncStatus {
 export interface WingSyncEngineOptions {
   /** How long changes to one strip are gathered before being written. Default 30 ms. */
   debounceMs?: number;
-  /** Paths per console whose last known value is remembered (oldest dropped first). Default SYNC_KNOWN_MAX. */
+  /** Paths per console whose last known value, last change/push/write/ack times are remembered (oldest dropped first). Default SYNC_KNOWN_MAX (12,852 paths exist: catalog templates x strips). */
   maxKnownPaths?: number;
   /** How long, after its ack, a written value is recognised as our own echo. Default 800 ms. */
   echoWindowMs?: number;
@@ -1543,8 +1543,8 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     if (!resolved) return;
     const { strip, key } = resolved;
     const tick = ++this.changeClock;
-    this.sides[side].changedAt.set(change.path, tick);
-    this.sides[side].pushedTime.set(change.path, at);
+    setBounded(this.sides[side].changedAt, change.path, tick, this.maxKnownPaths);
+    setBounded(this.sides[side].pushedTime, change.path, at, this.maxKnownPaths);
     const edge = edgeFrom(side);
     if (!strip.edges.includes(edge)) return;
     if (this.inFlight(side, change.path)) {
@@ -1958,7 +1958,12 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     const srcPath = keyPath(stripBase(strip.kind, from === "A" ? strip.a : strip.b), key);
     if (!isWritableKey(srcPath, key)) return;
     const value = this.sides[from].known.get(srcPath);
-    if (value === undefined) return;
+    if (value === undefined) {
+      // What the master holds is not known any more (forgotten, evicted): the key was paused and
+      // nothing carries it now, so the consoles may differ.
+      this.flagResync(other(from), "paused-key");
+      return;
+    }
     this.enqueue(from, strip, key, value, ++this.changeClock);
   }
 
@@ -2162,7 +2167,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       const open = state.open.get(path);
       if (open) open.add(entry);
       else state.open.set(path, new Set([entry]));
-      state.writtenAt.set(path, tick);
+      setBounded(state.writtenAt, path, tick, this.maxKnownPaths);
       out.push({ path, entry, tick });
     }
     return out;
@@ -2181,7 +2186,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     for (const { path, entry, tick } of remembered) {
       entry.at = now;
       this.closeWrite(target, path, entry);
-      state.ackedTime.set(path, { at: now, value: entry.value });
+      setBounded(state.ackedTime, path, { at: now, value: entry.value }, this.maxKnownPaths);
       // Its echo (or the console's own take on it) already came and set what the console holds.
       const consumed = !state.written.get(path)?.includes(entry);
       if (entry.disturbed || (state.changedAt.get(path) ?? 0) > tick) {
@@ -2222,7 +2227,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       entry.at = now;
       entry.uncertain = true;
       this.closeWrite(target, path, entry);
-      this.sides[target].ackedTime.set(path, { at: now, value: entry.value });
+      setBounded(this.sides[target].ackedTime, path, { at: now, value: entry.value }, this.maxKnownPaths);
       this.sides[target].known.delete(path);
     }
   }

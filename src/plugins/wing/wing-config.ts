@@ -201,12 +201,17 @@ export function peerHostDanger(host: string): string | null {
  * kept as it is and reported as a warning, since a resolver may still know it.
  */
 export function peerHostFormatProblem(host: string): string | null {
-  if (host === "" || net.isIP(host)) return null;
+  if (host === "") return null;
+  if (net.isIPv6(host)) return `peerHost "${host}" is an IPv6 address: the OSC sockets are IPv4 only, so use the console's IPv4 address or a hostname.`;
+  if (net.isIP(host)) return null;
   const name = host.endsWith(".") ? host.slice(0, -1) : host;
   const bad = (): string =>
     `peerHost "${host.slice(0, 80)}" is not a valid hostname or IP address (letters, digits, '-' and '_' in labels of at most 63 characters, separated by single dots).`;
-  if (name.length === 0 || !name.split(".").every((label) => PEER_HOST_LABEL.test(label))) return bad();
-  return /^[0-9.]+$/.test(name) ? bad() : null;
+  const labels = name.split(".");
+  if (name.length === 0 || !labels.every((label) => PEER_HOST_LABEL.test(label))) return bad();
+  // A name whose last label is a number (or 0x...) is read as an IPv4 address by a resolver
+  // ("300.1.1.1", "0x7f.1"), never as a name.
+  return /^(?:0x[0-9a-f]*|[0-9]+)$/i.test(labels.at(-1) ?? "") ? bad() : null;
 }
 
 const WingSyncConfigObject = z.object({
@@ -256,10 +261,28 @@ export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx)
 });
 export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 
-/** Trimmed, lower-cased, no trailing dot, and every spelling of this machine ("localhost", 127.0.0.1, ::1) as one. */
+/**
+ * Trimmed, lower-cased, no trailing dot, no brackets, an IPv6 address in its one compressed form,
+ * "::ffff:a.b.c.d" (as URL spells it, ::ffff:7f00:1, too) as "a.b.c.d", and every spelling of this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1"
+ * and "localhost.localdomain" included) as one.
+ */
 function canonicalHost(host: string): string {
-  const name = host.trim().toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
-  return name === "localhost" || name === "127.0.0.1" || name === "::1" || name === "::ffff:127.0.0.1" ? "loopback" : name;
+  let name = host.trim().toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
+  if (net.isIPv6(name)) {
+    try {
+      name = new URL(`http://[${name}]`).hostname.replace(/^\[(.*)\]$/, "$1");
+    } catch {
+      // keep it as typed
+    }
+  }
+  // URL turns "::ffff:127.0.0.1" into "::ffff:7f00:1": the mapped form of an IPv4 address, too.
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(name);
+  if (mapped) {
+    const hi = parseInt(mapped[1] as string, 16);
+    const lo = parseInt(mapped[2] as string, 16);
+    name = `${Math.floor(hi / 256)}.${hi % 256}.${Math.floor(lo / 256)}.${lo % 256}`;
+  }
+  return LOCAL_HOSTS.has(name) ? "loopback" : name;
 }
 
 /**
@@ -285,7 +308,7 @@ export function defaultSyncConfig(): WingSyncConfig {
   return WingSyncConfigSchema.parse({});
 }
 
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"]);
+const LOCAL_HOSTS = new Set(["localhost", "localhost.localdomain", "127.0.0.1", "::1", "0.0.0.0"]);
 
 export const WingConfigSchema = z
   .object({

@@ -1913,15 +1913,59 @@ describe("wing sync: what attach() and stop() forget (characterization)", () => 
 });
 
 describe("wing sync: memories are bounded", () => {
-  it("known keeps at most maxKnownPaths per console, newest first, and the engine keeps working", async () => {
-    const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 8 });
-    for (let n = 1; n <= 40; n++) A.push(`/ch/${n}/fdr`, -n);
-    const known = (engine as unknown as { sides: { A: { known: Map<string, unknown> } } }).sides.A.known;
-    expect(known.size).to.equal(8);
-    expect([...known.keys()].at(-1)).to.equal("/ch/40/fdr");
+  const maps = (engine: WingSyncEngine, side: "A" | "B") =>
+    (engine as unknown as { sides: Record<"A" | "B", Record<string, Map<string, unknown>>> }).sides[side] as Record<string, Map<string, unknown>>;
+
+  it("known keeps exactly the newest maxKnownPaths, a re-set path counts as newest, and the engine keeps working", async () => {
+    const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 4 });
+    for (let n = 1; n <= 4; n++) A.push(`/ch/${n}/fdr`, -n);
+    A.push("/ch/1/fdr", -11); // refreshed: now the newest
+    A.push("/ch/5/fdr", -5); // evicts the oldest, ch 2
+    expect([...maps(engine, "A").known.keys()]).to.deep.equal(["/ch/3/fdr", "/ch/4/fdr", "/ch/1/fdr", "/ch/5/fdr"]);
+    for (let n = 6; n <= 40; n++) A.push(`/ch/${n}/fdr`, -n);
+    expect([...maps(engine, "A").known.keys()]).to.deep.equal([37, 38, 39, 40].map((n) => `/ch/${n}/fdr`));
+    for (const name of ["changedAt", "pushedTime"]) expect(maps(engine, "A")[name]?.size, name).to.equal(4);
     B.operator("/ch/1/fdr", -20);
     await wait(30);
     expect(A.state.get("/ch/1/fdr"), "sync still carries after eviction").to.equal(-20);
+    engine.stop();
+  });
+
+  it("the maps an ack and a move fill are bounded too (known by the ack, changedAt, pushedTime, writtenAt, ackedTime)", async () => {
+    const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 5 });
+    A.echo = false; // A's known is then filled by the acks alone
+    for (let n = 1; n <= 12; n++) B.operator(`/ch/${n}/fdr`, -n);
+    await wait(80);
+    for (const name of ["known", "changedAt", "pushedTime", "writtenAt", "ackedTime"]) {
+      expect(maps(engine, "A")[name]?.size, `A.${name}`).to.be.at.most(5);
+      expect(maps(engine, "B")[name]?.size, `B.${name}`).to.be.at.most(5);
+    }
+    expect(maps(engine, "A").known.size, "A's known filled by the acks of the carried writes").to.equal(5);
+    expect(A.state.get("/ch/12/fdr")).to.equal(-12);
+    expect(B.state.size).to.equal(12);
+    engine.stop();
+  });
+
+  it("maxKnownPaths below 1 is read as 1", () => {
+    const { engine, A } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 0 });
+    A.push("/ch/1/fdr", -1);
+    A.push("/ch/2/fdr", -2);
+    expect([...maps(engine, "A").known.keys()]).to.deep.equal(["/ch/2/fdr"]);
+    engine.stop();
+  });
+
+  it("a paused key whose master value was forgotten flags a resync instead of staying silent", async () => {
+    const { engine } = setup({ master: "B", scopes: ["fader"], syncAll: true });
+    const internals = engine as unknown as { pausedKeys: Map<string, { until: number; timer: NodeJS.Timeout }>; endPause(id: string): void };
+    internals.pausedKeys.set("ch:1|fdr", { until: 0, timer: setTimeout(() => undefined, 1) });
+    const sides = (engine as unknown as { sides: Record<"A" | "B", { needsResync: boolean }> }).sides;
+    sides.A.needsResync = false;
+    sides.B.needsResync = false;
+    expect((await engine.status({ compare: false })).needsResync).to.equal(false);
+    internals.endPause("ch:1|fdr");
+    const status = await engine.status({ compare: false });
+    expect(status.needsResync).to.equal(true);
+    expect(status.resyncReason).to.equal("paused-key");
     engine.stop();
   });
 

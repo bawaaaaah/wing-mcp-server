@@ -94,7 +94,7 @@ describe("console source filtering", () => {
     }
   });
 
-  it("port drops name the expected port and do not use up the foreign-address warning slots", () => {
+  it("port drops name the expected port, take one slot per address, and leave the foreign-address slots alone", () => {
     const lines: string[] = [];
     const original = console.warn;
     console.warn = (...args: unknown[]) => void lines.push(args.join(" "));
@@ -102,8 +102,11 @@ describe("console source filtering", () => {
       const reportPort = createPortDropReporter("t", "10.0.0.1", 2223);
       const reportAddress = createDropReporter("t", "10.0.0.1");
       for (let port = 40000; port < 40100; port++) reportPort("10.0.0.1", port);
+      expect(lines, "100 ports of one address: one line").to.have.length(1);
+      expect(lines[0]).to.include("OSC port 2223").and.include("10.0.0.1:40000");
+      for (let host = 2; host < 60; host++) reportPort(`10.0.1.${host}`, 5000);
+      expect(lines, "20 addresses at most").to.have.length(20);
       reportAddress("10.0.0.9");
-      expect(lines.filter((l) => l.includes("2223"))).to.have.length(20);
       expect(lines.some((l) => l.includes("10.0.0.9"))).to.equal(true);
     } finally {
       console.warn = original;

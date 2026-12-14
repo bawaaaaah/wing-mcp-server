@@ -774,7 +774,7 @@ export class WingOscClient extends EventEmitter {
     // so a datagram from another port of its address (another process on that host, or a second
     // device behind the same NAT) is not the console. Not assumed by default: a console, a relay or
     // a NAT that answers from another port would otherwise go unheard.
-    if (this.strictSourcePort && info && typeof info.port === "number" && info.port !== this.remotePort) {
+    if (this.strictSourcePort && info && info.port !== this.remotePort) {
       this.reportPortDrop(info.address, info.port);
       return;
     }

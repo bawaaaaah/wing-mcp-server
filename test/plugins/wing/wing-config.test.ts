@@ -26,10 +26,12 @@ describe("WingSyncConfigSchema", () => {
   });
 
   it("flags a malformed name as a format problem (refused when new, only warned about when stored)", () => {
-    for (const bad of ["-lead.lan", "trail-.lan", "a..b", "x".repeat(64) + ".lan", "300.1.1.1"]) {
+    for (const bad of ["-lead.lan", "trail-.lan", "a..b", "x".repeat(64) + ".lan", "300.1.1.1", "0x7f.1", "1.2.3.0x4", "wing.12"]) {
       expect(peerHostFormatProblem(bad), bad).to.match(/not a valid hostname/);
     }
-    for (const good of ["wing_b.lan", "wing-b.local.", "10.0.0.2", "fe80::1", "b", ""]) expect(peerHostFormatProblem(good), good).to.equal(null);
+    expect(peerHostFormatProblem("fe80::1")).to.match(/IPv6.*IPv4 only/);
+    expect(peerHostFormatProblem("::1")).to.match(/IPv6/);
+    for (const good of ["wing_b.lan", "wing-b.local.", "10.0.0.2", "b", "0x7f.example", ""]) expect(peerHostFormatProblem(good), good).to.equal(null);
   });
 
   it("keeps a stored peerHost that is only malformed, with sync as stored (no repair, no issue)", () => {
@@ -46,10 +48,15 @@ describe("WingSyncConfigSchema", () => {
     for (const [host, peer] of [
       ["127.0.0.1", "localhost"], ["localhost", "127.0.0.1"], ["LocalHost", "127.0.0.1"], ["::1", "localhost"],
       ["Wing-A.local", "wing-a.LOCAL."], ["wing-a.local.", "WING-A.local"],
+      ["127.0.0.1", "::ffff:127.0.0.1"], ["::ffff:127.0.0.1", "localhost"], ["[::1]", "localhost"], ["localhost", "0:0:0:0:0:0:0:1"],
+      ["0.0.0.0", "localhost"], ["localhost.localdomain", "127.0.0.1"], ["10.0.0.5", "::ffff:10.0.0.5"], ["::ffff:10.0.0.5", "10.0.0.5"],
+      ["fe80::1", "FE80:0:0:0:0:0:0:1"],
     ] as const) {
       expect(syncPeerHostClash(host, on(peer)), `${host} vs ${peer}`).to.match(/must differ/);
     }
     expect(syncPeerHostClash("127.0.0.1", on("127.0.0.2"))).to.equal(null);
+    expect(syncPeerHostClash("::1", on("::2"))).to.equal(null);
+    expect(syncPeerHostClash("[::1]", on("[::2]"))).to.equal(null);
     expect(syncPeerHostClash("10.0.0.1", on("10.0.0.2"))).to.equal(null);
     // Two simulators on one machine: same host, different OSC ports.
     expect(syncPeerHostClash("127.0.0.1", on("localhost", 2224), 2223)).to.equal(null);
