@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { decodeMeterFrames, decodeRtaBands, type MeterReading, type MetersAck, type MetersWireFrame, type RtaWireFrame } from "./live-codec.js";
 import { liveConnection, type LiveChannel, type LiveStatus } from "./liveSocket.js";
 import { PaintSignal } from "../components/paint-signal.js";
@@ -69,15 +69,19 @@ function mergeStrips(all: unknown[]): unknown {
 export function useStripMeters(strips: StripRef[] | "all" | null, onReadings: (readings: MeterReading[]) => void): void {
   const onReadingsRef = useRef(onReadings);
   onReadingsRef.current = onReadings;
+  // The latest strips, read by the effect below when `key` changes (see the comment there).
+  const stripsRef = useRef(strips);
+  stripsRef.current = strips;
   const key = strips === null ? null : strips === "all" ? "all" : strips.map((s) => `${s.type}:${s.index}`).sort().join(",");
 
   useEffect(() => {
-    if (key === null || strips === null) return;
-    const wanted = strips === "all" ? null : new Set(strips.map((s) => `${s.type}:${s.index}`));
+    const subscribed = stripsRef.current;
+    if (key === null || subscribed === null) return;
+    const wanted = subscribed === "all" ? null : new Set(subscribed.map((s) => `${s.type}:${s.index}`));
     return liveConnection("stream").subscribe(
       "wing:meters",
       {
-        params: strips,
+        params: subscribed,
         onEvent: (data, ack) => {
           if (!ack) return;
           const readings = decodeMeterFrames(data as MetersWireFrame, ack as MetersAck);
@@ -87,7 +91,7 @@ export function useStripMeters(strips: StripRef[] | "all" | null, onReadings: (r
       mergeStrips,
     );
     // Keyed on `key`, which captures `strips`' content: the array itself is usually a fresh literal
-    // on every render, and re-subscribing on each one would churn the wire.
+    // on every render, and re-subscribing on each one would churn the wire (hence the ref).
   }, [key]);
 }
 
@@ -101,7 +105,7 @@ export interface RtaFrame {
  * it (a canvas) is told through `signal` and reads the latest frame, without a React render per
  * frame. `hasData` flips once, when the first frame arrives.
  */
-export function useRta(): { frameRef: MutableRefObject<RtaFrame | null>; signal: PaintSignal; hasData: boolean } {
+export function useRta(): { frameRef: RefObject<RtaFrame | null>; signal: PaintSignal; hasData: boolean } {
   const frameRef = useRef<RtaFrame | null>(null);
   const [signal] = useState(() => new PaintSignal());
   const [hasData, setHasData] = useState(false);

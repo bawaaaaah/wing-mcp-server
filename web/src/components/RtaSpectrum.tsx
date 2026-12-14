@@ -1,10 +1,10 @@
-import { useEffect, useRef, type JSX, type MutableRefObject } from "react";
+import { useEffect, useRef, type JSX, type RefObject } from "react";
 import type { RtaFrame } from "../api/useLive.js";
 import { schedulePaints, type PaintSignal } from "./paint-signal.js";
 
 interface RtaSpectrumProps {
   /** Updated ~20 times a second by useRta(), which then notifies `signal`. */
-  frameRef: MutableRefObject<RtaFrame | null>;
+  frameRef: RefObject<RtaFrame | null>;
   signal: PaintSignal;
   min?: number;
   max?: number;

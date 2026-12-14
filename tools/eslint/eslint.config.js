@@ -183,9 +183,8 @@ export default tseslint.config(
     rules: {
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
-      // React 19 deprecated MutableRefObject and FormEvent, still used in four places of the
-      // dashboard: a warning until they are replaced.
-      "@typescript-eslint/no-deprecated": "warn",
+      "@typescript-eslint/no-deprecated": "error",
+      "@typescript-eslint/switch-exhaustiveness-check": "error",
     },
   },
   {

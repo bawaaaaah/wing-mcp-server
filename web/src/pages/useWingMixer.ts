@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useLiveTopic } from "../api/useLive.js";
 import {
   MIXER_STATE_QUERY_KEY,
@@ -191,8 +191,11 @@ export function useWingMixer(): UseWingMixerResult {
   // entry: the console does not push back the dashboard's own writes, so a change made in one view
   // would otherwise never reach the other.
   const state = query.data;
-  const setState = (update: (prev: WingMixerState | undefined) => WingMixerState | undefined) =>
-    queryClient.setQueryData<WingMixerState>(MIXER_STATE_QUERY_KEY, update);
+  const setState = useCallback(
+    (update: (prev: WingMixerState | undefined) => WingMixerState | undefined) =>
+      queryClient.setQueryData<WingMixerState>(MIXER_STATE_QUERY_KEY, update),
+    [queryClient],
+  );
 
   // Changes pushed while the connection was down were never seen: reload rather than drift.
   const reload = () => void query.refetch();
@@ -216,7 +219,7 @@ export function useWingMixer(): UseWingMixerResult {
     if (!state || early.current.length === 0) return;
     const changes = early.current.splice(0);
     setState((prev) => (prev ? changes.reduce(applyParamChange, prev) : prev));
-  }, [state]);
+  }, [state, setState]);
 
   function setChannelLocal(index: number, patch: Partial<WingChannelStrip>) {
     setState((prev) => (prev ? { ...prev, channels: patchByIndex(prev.channels, index, patch) } : prev));

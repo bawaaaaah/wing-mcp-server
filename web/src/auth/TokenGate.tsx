@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode, type JSX } from "react";
+import { useEffect, useState, type SyntheticEvent, type ReactNode, type JSX } from "react";
 import { ApiError, apiFetch } from "../api/client.js";
 import { describePasskeyError, passkeySignInAvailable, signInWithPasskey } from "./passkeys.js";
 import { getToken, onTokenChange, setToken } from "./token-store.js";
@@ -80,7 +80,7 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
     }
   }
 
-  function handleSubmit(event: FormEvent): void {
+  function handleSubmit(event: SyntheticEvent): void {
     event.preventDefault();
     setFormError(null);
     const trimmed = inputValue.trim();

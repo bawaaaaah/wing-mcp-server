@@ -70,7 +70,8 @@ export function ContextMenu({
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    rows(menuRef.current)[0]?.[0]?.focus({ preventScroll: true });
+    const menu = menuRef.current;
+    rows(menu)[0]?.[0]?.focus({ preventScroll: true });
 
     const close = () => onCloseRef.current();
     const onPointerDown = (event: PointerEvent) => {
@@ -90,7 +91,7 @@ export function ContextMenu({
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
       // Back to the row (or button) it was opened from, unless something else took focus since.
-      if (opener && (document.activeElement === document.body || menuRef.current?.contains(document.activeElement))) opener.focus();
+      if (opener && (document.activeElement === document.body || menu?.contains(document.activeElement))) opener.focus();
     };
   }, []);
 
