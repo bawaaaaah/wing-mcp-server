@@ -235,4 +235,14 @@ describe("WingBridgeOsc with two consoles (apps routed to A or B)", () => {
     expect(mockB.getParam("/ch/3/fdr")).to.not.equal(-9);
     expect(blocked[0]?.reason).to.match(/not configured/);
   });
+
+  it("keeps the sources of the last peer when an earlier peer's name resolves after it", async () => {
+    await startBridge(null);
+    const sourcesOfB = () => (bridge as unknown as { consoleSources: Record<OscConsoleId, Set<string> | null> }).consoleSources.B;
+    // "localhost" goes through a DNS lookup; an IP literal answers at once, so the first call ends last.
+    const slow = bridge.setPeer({ host: "localhost", port: portB });
+    const fast = bridge.setPeer({ host: "127.0.0.2", port: portB });
+    await Promise.all([slow, fast]);
+    expect([...(sourcesOfB() ?? [])]).to.deep.equal(["127.0.0.2"]);
+  });
 });

@@ -230,7 +230,10 @@ export class WingBridgeOsc {
     const next = peer?.host ? peer : null;
     if (endpointKey(next) === endpointKey(this.endpoints.B)) return;
     this.endpoints.B = next;
-    this.consoleSources.B = next ? await resolveConsoleSources(next.host) : null;
+    const sources = next ? await resolveConsoleSources(next.host) : null;
+    // A later call moved B again while this name resolved: its sources (and its closing) win.
+    if (this.endpoints.B !== next) return;
+    this.consoleSources.B = sources;
     for (const client of this.clients.values()) {
       if (client.console === "B") this.closeUpstream(client);
     }
@@ -238,7 +241,11 @@ export class WingBridgeOsc {
 
   async start(): Promise<void> {
     this.consoleSources.A = await resolveConsoleSources(this.opts.consoleHost);
-    if (this.endpoints.B) this.consoleSources.B = await resolveConsoleSources(this.endpoints.B.host);
+    const peer = this.endpoints.B;
+    if (peer) {
+      const sources = await resolveConsoleSources(peer.host);
+      if (this.endpoints.B === peer) this.consoleSources.B = sources;
+    }
     const socket = dgram.createSocket("udp4");
     await new Promise<void>((resolve, reject) => {
       socket.once("error", reject);
