@@ -10,7 +10,8 @@ import osc from "osc";
 import type { OscArgument } from "osc";
 import { MacResolver } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { MAX_SESSIONS_PER_ADDRESS, WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
-import { WingBridgeOsc, type OscRoute } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { WingBridgeOsc } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { POLICY_GLOBAL, POLICY_PENDING, ROUTE_IDENTIFYING, routedTo, type TransportRoute } from "../../../src/plugins/wing/wing-bridge-route.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { WingBridge, bridgeRoutingChangesNeedingConfirm, routingViewOfConfig, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingConfigSchema, emptyBridgeSafes, type BridgeProfile, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
@@ -124,14 +125,15 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
     it("holds a device whose MAC decides its console while ARP knows nothing, then refuses it — never the default console", async () => {
       const bridge = bridgeWith(() => "");
       await bridge.configure(settings(macOnB));
-      expect(bridge.routeFor({ address: "10.0.0.21" })).to.equal(null);
+      expect(bridge.decideRoute({ address: "10.0.0.21" }).kind).to.equal("identifying");
       await sleep(5);
-      expect(bridge.routeFor({ address: "10.0.0.21" })).to.equal(null);
+      expect(bridge.decideRoute({ address: "10.0.0.21" }).kind).to.equal("identifying");
       expect(bridge.policyFor({ address: "10.0.0.21" })).to.equal(null);
       const t0 = realNow();
       Date.now = () => t0 + 6000;
-      const route = bridge.routeFor({ address: "10.0.0.21" });
-      expect(route).to.have.property("refuse").that.matches(/MAC address unknown/);
+      const route = bridge.decideRoute({ address: "10.0.0.21" });
+      expect(route.kind).to.equal("refused");
+      expect(route).to.have.property("reason").that.matches(/MAC address unknown/);
       expect(bridge.policyFor({ address: "10.0.0.21" }, "A")).to.equal(null);
       await bridge.close();
     });
@@ -140,15 +142,15 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       let answer = "? (10.0.0.21) at aa:bb:cc:00:00:01 [ether] on eth0";
       const bridge = bridgeWith(() => answer);
       await bridge.configure(settings(macOnB));
-      bridge.routeFor({ address: "10.0.0.21" });
+      bridge.decideRoute({ address: "10.0.0.21" });
       await sleep(5);
-      expect(bridge.routeFor({ address: "10.0.0.21" })).to.deep.equal({ console: "B", profile: "mon" });
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
       const t0 = realNow();
       Date.now = () => t0 + 61_000;
       answer = "? (10.0.0.21) at <incomplete> on eth0";
-      bridge.routeFor({ address: "10.0.0.21" });
+      bridge.decideRoute({ address: "10.0.0.21" });
       await sleep(5);
-      expect(bridge.routeFor({ address: "10.0.0.21" })).to.deep.equal({ console: "B", profile: "mon" });
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
       expect(bridge.policyFor({ address: "10.0.0.21" }, "B")).to.not.equal(null);
       await bridge.close();
     });
@@ -156,10 +158,10 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
     it("with one console, routes at once while identifying (only writes wait) and uses the global safes when the MAC is unknown", async () => {
       const bridge = bridgeWith(() => "");
       await bridge.configure(settings([profile({ id: "mine", match: { mac: "aa:bb:cc:00:00:01" } })]));
-      expect(bridge.routeFor({ address: "10.0.0.21" })).to.deep.equal({ console: "A", profile: undefined });
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("A", POLICY_PENDING));
       expect(bridge.policyFor({ address: "10.0.0.21" })).to.equal(null);
       await sleep(5);
-      expect(bridge.routeFor({ address: "10.0.0.21" })).to.deep.equal({ console: "A", profile: null });
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("A", POLICY_GLOBAL));
       await bridge.close();
     });
 
@@ -169,7 +171,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       let rechecks = 0;
       const fake = { recheckRoutes: () => (rechecks += 1), close: async () => undefined, stop: async () => undefined, getStatus: () => ({ sessions: [] }) };
       Object.assign(bridge as unknown as Record<string, unknown>, { osc: fake, native: fake });
-      bridge.routeFor({ address: "10.0.0.21" });
+      bridge.decideRoute({ address: "10.0.0.21" });
       await sleep(5);
       expect(rechecks).to.equal(2);
       Object.assign(bridge as unknown as Record<string, unknown>, { osc: null, native: null });
@@ -197,7 +199,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       const A = await udp();
       const B = await udp();
       const app = await udp();
-      let route: OscRoute | null = { console: "A" };
+      let route: TransportRoute = routedTo("A");
       const bridge = new WingBridgeOsc({
         port: 0,
         bindAddress: "127.0.0.1",
@@ -211,7 +213,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       try {
         app.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
         await waitFor(() => bridge.getClients().length === 1, 1000, "subscribed");
-        route = { console: "B" };
+        route = routedTo("B");
         bridge.recheckRoutes();
         expect(bridge.getClients()[0].console).to.equal("B");
         bridge.handleConsolePush("/ch/1/$fdr", [{ type: "f", value: -3 }], "A");
@@ -228,7 +230,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       const A = await udp();
       const B = await udp();
       const app = await udp();
-      let route: OscRoute | null = { console: "A" };
+      let route: TransportRoute = routedTo("A");
       const bridge = new WingBridgeOsc({
         port: 0,
         bindAddress: "127.0.0.1",
@@ -243,7 +245,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       try {
         app.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
         await waitFor(() => bridge.getClients().length === 1, 1000, "subscribed");
-        route = null;
+        route = ROUTE_IDENTIFYING;
         app.sock.send(msg("/ch/1/fdr", [{ type: "f", value: 0 }]), bridge.port, "127.0.0.1");
         await sleep(80);
         bridge.handleConsolePush("/ch/2/$fdr", [{ type: "f", value: -3 }], "A");
@@ -306,7 +308,7 @@ while True:
         peerEndpoint: () => ({ host: "127.0.0.1", port: portB }),
         listenPort: 0,
         bindAddress: "127.0.0.1",
-        safety: { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => ({ console: "B" }) },
+        safety: { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => routedTo("B") },
       });
       let tablet: NativeTestClient | null = null;
       try {
@@ -354,7 +356,7 @@ while True:
         peerEndpoint: () => peer,
         listenPort: 0,
         bindAddress: "127.0.0.1",
-        safety: { hasSafes: () => true, policyFor: () => pol, walkTargets: () => ["/ch/1/**"], routeFor: () => ({ console: "B" }) },
+        safety: { hasSafes: () => true, policyFor: () => pol, walkTargets: () => ["/ch/1/**"], routeFor: () => routedTo("B") },
         timing: { readbackDelayMs: 20, snapbackDelayMs: 20, upstreamLingerMs: 50 },
       });
       await proxy.start();

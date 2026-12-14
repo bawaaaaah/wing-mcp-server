@@ -6,7 +6,8 @@
 import { expect } from "chai";
 import osc from "osc";
 import type { OscArgument, OscMessage, UDPPort } from "osc";
-import { WingBridgeOsc, type BridgeBlockedWrite, type OscConsoleId, type OscRoute } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { WingBridgeOsc, type BridgeBlockedWrite, type OscConsoleId } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { ROUTE_IDENTIFYING, routedTo, type TransportRoute } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { buildSafeRules, policyFromRules } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 import { WingOscClient, type WingSubscriptionHandle } from "../../../src/plugins/wing/wing-osc-client.js";
@@ -74,7 +75,7 @@ describe("WingBridgeOsc with two consoles (apps routed to A or B)", () => {
   let appA: TestApp;
   let appB: TestApp;
   /** Routes by the app's reply port; apps not listed go to A. */
-  let routes: Map<number, OscRoute | null>;
+  let routes: Map<number, TransportRoute>;
   /** Consoles on which channel 1 is safe. */
   let safeOn: Set<OscConsoleId>;
 
@@ -85,7 +86,7 @@ describe("WingBridgeOsc with two consoles (apps routed to A or B)", () => {
       consoleHost: "127.0.0.1",
       consolePort: portA,
       peer,
-      routeFor: (client) => (routes.has(client.port) ? (routes.get(client.port) ?? null) : { console: "A" }),
+      routeFor: (client) => routes.get(client.port) ?? routedTo("A"),
       getPolicy: (_client, console) =>
         policyFromRules(buildSafeRules(safeOn.has(console) ? { ...emptyBridgeSafes(), ch: [1] } : emptyBridgeSafes(), () => ({ main: null, alt: null }))),
       onBlocked: (b) => blocked.push(b),
@@ -113,7 +114,7 @@ describe("WingBridgeOsc with two consoles (apps routed to A or B)", () => {
     appB = new TestApp();
     await appA.open();
     const bPort = await appB.open();
-    routes = new Map([[bPort, { console: "B" }]]);
+    routes = new Map([[bPort, routedTo("B")]]);
   });
 
   afterEach(async () => {
@@ -195,7 +196,7 @@ describe("WingBridgeOsc with two consoles (apps routed to A or B)", () => {
   });
 
   it("holds an app's traffic while it is being identified", async () => {
-    routes.set(appB.localPort, null);
+    routes.set(appB.localPort, ROUTE_IDENTIFYING);
     await startBridge({ host: "127.0.0.1", port: portB });
     appB.send(bridge.port, "/ch/2/name");
     appB.send(bridge.port, "/ch/3/fdr", [{ type: "f", value: -9 }]);
@@ -212,7 +213,7 @@ describe("WingBridgeOsc with two consoles (apps routed to A or B)", () => {
     appB.send(bridge.port, "/*s");
     appB.send(bridge.port, "/ch/2/name");
     await appB.waitFor((m) => m.address === "/ch/2/name" && m.args[0]?.value === "B-Snare");
-    routes.set(appB.localPort, { console: "A" });
+    routes.set(appB.localPort, routedTo("A"));
     appB.received.length = 0;
     appB.send(bridge.port, "/ch/2/name");
     expect((await appB.waitFor((m) => m.address === "/ch/2/name")).args[0]?.value).to.equal("Snare");

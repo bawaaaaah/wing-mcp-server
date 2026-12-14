@@ -10,6 +10,7 @@ import type { OscArgument } from "osc";
 import { MacResolver } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
 import { WingBridgeOsc, type BridgeBlockedWrite } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { POLICY_GLOBAL, POLICY_PENDING, ROUTE_IDENTIFYING, refusedRoute, routedTo, type TransportRoute } from "../../../src/plugins/wing/wing-bridge-route.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
@@ -121,7 +122,7 @@ describe("Bridge route decision (characterization)", () => {
 
   /** Route, policy (any console, then A only, then B only), and what the status shows, all read at the same instant. */
   function observe() {
-    const route = bridge.routeFor(CLIENT);
+    const route = bridge.decideRoute(CLIENT);
     const policy = policyName(bridge, bridge.policyFor(CLIENT));
     const policyOnA = policyName(bridge, bridge.policyFor(CLIENT, "A"));
     const policyOnB = policyName(bridge, bridge.policyFor(CLIENT, "B"));
@@ -143,7 +144,7 @@ describe("Bridge route decision (characterization)", () => {
     await bridge.configure(settings());
     connectFakes();
     expect(observe()).to.deep.equal({
-      route: { console: "A", profile: null },
+      route: routedTo("A", POLICY_GLOBAL),
       policy: "global:A",
       policyOnA: "global:A",
       policyOnB: "none",
@@ -157,7 +158,7 @@ describe("Bridge route decision (characterization)", () => {
     await bridge.configure(settings({ defaultConsole: "B" }));
     connectFakes();
     expect(observe()).to.deep.equal({
-      route: { console: "B", profile: null },
+      route: routedTo("B", POLICY_GLOBAL),
       policy: "global:B",
       policyOnA: "none",
       policyOnB: "global:B",
@@ -171,7 +172,7 @@ describe("Bridge route decision (characterization)", () => {
     await bridge.configure(settings({ defaultConsole: "B", peerHost: "" }));
     connectFakes();
     const seen = observe();
-    expect(seen.route).to.deep.equal({ console: "B", profile: null });
+    expect(seen.route).to.deep.equal(routedTo("B", POLICY_GLOBAL));
     expect(seen.nativeRouteError).to.equal(B_NOT_CONFIGURED);
   });
 
@@ -179,9 +180,8 @@ describe("Bridge route decision (characterization)", () => {
     await bridge.configure(settings({ profiles: [profile({ id: "mine", match: { mac: MAC } })] }));
     connectFakes();
     const seen = observe();
-    expect(seen.route).to.have.all.keys("console", "profile");
     expect(seen).to.deep.equal({
-      route: { console: "A", profile: undefined },
+      route: routedTo("A", POLICY_PENDING),
       policy: "none",
       policyOnA: "none",
       policyOnB: "none",
@@ -195,7 +195,7 @@ describe("Bridge route decision (characterization)", () => {
     await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { mac: MAC }, console: "B" })] }));
     connectFakes();
     expect(observe()).to.deep.equal({
-      route: null,
+      route: ROUTE_IDENTIFYING,
       policy: "none",
       policyOnA: "none",
       policyOnB: "none",
@@ -208,10 +208,10 @@ describe("Bridge route decision (characterization)", () => {
   it("S4: MAC needed and unknown, within the hold: still held", async () => {
     await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { mac: MAC }, console: "B" })] }));
     connectFakes();
-    bridge.routeFor(CLIENT);
+    bridge.decideRoute(CLIENT);
     await sleep(5);
     expect(observe()).to.deep.equal({
-      route: null,
+      route: ROUTE_IDENTIFYING,
       policy: "none",
       policyOnA: "none",
       policyOnB: "none",
@@ -224,12 +224,12 @@ describe("Bridge route decision (characterization)", () => {
   it("S5: MAC needed and unknown past the hold: refused, never the default console", async () => {
     await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { mac: MAC }, console: "B" })] }));
     connectFakes();
-    bridge.routeFor(CLIENT);
+    bridge.decideRoute(CLIENT);
     await sleep(5);
     const t0 = realNow();
     Date.now = () => t0 + 6000;
     expect(observe()).to.deep.equal({
-      route: { refuse: MAC_UNKNOWN },
+      route: refusedRoute(MAC_UNKNOWN),
       policy: "none",
       policyOnA: "none",
       policyOnB: "none",
@@ -243,10 +243,10 @@ describe("Bridge route decision (characterization)", () => {
     arp = ARP_FOUND;
     await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { mac: MAC }, console: "B" })] }));
     connectFakes();
-    bridge.routeFor(CLIENT);
+    bridge.decideRoute(CLIENT);
     await sleep(5);
     expect(observe()).to.deep.equal({
-      route: { console: "B", profile: "mon" },
+      route: routedTo("B", { kind: "profile", id: "mon" }),
       policy: "profile:B:mon",
       policyOnA: "none",
       policyOnB: "profile:B:mon",
@@ -260,7 +260,7 @@ describe("Bridge route decision (characterization)", () => {
     await bridge.configure(settings({ peerHost: "", profiles: [profile({ id: "mon", match: { ip: CLIENT.address }, console: "B" })] }));
     connectFakes();
     const seen = observe();
-    expect(seen.route).to.deep.equal({ console: "B", profile: "mon" });
+    expect(seen.route).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
     expect(seen.nativeRouteError).to.equal(B_NOT_CONFIGURED);
   });
 
@@ -268,7 +268,7 @@ describe("Bridge route decision (characterization)", () => {
     await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { ip: "10.0.0.99" }, console: "B" })] }));
     connectFakes();
     expect(observe()).to.deep.equal({
-      route: { console: "A", profile: null },
+      route: routedTo("A", POLICY_GLOBAL),
       policy: "global:A",
       policyOnA: "global:A",
       policyOnB: "none",
@@ -296,7 +296,7 @@ describe("Transport refusals (characterization)", () => {
     }
     const msg = (address: string, args: OscArgument[] = []) => Buffer.from(osc.writeMessage({ address, args }, { metadata: true }));
 
-    async function refusedApp(route: { console: "B" } | { refuse: string }, expected: string): Promise<void> {
+    async function refusedApp(route: TransportRoute, expected: string): Promise<void> {
       const A = await udp();
       const app = await udp();
       const blocked: BridgeBlockedWrite[] = [];
@@ -329,16 +329,16 @@ describe("Transport refusals (characterization)", () => {
     }
 
     it("refuses an app the bridge refuses, with the bridge's reason, and reaches no console", async () => {
-      await refusedApp({ refuse: "refused for a test" }, "refused for a test");
+      await refusedApp(refusedRoute("refused for a test"), "refused for a test");
     });
 
     it("refuses an app routed to console B while B is not configured, with the one sentence", async () => {
-      await refusedApp({ console: "B" }, B_NOT_CONFIGURED);
+      await refusedApp(routedTo("B"), B_NOT_CONFIGURED);
     });
   });
 
   describe("native", () => {
-    async function refusedTablet(route: { console: "B" } | { refuse: string }, expected: string): Promise<void> {
+    async function refusedTablet(route: TransportRoute, expected: string): Promise<void> {
       const mockA = new WingNativeMock();
       const { port: portA } = await mockA.start();
       const safety: NativeSafety = { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => route };
@@ -366,11 +366,11 @@ describe("Transport refusals (characterization)", () => {
     }
 
     it("lets go of a tablet the bridge refuses, with the bridge's reason, and opens no console", async () => {
-      await refusedTablet({ refuse: "refused for a test" }, "refused for a test");
+      await refusedTablet(refusedRoute("refused for a test"), "refused for a test");
     });
 
     it("lets go of a tablet routed to console B while B is not configured, with the one sentence", async () => {
-      await refusedTablet({ console: "B" }, B_NOT_CONFIGURED);
+      await refusedTablet(routedTo("B"), B_NOT_CONFIGURED);
     });
   });
 });

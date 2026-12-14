@@ -6,8 +6,9 @@
 import { expect } from "chai";
 import net from "node:net";
 import { encodeFloat, encodeInt, encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
-import { WingNativeProxy, type NativeClientInfo, type NativeConsoleId, type NativeRoute, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
+import { WingNativeProxy, type NativeClientInfo, type NativeConsoleId, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
+import { ROUTE_IDENTIFYING, routedTo, type TransportRoute } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { encodeChannelSelect } from "../../../src/plugins/wing/wing-meter-protocol.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
@@ -47,21 +48,21 @@ function policy(protectCh1: boolean): ClientPolicy {
  */
 function routing(opts: { safeOn?: NativeConsoleId[] } = {}) {
   const state = {
-    routes: new Map<string, NativeRoute | null>([
-      ["127.0.0.1", { console: "A" }],
-      ["127.0.0.2", { console: "B" }],
+    routes: new Map<string, TransportRoute>([
+      ["127.0.0.1", routedTo("A")],
+      ["127.0.0.2", routedTo("B")],
     ]),
     safeOn: new Set<NativeConsoleId>(opts.safeOn ?? []),
     policyAsked: [] as { address: string; console: NativeConsoleId }[],
   };
-  const routeOf = (client: NativeClientInfo): NativeRoute | null => (state.routes.has(client.address) ? (state.routes.get(client.address) ?? null) : { console: "A" });
+  const routeOf = (client: NativeClientInfo): TransportRoute => state.routes.get(client.address) ?? routedTo("A");
   const safety: NativeSafety = {
     hasSafes: () => state.safeOn.size > 0,
     routeFor: routeOf,
     policyFor: (client, console) => {
       state.policyAsked.push({ address: client.address, console });
       const route = routeOf(client);
-      if (!route || "refuse" in route || route.console !== console) return null;
+      if (route.kind !== "routed" || route.console !== console) return null;
       return policy(state.safeOn.has(console));
     },
     walkTargets: (console) => (state.safeOn.has(console) ? ["/ch/1/**"] : []),
@@ -209,7 +210,7 @@ describe("WingNativeProxy with two consoles (tablets routed to A or B)", () => {
 
   it("sends nothing upstream while a tablet is identified, then plays its start-up on its console", async () => {
     const { state, safety } = routing();
-    state.routes.set("127.0.0.2", null);
+    state.routes.set("127.0.0.2", ROUTE_IDENTIFYING);
     await setup(safety);
     const onB = await tablet("127.0.0.2", false);
     const fdr = mockB.idOf("ch/2/fdr");
@@ -218,7 +219,7 @@ describe("WingNativeProxy with two consoles (tablets routed to A or B)", () => {
     await sleep(80);
     expect(mockA.connectionsAccepted + mockB.connectionsAccepted).to.equal(0);
     expect(proxy.getStatus().sessions[0].console).to.equal(null);
-    state.routes.set("127.0.0.2", { console: "B" });
+    state.routes.set("127.0.0.2", routedTo("B"));
     await waitFor(() => onB.valuesFor(fdr).includes(-5), 2000, "request answered by B");
     await waitFor(() => mockB.get("ch/3/fdr") === -9, 2000, "early write played on B");
     expect(mockA.connectionsAccepted).to.equal(0);
@@ -228,7 +229,7 @@ describe("WingNativeProxy with two consoles (tablets routed to A or B)", () => {
     const { state, safety } = routing();
     await setup(safety);
     const first = await tablet("127.0.0.2");
-    state.routes.set("127.0.0.2", { console: "A" });
+    state.routes.set("127.0.0.2", routedTo("A"));
     proxy.recheckRoutes();
     await waitFor(() => first.closed, 2000, "re-pointed tablet let go");
     expect(proxy.blocked[0].reason).to.match(/now routed to console A/);
@@ -246,7 +247,7 @@ describe("WingNativeProxy with two consoles (tablets routed to A or B)", () => {
     const { state, safety } = routing();
     await setup(safety);
     const onB = await tablet("127.0.0.2");
-    state.routes.set("127.0.0.2", { console: "A" });
+    state.routes.set("127.0.0.2", routedTo("A"));
     onB.send(encodeNodeId(mockB.idOf("ch/2/mute")), encodeInt(1));
     await waitFor(() => proxy.blocked.length === 1, 2000, "write refused");
     expect(mockB.get("ch/2/mute")).to.equal(0);

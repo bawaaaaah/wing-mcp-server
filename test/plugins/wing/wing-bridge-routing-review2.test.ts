@@ -12,6 +12,7 @@ import osc from "osc";
 import { MacResolver, procNetArpLine, systemArpLookup } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { MAX_SESSIONS_PER_ADDRESS, WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
+import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { WingBridge, WingBridgeShowModeGateError, bridgeRoutingChangesNeedingConfirm, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingConfigSchema, emptyBridgeSafes, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
 import { TOKEN_DATA_REQUEST, TOKEN_DEF_REQUEST, TOKEN_ROOT, encodeFloat, encodeNodeId } from "../../../src/plugins/wing/wing-native-codec.js";
@@ -112,7 +113,7 @@ while True:
         peerEndpoint: () => ({ host: "127.0.0.1", port: portB }),
         listenPort: 0,
         bindAddress: "127.0.0.1",
-        safety: { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => ({ console: "B" }) },
+        safety: { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => routedTo("B") },
         timing: { connectTimeoutMs: 10_000, readbackDelayMs: 50, snapbackDelayMs: 50 },
       });
       let tablet: NativeTestClient | null = null;
@@ -159,7 +160,7 @@ while True:
           hasSafes: () => safes,
           policyFor: () => (safes ? pol : emptyPolicy),
           walkTargets: () => (safes ? ["/ch/1/**"] : []),
-          routeFor: () => ({ console: "B" }),
+          routeFor: () => routedTo("B"),
         },
         timing: { readbackDelayMs: 20, snapbackDelayMs: 20, upstreamLingerMs: 50 },
       });
@@ -238,7 +239,7 @@ while True:
         peerEndpoint: () => peer,
         listenPort: 0,
         bindAddress: "127.0.0.1",
-        safety: { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => ({ console: "B" }) },
+        safety: { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => routedTo("B") },
       });
       await proxy.start();
       try {
@@ -324,7 +325,7 @@ while True:
       try {
         await bridge.configure(bridgeSettings({ profiles: [profile({ id: "mon", match: { mac: "aa:bb:cc:00:00:01" }, console: "B" })] }));
         expect(bridge.getStatus().warnings.join()).to.not.match(/ARP/);
-        for (const ip of ["10.0.0.21", "10.0.0.22", "10.0.0.23"]) bridge.routeFor({ address: ip });
+        for (const ip of ["10.0.0.21", "10.0.0.22", "10.0.0.23"]) bridge.decideRoute({ address: ip });
         await sleep(10);
         expect(bridge.getStatus().warnings.join()).to.match(/keyed on MAC address, but none of this server's 3 ARP lookups found one/);
         // Without a MAC-keyed profile, nothing to warn about.
