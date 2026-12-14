@@ -110,13 +110,13 @@ export function applyParamChange(prev: WingMixerState, change: WingParamChange):
     const index = Number(chMatch[1]);
     return {
       ...prev,
-      channels: patchByIndex(prev.channels, index, applyChannelField(chMatch[2], change.value)),
+      channels: patchByIndex(prev.channels, index, applyChannelField(chMatch[2] ?? "", change.value)),
     };
   }
   const auxMatch = AUX_FIELD_RE.exec(change.path);
   if (auxMatch) {
     const index = Number(auxMatch[1]);
-    return { ...prev, auxes: patchByIndex(prev.auxes, index, applyChannelField(auxMatch[2], change.value)) };
+    return { ...prev, auxes: patchByIndex(prev.auxes, index, applyChannelField(auxMatch[2] ?? "", change.value)) };
   }
   const chSrcAutoMatch = CHANNEL_SRCAUTO_RE.exec(change.path);
   if (chSrcAutoMatch) {
@@ -133,27 +133,27 @@ export function applyParamChange(prev: WingMixerState, change: WingParamChange):
     const key = connMatch[1] === "ch" ? "channels" : "auxes";
     const index = Number(connMatch[2]);
     const existing = prev[key].find((s) => s.index === index);
-    return existing ? { ...prev, [key]: patchByIndex(prev[key], index, sourcePatch(existing, connMatch[3], change.value)) } : prev;
+    return existing ? { ...prev, [key]: patchByIndex(prev[key], index, sourcePatch(existing, connMatch[3] ?? "", change.value)) } : prev;
   }
   const busMatch = BUS_FIELD_RE.exec(change.path);
   if (busMatch) {
     const index = Number(busMatch[1]);
-    return { ...prev, buses: patchByIndex(prev.buses, index, applyStageField(busMatch[2], change.value)) };
+    return { ...prev, buses: patchByIndex(prev.buses, index, applyStageField(busMatch[2] ?? "", change.value)) };
   }
   const mainMatch = MAIN_FIELD_RE.exec(change.path);
   if (mainMatch) {
     const index = Number(mainMatch[1]);
-    return { ...prev, mains: patchByIndex(prev.mains, index, applyStageField(mainMatch[2], change.value)) };
+    return { ...prev, mains: patchByIndex(prev.mains, index, applyStageField(mainMatch[2] ?? "", change.value)) };
   }
   const mtxMatch = MTX_FIELD_RE.exec(change.path);
   if (mtxMatch) {
     const index = Number(mtxMatch[1]);
-    return { ...prev, matrices: patchByIndex(prev.matrices, index, applyStageField(mtxMatch[2], change.value)) };
+    return { ...prev, matrices: patchByIndex(prev.matrices, index, applyStageField(mtxMatch[2] ?? "", change.value)) };
   }
   const dcaMatch = DCA_FIELD_RE.exec(change.path);
   if (dcaMatch) {
     const index = Number(dcaMatch[1]);
-    return { ...prev, dcas: patchByIndex(prev.dcas, index, applyStageField(dcaMatch[2], change.value)) };
+    return { ...prev, dcas: patchByIndex(prev.dcas, index, applyStageField(dcaMatch[2] ?? "", change.value)) };
   }
   const mgrpMatch = MGRP_FIELD_RE.exec(change.path);
   if (mgrpMatch) {

@@ -46,7 +46,9 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
       : -1;
     if (next < 0) return;
     event.preventDefault();
-    onChange(tabs[next][0]);
+    const target = tabs[next];
+    if (!target) return;
+    onChange(target[0]);
     buttons.current[next]?.focus();
   }
 

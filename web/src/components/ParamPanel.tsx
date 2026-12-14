@@ -119,9 +119,11 @@ function groupEqBands(params: readonly WingDescribeParam[]): { band: string; fie
   for (const param of params) {
     const match = EQ_BAND_KEY.exec(param.key);
     if (!match) continue;
-    const list = bands.get(match[1]) ?? [];
-    list.push({ param, field: match[2] });
-    bands.set(match[1], list);
+    const [, band, field] = match;
+    if (band === undefined || field === undefined) continue;
+    const list = bands.get(band) ?? [];
+    list.push({ param, field });
+    bands.set(band, list);
   }
   const rank = (band: string) => (band === "l" ? -1 : band === "h" ? 99 : Number(band));
   return [...bands.entries()]

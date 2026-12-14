@@ -74,20 +74,21 @@ export function RtaSpectrum({ frameRef, signal, min = -80, max = 0 }: RtaSpectru
       const barWidth = Math.max(1, (plotWidth - gap * (bands.length - 1)) / bands.length);
       // One path, one fill: a single draw call for all 120 bars, and another for their peaks.
       ctx.beginPath();
-      for (let i = 0; i < bands.length; i++) {
-        const db = Number.isFinite(bands[i]) ? bands[i] : min;
+      for (const [i, band] of bands.entries()) {
+        const db = Number.isFinite(band) ? band : min;
         const y = yOf(db);
         ctx.rect(LABEL_GUTTER + i * (barWidth + gap), y, barWidth, height - y);
-        peaks[i] = Math.max(db, peaks[i] - fall);
+        // `peaks` has one entry per band (reset above whenever the count changes).
+        peaks[i] = Math.max(db, (peaks[i] ?? min) - fall);
       }
       ctx.fillStyle = color;
       ctx.globalAlpha = 0.8;
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.beginPath();
-      for (let i = 0; i < bands.length; i++) {
-        if (peaks[i] <= min) continue;
-        ctx.rect(LABEL_GUTTER + i * (barWidth + gap), yOf(peaks[i]) - 1, barWidth, 2);
+      for (const [i, peak] of peaks.entries()) {
+        if (peak <= min) continue;
+        ctx.rect(LABEL_GUTTER + i * (barWidth + gap), yOf(peak) - 1, barWidth, 2);
       }
       ctx.fill();
     };

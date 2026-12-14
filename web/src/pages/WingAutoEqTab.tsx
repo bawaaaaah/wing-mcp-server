@@ -141,7 +141,7 @@ function parseCurve(text: string): { hz: number; db: number }[] | string {
   for (const [i, line] of text.split("\n").entries()) {
     if (line.trim() === "") continue;
     const [hz, db] = line.trim().split(/[\s,;]+/).map(Number);
-    if (!(hz > 0) || !Number.isFinite(db)) return `Target curve line ${i + 1} should be "Hz dB" (got "${line.trim()}").`;
+    if (hz === undefined || db === undefined || !(hz > 0) || !Number.isFinite(db)) return `Target curve line ${i + 1} should be "Hz dB" (got "${line.trim()}").`;
     points.push({ hz, db });
   }
   return points.length > 0 ? points : "The custom target curve is empty.";
@@ -150,7 +150,7 @@ function parseCurve(text: string): { hz: number; db: number }[] | string {
 /** The chosen orientation, or the mic's only curve when it doesn't have that one. */
 function effectiveOrientation(form: AutoEqForm, mic: MicCalibrationSummary | undefined): MicOrientation {
   const wanted = Number(form.micOrientation) as MicOrientation;
-  return mic && !mic.orientations.includes(wanted) ? mic.orientations[0] : wanted;
+  return mic && !mic.orientations.includes(wanted) ? (mic.orientations[0] ?? wanted) : wanted;
 }
 
 function buildRequest(form: AutoEqForm, apply: boolean, mic: MicCalibrationSummary | undefined): AutoEqBalanceRequest | string {
@@ -526,13 +526,16 @@ function ZoneSummary({ zone, applied }: { zone: AutoEqZoneResult; applied: boole
                   <td>{formatSide(zone.peq.old.low)}</td>
                   <td>{formatSide(zone.peq.new.low)}</td>
                 </tr>
-                {zone.peq.new.bands.map((band, i) => (
-                  <tr key={i}>
-                    <td>{i + 1}</td>
-                    <td>{formatBand(zone.peq!.old.bands[i])}</td>
-                    <td>{formatBand(band)}</td>
-                  </tr>
-                ))}
+                {zone.peq.new.bands.map((band, i) => {
+                  const old = zone.peq?.old.bands[i];
+                  return (
+                    <tr key={i}>
+                      <td>{i + 1}</td>
+                      <td>{old ? formatBand(old) : "—"}</td>
+                      <td>{formatBand(band)}</td>
+                    </tr>
+                  );
+                })}
                 <tr>
                   <td>High</td>
                   <td>{formatSide(zone.peq.old.high)}</td>
@@ -581,7 +584,12 @@ function AutoEqChart({ result }: { result: AutoEqBalanceResult }) {
         pen = false;
         return;
       }
-      d += `${pen ? "L" : "M"}${x(result.frequenciesHz[i]).toFixed(1)},${y(v).toFixed(1)}`;
+      const hz = result.frequenciesHz[i];
+      if (hz === undefined) {
+        pen = false;
+        return;
+      }
+      d += `${pen ? "L" : "M"}${x(hz).toFixed(1)},${y(v).toFixed(1)}`;
       pen = true;
     });
     return d;

@@ -104,9 +104,11 @@ export function ContextMenu({
     const all = rows(menuRef.current);
     const focused = event.target as HTMLElement;
     const r = all.findIndex((row) => row.includes(focused));
-    const c = r >= 0 ? all[r].indexOf(focused) : -1;
+    const current = all[r];
+    const c = current ? current.indexOf(focused) : -1;
     const focusRow = (next: number) => {
       const row = all[(next + all.length) % all.length];
+      if (!row) return;
       (row.find((el) => el.getAttribute("aria-checked") === "true") ?? row[0])?.focus();
     };
     switch (event.key) {
@@ -124,8 +126,8 @@ export function ContextMenu({
         break;
       case "ArrowRight":
       case "ArrowLeft":
-        if (r < 0 || all[r].length < 2) return;
-        all[r][(c + (event.key === "ArrowRight" ? 1 : -1) + all[r].length) % all[r].length]?.focus();
+        if (!current || current.length < 2) return;
+        current[(c + (event.key === "ArrowRight" ? 1 : -1) + current.length) % current.length]?.focus();
         break;
       case "Escape":
         onClose();
