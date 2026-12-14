@@ -17,8 +17,9 @@
 // off does not cancel a confirmed ON (P2), two strip or settings edits both stay, and the OFF as
 // asked for (`{ "enabled": false }` alone, wing_sync_configure with enabled: false) turns off an ON
 // that lands first, from any path, show mode on or off (P5). The plugin config route compares a body
-// as parsed, defaults filled in, and `sync` setting by setting (P4c). Each test checks the whole
-// config saved, on disk and in force.
+// as parsed, defaults filled in, and `sync` setting by setting (P4c). A panic OFF stops sync when it
+// arrives, before the saves queued ahead of it land, and its write failing does not start it again
+// (P6). Each test checks the whole config saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -33,7 +34,8 @@
 // when it arrived: one sent while an ON was queued or being saved was an edit, saved over the ON, and
 // answered with sync on (P5). The plugin config route compared what a body sent as sent (safes or a
 // strip without their defaults put back over a save that landed meanwhile), and a sync section that
-// changed one setting replaced the whole section (sync turned back on behind an OFF) (P4c).
+// changed one setting replaced the whole section (sync turned back on behind an OFF) (P4c). Sync kept
+// running until the OFF's turn came, and after it when its write failed (P6).
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -703,6 +705,60 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
       const put = plugin.setConfig({ ...before, bridgeSafes: {}, bridgeName: "x" });
       await Promise.all([set, put]);
       expectSaved({ bridgeSafes: safes, bridgeName: "x" });
+    });
+  });
+
+  // A panic OFF stops sync at once, not when its turn in the queue comes: the saves before it (a slow
+  // reconnect) and its own write failing do not leave sync running meanwhile (P6).
+  it("P6 a panic OFF stops sync at once, before its turn: a save landing first with sync on does not start it again", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved, holdNextWrite }) => {
+      expect((await ctx.sync.status()).enabled, "sync on").to.equal(true);
+      const stripWrite = holdNextWrite();
+      const strip = setSyncStrip(ctx, { kind: "ch", a: 2 });
+      await stripWrite.started;
+      const turningOff = routeOff(ctx);
+      expect((await ctx.sync.status()).enabled, "stopped at once").to.equal(false);
+      const offWrite = holdNextWrite();
+      stripWrite.release();
+      expect(await strip, "the strip saved, sync on in it").to.deep.equal(SYNC_PLUS);
+      await offWrite.started;
+      expect(ctx.getConfig().sync, "the strip in force, the OFF being saved").to.deep.equal(SYNC_PLUS);
+      expect((await ctx.sync.status()).enabled, "still stopped").to.equal(false);
+      offWrite.release();
+      expect(await turningOff).to.deep.equal({ ...SYNC_PLUS, enabled: false });
+      expect((await ctx.sync.status()).enabled).to.equal(false);
+      expectSaved({ sync: { ...SYNC_PLUS, enabled: false } });
+    });
+  });
+
+  it("P6 show mode on: a confirmed sync ON being saved, then a panic OFF: sync never starts", async () => {
+    await withPlugin({ showMode: true, sync: SYNC_ON_OFF }, async ({ ctx, expectSaved, holdNextWrite }) => {
+      const onWrite = holdNextWrite();
+      const on = configureSync(ctx, { enabled: true, confirm: true });
+      await onWrite.started;
+      const turningOff = toolOff(ctx);
+      const offWrite = holdNextWrite();
+      onWrite.release();
+      expect(await on).to.deep.equal(SYNC_ON);
+      await offWrite.started;
+      expect(ctx.getConfig().sync, "the ON in force, the OFF being saved").to.deep.equal(SYNC_ON);
+      expect((await ctx.sync.status()).enabled, "sync not started").to.equal(false);
+      offWrite.release();
+      expect(await turningOff).to.deep.equal(SYNC_ON_OFF);
+      expect((await ctx.sync.status()).enabled).to.equal(false);
+      expectSaved({ sync: SYNC_ON_OFF });
+    });
+  });
+
+  it("P6 a panic OFF whose write fails: refused with that error, sync stays stopped, the settings in force still on; the next save of any setting puts them back into effect", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved, failNextWrite }) => {
+      failNextWrite(new Error("disk full"));
+      expect(String(await thrownBy(routeOff(ctx)))).to.include("disk full");
+      expect((await ctx.sync.status()).enabled, "stopped all the same").to.equal(false);
+      expectSaved({});
+      await ctx.updateConfig({ bridgeName: "x" });
+      expect((await ctx.sync.status()).enabled, "the settings in force, on, back into effect").to.equal(true);
+      expectSaved({ bridgeName: "x" });
     });
   });
 });

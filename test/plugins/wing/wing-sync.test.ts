@@ -571,6 +571,23 @@ describe("wing sync: regressions", () => {
     engine.stop();
   });
 
+  it("halt() turns sync off at once, its settings kept: a pending write dropped, nothing carried; false when off already or stopped, and stop() is not undone", async () => {
+    const { engine, A, B } = setup({ strips: [{ kind: "ch", a: 1 }] });
+    (engine as unknown as { debounceMs: number }).debounceMs = 50;
+    A.operator("/ch/1/eq/1g", 3);
+    expect(engine.halt()).to.equal(true);
+    expect(engine.getConfig()).to.deep.equal({ ...syncConfig({ strips: [{ kind: "ch", a: 1 }] }), enabled: false });
+    expect((await engine.status({ compare: false })).enabled).to.equal(false);
+    A.operator("/ch/1/eq/1g", 4);
+    await wait(80);
+    expect(B.bulkSets, "the pending write dropped, the later move not carried").to.deep.equal([]);
+    expect(engine.halt(), "off already").to.equal(false);
+    engine.configure(syncConfig({ strips: [{ kind: "ch", a: 1 }] }));
+    engine.stop();
+    expect(engine.halt(), "stopped").to.equal(false);
+    expect((engine as unknown as { stopped: boolean }).stopped, "still stopped").to.equal(true);
+  });
+
   it("flush writes one chunk per section, plugin model first, keys in arrival order", async () => {
     const { engine, A, B } = setup({ strips: [{ kind: "ch", a: 1 }] });
     A.operator("/ch/1/dyn/thr", -20);

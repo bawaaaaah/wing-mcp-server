@@ -1037,6 +1037,17 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     for (const id of [...this.pending.keys()]) this.kick(id);
   }
 
+  /**
+   * Turns sync off at once, as configure() with the same settings turned off does, before the
+   * settings saying so are saved (the plugin's panic OFF). True when it was on; false when it was off
+   * already, or stopped (stop() is not undone).
+   */
+  halt(): boolean {
+    if (this.stopped || !this.sync?.enabled) return false;
+    this.configure({ ...this.sync, enabled: false });
+    return true;
+  }
+
   getConfig(): WingSyncConfig | undefined {
     return this.sync;
   }

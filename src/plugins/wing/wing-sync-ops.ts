@@ -113,7 +113,8 @@ function turnsSyncOff(ctx: WingPluginContext, candidate: unknown): boolean {
  * Turns sync off: the sync settings in force when this save's turn in the plugin's queue comes,
  * turned off, everything else in them kept as it is then (the peer, the strips). Never refused, show
  * mode or not, confirmed or not: sync off carries nothing between the consoles and console B stays
- * where it is, so no gate finds anything. Resolves with the sync settings saved, off.
+ * where it is, so no gate finds anything. Sync stops at once, before the save waits for its turn
+ * (`turnsSyncOff`, see ctx.updateConfig). Resolves with the sync settings saved, off.
  */
 async function saveSyncOff(ctx: WingPluginContext): Promise<WingSyncConfig> {
   const off = (config: WingConfig): WingSyncConfig => ({ ...(config.sync ?? defaultSyncConfig()), enabled: false });
@@ -123,7 +124,7 @@ async function saveSyncOff(ctx: WingPluginContext): Promise<WingSyncConfig> {
     { bridgeRouting: () => ctx.bridge.routingGate() },
     { confirm: undefined, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
   );
-  const saved = await ctx.updateConfig((inForce) => ({ sync: off(inForce) }), { clearance });
+  const saved = await ctx.updateConfig((inForce) => ({ sync: off(inForce) }), { clearance, turnsSyncOff: true });
   return saved.sync ?? off(saved);
 }
 

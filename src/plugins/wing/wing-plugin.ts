@@ -139,9 +139,11 @@ export interface WingPluginContext {
    * first is kept, not overwritten. Resolves with the config saved.
    * In show mode the change meets every gate of wing-show-mode.ts, refused as on the generic config
    * route, unless `clearance` (clearConfigChange() on this patch over the config in force) covers
-   * it: see assertConfigChangeAllowed.
+   * it: see assertConfigChangeAllowed. `turnsSyncOff`: the patch turns sync off (the panic OFF), so
+   * sync stops now, not when its turn comes, and no save landing before it starts sync again; if it
+   * fails, sync stays stopped until the next save puts the settings in force back into effect.
    */
-  updateConfig(patch: WingConfigPatch, opts?: { clearance?: ShowModeClearance }): Promise<WingConfig>;
+  updateConfig(patch: WingConfigPatch, opts?: { clearance?: ShowModeClearance; turnsSyncOff?: boolean }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
   journal: WingWriteJournal;
   buildOverviewSnapshot(): Promise<unknown>;
@@ -303,6 +305,8 @@ export class WingPlugin implements McpPlugin {
   private peerSyncAttached = false;
   /** Why `peerClient` failed to connect, null when it did. */
   private peerConnectError: string | null = null;
+  /** Saves turning sync off that have not landed or failed yet: sync stays off meanwhile (see withSyncStopped). */
+  private syncOffsWaiting = 0;
   /**
    * The stored sync section the schema refused at load, as stored (`raw`), and the repaired one
    * the plugin runs with (`repaired`). While the sync settings are not saved again, every save
@@ -848,7 +852,8 @@ export class WingPlugin implements McpPlugin {
    * open their own. Sync is attached to it only while sync is on.
    */
   private async applySyncConfig(config: WingConfig): Promise<void> {
-    const sync = config.sync;
+    // While a panic OFF waits for its turn, a save landing before it does not start sync again.
+    const sync = this.syncOffsWaiting > 0 && config.sync?.enabled ? { ...config.sync, enabled: false } : config.sync;
     this.syncEngine.configure(sync);
     const syncOn = !!(sync?.enabled && sync.peerHost);
     const forBridge = bridgeNeedsPeer(config);
@@ -894,6 +899,24 @@ export class WingPlugin implements McpPlugin {
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
     this.peerHeartbeatTimer.unref?.();
+  }
+
+  /**
+   * Runs `save`, a panic OFF (ctx.updateConfig with `turnsSyncOff`), with sync stopped from now, not
+   * from when its turn in the queue comes: neither the saves queued before it (a slow reconnect) nor
+   * its write failing leave sync running meanwhile. Until it has landed or failed, a save landing
+   * first that leaves sync on does not start it again (applySyncConfig). If it fails, sync stays
+   * stopped until the next save of any setting (or a restart) puts the settings in force, still on,
+   * back into effect: the error says the OFF was not saved.
+   */
+  private async withSyncStopped<T>(save: () => Promise<T>): Promise<T> {
+    this.syncOffsWaiting++;
+    if (this.syncEngine.halt() && this.peerSyncAttached) this.detachSyncPeer();
+    try {
+      return await save();
+    } finally {
+      this.syncOffsWaiting--;
+    }
   }
 
   /** Sync turned off while the bridge still uses console B: the client stays, sync lets go of it. */
@@ -1159,12 +1182,15 @@ export class WingPlugin implements McpPlugin {
       cache: this.cache,
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
-      updateConfig: (patch, opts) =>
-        this.applyConfig((current) => {
-          const base = current ?? defaultWingConfigFromEnv();
-          const fields = typeof patch === "function" ? patch(base) : patch;
-          return { config: { ...base, ...fields }, patch: fields };
-        }, opts?.clearance),
+      updateConfig: (patch, opts) => {
+        const save = () =>
+          this.applyConfig((current) => {
+            const base = current ?? defaultWingConfigFromEnv();
+            const fields = typeof patch === "function" ? patch(base) : patch;
+            return { config: { ...base, ...fields }, patch: fields };
+          }, opts?.clearance);
+        return opts?.turnsSyncOff ? this.withSyncStopped(save) : save();
+      },
       journal: this.journal,
       buildOverviewSnapshot: () => this.buildOverviewSnapshot(),
       getLastRta: () => this.lastRtaSnapshot,

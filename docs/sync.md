@@ -171,7 +171,12 @@ again. A save that changed nothing they read (the box map, the safes, a name) do
 
 Turning sync off is never refused, in show mode or not, confirmed or not: it turns off the sync
 settings in force when it applies (saved after it was sent included), everything else kept, and
-`PUT .../sync/config` answers the settings saved, off. Nothing else an OFF carries is saved: a copy of
+`PUT .../sync/config` answers the settings saved, off. Sync stops when the OFF arrives, not when it
+is saved: the saves queued before it (a reconnect to a console that does not answer, say) do not
+keep sync running meanwhile, and one of them landing first with sync on does not start it again. If
+saving the OFF fails (`500`, the tool's error), sync stays stopped all the same, until the next save
+of any setting (or a restart) puts the saved settings, still on, back into effect: send the OFF
+again. Nothing else an OFF carries is saved: a copy of
 the settings sent with it may predate a change saved elsewhere, and saving that copy would move
 console B back where it was, under the devices routed to it. `{ "enabled": false }` alone and
 `wing_sync_configure` with `enabled: false` are an OFF whatever the state when they arrive: an ON
