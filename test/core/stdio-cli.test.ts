@@ -73,6 +73,48 @@ describe("wing-mcp-server --stdio (spawned CLI)", () => {
     }
   });
 
+  /** A temp file such as a write leaves when its process dies before the rename, last changed two minutes ago. */
+  function leftTempFile(): string {
+    const temp = path.join(dir, "config.json.tmp-0123456789abcdef");
+    fs.writeFileSync(temp, "{}");
+    const longBefore = new Date(Date.now() - 120_000);
+    fs.utimesSync(temp, longBefore, longBefore);
+    return temp;
+  }
+
+  it("a stdio-only run leaves the temp files next to the config alone: it may run beside the server, and one may be its write on its way", async () => {
+    const temp = leftTempFile();
+    const client = new Client({ name: "test-client", version: "0" });
+    await client.connect(transport({}));
+    try {
+      await client.listTools();
+      expect(fs.existsSync(temp)).to.equal(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("the server (HTTP on) removes the temp files left by writes whose process died", async function () {
+    this.timeout(15_000);
+    const temp = leftTempFile();
+    const client = new Client({ name: "test-client", version: "0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["--import", tsxLoader, cliPath, "--stdio"],
+        env: { ...getDefaultEnvironment(), MCP_CONFIG_PATH: path.join(dir, "config.json"), PORT: "0" },
+        cwd: dir,
+        stderr: "ignore",
+      }),
+    );
+    try {
+      await client.listTools();
+      expect(fs.existsSync(temp)).to.equal(false);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("applies server.tools over stdio too: the safe profile leaves no write tool", async () => {
     fs.writeFileSync(
       path.join(dir, "config.json"),

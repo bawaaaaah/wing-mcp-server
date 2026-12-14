@@ -124,11 +124,15 @@ describe("ConfigStore", () => {
     expect(leftoverTmpFiles).to.have.lengthOf(0);
   });
 
-  it("removes at load the temp files a write left when its process died before the rename (each a copy of every secret): only its own, and none changed since this process started", async () => {
-    const beforeStart = new Date(Date.now() - process.uptime() * 1_000 - 60_000);
+  it("removeOrphanedTempFiles(): the temp files a write left when its process died before the rename (each a copy of every secret), only its own, last changed over a minute before this process started", async () => {
+    const processStart = Date.now() - process.uptime() * 1_000;
+    const longBefore = new Date(processStart - 120_000);
     const files = {
       orphan: "config.json.tmp-0123456789abcdef",
-      changedSince: "config.json.tmp-fedcba9876543210", // another process's write on its way
+      // A newer one may be another process's write still on its way (a slow disk): within the minute...
+      justBefore: "config.json.tmp-aaaaaaaaaaaaaaaa",
+      // ...or since this process started.
+      changedSince: "config.json.tmp-fedcba9876543210",
       anotherStore: "backup.json.tmp-0123456789abcdef",
       notAWrite: "config.json.tmp-notes",
       corrupt: "config.json.corrupt-1700000000000",
@@ -138,28 +142,23 @@ describe("ConfigStore", () => {
     fs.mkdirSync(path.join(dir, aDirectory));
     fs.symlinkSync(path.join(dir, files.corrupt), path.join(dir, aLink));
     for (const name of [files.orphan, files.anotherStore, files.notAWrite, files.corrupt, aDirectory]) {
-      fs.utimesSync(path.join(dir, name), beforeStart, beforeStart);
+      fs.utimesSync(path.join(dir, name), longBefore, longBefore);
     }
-    fs.lutimesSync(path.join(dir, aLink), beforeStart, beforeStart);
+    const withinTheMinute = new Date(processStart - 30_000);
+    fs.utimesSync(path.join(dir, files.justBefore), withinTheMinute, withinTheMinute);
+    fs.lutimesSync(path.join(dir, aLink), longBefore, longBefore);
     fs.writeFileSync(filePath, JSON.stringify({ version: 1, server: { authToken: "kept" }, plugins: {} }));
 
-    // Not by a process beside the server (--print-token): the server's write on its way could be one.
-    await new ConfigStore({ filePath }).load({ keepTempFiles: true });
-    expect(fs.existsSync(path.join(dir, files.orphan)), "kept").to.equal(true);
-
+    // Not by load(): a process that runs beside the server (stdio only, --print-token) loads too.
     const store = new ConfigStore({ filePath });
     await store.load();
     expect(store.getServerAuthToken()).to.equal("kept");
-    expect(fs.readdirSync(dir).sort(), "only regular files are removed").to.deep.equal(
-      ["config.json", files.changedSince, files.anotherStore, files.notAWrite, files.corrupt, aDirectory, aLink].sort(),
-    );
+    expect(fs.existsSync(path.join(dir, files.orphan)), "kept by load()").to.equal(true);
 
-    // The same with no config file yet (a crash before the first write landed).
-    fs.rmSync(filePath);
-    fs.writeFileSync(path.join(dir, files.orphan), "{}");
-    fs.utimesSync(path.join(dir, files.orphan), beforeStart, beforeStart);
-    await new ConfigStore({ filePath }).load();
-    expect(fs.existsSync(path.join(dir, files.orphan))).to.equal(false);
+    await store.removeOrphanedTempFiles();
+    expect(fs.readdirSync(dir).sort(), "only regular files are removed").to.deep.equal(
+      ["config.json", files.justBefore, files.changedSince, files.anotherStore, files.notAWrite, files.corrupt, aDirectory, aLink].sort(),
+    );
   });
 
   describe("makes a write that landed survive a power cut", () => {

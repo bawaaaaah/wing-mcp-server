@@ -26,8 +26,8 @@ describe("readAuthToken (--print-token)", () => {
     fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ version: 1, server: { authToken: token }, plugins: {} }));
     const temp = path.join(dir, "config.json.tmp-0123456789abcdef");
     fs.writeFileSync(temp, "{}");
-    const beforeStart = new Date(Date.now() - process.uptime() * 1_000 - 60_000);
-    fs.utimesSync(temp, beforeStart, beforeStart);
+    const longBefore = new Date(Date.now() - process.uptime() * 1_000 - 120_000);
+    fs.utimesSync(temp, longBefore, longBefore);
     expect(await readAuthToken()).to.equal(token);
     expect(fs.existsSync(temp)).to.equal(true);
   });

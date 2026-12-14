@@ -25,9 +25,9 @@ function configPathFromEnv(): string {
  */
 export async function readAuthToken(): Promise<string> {
   const configStore = new ConfigStore({ filePath: configPathFromEnv() });
-  // Run beside the server: a temp file next to the config may be one of its writes still on its way
-  // (begun before this process started, on a slow disk), not one left by a process that died.
-  await configStore.load({ keepTempFiles: true });
+  // No removeOrphanedTempFiles(): run beside the server, this would take one of its writes still on
+  // their way for one a dead process left.
+  await configStore.load();
   return resolveAuthToken(configStore);
 }
 
@@ -37,6 +37,9 @@ export async function bootstrap(): Promise<McpRuntime> {
 
   const transports = resolveTransportConfig(configStore);
   assertAtLeastOneTransport(transports);
+  // The server alone removes the temp files of writes whose process died: a stdio-only run is
+  // normally started beside it (a desktop client's), and could take one of its writes for one.
+  if (transports.http) await configStore.removeOrphanedTempFiles();
 
   const eventBus = new EventBus();
 

@@ -97,6 +97,11 @@ const SECRET_DIR_MODE = 0o700;
 
 /** What a write's temp file adds to the config file's name: `.tmp-` and 8 random bytes in hex. */
 const TEMP_FILE_SUFFIX = /^\.tmp-[0-9a-f]{16}$/;
+/**
+ * How long before this process started a temp file must have last changed to be taken for one a
+ * dead process left: a newer one may be another process's write still on its way (a slow disk).
+ */
+const ORPHANED_TEMP_FILE_MIN_AGE_MS = 60_000;
 
 /**
  * Puts a rename made in `dir` on disk: until the directory itself is synced, a power cut can bring
@@ -134,13 +139,11 @@ export class ConfigStore {
   }
 
   /**
-   * Reads the file (defaults when there is none), first removing the temp files of writes whose
-   * process died (see removeOrphanedTempFiles). `keepTempFiles`: not those, for a process that runs
-   * beside the server (--print-token), where one may be a write of the server's still on its way.
+   * Reads the file (defaults when there is none). Leaves the temp files of writes whose process died:
+   * a process that runs beside the server loads too; the server removes them (removeOrphanedTempFiles).
    */
-  async load(opts: { keepTempFiles?: boolean } = {}): Promise<void> {
+  async load(): Promise<void> {
     await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true, mode: SECRET_DIR_MODE });
-    if (opts.keepTempFiles !== true) await this.removeOrphanedTempFiles();
 
     let raw: string;
     try {
@@ -176,14 +179,15 @@ export class ConfigStore {
   /**
    * Removes the temp files of writes whose process died before their rename (killed, a power cut):
    * each holds a whole copy of the config, secrets included, and nothing else would ever remove it.
-   * Only this file's (its name, `.tmp-` and 16 hex digits, in its directory), regular files, and
-   * last changed before this process started: one changed since may be another process's write on
-   * its way. Best effort: what cannot be listed or removed is left, and the load goes on.
+   * Only this file's (its name, `.tmp-` and 16 hex digits, in its directory), regular files, last
+   * changed over a minute before this process started (ORPHANED_TEMP_FILE_MIN_AGE_MS). For the
+   * server alone, as it starts: a process that runs beside it (stdio only, --print-token) could take
+   * one of its writes on their way for one. Best effort: what cannot be listed or removed is left.
    */
-  private async removeOrphanedTempFiles(): Promise<void> {
+  async removeOrphanedTempFiles(): Promise<void> {
     const dir = path.dirname(this.filePath);
     const base = path.basename(this.filePath);
-    const processStart = Date.now() - process.uptime() * 1_000;
+    const changedBefore = Date.now() - process.uptime() * 1_000 - ORPHANED_TEMP_FILE_MIN_AGE_MS;
     let names: string[];
     try {
       names = await fs.promises.readdir(dir);
@@ -195,7 +199,7 @@ export class ConfigStore {
       const tempPath = path.join(dir, name);
       try {
         const stats = await fs.promises.lstat(tempPath);
-        if (stats.isFile() && stats.mtimeMs < processStart) await fs.promises.unlink(tempPath);
+        if (stats.isFile() && stats.mtimeMs < changedBefore) await fs.promises.unlink(tempPath);
       } catch {
         // Gone meanwhile, or not ours to remove: left as it is.
       }

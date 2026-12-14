@@ -334,10 +334,11 @@ network or FUSE filesystems), that last step is skipped: the write is made, but 
 after it can bring back the file it replaced.
 
 A process killed between creating its temp file and the rename leaves that file behind: a whole copy
-of the config, secrets included. The server removes them as it starts — this config file's, in its
-directory, last changed before it started (a newer one may be another process's write on its way).
-`--print-token` leaves them alone: it runs beside the server, whose write on its way could be one. By
-hand, with the server stopped: `rm data/config.json.tmp-*`.
+of the config, secrets included. The server (HTTP on) removes them as it starts — this config file's,
+in its directory, last changed over a minute before it started (a newer one may be another process's
+write still on its way). A stdio-only run (`--stdio --no-http`) and `--print-token` leave them alone:
+they run beside the server, whose write on its way could be one. By hand, with the server stopped:
+`rm data/config.json.tmp-*`.
 
 ## Changing a persisted value
 
