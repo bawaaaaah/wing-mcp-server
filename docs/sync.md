@@ -231,7 +231,9 @@ the `confirm: true` was the OFF's, and the settings may be a copy that tab made 
 saved (its OFF pressed with sync already off would move console B back under the devices routed to
 it). What the checks find in it is asked again (`403` with the reasons, nothing saved); a change in
 which they find nothing is saved. To confirm such a change, send it without `enabled` (as the Sync
-tab's Save does) with `confirm: true`: an older tab cannot, reload it.
+tab's Save does) with `confirm: true`: an older tab cannot, reload it. (`wing_sync_configure` lays
+only the fields given over the settings, `enabled` included only when given: its `confirm: true`
+confirms its change, sync on or off.)
 The Sync tab's Save leaves `enabled` out: it never turns sync on or off. A setting the operator left
 as it was when they started editing is sent as the server has it at Save, not as the page read it
 then: a change made elsewhere meanwhile (another tab, a tool) is not reverted. One they changed that

@@ -43,6 +43,11 @@
 // replaced. Every other row is unchanged. A clearance meeting another change than its own (a save
 // landing between the check and the apply) is in wing-show-mode-race.test.ts; its own message, M8,
 // is pinned below.
+//
+// A LATER ONE, round 7 (docs/sync.md): PUT /sync/config's whole settings with enabled: false and
+// confirm: true, sent while sync is off (an older Sync tab's OFF button), no longer confirm their
+// edits; P3.K10's confirmed column is marked `// CHANGED IN ROUND 7`, and P3.K10-save is the Save
+// that does confirm them.
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -333,6 +338,8 @@ const SYNC_ON = {
   strips: [{ kind: "ch", a: 1, direction: "inherit", scopes: "inherit" }],
 } as const;
 const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
+/** SYNC_OFF as the Sync tab's Save sends it: the whole settings, `enabled` left out. */
+const SYNC_OFF_SETTINGS: Record<string, unknown> = Object.fromEntries(Object.entries(SYNC_OFF).filter(([key]) => key !== "enabled"));
 const MON_B = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" } as const;
 const KEYS_A = { id: "keys", name: "Keys", match: { ip: "10.0.0.8" }, mode: "safes", console: "A" } as const;
 const DRUMS_A = { id: "drums", name: "Drums", match: { ip: "10.0.0.9" }, mode: "safes", console: "A" } as const;
@@ -528,6 +535,14 @@ const CASES: Case[] = [
   {
     id: "P3.K10", path: "P3 PUT /sync/config", change: "K10 console B moved while a device is routed to it",
     given: ROUTED_TO_B, send: http("PUT", "/sync/config", { ...SYNC_OFF, peerHost: "10.0.0.3" }),
+    // CHANGED IN ROUND 7: sent while sync is off, the whole settings with enabled: false and
+    // confirm: true are what an older Sync tab's OFF button sends; that confirm was taken for the edit
+    // (saved). It is asked for again; the Save, which leaves enabled out, confirms it (P3.K10-save).
+    columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(refused("M1", CONSOLE_B_MOVED))],
+  },
+  {
+    id: "P3.K10-save", path: "P3 PUT /sync/config", change: "K10 console B moved, the whole settings without enabled (the Sync tab's Save)",
+    given: ROUTED_TO_B, send: http("PUT", "/sync/config", { ...SYNC_OFF_SETTINGS, peerHost: "10.0.0.3" }),
     columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(saved(["sync.peerHost", "10.0.0.3"]))],
   },
   {

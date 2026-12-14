@@ -372,7 +372,12 @@ export async function configureSync(ctx: WingPluginContext, input: SyncConfigure
   // turned off, nothing else saved (the other fields given are not: see the tool's description).
   if (changes.enabled === false) return saveSyncConfig(ctx, { enabled: false });
   // The fields given that differ from the saved settings, laid over those in force when it applies.
-  return saveSyncConfig(ctx, { ...(readSyncConfig(ctx) ?? defaultSyncConfig()), ...changes }, { confirm });
+  // `enabled` only when given: left out, it stays as it is in force (saveSyncConfig). Copied from
+  // settings saved with sync off, it would make a confirmed change look like an older Sync tab's OFF
+  // (saveConfirmedOff), whose confirm does not confirm its edits.
+  const saved: Partial<WingSyncConfig> = { ...(readSyncConfig(ctx) ?? defaultSyncConfig()) };
+  delete saved.enabled;
+  return saveSyncConfig(ctx, { ...saved, ...changes }, { confirm });
 }
 
 const STRIP_FIELDS = WingSyncStripSchema.shape;
