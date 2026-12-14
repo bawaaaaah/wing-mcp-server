@@ -161,11 +161,17 @@ what is then in force. What it then makes more follow needs `confirm: true` as a
 sync settings, console B, the bridge's routing, show mode) makes it answer `403` too, with every
 reason it has now, even when they read as before (the same words can stand for another effect:
 another console B, more devices routed to it): review it against the current settings, then send it
-again. A save that changed nothing they read (the box map, the safes, a name) does not. Turning sync off is never refused, in show mode or not, confirmed or not: it turns
-off the sync settings in force when it applies (saved after it was sent included), everything else
-kept, and `PUT .../sync/config` answers the settings saved. Nothing else an OFF carries is saved: the
-Sync tab's OFF button sends its own copy of the settings, which may predate a change saved elsewhere,
-and saving that copy would move console B back where it was, under the devices routed to it.
+again. A save that changed nothing they read (the box map, the safes, a name) does not.
+
+Turning sync off is never refused, in show mode or not, confirmed or not: it turns off the sync
+settings in force when it applies (saved after it was sent included), everything else kept, and
+`PUT .../sync/config` answers the settings saved. Nothing else an OFF carries is saved: the Sync tab's
+OFF button sends its own copy of the settings, which may predate a change saved elsewhere, and saving
+that copy would move console B back where it was, under the devices routed to it. With sync already
+off, `enabled: false` turns nothing off: the body is an edit of the settings, checked and saved like
+any other. Known limit: the OFF button sends its copy with `confirm: true`, so pressed on a page that
+still shows sync on after another client turned it off and changed the settings, it saves that copy
+back, confirmed (a bare `{ "enabled": false }` from the button would not).
 
 ### The generic plugin config route
 
