@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
-import { WingSyncOffNotSavedError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingSyncOffNotSavedError, WingUnavailableError } from "../../../src/plugins/wing/wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingSyncEngine, type WingSyncEndpoint } from "../../../src/plugins/wing/wing-sync.js";
 import { SYNC_CONFIGURE_SHAPE, SYNC_STRIP_SET_SHAPE, setSyncStrip } from "../../../src/plugins/wing/wing-sync-ops.js";
@@ -491,6 +491,19 @@ describe("wing sync routes", () => {
     };
     const other = await send("PUT", "/sync/config", { enabled: false });
     expect([other.status, other.body]).to.deep.equal([500, { error: "disk full" }]);
+  });
+
+  it("a WingError's code is a plain property: one its thrower sets is answered too; none by default", async () => {
+    await start(false);
+    (rig.ctx as { turnSyncOff: unknown }).turnSyncOff = async () => {
+      throw Object.assign(new WingUnavailableError("console gone"), { code: "console_gone" });
+    };
+    const tagged = await send("PUT", "/sync/config", { enabled: false });
+    expect([tagged.status, tagged.body]).to.deep.equal([500, { error: "console gone", code: "console_gone" }]);
+    // None by default, not even as a property (a logged error shows no `code: undefined`); one that is
+    // set is an own property, like a Node error's code: a spread or a log carries it.
+    expect(Object.hasOwn(new WingUnavailableError("console gone"), "code")).to.equal(false);
+    expect({ ...new WingSyncOffNotSavedError("disk full") }).to.include({ code: "sync_off_not_saved" });
   });
 
   it("PUT /sync/config answers 400 with the issues when the plugin config refuses the change", async () => {

@@ -33,10 +33,13 @@ export class WingError extends Error {
     this.name = new.target.name;
   }
 
-  /** A machine-readable code the dashboard routes put in their error body (`code`), for a client to act on; none by default. */
-  get code(): string | undefined {
-    return undefined;
-  }
+  /**
+   * A machine-readable code the dashboard routes put in their error body (`code`), for a client to
+   * act on; none by default. A plain property, as on a Node error: a subclass sets its own, a thrower
+   * may tag one. Declared only, so an error without one has no such property (nor `code: undefined`
+   * in its log line).
+   */
+  declare readonly code?: string;
 }
 
 /** The console is unreachable (connect failed, socket closed, no network path). */
@@ -127,7 +130,5 @@ export class WingSyncOffNotSavedError extends WingError {
   }
 
   /** In PUT /sync/config's 500: the Sync tab says sync is off, not saved, rather than that it may still be on. */
-  override get code(): string {
-    return "sync_off_not_saved";
-  }
+  override readonly code = "sync_off_not_saved";
 }
