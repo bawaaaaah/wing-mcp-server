@@ -535,6 +535,17 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     });
   });
 
+  it("P2 show mode on: a confirmed sync ON, then the whole settings with a strip removed (made while sync was off, enabled: false as it was) in the same tick: both saved, sync stays on", async () => {
+    await withPlugin({ showMode: true, sync: { ...SYNC_PLUS, enabled: false } }, async ({ ctx, expectSaved }) => {
+      const on = saveSyncConfig(ctx, SYNC_PLUS, { confirm: true });
+      // The Sync tab's Save, from a page that read the settings while sync was off: no OFF, an edit.
+      const narrowed = saveSyncConfig(ctx, { ...SYNC_ON, enabled: false });
+      expect(await on).to.deep.equal(SYNC_PLUS);
+      expect(await narrowed, "resolves with the settings saved").to.deep.equal(SYNC_ON);
+      expectSaved({ sync: SYNC_ON });
+    });
+  });
+
   it("two wing_sync_strip_set calls in the same tick (ch 2, then ch 3): both strips kept", async () => {
     await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
       await Promise.all([setSyncStrip(ctx, { kind: "ch", a: 2 }), setSyncStrip(ctx, { kind: "ch", a: 3 })]);
