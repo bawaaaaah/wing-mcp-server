@@ -1,0 +1,274 @@
+// Show mode's clearance on a real plugin (wing-show-mode.ts): it clears its patch over the config it
+// was issued for, once. The confirmable paths (saveSyncConfig, the bridge's persist) check their
+// patch over the config in force, then hand it to the plugin, whose queue may apply another save
+// first. R1-R4 and the E8 races start two saves in the same tick, so the second is checked before the
+// first is applied: the plugin lays it over the config then in force and, that config being another
+// one, runs every gate again on the change it applies. What they find refuses it with the second
+// path's own error (a 403 with the reasons on its route); after confirm: true, only a reason beyond
+// what the same patch found over the config it was confirmed on (WingConfigChangedMeanwhileError,
+// M8). Turning sync off is never refused (E8). R5, R6 and R8 hand a clearance over by hand: with
+// another patch, a second time, or with its patch changed afterwards; R7 pins that an exact
+// clearance is not evaluated again. Each test checks the whole config saved, on disk and in force.
+//
+// Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
+// R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
+// (E8, console B moved or a strip added: the peer moved back under the bridged devices, the strip
+// dropped).
+
+import { expect } from "chai";
+import dgram from "node:dgram";
+import type { AddressInfo } from "node:net";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import type { WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
+import { saveSyncConfig, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
+
+const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
+const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
+/** SYNC_ON with a second strip. */
+const SYNC_PLUS = WingSyncConfigSchema.parse({ ...SYNC_ON, strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2 }] });
+const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
+const MON_A = { ...MON_B, console: "A" as const };
+/** Show mode on, the bridge on, a device routed to console B. */
+const SHOW_ROUTED_TO_B = { showMode: true, bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [MON_B] };
+
+const M1 = (shown: string) =>
+  `Show mode is on and this sync change makes one console follow the other live (${shown}). Confirm with the operator, then send it again with confirm: true.`;
+const M3 = (shown: string) =>
+  `Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`;
+const M4b = (shown: string) =>
+  `Show mode is on and this config change moves bridged devices to another console (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`;
+const M8 = (shown: string) =>
+  `Show mode is on and the configuration changed after this change was confirmed: what it does now (${shown}) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.`;
+
+async function freeUdpPort(): Promise<number> {
+  const socket = dgram.createSocket("udp4");
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
+  const { port } = socket.address() as AddressInfo;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
+
+interface Rig {
+  plugin: WingPlugin;
+  ctx: WingPluginContext;
+  /** The config in force before the test's saves. */
+  before: WingConfig;
+  /** What was saved, nothing else: `before` with `changes`, on disk and in force. */
+  expectSaved: (changes: Partial<WingConfig>) => void;
+  /** What the bridge's paths hand clearConfigChange(). */
+  sources: ConfigGateSources;
+  /** routingGate() reads so far. */
+  reads: () => number;
+}
+
+/** A real plugin with no console A (host unset, nothing to connect to), its bridge on loopback. */
+async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
+  let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...stored };
+  const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config) }, new EventBus());
+  // Console B (10.0.0.2) answers nothing here: sync on only warns about it.
+  const [warn, error] = [console.warn, console.error];
+  console.warn = console.error = () => undefined;
+  await plugin.start();
+  try {
+    let reads = 0;
+    const bridge = (plugin as unknown as { bridge: WingBridge }).bridge;
+    const original = bridge.routingGate.bind(bridge);
+    bridge.routingGate = () => {
+      reads += 1;
+      return original();
+    };
+    const ctx = (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
+    const before = structuredClone(plugin.getConfig() as WingConfig);
+    const stored0 = disk;
+    const expectSaved = (changes: Partial<WingConfig>): void => {
+      const expected = { ...before, ...changes };
+      expect(plugin.getConfig(), "in force").to.deep.equal(expected);
+      // Nothing written yet: the store still holds what the test gave it.
+      if (disk === stored0) expect(changes, "nothing saved").to.deep.equal({});
+      else expect(disk, "saved").to.deep.equal(expected);
+    };
+    await body({ plugin, ctx, before, expectSaved, sources: { bridgeRouting: () => ctx.bridge.routingGate() }, reads: () => reads });
+  } finally {
+    await plugin.stop();
+    console.warn = warn;
+    console.error = error;
+  }
+}
+
+/** What `promise` threw, or undefined. */
+const thrownBy = (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => undefined,
+    (err: unknown) => err,
+  );
+
+function expectRefused(err: unknown, cls: abstract new (...args: never[]) => Error, message: string, reasons: string[]): void {
+  expect(err, String(err)).to.be.instanceOf(cls);
+  expect((err as Error).message).to.equal(message);
+  expect((err as { reasons: string[] }).reasons).to.deep.equal(reasons);
+}
+
+const bridgeRefusal = (reasons: string[]): WingConfirmRequiredError => new WingBridgeConfirmRequiredError(reasons);
+
+describe("show mode: a clearance clears its patch over the config it was issued for, once (a real plugin)", function () {
+  this.timeout(10000);
+
+  it("R1 show mode turned on by a save landing first: a sync change checked while it was off is refused (M1), only show mode saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_OFF }, async ({ plugin, ctx, before, expectSaved }) => {
+      const showOn = plugin.setConfig({ ...before, showMode: true });
+      // Checked now, with show mode still off; applied after the save above.
+      const syncOn = thrownBy(saveSyncConfig(ctx, { ...SYNC_OFF, enabled: true }));
+      await showOn;
+      expectRefused(await syncOn, WingSyncConfirmRequiredError, M1("turns sync on"), ["turns sync on"]);
+      expectSaved({ showMode: true });
+    });
+  });
+
+  for (const [confirm, cls, message] of [
+    [undefined, WingBridgeConfirmRequiredError, M3],
+    // Confirmed while the bridge was off, it moved nobody: moving devices was not confirmed.
+    [true, WingConfigChangedMeanwhileError, M8],
+  ] as const) {
+    it(`R2 the bridge turned on by a save landing first: a default console change checked while it was off moves devices now, refused${confirm ? " after confirm: true (M8)" : " (M3)"}`, async () => {
+      await withPlugin({ showMode: true, sync: SYNC_OFF }, async ({ ctx, expectSaved }) => {
+        // The bridge has not run in this process: turning it on moves nobody (P12.K9-fresh).
+        const bridgeOn = configureBridge(ctx, { enabled: true });
+        const defaultB = thrownBy(configureBridge(ctx, { defaultConsole: "B", confirm }));
+        await bridgeOn;
+        expectRefused(await defaultB, cls, message("default console A -> B"), ["default console A -> B"]);
+        expectSaved({ bridgeEnabled: true });
+      });
+    });
+  }
+
+  type Save = (ctx: WingPluginContext) => Promise<unknown>;
+  const moveMonToA: Save = (ctx) => setBridgeProfiles(ctx, "replace", [MON_A], undefined, { confirm: true });
+  // Confirmed on the config before the first save: "default console A -> B", as it is after it.
+  const confirmDefaultB: Save = (ctx) => configureBridge(ctx, { defaultConsole: "B", confirm: true });
+  // Finds nothing, before the first save and after it.
+  const rename: Save = (ctx) => configureBridge(ctx, { name: "FOH" });
+  const LANDINGS: { first: string; second: string; given: Record<string, unknown>; saves: [Save, Save]; changes: Partial<WingConfig> }[] = [
+    { first: "an unrelated save (the OSC mirror)", second: "a default console change confirmed", given: SHOW_ROUTED_TO_B, saves: [(ctx) => ctx.updateConfig({ oscMirrorPort: 9999 }), confirmDefaultB], changes: { oscMirrorPort: 9999, bridgeDefaultConsole: "B" } },
+    { first: "a profile moved from console B to A (confirmed)", second: "a default console change confirmed", given: SHOW_ROUTED_TO_B, saves: [moveMonToA, confirmDefaultB], changes: { bridgeProfiles: [MON_A], bridgeDefaultConsole: "B" } },
+    { first: "a profile moved from console B to A (confirmed)", second: "a rename", given: SHOW_ROUTED_TO_B, saves: [moveMonToA, rename], changes: { bridgeProfiles: [MON_A], bridgeName: "FOH" } },
+    { first: "sync turned off", second: "a rename", given: { showMode: true, sync: SYNC_ON }, saves: [(ctx) => saveSyncConfig(ctx, { ...SYNC_ON, enabled: false }), rename], changes: { sync: { ...SYNC_ON, enabled: false }, bridgeName: "FOH" } },
+  ];
+  for (const { first, second, given, saves, changes } of LANDINGS) {
+    it(`R3 ${second}, checked before ${first} landed: it does no more than what was checked or confirmed, both saved`, async () => {
+      await withPlugin(given, async ({ ctx, expectSaved }) => {
+        await Promise.all(saves.map((save) => save(ctx)));
+        expectSaved(changes);
+      });
+    });
+  }
+
+  it("R4 sync turned off by a save landing first: a sync change confirmed before it would turn sync back on, refused (M8), sync stays off", async () => {
+    await withPlugin({ showMode: true, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const off = saveSyncConfig(ctx, { ...SYNC_ON, enabled: false });
+      // Confirmed with sync on: one strip more.
+      const plus = thrownBy(saveSyncConfig(ctx, SYNC_PLUS, { confirm: true }));
+      await off;
+      const reasons = ["turns sync on", "ch 1 starts syncing to ch 1", "ch 2 starts syncing to ch 2"];
+      expectRefused(await plus, WingConfigChangedMeanwhileError, M8(reasons.join("; ")), reasons);
+      expectSaved({ sync: { ...SYNC_ON, enabled: false } });
+    });
+  });
+
+  it("R5 a clearance handed over with another patch than the one checked: every gate on the change applied, refused with its path's error (M3)", async () => {
+    await withPlugin({ showMode: true, bridgeEnabled: true, sync: SYNC_OFF }, async ({ ctx, sources, expectSaved }) => {
+      const clearance = clearConfigChange({ previous: ctx.getConfig(), patch: { bridgeName: "FOH" } }, sources, { confirm: undefined, refuse: bridgeRefusal });
+      const err = await thrownBy(ctx.updateConfig({ bridgeDefaultConsole: "B" }, { clearance }));
+      expectRefused(err, WingBridgeConfirmRequiredError, M3("default console A -> B"), ["default console A -> B"]);
+      expectSaved({});
+    });
+  });
+
+  it("R6 a clearance serves one save: handed over again with its patch, over a config equal to the one it was issued for, it is none (M4b)", async () => {
+    await withPlugin({ showMode: true, bridgeEnabled: true, sync: SYNC_OFF }, async ({ ctx, sources, expectSaved }) => {
+      const clearance = clearConfigChange({ previous: ctx.getConfig(), patch: { bridgeDefaultConsole: "B" } }, sources, { confirm: true, refuse: bridgeRefusal });
+      await ctx.updateConfig({ bridgeDefaultConsole: "B" }, { clearance });
+      expectSaved({ bridgeDefaultConsole: "B" });
+      await configureBridge(ctx, { defaultConsole: "A", confirm: true });
+      expectSaved({});
+      // Spent: the generic route's gates, which have no confirm.
+      const err = await thrownBy(ctx.updateConfig({ bridgeDefaultConsole: "B" }, { clearance }));
+      expectRefused(err, WingBridgeShowModeGateError, M4b("default console A -> B"), ["default console A -> B"]);
+      expectSaved({});
+    });
+  });
+
+  it("R7 a clearance for exactly the change applied: the plugin evaluates nothing again (the running bridge read once by the path, never when confirmed)", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, reads, expectSaved }) => {
+      await configureBridge(ctx, { name: "FOH" });
+      expect(reads(), "the path's own check").to.equal(1);
+      await configureBridge(ctx, { defaultConsole: "B", confirm: true });
+      expect(reads(), "confirmed").to.equal(1);
+      expectSaved({ bridgeName: "FOH", bridgeDefaultConsole: "B" });
+    });
+  });
+
+  it("R8 a patch changed after it was cleared: the plugin applies the patch it is given and checks it as another change (M3)", async () => {
+    await withPlugin({ showMode: true, bridgeEnabled: true, sync: SYNC_OFF }, async ({ ctx, sources, expectSaved }) => {
+      const patch: Partial<WingConfig> = { bridgeName: "FOH" };
+      const clearance = clearConfigChange({ previous: ctx.getConfig(), patch }, sources, { confirm: undefined, refuse: bridgeRefusal });
+      const saving = thrownBy(ctx.updateConfig(patch, { clearance }));
+      // Before its turn in the queue.
+      patch.bridgeDefaultConsole = "B";
+      expectRefused(await saving, WingBridgeConfirmRequiredError, M3("default console A -> B"), ["default console A -> B"]);
+      expectSaved({});
+    });
+  });
+
+  const OFF_RACES: { landing: string; given: Record<string, unknown>; first: (rig: Rig) => Promise<unknown>; changes: Partial<WingConfig> }[] = [
+    {
+      landing: "a profile moved from console B to A (confirmed)",
+      given: { ...SHOW_ROUTED_TO_B, sync: SYNC_ON },
+      first: ({ ctx }) => setBridgeProfiles(ctx, "replace", [MON_A], undefined, { confirm: true }),
+      changes: { bridgeProfiles: [MON_A], sync: { ...SYNC_ON, enabled: false } },
+    },
+    {
+      landing: "console B moved under the devices routed to it (confirmed)",
+      given: { ...SHOW_ROUTED_TO_B, sync: SYNC_ON },
+      first: ({ ctx }) => saveSyncConfig(ctx, { ...SYNC_ON, peerHost: "10.0.0.3" }, { confirm: true }),
+      changes: { sync: { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false } },
+    },
+    {
+      landing: "a strip added (confirmed)",
+      given: { showMode: true, sync: SYNC_ON },
+      first: ({ ctx }) => saveSyncConfig(ctx, SYNC_PLUS, { confirm: true }),
+      changes: { sync: { ...SYNC_PLUS, enabled: false } },
+    },
+    {
+      landing: "show mode turned on",
+      given: { ...SHOW_ROUTED_TO_B, showMode: false, sync: SYNC_ON },
+      first: ({ plugin, before }) => plugin.setConfig({ ...before, showMode: true }),
+      changes: { showMode: true, sync: { ...SYNC_ON, enabled: false } },
+    },
+  ];
+  for (const race of OFF_RACES) {
+    for (const confirm of [undefined, true]) {
+      it(`E8 turning sync off${confirm ? " (confirm: true)" : ""} behind ${race.landing}: saved, the settings in force turned off, that save kept`, async () => {
+        await withPlugin(race.given, async (rig) => {
+          const first = race.first(rig);
+          // Built from the settings before that save, as the Sync tab's OFF button sends them.
+          const off = saveSyncConfig(rig.ctx, { ...SYNC_ON, enabled: false }, { confirm });
+          await first;
+          expect(await off, "resolves with the settings saved").to.deep.equal(race.changes.sync);
+          rig.expectSaved(race.changes);
+        });
+      });
+    }
+  }
+
+  it("E8 turning sync off with nothing landing first: saved as sent, its other settings too", async () => {
+    await withPlugin({ showMode: true, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const off = { ...SYNC_PLUS, enabled: false };
+      expect(await saveSyncConfig(ctx, off)).to.deep.equal(off);
+      expectSaved({ sync: off });
+    });
+  });
+});

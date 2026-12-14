@@ -35,7 +35,7 @@ import { WingQueueOverflowError, WingValueError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
-import { assertConfigChangeAllowed, isShowModeClearance, type ConfigGateId, type ShowModeClearance } from "./wing-show-mode.js";
+import { assertConfigChangeAllowed, type ShowModeClearance } from "./wing-show-mode.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
 
 /**
@@ -97,11 +97,11 @@ export interface WingPluginContext {
    * Merges `patch` into the plugin config and persists it (same path as the dashboard's Config tab),
    * laid over the config in force when its turn in the plugin's queue comes: a save that lands
    * first is kept, not overwritten. Resolves with the config saved.
-   * In show mode the change meets the generic route's gate (wing-show-mode.ts) unless the caller
-   * already evaluated every gate: `clearance`, from clearConfigChange(). `bridgeConfirmed`, the flag
-   * the clearance replaces, still skips the bridge routing gate; nothing in src passes it any more.
+   * In show mode the change meets every gate of wing-show-mode.ts, refused as on the generic config
+   * route, unless `clearance` (clearConfigChange() on this patch over the config in force) covers
+   * it: see assertConfigChangeAllowed.
    */
-  updateConfig(patch: WingConfigPatch, opts?: { clearance?: ShowModeClearance; bridgeConfirmed?: boolean }): Promise<WingConfig>;
+  updateConfig(patch: WingConfigPatch, opts?: { clearance?: ShowModeClearance }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
   journal: WingWriteJournal;
   buildOverviewSnapshot(): Promise<unknown>;
@@ -570,50 +570,46 @@ export class WingPlugin implements McpPlugin {
   }
 
   /**
-   * Saves the whole plugin config. `syncSaved`: the sync settings in `config` were saved on purpose
-   * (updateConfig({ sync }), i.e. the Sync tab or the sync tools, which apply their own show-mode
-   * confirm): a stored section repaired at load is then replaced even when saved exactly as shown.
-   * Otherwise (the generic config route, or a patch without `sync`) a body without `sync` keeps the
-   * current sync settings, and in show mode a sync change that makes more follow live, or console
-   * A's host changing while sync is on, is refused (see WingSyncShowModeGateError). Moving bridged
-   * devices to another console is refused too (see WingBridgeShowModeGateError) unless `clearance`
-   * (or the older flag `bridgeConfirmed`) says the caller evaluated it.
+   * Saves the whole plugin config: the generic config route (PUT /api/plugins/wing/config). A body
+   * without `sync` (a client that does not know about it) keeps the current sync settings. In show
+   * mode a sync change that makes more follow live, console A's host changing while sync is on (see
+   * WingSyncShowModeGateError), or bridged devices moving to another console (see
+   * WingBridgeShowModeGateError) is refused: this path has no confirm.
    */
-  async setConfig(config: unknown, opts: { syncSaved?: boolean; bridgeConfirmed?: boolean; clearance?: ShowModeClearance } = {}): Promise<void> {
-    await this.applyConfig(() => ({ config, syncSaved: opts.syncSaved === true }), opts);
+  async setConfig(config: unknown): Promise<void> {
+    await this.applyConfig(() => ({ config }));
   }
 
   /**
    * Saves the config `build` makes from the one in force when this save's turn in the queue comes
    * (null before start()), so that a save landing first is built upon, not overwritten: updateConfig()
-   * lays its patch over that config, not over the one of the moment it was called. `syncSaved`: see
-   * setConfig(). Resolves with the config saved.
+   * lays its patch over that config, not over the one of the moment it was called. `patch`: the
+   * fields updateConfig() laid over it; a `sync` among them was saved on purpose (the Sync tab, the
+   * sync tools), so a stored section repaired at load is then replaced even when saved exactly as
+   * shown. `clearance`: see assertConfigChangeAllowed. Resolves with the config saved.
    */
   private async applyConfig(
-    build: (current: WingConfig | null) => { config: unknown; syncSaved: boolean },
-    opts: { bridgeConfirmed?: boolean; clearance?: ShowModeClearance },
+    build: (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig> },
+    clearance?: ShowModeClearance,
   ): Promise<WingConfig> {
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
     parseWingConfig(build(this.config).config);
     return this.serialized(async () => {
       const previous = this.config;
-      const { config, syncSaved } = build(previous);
+      const { config, patch } = build(previous);
       const parsed = parseWingConfig(config);
+      const syncSaved = patch !== undefined && "sync" in patch;
       const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
       if (!hasSync && !syncSaved) {
         // A body without `sync` (a client that does not know about it) keeps the current settings.
         if (previous?.sync) parsed.sync = previous.sync;
         else delete parsed.sync;
       }
-      // Show mode (wing-show-mode.ts): what would newly follow live, or move bridged devices to another
-      // console, is refused here, where no confirm exists. Gates the caller already applied are skipped:
-      // the sync gate when the sync section was saved on purpose (`syncSaved`), the routing gate for a
-      // cleared change (or the older `bridgeConfirmed`).
-      const checked = new Set<ConfigGateId>();
-      if (syncSaved) checked.add("sync");
-      if (opts.bridgeConfirmed || isShowModeClearance(opts.clearance)) checked.add("bridge-routing");
-      assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, checked);
+      // Show mode (wing-show-mode.ts), in the queue, where the config in force cannot change under the
+      // check: a patch cleared over this very config passes; anything else meets every gate.
+      const cleared = patch === undefined ? undefined : { clearance, patch };
+      assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, cleared);
       // Routing a device to console B with no B to reach is refused while the bridge is on, from
       // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's
       // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
@@ -1120,14 +1116,11 @@ export class WingPlugin implements McpPlugin {
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
       updateConfig: (patch, opts) =>
-        this.applyConfig(
-          (current) => {
-            const base = current ?? defaultWingConfigFromEnv();
-            const fields = typeof patch === "function" ? patch(base) : patch;
-            return { config: { ...base, ...fields }, syncSaved: "sync" in fields };
-          },
-          { bridgeConfirmed: opts?.bridgeConfirmed === true, ...(opts?.clearance ? { clearance: opts.clearance } : {}) },
-        ),
+        this.applyConfig((current) => {
+          const base = current ?? defaultWingConfigFromEnv();
+          const fields = typeof patch === "function" ? patch(base) : patch;
+          return { config: { ...base, ...fields }, patch: fields };
+        }, opts?.clearance),
       journal: this.journal,
       buildOverviewSnapshot: () => this.buildOverviewSnapshot(),
       getLastRta: () => this.lastRtaSnapshot,

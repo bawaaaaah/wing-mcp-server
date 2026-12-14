@@ -2,11 +2,12 @@
 // them through the plugin config (validated by WingSyncConfigSchema) and running an initial sync.
 // None of this touches wing-sync.ts's logic; the engine is reached only through `ctx.sync`.
 
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, peerHostFormatProblem, syncPeerHostClash } from "./wing-config.js";
-import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
+import type { WingConfig, WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
-import type { WingPluginContext } from "./wing-plugin.js";
+import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import { clearConfigChange } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
@@ -87,23 +88,28 @@ export function syncConfigFromBody(ctx: WingPluginContext, body: unknown): { con
  * Validates and persists a whole sync config. In show mode a change that newly carries anything
  * between the consoles (see `syncChangesNeedingConfirm`), or that moves console B while the bridge
  * routes devices to it, is refused unless `confirm` (every gate of wing-show-mode.ts, sync's first).
+ * Turning sync off always works, also behind a save that lands first: if that one changed the sync
+ * settings, the settings then in force are turned off, everything else kept as it is (as for an OFF
+ * body that fails validation). Resolves with the sync settings saved.
  */
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
   const next = validateSyncConfig(ctx, candidate);
   const current = ctx.getConfig();
   const clearance = clearConfigChange(
-    { previous: current, next: { ...current, sync: next } },
+    { previous: current, patch: { sync: next } },
     { bridgeRouting: () => ctx.bridge.routingGate() },
     { confirm: opts.confirm, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
   );
+  const patch: WingConfigPatch = next.enabled
+    ? { sync: next }
+    : (inForce: WingConfig) => ({ sync: isDeepStrictEqual(inForce.sync, current.sync) ? next : { ...(inForce.sync ?? defaultSyncConfig()), enabled: false } });
   try {
-    await ctx.updateConfig({ sync: next }, { clearance });
+    return (await ctx.updateConfig(patch, { clearance })).sync ?? next;
   } catch (err) {
     // The whole plugin config refusing it (a rule across sections): a value error, like the bridge's.
     if (err instanceof z.ZodError) throw new WingValueError(describeSyncIssues(err));
     throw err;
   }
-  return next;
 }
 
 export const SYNC_EDGES = ["A->B", "B->A"] as const;

@@ -31,14 +31,18 @@
 // never ran (no last routing to compare with: P6.K9-fresh, P12.K9-fresh), safes (P8, P10), and
 // turning anything off.
 //
-// ONE INTENDED BEHAVIOUR CHANGE in the refactor's step 2 (refactor plan, item 3, "behaviour changes"):
-// `ctx.updateConfig({ sync })` derives `syncSaved: "sync" in patch` today, so ANY caller that passes
-// a `sync` section skips the sync gate without having checked anything (no such caller exists in
-// src: the only one, saveSyncConfig, checks first). After step 2 only a ShowModeClearance issued by
-// the gate skips it. The rows asserting today's behaviour there are marked `// CHANGES IN STEP 2`:
-// the `updateConfig({ sync })` row is that change; the two rows next to it (setConfig's raw
-// `syncSaved` / `bridgeConfirmed` options and updateConfig's `{ bridgeConfirmed: true }`) are the
-// same change seen through the options it replaces. Every other row must stay green, unchanged.
+// ONE INTENDED BEHAVIOUR CHANGE, made in the refactor's step 2 (refactor plan, item 3, "behaviour
+// changes"): `ctx.updateConfig({ sync })` derived `syncSaved: "sync" in patch`, so ANY caller that
+// passed a `sync` section skipped the sync gate without having checked anything (no such caller
+// exists in src: the only one, saveSyncConfig, checks first). Now only a ShowModeClearance issued
+// by the gate for the patch saved skips the gates: `syncSaved` no longer touches them, and the raw
+// options are gone (setConfig takes the config alone, updateConfig a clearance alone). The rows
+// that changed are marked `// CHANGED IN STEP 2`: the `updateConfig({ sync })` row is that change;
+// the two rows next to it (setConfig's raw `syncSaved` / `bridgeConfirmed` options and
+// updateConfig's `{ bridgeConfirmed: true }`) are the same change seen through the options it
+// replaced. Every other row is unchanged. A clearance meeting another change than its own (a save
+// landing between the check and the apply) is in wing-show-mode-race.test.ts; its own message, M8,
+// is pinned below.
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -67,6 +71,7 @@ import { BridgeProfileSchema, bridgeConfigDefaults, type WingConfig } from "../.
 import { WingConfirmRequiredError, WingError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
+import { WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { saveSyncConfig, WingSyncConfirmRequiredError, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { assertShowModeAllows } from "../../../src/plugins/wing/wing-write.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
@@ -76,7 +81,7 @@ import { WingMockServer } from "./wing-mock-server.js";
 // The messages, byte for byte. Literal text on purpose: a refactor that rewords one fails here.
 // ---------------------------------------------------------------------------------------------
 
-type MessageId = "M1" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M5" | "M6" | "M7";
+type MessageId = "M1" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M5" | "M6" | "M7" | "M8";
 
 /** `shown` is the reasons as the errors list them: "a; b" (the matrix rows stay under six reasons). */
 const MESSAGE: Record<MessageId, (shown: string) => string> = {
@@ -95,6 +100,8 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
   M5: () => "Show mode is on and this write is audible (/sync (strip writes on both consoles)). Confirm with the operator, then call again with confirm: true.",
   M6: () => "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).",
   M7: () => "Show mode is on and wing_channel_set_fader changes the sound. Confirm with the operator, then call again with confirm: true.",
+  M8: (shown) =>
+    `Show mode is on and the configuration changed after this change was confirmed: what it does now (${shown}) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.`,
 };
 
 /** The error class behind each config-gate message, and whether it carries `reasons`. */
@@ -105,6 +112,7 @@ const MESSAGE_CLASS: Partial<Record<MessageId, abstract new (...args: never[]) =
   M3: WingBridgeConfirmRequiredError,
   M4a: WingBridgeShowModeGateError,
   M4b: WingBridgeShowModeGateError,
+  M8: WingConfigChangedMeanwhileError,
 };
 
 const SEVEN = ["r1", "r2", "r3", "r4", "r5", "r6", "r7"];
@@ -174,6 +182,17 @@ describe("show-mode matrix: the messages, byte for byte", () => {
         "Show mode is on and this config change moves bridged devices to another console (r1; r2; r3; r4; r5; … 2 more). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
       className: "WingBridgeShowModeGateError",
       confirmable: false,
+    },
+    {
+      name: "M8 WingConfigChangedMeanwhileError, a confirmed change that a save landing first made do more",
+      make: (r) => new WingConfigChangedMeanwhileError(r),
+      one: ["turns sync on"],
+      oneText:
+        "Show mode is on and the configuration changed after this change was confirmed: what it does now (turns sync on) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.",
+      sevenText:
+        "Show mode is on and the configuration changed after this change was confirmed: what it does now (r1; r2; r3; r4; r5; … 2 more) goes beyond what was confirmed. Review it with the operator against the current settings, then send it again with confirm: true.",
+      className: "WingConfigChangedMeanwhileError",
+      confirmable: true,
     },
   ];
 
@@ -341,7 +360,7 @@ type Send =
   | { kind: "generic"; edit: (c: WingConfig) => Json }
   /** P13: the plugin context's updateConfig, with whatever options are given. */
   | { kind: "update"; patch: (c: WingConfig) => Json; opts?: unknown }
-  /** P13: plugin.setConfig with internal options. */
+  /** P13: plugin.setConfig, handed the options it took before step 2 (it takes the config alone now). */
   | { kind: "setConfig"; edit: (c: WingConfig) => Json; opts: unknown };
 
 type Expect =
@@ -354,8 +373,8 @@ interface Column {
   show: Show;
   confirm: Confirm;
   expect: Expect;
-  /** Marks a row whose expectation the refactor's step 2 changes on purpose (see the header). */
-  changesInStep2?: true;
+  /** Marks a row whose expectation the refactor's step 2 changed on purpose (see the header). */
+  changedInStep2?: true;
 }
 
 interface Case {
@@ -856,21 +875,21 @@ const CASES: Case[] = [
     given: { sync: SYNC_OFF }, send: { kind: "update", patch: (c) => ({ sync: { ...c.sync, enabled: true } }) },
     columns: [
       off(saved(["sync.enabled", true])),
-      // CHANGES IN STEP 2: "sync" in patch skips the sync gate today; after the refactor a caller without a clearance is refused (M2b, "turns sync on").
-      { ...on(saved(["sync.enabled", true])), changesInStep2: true },
+      // CHANGED IN STEP 2: "sync" in patch skipped the sync gate (saved); without a clearance it is refused, as on the generic route.
+      { ...on(refused("M2b", "turns sync on")), changedInStep2: true },
     ],
   },
   {
     id: "P13.update-bridgeConfirmed", path: "P13 ctx.updateConfig(patch, { bridgeConfirmed: true })", change: "K7 with the raw flag",
     given: BRIDGE_ON, send: { kind: "update", patch: () => ({ bridgeDefaultConsole: "B" }), opts: { bridgeConfirmed: true } },
-    // CHANGES IN STEP 2: the flag skips the bridge gate today; after the refactor only an issued clearance does (M4b).
-    columns: [{ ...on(saved(["bridgeDefaultConsole", "B"])), changesInStep2: true }],
+    // CHANGED IN STEP 2: the flag skipped the bridge gate (saved); it is gone, only an issued clearance skips the gates.
+    columns: [{ ...on(refused("M4b", "default console A -> B")), changedInStep2: true }],
   },
   {
     id: "P13.setConfig-flags", path: "P13 plugin.setConfig(config, { syncSaved, bridgeConfirmed })", change: "K1 + K7 with both raw flags",
     given: BRIDGE_ON, send: { kind: "setConfig", edit: (c) => ({ ...withSync(c, { enabled: true }), bridgeDefaultConsole: "B" }), opts: { syncSaved: true, bridgeConfirmed: true } },
-    // CHANGES IN STEP 2: the flags skip both gates today; after the refactor only an issued clearance does (M2b first).
-    columns: [{ ...on(saved(["sync.enabled", true], ["bridgeDefaultConsole", "B"])), changesInStep2: true }],
+    // CHANGED IN STEP 2: the flags skipped both gates (saved); `syncSaved` no longer touches them and `bridgeConfirmed` is gone (M2b first).
+    columns: [{ ...on(refused("M2b", "turns sync on")), changedInStep2: true }],
   },
   {
     id: "P13.setConfig-forged", path: "P13 plugin.setConfig(config, { clearance: <forged> })", change: "K1 with a look-alike clearance object",
@@ -1089,7 +1108,7 @@ describe("show-mode matrix: every path that saves a change", function () {
       const title =
         `${c.id} ${c.path} | ${c.change} | show ${col.show} | confirm ${col.confirm} -> ` +
         ("saved" in col.expect ? "saved" : "ran" in col.expect ? "ran" : `refused ${col.expect.refused}`) +
-        (col.changesInStep2 ? " [CHANGES IN STEP 2]" : "") +
+        (col.changedInStep2 ? " [CHANGED IN STEP 2]" : "") +
         (c.existing ? " [E]" : "");
       it(title, async () => {
         const [from, to] = col.show.split("->") as ["off" | "on", ("off" | "on")?];

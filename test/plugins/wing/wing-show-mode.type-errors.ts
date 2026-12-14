@@ -12,6 +12,7 @@ import {
   type ConfigChange,
   type ConfigGate,
   type ConfigGateSources,
+  type ConfigPatchChange,
   type ShowModeClearance,
 } from "../../../src/plugins/wing/wing-show-mode.js";
 import { WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
@@ -27,9 +28,27 @@ export function updateWithLiteral(ctx: WingPluginContext): Promise<WingConfig> {
   return ctx.updateConfig({}, { clearance: { confirmed: true } });
 }
 
-export function setConfigWithLookAlike(plugin: WingPlugin): Promise<void> {
+export function updateWithLookAlike(ctx: WingPluginContext): Promise<WingConfig> {
   // @ts-expect-error -- a type of the same shape is not a clearance either
-  return plugin.setConfig({}, { clearance: {} as { confirmed: boolean } });
+  return ctx.updateConfig({}, { clearance: {} as { confirmed: boolean } });
+}
+
+// The generic route's setConfig() takes the config alone: no clearance, no raw flag.
+export function setConfigWithClearance(plugin: WingPlugin, clearance: ShowModeClearance): Promise<void> {
+  // @ts-expect-error -- setConfig has no options
+  return plugin.setConfig({}, { clearance });
+}
+
+// The raw flag that skipped the routing gate is gone: only a clearance skips the gates.
+export function updateWithRawFlag(ctx: WingPluginContext): Promise<WingConfig> {
+  // @ts-expect-error -- `bridgeConfirmed` no longer exists
+  return ctx.updateConfig({ bridgeDefaultConsole: "B" }, { bridgeConfirmed: true });
+}
+
+// A clearance is issued for a patch over the config in force, not for a whole config.
+export function clearWholeConfig(change: ConfigChange): ShowModeClearance {
+  // @ts-expect-error -- { previous, next } is what the gates see, not what a path clears
+  return clearConfigChange(change, sources, { confirm: undefined, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) });
 }
 
 export function editClearance(clearance: ShowModeClearance): void {
@@ -40,7 +59,7 @@ export function editClearance(clearance: ShowModeClearance): void {
 // A confirmable path refuses with a WingConfirmRequiredError (403 on a route: send it again with
 // confirm), the generic route with a WingShowModeGateError (400: no confirm exists there). Same shape,
 // never interchangeable.
-export function refuseWithGateError(change: ConfigChange): ShowModeClearance {
+export function refuseWithGateError(change: ConfigPatchChange): ShowModeClearance {
   // @ts-expect-error -- the generic route's refusal on a confirmable path
   return clearConfigChange(change, sources, { confirm: undefined, refuse: (reasons) => new WingSyncShowModeGateError(reasons) });
 }
@@ -59,8 +78,8 @@ export const unknownGate: ConfigGate = {
   refusal: (reasons) => new WingBridgeShowModeGateError(reasons),
 };
 
-// What compiles: each path with its own refusal, the clearance handed on as it came.
-export function saveCleared(ctx: WingPluginContext, change: ConfigChange): Promise<WingConfig> {
+// What compiles: each path with its own refusal, the clearance handed on with the patch it cleared.
+export function saveCleared(ctx: WingPluginContext, change: ConfigPatchChange): Promise<WingConfig> {
   const clearance = clearConfigChange(change, sources, { confirm: true, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) });
-  return ctx.updateConfig({ sync: change.next.sync }, { clearance });
+  return ctx.updateConfig(change.patch, { clearance });
 }

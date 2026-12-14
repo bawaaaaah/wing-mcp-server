@@ -1319,12 +1319,12 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
   if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in fields || "bridgeDefaultConsole" in fields)) throw new WingValueError(routingIssue);
   // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds routing reasons.
   const clearance = clearConfigChange(
-    { previous: current, next },
+    { previous: current, patch: fields },
     { bridgeRouting: () => ctx.bridge.routingGate() },
     { confirm: opts.confirm, refuse: (reasons) => new WingBridgeConfirmRequiredError(reasons) },
   );
   try {
-    // Checked here (confirm given, or nothing re-pointed): the plugin's own gate is for the generic route.
+    // Checked here (confirm given, or nothing re-pointed); the plugin checks again only if the config changed first.
     await ctx.updateConfig(patch, { clearance });
   } catch (err) {
     if (err instanceof z.ZodError) {

@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
-import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import type { WingConfigPatch, WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingSyncEngine, type WingSyncEndpoint } from "../../../src/plugins/wing/wing-sync.js";
 import { SYNC_CONFIGURE_SHAPE, SYNC_STRIP_SET_SHAPE, setSyncStrip } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { z } from "zod";
@@ -55,8 +55,8 @@ function makeRig(showMode = false): Rig {
   engine.attach("B", B);
   const ctx = {
     getConfig: () => config,
-    updateConfig: async (patch: Partial<WingConfig>) => {
-      config = { ...config, ...patch };
+    updateConfig: async (patch: WingConfigPatch) => {
+      config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) };
       engine.configure(config.sync);
       return config;
     },

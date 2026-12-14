@@ -3,18 +3,24 @@
 // following the other) and the bridge's routing (devices move to another console).
 //
 // - The confirmable paths (the sync and bridge tools and their dashboard routes) evaluate every gate
-//   with clearConfigChange(): refused with their own WingConfirmRequiredError (403 on a route), or a
-//   ShowModeClearance comes back, which they hand to ctx.updateConfig().
-// - Everything else (the generic config route, other updateConfig callers) meets
-//   assertConfigChangeAllowed() inside the plugin's setConfig(): no confirm exists there, so the
-//   first gate that finds something refuses with its WingShowModeGateError (400).
+//   with clearConfigChange() on the patch they save over the config in force: refused with their own
+//   WingConfirmRequiredError (403 on a route), or a ShowModeClearance comes back, which they hand to
+//   ctx.updateConfig() with that patch.
+// - The plugin runs assertConfigChangeAllowed() in its save queue, on the change it actually applies.
+//   A clearance passes its patch over the config it was issued for. If a save landed in between (or
+//   another patch came with it), every gate runs again on the change applied, and what they find
+//   refuses it with the path's own error; after confirm: true, only what was not there to confirm
+//   refuses it (WingConfigChangedMeanwhileError).
+//   Without a clearance (the generic config route, other updateConfig callers) no confirm exists:
+//   the first gate that finds something refuses with its WingShowModeGateError (400).
 //
 // Values are imported only from modules below the plugin (wing-errors, wing-config, wing-sync,
 // wing-bridge-identity): wing-bridge.ts, wing-sync-ops.ts and wing-plugin.ts import this file.
 
+import { isDeepStrictEqual } from "node:util";
 import { normalizeMac } from "./wing-bridge-identity.js";
 import { defaultSyncConfig, type BridgeConsole, type BridgeProfile, type WingConfig, type WingSyncConfig } from "./wing-config.js";
-import { shownReasons, WingShowModeGateError, type WingConfirmRequiredError } from "./wing-errors.js";
+import { shownReasons, WingConfirmRequiredError, WingShowModeGateError } from "./wing-errors.js";
 import { listSyncedStrips } from "./wing-sync.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -268,9 +274,11 @@ export function showModeApplies({ previous, next }: ConfigChange): boolean {
 declare const clearanceBrand: unique symbol;
 
 /**
- * Proof that every gate was evaluated for one config change: nothing was found, show mode was off,
- * or the operator confirmed. Only clearConfigChange() makes one; isShowModeClearance() is the only
- * check, and it knows the ones issued (an object cast to this type is not one).
+ * Proof that every gate was evaluated for one change, a patch over the config in force: nothing was
+ * found, show mode was off, or the operator confirmed. Only clearConfigChange() makes one, and the
+ * plugin spends it on the save it comes with (assertConfigChangeAllowed). What it was issued for is
+ * kept here, copied when it was issued: an object cast to this type is not one, and what the caller
+ * does with its own objects afterwards does not change what it clears.
  */
 export interface ShowModeClearance {
   readonly [clearanceBrand]: true;
@@ -278,43 +286,118 @@ export interface ShowModeClearance {
   readonly confirmed: boolean;
 }
 
-const issued = new WeakSet<object>();
+/** A change as a confirmable path makes it: a patch over the config in force. */
+export interface ConfigPatchChange {
+  /** The config in force (ctx.getConfig()). */
+  readonly previous: WingConfig;
+  /** The fields handed to ctx.updateConfig(), as they apply over `previous`. */
+  readonly patch: Partial<WingConfig>;
+}
+
+/** What a clearance was issued for (copies), and how its path refuses. */
+interface ClearedChange extends ConfigPatchChange {
+  readonly confirmed: boolean;
+  /** The path's own refusal (403 on a route), for a change that turns out not to be this one. */
+  readonly refuse: (reasons: string[]) => WingConfirmRequiredError;
+}
+
+// One registry per instance of this module: the plugin, the bridge and the sync paths must load the
+// same one. A clearance issued by another instance (the module graph loaded twice: a bundle that
+// inlines it twice, or a CommonJS require next to an ESM import, as mocha gives a test file's static
+// imports and its dynamic import()) is unknown here: its save meets the generic route's gates and is
+// refused as unchecked (fail closed). The server runs one ESM graph.
+const issued = new WeakMap<object, ClearedChange>();
 
 export function isShowModeClearance(value: unknown): value is ShowModeClearance {
   return typeof value === "object" && value !== null && issued.has(value);
 }
 
+/** The change `value` was issued for, taken out of the registry: a clearance serves one save. */
+function spend(value: unknown): ClearedChange | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const cleared = issued.get(value);
+  issued.delete(value);
+  return cleared;
+}
+
+/** Every gate's reasons for `change`, in registry order. */
+function reasonsOf(change: ConfigChange, sources: ConfigGateSources): string[] {
+  return CONFIG_GATES.flatMap((gate) => gate.reasons(change, sources));
+}
+
+/** `patch` laid over `previous`, as the gates see it. */
+function changeOf({ previous, patch }: ConfigPatchChange): ConfigChange {
+  return { previous, next: { ...previous, ...patch } };
+}
+
 /**
- * The confirmable paths' gate: evaluates every gate for `change`, in order, and throws
- * `refuse(reasons)` when show mode applies, something was found and `confirm` is not exactly true.
- * Otherwise returns the clearance to pass to ctx.updateConfig().
+ * A change confirmed with `confirm: true` that a save landing first made do more than what was
+ * confirmed (show mode on): refused with every reason it has now, for the operator to review (403
+ * with the reasons on a route).
+ */
+export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
+  constructor(reasons: string[]) {
+    super(
+      `Show mode is on and the configuration changed after this change was confirmed: what it does now (${shownReasons(reasons)}) goes beyond what was confirmed. ` +
+        "Review it with the operator against the current settings, then send it again with confirm: true.",
+      reasons,
+    );
+  }
+}
+
+/**
+ * The confirmable paths' gate on `patch` laid over `previous`, the config in force: evaluates every
+ * gate, in order, and throws `refuse(reasons)` when show mode applies, something was found and
+ * `confirm` is not exactly true. Otherwise returns the clearance to hand to ctx.updateConfig() with
+ * that patch.
  */
 export function clearConfigChange(
-  change: ConfigChange,
+  change: ConfigPatchChange,
   sources: ConfigGateSources,
   opts: { readonly confirm: boolean | undefined; readonly refuse: (reasons: string[]) => WingConfirmRequiredError },
 ): ShowModeClearance {
   const confirmed = opts.confirm === true;
-  if (showModeApplies(change) && !confirmed) {
-    const reasons = CONFIG_GATES.flatMap((gate) => gate.reasons(change, sources));
+  const gated = changeOf(change);
+  if (showModeApplies(gated) && !confirmed) {
+    const reasons = reasonsOf(gated, sources);
     if (reasons.length > 0) throw opts.refuse(reasons);
   }
   // The one place a clearance is made.
   const clearance = Object.freeze({ confirmed }) as unknown as ShowModeClearance;
-  issued.add(clearance);
+  issued.set(clearance, Object.freeze({ previous: structuredClone(change.previous), patch: structuredClone(change.patch), confirmed, refuse: opts.refuse }));
   return clearance;
 }
 
-const NONE_CHECKED: ReadonlySet<ConfigGateId> = new Set();
-
 /**
- * The generic route's gate (no confirm exists there): when show mode applies, the first gate that
- * finds something refuses with its own error. `checked`: gates the caller already applied.
+ * The plugin's gate, run in its save queue on the change it applies: `change.previous` is the config
+ * in force at that moment, `change.next` the config about to be saved.
+ * - With a clearance (spent here, whatever comes of it), `cleared.patch` is the patch the plugin laid
+ *   over `change.previous`. Issued for that patch over that config (both compared by value): nothing
+ *   left to check. Otherwise a save landed in between (show mode turned on, sync or the routing
+ *   changed under it), or the clearance came with another patch: when show mode applies, every gate
+ *   runs on the change applied, and what they find refuses it with the path's own error. After
+ *   `confirm: true`, what the same patch finds over the config it was issued for counts as
+ *   confirmed: only a reason beyond those refuses it (WingConfigChangedMeanwhileError).
+ * - Without one (the generic config route, other updateConfig() callers) no confirm exists: when show
+ *   mode applies, the first gate that finds something refuses with its own error.
  */
-export function assertConfigChangeAllowed(change: ConfigChange, sources: ConfigGateSources, checked: ReadonlySet<ConfigGateId> = NONE_CHECKED): void {
+export function assertConfigChangeAllowed(
+  change: ConfigChange,
+  sources: ConfigGateSources,
+  cleared?: { readonly clearance: ShowModeClearance | undefined; readonly patch: Partial<WingConfig> },
+): void {
+  const issuedFor = spend(cleared?.clearance);
+  if (issuedFor !== undefined && isDeepStrictEqual(issuedFor.previous, change.previous) && isDeepStrictEqual(issuedFor.patch, cleared?.patch)) return;
   if (!showModeApplies(change)) return;
+  if (issuedFor !== undefined) {
+    const reasons = reasonsOf(change, sources);
+    if (reasons.length === 0) return;
+    if (!issuedFor.confirmed) throw issuedFor.refuse(reasons);
+    const confirmed = new Set(reasonsOf(changeOf(issuedFor), sources));
+    if (reasons.every((reason) => confirmed.has(reason))) return;
+    throw new WingConfigChangedMeanwhileError(reasons);
+  }
   for (const gate of CONFIG_GATES) {
-    if (checked.has(gate.id)) continue;
     const reasons = gate.reasons(change, sources);
     if (reasons.length > 0) throw gate.refusal(reasons);
   }

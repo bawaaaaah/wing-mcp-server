@@ -23,7 +23,7 @@ import {
   type WingSyncError,
   type WingSyncSubscription,
 } from "../../../src/plugins/wing/wing-sync.js";
-import { saveSyncConfig, syncChangesNeedingConfirm, validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { syncChangesNeedingConfirm, validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { WingQueueOverflowError, WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 
 type Value = number | string;
@@ -889,12 +889,16 @@ describe("wing sync (fourth review): plugin config", () => {
   async function bootPlugin(stored: Record<string, unknown>) {
     const { WingPlugin } = await import("../../../src/plugins/wing/wing-plugin.js");
     const { EventBus } = await import("../../../src/core/event-bus.js");
+    // The sync route from the plugin's own module graph: mocha loads this file as CommonJS, so its
+    // static imports are other instances of these modules, and the show-mode clearance one of them
+    // issues is unknown to the other (the plugin would refuse a confirmed save as unchecked).
+    const { saveSyncConfig: save } = await import("../../../src/plugins/wing/wing-sync-ops.js");
     let disk: unknown = stored;
     const store = { get: () => disk, set: async (c: unknown) => void (disk = c) };
     const plugin = new WingPlugin(store, new EventBus());
     await plugin.start();
     const ctx = (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
-    return { plugin, ctx, disk: () => disk as Record<string, unknown> };
+    return { plugin, ctx, save, disk: () => disk as Record<string, unknown> };
   }
   const quiet = async (fn: () => Promise<void>) => {
     const [warn, error] = [console.warn, console.error];
@@ -910,11 +914,11 @@ describe("wing sync (fourth review): plugin config", () => {
   it("7: an invalid stored section is replaced when the repaired settings are saved as shown, or turned off", async () => {
     await quiet(async () => {
       const rawSync = { enabled: true, peerHost: "10.0.0.2", scopes: [], strips: [{ kind: "ch", a: 41 }, { kind: "ch", a: 2 }] };
-      const { plugin, ctx, disk } = await bootPlugin({ host: "", sync: rawSync });
+      const { plugin, ctx, save, disk } = await bootPlugin({ host: "", sync: rawSync });
       try {
         expect((await ctx.sync.status({ compare: false })).configIssue).to.match(/no longer valid/);
         const repaired = ctx.getConfig().sync;
-        await saveSyncConfig(ctx, repaired);
+        await save(ctx, repaired);
         expect((await ctx.sync.status({ compare: false })).configIssue).to.equal(null);
         expect(disk().sync).to.deep.equal(repaired);
       } finally {
@@ -922,7 +926,7 @@ describe("wing sync (fourth review): plugin config", () => {
       }
       const again = await bootPlugin({ host: "", sync: rawSync });
       try {
-        await saveSyncConfig(again.ctx, { enabled: false, scopes: [] }); // the panic switch, garbage body
+        await again.save(again.ctx, { enabled: false, scopes: [] }); // the panic switch, garbage body
         expect((await again.ctx.sync.status({ compare: false })).configIssue).to.equal(null);
         expect((again.disk().sync as { enabled: boolean }).enabled).to.equal(false);
       } finally {
@@ -934,7 +938,7 @@ describe("wing sync (fourth review): plugin config", () => {
   it("3/8: the generic config route keeps sync when the body has none, and in show mode refuses what the sync route would ask to confirm", async () => {
     await quiet(async () => {
       const sync = syncConfig({ scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
-      const { plugin, ctx, disk } = await bootPlugin({ host: "", showMode: true, sync });
+      const { plugin, ctx, save, disk } = await bootPlugin({ host: "", showMode: true, sync });
       try {
         const withoutSync: Record<string, unknown> = { ...ctx.getConfig() };
         delete withoutSync.sync;
@@ -956,7 +960,7 @@ describe("wing sync (fourth review): plugin config", () => {
         // Narrowing is never refused; the sync route, with its own confirm, saves the rest.
         await plugin.setConfig({ ...ctx.getConfig(), sync: { ...sync, enabled: false } });
         expect(ctx.getConfig().sync?.enabled).to.equal(false);
-        await saveSyncConfig(ctx, wider, { confirm: true });
+        await save(ctx, wider, { confirm: true });
         expect(ctx.getConfig().sync).to.deep.include({ direction: "both" });
       } finally {
         await plugin.stop();
