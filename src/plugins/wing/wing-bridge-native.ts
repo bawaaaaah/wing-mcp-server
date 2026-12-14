@@ -86,6 +86,11 @@ const HANDSHAKE_TIMEOUT_MS = 2000;
  */
 export const MAX_HANDSHAKES_PER_ADDRESS = MAX_SESSIONS_PER_ADDRESS;
 export const MAX_HANDSHAKES = 64;
+/**
+ * Tablets connected but not routed yet (being identified): they hold no console slot, so they are
+ * capped apart; past it, one of them from the address holding the most goes (see crowdVictim).
+ */
+export const MAX_UNROUTED_SESSIONS = 64;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 /**
  * Requests one tablet may have queued or in flight at once. Apps read the root once at start-up and
@@ -1190,11 +1195,14 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       // client may wait to be spoken to, so silence past a moment means raw TCP.
       const asRaw = setTimeout(() => {
         socket.off("data", onFirst);
+        // Dropped from the handshake caps (or timed out) meanwhile, its "close" not seen yet: never a tablet.
+        if (socket.destroyed || !this.handshakes.has(socket)) return;
         this.endHandshake(socket);
         this.accept(tcpLink(socket));
       }, SNIFF_MS);
       const onFirst = (first: Buffer): void => {
         clearTimeout(asRaw);
+        if (socket.destroyed || !this.handshakes.has(socket)) return;
         socket.pause();
         socket.unshift(first);
         if (first.subarray(0, 4).toString("latin1") === "GET ") {
@@ -1219,7 +1227,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     server.on("error", (err) => (this.lastError = err.message));
     // A backstop under the caps below (tablets, handshakes), which close the least useful
     // connection first: past it the OS-level accept closes new connections at once.
-    server.maxConnections = MAX_SESSIONS + MAX_HANDSHAKES + MAX_SESSIONS_PER_ADDRESS;
+    server.maxConnections = MAX_SESSIONS + MAX_UNROUTED_SESSIONS + MAX_HANDSHAKES + MAX_SESSIONS_PER_ADDRESS;
     this.server = server;
   }
 
@@ -1396,27 +1404,22 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     return pick((s) => !isKnown(s.client)) ?? (isKnown(client) ? pick(() => true) : null);
   }
 
+  /**
+   * A new tablet, not routed yet: it takes no console slot until it is served (see makeRoom), so no
+   * tablet in use is let go for one that is then refused or cannot reach its console. Those waiting
+   * are capped apart (MAX_UNROUTED_SESSIONS).
+   */
   private accept(link: TabletLink): void {
-    const fromSameAddress = [...this.sessions].filter((s) => s.peer.address === link.peer.address);
-    if (fromSameAddress.length >= MAX_SESSIONS_PER_ADDRESS) {
-      // The newcomer is the one in use (a client reconnecting before its old socket times out):
-      // that address's least recently active connection makes room.
-      const idlest = fromSameAddress.reduce((a, b) => (b.lastActiveAt < a.lastActiveAt ? b : a));
-      this.noteSessionError(idlest, `${MAX_SESSIONS_PER_ADDRESS} connections from ${link.peer.address}: the least recently active one was closed for a new one`);
-      idlest.close();
-    }
-    if (this.sessions.size >= MAX_SESSIONS) {
-      // Full: the least recently active tablet makes room, so a crowd of idle connections never
-      // locks a new tablet out (a known device is never closed for an unknown one).
-      const client: NativeClientInfo = { ...link.peer, userAgent: link.userAgent };
-      const idlest = this.makeRoomFor(client, [...this.sessions]);
-      if (!idlest) {
-        this.lastError = `${link.peer.address}:${link.peer.port}: refused, ${MAX_SESSIONS} tablets already (none of them may be closed for it)`;
+    const unrouted = [...this.sessions].filter((s) => s.lane === null);
+    if (unrouted.length >= MAX_UNROUTED_SESSIONS) {
+      const victim = crowdVictim(unrouted, link.peer.address, { address: (s) => s.peer.address, lastActive: (s) => s.lastActiveAt });
+      if (!victim) {
+        this.lastError = `${link.peer.address}:${link.peer.port}: refused, ${MAX_UNROUTED_SESSIONS} tablets already waiting to be routed`;
         link.destroy();
         return;
       }
-      this.noteSessionError(idlest, `${MAX_SESSIONS} tablets: the least recently active one was closed for ${link.peer.address}`);
-      idlest.close();
+      this.noteSessionError(victim, `${MAX_UNROUTED_SESSIONS} tablets waiting to be routed: one of the most crowded address was closed for ${link.peer.address}`);
+      victim.close();
     }
     const session = new NativeSession(this.nextSessionId++, link, this, this.timing.sessionIdleMs);
     this.sessions.add(session);
@@ -1424,11 +1427,77 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     this.routeSession(session, Date.now());
   }
 
+  /** Tablets tied to a console (open ones). */
+  private routedSessions(): NativeSession[] {
+    return [...this.sessions].filter((s) => s.lane !== null);
+  }
+
+  /**
+   * Why `session` could never fit on `lane` (a cap reached and no tablet there may make room for
+   * it: known devices only), or null. Asked before anything is opened for it.
+   */
+  private noRoomFor(session: NativeSession, lane: ConsoleLane): string | null {
+    if (lane.sessions.size >= MAX_SESSIONS_PER_CONSOLE && this.makeRoomFor(session.client, [...lane.sessions]) === null) {
+      return `console ${lane.consoleId} already serves ${MAX_SESSIONS_PER_CONSOLE} tablets`;
+    }
+    const routed = this.routedSessions();
+    if (routed.length >= MAX_SESSIONS && this.makeRoomFor(session.client, routed) === null) {
+      return `refused, ${MAX_SESSIONS} tablets already (none of them may be closed for it)`;
+    }
+    return null;
+  }
+
+  /**
+   * `session` is served (routed, its console reached): past a cap, other tablets make room for it
+   * now (see makeRoomFor), never before. False: none may, and it is let go instead.
+   */
+  private makeRoom(session: NativeSession, lane: ConsoleLane): boolean {
+    const others = (list: Iterable<NativeSession>): NativeSession[] => [...list].filter((s) => s !== session);
+    const closeFor = (victim: NativeSession | null, why: string, refusal: string): boolean => {
+      if (!victim) {
+        this.noteSessionError(session, refusal);
+        session.close();
+        return false;
+      }
+      this.noteSessionError(victim, why);
+      victim.close();
+      return true;
+    };
+    while (lane.sessions.size > MAX_SESSIONS_PER_CONSOLE) {
+      const victim = this.makeRoomFor(session.client, others(lane.sessions));
+      const why = `console ${lane.consoleId} serves ${MAX_SESSIONS_PER_CONSOLE} tablets: the least recently active one was closed for ${session.address}`;
+      if (!closeFor(victim, why, `console ${lane.consoleId} already serves ${MAX_SESSIONS_PER_CONSOLE} tablets`)) return false;
+    }
+    while (this.routedSessions().length > MAX_SESSIONS) {
+      const victim = this.makeRoomFor(session.client, others(this.routedSessions()));
+      const why = `${MAX_SESSIONS} tablets: the least recently active one was closed for ${session.address}`;
+      if (!closeFor(victim, why, `refused, ${MAX_SESSIONS} tablets already (none of them may be closed for it)`)) return false;
+    }
+    // The newcomer is the one in use (a client reconnecting before its old socket times out): that
+    // address's least recently active connection makes room.
+    const sameAddress = (): NativeSession[] => others(this.routedSessions()).filter((s) => s.peer.address === session.peer.address);
+    for (let same = sameAddress(); same.length >= MAX_SESSIONS_PER_ADDRESS; same = sameAddress()) {
+      const idlest = same.reduce((a, b) => (b.lastActiveAt < a.lastActiveAt ? b : a));
+      closeFor(idlest, `${MAX_SESSIONS_PER_ADDRESS} connections from ${session.peer.address}: the least recently active one was closed for a new one`, "");
+    }
+    return true;
+  }
+
   /**
    * Ties a new tablet to its console before anything of it goes upstream. While it is being
-   * identified (a profile keyed on MAC waits for the ARP lookup), it is asked again shortly.
+   * identified (a profile keyed on MAC waits for the ARP lookup), it is asked again shortly. Never
+   * throws (accept and retry-timer handlers): a route that cannot be read lets the tablet go.
    */
   private routeSession(session: NativeSession, since: number): void {
+    try {
+      this.routeSessionOnce(session, since);
+    } catch (err) {
+      this.noteSessionError(session, `route could not be read: ${errorMessage(err)}`);
+      session.close();
+    }
+  }
+
+  private routeSessionOnce(session: NativeSession, since: number): void {
     if (session.closed) return;
     const route = this.routeOf(session);
     switch (route.kind) {
@@ -1464,17 +1533,12 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     const lane = this.lanes[route.console];
     // Its console moved while its lane was idle: the old map says nothing about the new one.
     lane.checkEndpoint();
-    if (lane.sessions.size >= MAX_SESSIONS_PER_CONSOLE) {
-      // As for MAX_SESSIONS: the console's least recently active tablet makes room, unless it is a
-      // known device and this one is not.
-      const idlest = this.makeRoomFor(session.client, [...lane.sessions]);
-      if (!idlest) {
-        this.noteSessionError(session, `console ${lane.consoleId} already serves ${MAX_SESSIONS_PER_CONSOLE} tablets`);
-        session.close();
-        return;
-      }
-      this.noteSessionError(idlest, `console ${lane.consoleId} serves ${MAX_SESSIONS_PER_CONSOLE} tablets: the least recently active one was closed for ${session.address}`);
-      idlest.close();
+    // A known device's tablet is never closed for an unknown one: refused before anything opens.
+    const noRoom = this.noRoomFor(session, lane);
+    if (noRoom !== null) {
+      this.noteSessionError(session, noRoom);
+      session.close();
+      return;
     }
     lane.add(session);
     // Opening first: what the tablet sent meanwhile (played now) waits for it, briefly (see write()).
@@ -1484,6 +1548,8 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       () => {
         this.emit("connected", lane.consoleId);
         void lane.ensureMap();
+        // Served: only now may the caps let another tablet go for it.
+        if (!session.closed) this.makeRoom(session, lane);
       },
       (err: unknown) => {
         const message = `cannot reach console ${lane.consoleId}: ${errorMessage(err)}`;

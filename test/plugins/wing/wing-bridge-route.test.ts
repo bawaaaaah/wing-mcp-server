@@ -732,6 +732,20 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
       });
     }
 
+    it("a route whose kind cannot be read lets the new tablet go, never thrown from the accept handler", async () => {
+      route = {
+        get kind(): string {
+          throw new Error("no kind");
+        },
+      };
+      const t = await tablet();
+      await waitFor(() => t.closed, 2000, "tablet let go");
+      nothingReachedAConsole();
+      expect(proxy.getStatus().sessions).to.have.length(0);
+      expect(proxy.blocked[0]).to.deep.include({ session: true, console: null });
+      expect(proxy.blocked[0]?.reason).to.match(/no kind/);
+    });
+
     it("recheckRoutes: a lookup that throws lets go of each bound tablet, the loop goes on to the next", async () => {
       route = routedTo("A");
       const first = await tablet();

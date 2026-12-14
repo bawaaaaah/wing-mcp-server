@@ -121,7 +121,10 @@ refused page shows in the Bridge tab's refusals.
 most connections (the newcomer counted with its own) is let go, the least recently active one there,
 and never one from an address holding fewer than the newcomer's: connections flooding in from a few
 addresses make room from their own, and a tablet alone on its address goes only once every address
-holds as few. A device a profile names by IP or MAC (by MAC: as last seen in the ARP table) is never let
+holds as few. No tablet is let go before the newcomer is served (routed, and its table's connection
+open): one that is then refused, never identified, or whose table cannot be reached costs no one their
+slot; while being identified, tablets are capped apart (64, the most crowded address's oldest giving
+way). A device a profile names by IP or MAC (by MAC: as last seen in the ARP table) is never let
 go for one no such profile names (the newcomer is refused instead). A connection must become a tablet
 (raw TCP recognised, or its WebSocket upgrade done) within 2 s, and at most 64 may be on their way at
 once (16 per address, the oldest closed first; past 64, the oldest from the address holding the most).

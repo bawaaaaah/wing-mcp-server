@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import net from "node:net";
 import { WebSocket } from "ws";
-import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
+import { ROUTE_IDENTIFYING, refusedRoute, routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { MAX_USER_AGENT_LENGTH } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { MAX_HANDSHAKES, MAX_PENDING_PER_SESSION, originAllowed, WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
 import { encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
@@ -324,6 +324,92 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       } finally {
         for (const c of clients.splice(0)) c.close();
         await mockB.stop();
+      }
+    });
+
+    /** 64 tablets, 32 on each console (.2 and .3 on A, .4 and .5 on B); `routeFor` decides the newcomer's (.100) route. */
+    async function fullHouse(newcomerRoute: () => ReturnType<NonNullable<NativeSafety["routeFor"]>>): Promise<{ crowd: NativeTestClient[]; stopB: () => Promise<void> }> {
+      const mockB = new WingNativeMock();
+      const { port: portB } = await mockB.start();
+      const toB = new Set(["127.0.0.4", "127.0.0.5"]);
+      await setup({
+        peerEndpoint: () => ({ host: "127.0.0.1", port: portB }),
+        safety: { ...openSafety, routeFor: (c) => (c.address === "127.0.0.100" ? newcomerRoute() : routedTo(toB.has(c.address) ? "B" : "A")) },
+        timing: { identifyTimeoutMs: 200 },
+      });
+      const all = await crowd([2, 3, 4, 5], 16);
+      expect(proxy.getStatus().sessions).to.have.length(64);
+      return { crowd: all, stopB: () => mockB.stop() };
+    }
+
+    for (const [what, route] of [
+      ["refused", () => refusedRoute("not for this bridge")],
+      ["never identified", () => ROUTE_IDENTIFYING],
+    ] as const) {
+      it(`a full house: a newcomer that is then ${what} costs no tablet its slot`, async () => {
+        const { crowd: all, stopB } = await fullHouse(route);
+        try {
+          const stranger = await newcomer();
+          await waitFor(() => stranger.closed, 2000, "newcomer let go");
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          expect(all.filter((c) => c.closed)).to.have.length(0);
+          expect(proxy.getStatus().sessions).to.have.length(64);
+        } finally {
+          for (const c of clients.splice(0)) c.close();
+          await stopB();
+        }
+      });
+    }
+
+    it("a full house: a newcomer whose console cannot be reached costs no tablet its slot", async () => {
+      const { crowd: all, stopB } = await fullHouse(() => routedTo("B"));
+      try {
+        const laneB = (proxy as unknown as { lanes: { B: { upstream: { connect: () => Promise<void> } } } }).lanes.B;
+        laneB.upstream.connect = () => Promise.reject(new Error("console B is down"));
+        const stranger = await newcomer();
+        await waitFor(() => stranger.closed, 2000, "newcomer let go");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(all.filter((c) => c.closed)).to.have.length(0);
+        expect(proxy.blocked.at(-1)?.reason).to.match(/cannot reach console B: console B is down/);
+      } finally {
+        for (const c of clients.splice(0)) c.close();
+        await stopB();
+      }
+    });
+
+    it("tablets still being identified are capped apart: past 64, one from the most crowded address makes room", async () => {
+      await setup({ safety: { ...openSafety, routeFor: () => ROUTE_IDENTIFYING }, timing: { identifyTimeoutMs: 10_000 } });
+      const waiting: NativeTestClient[] = [];
+      for (const host of [2, 3, 4, 5]) {
+        for (let i = 0; i < 16; i += 1) waiting.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      }
+      clients.push(...waiting);
+      await waitFor(() => proxy.getStatus().sessions.length === 64, 3000, "64 waiting");
+      const late = await newcomer();
+      await waitFor(() => waiting.some((c) => c.closed), 2000, "one waiting tablet let go");
+      expect(waiting.filter((c) => c.closed)).to.have.length(1);
+      expect(late.closed).to.equal(false);
+      expect(proxy.getStatus().sessions).to.have.length(64);
+      expect(proxy.getStatus().sessions.map((s) => s.address.replace(/:\d+$/, ""))).to.include("127.0.0.100");
+    });
+
+    it("a connection dropped from the handshake caps is never taken as a raw tablet afterwards", async () => {
+      await setup();
+      const s = net.connect({ port: proxy.port, host: "127.0.0.1" });
+      s.on("error", () => undefined);
+      const handshakes = (proxy as unknown as { handshakes: Map<net.Socket, unknown> }).handshakes;
+      try {
+        await waitFor(() => handshakes.size === 1, 1000, "handshake started");
+        const [serverSide] = [...handshakes.keys()];
+        if (!serverSide) throw new Error("no handshake");
+        // Its "close" (which would also stop the sniff) comes late, as it may under load.
+        serverSide.removeAllListeners("close");
+        (proxy as unknown as { dropHandshake(socket: net.Socket): void }).dropHandshake(serverSide);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(proxy.getStatus().sessions).to.have.length(0);
+        expect((proxy as unknown as { nextSessionId: number }).nextSessionId).to.equal(1);
+      } finally {
+        s.destroy();
       }
     });
 
