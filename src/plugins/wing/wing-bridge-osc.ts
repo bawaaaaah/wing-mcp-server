@@ -207,14 +207,6 @@ function shapeOf(segments: readonly string[]): string {
 }
 
 /**
- * The branch nodes a bulk-set key may descend through while anything is restricted: every node the
- * parameter catalog shows above a parameter, and the sections a real channel dump holds. A key
- * through any other node (`zz.a`, `mute.x`) may leave the console somewhere else than the bridge
- * judged (an unknown node skipped, the next key then read from the node before): unplaceable.
- * Conservative: a real branch missing here only makes a bulk-set through it refused while
- * something is restricted; extend it from captured dumps.
- */
-/**
  * Every leaf of a real channel dump, below the channel (wing-channel-dump.fixture.ts; a test checks
  * the two agree): `#` an index, `MX#` a matrix send.
  */
@@ -235,10 +227,6 @@ export const DUMP_LEAVES: readonly string[] = [
   ...["on", "lvl", "pre"].map((leaf) => `main/#/${leaf}`),
   ...["on", "lvl", "pon", "mode", "plink", "pan"].flatMap((leaf) => [`send/#/${leaf}`, `send/MX#/${leaf}`]),
 ];
-/** Strips, and the top-level leaves every one of them is taken to have (no wildcard: a name not listed is unknown). */
-const STRIP_KINDS: readonly string[] = ["ch", "aux", "bus", "main", "mtx", "dca"];
-const STRIP_LEAVES: readonly string[] = ["fdr", "mute", "pan", "wid", "name", "col", "icon", "led", "tags", "clink", "ptap", "mon", "solosafe", "proc", "tapwid", "busmono", "$solo"];
-
 /** Sections of a real channel dump the catalog lists no parameter of (see wing-channel-dump.fixture.ts). */
 const DUMP_SECTIONS: readonly string[][] = [
   ...["in/set", "in/conn", "flt", "peq", "gate", "gatesc", "eq", "dyn", "dynxo", "dynsc", "preins", "postins"].map((section) => ["ch", "1", ...section.split("/")]),
@@ -246,6 +234,14 @@ const DUMP_SECTIONS: readonly string[][] = [
   ...["aux", "bus", "main", "mtx"].flatMap((kind) => ["preins", "postins"].map((slot) => [kind, "1", slot])),
 ];
 const CATALOG_PATHS = WING_PARAM_CATALOG.map((meta) => normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1")));
+/**
+ * The branch nodes a bulk-set key may descend through while anything is restricted: every node the
+ * parameter catalog shows above a parameter, and the sections a real channel dump holds. A key
+ * through any other node (`zz.a`, `mute.x`) may leave the console somewhere else than the bridge
+ * judged (an unknown node skipped, the next key then read from the node before): unplaceable.
+ * Conservative: a real branch missing here only makes a bulk-set through it refused while
+ * something is restricted; extend it from captured dumps.
+ */
 const KNOWN_BRANCHES: ReadonlySet<string> = (() => {
   const branches = new Set<string>([""]);
   const add = (segments: string[]) => {
@@ -256,26 +252,18 @@ const KNOWN_BRANCHES: ReadonlySet<string> = (() => {
   return branches;
 })();
 /**
- * Leaves known to exist, by shape: the catalog's, and a channel dump's top-level ones it lacks (the
- * dump sections' leaves are not listed: a shorter context never lands in a section, see judgeBulk).
+ * Leaves the console surely has, by shape, only from evidence: the catalog's, and a captured
+ * channel dump's. Nothing is inferred from one strip kind for another (an aux's `fdr`, a DCA's `pan`,
+ * a bus's inserts are not listed): a key naming another leaf is judged from every context the
+ * console may be in after it, not refused. Extend from captured dumps (bench-test 5.1b).
  */
-const KNOWN_LEAVES: ReadonlySet<string> = new Set([
-  ...CATALOG_PATHS.map(shapeOf),
-  ...DUMP_LEAVES.map((leaf) => shapeOf(normalizeBridgePath(`/ch/1/${leaf}`))),
-  // Every bus, main and matrix has inserts (see DUMP_SECTIONS): their leaves as a channel's.
-  ...["aux", "bus", "main", "mtx"].flatMap((kind) => DUMP_LEAVES.filter((leaf) => /^(pre|post)ins\//.test(leaf)).map((leaf) => `${kind}/#/${leaf}`)),
-  ...STRIP_KINDS.flatMap((kind) => STRIP_LEAVES.map((leaf) => shapeOf(normalizeBridgePath(`/${kind}/1/${leaf}`)))),
-]);
+const KNOWN_LEAVES: ReadonlySet<string> = new Set([...CATALOG_PATHS.map(shapeOf), ...DUMP_LEAVES.map((leaf) => shapeOf(normalizeBridgePath(`/ch/1/${leaf}`)))]);
 
 /**
- * Every name a known node's path is written with, exactly (case, `$`): the catalog's, a real dump's,
- * every strip's top-level leaves. Indexes are written without a leading zero, matrix sends `MX1`..`MX8`.
+ * Every name a known node's path is written with, exactly (case, `$`): the catalog's and a real
+ * dump's. Indexes are written without a leading zero, matrix sends `MX1`..`MX8`.
  */
-const CANONICAL_NAMES: ReadonlySet<string> = new Set([
-  ...WING_PARAM_CATALOG.flatMap((meta) => meta.pathTemplate.split("/")),
-  ...DUMP_LEAVES.flatMap((leaf) => leaf.split("/")),
-  ...STRIP_LEAVES,
-]);
+const CANONICAL_NAMES: ReadonlySet<string> = new Set([...WING_PARAM_CATALOG.flatMap((meta) => meta.pathTemplate.split("/")), ...DUMP_LEAVES.flatMap((leaf) => leaf.split("/"))]);
 // An index without a leading zero (its range is the strict check's), any other name as listed (`MX1`..`MX8` are).
 const canonicalSegment = (segment: string): boolean => (/^\d+$/.test(segment) ? /^[1-9]\d*$/.test(segment) : CANONICAL_NAMES.has(segment));
 
@@ -292,7 +280,12 @@ function surelyThere(segments: readonly string[], path: string): boolean {
 /** Verdicts on paths a bulk-set names, by path as written: the same few hundred come in every dump. */
 const surelyThereCache = new Map<string, boolean>();
 const placeableCache = new Map<string, boolean>();
-const MAX_REMEMBERED_PATHS = 4096;
+export const MAX_REMEMBERED_PATHS = 4096;
+
+/** How many verdicts on paths are remembered now (tests: the caches stay bounded). */
+export function rememberedPathCount(): number {
+  return surelyThereCache.size + placeableCache.size;
+}
 
 /** `cache`'s verdict on `path`, worked out by `judge` if not there yet (all forgotten once full). */
 function rememberedVerdict(cache: Map<string, boolean>, path: string, judge: () => boolean): boolean {
@@ -383,9 +376,9 @@ const MAX_ALSO_JUDGED = 256;
 /**
  * Judges a bulk-set's resolved keys: their paths, those the console may write instead, and whether
  * they can be placed. A key naming no node the console surely has (an unknown leaf, a misspelt one)
- * may be skipped by it, its context kept or left where it stopped descending (how the console reads
- * it is not known: bench-test 5.1b); from then on each key is also read from every context the
- * console may be in, and the node each names there judged too.
+ * may be skipped by it, its context kept, left where it stopped descending, or reset to the node the
+ * bulk-set was sent to (how the console reads it is not known: bench-test 5.1b); from then on each
+ * key is also read from every context the console may be in, and the node each names there judged too.
  */
 function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string[]; alsoJudged: string[]; placeable: boolean } {
   const base = normalizeBridgePath(address);
@@ -421,9 +414,10 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
       const parent = node.slice(0, -1);
       next.set(parent.join("."), parent);
       if (surelyThere(node, judged)) continue;
-      // Skipped: the context kept, or left wherever the console stopped descending (popped, then
-      // any node on the way down).
+      // Skipped: the context kept, reset to the node the bulk-set was sent to, or left wherever the
+      // console stopped descending (popped, then any node on the way down).
       next.set(context.join("."), context);
+      next.set("", []);
       for (let depth = context.length - dots; depth < parent.length; depth += 1) next.set(node.slice(0, depth).join("."), node.slice(0, depth));
     }
     if (next.size > MAX_BULK_CONTEXTS || alsoJudged.size > MAX_ALSO_JUDGED) placeable = false;

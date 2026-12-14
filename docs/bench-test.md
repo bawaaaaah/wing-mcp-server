@@ -379,20 +379,31 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   not exist, then a branch written as a leaf); and to the root: `ch.40.name='a\\',tags=',.41.mute=1,x='`
   (an escaped backslash right before a quote). Then, to `/ch/40` with its fader at 0 dB:
   `send.2.zz=0,lvl=0,fdr=-90` (an unknown key, a known one, then the fader); `Send.2.lvl=0,fdr=-80`;
-  `send.02.lvl=0,fdr=-70` (spellings the catalog does not use); and to `/aux/8`: `tags=#x,solosafe=1`
-  (top-level leaves the catalog lists for channels only).
+  `send.02.lvl=0,fdr=-70` (spellings the catalog does not use); to `/ch` with channel 40's fader at 0 dB
+  again: `39.send.1.lvl=0,.zz=0,40.fdr=-60` (after the unknown key, back at `/ch`?); and to `/aux/8`:
+  `tags=#x,solosafe=1` (top-level leaves the catalog lists for channels only).
+- [ ] **Do (dumps):** capture the console's own dump (`*` read, saved as text) of one aux, bus, main,
+  matrix, DCA, FX slot, an input (`/io/in/LCL/1`), a mute group and `/cfg`. Only a channel's is in the
+  repo (`wing-channel-dump.fixture.ts`); until the others are, the bridge is sure of no leaf the catalog
+  does not list for that kind (an aux's `fdr`, a DCA's `pan`), and refuses bulk-sets through nodes they
+  would show while anything is restricted: `/aux/1 "fdr=0,in.set.trim=3"`, `/bus/1 "dly.on=1"`,
+  `/main/1 "dly.on=1,dly=3"`, `/fx/1 "mdl=HALL,fxmix=50"`, `/cfg "solo.mute=1"`,
+  `/io/in/LCL/1 "name='x',g=20"`, `/mutegrp/1 "mute=1"`.
 - [ ] **Expect / write down:** for each, which pairs the console applied and to which node: name X
   ______; mute set by the second ______; one name `x,mute=1` or mute set ______; name `L'x` and mute set
   ______; channel 41 muted by the `/ch` one ______ (and which channel's mute changed) ______; channel 41
   muted by the root one ______, channel 40's name and tags ______; channel 40's fader after each of the
   next three (-90 means the console kept or left its context after the unknown key, a send's level
   moved means it descended; -80 / -70 mean it reads that spelling as `send.2`) ______ ______ ______;
-  aux 8's tags and solosafe set ______.
-- [ ] **Then:** put channels 40, 41 and aux 8 back. The bridge refuses the first six while anything is
-  restricted, and judges the next three as if the console read them either way (so it refuses them
+  channel 40's fader after the `/ch` one (-60 means it went back to the node the bulk-set was sent to)
+  ______; aux 8's tags and solosafe set ______; dumps captured (aux, bus, main, mtx, dca, fx, input,
+  mute group, cfg) ______.
+- [ ] **Then:** put channels 39, 40, 41 and aux 8 back. The bridge refuses the first six while anything is
+  restricted, and judges the next four as if the console read them either way (so it refuses them
   while channel 40 is safe); if the console reads them harmlessly, [bridge.md](bridge.md) A16 can say so
-  and the rule can be relaxed. Should aux 8 lack `tags` or `solosafe`, the list of every strip's
-  top-level leaves in `wing-bridge-osc.ts` (STRIP_LEAVES) must lose them.
+  and the rule can be relaxed. Each captured dump can be added as a fixture next to the channel's, its
+  leaves then listed for its kind in `wing-bridge-osc.ts` (KNOWN_LEAVES, KNOWN_BRANCHES) with a test
+  that the two agree, as DUMP_LEAVES is for the channel.
 
 ### 5.2 OSC app on B
 

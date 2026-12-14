@@ -154,17 +154,19 @@ be sent to the root or a branch node the parameter catalog or a real dump shows 
 through an unknown one (`zz.a=1`, `mute.x=1`) cannot be placed, as the console might skip it and read
 the next keys from elsewhere. Nor can a key writing a branch as a leaf (`.5.send=1`), nor one through a
 send, main assign or EQ band that does not exist (`send.99`, `send.0`, `main.9`, `eq.99g`: sends
-1-16 and MX1-MX8, mains 1-4, bands 1-6). A node the console surely has is a leaf the catalog or a
-real channel dump shows, or one of the top-level leaves every strip (ch, aux, bus, main, mtx, dca) is
-taken to have (`fdr`, `mute`, `pan`, `wid`, `name`, `col`, `icon`, `led`, `tags`, `clink`, `ptap`,
-`mon`, `solosafe`, `proc`, `tapwid`, `busmono`, `$solo`), its index in range, and every segment of
-its key spelt as the console writes it (not `Send`, `send.02`, `$send` nor `send.mx1`: whether the
-console reads those as `send.2` is not known). After a pair naming any other node (`ch.1.zz=0`), the
-console may have skipped it and kept its context, or stopped wherever it was descending. From then on,
+1-16 and MX1-MX8, mains 1-4, bands 1-6). A node the console surely has is a leaf shown for its own
+strip kind, by the parameter catalog or a captured dump (only a channel's so far): nothing is inferred
+from one kind for another, so an aux's `fdr`, a DCA's `pan` or a bus's inserts are not sure, nor a
+channel's `busmono`. It must also have its index in range, and every segment of its key spelt as the
+console writes it (not `Send`, `send.02`, `$send` nor `send.mx1`: whether the console reads those as
+`send.2` is not known). After a pair naming any other node (`ch.1.zz=0`, `dca.2.pan=0`), the console
+may have skipped it and kept its context, gone back to the node the bulk-set was sent to, or stopped
+wherever it was descending. From then on,
 for the rest of the bulk-set, every key is also read from each context the console may be in, and the
 node it names there is judged too (whether it exists or not): `ch.1.zz=0,main.1.fdr=-90` sent to the
-root is judged as `/main/1/fdr` too, and `send.2.zz=0,lvl=0,fdr=-90` sent to `/ch/5` as `/ch/5/fdr`,
-the known `lvl` between them notwithstanding. A bulk-set the console may read from more than 8
+root is judged as `/main/1/fdr` too, `send.2.zz=0,lvl=0,fdr=-90` sent to `/ch/5` as `/ch/5/fdr`, the
+known `lvl` between them notwithstanding, and `2.send.1.lvl=0,.zz=0,5.fdr=-90` sent to `/ch` as
+`/ch/5/fdr` (read from `/ch` again). A bulk-set the console may read from more than 8
 contexts, or that may write more than 256 nodes besides its own, cannot be placed. While every pair
 names a node the console surely has, nothing else is judged: the console's own dumps rely on its
 descending (`in.set.trim=0,inv=0`), and judging other contexts there refused ordinary bulk-sets
@@ -325,11 +327,15 @@ to a scratch strip: are the later pairs applied, and where?), with whitespace be
 (`name= 'x,mute=1'`: one value or two pairs?), whether it honours `\'` in a bulk-set it is sent (and
 how it reads `\\` right before a quote), and what it does with a send that does not exist or a branch
 written as a leaf (`40.send.99.on=1,.41.send=1,mute=1` sent to `/ch`: which channel is muted?), where
-it is after a key it has no node for (`send.2.zz=0,lvl=0,fdr=-90`: kept, left part way down, or
-descended?), whether it reads `Send`, `send.02` or `send.mx1` as `send.2` / `send.MX1`, and whether every
-strip has the top-level leaves the bridge takes it to have (`tags`, `solosafe` on an aux). Until then the
-bridge refuses the first ones while anything is restricted, and judges the others under every reading
-(see the strict rules above).
+it is after a key it has no node for (`send.2.zz=0,lvl=0,fdr=-90`: kept, left part way down, back at
+the node the bulk-set was sent to, or descended?), whether it reads `Send`, `send.02` or `send.mx1` as
+`send.2` / `send.MX1`, and which leaves the strips other than a channel have (only a channel's dump is
+captured: `tags`, `solosafe` on an aux, `pan` on a DCA). Until then the bridge refuses the first ones
+while anything is restricted, and judges the others under every reading (see the strict rules above).
+Bulk-sets to nodes no captured dump or catalog entry shows (`/aux/1 "fdr=0,in.set.trim=3"`, `/bus/1
+"dly.on=1"`, `/fx/1 "mdl=HALL,…"`, `/cfg "solo.mute=1"`, `/io/in/LCL/1 "name='x',g=20"`, `/mutegrp/1
+"mute=1"`) are refused while anything is restricted: capturing those dumps (bench-test 5.1b) is what
+lets them through.
 
 ## Deployment notes
 
