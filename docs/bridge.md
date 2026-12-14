@@ -86,7 +86,10 @@ SSID, see below) to keep others out. Prefer profiles giving both IP and MAC for 
 B: a model alone matches every tablet of that model, and only WING-Q sends one (see "Two consoles").
 
 A refused write never reaches the console. The app is sent the real value right after, so its control
-snaps back. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
+snaps back. While anything is restricted for an OSC app, its writes must name plain nodes: every address
+segment a name or index (`$` allowed in front), never a pattern (`*`, `?`, `[...]`, `{...}`), `.`, `..`,
+a sign, a decimal point or a space, and a bulk-set's quoted values must be whole (`name='a,b'`, not
+`a'b`) — the console could read those as other nodes than the safes judged. Such writes are refused. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
 
 **Safes only hold if the apps cannot reach the console directly.** Otherwise a tablet can pick the console
 itself in its list, or type its address. Put the console on a network the tablets cannot reach (a second

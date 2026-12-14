@@ -152,12 +152,49 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
       const paths = assignments.map((pair) => {
         const key = pair.slice(0, pair.indexOf("=")).trim();
         if (key.startsWith(".") || !BULK_KEY.test(key)) unplaceable = true;
+        // A quote that does not wrap the whole value: the console may split the text elsewhere than
+        // the bridge did, and apply pairs the bridge never saw.
+        if (!wholeValueQuoted(pair.slice(pair.indexOf("=") + 1).trim())) unplaceable = true;
         return joinNodePath(address, key.replace(/^\.+/, ""));
       });
       return { kind: "write", paths, bulk: true, unresolved: unresolved || unplaceable };
     }
   }
   return { kind: "write", paths: [address], bulk: false, unresolved };
+}
+
+/**
+ * True when `value` holds no quote, or is one single-quoted string (backslash-escaped quotes inside
+ * allowed): `-90`, `'a,b'`, `'it\'s'`. Not `a'b`, `'ab`, `'a'b'` nor anything with a double quote.
+ */
+function wholeValueQuoted(value: string): boolean {
+  if (!value.includes("'") && !value.includes('"')) return true;
+  if (value.includes('"') || value.length < 2 || !value.startsWith("'") || !value.endsWith("'")) return false;
+  const inner = value.slice(1, -1);
+  for (let i = 0; i < inner.length; i += 1) {
+    // A backslash escapes the next character; a last one would escape the closing quote.
+    if (inner[i] === "\\") {
+      if (i === inner.length - 1) return false;
+      i += 1;
+    } else if (inner[i] === "'") {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * One segment of an address the bridge judges while anything is restricted: a node name or index,
+ * optionally `$`-prefixed (shadow). Not a pattern (`*`, `?`, `[..]`, `{..}`), `.` or `..`, a sign,
+ * a decimal point or a space: the console may read those as another node than the rules did.
+ */
+const STRICT_SEGMENT = /^\$?[A-Za-z0-9_-]+$/;
+
+/** Why `path` cannot be judged while anything is restricted, or null when every segment is plain. */
+export function strictAddressIssue(path: string): string | null {
+  // Empty segments ("//", a trailing "/") are dropped as the rules drop them.
+  const bad = path.split("/").find((segment) => segment.length > 0 && !STRICT_SEGMENT.test(segment));
+  return bad === undefined ? null : `address segment ${JSON.stringify(bad.slice(0, 40))} is not a plain node name while strips are safe`;
 }
 
 /** A bulk-set key the bridge can place: `fdr`, `$fdr`, `ch.5.fdr`, `send.MX1.lvl` (relative `..` keys are flagged apart). */
@@ -492,6 +529,10 @@ export class WingBridgeOsc {
     if (request.unresolved) return "node not resolvable while strips are safe";
     // Only a bulk-set's keys can be judged under the root; anything else written there is not.
     if (request.paths.some(isRootPath)) return "write to the root not classifiable while strips are safe";
+    for (const path of request.paths) {
+      const issue = strictAddressIssue(path);
+      if (issue !== null) return issue;
+    }
     for (const path of request.paths) {
       const reason = policy.refusalFor(path);
       if (reason !== null) return reason;
