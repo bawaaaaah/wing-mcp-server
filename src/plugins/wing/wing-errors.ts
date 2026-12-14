@@ -12,6 +12,11 @@ export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Compile-time exhaustiveness check for a `switch` default: a new member of the union fails the build there. A no-op at run time. */
+export function exhaustive(_value: never): void {
+  // The check is the parameter's type; nothing to do.
+}
+
 /** "path.to.field: message; ..." for each zod issue; an issue on the root is named `root`. */
 export function formatZodIssues(issues: readonly z.core.$ZodIssue[], root: string): string {
   return issues.map((issue) => `${issue.path.join(".") || root}: ${issue.message}`).join("; ");

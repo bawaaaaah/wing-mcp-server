@@ -16,7 +16,7 @@ import {
   type SyncStripKind,
   type WingSyncConfig,
 } from "./wing-config.js";
-import { errorMessage, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
+import { errorMessage, exhaustive, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
 import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
 import { parseDumpNumber } from "./wing-value-codec.js";
 
@@ -139,8 +139,7 @@ export function edgesFor(direction: SyncStripDirection, master: SyncSide): SyncE
       return [];
     default: {
       // Compile-time exhaustiveness: a new direction fails the build here. At run time, as before, none.
-      const unhandled: never = direction;
-      void unhandled;
+      exhaustive(direction);
       return [];
     }
   }
@@ -731,11 +730,6 @@ const clonePending = (e: Pending): Pending => ({
 const peerAddress = (sync: WingSyncConfig | undefined): string => (sync ? `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}` : "");
 const keyPath = (base: string, key: string): string => `${base}/${key.replace(/\./g, "/")}`;
 
-/**
- * Emits "write" ({ edge, base, assignments }) after each live or initial write and "sync-error"
- * (WingSyncError) on a failed one — not "error", which would throw without a listener. Errors are
- * rate-limited (SYNC_ERROR_COALESCE_MS); `status().counters.errors` counts every one.
- */
 /** One write sync made: the strip base it went to and the keys it set there. */
 export interface WingSyncWrite {
   edge: SyncEdge;
@@ -758,10 +752,11 @@ interface SideSubscription {
 /**
  * Everything the engine holds about one console. One instance per side for the engine's life:
  * reset in place, never replaced, and none of its maps reassigned. A lane, an initial sync or a
- * write settling after a re-attach looks the state up by side again and finds it emptied (a write
- * to the previous console then sets nothing). Three lifetimes: what `resetAttachment` forgets (one
- * endpoint plugged in); the weigh timer (cleared by stop() only); `needsResync` (the settings':
- * attach never clears it).
+ * write settling after a re-attach looks the state up by side again and finds it emptied. Such a
+ * write, even after a re-attach of the SAME endpoint object, still sets `ackedTime` and schedules a
+ * weigh; only `known` is spared (its entry was forgotten, so it counts as consumed: see `ackWrite`).
+ * Three lifetimes: what `resetAttachment` forgets (one endpoint plugged in); the weigh timer
+ * (cleared by stop() only); `needsResync` (the settings': attach never clears it).
  */
 class SyncSideState {
   // --- the plug: set by attach() ---
@@ -839,8 +834,6 @@ class SyncSideState {
   /** It may hold values sync did not carry (see WingSyncStatus.needsResync). */
   needsResync = false;
 
-  constructor(readonly side: SyncSide) {}
-
   /** What attach() forgets. Not the weigh timer, not `needsResync`, not the endpoint or subscription (attach handles those). */
   resetAttachment(): void {
     this.known.clear();
@@ -875,6 +868,11 @@ class SyncSideState {
   }
 }
 
+/**
+ * Emits "write" ({ edge, base, assignments }) after each live or initial write and "sync-error"
+ * (WingSyncError) on a failed one — not "error", which would throw without a listener. Errors are
+ * rate-limited (SYNC_ERROR_COALESCE_MS); `status().counters.errors` counts every one.
+ */
 export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private sync: WingSyncConfig | undefined;
   /** Bumped by every configure() that changes the settings: a run that started under older ones re-resolves or stops. */
@@ -882,7 +880,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private readonly byA = new Map<string, ResolvedStripSync>();
   private readonly byB = new Map<string, ResolvedStripSync>();
   /** Per console: see SyncSideState. */
-  private readonly sides: Readonly<Record<SyncSide, SyncSideState>> = { A: new SyncSideState("A"), B: new SyncSideState("B") };
+  private readonly sides: Readonly<Record<SyncSide, SyncSideState>> = { A: new SyncSideState(), B: new SyncSideState() };
   private changeClock = 0;
   /** Per target strip ("side|base"): changes gathering (timer running) or due, waiting for the lane. */
   private readonly pending = new Map<string, Pending>();
@@ -1266,17 +1264,19 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
 
   /** Drops the writes of `path` to `side` up to `seq` (the one a push was taken as the reaction to, and older ones). */
   private consumeThrough(side: SyncSide, path: string, seq: number): void {
-    const list = this.sides[side].written.get(path);
+    const written = this.sides[side].written;
+    const list = written.get(path);
     if (!list) return;
     const left = list.filter((w) => w.seq > seq);
-    if (left.length === 0) this.sides[side].written.delete(path);
-    else this.sides[side].written.set(path, left);
+    if (left.length === 0) written.delete(path);
+    else written.set(path, left);
   }
 
   /** A push of `path` from `side` now: the writes of it in flight, or acked at most SYNC_UNANSWERED_MS ago, were answered. */
   private noteHeard(side: SyncSide, path: string): void {
     const now = this.now();
-    for (const w of this.sides[side].written.get(path) ?? []) if (w.at === null || now - w.at <= SYNC_UNANSWERED_MS) w.heard = true;
+    const written = this.sides[side].written;
+    for (const w of written.get(path) ?? []) if (w.at === null || now - w.at <= SYNC_UNANSWERED_MS) w.heard = true;
   }
 
   /**
@@ -1720,7 +1720,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       }
       if (done.length > 0 && !this.stopped) {
         const assignments = Object.fromEntries(done.map((c) => [c.key, c.next]));
-        this.emitGuarded("write", () => this.emit("write", { edge, base: dstBase, assignments }));
+        this.emitGuarded("write", { edge, base: dstBase, assignments });
       }
       return { changed: done, status, ...(error !== undefined ? { error } : {}) };
     } finally {
@@ -2007,7 +2007,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
           this.counters.writes++;
           this.counters.keysWritten += Object.keys(chunk).length;
           // Guarded: a throwing listener must not turn this acked write into a failed one below.
-          this.emitGuarded("write", () => this.emit("write", { edge: entry.edge, base: entry.base, assignments: chunk }));
+          this.emitGuarded("write", { edge: entry.edge, base: entry.base, assignments: chunk });
         } catch (err) {
           if (this.stopped || this.epoch !== epoch || this.sides[target].endpoint !== endpoint) return;
           // A timeout or a socket error says nothing about whether the console applied the write;
@@ -2071,7 +2071,8 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * SYNC_IN_FLIGHT_MAX_MS never settled: it is dropped and a resync asked for.
    */
   private liveWrites(side: SyncSide, path: string): WrittenValue[] {
-    const list = this.sides[side].written.get(path);
+    const written = this.sides[side].written;
+    const list = written.get(path);
     if (!list) return [];
     const now = this.now();
     const live = list.filter((w) => {
@@ -2080,8 +2081,8 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       if (w.at === null) this.flagResync(side, "write-failed");
       return false;
     });
-    if (live.length === 0) this.sides[side].written.delete(path);
-    else if (live.length !== list.length) this.sides[side].written.set(path, live);
+    if (live.length === 0) written.delete(path);
+    else if (live.length !== list.length) written.set(path, live);
     return live;
   }
 
@@ -2337,13 +2338,14 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   }
 
   private emitError(e: WingSyncError): void {
-    this.emitGuarded("sync-error", () => this.emit("sync-error", e));
+    this.emitGuarded("sync-error", e);
   }
 
   /** Emits without letting a throwing listener reach the engine's own control flow. */
-  private emitGuarded(event: keyof WingSyncEngineEvents, emit: () => void): void {
+  private emitGuarded<K extends keyof WingSyncEngineEvents>(event: K, ...args: WingSyncEngineEvents[K]): void {
     try {
-      emit();
+      // The emit overloads cannot resolve a generic event key; `args` is the event's own tuple.
+      this.emit(event, ...(args as never));
     } catch (err) {
       console.warn(`[wing-sync] a ${event} listener threw:`, err);
     }
