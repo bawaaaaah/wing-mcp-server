@@ -835,6 +835,8 @@ export class WingBridge {
     const naming = (this.settings?.profiles ?? []).filter((p) => p.match.ip || p.match.mac);
     if (naming.length === 0) return false;
     const cached = this.cachedIdentity(client);
+    // An IP a profile names, its MAC not known (yet): known, whatever MAC the profile also asks for.
+    if (cached?.mac == null && naming.some((profile) => profile.match.ip === client.address)) return true;
     const model = cached?.model ?? parseDeviceModel(client.userAgent);
     const identities = [cached ?? { ip: client.address, mac: null, model }];
     // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
@@ -843,6 +845,21 @@ export class WingBridge {
       else if (seen.ip === client.address) identities.push({ ip: client.address, mac, model });
     }
     return identities.some((identity) => naming.some((profile) => matchProfile([profile], identity) !== null));
+  }
+
+  /**
+   * For the OSC listener at its global cap: a newcomer whose MAC a profile may name, not known yet, is
+   * looked up, with the lookups kept in reserve (the crowd holding every slot has spent the others'
+   * budget for new addresses; the listener holds MAX_AWAITING_IDENTITY such newcomers at most, and
+   * each address is looked up once a second at most), and this resolves once that lookup has answered
+   * (so isKnownDevice reads it); null when there is nothing to wait for (no profile
+   * keys on MAC, or no lookup is due: its last answer is fresh, see identify; or none could start).
+   */
+  private whenIdentified(client: { address: string }): Promise<void> | null {
+    if (!this.needsMac()) return null;
+    this.identify(client, true);
+    // Once it settles, the resolver holds the answer: cachedIdentity reads it (see lastFoundIdentity).
+    return this.macResolver.running(client.address)?.then(() => undefined) ?? null;
   }
 
   /** The IPs the profiles name: their lookups may use those kept in reserve. */
@@ -1181,6 +1198,7 @@ export class WingBridge {
       routeFor: (client) => this.decideRoute(client),
       getPolicy: (client, consoleId) => this.policyFor(client, consoleId),
       isKnown: (client) => this.isKnownDevice(client),
+      identify: (client) => this.whenIdentified(client),
       onBlocked: (blocked) => this.noteBlocked(blocked),
     });
     try {

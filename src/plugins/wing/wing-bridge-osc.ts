@@ -80,14 +80,16 @@ export interface WingBridgeOscOptions {
    * Clients (`ip:port` reply targets, each with its own upstream socket) one IP may hold at once. A
    * `/%port/` prefix picks the reply port freely, so without a cap one host could open sockets
    * without end; past it, that IP's least recently seen client not in use is let go (see
-   * clientIdleMs), or else the newcomer is ignored.
+   * clientIdleMs), or else the newcomer is ignored (unless a profiled IP's, on a remembered reply port).
    */
   maxClientsPerAddress?: number;
   /**
-   * Clients held at once in all. Past it, the least recently seen client of the address holding the
-   * most (the newcomer's counted with it) is let go, never a profiled device's for an unknown one nor
-   * an app in use for a datagram from its own IP; at a tie the newcomer is ignored, unless it is a
-   * profiled device (see crowdVictim, isKnown).
+   * Clients held at once in all. Past it, a newcomer not known is identified first (see identify);
+   * then the least recently seen client of the address holding the most (the newcomer's counted with
+   * it) is let go, never a profiled device's for an unknown one nor an app in use for a datagram from
+   * its own IP (unless on a reply port it was served on lately); at a tie the newcomer is ignored,
+   * unless it is a profiled device holding nothing yet (its next clients make room from its own; see
+   * crowdVictim, isKnown).
    */
   maxClients?: number;
   /**
@@ -98,8 +100,11 @@ export interface WingBridgeOscOptions {
   maxReplyPortsPerAddress?: number;
   /**
    * At a per-address cap, an app in use (subscribed, answered by its console, past its first
-   * datagrams) seen within this long is never let go for a new client from that address: forged
-   * datagrams from an app's IP never push its live client out.
+   * datagrams) seen within this long is never let go for a new client from that address, profiled or
+   * not: forged datagrams from an app's IP never push its live client out. Only a profiled IP's
+   * newcomer on a reply port it was served on lately (the app restarted) takes an app in use's place.
+   * "In use" is what a client does, so a forger can do it too: 3 datagrams (a subscription, a read
+   * answered), then one every 10 s, hold a slot. An app that only polls (never subscribes) is never in use.
    */
   clientIdleMs?: number;
   /**
@@ -112,7 +117,16 @@ export interface WingBridgeOscOptions {
    * unknown one. Absent: no device is known.
    */
   isKnown?: (client: { address: string }) => boolean;
+  /**
+   * At the global cap, for a newcomer not known (yet): starts identifying its address (a profile may
+   * name its MAC, which only an ARP lookup tells) and resolves once that is done; null when there is
+   * nothing to wait for. Its datagram is then handled again, once: admitted if it turned out known.
+   */
+  identify?: (client: { address: string }) => Promise<void> | null;
 }
+
+/** Newcomers' datagrams held at the global cap while their address is identified (see `identify`). */
+const MAX_AWAITING_IDENTITY = 16;
 
 export interface WingBridgeOscStats {
   listening: boolean;
@@ -441,8 +455,8 @@ const REPLY_PORT_MEMORY_MS = 60_000;
  * the app (and pushed, if it subscribes) so its control snaps back to where the console is.
  */
 export class WingBridgeOsc {
-  private readonly opts: Required<Omit<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "peer" | "routeFor" | "isKnown">> &
-    Pick<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "routeFor" | "isKnown">;
+  private readonly opts: Required<Omit<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "peer" | "routeFor" | "isKnown" | "identify">> &
+    Pick<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "routeFor" | "isKnown" | "identify">;
   private socket: dgram.Socket | null = null;
   private boundPort = 0;
   private readonly endpoints: Record<OscConsoleId, OscEndpoint | null>;
@@ -454,6 +468,10 @@ export class WingBridgeOsc {
   private readonly replyPortOpenings = new LruMap<string, number[]>(4 * IDENTITY_CACHE_LIMIT);
   /** The `/%port/` reply ports each IP was served on lately, with when (see REMEMBERED_REPLY_PORTS). */
   private readonly replyPortsUsed = new LruMap<string, Map<number, number>>(4 * IDENTITY_CACHE_LIMIT);
+  /** Per address, the last datagram of a newcomer held while its address is identified (see `identify`). */
+  private readonly awaitingIdentity = new Map<string, { buf: Buffer; rinfo: dgram.RemoteInfo }>();
+  /** The address whose held datagram is being handled again: it is not held a second time. */
+  private retryingIdentity: string | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly stats = { messagesIn: 0, forwarded: 0, blocked: 0, pushesSent: 0, dropped: 0 };
@@ -525,6 +543,7 @@ export class WingBridgeOsc {
     this.timers.clear();
     for (const client of this.clients.values()) this.closeUpstream(client);
     this.clients.clear();
+    this.awaitingIdentity.clear();
     const socket = this.socket;
     this.socket = null;
     if (socket) await new Promise<void>((resolve) => socket.close(() => resolve()));
@@ -602,8 +621,8 @@ export class WingBridgeOsc {
     }
   }
 
-  private onClientMessage(buf: Buffer, rinfo: dgram.RemoteInfo): void {
-    this.stats.messagesIn += 1;
+  private onClientMessage(buf: Buffer, rinfo: dgram.RemoteInfo, retried = false): void {
+    if (!retried) this.stats.messagesIn += 1;
     let message: { address: string; args: OscArgument[] };
     try {
       const parsed = osc.readMessage(buf, { metadata: true });
@@ -619,9 +638,10 @@ export class WingBridgeOsc {
     }
 
     const { replyPort, address } = splitReplyPortPrefix(message.address);
-    const client = this.clientFor(rinfo.address, replyPort ?? rinfo.port, replyPort !== null && replyPort !== rinfo.port);
+    const client = this.clientFor(rinfo.address, replyPort ?? rinfo.port, replyPort !== null && replyPort !== rinfo.port, { buf, rinfo });
     if (!client) {
-      this.stats.dropped += 1;
+      // Held while its address is identified (see awaitIdentity): not dropped yet.
+      if (this.awaitingIdentity.get(rinfo.address)?.buf !== buf) this.stats.dropped += 1;
       return;
     }
     client.messages += 1;
@@ -778,7 +798,7 @@ export class WingBridgeOsc {
    * `/%port/` prefix); null when it may not be (too many new reply ports from that IP, or the global
    * cap is reached and no client may make room).
    */
-  private clientFor(address: string, port: number, viaReplyPort: boolean): ClientState | null {
+  private clientFor(address: string, port: number, viaReplyPort: boolean, datagram: { buf: Buffer; rinfo: dgram.RemoteInfo }): ClientState | null {
     const key = `${address}:${port}`;
     let client = this.clients.get(key);
     if (!client) {
@@ -795,29 +815,35 @@ export class WingBridgeOsc {
         }
         // The cap holds for a remembered port too: cycling through them must not push a live one out.
         const replyPorts = [...this.clients.entries()].filter(([, c]) => c.address === address && c.viaReplyPort);
-        if (!this.makeRoomAtAddress(replyPorts, this.opts.maxReplyPortsPerAddress, `${address}: ${this.opts.maxReplyPortsPerAddress} /%port/ reply ports in use`, key, now)) return null;
+        if (!this.makeRoomAtAddress(address, replyPorts, this.opts.maxReplyPortsPerAddress, `${address}: ${this.opts.maxReplyPortsPerAddress} /%port/ reply ports in use`, key, known, now)) return null;
       }
       const sameHost = [...this.clients.entries()].filter(([, c]) => c.address === address);
-      if (!this.makeRoomAtAddress(sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, key, now)) return null;
+      if (!this.makeRoomAtAddress(address, sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, key, known, now)) return null;
       if (viaReplyPort && !known) this.replyPortOpenings.set(address, [...recent, now]);
       if (this.clients.size >= this.opts.maxClients) {
         // Full: the least recently seen client of the address holding more than the newcomer's (or of
         // its own) makes room, so forged clients from a few addresses make room from their own; at a
         // tie (every address holding as many) the newcomer is ignored (see crowdVictim). A known
-        // device is never let go for an unknown one, and gets in even at a tie, for an unknown one.
+        // device is never let go for an unknown one; its first client gets in even at a tie, for an
+        // unknown one, and its next ones make room from its own (or a more crowded address).
         const isKnown = (c: { address: string }): boolean => this.opts.isKnown?.(c) ?? false;
         const pick = (eligible: (entry: [string, ClientState]) => boolean, breakTies = false): [string, ClientState] | null =>
           crowdVictim(this.clients.entries(), address, { address: ([, c]) => c.address, lastActive: ([, c]) => c.lastSeenAt, eligible, breakTies });
-        // Never, from the newcomer's own address, an app in use there (forged datagrams from its IP).
-        const unknown = ([, c]: [string, ClientState]): boolean => !isKnown(c) && !(c.address === address && this.inUse(c, now));
+        // Never, from the newcomer's own address, an app in use there (forged datagrams from its IP),
+        // unless it comes back on a reply port it was served on lately.
+        const ownInUse = ([, c]: [string, ClientState]): boolean => c.address === address && this.inUse(c, now) && !known;
+        const unknown = (entry: [string, ClientState]): boolean => !isKnown(entry[1]) && !ownInUse(entry);
         const newcomerKnown = isKnown({ address });
+        // Not known yet: its address is identified first (a profile may name its MAC), then it is tried again.
+        if (!newcomerKnown && this.awaitIdentity(address, datagram)) return null;
         let victim = pick(unknown);
         let why = "the least recently seen of the address holding the most";
         if (victim === null && newcomerKnown) {
-          victim = pick(unknown, true);
-          why = "a profiled device";
+          const holdsAny = sameHost.length > 0;
+          victim = holdsAny ? pick((entry) => entry[1].address === address && !ownInUse(entry)) : pick(unknown, true);
+          why = holdsAny ? "its own least recently seen" : "a profiled device";
           if (victim === null) {
-            victim = pick(() => true);
+            victim = pick((entry) => !ownInUse(entry));
             why = "the least recently seen of the address holding the most";
           }
         }
@@ -980,20 +1006,64 @@ export class WingBridgeOsc {
   }
 
   /**
-   * At a per-address cap (`held` holding `cap` or more): lets the least recently seen of them that is
-   * not in use go (see inUse; any of them for a profiled address), and says true; else says false
-   * (the newcomer `key` is ignored, nobody let go).
+   * At a per-address cap (`held`, the clients of `address`, holding `cap` or more): lets the least
+   * recently seen of them that is not in use go (see inUse), and says true. With every one in use, a
+   * profiled address's newcomer on a reply port it was served on lately (`remembered`: the app
+   * restarted) takes the least recently seen one's place; otherwise says false (the newcomer `key` is
+   * ignored, nobody let go). Either way lastError says what happened.
    */
-  private makeRoomAtAddress(held: [string, ClientState][], cap: number, what: string, key: string, now: number): boolean {
+  private makeRoomAtAddress(address: string, held: [string, ClientState][], cap: number, what: string, key: string, remembered: boolean, now: number): boolean {
     if (held.length < cap) return true;
-    const address = held[0]?.[1].address ?? "";
-    const known = this.opts.isKnown?.({ address }) ?? false;
-    const free = known ? held : held.filter(([, c]) => !this.inUse(c, now));
-    if (free.length === 0) {
-      this.lastError = `${what}, every one subscribed and answered within ${this.opts.clientIdleMs / 1000} s: ignoring ${key}`;
+    const free = held.filter(([, c]) => !this.inUse(c, now));
+    if (free.length > 0) {
+      const victim = leastRecentlySeen(free);
+      this.lastError = `${what}: ${victim[0]} let go for ${key} (the least recently seen not in use)`;
+      this.dropClient(victim);
+      return true;
+    }
+    if (remembered && (this.opts.isKnown?.({ address }) ?? false)) {
+      const victim = leastRecentlySeen(held);
+      this.lastError = `${what}: ${victim[0]} (in use) let go for ${key}, a reply port this profiled device was served on lately`;
+      this.dropClient(victim);
+      return true;
+    }
+    this.lastError = `${what}, every one subscribed and answered within ${this.opts.clientIdleMs / 1000} s: ignoring ${key}`;
+    return false;
+  }
+
+  /**
+   * Holds `datagram`, a newcomer's refused at the global cap, while its address is identified (see
+   * `identify`), and handles it again once that is done: true when held. At most
+   * MAX_AWAITING_IDENTITY addresses at once, one datagram each (the latest), each tried again once.
+   */
+  private awaitIdentity(address: string, datagram: { buf: Buffer; rinfo: dgram.RemoteInfo }): boolean {
+    if (!this.opts.identify || this.retryingIdentity === address) return false;
+    if (this.awaitingIdentity.has(address)) {
+      this.awaitingIdentity.set(address, datagram);
+      return true;
+    }
+    if (this.awaitingIdentity.size >= MAX_AWAITING_IDENTITY) return false;
+    let identified: Promise<void> | null;
+    try {
+      identified = this.opts.identify({ address });
+    } catch {
       return false;
     }
-    this.dropClient(leastRecentlySeen(free));
+    if (identified === null) return false;
+    this.awaitingIdentity.set(address, datagram);
+    this.lastError = `too many OSC clients (${this.opts.maxClients}): identifying ${address} before deciding`;
+    const retry = () => {
+      const held = this.awaitingIdentity.get(address);
+      this.awaitingIdentity.delete(address);
+      if (!held) return;
+      this.retryingIdentity = address;
+      try {
+        this.onClientMessage(held.buf, held.rinfo, true);
+      } finally {
+        this.retryingIdentity = null;
+      }
+    };
+    identified.then(retry, retry);
     return true;
   }
 

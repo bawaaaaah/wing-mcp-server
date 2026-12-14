@@ -1,0 +1,165 @@
+import { expect } from "chai";
+import dgram from "node:dgram";
+import osc from "osc";
+import type { OscArgument } from "osc";
+import { MacResolver } from "../../../src/plugins/wing/wing-bridge-identity.js";
+import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
+import { BridgeProfileSchema, emptyBridgeSafes, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
+import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
+import { WingMockServer } from "./wing-mock-server.js";
+import { WingNativeMock } from "./wing-native-mock.js";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const msg = (address: string, args: OscArgument[] = []) => Buffer.from(osc.writeMessage({ address, args }, { metadata: true }));
+const APP = "127.0.0.50";
+const ARP_APP = `? (${APP}) at aa:bb:cc:00:00:50 [ether] on eth0`;
+
+/**
+ * A profiled OSC app arriving while every OSC slot is held, one client per (forged) address: through a
+ * real WingBridge, so whether the app is "known" comes from its profile and the ARP table, not a stub.
+ */
+describe("WingBridge OSC caps: a profiled app is known on its first arrival", function () {
+  this.timeout(30_000);
+  let native: WingNativeMock;
+  let console_: WingMockServer;
+  let bridge: WingBridge;
+  const sockets: dgram.Socket[] = [];
+  let arpCalls = 0;
+
+  async function boot(profiles: BridgeProfile[]): Promise<number> {
+    native = new WingNativeMock();
+    const { port: nativePort } = await native.start();
+    console_ = new WingMockServer({ applyPlainSets: true });
+    const { oscPort, discoveryPort } = await console_.start();
+    bridge = new WingBridge(new WingStateCache());
+    (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => {
+      arpCalls += 1;
+      return ip === APP ? ARP_APP : "";
+    });
+    const settings: BridgeSettings = {
+      enabled: true,
+      osc: true,
+      native: false,
+      oscPort: 0,
+      nativePort: 0,
+      discovery: false,
+      bindAddress: "0.0.0.0",
+      name: "",
+      advertiseHost: "127.0.0.1",
+      serialMode: "derived",
+      protectGlobal: true,
+      safes: { ...emptyBridgeSafes(), bus: [3] },
+      safesMode: "blacklist",
+      safesScope: "mix",
+      profiles,
+      consoleHost: "127.0.0.1",
+      consoleOscPort: oscPort,
+      consoleNativePort: nativePort,
+      consoleDiscoveryPort: discoveryPort,
+      defaultConsole: "A",
+    };
+    await bridge.configure(settings);
+    return (bridge as unknown as { osc: { port: number } }).osc.port;
+  }
+
+  async function udp(address: string): Promise<dgram.Socket> {
+    const sock = dgram.createSocket("udp4");
+    await new Promise<void>((resolve) => sock.bind(0, address, () => resolve()));
+    sockets.push(sock);
+    return sock;
+  }
+
+  /** 64 clients from 64 addresses: every slot held, a tie everywhere. */
+  async function fillWithForged(port: number): Promise<void> {
+    for (let i = 0; i < 64; i += 1) (await udp(`127.1.0.${i + 1}`)).send(msg("/*s"), port, "127.0.0.1");
+    await sleep(200);
+    expect((bridge as unknown as { osc: { getClients(): unknown[] } }).osc.getClients()).to.have.length(64);
+  }
+
+  /** Writes ch 1's fader from the app until the console has it, at most `tries` times: how many it took. */
+  async function writesUntilApplied(app: dgram.Socket, port: number, tries = 10): Promise<number> {
+    for (let n = 1; n <= tries; n += 1) {
+      const value = -n - Math.random();
+      app.send(msg("/ch/1/fdr", [{ type: "f", value }]), port, "127.0.0.1");
+      await sleep(120);
+      if (Math.abs(Number(console_.getParam("/ch/1/fdr")) - value) < 1e-3) return n;
+    }
+    return Infinity;
+  }
+
+  afterEach(async () => {
+    for (const s of sockets.splice(0)) s.close();
+    await bridge.close();
+    await native.stop();
+    await console_.stop();
+  });
+
+  const profile = (match: BridgeProfile["match"]): BridgeProfile => BridgeProfileSchema.parse({ id: "foh", name: "foh", match, mode: "safes" });
+
+  for (const match of [{ mac: "aa:bb:cc:00:00:50" }, { ip: APP, mac: "aa:bb:cc:00:00:50" }, { ip: APP }]) {
+    it(`profile ${JSON.stringify(match)}: admitted at a full house within its first writes`, async () => {
+      const port = await boot([profile(match)]);
+      await fillWithForged(port);
+      const app = await udp(APP);
+      // {mac}: its first datagram, held while its MAC is looked up, is handled then. {ip, mac}: its IP
+      // makes it known at once, so it gets in; its first write is refused while its MAC (its policy) is pending.
+      expect(await writesUntilApplied(app, port)).to.equal(match.ip && match.mac ? 2 : 1);
+      expect(bridge.isKnownDevice({ address: APP })).to.equal(true);
+    });
+  }
+
+  it("a MAC-profiled app returning after its pin lapsed is looked up again and admitted", async () => {
+    const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
+    const first = await udp(APP);
+    expect(await writesUntilApplied(first, port)).to.be.at.most(2);
+    first.close();
+    sockets.splice(sockets.indexOf(first), 1);
+    // Five minutes on: nothing of it is remembered (pin, identity, ARP answer).
+    const internals = bridge as unknown as { profileMacAt: Map<string, unknown>; identities: { clear(): void }; macResolver: MacResolver };
+    internals.profileMacAt.clear();
+    internals.identities.clear();
+    internals.macResolver = new MacResolver(async (ip) => (ip === APP ? ARP_APP : ""));
+    await fillWithForged(port);
+    expect(bridge.isKnownDevice({ address: APP })).to.equal(false);
+    const back = await udp(APP);
+    expect(await writesUntilApplied(back, port)).to.equal(1);
+  });
+
+  it("an IP a profile names is known while its MAC is not known yet; once ARP finds another MAC there, it is not", async () => {
+    await boot([profile({ ip: APP, mac: "aa:bb:cc:00:00:51" })]);
+    expect(bridge.isKnownDevice({ address: APP })).to.equal(true);
+    expect(bridge.isKnownDevice({ address: "127.0.0.51" })).to.equal(false);
+    const internals = bridge as unknown as { identify(client: { address: string }): unknown; macResolver: MacResolver };
+    internals.identify({ address: APP });
+    await internals.macResolver.running(APP);
+    await sleep(10);
+    expect(bridge.isKnownDevice({ address: APP })).to.equal(false);
+  });
+
+  it("profiles keyed on IP only: a newcomer at a full house is decided on at once, nothing looked up for it", async () => {
+    const port = await boot([profile({ ip: APP })]);
+    await fillWithForged(port);
+    await sleep(1100);
+    const before = arpCalls;
+    const stranger = await udp("127.0.0.60");
+    stranger.send(msg("/ch/1/fdr", [{ type: "f", value: -3 }]), port, "127.0.0.1");
+    await sleep(60);
+    expect(arpCalls - before).to.equal(0);
+    const lastError = (bridge as unknown as { osc: { getStats(): { lastError: string | null } } }).osc.getStats().lastError;
+    expect(lastError).to.match(/ignoring 127\.0\.0\.60/);
+  });
+
+  it("an unprofiled newcomer at a full house is still refused, and costs one lookup at most", async () => {
+    const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
+    await fillWithForged(port);
+    const before = arpCalls;
+    const stranger = await udp("127.0.0.60");
+    for (let i = 0; i < 5; i += 1) {
+      stranger.send(msg("/ch/1/fdr", [{ type: "f", value: -3 }]), port, "127.0.0.1");
+      await sleep(30);
+    }
+    await sleep(100);
+    expect(console_.getParam("/ch/1/fdr")).to.not.equal(-3);
+    expect(arpCalls - before).to.be.at.most(1);
+  });
+});

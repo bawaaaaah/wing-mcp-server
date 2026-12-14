@@ -447,6 +447,24 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect(all.filter((c) => c.closed)).to.have.length(1);
     });
 
+    it("a known device's further connections make room from its own, never from more unknown tablets", async () => {
+      await setup({ safety: { ...openSafety, isKnown: (c) => c.address === "127.0.0.100" } });
+      const all = await crowd(Array.from({ length: 32 }, (_, i) => i + 2), 1);
+      for (const c of all) await served(c);
+      // Its first connection gets in at the tie, for the least recently active unknown tablet.
+      await served(await newcomer());
+      expect(all.filter((c) => c.closed)).to.have.length(1);
+      // Four more from the same device: each takes the place of one of its own.
+      const more: NativeTestClient[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        const c = await newcomer();
+        await served(c);
+        more.push(c);
+      }
+      expect(all.filter((c) => c.closed)).to.have.length(1);
+      expect(proxy.getStatus().sessions.filter((s) => s.address.startsWith("127.0.0.100:"))).to.have.length(1);
+    });
+
     it("a known newcomer replaces a known tablet only from a more crowded address; at a tie of known ones it is refused", async () => {
       await setup({ safety: { ...openSafety, isKnown: () => true } });
       const big = await crowd([2], 16);

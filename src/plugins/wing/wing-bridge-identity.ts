@@ -285,6 +285,11 @@ export class MacResolver {
     return this.cache.size;
   }
 
+  /** The lookup of `ip` running, if any (it settles once that `arp` answered). Starts nothing. */
+  running(ip: string): Promise<string | null> | null {
+    return this.inFlight.get(ip) ?? null;
+  }
+
   /** The MAC last found at `ip` if no more than `maxAgeMs` ago, else null. Looks nothing up. */
   lastFound(ip: string, maxAgeMs: number): string | null {
     const found = this.cache.peek(ip)?.found;

@@ -1414,9 +1414,10 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   /**
    * The connection to close so that `client` fits, among `candidates` (all of them at a cap): from
    * the address holding the most, the least recently active there (see crowdVictim), never a known
-   * device's (see NativeSafety.isKnown) for an unknown newcomer. A known newcomer gets in even at a
-   * tie, for an unknown tablet; for a known one only from a more crowded address. Null: none may go,
-   * the newcomer is refused.
+   * device's (see NativeSafety.isKnown) for an unknown newcomer. A known newcomer's first connection
+   * gets in even at a tie, for an unknown tablet (for a known one only from a more crowded address);
+   * its next ones make room from its own (or a more crowded address), never from unknown tablets at
+   * a tie. Null: none may go, the newcomer is refused.
    */
   private makeRoomFor(client: NativeClientInfo, candidates: NativeSession[]): NativeSession | null {
     const isKnown = (c: NativeClientInfo): boolean => this.opts.safety.isKnown?.(c) ?? false;
@@ -1425,12 +1426,15 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     const unknown = (s: NativeSession): boolean => !isKnown(s.client);
     const victim = pick(unknown);
     if (victim !== null || !isKnown(client)) return victim;
+    // Holding some already: its own least recently active (no unknown address is more crowded, see above).
+    const own = (s: NativeSession): boolean => s.peer.address === client.address;
+    if (candidates.some(own)) return pick(own);
     return pick(unknown, true) ?? pick(() => true);
   }
 
   /**
    * A new tablet, not routed yet: it takes no console slot until it is served (see makeRoom), so no
-   * tablet in use is let go for one that is then refused or cannot reach its console. Those waiting
+   * tablet already served is let go for one that is then refused or cannot reach its console. Those waiting
    * are capped apart (MAX_UNROUTED_SESSIONS).
    */
   private accept(link: TabletLink): void {
@@ -1499,8 +1503,8 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       const why = `${MAX_SESSIONS} tablets: the least recently active one was closed for ${session.address}`;
       if (!closeFor(victim, why, `refused, ${MAX_SESSIONS} tablets already (none of them may be closed for it)`)) return false;
     }
-    // The newcomer is the one in use (a client reconnecting before its old socket times out): that
-    // address's least recently active connection makes room.
+    // The newcomer is the one wanted (a client reconnecting before its old socket times out): that
+    // address's least recently active connection makes room, whatever it is doing (native has no "in use").
     const sameAddress = (): NativeSession[] => others(this.routedSessions()).filter((s) => s.peer.address === session.peer.address);
     for (let same = sameAddress(), left = same.length; same.length >= MAX_SESSIONS_PER_ADDRESS && left > 0; same = sameAddress(), left -= 1) {
       const idlest = same.reduce((a, b) => (b.lastActiveAt < a.lastActiveAt ? b : a));

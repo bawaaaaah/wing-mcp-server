@@ -175,6 +175,10 @@ When a cap is reached:
 - A newcomer a profile names by IP or MAC gets in even then: the least recently active unprofiled
   connection of the most crowded address makes room. When every connection is a profiled device's, it
   takes the place of one only from an address holding more than its own; at a tie it is refused.
+  That is for its first connection only: once its address holds one, its further connections make room
+  from its own (the least recently active), never from unprofiled tablets at a tie.
+- Native connections have no notion of "in use": past a per-address cap, the least recently active
+  connection of that address is closed for the new one, whatever it is doing.
 - No tablet is let go before the newcomer is served (routed, and its table's connection open): one that
   is then refused, never identified, or whose table cannot be reached costs no one their slot. While
   being identified, tablets are capped apart (64, by the same rule).
@@ -197,19 +201,27 @@ from the address holding the most, and with 64 addresses holding one each, the n
 On the OSC port, 64 apps are held (8 per address) and, when all are taken, the same rule applies:
 the least recently seen app of an address holding more, a profiled device never for an unprofiled one,
 and with every address holding one, the new app is ignored (a profiled one still gets in, for an
-unprofiled app). A `/%port/` reply-port prefix may open at
+unprofiled app, when its address holds nothing yet; its further clients make room from its own). A new
+app whose address is not known yet is first identified: while a profile keys on MAC, its datagram is
+held until its address's ARP lookup answers (16 addresses held at most, the latest datagram each), then
+handled once more, so a tablet a profile names by MAC gets in on its first datagram. An IP a profile
+names counts as known while its MAC is not known yet. A `/%port/` reply-port prefix may open at
 most 2 reply ports per address and 4 new ones per address in 10 s, so it cannot aim the bridge's pushes
 at many ports. Only distinct new ports count against those 4: a port the address was served on in the
 last minute (the 8 it used last) is not new, so forged datagrams from an app's address cannot use up
 the app's own window. At the per-address caps (8 clients, 2 reply ports, remembered ports included),
 the least recently seen client of that address makes room for a new one, unless it is an app in use:
 subscribed, answered by the console, past its first 2 datagrams and seen in the last 10 s. When every
-one is in use, the newcomer is ignored (a profiled address lets its own least recently seen go). So
-one-shot senders (a fresh socket per message) all get through, forged subscribers that are never
-answered cannot hold an app's address, and forged datagrams never push an app in use out; at the
-global cap either, an app in use is never let go for a newcomer from its own address. A forger that
-also reads (and so is answered) and keeps renewing can hold the slots of an address that has no app in
-use yet.
+one is in use, the newcomer is ignored, profiled address or not, unless it is a profiled address's
+arriving on a reply port that address was served on in the last minute (its app restarted): then the
+least recently seen one goes. Every such let-go is in the listener's last error. So one-shot senders (a
+fresh socket per message) all get through, forged subscribers that are never answered cannot hold an
+app's address, and forged datagrams (even from a profiled IP) never push an app in use out; at the
+global cap either, an app in use is never let go for a newcomer from its own address. "In use" is
+gameable: a forger that sends 3 datagrams (a subscription and a read the console answers), then
+renews its subscription every 10 s, holds a slot as an app does, so 8 forged ports at an unprofiled IP doing that lock out an app that starts there later
+(2 reply ports do the same for `/%port/` clients). An app that only polls (never subscribes) is never
+in use, and any newcomer from its address may take its place.
 A tablet with more than 256 requests waiting for replies (`MAX_PENDING_PER_SESSION` in
 `wing-bridge-native.ts`) is let go rather than paused: each `0xdc` byte is a request, so past that it is
 flooding. WING-Q and WING Edit read the root once at start-up, then single nodes (A5, A9), far below it;

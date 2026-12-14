@@ -413,7 +413,7 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   });
 
   it("per-address cap: an app in use goes once it has been silent for clientIdleMs; a profiled address lets its own go", async () => {
-    const b = await start({ maxClientsPerAddress: 2, clientIdleMs: 150, isKnown: (c) => c.address === "127.0.0.61" });
+    let b = await start({ maxClientsPerAddress: 2, clientIdleMs: 150 });
     const pair = [await app("127.0.0.60"), await app("127.0.0.60")];
     for (const a of pair) await inUse(b, a.sock);
     const early = await app("127.0.0.60");
@@ -428,13 +428,239 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(late.got).to.deep.equal(["/ch/1/fdr"]);
     expect(b.getClients().map((c) => c.port).sort()).to.deep.equal([late.port, pair[1]?.port].sort());
 
+    // A profiled address: its apps in use are protected from datagrams forged from its IP too ...
+    b = await start({ maxClientsPerAddress: 2, clientIdleMs: 10_000, isKnown: (c) => c.address === "127.0.0.61" });
     const own = [await app("127.0.0.61"), await app("127.0.0.61")];
     for (const a of own) await inUse(b, a.sock);
     const third = await app("127.0.0.61");
     third.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
     await sleep(60);
-    expect(third.got).to.deep.equal(["/ch/1/fdr"]);
-    expect(b.getClients().filter((c) => c.address === "127.0.0.61").map((c) => c.port).sort()).to.deep.equal([own[1]?.port, third.port].sort());
+    expect(third.got).to.deep.equal([]);
+    expect(b.getStats().lastError).to.match(/127\.0\.0\.61: 2 clients from this address, every one subscribed and answered/);
+    // ... but a reply port it was served on lately (the app restarted) takes the least recently seen one's place.
+    const rx = await app("127.0.0.61");
+    const used = (b as unknown as { replyPortsUsed: { set(address: string, ports: Map<number, number>): void } }).replyPortsUsed;
+    used.set("127.0.0.61", new Map([[rx.port, Date.now()]]));
+    third.sock.send(msg(`/%${rx.port}/ch/1/fdr`), b.port, "127.0.0.1");
+    await sleep(60);
+    expect(rx.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(b.getClients().filter((c) => c.address === "127.0.0.61").map((c) => c.port).sort()).to.deep.equal([own[1]?.port, rx.port].sort());
+    expect(b.getStats().lastError).to.match(/127\.0\.0\.61:\d+ \(in use\) let go for 127\.0\.0\.61:\d+/);
+  });
+
+  it("per-address cap: an unprofiled address's apps in use stay, whatever reply port (remembered or not) a newcomer names", async () => {
+    const b = await start({ maxClientsPerAddress: 2, clientIdleMs: 10_000 });
+    const pair = [await app("127.0.0.64"), await app("127.0.0.64")];
+    for (const a of pair) await inUse(b, a.sock);
+    const rx = await app("127.0.0.64");
+    const used = (b as unknown as { replyPortsUsed: { set(address: string, ports: Map<number, number>): void } }).replyPortsUsed;
+    used.set("127.0.0.64", new Map([[rx.port, Date.now()]]));
+    pair[0]?.sock.send(msg(`/%${rx.port}/ch/1/fdr`), b.port, "127.0.0.1");
+    await sleep(60);
+    expect(rx.got).to.deep.equal([]);
+    expect(b.getClients().map((c) => c.port).sort()).to.deep.equal(pair.map((a) => a.port).sort());
+    expect(b.getStats().lastError).to.match(/127\.0\.0\.64: 2 clients from this address, every one subscribed and answered/);
+  });
+
+  it("a full house: a profiled address's app restarting on a remembered reply port makes room from its own, even in use", async () => {
+    const b = await start({ maxClients: 4, clientIdleMs: 10_000, isKnown: (c) => c.address === "127.0.0.100" });
+    const own = [await app("127.0.0.100"), await app("127.0.0.100")];
+    for (const a of own) await inUse(b, a.sock);
+    const others = [await app("127.0.0.2"), await app("127.0.0.3")];
+    for (const a of others) await inUse(b, a.sock);
+    expect(b.getClients()).to.have.length(4);
+    // Not remembered: its apps in use stay, and so do the unknown ones (no more crowded than it).
+    const forged = await app("127.0.0.100");
+    forged.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(40);
+    expect(forged.got).to.deep.equal([]);
+    const rx = await app("127.0.0.100");
+    const used = (b as unknown as { replyPortsUsed: { set(address: string, ports: Map<number, number>): void } }).replyPortsUsed;
+    used.set("127.0.0.100", new Map([[rx.port, Date.now()]]));
+    own[1]?.sock.send(msg(`/%${rx.port}/ch/1/fdr`), b.port, "127.0.0.1");
+    await sleep(60);
+    expect(rx.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(b.getClients().map((c) => c.port).sort()).to.deep.equal([own[1]?.port, rx.port, ...others.map((a) => a.port)].sort());
+  });
+
+  it("per-address cap: forged datagrams from a profiled IP never push out its app in use; one not in use goes, and says so", async () => {
+    const b = await start({ maxClientsPerAddress: 2, isKnown: (c) => c.address === "127.0.0.62" });
+    const live = await app("127.0.0.62");
+    await inUse(b, live.sock);
+    const idle = await app("127.0.0.62");
+    idle.sock.send(msg("/*s"), b.port, "127.0.0.1");
+    await sleep(30);
+    for (let i = 0; i < 4; i += 1) {
+      const forged = await app("127.0.0.62");
+      forged.sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(20);
+    }
+    expect(b.getClients().filter((c) => c.address === "127.0.0.62").map((c) => c.port)).to.include(live.port);
+    expect(b.getStats().lastError).to.match(/127\.0\.0\.62:\d+ let go for 127\.0\.0\.62:\d+/);
+    live.got.length = 0;
+    b.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
+    await sleep(60);
+    expect(live.got).to.include("/ch/1/fdr");
+  });
+
+  it("a full house: datagrams forged from a profiled IP make room from that IP, never from unknown apps in use", async () => {
+    const b = await start({ maxClients: 9, maxClientsPerAddress: 16, isKnown: (c) => c.address === "127.0.0.70" });
+    const others = [];
+    for (let i = 0; i < 8; i += 1) others.push(await app(`127.0.0.${80 + i}`));
+    for (const o of others) await inUse(b, o.sock);
+    const live = await app("127.0.0.70");
+    await inUse(b, live.sock);
+    expect(b.getClients()).to.have.length(9);
+    for (let i = 0; i < 8; i += 1) {
+      const forged = await app("127.0.0.70");
+      forged.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(15);
+    }
+    const addresses = b.getClients().map((c) => c.address);
+    expect(addresses.filter((a) => a !== "127.0.0.70")).to.have.length(8);
+    expect(b.getClients().map((c) => c.port)).to.include(live.port);
+  });
+
+  it("a full house: a profiled newcomer's first client gets in at a tie; its next ones make room from its own", async () => {
+    const b = await start({ maxClients: 6, isKnown: (c) => c.address === "127.0.0.100" });
+    for (let i = 0; i < 6; i += 1) {
+      const c = await app(`127.0.0.${2 + i}`);
+      c.sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(5);
+    }
+    await sleep(30);
+    const unknownHeld = () => b.getClients().filter((c) => c.address !== "127.0.0.100").length;
+    const first = await app("127.0.0.100");
+    first.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(40);
+    expect(unknownHeld()).to.equal(5);
+    for (let i = 0; i < 4; i += 1) {
+      const more = await app("127.0.0.100");
+      more.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(30);
+    }
+    expect(unknownHeld()).to.equal(5);
+    expect(b.getClients().filter((c) => c.address === "127.0.0.100")).to.have.length(1);
+  });
+
+  describe("a full house: a newcomer not known yet is identified before it is decided on", () => {
+    /** `b` holding its `maxClients` slots, one forged client per address. */
+    async function fill(b: WingBridgeOsc, n: number): Promise<void> {
+      for (let i = 0; i < n; i += 1) (await app(`127.0.0.${2 + i}`)).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(40);
+      expect(b.getClients()).to.have.length(n);
+    }
+    /** What the console was sent: each datagram's address and first argument. */
+    function consoleGot(): string[] {
+      const got: string[] = [];
+      consoleSock.sock.on("message", (b) => {
+        const m = osc.readMessage(b, { metadata: true });
+        const first = (Array.isArray(m.args) ? m.args[0] : m.args) as { value?: unknown } | undefined;
+        got.push(`${m.address} ${String(first?.value)}`);
+      });
+      return got;
+    }
+
+    it("held while identified, then handled again once: its latest datagram, admitted when it turned out known", async () => {
+      let known = false;
+      let done = (): void => {};
+      const calls: string[] = [];
+      const b = await start({
+        maxClients: 4,
+        isKnown: (c) => known && c.address === "127.0.0.100",
+        identify: (c) => {
+          calls.push(c.address);
+          return new Promise<void>((resolve) => (done = resolve));
+        },
+      });
+      await fill(b, 4);
+      const got = consoleGot();
+      const newcomer = await app("127.0.0.100");
+      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: 1 }]), b.port, "127.0.0.1");
+      await sleep(20);
+      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: 2 }]), b.port, "127.0.0.1");
+      await sleep(20);
+      expect(calls).to.deep.equal(["127.0.0.100"]);
+      expect(b.getStats().lastError).to.match(/identifying 127\.0\.0\.100 before deciding/);
+      expect(got).to.deep.equal([]);
+      known = true;
+      done();
+      await sleep(40);
+      expect(got).to.deep.equal(["/ch/1/fdr 2"]);
+      expect(b.getClients().map((c) => c.address)).to.include("127.0.0.100");
+      // Each counted in once; the first, replaced while held, is not counted dropped: nothing was refused.
+      expect(b.getStats().messagesIn).to.equal(4 + 2);
+      expect(b.getStats().dropped).to.equal(0);
+    });
+
+    it("tried again once only: still not known, it is ignored (and counted dropped once)", async () => {
+      const calls: string[] = [];
+      const b = await start({
+        maxClients: 4,
+        identify: (c) => {
+          calls.push(c.address);
+          return Promise.resolve();
+        },
+      });
+      await fill(b, 4);
+      const stranger = await app("127.0.0.100");
+      stranger.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(40);
+      expect(calls).to.deep.equal(["127.0.0.100"]);
+      expect(b.getClients().map((c) => c.address)).to.not.include("127.0.0.100");
+      expect(b.getStats().lastError).to.match(/ignoring 127\.0\.0\.100/);
+      expect(b.getStats().messagesIn).to.equal(4 + 1);
+      expect(b.getStats().dropped).to.equal(1);
+    });
+
+    it("nothing to wait for (identify says null): ignored at once", async () => {
+      const b = await start({ maxClients: 4, identify: () => null });
+      await fill(b, 4);
+      const stranger = await app("127.0.0.100");
+      stranger.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(30);
+      expect(b.getStats().lastError).to.match(/ignoring 127\.0\.0\.100/);
+      expect(b.getStats().dropped).to.equal(1);
+    });
+
+    for (const [what, identify] of [
+      ["throws", (): Promise<void> => { throw new Error("arp"); }],
+      ["fails", (): Promise<void> => Promise.reject(new Error("arp"))],
+    ] as const) {
+      it(`identifying it ${what}: tried again (or at once) as not known, ignored`, async () => {
+        const b = await start({ maxClients: 4, identify });
+        await fill(b, 4);
+        const stranger = await app("127.0.0.100");
+        stranger.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+        await sleep(30);
+        expect(b.getStats().lastError).to.match(/ignoring 127\.0\.0\.100/);
+        expect(b.getStats().dropped).to.equal(1);
+      });
+    }
+
+    it("at most 16 addresses held at once; none handled after close", async () => {
+      const calls: string[] = [];
+      const pending: (() => void)[] = [];
+      const b = await start({
+        maxClients: 4,
+        isKnown: () => true,
+        identify: (c) => {
+          calls.push(c.address);
+          return new Promise<void>((resolve) => pending.push(resolve));
+        },
+      });
+      // Every client known (isKnown) once in: fill first, then let the newcomers be unknown.
+      await fill(b, 4);
+      (b as unknown as { opts: { isKnown: (c: { address: string }) => boolean } }).opts.isKnown = () => false;
+      for (let i = 0; i < 20; i += 1) (await app(`127.0.1.${i + 1}`)).sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(60);
+      expect(calls).to.have.length(16);
+      await b.close();
+      open.delete(b);
+      for (const resolve of pending) resolve();
+      await sleep(30);
+      expect(b.getClients()).to.deep.equal([]);
+    });
   });
 
   it("per-address cap: an app polling without a subscription, or whose subscription lapsed, is not in use", async () => {
