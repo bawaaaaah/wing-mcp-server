@@ -152,9 +152,9 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
       const paths = assignments.map((pair) => {
         const key = pair.slice(0, pair.indexOf("=")).trim();
         if (key.startsWith(".") || !BULK_KEY.test(key)) unplaceable = true;
-        // A quote that does not wrap the whole value: the console may split the text elsewhere than
-        // the bridge did, and apply pairs the bridge never saw.
-        if (!wholeValueQuoted(pair.slice(pair.indexOf("=") + 1).trim())) unplaceable = true;
+        // A quote that does not wrap the whole value, a backslash, or a separator outside quotes: the
+        // console may split the text elsewhere than the bridge did, and apply pairs it never saw.
+        if (!bulkValuePlaceable(pair.slice(pair.indexOf("=") + 1).trim())) unplaceable = true;
         return joinNodePath(address, key.replace(/^\.+/, ""));
       });
       return { kind: "write", paths, bulk: true, unresolved: unresolved || unplaceable };
@@ -164,23 +164,16 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
 }
 
 /**
- * True when `value` holds no quote, or is one single-quoted string (backslash-escaped quotes inside
- * allowed): `-90`, `'a,b'`, `'it\'s'`. Not `a'b`, `'ab`, `'a'b'` nor anything with a double quote.
+ * True when a bulk-set `value` can only be read one way: no backslash (whether the console honours
+ * `\'` is not known), and either one single-quoted string with no quote inside (`'a,b c;d'`) or an
+ * unquoted value with no space, line break or `;` (`-90`, `MX2`), which the console might take as a
+ * pair separator. Not `a'b`, `'ab`, `'a'b'`, `0 ch.5.fdr=-90`, nor anything with a double quote.
  */
-function wholeValueQuoted(value: string): boolean {
-  if (!value.includes("'") && !value.includes('"')) return true;
+function bulkValuePlaceable(value: string): boolean {
+  if (value.includes("\\")) return false;
+  if (!value.includes("'") && !value.includes('"')) return !/[\s;]/.test(value);
   if (value.includes('"') || value.length < 2 || !value.startsWith("'") || !value.endsWith("'")) return false;
-  const inner = value.slice(1, -1);
-  for (let i = 0; i < inner.length; i += 1) {
-    // A backslash escapes the next character; a last one would escape the closing quote.
-    if (inner[i] === "\\") {
-      if (i === inner.length - 1) return false;
-      i += 1;
-    } else if (inner[i] === "'") {
-      return false;
-    }
-  }
-  return true;
+  return !value.slice(1, -1).includes("'");
 }
 
 /**
@@ -190,11 +183,20 @@ function wholeValueQuoted(value: string): boolean {
  */
 const STRICT_SEGMENT = /^\$?[A-Za-z0-9_-]+$/;
 
+/** Strips whose index follows them at the root: that index must be all digits (`5`, `05`), not `5a`, `-5` or `0x5`. */
+const STRIP_KINDS = new Set(["ch", "aux", "bus", "main", "mtx", "dca"]);
+
 /** Why `path` cannot be judged while anything is restricted, or null when every segment is plain. */
 export function strictAddressIssue(path: string): string | null {
   // Empty segments ("//", a trailing "/") are dropped as the rules drop them.
-  const bad = path.split("/").find((segment) => segment.length > 0 && !STRICT_SEGMENT.test(segment));
-  return bad === undefined ? null : `address segment ${JSON.stringify(bad.slice(0, 40))} is not a plain node name while strips are safe`;
+  const segments = path.split("/").filter((segment) => segment.length > 0);
+  const bad = segments.find((segment) => !STRICT_SEGMENT.test(segment));
+  if (bad !== undefined) return `address segment ${JSON.stringify(bad.slice(0, 40))} is not a plain node name while strips are safe`;
+  const [kind, index] = segments;
+  if (kind !== undefined && index !== undefined && STRIP_KINDS.has(kind.toLowerCase()) && !/^\d+$/.test(index)) {
+    return `strip index ${JSON.stringify(index.slice(0, 40))} is not a number while strips are safe`;
+  }
+  return null;
 }
 
 /** A bulk-set key the bridge can place: `fdr`, `$fdr`, `ch.5.fdr`, `send.MX1.lvl` (relative `..` keys are flagged apart). */

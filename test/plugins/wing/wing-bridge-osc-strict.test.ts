@@ -100,9 +100,32 @@ describe("WingBridgeOsc strict addresses while anything is restricted", () => {
     expect(bulk("ch.1.name='a'b'")).to.deep.include({ unresolved: true });
     // A last backslash escapes the closing quote: the string never closes.
     expect(bulk("ch.1.name='ab\\'")).to.deep.include({ unresolved: true });
-    // Whole quoted values (escaped quotes inside included) are placed as before.
+    // Whole quoted values are placed as before.
     expect(bulk("ch.1.name='a,b',ch.1.fdr=0")).to.deep.equal({ kind: "write", paths: ["/ch/1/name", "/ch/1/fdr"], bulk: true, unresolved: false });
-    expect(bulk("ch.1.name='a\\'b'")).to.deep.include({ unresolved: false });
+    expect(bulk("ch.1.name='a b;c'")).to.deep.include({ unresolved: false });
+  });
+
+  it("takes a bulk-set value with a backslash, or a space, ';' or line break outside quotes, as unplaceable", () => {
+    const bulk = (text: string) => classifyOscRequest("/", [{ type: "s", value: text }]);
+    // Whether the console honours \' is not known: a backslash anywhere is refused while restricted.
+    for (const text of ["ch.1.name='a\\',ch.5.fdr=-90,x='", "ch.1.name='a\\'b'", "ch.1.name=a\\b"]) {
+      expect(bulk(text), text).to.deep.include({ kind: "write", unresolved: true });
+    }
+    // The console may split pairs on these too: one pair to the bridge, two to the console.
+    for (const text of ["ch.1.fdr=0 ch.5.fdr=-90", "ch.1.fdr=0;ch.5.fdr=-90", "ch.1.fdr=0\nch.5.fdr=-90", "ch.1.fdr=0\tch.5.fdr=-90", "ch.1.fdr=0\rch.5.fdr=-90"]) {
+      expect(bulk(text), JSON.stringify(text)).to.deep.include({ kind: "write", unresolved: true });
+    }
+    expect(bulk("ch.1.fdr=-90, ch.2.fdr = 0 ")).to.deep.include({ unresolved: false });
+  });
+
+  it("refuses a strip index that is not all digits while anything is restricted", async () => {
+    const odd = ["/ch/5a/fdr", "/ch/5-/fdr", "/ch/-5/fdr", "/ch/0x5/fdr", "/ch/5_/fdr", "/CH/5a/fdr", "/aux/1a/fdr", "/bus/3_/fdr", "/main/-1/fdr", "/mtx/1x/fdr", "/dca/1-/fdr"];
+    expect(await writesForwarded(blacklistCh5(), odd)).to.deep.equal([]);
+    const bulkOdd = [{ type: "s", value: "ch.5a.fdr=-90" }] as OscArgument[];
+    expect(await writesForwarded(blacklistCh5(), ["/"], bulkOdd)).to.deep.equal([]);
+    const plain = ["/ch/01/fdr", "/aux/2/fdr", "/bus/3/fdr", "/main/1/fdr", "/mtx/1/fdr", "/dca/1/fdr", "/ch/1/eq/1f", "/ch/1/send/MX2/lvl"];
+    expect(await writesForwarded(blacklistCh5(), plain)).to.deep.equal(plain);
+    expect(await writesForwarded(null, odd)).to.deep.equal(odd);
   });
 
   it("refuses such a bulk-set while anything is restricted, forwards it while nothing is", async () => {

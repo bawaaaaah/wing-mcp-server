@@ -95,8 +95,10 @@ profiles on IP and MAC.
 A refused write never reaches the console. The app is sent the real value right after, so its control
 snaps back. While anything is restricted for an OSC app, its writes must name plain nodes: every address
 segment a name or index (`$` allowed in front), never a pattern (`*`, `?`, `[...]`, `{...}`), `.`, `..`,
-a sign, a decimal point or a space, and a bulk-set's quoted values must be whole (`name='a,b'`, not
-`a'b`) — the console could read those as other nodes than the safes judged. Such writes are refused. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
+a sign, a decimal point or a space; a strip's index (after `ch`, `aux`, `bus`, `main`, `mtx`, `dca`) all
+digits (`5`, `05`, not `5a`, `-5` or `0x5`); and a bulk-set's values one way to read: quoted values whole
+(`name='a,b c'`, not `a'b`), no backslash, and no space, `;` or line break outside quotes — the console
+could read those as other nodes or other pairs than the safes judged. Such writes are refused. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
 
 **Safes only hold if the apps cannot reach the console directly.** Otherwise a tablet can pick the console
 itself in its list, or type its address. Put the console on a network the tablets cannot reach (a second
