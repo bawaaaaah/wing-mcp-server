@@ -93,8 +93,8 @@ const is = (...values: string[]): SegmentTest => Object.assign((segment: string)
 const anyIndex: SegmentTest = () => true;
 
 /** Outgoing sends and main assigns: "belongs to the destination". */
-const OUTGOING = (rest: string[]) => rest[0] === "send" || rest[0] === "main";
-const OUTGOING_SENDS = (rest: string[]) => rest[0] === "send";
+const OUTGOING = (rest: string[]) => rest.length >= 2 && (rest[0] === "send" || rest[0] === "main");
+const OUTGOING_SENDS = (rest: string[]) => rest.length >= 2 && rest[0] === "send";
 
 function matchRule(rule: Rule, segments: string[]): boolean {
   const n = Math.min(rule.pattern.length, segments.length);

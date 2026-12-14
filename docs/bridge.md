@@ -141,10 +141,15 @@ past the node the bulk-set was sent to cannot be placed. While anything is restr
 be sent to the root or a branch node the parameter catalog or a real dump shows (not a leaf such as
 `/ch/1/fdr`, nor an unknown node), and its keys may only descend through such branch nodes: a key
 through an unknown one (`zz.a=1`, `mute.x=1`) cannot be placed, as the console might skip it and read
-the next keys from elsewhere. Each key is also judged as it would land under every shorter context
-(had the console not descended as far), so `ch.1.mute=0,main.1.fdr=-90` sent to the root is judged as
-`/main/1/fdr` too. A lone `a=b` (no comma) written to a text parameter (`/bus/1/name`) is that
-parameter's value, judged as a plain write. A bulk-set (one `s` or `S` string with `key=value` pairs)
+the next keys from elsewhere. Nor can a key writing a branch as a leaf (`.5.send=1`), nor one through a
+send, main assign or EQ band that does not exist (`send.99`, `send.0`, `main.9`, `eq.99g`: sends
+1-16 and MX1-MX8, mains 1-4, bands 1-6). After a pair naming a node not known to exist (`ch.1.zz=0`;
+the console may not have descended into it), the next keys are also judged as they would land under
+every shorter context, where that names a real node, so `ch.1.zz=0,main.1.fdr=-90` sent to the root
+is judged as `/main/1/fdr` too. After a known node they are not: the console's own dumps rely on its
+descending (`in.set.trim=0,inv=0`), and judging shorter contexts there refused ordinary bulk-sets
+(`ch.1.fdr=1,mute=1` at `/ch` whenever a bus was safe). A lone `a=b` (no comma, not starting with a
+dot) written to a text parameter (`/bus/1/name`) is that parameter's value, judged as a plain write. A bulk-set (one `s` or `S` string with `key=value` pairs)
 longer than 16 KB, with more than 2048 pairs or keys nested more than 8 below its node, or a message
 with more than one argument where one of them assigns (`"fdr=-90"`), is not split up and judged as a
 write nobody can place (it costs the server no more than reading it once); below that, a whole strip
@@ -282,8 +287,9 @@ write to the connection that made it (if it does, tablets just get the value twi
 whether changing a processing model renumbers the nodes under it (re-mapped in any case); **A16**, how
 the console reads an OSC bulk-set through a node it does not have (`zz.q=1,name=X`, `zz.a=1,mute=1` sent
 to a scratch strip: are the later pairs applied, and where?), with whitespace before a quote
-(`name= 'x,mute=1'`: one value or two pairs?), and whether it honours `\'` in a bulk-set it is sent.
-Until then the bridge refuses all of these while anything is restricted (see the strict rules above).
+(`name= 'x,mute=1'`: one value or two pairs?), whether it honours `\'` in a bulk-set it is sent (and
+how it reads `\\` right before a quote), and what it does with a send that does not exist or a branch
+written as a leaf (`40.send.99.on=1,.41.send=1,mute=1` sent to `/ch`: which channel is muted?). Until then the bridge refuses all of these while anything is restricted (see the strict rules above).
 
 ## Deployment notes
 

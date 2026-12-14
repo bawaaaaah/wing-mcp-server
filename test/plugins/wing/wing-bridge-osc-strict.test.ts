@@ -263,9 +263,21 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
       paths: ["/ch/1/mute", "/ch/1/send/3/lvl", "/ch/1/send/3/on"],
       bulk: true,
       unresolved: false,
-      // Each key under every shorter context too, judged by the policy (never logged nor read back).
-      alsoJudged: ["/send/3/lvl", "/ch/send/3/lvl", "/on", "/ch/on", "/ch/1/on", "/ch/1/send/on"],
+      // Each pair before named a real node: the console surely descended as the bridge did.
+      alsoJudged: [],
     });
+    // After a pair naming no node known (`zz`), each key is also judged under every shorter context
+    // that names a real node (never logged nor read back); `/ch/send/3/lvl`, `/on`, `/ch/on` name none.
+    expect(paths("/", "ch.1.zz=0,send.3.lvl=-144,on=0")).to.deep.include({
+      paths: ["/ch/1/zz", "/ch/1/send/3/lvl", "/ch/1/send/3/on"],
+      alsoJudged: [],
+    });
+    expect(paths("/", "ch.1.zz=0,send.3.lvl=-144,on=0,main.1.fdr=0")).to.deep.include({ alsoJudged: [] });
+    expect(paths("/", "ch.1.zz=0,main.1.fdr=0")).to.deep.include({ alsoJudged: ["/main/1/fdr"] });
+    expect(paths("/ch/1", "send.3.zz=0,fdr=0")).to.deep.include({ alsoJudged: ["/ch/1/fdr"] });
+    // A channel's own leaves a dump shows and the catalog lacks count too; a strip out of range does not.
+    expect(paths("/ch/5", "send.1.zz=0,proc=1")).to.deep.include({ alsoJudged: ["/ch/5/proc"] });
+    expect(paths("/", "ch.41.zz=0,ch.99.fdr=0")).to.deep.include({ alsoJudged: [] });
     expect(paths("/", "bus.1.mute=0,send.MX2.lvl=-144")).to.deep.include({ paths: ["/bus/1/mute", "/bus/1/send/MX2/lvl"] });
     expect(paths("/bus/4", "preins.on=1,ins=FX1")).to.deep.include({ paths: ["/bus/4/preins/on", "/bus/4/preins/ins"] });
     // Resolved all the same through a node no catalog nor dump shows as a branch, but not placeable.
@@ -429,7 +441,7 @@ describe("WingBridgeOsc bulk-set text a hostile client shapes", () => {
     }
   });
 
-  it("judges every pair under each shorter context too, should the console not have descended as the bridge did", async () => {
+  it("judges a pair under each shorter context too after one naming no known node, should the console not have descended", async () => {
     // A device allowed all of channel 1, nothing of main 1: under a shorter context, main.1.fdr is /main/1/fdr.
     const ch1Full = buildClientPolicy(
       BridgeProfileSchema.parse({ id: "c1", name: "c1", match: { model: "X" }, mode: "allow", scope: "full", allow: { ...emptyBridgeSafes(), ch: [1] }, applyGlobal: false }),
@@ -437,7 +449,10 @@ describe("WingBridgeOsc bulk-set text a hostile client shapes", () => {
       noSources,
     );
     expect(ch1Full.refusalFor("/ch/1/main/1/fdr")).to.equal(null);
-    expect(await writesForwarded(ch1Full, ["/"], bulk("ch.1.mute=0,main.1.fdr=-90"))).to.deep.equal([]);
+    // Not after a pair naming a known node: the console descends as its own dumps show.
+    expect(await writesForwarded(ch1Full, ["/"], bulk("ch.1.mute=0,main.1.fdr=-90"))).to.deep.equal(["/"]);
+    // After one naming no node known, which the console may not have descended into.
+    expect(await writesForwarded(ch1Full, ["/"], bulk("ch.1.zz=0,main.1.fdr=-90"))).to.deep.equal([]);
     expect(await writesForwarded(ch1Full, ["/ch/1"], bulk("mute=0,main.1.lvl=-90"))).to.deep.equal(["/ch/1"]);
     expect(await writesForwarded(ch1Full, ["/ch/1"], bulk("eq.on=1,1g=3"))).to.deep.equal(["/ch/1"]);
   });
@@ -454,6 +469,64 @@ describe("WingBridgeOsc bulk-set text a hostile client shapes", () => {
     for (const text of [`${name},fdr=0`, "name='a\\',ch.5.fdr=-90,x='", "name='L\\'x',tags='a,..5.fdr=-90,b'", "name='a\\x'", "name='a\"b'"]) {
       expect(classify("/ch/1", text), text).to.deep.include({ unresolved: true });
     }
+  });
+
+  it("never places a key the console could skip: a branch written as a leaf, a send, main or band index out of range", async () => {
+    for (const [address, text] of [
+      ["/ch", "6.send.99.on=1,.5.send=1,mute=1,fdr=-90"],
+      ["/ch/6", "send.99.on=1"],
+      ["/ch/6", "send.0.on=1"],
+      ["/ch/6", "send.17.lvl=0"],
+      ["/ch/6", "main.9.on=1"],
+      ["/ch/6", "main.0.lvl=0"],
+      ["/ch/6", "eq.99g=1"],
+      ["/ch/6", "eq.0f=100"],
+      ["/ch/6", "peq.9g=1"],
+      ["/ch/6", "peq.0q=1"],
+      ["/ch/6", "send=1"],
+      ["/ch/6", "fdr=0,send.1=1"],
+      ["/", "ch=1"],
+    ] as const) {
+      expect(classify(address, text), `${address} ${text}`).to.deep.include({ unresolved: true });
+    }
+    for (const [address, text] of [
+      ["/ch/6", "send.16.lvl=0"],
+      ["/ch/6", "send.MX8.lvl=0"],
+      ["/ch/6", "main.4.on=1"],
+      ["/ch/6", "eq.4g=1,1f=100"],
+      ["/bus/1", "eq.6q=1"],
+    ] as const) {
+      expect(classify(address, text), `${address} ${text}`).to.deep.include({ unresolved: false });
+    }
+    expect(await writesForwarded(blacklistCh5(), ["/ch"], bulk("6.send.99.on=1,.5.send=1,mute=1,fdr=-90"))).to.deep.equal([]);
+  });
+
+  it("refuses a write to a strip's send or main branch itself when that strip is safe", () => {
+    const policy = blacklistCh5();
+    for (const path of ["/ch/5/send", "/ch/5/main", "/ch/5/$send"]) expect(policy.refusalFor(path), path).to.not.equal(null);
+    expect(policy.refusalFor("/ch/5/send/1/lvl")).to.equal(null);
+    const bus3 = buildGlobalPolicy({ ...emptyBridgeSafes(), bus: [3] }, noSources, { protectGlobal: true, mode: "blacklist" });
+    expect(bus3.refusalFor("/bus/3/send")).to.not.equal(null);
+    expect(bus3.refusalFor("/bus/3/send/MX1/lvl")).to.equal(null);
+    const main1 = buildGlobalPolicy({ ...emptyBridgeSafes(), main: [1], mtx: [2] }, noSources, { protectGlobal: true, mode: "blacklist" });
+    for (const path of ["/main/1/send", "/mtx/2/send"]) expect(main1.refusalFor(path), path).to.not.equal(null);
+    expect(main1.refusalFor("/main/1/send/MX1/lvl")).to.equal(null);
+  });
+
+  it("takes a lone 'key=value' sent to a string leaf as a bulk-set when its key pops (`..5.fdr`)", () => {
+    expect(classify("/ch/6/name", "..5.fdr=-90")).to.deep.include({ bulk: true, unresolved: true });
+    expect(classify("/ch/6/name", ".x=1")).to.deep.include({ bulk: true, unresolved: true });
+    expect(classify("/ch/6/name", "a.b=1")).to.deep.include({ bulk: false });
+  });
+
+  it("never places a quoted value holding a control character, nor an escaped backslash right before a quote", () => {
+    for (const value of ["name='a\nb'", "name='a\u0000b'", "name='a\u007fb'"]) expect(classify("/ch/1", value), JSON.stringify(value)).to.deep.include({ unresolved: true });
+    // `'a\\'` ends the value for a console honouring escapes, but not for one that only looks at the
+    // character before a quote: there `tags=` is inside the value and `.5.fdr=-90` a pair.
+    const text = "ch.1.name='a\\',tags=',.5.fdr=-90,x='";
+    expect(classify("/", text)).to.deep.include({ unresolved: true });
+    expect(classify("/ch/1", `name=${encodeBulkSetValue("a\\")}`)).to.deep.include({ unresolved: true });
+    expect(classify("/ch/1", `name=${encodeBulkSetValue("a\\b")}`)).to.deep.include({ unresolved: false });
   });
 
   it("takes a lone string with '=' sent to a string leaf as a plain write to it, not a bulk-set", () => {

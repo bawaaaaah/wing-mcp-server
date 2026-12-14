@@ -186,18 +186,35 @@ function shapeOf(segments: readonly string[]): string {
  * Conservative: a real branch missing here only makes a bulk-set through it refused while
  * something is restricted; extend it from captured dumps.
  */
+/** Sections of a real channel dump the catalog lists no parameter of (see wing-channel-dump.fixture.ts). */
+const DUMP_SECTIONS: readonly string[][] = [
+  ...["in/set", "in/conn", "flt", "peq", "gate", "gatesc", "eq", "dyn", "dynxo", "dynsc", "preins", "postins"].map((section) => ["ch", "1", ...section.split("/")]),
+  // Every bus, main and matrix has inserts (see InsertLookup); so do auxes.
+  ...["aux", "bus", "main", "mtx"].flatMap((kind) => ["preins", "postins"].map((slot) => [kind, "1", slot])),
+];
+const CATALOG_PATHS = WING_PARAM_CATALOG.map((meta) => normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1")));
 const KNOWN_BRANCHES: ReadonlySet<string> = (() => {
   const branches = new Set<string>([""]);
   const add = (segments: string[]) => {
     for (let i = 1; i <= segments.length; i += 1) branches.add(shapeOf(segments.slice(0, i)));
   };
-  for (const meta of WING_PARAM_CATALOG) add(normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1")).slice(0, -1));
-  // Sections of a real channel dump the catalog lists no parameter of (see wing-channel-dump.fixture.ts).
-  for (const section of ["in/set", "in/conn", "flt", "peq", "gate", "gatesc", "eq", "dyn", "dynxo", "dynsc", "preins", "postins"]) add(["ch", "1", ...section.split("/")]);
-  // Every bus, main and matrix has inserts (see InsertLookup); so do auxes.
-  for (const kind of ["aux", "bus", "main", "mtx"]) for (const slot of ["preins", "postins"]) add([kind, "1", slot]);
+  for (const segments of CATALOG_PATHS) add(segments.slice(0, -1));
+  for (const section of DUMP_SECTIONS) add(section);
   return branches;
 })();
+/**
+ * Leaves known to exist, by shape: the catalog's, and a channel dump's top-level ones it lacks (the
+ * dump sections' leaves are not listed: a shorter context never lands in a section, see judgeBulk).
+ */
+const KNOWN_LEAVES: ReadonlySet<string> = new Set([...CATALOG_PATHS.map(shapeOf), "ch/#/solosafe", "ch/#/proc", "ch/#/tapwid"]);
+
+/**
+ * Whether `path` names a real node: a known leaf, its strip's index in range. A key placed under a
+ * shorter context that names none (`/ch/mute`, `/ch/send/5/on`) is no node the console could write there.
+ */
+function namesRealNode(path: string): boolean {
+  return KNOWN_LEAVES.has(shapeOf(normalizeBridgePath(path))) && strictAddressIssue(path) === null;
+}
 
 /** Text parameters of the catalog, by shape: a lone string with "=" written to one is its value, not a bulk-set. */
 const STRING_LEAVES: ReadonlySet<string> = new Set(
@@ -235,24 +252,58 @@ function pairsTight(pairs: string[]): boolean {
   });
 }
 
+/** Highest EQ band of any strip (`eq/6g` on a bus; a channel's has 4, its `peq` 3). */
+const MAX_EQ_BAND = 6;
+
+/**
+ * Whether a bulk-set key's path holds an index out of range, a node the console may skip (and then
+ * read the next keys from the node before): a send other than 1..16 or MX1..MX8, a main assign
+ * other than 1..4, an EQ band other than 1..6.
+ */
+function bulkIndexIssue(segments: readonly string[]): boolean {
+  // From the 4th segment: `/main/2` is a main strip, `/ch/1/main/2` an assign.
+  for (let i = 3; i < segments.length; i += 1) {
+    const [parent, segment] = [segments[i - 1], segments[i] as string];
+    const n = /^\d+$/.test(segment) ? Number(segment) : null;
+    if (parent === "send" && n !== null && (n < 1 || n > BUS_COUNT)) return true;
+    if (parent === "main" && n !== null && (n < 1 || n > MAIN_COUNT)) return true;
+    const band = /^(\d+)[fgq]$/.exec(segment);
+    if ((parent === "eq" || parent === "peq") && band && (Number(band[1]) < 1 || Number(band[1]) > MAX_EQ_BAND)) return true;
+  }
+  return false;
+}
+
 /** Judges a bulk-set's resolved keys: their paths, those under each shorter context, and whether they can be placed. */
 function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string[]; alsoJudged: string[]; placeable: boolean } {
   const base = normalizeBridgePath(address);
   let placeable = KNOWN_BRANCHES.has(shapeOf(base));
   const alsoJudged = new Set<string>();
+  // Whether the pair before named a real node: the console then surely descended to its parent, as
+  // its own dumps rely on (`in.set.trim=0,inv=0`); after one it may not have (an unknown leaf), the
+  // next pairs may land under a shorter context.
+  let contextSure = true;
   const paths = resolved.map(({ key, path, value, poppedPastStart, tooDeep, own }) => {
     // A key that is not a plain node path, pops past `address` or nests too deep: fail closed.
     if (poppedPastStart || tooDeep || !BULK_KEY.test(key)) placeable = false;
     // A quote that does not wrap the whole value, a stray backslash, or a separator outside quotes:
     // the console may split the text elsewhere than the bridge did, and apply pairs it never saw.
     if (!bulkValuePlaceable(value)) placeable = false;
-    // Every node the key descends through must be a known branch (never a leaf, never unknown).
+    // Every node the key descends through must be a known branch (never a leaf, never unknown), and
+    // what it writes not one (a branch written as a leaf, `.5.send=1`, the console may skip).
     const lower = normalizeBridgePath(path.join("/"));
     for (let i = 1; i < lower.length && placeable; i += 1) if (!KNOWN_BRANCHES.has(shapeOf([...base, ...lower.slice(0, i)]))) placeable = false;
-    // As the console would read it from each shorter context the pairs before built.
+    if (KNOWN_BRANCHES.has(shapeOf([...base, ...lower])) || bulkIndexIssue([...base, ...lower])) placeable = false;
+    // As the console would read it from each shorter context the pairs before built, unless the
+    // pair before surely built this one; only where that names a real node (elsewhere there is
+    // nothing the console could write).
     const before = path.slice(0, path.length - own);
-    for (let k = 0; k < before.length; k += 1) alsoJudged.add(joinNodePath(address, [...before.slice(0, k), ...path.slice(path.length - own)].join(".")));
-    return joinNodePath(address, path.join("."));
+    for (let k = 0; k < before.length && !contextSure; k += 1) {
+      const shorter = joinNodePath(address, [...before.slice(0, k), ...path.slice(path.length - own)].join("."));
+      if (namesRealNode(shorter)) alsoJudged.add(shorter);
+    }
+    const full = joinNodePath(address, path.join("."));
+    contextSure = namesRealNode(full);
+    return full;
   });
   return { paths, alsoJudged: [...alsoJudged], placeable };
 }
@@ -279,7 +330,10 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
     if (text.includes("=")) {
       // A lone "a=b" written to a text parameter (a name) is its value: as a bulk-set it could only
       // reach a child of that leaf, which has none.
-      if (!text.includes(",") && STRING_LEAVES.has(shapeOf(normalizeBridgePath(address)))) return { kind: "write", paths: [address], bulk: false, unresolved };
+      // Not one whose key starts with "." (`..5.fdr=-90`): read as a bulk-set, that pops elsewhere.
+      if (!text.includes(",") && !text.startsWith(".") && STRING_LEAVES.has(shapeOf(normalizeBridgePath(address)))) {
+        return { kind: "write", paths: [address], bulk: false, unresolved };
+      }
       // Judged as a bulk-set as soon as ANY pair assigns: the console may apply the pairs that do even
       // when others don't parse, so "ch.5.fdr=-144,x" must not pass as a plain write to `address`.
       // Too long to judge cheaply: one write nobody can place.
@@ -317,7 +371,11 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
 function bulkValuePlaceable(value: string): boolean {
   if (value.includes('"')) return false;
   if (!value.includes("'")) return !value.includes("\\") && /^[\x21-\x3a\x3c\x3e-\x7e]*$/.test(value);
-  return /^'(?:[^'\\]|\\['\\])*'$/.test(value);
+  // An escaped backslash right before a quote (`'a\\'`): a console that only looks at the character
+  // before a quote reads that quote as escaped, and the rest of the text otherwise. Control characters
+  // (newline, NUL) are refused inside quotes as outside.
+  if (value.includes("\\\\'")) return false;
+  return /^'(?:[^'\\\x00-\x1f\x7f]|\\['\\])*'$/.test(value);
 }
 
 /**
