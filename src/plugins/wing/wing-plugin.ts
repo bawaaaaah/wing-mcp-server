@@ -154,12 +154,13 @@ export interface WingPluginContext {
    * when its turn in the plugin's queue comes, turned off, the rest of them kept (syncTurnedOff).
    * Sync stops now, not when its turn comes, and no save landing before it starts sync again. A write
    * that fails is tried again once; failing twice, the OFF stays in force without being saved (sync
-   * off, the sync status's `offNotSaved` says why) until the next save of any setting saves it, and
-   * this rejects with WingSyncOffNotSavedError. `clearance`: as for updateConfig, on the patch
-   * `{ sync: syncTurnedOff(config) }`. With `ifAlreadyOff`, sync off in the config in force when its
-   * turn comes is not turned off again: `ifAlreadyOff` is saved instead, as updateConfig saves its
-   * patch (with `clearance`), and a failed write is its own error. Sync is stopped until then all the
-   * same, so an ON landing before it does not start sync. Resolves with the config saved.
+   * off, the sync status's `offNotSaved` says why) until the next save of any setting, or a try in
+   * the background, saves it, and this rejects with WingSyncOffNotSavedError. `clearance`: as for
+   * updateConfig, on the patch `{ sync: syncTurnedOff(config) }`. With `ifAlreadyOff`, sync off in
+   * the config in force when its turn comes is not turned off again: `ifAlreadyOff` is saved instead,
+   * as updateConfig saves its patch (with `clearance`), and a failed write is its own error. Sync is
+   * stopped until then all the same, so an ON landing before it does not start sync. Resolves with
+   * the config saved.
    */
   turnSyncOff(opts?: { clearance?: ShowModeClearance; ifAlreadyOff?: WingConfigPatch }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
@@ -241,6 +242,17 @@ const SUBSCRIPTION_BURST_MAX_WAIT_MS = 2_000;
 
 /** Pause before a panic OFF whose write failed is written again (see writeOffAgain): a file another program holds for a moment. */
 const OFF_WRITE_RETRY_DELAY_MS = 100;
+/** See WingPluginOptions.offSaveRetryDelaysMs. */
+const OFF_SAVE_RETRY_DELAYS_MS: readonly [number, ...number[]] = [1_000, 2_000, 5_000, 30_000];
+
+export interface WingPluginOptions {
+  /**
+   * While a panic OFF in force is not saved (see writeOffAgain), the pause before each try to save
+   * it in the background, after each failure, the last one repeating (default 1 s, 2 s, 5 s, then
+   * every 30 s).
+   */
+  offSaveRetryDelaysMs?: readonly [number, ...number[]];
+}
 
 /**
  * Resolves once `handle`'s push stream has gone quiet for `SUBSCRIPTION_BURST_QUIET_MS` — i.e. the
@@ -296,6 +308,9 @@ function parseWingConfig(config: unknown): WingConfig {
   return parsed;
 }
 
+/** What applyConfig saves, built from the config in force at its turn in the queue (see applyConfig). */
+type ConfigBuild = (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig>; panicOff?: boolean };
+
 export class WingPlugin implements McpPlugin {
   readonly id = "wing";
   readonly name = "Behringer WING";
@@ -330,6 +345,10 @@ export class WingPlugin implements McpPlugin {
   private syncOffsWaiting = 0;
   /** Why the panic OFF in force could not be saved (see writeOffAgain), null when nothing is pending. */
   private offNotSaved: string | null = null;
+  /** The next background try to save the OFF not saved (see setOffNotSaved). */
+  private offSaveTimer: NodeJS.Timeout | undefined;
+  /** Failures to save it so far, foreground and background: which pause comes next. */
+  private offSaveFailures = 0;
   /**
    * The stored sync section the schema refused at load, as stored (`raw`), and the repaired one
    * the plugin runs with (`repaired`). While the sync settings are not saved again, every save
@@ -468,6 +487,7 @@ export class WingPlugin implements McpPlugin {
   constructor(
     private readonly configStore: ScopedConfigStore,
     private readonly eventBus: EventBus,
+    private readonly opts: WingPluginOptions = {},
   ) {
     this.syncEngine.on("sync-error", (e) => {
       console.warn("[wing-plugin] sync error:", e);
@@ -503,6 +523,9 @@ export class WingPlugin implements McpPlugin {
   async stop(): Promise<void> {
     // Behind any reconnect in progress, so nothing it is about to create outlives the shutdown.
     await this.serialized(async () => {
+      // An OFF not saved is not tried in the background any more (a try or a failure queued before
+      // this has run): the stored settings stay as they are.
+      clearTimeout(this.offSaveTimer);
       await this.disconnectPeer();
       this.syncEngine.stop();
       await this.disconnectClients();
@@ -660,91 +683,91 @@ export class WingPlugin implements McpPlugin {
    * shown; `panicOff`: it is a panic OFF (ctx.turnSyncOff), whose failed write is tried again (see
    * writeOffAgain). `clearance`: see assertConfigChangeAllowed. Resolves with the config saved.
    */
-  private async applyConfig(
-    build: (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig>; panicOff?: boolean },
-    clearance?: ShowModeClearance,
-  ): Promise<WingConfig> {
+  private async applyConfig(build: ConfigBuild, clearance?: ShowModeClearance): Promise<WingConfig> {
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
     parseWingConfig(build(this.config).config);
-    return this.serialized(async () => {
-      const previous = this.config;
-      const { config, patch, panicOff } = build(previous);
-      const parsed = parseWingConfig(config);
-      const syncSaved = patch !== undefined && "sync" in patch;
-      const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
-      if (!hasSync && !syncSaved) {
-        // A body without `sync` (a client that does not know about it) keeps the current settings.
-        if (previous?.sync) parsed.sync = previous.sync;
-        else delete parsed.sync;
-      }
-      // Show mode (wing-show-mode.ts), in the queue, where the config in force cannot change under the
-      // check: a patch cleared over this very config passes; anything else meets every gate.
-      const cleared = patch === undefined ? undefined : { clearance, patch };
-      assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, cleared);
-      // Routing a device to console B with no B to reach is refused while the bridge is on, from
-      // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's
-      // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
-      const routingIssue = previous ? bridgeRoutingIssue(parsed) : null;
-      if (previous && routingIssue !== null) {
-        // Only what decides routing: a profile's name or safes edited does not send anyone to B.
-        const routing = (c: WingConfig) => c.bridgeProfiles.map(({ id, match, console: consoleId }) => ({ id, match, console: consoleId }));
-        const routingTouched =
-          !previous.bridgeEnabled ||
-          previous.bridgeDefaultConsole !== parsed.bridgeDefaultConsole ||
-          !isDeepStrictEqual(routing(previous), routing(parsed));
-        if (routingTouched) throw new WingValueError(routingIssue);
-      }
-      // A box map or preset that is being changed must be sound; one already saved is left alone, so an
-      // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
-      // client that re-sends it in another order is not taken for a change).
-      const same = (a: unknown, b: unknown): boolean => stableStringify(a ?? {}) === stableStringify(b ?? {});
-      const problems = [
-        ...(same(parsed.boxMap, previous?.boxMap ? normalizeBoxMap(previous.boxMap) : undefined) ? [] : validateBoxMap(parsed.boxMap)),
-        ...Object.entries(parsed.boxPresets ?? {}).flatMap(([name, map]) =>
-          same(map, previous?.boxPresets?.[name] ? normalizeBoxMap(previous.boxPresets[name]) : undefined) ? [] : validateBoxMap(map).map((p) => `Preset "${name}": ${p}`),
-        ),
-      ];
-      if (problems.length > 0) throw new Error(problems.join(" "));
-      // A sync section repaired at load and left untouched by this save goes back to disk as it was
-      // stored; one saved on purpose (even exactly as shown), or that changed, is the user's new
-      // settings, and the issue is over.
-      const invalid = this.syncInvalid;
-      const keepRaw = invalid !== null && !syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
-      const stored = keepRaw ? { ...parsed, sync: invalid.raw } : parsed;
-      try {
-        await this.configStore.set(stored);
-      } catch (err) {
-        if (!panicOff) throw err;
-        await this.writeOffAgain(stored, previous, parsed, err);
-      }
-      // The config in force is on disk now: a panic OFF that could not be saved (still in force, as
-      // every save is laid over it) is saved too.
-      this.setOffNotSaved(null);
-      // Only once the new settings are on disk: a failed write leaves the stored section (and the
-      // issue that says it could not be used as saved) as it was.
-      if (invalid && !keepRaw && this.syncInvalid === invalid) {
-        this.syncInvalid = null;
-        this.syncEngine.setConfigIssue(null);
-      }
-      this.config = parsed;
-      this.applyOscMirrorConfig(parsed);
-      await this.applyBridgeConfig(parsed);
+    return this.serialized(() => this.saveInQueue(build, clearance));
+  }
 
-      if (this.connectionSettingsChanged(previous, parsed)) {
-        // Drop every cached name/mute/fader value before switching consoles — otherwise
-        // cache-first reads (readEffectiveName in tools/names.ts) would keep serving the
-        // previous console's stale patch/names, since an idle new console produces no
-        // subscription traffic to naturally overwrite them.
-        this.cache.clear();
-        await this.disconnectClients();
-        await this.connectClients(parsed);
-        // Another console A while sync is on: neither side is known to match the other any more.
-        if (previous && previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase()) this.syncEngine.consoleReplaced();
-      }
-      await this.applySyncConfig(parsed);
-      return parsed;
-    });
+  /** applyConfig's save, at its turn in the queue (serialized). */
+  private async saveInQueue(build: ConfigBuild, clearance?: ShowModeClearance): Promise<WingConfig> {
+    const previous = this.config;
+    const { config, patch, panicOff } = build(previous);
+    const parsed = parseWingConfig(config);
+    const syncSaved = patch !== undefined && "sync" in patch;
+    const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
+    if (!hasSync && !syncSaved) {
+      // A body without `sync` (a client that does not know about it) keeps the current settings.
+      if (previous?.sync) parsed.sync = previous.sync;
+      else delete parsed.sync;
+    }
+    // Show mode (wing-show-mode.ts), in the queue, where the config in force cannot change under the
+    // check: a patch cleared over this very config passes; anything else meets every gate.
+    const cleared = patch === undefined ? undefined : { clearance, patch };
+    assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, cleared);
+    // Routing a device to console B with no B to reach is refused while the bridge is on, from
+    // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's
+    // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
+    const routingIssue = previous ? bridgeRoutingIssue(parsed) : null;
+    if (previous && routingIssue !== null) {
+      // Only what decides routing: a profile's name or safes edited does not send anyone to B.
+      const routing = (c: WingConfig) => c.bridgeProfiles.map(({ id, match, console: consoleId }) => ({ id, match, console: consoleId }));
+      const routingTouched =
+        !previous.bridgeEnabled ||
+        previous.bridgeDefaultConsole !== parsed.bridgeDefaultConsole ||
+        !isDeepStrictEqual(routing(previous), routing(parsed));
+      if (routingTouched) throw new WingValueError(routingIssue);
+    }
+    // A box map or preset that is being changed must be sound; one already saved is left alone, so an
+    // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
+    // client that re-sends it in another order is not taken for a change).
+    const same = (a: unknown, b: unknown): boolean => stableStringify(a ?? {}) === stableStringify(b ?? {});
+    const problems = [
+      ...(same(parsed.boxMap, previous?.boxMap ? normalizeBoxMap(previous.boxMap) : undefined) ? [] : validateBoxMap(parsed.boxMap)),
+      ...Object.entries(parsed.boxPresets ?? {}).flatMap(([name, map]) =>
+        same(map, previous?.boxPresets?.[name] ? normalizeBoxMap(previous.boxPresets[name]) : undefined) ? [] : validateBoxMap(map).map((p) => `Preset "${name}": ${p}`),
+      ),
+    ];
+    if (problems.length > 0) throw new Error(problems.join(" "));
+    // A sync section repaired at load and left untouched by this save goes back to disk as it was
+    // stored; one saved on purpose (even exactly as shown), or that changed, is the user's new
+    // settings, and the issue is over.
+    const invalid = this.syncInvalid;
+    const keepRaw = invalid !== null && !syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
+    const stored = keepRaw ? { ...parsed, sync: invalid.raw } : parsed;
+    try {
+      await this.configStore.set(stored);
+    } catch (err) {
+      if (!panicOff) throw err;
+      await this.writeOffAgain(stored, previous, parsed, err);
+    }
+    // The config in force is on disk now: a panic OFF that could not be saved (still in force, as
+    // every save is laid over it) is saved too.
+    this.setOffNotSaved(null);
+    // Only once the new settings are on disk: a failed write leaves the stored section (and the
+    // issue that says it could not be used as saved) as it was.
+    if (invalid && !keepRaw && this.syncInvalid === invalid) {
+      this.syncInvalid = null;
+      this.syncEngine.setConfigIssue(null);
+    }
+    this.config = parsed;
+    this.applyOscMirrorConfig(parsed);
+    await this.applyBridgeConfig(parsed);
+
+    if (this.connectionSettingsChanged(previous, parsed)) {
+      // Drop every cached name/mute/fader value before switching consoles — otherwise
+      // cache-first reads (readEffectiveName in tools/names.ts) would keep serving the
+      // previous console's stale patch/names, since an idle new console produces no
+      // subscription traffic to naturally overwrite them.
+      this.cache.clear();
+      await this.disconnectClients();
+      await this.connectClients(parsed);
+      // Another console A while sync is on: neither side is known to match the other any more.
+      if (previous && previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase()) this.syncEngine.consoleReplaced();
+    }
+    await this.applySyncConfig(parsed);
+    return parsed;
   }
 
   registerHttpRoutes(router: Router): void {
@@ -957,9 +980,10 @@ export class WingPlugin implements McpPlugin {
    * program holds for a moment). Failing again, if it turned sync off, or an OFF before it could not
    * be saved either, it stays in force without being saved: the config in force says off, so sync
    * stays off, every check reads it off (turning it on again needs confirm: true in show mode), and
-   * every save after it, laid over it, saves it; the sync status says why until then
-   * (`offNotSaved`), and WingSyncOffNotSavedError says so to the sender. A restart before then reads
-   * the stored settings, still on. An OFF that changed nothing rejects with the write's own error.
+   * every save after it, laid over it, saves it, as do the tries in the background (setOffNotSaved);
+   * the sync status says why until then (`offNotSaved`), and WingSyncOffNotSavedError says so to the
+   * sender. A restart before then reads the stored settings, still on. An OFF that changed nothing
+   * rejects with the write's own error.
    */
   private async writeOffAgain(stored: unknown, previous: WingConfig | null, parsed: WingConfig, first: unknown): Promise<void> {
     console.error("[wing-plugin] failed to save the sync OFF, trying again:", first);
@@ -976,9 +1000,43 @@ export class WingPlugin implements McpPlugin {
     }
   }
 
+  /**
+   * `reason`: why the panic OFF in force could not be saved, again (foreground or background), or
+   * null once it is saved. While it is not, it is tried again in the background (retryOffSave) after
+   * each failure, on a schedule (WingPluginOptions.offSaveRetryDelaysMs), until a save lands or the
+   * plugin stops: the longer it stays unsaved, the likelier a restart (a crash, a supervisor) reads
+   * the stored settings, still on, and turns sync back on.
+   */
   private setOffNotSaved(reason: string | null): void {
     this.offNotSaved = reason;
     this.syncEngine.setOffNotSaved(reason);
+    clearTimeout(this.offSaveTimer);
+    if (reason === null) {
+      this.offSaveFailures = 0;
+      return;
+    }
+    const delays = this.opts.offSaveRetryDelaysMs ?? OFF_SAVE_RETRY_DELAYS_MS;
+    const delay = delays[Math.min(this.offSaveFailures, delays.length - 1)];
+    this.offSaveFailures++;
+    this.offSaveTimer = setTimeout(() => void this.retryOffSave(), delay);
+    this.offSaveTimer.unref();
+  }
+
+  /**
+   * One background try to save the OFF in force not saved, at its turn in the queue: the config in
+   * force saved again, as a save of any setting saves it. Nothing is written when a save that landed
+   * first has saved it.
+   */
+  private retryOffSave(): Promise<void> {
+    return this.serialized(async () => {
+      if (this.offNotSaved === null) return;
+      try {
+        await this.saveInQueue((current) => ({ config: current }));
+      } catch (err) {
+        console.error("[wing-plugin] failed to save the sync OFF in the background (sync stays off; trying again):", err);
+        this.setOffNotSaved(errorMessage(err));
+      }
+    });
   }
 
   /** Sync turned off while the bridge still uses console B: the client stays, sync lets go of it. */

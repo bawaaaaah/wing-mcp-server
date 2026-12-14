@@ -565,11 +565,11 @@ export function WingSyncTab(): JSX.Element {
         // this card says what is at stake and sends the OFF again (the switch, showing off, would send an ON).
         <section className="sync-warning sync-issue" role="alert" aria-label="Turning live sync off was not saved">
           <p>
-            <strong>Live sync is off, but turning it off was not saved</strong> ({status.offNotSaved}).
+            <strong>Live sync is off, but turning it off was not saved</strong> ({status.offNotSaved}). Retrying…
           </p>
           <p className="sync-issue__hint">
-            The saved settings still say on: a restart of the server would turn live sync back on. Send the OFF again (saving any other change saves it
-            too).
+            The saved settings still say on: restarting the server before the OFF is saved would turn live sync back on. Send the OFF again to try now
+            (saving any other change saves it too).
           </p>
           <button
             type="button"

@@ -60,7 +60,7 @@ function describeStatus(st: WingSyncStatus): string {
   if (st.offNotSaved) {
     lines.push(
       `OFF not saved (${st.offNotSaved}): sync is off, but the saved settings still say on (a restart would turn it back on). ` +
-        "Call wing_sync_configure with enabled: false again.",
+        "The server keeps trying to save it; call wing_sync_configure with enabled: false again to try now.",
     );
   }
   if (st.configWarning) lines.push(`Settings warning: ${st.configWarning}`);

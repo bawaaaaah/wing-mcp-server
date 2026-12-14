@@ -192,12 +192,15 @@ does an ON still connecting console B when the OFF arrives). If saving the OFF f
 again once. Failing twice (`500` with `code: "sync_off_not_saved"`, the tool's error: "Sync is off,
 but the OFF could not be saved ..."), the OFF stays in force without being saved: sync stays off,
 every check reads it off (turning it back on needs `confirm: true` in show mode, like any ON), and
-the next save of any setting, made over the settings in force, saves it. Until then the sync
-status's `offNotSaved` says why, and the Sync tab shows it, with a button that sends the OFF again;
-its alert reads that code (any other failure of the OFF may have left sync on, and says so), and an
-ON tapped after a failed OFF reads the settings again first, so that it asks "Turn live sync on?"
-when sync is off. A restart before then reads the saved settings, still on, and starts sync again:
-send the OFF again, or save any setting, before restarting.
+the next save of any setting, made over the settings in force, saves it. The server also tries to
+save it in the background, a pause after each failure (1 s, then 2 s, 5 s, then every 30 s), until
+a write succeeds, a save of any setting lands, or the server stops. Until then the sync status's
+`offNotSaved` says why (the last failure), and the Sync tab shows it, saying that the server keeps
+trying, with a button that sends the OFF again; its alert reads that code (any other failure of the
+OFF may have left sync on, and says so), and an ON tapped after a failed OFF reads the settings
+again first, so that it asks "Turn live sync on?" when sync is off. A restart before then reads the
+saved settings, still on, and starts sync again: send the OFF again, or save any setting, before
+restarting.
 
 An OFF carries nothing else. `{ "enabled": false }` alone (what the Sync tab's OFF button sends,
 with `confirm: true`) and `wing_sync_configure` with `enabled: false` are an OFF whatever the state
@@ -367,8 +370,8 @@ not chase each other.
 
 `GET /api/plugins/wing/sync` / `wing_sync_status` return, besides the settings and counters:
 `needsResync`, `peer.needsResync` and `resyncReason` (above), `configIssue` (string or null, sticky, see
-Validation), `offNotSaved` (string or null: why a panic OFF in force could not be saved, see
-[Show mode](#show-mode); null once a save succeeds), `configWarning` (string or null: a saved `peerHost` that is not a well-formed hostname or IPv4 address, or is IPv6; a remark, nothing is repaired or turned off), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
+Validation), `offNotSaved` (string or null: why a panic OFF in force could not be saved, the last
+failure, the server's own tries included, see [Show mode](#show-mode); null once a save succeeds), `configWarning` (string or null: a saved `peerHost` that is not a well-formed hostname or IPv4 address, or is IPv6; a remark, nothing is repaired or turned off), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
 (`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset), `counters` (`changesSeen`,
 `writes`, `keysWritten`, `echoesIgnored`, `skippedMatching`, `dropped`, `conflicts`, `errors`), `peer`
 (`host`, `port`, `state`, `lastActivityAt`, `error`, `needsResync`), `consoleAttached` / `peerAttached`,

@@ -130,7 +130,7 @@ describe("wing sync tools", () => {
     expect(await status()).to.not.include("OFF not saved");
     (rig.ctx.sync as WingSyncEngine).setOffNotSaved("disk full");
     expect(await status()).to.include(
-      "\nOFF not saved (disk full): sync is off, but the saved settings still say on (a restart would turn it back on). Call wing_sync_configure with enabled: false again.",
+      "\nOFF not saved (disk full): sync is off, but the saved settings still say on (a restart would turn it back on). The server keeps trying to save it; call wing_sync_configure with enabled: false again to try now.",
     );
   });
 
