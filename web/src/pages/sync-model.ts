@@ -136,7 +136,11 @@ export interface EffectiveStrip {
   listed: boolean;
 }
 
-/** The strips a config keeps in step when on, with the edges and scopes they actually get. */
+/**
+ * The strips a config keeps in step when on, with the edges and scopes they actually get. Mirrors
+ * the server's listSyncedStrips (wing-sync.ts): a "Sync all" strip whose index on B an entry
+ * already feeds (ch 3 -> ch 5 listed: B's ch 5 has its source) is left out.
+ */
 export function effectiveStrips(config: WingSyncConfig): EffectiveStrip[] {
   const out: EffectiveStrip[] = [];
   const listedKeys = new Set(config.strips.map((s) => stripKey(s.kind, s.a)));
@@ -153,9 +157,10 @@ export function effectiveStrips(config: WingSyncConfig): EffectiveStrip[] {
     });
   }
   if (config.syncAll) {
+    const usedB = new Set(out.map((s) => stripKey(s.kind, s.b)));
     for (const kind of ["ch", "aux"] as const) {
       for (let a = 1; a <= STRIP_COUNTS[kind]; a++) {
-        if (listedKeys.has(stripKey(kind, a))) continue;
+        if (listedKeys.has(stripKey(kind, a)) || usedB.has(stripKey(kind, a))) continue;
         out.push({ key: stripKey(kind, a), kind, a, b: a, edges: edgesFor("inherit", config.master, config.direction), scopes: [...config.scopes], listed: false });
       }
     }

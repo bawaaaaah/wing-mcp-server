@@ -41,7 +41,10 @@ import {
   toggleScope,
   updateStrip,
   validateSyncConfig,
+  effectiveStrips,
 } from "../../web/src/pages/sync-model.js";
+import { WingSyncConfigSchema } from "../../src/plugins/wing/wing-config.js";
+import { listSyncedStrips } from "../../src/plugins/wing/wing-sync.js";
 
 const CONFIG: WingSyncConfig = {
   enabled: true,
@@ -415,5 +418,52 @@ describe("sync status additions", () => {
     const a = { enabled: true, peerHost: "10.0.0.2", peerOscPort: 2223, master: "A", direction: "toSlave", scopes: ["eq"], syncAll: false, strips: [] } as WingSyncConfig;
     expect(offKeptServerSettings(a, { ...a, enabled: false })).to.equal(false);
     expect(offKeptServerSettings(a, { ...a, enabled: false, peerHost: "10.0.0.3" })).to.equal(true);
+  });
+});
+
+describe("Sync tab model: effectiveStrips matches the server", () => {
+  it("leaves out a Sync all strip whose index on B an entry already feeds (ch 3 -> 5: 47 strips, not 48)", () => {
+    const config: WingSyncConfig = { ...CONFIG, syncAll: true, strips: [{ kind: "ch", a: 3, b: 5, direction: "inherit", scopes: "inherit" }] };
+    const strips = effectiveStrips(config);
+    expect(strips).to.have.length(47);
+    expect(strips.filter((s) => s.kind === "ch" && s.b === 5).map((s) => s.a)).to.deep.equal([3]);
+    expect(activeStripCount(config)).to.equal(listSyncedStrips(WingSyncConfigSchema.parse(config)).length);
+  });
+
+  it("agrees with listSyncedStrips on random configs (strips, b, edges and scopes)", () => {
+    let seed = 12345;
+    const rand = (n: number) => {
+      // mulberry32
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const pick = <T>(values: readonly T[]): T => values[rand(values.length)] as T;
+    const kinds = ["ch", "aux", "bus", "main", "mtx"] as const;
+    const counts = { ch: 40, aux: 8, bus: 16, main: 4, mtx: 8 };
+    const directions = ["inherit", "toSlave", "toMaster", "both", "off"] as const;
+    let compared = 0;
+    for (let round = 0; round < 400; round++) {
+      const strips: WingSyncConfig["strips"] = [];
+      for (let i = rand(6); i > 0; i--) {
+        const kind = pick(kinds);
+        const a = 1 + rand(Math.min(counts[kind], 6));
+        const strip: WingSyncConfig["strips"][number] = { kind, a, direction: pick(directions), scopes: rand(2) ? "inherit" : [pick(["eq", "fader", "mute"] as const)] };
+        if (rand(2)) strip.b = 1 + rand(Math.min(counts[kind], 6));
+        if (rand(4) === 0) strip.enabled = rand(2) === 0;
+        strips.push(strip);
+      }
+      const candidate = { ...CONFIG, master: pick(["A", "B"] as const), direction: pick(["toSlave", "toMaster", "both"] as const), syncAll: rand(2) === 0, strips };
+      const parsed = WingSyncConfigSchema.safeParse(candidate);
+      if (!parsed.success) continue;
+      compared++;
+      const norm = (s: { kind: string; a: number; b: number; edges: readonly string[]; scopes: readonly string[] }) =>
+        `${s.kind}:${s.a}->${s.b} [${[...s.edges].sort().join(",")}] (${[...s.scopes].join(",")})`;
+      const server = listSyncedStrips(parsed.data).map(norm).sort();
+      const web = effectiveStrips(candidate).map(norm).sort();
+      expect(web, JSON.stringify(candidate)).to.deep.equal(server);
+    }
+    expect(compared).to.be.greaterThan(100);
   });
 });
