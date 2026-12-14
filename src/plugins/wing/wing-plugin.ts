@@ -84,6 +84,13 @@ function hasFiles(dir: string): boolean {
  */
 export type WingConfigPatch = Partial<WingConfig> | ((current: WingConfig) => Partial<WingConfig>);
 
+/** `patch` laid over `current` (the env's defaults before start()): what applyConfig() saves for it. */
+function patchedConfig(current: WingConfig | null, patch: WingConfigPatch): { config: WingConfig; patch: Partial<WingConfig> } {
+  const base = current ?? defaultWingConfigFromEnv();
+  const fields = typeof patch === "function" ? patch(base) : patch;
+  return { config: { ...base, ...fields }, patch: fields };
+}
+
 /**
  * A whole plugin config sent to setConfig(), laid over `current`, the config in force when its turn
  * in the queue comes: each top-level field the body sends as it was in `arrivedOver` (the config in
@@ -149,9 +156,12 @@ export interface WingPluginContext {
    * that fails is tried again once; failing twice, the OFF stays in force without being saved (sync
    * off, the sync status's `offNotSaved` says why) until the next save of any setting saves it, and
    * this rejects with WingSyncOffNotSavedError. `clearance`: as for updateConfig, on the patch
-   * `{ sync: syncTurnedOff(config) }`. Resolves with the config saved.
+   * `{ sync: syncTurnedOff(config) }`. With `ifAlreadyOff`, sync off in the config in force when its
+   * turn comes is not turned off again: `ifAlreadyOff` is saved instead, as updateConfig saves its
+   * patch (with `clearance`), and a failed write is its own error. Sync is stopped until then all the
+   * same, so an ON landing before it does not start sync. Resolves with the config saved.
    */
-  turnSyncOff(opts?: { clearance?: ShowModeClearance }): Promise<WingConfig>;
+  turnSyncOff(opts?: { clearance?: ShowModeClearance; ifAlreadyOff?: WingConfigPatch }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
   journal: WingWriteJournal;
   buildOverviewSnapshot(): Promise<unknown>;
@@ -647,19 +657,19 @@ export class WingPlugin implements McpPlugin {
    * lays its patch over that config, not over the one of the moment it was called. `patch`: the
    * fields updateConfig() laid over it; a `sync` among them was saved on purpose (the Sync tab, the
    * sync tools), so a stored section repaired at load is then replaced even when saved exactly as
-   * shown. `clearance`: see assertConfigChangeAllowed. Resolves with the config saved.
+   * shown; `panicOff`: it is a panic OFF (ctx.turnSyncOff), whose failed write is tried again (see
+   * writeOffAgain). `clearance`: see assertConfigChangeAllowed. Resolves with the config saved.
    */
   private async applyConfig(
-    build: (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig> },
+    build: (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig>; panicOff?: boolean },
     clearance?: ShowModeClearance,
-    opts: { panicOff?: boolean } = {},
   ): Promise<WingConfig> {
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
     parseWingConfig(build(this.config).config);
     return this.serialized(async () => {
       const previous = this.config;
-      const { config, patch } = build(previous);
+      const { config, patch, panicOff } = build(previous);
       const parsed = parseWingConfig(config);
       const syncSaved = patch !== undefined && "sync" in patch;
       const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
@@ -705,7 +715,7 @@ export class WingPlugin implements McpPlugin {
       try {
         await this.configStore.set(stored);
       } catch (err) {
-        if (!opts.panicOff) throw err;
+        if (!panicOff) throw err;
         await this.writeOffAgain(stored, previous, parsed, err);
       }
       // The config in force is on disk now: a panic OFF that could not be saved (still in force, as
@@ -1234,23 +1244,15 @@ export class WingPlugin implements McpPlugin {
       cache: this.cache,
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
-      updateConfig: (patch, opts) =>
-        this.applyConfig((current) => {
-          const base = current ?? defaultWingConfigFromEnv();
-          const fields = typeof patch === "function" ? patch(base) : patch;
-          return { config: { ...base, ...fields }, patch: fields };
-        }, opts?.clearance),
+      updateConfig: (patch, opts) => this.applyConfig((current) => patchedConfig(current, patch), opts?.clearance),
       turnSyncOff: (opts) =>
         this.withSyncStopped(() =>
-          this.applyConfig(
-            (current) => {
-              const base = current ?? defaultWingConfigFromEnv();
-              const fields = { sync: syncTurnedOff(base) };
-              return { config: { ...base, ...fields }, patch: fields };
-            },
-            opts?.clearance,
-            { panicOff: true },
-          ),
+          this.applyConfig((current) => {
+            const base = current ?? defaultWingConfigFromEnv();
+            const instead = opts?.ifAlreadyOff;
+            if (instead !== undefined && !base.sync?.enabled) return patchedConfig(base, instead);
+            return { ...patchedConfig(base, { sync: syncTurnedOff(base) }), panicOff: true };
+          }, opts?.clearance),
         ),
       journal: this.journal,
       buildOverviewSnapshot: () => this.buildOverviewSnapshot(),

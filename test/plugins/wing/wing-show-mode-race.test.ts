@@ -9,16 +9,18 @@
 // change confirmed (R3), even when its reasons read the same (R9-R12: another console A or B, more
 // devices behind B, another profile match). Turning sync off is never refused (E8): the sync
 // settings in force when it applies are turned off. Settings that turn sync off and change anything
-// else are no OFF: refused, nothing saved (a copy made before sync was turned on). R5, R6 and
-// R8 hand a clearance over by hand: with another patch, a second time, or with its patch changed
-// afterwards; R7 pins that an exact clearance is not evaluated again. The second block: saves made
-// at the same time as an OFF or as another save (same tick, or while the first is being saved) each
-// change what they changed, over the settings in force: a sync save or a whole plugin config made
-// before an OFF never turns sync back on (P1, P4b, show mode off too), a strip excluded while sync was
-// off does not cancel a confirmed ON (P2), two strip or settings edits both stay (invalid together:
-// the second refused as made alone), and the OFF as asked for (`{ "enabled": false }` alone,
-// wing_sync_configure with enabled: false) turns off an ON that lands first, from any path, show mode
-// on or off (P5). The plugin config route compares a body as parsed, defaults filled in, and `sync`
+// else are no OFF without confirm: true: refused, nothing saved (a copy made before sync was turned
+// on); with it (an older Sync tab's OFF button), they are the OFF, the changes not saved and named
+// in the answer. R5, R6 and R8 hand a clearance over by hand: with another patch, a second time, or
+// with its patch changed afterwards; R7 pins that an exact clearance is not evaluated again. The
+// second block: saves made at the same time as an OFF or as another save (same tick, or while the
+// first is being saved) each change what they changed, over the settings in force: a sync save or a
+// whole plugin config made before an OFF never turns sync back on (P1, P4b, show mode off too), a
+// strip excluded while sync was off does not cancel a confirmed ON (P2; with confirm: true and
+// enabled: false, the whole settings are the OFF over that ON), two strip or settings edits both stay
+// (invalid together: the second refused as made alone), and the OFF as asked for
+// (`{ "enabled": false }` alone, wing_sync_configure with enabled: false, an older Sync tab's OFF)
+// turns off an ON that lands first, from any path, show mode on or off (P5). The plugin config route compares a body as parsed, defaults filled in, and `sync`
 // setting by setting (P4c). A panic OFF stops sync when it arrives, before the saves queued ahead of
 // it land (an ON connecting console B when it arrives does not attach it once connected); its write
 // is tried again once and, failing twice, the OFF stays in force without being saved, said so in the
@@ -43,7 +45,10 @@
 // turned back on behind an OFF) (P4c). Sync kept running until the OFF's turn came, and after it when
 // its write failed; later it stopped, but the next save of any setting started it again (show mode on
 // too, with no confirm: true), and an ON connecting console B when the OFF arrived attached it once
-// connected (P6).
+// connected (P6). Before enabled: false with confirm: true was taken as the OFF (what an older Sync
+// tab's OFF button sends), the whole settings turning sync off with other changes were refused with
+// it too (E8), and sent while an ON was queued they were an edit, saved over that ON and answered
+// with sync on (P2, P5).
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { expect } from "chai";
@@ -57,7 +62,7 @@ import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
-import { configureSync, saveSyncConfig, setSyncStrip, syncConfigFromBody, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { configureSync, putSyncConfig, saveSyncConfig, setSyncStrip, syncConfigFromBody, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
@@ -475,7 +480,9 @@ describe("show mode: a clearance clears its patch over the config it was issued 
   // would move console B back under the devices, or turn off an ON confirmed meanwhile and answer
   // "saved"; turning sync off without the rest would drop the edits it carries. Nothing tells the two
   // from a deliberate OFF with changes: refused, nothing saved, sync left on. The OFF alone is never
-  // refused (P5, the races above), nor the settings without enabled (an edit, sync as it is).
+  // refused (P5, the races above), nor the settings without enabled (an edit, sync as it is). With
+  // confirm: true (what an older Sync tab's OFF button sent) they are the OFF all the same: sync off,
+  // nothing else saved, the answer naming the changes it did not save.
   const STALE_OFFS: { what: string; given: Record<string, unknown>; body: WingSyncConfig; others: string }[] = [
     {
       what: "another console B, devices routed to B",
@@ -498,20 +505,79 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     },
   ];
   for (const { what, given, body, others } of STALE_OFFS) {
-    for (const confirm of [undefined, true]) {
-      it(`E8 the whole settings turning sync off${confirm ? " (confirm: true)" : ""} with other changes (${what}): refused, nothing saved, sync on`, async () => {
-        await withPlugin(given, async ({ ctx, expectSaved }) => {
-          const refused = await thrownBy(saveSyncConfig(ctx, body, { confirm }));
-          expect(refused, String(refused)).to.be.instanceOf(WingValueError);
-          expect((refused as Error).message).to.equal(
-            `enabled: false with other changes (${others}): refused, as these may be settings copied before sync was turned on. ` +
-              'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
-          );
-          expect((await ctx.sync.status()).enabled, "sync on").to.equal(true);
-          expectSaved({});
-        });
+    it(`E8 the whole settings turning sync off with other changes (${what}): refused, nothing saved, sync on`, async () => {
+      await withPlugin(given, async ({ ctx, expectSaved }) => {
+        const refused = await thrownBy(saveSyncConfig(ctx, body));
+        expect(refused, String(refused)).to.be.instanceOf(WingValueError);
+        expect((refused as Error).message).to.equal(
+          `enabled: false with other changes (${others}): refused, as these may be settings copied before sync was turned on. ` +
+            'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
+        );
+        expect((await ctx.sync.status()).enabled, "sync on").to.equal(true);
+        expectSaved({});
       });
-    }
+    });
+
+    // With confirm: true, what an older Sync tab's OFF button sent (the whole settings it last read,
+    // turned off): the OFF, which saves nothing else; the answer names the changes it did not save.
+    it(`E8 the whole settings turning sync off with other changes (${what}), confirm: true: the OFF, the settings in force turned off, nothing else saved, the answer naming the changes not saved`, async () => {
+      await withPlugin(given, async ({ ctx, expectSaved }) => {
+        const off = { ...(given.sync as WingSyncConfig), enabled: false };
+        expect(await putSyncConfig(ctx, { ...body, confirm: true })).to.deep.equal({
+          config: off,
+          ignored: others.split(", "),
+          note: `Not saved (enabled: false only turns sync off): ${others}. Send them without enabled to change them.`,
+        });
+        expect((await ctx.sync.status()).enabled, "sync off").to.equal(false);
+        expectSaved({ sync: off });
+      });
+    });
+  }
+
+  it("E8 a setting saved first (syncAll), then the whole settings made before it, turning sync off with another console B, confirm: true, in the same tick: the OFF over that save, the answer naming console B only", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const first = configureSync(ctx, { syncAll: true });
+      const off = putSyncConfig(ctx, { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false, confirm: true });
+      expect(await first).to.deep.equal({ ...SYNC_ON, syncAll: true });
+      expect(await off).to.deep.equal({
+        config: { ...SYNC_ON, syncAll: true, enabled: false },
+        ignored: ["peerHost"],
+        note: "Not saved (enabled: false only turns sync off): peerHost. Send them without enabled to change them.",
+      });
+      expectSaved({ sync: { ...SYNC_ON, syncAll: true, enabled: false } });
+    });
+  });
+
+  it("E8 the whole settings turning sync off, confirm: true, with invalid values (a malformed console B, port 0): the OFF all the same, never refused, the answer naming them", async () => {
+    await withPlugin({ showMode: true, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const off = { ...SYNC_ON, enabled: false };
+      expect(await putSyncConfig(ctx, { ...off, peerHost: "a..b", peerOscPort: 0, confirm: true })).to.deep.equal({
+        config: off,
+        ignored: ["peerHost", "peerOscPort"],
+        note: "Not saved (enabled: false only turns sync off): peerHost, peerOscPort. Send them without enabled to change them.",
+      });
+      expectSaved({ sync: off });
+    });
+  });
+
+  for (const syncOn of [true, false]) {
+    it(`E8 enabled: false with some of the settings, sync ${syncOn ? "on" : "off"}: without confirm refused, the settings missing named; with confirm: true the OFF, nothing else saved, the answer naming what it did not save`, async () => {
+      const off = { ...SYNC_ON, enabled: false };
+      await withPlugin({ showMode: true, sync: syncOn ? SYNC_ON : off }, async ({ ctx, expectSaved }) => {
+        const partial = { enabled: false, peerHost: "10.0.0.3", syncAll: true };
+        const refused = await thrownBy(putSyncConfig(ctx, partial));
+        expect(refused, String(refused)).to.be.instanceOf(WingValueError);
+        expect((refused as Error).message).to.match(/^peerOscPort, master, direction, scopes, strips: required /);
+        expectSaved({});
+        expect(await putSyncConfig(ctx, { ...partial, confirm: true })).to.deep.equal({
+          config: off,
+          ignored: ["peerHost", "syncAll"],
+          note: "Not saved (enabled: false only turns sync off): peerHost, syncAll. Send them without enabled to change them.",
+        });
+        expect((await ctx.sync.status()).enabled, "sync off").to.equal(false);
+        expectSaved({ sync: off });
+      });
+    });
   }
 
   it("E8 a page's Save made while sync was off (enabled: false as it was, a strip removed) arriving after a confirmed ON landed: refused, the ON kept; without enabled, the strip saved, sync on", async () => {
@@ -552,7 +618,8 @@ describe("show mode: a clearance clears its patch over the config it was issued 
       const reasons = ["console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
       expectRefused(await thrownBy(saveSyncConfig(ctx, moved)), WingSyncConfirmRequiredError, M1(reasons[0]!), reasons);
       expectSaved({});
-      expect(await saveSyncConfig(ctx, moved, { confirm: true })).to.deep.equal(moved);
+      // An older Sync tab's confirmed Save made while sync is off: the edit, nothing said not saved.
+      expect(await putSyncConfig(ctx, { ...moved, confirm: true })).to.deep.equal({ config: moved });
       expectSaved({ sync: moved });
     });
   });
@@ -675,6 +742,57 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     });
   });
 
+  // With confirm: true, enabled: false is the OFF when sync is on as its turn comes: an older Sync
+  // tab's Save (enabled: false as it was) confirmed, or its OFF button sent from a copy made before
+  // the ON. The page's other changes are not saved, and the answer names them.
+  it("P2 show mode on: a confirmed sync ON, then the whole settings with a strip removed, enabled: false as it was and confirm: true, in the same tick: the OFF lands over the ON, the strip list not saved (named)", async () => {
+    await withPlugin({ showMode: true, sync: { ...SYNC_PLUS, enabled: false } }, async ({ ctx, expectSaved }) => {
+      const on = saveSyncConfig(ctx, SYNC_PLUS, { confirm: true });
+      const off = putSyncConfig(ctx, { ...SYNC_ON, enabled: false, confirm: true });
+      expect(await on).to.deep.equal(SYNC_PLUS);
+      expect(await off).to.deep.equal({
+        config: { ...SYNC_PLUS, enabled: false },
+        ignored: ["strips"],
+        note: "Not saved (enabled: false only turns sync off): strips. Send them without enabled to change them.",
+      });
+      expect((await ctx.sync.status()).enabled, "sync off").to.equal(false);
+      expectSaved({ sync: { ...SYNC_PLUS, enabled: false } });
+    });
+  });
+
+  it("P2 show mode on, devices routed to B: a confirmed sync ON, then the whole settings moving console B under them, enabled: false as it was and confirm: true, in the same tick: the OFF, never refused (not M8), console B not moved", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
+      const on = configureSync(ctx, { enabled: true, confirm: true });
+      const off = putSyncConfig(ctx, { ...SYNC_OFF, peerHost: "10.0.0.3", confirm: true });
+      expect(await on).to.deep.equal({ ...SYNC_OFF, enabled: true });
+      expect(await off).to.deep.equal({
+        config: SYNC_OFF,
+        ignored: ["peerHost"],
+        note: "Not saved (enabled: false only turns sync off): peerHost. Send them without enabled to change them.",
+      });
+      expectSaved({ sync: SYNC_OFF });
+    });
+  });
+
+  it("P2 show mode on: a confirmed sync ON being saved, then the whole settings with a strip removed, enabled: false as it was and confirm: true: sync never starts, the OFF lands over the ON", async () => {
+    await withPlugin({ showMode: true, sync: { ...SYNC_PLUS, enabled: false } }, async ({ ctx, expectSaved, holdNextWrite }) => {
+      const onWrite = holdNextWrite();
+      const on = saveSyncConfig(ctx, SYNC_PLUS, { confirm: true });
+      await onWrite.started;
+      const off = putSyncConfig(ctx, { ...SYNC_ON, enabled: false, confirm: true });
+      const offWrite = holdNextWrite();
+      onWrite.release();
+      expect(await on).to.deep.equal(SYNC_PLUS);
+      await offWrite.started;
+      expect(ctx.getConfig().sync, "the ON in force, the OFF being saved").to.deep.equal(SYNC_PLUS);
+      expect((await ctx.sync.status()).enabled, "sync not started").to.equal(false);
+      offWrite.release();
+      expect((await off).config).to.deep.equal({ ...SYNC_PLUS, enabled: false });
+      expect((await ctx.sync.status()).enabled).to.equal(false);
+      expectSaved({ sync: { ...SYNC_PLUS, enabled: false } });
+    });
+  });
+
   it("two wing_sync_strip_set calls in the same tick (ch 2, then ch 3): both strips kept", async () => {
     await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
       await Promise.all([setSyncStrip(ctx, { kind: "ch", a: 2 }), setSyncStrip(ctx, { kind: "ch", a: 3 })]);
@@ -731,12 +849,16 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     const { config, confirm } = syncConfigFromBody({ enabled: false, confirm: true });
     return saveSyncConfig(ctx, config, { confirm });
   };
+  const SYNC_ON_OFF = { ...SYNC_ON, enabled: false };
+  // An older Sync tab's OFF button: the whole settings as it last read them (sync off: it has not
+  // seen the ON yet), enabled: false, confirm: true.
+  const olderTabOff: SyncSave = async (ctx) => (await putSyncConfig(ctx, { ...SYNC_ON_OFF, confirm: true })).config;
   const PANIC_OFFS: { what: string; off: SyncSave }[] = [
     { what: "PUT /sync/config { enabled: false }", off: routeOff },
     { what: "the Sync tab's OFF (PUT /sync/config { enabled: false, confirm: true })", off: routeOffConfirmed },
     { what: "wing_sync_configure { enabled: false }", off: toolOff },
+    { what: "an older Sync tab's OFF (PUT /sync/config with the whole settings it read, enabled: false, confirm: true)", off: olderTabOff },
   ];
-  const SYNC_ON_OFF = { ...SYNC_ON, enabled: false };
   for (const { what, off } of PANIC_OFFS) {
     for (const showMode of [false, true]) {
       for (const busy of [false, true]) {
@@ -955,6 +1077,20 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
       expect(await routeOff(ctx)).to.deep.equal(SYNC_ON_OFF);
       expect((await ctx.sync.status()).offNotSaved).to.equal(null);
       expectSaved({ sync: SYNC_ON_OFF });
+    });
+  });
+
+  it("P6 an OFF not saved, then the whole settings with enabled: false, confirm: true and a change (an edit: sync is off): its write failing once is its own error, the edit not in force, the OFF still not saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, failNextWrite, stored }) => {
+      failNextWrite(new Error("disk full"), 2);
+      expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+      const disk = stored();
+      failNextWrite(new Error("file busy"));
+      const refused = await thrownBy(putSyncConfig(ctx, { ...SYNC_ON_OFF, syncAll: true, confirm: true }));
+      expect(String(refused)).to.equal("Error: file busy");
+      expect(ctx.getConfig().sync, "in force: the OFF, not the edit").to.deep.equal(SYNC_ON_OFF);
+      expect((await ctx.sync.status()).offNotSaved).to.equal("disk full");
+      expect(stored(), "nothing written").to.equal(disk);
     });
   });
 

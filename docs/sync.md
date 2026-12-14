@@ -123,9 +123,15 @@ The tools and the route do not take the same shape:
   settings with `"enabled": false` while sync is on are the same OFF when that is all they change;
   when they change anything else they are refused with `400`, nothing saved, sync left on (see
   [Show mode](#show-mode) for why): send `{ "enabled": false }` alone to turn sync off, and the
-  settings without `enabled` to change them. While sync is off, `"enabled": false` is as it was
-  and the body an edit like any other. `confirm: true` goes in the same body (it is never stored).
-  `peerOscPort` must be an integer from 1 to 65535.
+  settings without `enabled` to change them. With `confirm: true` (what an older Sync tab's OFF
+  button sends: the whole settings it last read, turned off), `"enabled": false` is the OFF while
+  sync is on, whole settings or not (the others may then be left out): nothing else is saved, and
+  the answer adds `ignored` (the settings the body changed that were not saved) and a `note` saying
+  so, as `wing_sync_configure` does. While sync is off, `"enabled": false` is as it was and the
+  body an edit like any other (some settings left out: the OFF, which changes nothing), unless it
+  has `confirm: true` and an ON sent before it lands first: then it is the OFF, over that ON.
+  `confirm: true` goes in the same body (it is never stored). `peerOscPort` must be an integer from
+  1 to 65535.
 - **`wing_sync_configure` merges.** Only the fields given change; the strips are kept. Calling it
   with no setting at all is an error (`Nothing to change: pass at least one of ...`), not a silent
   no-op. `enabled: false` is the OFF whatever the state when it is sent, like
@@ -202,7 +208,13 @@ ON was confirmed and saved elsewhere, and turning sync off would cancel that ON 
 saving the rest would move console B back where it was, under the devices routed to it, or drop a
 strip saved meanwhile. Nothing tells such a copy from a deliberate OFF with changes; each half sent
 alone is clear. With sync already off, `enabled: false` is as it was: the body is an edit, checked
-and saved like any other, which never cancels an ON queued before it. The Sync tab's Save leaves
+and saved like any other, which never cancels an ON queued before it. `confirm: true` is the
+exception, as an older Sync tab sent its OFF button's body with it (the whole settings it last read,
+turned off): with it, `enabled: false` is the OFF while sync is on (whole settings or not), and,
+sync off, when an ON queued before it lands first. Like any OFF it stops sync at once, is never
+refused and saves nothing else; the answer names the changes it did not save (`ignored`, `note`).
+That tab's own confirmed Save made while sync was off is then an OFF too (its edits not saved,
+named) if an ON lands first. The Sync tab's Save leaves
 `enabled` out: it never turns sync on or off. Answered with other settings than it sent (another
 change landed first), the tab keeps the edits on screen and says so rather than "Saved."; sync
 turned on or off meanwhile is said too. Its OFF button sends the OFF at once, even while the tab's

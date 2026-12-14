@@ -62,7 +62,9 @@ export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): 
  * The fields PUT /sync/config needs in a body that is not the OFF: every setting of the schema but
  * `enabled`, which a body may leave out to keep sync as it is (see saveSyncConfig).
  */
-const SYNC_CONFIG_REQUIRED_FIELDS: readonly string[] = Object.keys(WingSyncConfigSchema.shape).filter((key) => key !== "enabled");
+const SYNC_CONFIG_REQUIRED_FIELDS = (Object.keys(WingSyncConfigSchema.shape) as (keyof WingSyncConfig)[]).filter(
+  (key): key is Exclude<keyof WingSyncConfig, "enabled"> => key !== "enabled",
+);
 
 /**
  * What PUT /sync/config saves for a request body, and whether it carries `confirm: true` (taken out
@@ -72,14 +74,17 @@ const SYNC_CONFIG_REQUIRED_FIELDS: readonly string[] = Object.keys(WingSyncConfi
  * body replaces the whole settings and must name every one but `enabled`
  * (`SYNC_CONFIG_REQUIRED_FIELDS`): a missing one would silently fall back to its schema default and
  * overwrite the saved value (master B / both / custom scopes back to A / toSlave / defaults).
- * `enabled` left out keeps sync as it is. A body that is not a JSON object is refused (WingValueError).
+ * `enabled` left out keeps sync as it is. `enabled: false` with `confirm: true` may leave settings out:
+ * with some missing it is the OFF, which saves none of them (see saveSyncConfig). A body that is not
+ * a JSON object is refused (WingValueError).
  */
-export function syncConfigFromBody(body: unknown): { config: unknown; confirm: boolean } {
+export function syncConfigFromBody(body: unknown): { config: Record<string, unknown>; confirm: boolean } {
   if (!isRecord(body)) {
     throw new WingValueError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
   const { confirm, ...fields } = body;
   if (isOffAsAsked(fields)) return { config: { enabled: false }, confirm: confirm === true };
+  if (fields.enabled === false && confirm === true) return { config: fields, confirm: true };
   const missing = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => !Object.hasOwn(fields, key));
   if (missing.length > 0) {
     throw new WingValueError(
@@ -142,9 +147,11 @@ type SyncEdit = (sync: WingSyncConfig) => WingSyncConfig;
  * anything between the consoles (see `syncChangesNeedingConfirm`), or that moves console B while the
  * bridge routes devices to it, is refused unless `confirm` (every gate of wing-show-mode.ts, sync's
  * first). When the settings in force are others by then, the plugin checks the change it applies
- * again (assertConfigChangeAllowed). Resolves with the sync settings saved.
+ * again (assertConfigChangeAllowed). With `offIfOn` (an edit made while sync is off), sync on in the
+ * settings in force when its turn comes (an ON queued before it) makes it the OFF instead, which
+ * saves nothing of `edit` (ctx.turnSyncOff). Resolves with the sync settings saved.
  */
-async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { confirm?: boolean | undefined }): Promise<WingSyncConfig> {
+async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { confirm?: boolean | undefined; offIfOn?: boolean }): Promise<WingSyncConfig> {
   const current = ctx.getConfig();
   const next = validateSyncConfig(ctx, edit(current.sync ?? defaultSyncConfig()));
   const clearance = clearConfigChange(
@@ -160,7 +167,8 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
     sync: isDeepStrictEqual(inForce.sync, current.sync) ? next : WingSyncConfigSchema.parse(edit(inForce.sync ?? defaultSyncConfig())),
   });
   try {
-    return (await ctx.updateConfig(patch, { clearance })).sync ?? next;
+    const saved = opts.offIfOn ? await ctx.turnSyncOff({ clearance, ifAlreadyOff: patch }) : await ctx.updateConfig(patch, { clearance });
+    return saved.sync ?? next;
   } catch (err) {
     // The whole plugin config refusing it (a rule across sections): a value error, like the bridge's.
     if (err instanceof z.ZodError) throw new WingValueError(describeSyncIssues(err));
@@ -178,13 +186,15 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
  * whole settings it is (the Sync tab's Save) say. `{ enabled: false }` alone (isOffAsAsked), or
  * settings that change nothing but `enabled` to false, are an OFF, never refused: the settings in
  * force when it applies are turned off (saveSyncOff). Settings turning sync off that change anything
- * else are refused (WingValueError): they may be a copy made before sync was turned on, sent back
- * with edits (a page's Save), which nothing tells from a deliberate OFF with changes; each half sent
- * alone is clear. Resolves with the sync settings saved.
+ * else are refused (WingValueError) without `confirm`: they may be a copy made before sync was turned
+ * on, sent back with edits (a page's Save), which nothing tells from a deliberate OFF with changes;
+ * each half sent alone is clear. With `confirm: true`, `enabled: false` is the OFF (see
+ * saveConfirmedOff). Resolves with the sync settings saved.
  */
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
   if (isOffAsAsked(candidate)) return saveSyncOff(ctx);
   const base = readSyncConfig(ctx) ?? defaultSyncConfig();
+  if (opts.confirm === true && isRecord(candidate) && candidate.enabled === false) return saveConfirmedOff(ctx, candidate, base);
   const settings = isRecord(candidate) && !Object.hasOwn(candidate, "enabled") ? { ...candidate, enabled: base.enabled } : candidate;
   const parsed = WingSyncConfigSchema.safeParse(settings);
   if (parsed.success && base.enabled && !parsed.data.enabled) {
@@ -198,6 +208,54 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
   const next = validateSyncConfig(ctx, settings);
   const changed = Object.fromEntries(changedFields(next, base).map((key) => [key, next[key]]));
   return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), opts);
+}
+
+/**
+ * Sync settings with `enabled: false` and `confirm: true`: what an older Sync tab's OFF button sent
+ * (the whole settings it last read, turned off, confirmed). The OFF, never refused, saving nothing
+ * else (saveSyncOff), while sync is on as they arrive, or when they leave settings out. Otherwise,
+ * sync being off, `enabled: false` is as it was and the whole settings are an edit (that tab's Save
+ * made while sync was off, confirmed), checked and saved as one, unless sync is on in the settings
+ * in force when its turn comes (an ON queued before it): then it is the OFF.
+ */
+async function saveConfirmedOff(ctx: WingPluginContext, candidate: Record<string, unknown>, base: WingSyncConfig): Promise<WingSyncConfig> {
+  if (base.enabled || !SYNC_CONFIG_REQUIRED_FIELDS.every((key) => Object.hasOwn(candidate, key))) return saveSyncOff(ctx);
+  const next = validateSyncConfig(ctx, candidate);
+  const changed = Object.fromEntries(changedFields(next, base).map((key) => [key, next[key]]));
+  return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), { confirm: true, offIfOn: true });
+}
+
+/** What PUT /sync/config answers: the sync settings saved, and what an OFF sent with other changes did not save. */
+export interface SyncConfigAnswer {
+  config: WingSyncConfig;
+  /** The settings the body changed that the OFF did not save (only with `enabled: false`, only when some). */
+  ignored?: string[];
+  /** The same, said as wing_sync_configure says it. */
+  note?: string;
+}
+
+/**
+ * PUT /sync/config: `body` saved (syncConfigFromBody, saveSyncConfig). The answer names the settings
+ * it changed from those in force when it arrived that are not saved as sent: only an OFF leaves any
+ * out (it saves none of them; an edit saves each one it changed). Compared as parsed, so a value
+ * spelled otherwise (a host with a space around it) is as it was.
+ */
+export async function putSyncConfig(ctx: WingPluginContext, body: unknown): Promise<SyncConfigAnswer> {
+  const { config, confirm } = syncConfigFromBody(body);
+  const arrivedOver = readSyncConfig(ctx) ?? defaultSyncConfig();
+  const saved = await saveSyncConfig(ctx, config, { confirm });
+  const ignored = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => {
+    if (!Object.hasOwn(config, key)) return false;
+    const field = WingSyncConfigSchema.shape[key].safeParse(config[key]);
+    const sent: unknown = field.success ? field.data : config[key];
+    return !isDeepStrictEqual(sent, arrivedOver[key]) && !isDeepStrictEqual(sent, saved[key]);
+  });
+  return ignored.length === 0 ? { config: saved } : { config: saved, ignored, note: offIgnoredNote(ignored) };
+}
+
+/** What an answer says of the settings given with enabled: false, which the OFF does not save. */
+function offIgnoredNote(fields: readonly string[]): string {
+  return `Not saved (enabled: false only turns sync off): ${fields.join(", ")}. Send them without enabled to change them.`;
 }
 
 export const SYNC_EDGES = ["A->B", "B->A"] as const;
@@ -270,7 +328,7 @@ export function configureSyncNotes(input: SyncConfigureInput, saved: WingSyncCon
   const notes: string[] = [];
   if (input.enabled === false) {
     const ignored = Object.keys(definedFields(input)).filter((key) => key !== "enabled" && key !== "confirm");
-    if (ignored.length > 0) notes.push(`Not saved (enabled: false only turns sync off): ${ignored.join(", ")}. Send them without enabled to change them.`);
+    if (ignored.length > 0) notes.push(offIgnoredNote(ignored));
   }
   if (input.enabled === true && !saved.enabled) {
     notes.push(

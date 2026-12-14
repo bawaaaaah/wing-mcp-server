@@ -14,21 +14,16 @@
 // stays as it is), except `{ "enabled": false }` alone, the OFF: it turns off the settings in force
 // when it applies, whatever the state when it arrived, is never refused and saves nothing else. The
 // whole settings turning sync off are an OFF too when that is all they change; with other changes
-// they are refused (400): send the OFF alone, and the settings without `enabled`.
+// they are refused (400): send the OFF alone, and the settings without `enabled`. With
+// `confirm: true` (an older Sync tab's OFF button), `enabled: false` is the OFF while sync is on,
+// whole settings or not, and its answer names the changes it did not save (`ignored`, `note`); while
+// sync is off, the whole settings are an edit unless an ON queued before them lands first.
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { errorMessage } from "../wing-errors.js";
-import {
-  describeSyncIssues,
-  readSyncConfig,
-  readSyncStatus,
-  runSyncNow,
-  saveSyncConfig,
-  SYNC_NOW_SHAPE,
-  syncConfigFromBody,
-} from "../wing-sync-ops.js";
+import { describeSyncIssues, putSyncConfig, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE } from "../wing-sync-ops.js";
 import { respond } from "./shared.js";
 
 const SyncNowBody = z.object(SYNC_NOW_SHAPE);
@@ -44,14 +39,7 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
   });
 
   router.put("/sync/config", express.json(), async (req: Request, res: Response) => {
-    await respond(
-      res,
-      async () => {
-        const { config, confirm } = syncConfigFromBody(req.body);
-        return { config: await saveSyncConfig(ctx, config, { confirm }) };
-      },
-      { valueStatus: 400, otherStatus: 500 },
-    );
+    await respond(res, () => putSyncConfig(ctx, req.body), { valueStatus: 400, otherStatus: 500 });
   });
 
   router.post("/sync/now", express.json(), async (req: Request, res: Response) => {
