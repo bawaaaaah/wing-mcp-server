@@ -67,7 +67,15 @@ import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext, type WingPluginOptions } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
-import { configureSync, putSyncConfig, saveSyncConfig, setSyncStrip, syncConfigFromBody, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
+import {
+  configureSync,
+  putSyncConfig,
+  saveSyncConfig,
+  setSyncStrip,
+  syncConfigFromBody,
+  WingSyncConfirmRequiredError,
+  WingSyncOffSettingsConfirmRequiredError,
+} from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
@@ -80,6 +88,8 @@ const SHOW_ROUTED_TO_B = { showMode: true, bridgeEnabled: true, sync: SYNC_OFF, 
 
 const M1 = (shown: string) =>
   `Show mode is on and this sync change makes one console follow the other live (${shown}). Confirm with the operator, then send it again with confirm: true.`;
+const M1b = (shown: string) =>
+  `Show mode is on and this sync change makes one console follow the other live (${shown}). With enabled: false, confirm: true only confirms turning sync off, and sync is off: confirm with the operator, then send the settings again without enabled, with confirm: true (as the Sync tab's Save does), or reload the Sync tab.`;
 const M3 = (shown: string) =>
   `Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`;
 const M4b = (shown: string) =>
@@ -652,15 +662,16 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     });
   });
 
-  it("E8 with sync already off, enabled: false is an edit of the settings, checked as one: console B moved under the devices routed to it needs confirm: true (M1), which does not come with enabled: false (an older tab's OFF of a copy made before); sent without enabled, it does", async () => {
+  it("E8 with sync already off, enabled: false is an edit of the settings, checked as one: console B moved under the devices routed to it needs confirm: true (M1), which does not come with enabled: false (an older tab's OFF of a copy made before: M1b says how to confirm it); sent without enabled, it does", async () => {
     await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
       const moved = { ...SYNC_OFF, peerHost: "10.0.0.3", syncAll: true };
       const reasons = ["console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
       expectRefused(await thrownBy(saveSyncConfig(ctx, moved)), WingSyncConfirmRequiredError, M1(reasons[0]!), reasons);
       expectSaved({});
       // What an older Sync tab's OFF button sends (the whole settings it last read, turned off,
-      // confirm: true), its confirmed Save made while sync is off too: the same question asked.
-      expectRefused(await thrownBy(putSyncConfig(ctx, { ...moved, confirm: true })), WingSyncConfirmRequiredError, M1(reasons[0]!), reasons);
+      // confirm: true), its confirmed Save made while sync is off too: the same question asked, saying
+      // how to confirm it (the same body again would be refused again).
+      expectRefused(await thrownBy(putSyncConfig(ctx, { ...moved, confirm: true })), WingSyncOffSettingsConfirmRequiredError, M1b(reasons[0]!), reasons);
       expectSaved({});
       // Changing nothing a gate finds anything in: the edit, nothing said not saved.
       expect(await putSyncConfig(ctx, { ...SYNC_OFF, syncAll: true, confirm: true })).to.deep.equal({ config: { ...SYNC_OFF, syncAll: true } });

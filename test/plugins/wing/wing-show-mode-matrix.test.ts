@@ -47,7 +47,8 @@
 // A LATER ONE, round 7 (docs/sync.md): PUT /sync/config's whole settings with enabled: false and
 // confirm: true, sent while sync is off (an older Sync tab's OFF button), no longer confirm their
 // edits; P3.K10's confirmed column is marked `// CHANGED IN ROUND 7`, and P3.K10-save is the Save
-// that does confirm them.
+// that does confirm them. Round 8: that refusal is M1b, which says how to confirm them (M1 told
+// to send the same body again, refused again); marked `// CHANGED IN ROUND 8`.
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -74,7 +75,7 @@ import {
   WingSyncShowModeGateError,
   type BridgeRoutingGateOptions,
 } from "../../../src/plugins/wing/wing-show-mode.js";
-import { saveSyncConfig, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { saveSyncConfig, WingSyncConfirmRequiredError, WingSyncOffSettingsConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { assertShowModeAllows } from "../../../src/plugins/wing/wing-write.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
@@ -83,12 +84,14 @@ import { WingMockServer } from "./wing-mock-server.js";
 // The messages, byte for byte. Literal text on purpose: a refactor that rewords one fails here.
 // ---------------------------------------------------------------------------------------------
 
-type MessageId = "M1" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M5" | "M6" | "M7" | "M8";
+type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M5" | "M6" | "M7" | "M8";
 
 /** `shown` is the reasons as the errors list them: "a; b" (the matrix rows stay under six reasons). */
 const MESSAGE: Record<MessageId, (shown: string) => string> = {
   M1: (shown) =>
     `Show mode is on and this sync change makes one console follow the other live (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M1b: (shown) =>
+    `Show mode is on and this sync change makes one console follow the other live (${shown}). With enabled: false, confirm: true only confirms turning sync off, and sync is off: confirm with the operator, then send the settings again without enabled, with confirm: true (as the Sync tab's Save does), or reload the Sync tab.`,
   M2a: (shown) =>
     `Show mode is on and this config change makes one console follow the other live (${shown}). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host.`,
   M2b: (shown) =>
@@ -109,6 +112,7 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
 /** The error class behind each config-gate message, and whether it carries `reasons`. */
 const MESSAGE_CLASS: Partial<Record<MessageId, abstract new (...args: never[]) => Error>> = {
   M1: WingSyncConfirmRequiredError,
+  M1b: WingSyncOffSettingsConfirmRequiredError,
   M2a: WingSyncShowModeGateError,
   M2b: WingSyncShowModeGateError,
   M3: WingBridgeConfirmRequiredError,
@@ -130,6 +134,17 @@ describe("show-mode matrix: the messages, byte for byte", () => {
       sevenText:
         "Show mode is on and this sync change makes one console follow the other live (r1; r2; r3; r4; r5; … 2 more). Confirm with the operator, then send it again with confirm: true.",
       className: "WingSyncConfirmRequiredError",
+      confirmable: true,
+    },
+    {
+      name: "M1b WingSyncOffSettingsConfirmRequiredError, the whole settings with enabled: false and confirm: true while sync is off",
+      make: (r) => new WingSyncOffSettingsConfirmRequiredError(r),
+      one: ["console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"],
+      oneText:
+        "Show mode is on and this sync change makes one console follow the other live (console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it). With enabled: false, confirm: true only confirms turning sync off, and sync is off: confirm with the operator, then send the settings again without enabled, with confirm: true (as the Sync tab's Save does), or reload the Sync tab.",
+      sevenText:
+        "Show mode is on and this sync change makes one console follow the other live (r1; r2; r3; r4; r5; … 2 more). With enabled: false, confirm: true only confirms turning sync off, and sync is off: confirm with the operator, then send the settings again without enabled, with confirm: true (as the Sync tab's Save does), or reload the Sync tab.",
+      className: "WingSyncOffSettingsConfirmRequiredError",
       confirmable: true,
     },
     {
@@ -538,7 +553,8 @@ const CASES: Case[] = [
     // CHANGED IN ROUND 7: sent while sync is off, the whole settings with enabled: false and
     // confirm: true are what an older Sync tab's OFF button sends; that confirm was taken for the edit
     // (saved). It is asked for again; the Save, which leaves enabled out, confirms it (P3.K10-save).
-    columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(refused("M1", CONSOLE_B_MOVED))],
+    // CHANGED IN ROUND 8: asked with M1b, which says so (M1 said to send it again with confirm: true).
+    columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(refused("M1b", CONSOLE_B_MOVED))],
   },
   {
     id: "P3.K10-save", path: "P3 PUT /sync/config", change: "K10 console B moved, the whole settings without enabled (the Sync tab's Save)",

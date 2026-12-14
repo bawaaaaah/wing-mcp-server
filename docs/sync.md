@@ -229,9 +229,10 @@ Save made while sync was off is then an OFF too (its edits not saved, named) if 
 Sync still off when its turn comes, such a body is an edit, checked as if sent without `confirm`:
 the `confirm: true` was the OFF's, and the settings may be a copy that tab made before others were
 saved (its OFF pressed with sync already off would move console B back under the devices routed to
-it). What the checks find in it is asked again (`403` with the reasons, nothing saved); a change in
-which they find nothing is saved. To confirm such a change, send it without `enabled` (as the Sync
-tab's Save does) with `confirm: true`: an older tab cannot, reload it. (`wing_sync_configure` lays
+it). What the checks find in it is asked again (`403` with the reasons, nothing saved, the message
+saying how to confirm it: the same body again would be refused again); a change in which they find
+nothing is saved. To confirm such a change, send it without `enabled` (as the Sync tab's Save does)
+with `confirm: true`: an older tab cannot, reload it. (`wing_sync_configure` lays
 only the fields given over the settings, `enabled` included only when given: its `confirm: true`
 confirms its change, sync on or off.)
 The Sync tab's Save leaves `enabled` out: it never turns sync on or off. A setting the operator left
