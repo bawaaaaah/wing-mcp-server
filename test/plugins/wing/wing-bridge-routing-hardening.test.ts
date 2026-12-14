@@ -13,7 +13,8 @@ import { MAX_SESSIONS_PER_ADDRESS, WingNativeProxy } from "../../../src/plugins/
 import { WingBridgeOsc } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import { POLICY_GLOBAL, POLICY_PENDING, ROUTE_IDENTIFYING, routedTo, type TransportRoute } from "../../../src/plugins/wing/wing-bridge-route.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
-import { WingBridge, bridgeRoutingChangesNeedingConfirm, routingViewOfConfig, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
+import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
+import { bridgeRoutingChangesNeedingConfirm, routingViewOfConfig } from "../../../src/plugins/wing/wing-show-mode.js";
 import { BridgeProfileSchema, WingConfigSchema, emptyBridgeSafes, type BridgeProfile, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { encodeFloat, encodeNodeId } from "../../../src/plugins/wing/wing-native-codec.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";

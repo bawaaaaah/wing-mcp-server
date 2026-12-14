@@ -308,6 +308,10 @@ interface ClearedChange extends ConfigPatchChange {
 // refused as unchecked (fail closed). The server runs one ESM graph.
 const issued = new WeakMap<object, ClearedChange>();
 
+/**
+ * Whether `value` is a clearance clearConfigChange() issued that no save has spent yet. Spends
+ * nothing: for tests (the plugin checks a clearance with assertConfigChangeAllowed(), which spends it).
+ */
 export function isShowModeClearance(value: unknown): value is ShowModeClearance {
   return typeof value === "object" && value !== null && issued.has(value);
 }

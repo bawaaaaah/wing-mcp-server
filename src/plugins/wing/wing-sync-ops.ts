@@ -12,9 +12,6 @@ import { clearConfigChange } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 
-// The sync gate's reasons and its generic-route refusal live with the other gates (wing-show-mode.ts).
-export { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./wing-show-mode.js";
-
 /** The stored sync settings, or null when none were ever saved. */
 export function readSyncConfig(ctx: WingPluginContext): WingSyncConfig | null {
   return ctx.getConfig().sync ?? null;

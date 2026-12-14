@@ -23,7 +23,8 @@ import {
   type WingSyncError,
   type WingSyncSubscription,
 } from "../../../src/plugins/wing/wing-sync.js";
-import { syncChangesNeedingConfirm, validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { syncChangesNeedingConfirm } from "../../../src/plugins/wing/wing-show-mode.js";
+import { validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { WingQueueOverflowError, WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 
 type Value = number | string;

@@ -58,21 +58,18 @@ import { ConfigStore, type ScopedConfigStore } from "../../../src/core/config-st
 import { EventBus } from "../../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../../src/core/mcp-gateway-server.js";
 import type { McpPlugin, PluginHealth } from "../../../src/core/plugin.js";
-import {
-  configureBridge,
-  setBridgeProfiles,
-  setBridgeSafes,
-  WingBridge,
-  WingBridgeConfirmRequiredError,
-  WingBridgeShowModeGateError,
-  type BridgeRoutingGateOptions,
-} from "../../../src/plugins/wing/wing-bridge.js";
+import { configureBridge, setBridgeProfiles, setBridgeSafes, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingConfirmRequiredError, WingError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
-import { WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
-import { saveSyncConfig, WingSyncConfirmRequiredError, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-sync-ops.js";
+import {
+  WingBridgeShowModeGateError,
+  WingConfigChangedMeanwhileError,
+  WingSyncShowModeGateError,
+  type BridgeRoutingGateOptions,
+} from "../../../src/plugins/wing/wing-show-mode.js";
+import { saveSyncConfig, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { assertShowModeAllows } from "../../../src/plugins/wing/wing-write.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";

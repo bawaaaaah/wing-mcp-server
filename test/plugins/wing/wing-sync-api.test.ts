@@ -197,7 +197,7 @@ describe("wing sync tools: show mode", () => {
   });
 
   it("names the reasons: peer changed, any scope gained", async () => {
-    const { syncChangesNeedingConfirm } = await import("../../../src/plugins/wing/wing-sync-ops.js");
+    const { syncChangesNeedingConfirm } = await import("../../../src/plugins/wing/wing-show-mode.js");
     const { WingSyncConfigSchema } = await import("../../../src/plugins/wing/wing-config.js");
     const prev = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }], scopes: ["fader"] });
     expect(syncChangesNeedingConfirm(prev, WingSyncConfigSchema.parse({ ...prev, peerHost: " 10.0.0.2 " })), "same peer, spelled differently").to.deep.equal([]);

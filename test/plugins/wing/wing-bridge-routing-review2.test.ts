@@ -13,7 +13,8 @@ import { MacResolver, procNetArpLine, systemArpLookup } from "../../../src/plugi
 import { MAX_SESSIONS_PER_ADDRESS, WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
-import { WingBridge, WingBridgeShowModeGateError, bridgeRoutingChangesNeedingConfirm, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
+import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
+import { WingBridgeShowModeGateError, bridgeRoutingChangesNeedingConfirm } from "../../../src/plugins/wing/wing-show-mode.js";
 import { BridgeProfileSchema, WingConfigSchema, emptyBridgeSafes, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
 import { TOKEN_DATA_REQUEST, TOKEN_DEF_REQUEST, TOKEN_ROOT, encodeFloat, encodeNodeId } from "../../../src/plugins/wing/wing-native-codec.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";

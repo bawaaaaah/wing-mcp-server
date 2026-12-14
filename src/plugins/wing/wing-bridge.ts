@@ -1269,10 +1269,6 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
   return next;
 }
 
-// The routing gate (show mode: moving devices to another console) lives with the other config gates.
-export { bridgeRoutingChangesNeedingConfirm, routingViewOfConfig, WingBridgeShowModeGateError } from "./wing-show-mode.js";
-export type { BridgeRoutingGateOptions, BridgeRoutingView } from "./wing-show-mode.js";
-
 function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
   return {
     host: s.consoleHost.trim().toLowerCase(),
