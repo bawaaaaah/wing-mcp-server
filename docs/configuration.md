@@ -247,7 +247,7 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 
 ### Patch sheet (PDF)
 
-`wing_patch_pdf` (tool) and the dashboard's "Patch PDF" button (`GET /api/plugins/wing/io/patch.pdf?naming=`) render the stage patch from the live console and `boxMap`: an overview page, then one page per box listing its inputs and outputs (stereo pairs and L/R bus outputs are merged). `naming` picks the labels: `io` the input's/output's own name, `channel` (default) the channel's name first then the input's then the output's, `full` input + channel(s) + output. Only table rendering exists so far.
+`wing_patch_pdf` (tool) and the dashboard's "Patch PDF" button (`GET /api/plugins/wing/io/patch.pdf?naming=`) render the stage patch from the live console and `boxMap`: an overview page, then one page per box listing its inputs and outputs (stereo pairs and L/R bus outputs are merged). `naming` picks the labels: `io` the input's/output's own name, `channel` (default) the channel's name first then the input's then the output's, `full` input + channel(s) + output. `render=visual` (the dashboard's default) draws the boxes' fronts in colour; `render=table` is the plain table.
 
 
 | `bridgeEnabled` | `WING_BRIDGE_ENABLED` | `false` | Tablets and OSC apps connect to this server instead of the console: the console sees one connection, and strips marked safe cannot be changed from them. Never reconnects the console when changed. |

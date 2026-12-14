@@ -31,3 +31,6 @@ captures/
 # Editor swap files
 *.swp
 *.swo
+
+# Copy of README.md kept while `npm pack` has rewritten it for the registry page (scripts/readme-for-registry.ts).
+.prepack-readme-backup

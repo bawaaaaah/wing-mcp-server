@@ -7,6 +7,51 @@ It speaks the WING's own OSC control protocol and its binary metering stream, an
 to an MCP client (Claude Desktop, claude.ai, any MCP-capable assistant) as 140 typed tools — plus a
 React dashboard for driving the same functionality by hand.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mixer-dark.png">
+    <img alt="The dashboard's mixer: 40 strips with names, colours, icons, live meters, faders and pan" src="docs/screenshots/mixer-light.png" width="860">
+  </picture>
+</p>
+
+## The dashboard at a glance
+
+The dashboard follows your system's light or dark theme. A page-by-page tour is in the
+[dashboard guide](docs/ui/README.md). Pictures are taken on the simulated console of `npm run fake-wing`.
+
+<table>
+  <tr>
+    <td width="50%">
+      <a href="docs/ui/meters.md"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/meters-dark.png">
+        <img alt="Live RTA and level bars" src="docs/screenshots/meters-light.png">
+      </picture></a>
+      <br><b>Live metering</b> — RTA and a bar per strip, straight from the console's meter stream.
+    </td>
+    <td width="50%">
+      <a href="docs/ui/mixer.md"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mixer-menu-dark.png">
+        <img alt="The strip menu: mute, solo, fader, colour, link to source" src="docs/screenshots/mixer-menu-light.png">
+      </picture></a>
+      <br><b>Right-click a strip</b> — its actions in one menu, with keyboard shortcuts for most of them.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <a href="docs/ui/identity.md"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/identity-dark.png">
+        <img alt="Name, colour and icon of a strip" src="docs/screenshots/identity-light.png">
+      </picture></a>
+      <br><b>Names, colours, icons</b> — the console's own icon grid, and linking a strip to its source.
+    </td>
+    <td width="50%">
+      <a href="docs/ui/patch.md"><img alt="A page of the generated patch sheet: a DL32 with coloured connectors" src="docs/screenshots/patch-pdf-stagebox.png"></a>
+      <br><b>Patch sheet PDF</b> — the stage drawn from the live patch.
+      <a href="docs/examples/patch-demo.pdf">Open a demo PDF</a>.
+    </td>
+  </tr>
+</table>
+
 ## What it does
 
 - **Mixing** — faders, mutes, pan, sends, main assigns, DCAs and mute groups across channels, auxes,
@@ -159,6 +204,9 @@ the faders and mutes you move. Run it next to `npm run dev` with `WING_HOST=127.
 updates can be tried. It is for working on the dashboard, not a model of the console's behaviour.
 It listens on `127.0.0.1` only, so tablets on the LAN never list it as a console;
 `FAKE_WING_HOST=0.0.0.0` opens its metering/native TCP port to the network.
+
+The screenshots of this README and of the [dashboard guide](docs/ui/README.md) are taken on that simulated
+console by `npm run docs:screenshots`; [docs/screenshots.md](docs/screenshots.md) explains how to retake them.
 
 Or a production build:
 

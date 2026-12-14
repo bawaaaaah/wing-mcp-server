@@ -67,8 +67,10 @@
     "docs:gen:wing": "tsx scripts/generate-wing-docs.ts",
     "probe:rta": "tsx scripts/probe-rta-source.ts",
     "fake-wing": "tsx scripts/fake-wing.ts",
+    "docs:screenshots": "tsx scripts/screenshots.ts",
     "wing:capture": "tsx scripts/wing-native-capture.ts",
-    "prepack": "npm run build"
+    "prepack": "npm run build && tsx scripts/readme-for-registry.ts rewrite",
+    "postpack": "tsx scripts/readme-for-registry.ts restore"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",

@@ -174,6 +174,11 @@ export class WingMockServer {
     this.setLeaf(path, kind, value);
   }
 
+  /** Creates or replaces a branch (a node that lists its children when read), e.g. an I/O group's ports. */
+  defineBranch(path: string, children: string[]): void {
+    this.nodes.set(path, { kind: "branch", children });
+  }
+
   /**
    * What a "?"/"#" describe on a matching address answers: one line per parameter, in the console's
    * own format (`"lg lin [-15.0 .. +15.0 dB], 301 steps"`). Later definitions win over earlier ones.

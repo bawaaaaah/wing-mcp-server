@@ -62,8 +62,10 @@ const CHANNEL_ICONS = [
 const CHANNEL_COUNT = 40;
 // The bass comes from the AES50-A stage box and follows its names (`clink`), as a desk patched from
 // a stage box often does: the strips' own names (blank, or stale) are kept but never shown.
-const AES50_LINKED: Record<number, string> = { 11: "", 12: "Bass old" };
+const AES50_LINKED: Record<number, string> = { 11: "", 12: "Bass cab" };
 const AUXES = ["USB 1/2", "USB 3/4", "Playback", "Talkback", "", "", "", ""];
+/** Channels 1..N are patched from the AES50-A stage box (a DL32), the others from the local inputs. */
+const STAGE_BOX_PORTS = 24;
 const AUX_ICONS = [608, 608, 606, 603];
 const BUSES = ["Mon Drums", "Mon Bass", "Mon Gtr", "Mon Keys", "Mon Vox", "IEM 1", "IEM 2", "IEM 3", "Drum Bus", "Vox Bus", "Rev Hall", "Rev Plate", "Delay", "", "Stream L", "Stream R"];
 const MAINS = ["Main LR", "Sub", "Fill", "Lobby"];
@@ -133,7 +135,7 @@ const mock = new WingMockServer({ port: OSC_PORT, discoveryPort: DISCOVERY_PORT,
 const nativeMock = new WingNativeMock({ onWrite: (path, value) => mock.setParam(`/${path}`, value) });
 
 /** Switches, enums and indices are ints on the console; levels, frequencies and times are floats. */
-const INT_KEY = /\/(on|mute|col|icon|clink|knee|repeat|usbstate|in|altin|altsrc|solosafe|inv|\$act\w*|\$activeid|\$dim|\$mono|\$flip|\$srcsolo|\$srcsgrp|\$srcsin)$/;
+const INT_KEY = /\/(on|mute|col|icon|clink|knee|repeat|usbstate|in|altin|altsrc|solosafe|inv|rtasrc|\$act\w*|\$activeid|\$dim|\$mono|\$flip|\$srcsolo|\$srcsgrp|\$srcsin)$/;
 
 function leaf(path: string, value: number | string): void {
   mock.defineLeaf(path, typeof value === "string" ? "s" : INT_KEY.test(path) ? "i" : "f", value);
@@ -166,11 +168,14 @@ for (let n = 1; n <= CHANNEL_COUNT; n++) {
   leaf(`/ch/${n}/tags`, CHANNEL_TAGS[n] ?? "");
   // Click and the pastor's mic stay audible through a solo in place.
   leaf(`/ch/${n}/solosafe`, n === 23 || n === 26 ? 1 : 0);
-  // Patched from the local inputs, which carry the same names — or the AES50-A box, for the bass.
-  block(`/ch/${n}/in/conn`, { grp: linked ? "A" : "LCL", in: n, altgrp: "OFF", altin: 1 });
+  // The band is on the AES50-A stage box (channels 1-24), the rest on the local inputs; either way
+  // the input carries the same name as the channel — except the bass, whose name follows the box.
+  const group = n <= STAGE_BOX_PORTS || linked ? "A" : "LCL";
+  const port = group === "A" ? n : n - STAGE_BOX_PORTS;
+  block(`/ch/${n}/in/conn`, { grp: group, in: port, altgrp: "OFF", altin: 1 });
   leaf(`/ch/${n}/in/set/altsrc`, 0);
-  block(`/io/in/LCL/${n}`, { name: linked ? "" : name, col: color, icon: 0, mute: 0 });
-  if (linked) block(`/io/in/A/${n}`, { name, col: color, icon: CHANNEL_ICONS[n - 1] ?? 0, mute: 0 });
+  if (group === "LCL") block(`/io/in/LCL/${port}`, { name, col: color, icon: 0, mute: 0 });
+  else block(`/io/in/A/${n}`, { name, col: color, icon: linked ? CHANNEL_ICONS[n - 1] ?? 0 : 0, mute: 0 });
   block(`/ch/${n}/eq`, EQ_VALUES);
   block(`/ch/${n}/gate`, { ...GATE_VALUES, on: n <= 8 ? 1 : 0 });
   block(`/ch/${n}/dyn`, { ...DYN_VALUES, on: name ? 1 : 0 });
@@ -274,6 +279,36 @@ mock.defineDescribe(/^\/(ch|aux)\/\d+\/in\/conn$/, [
   `altgrp list [${SOURCE_GROUP_LIST}]`,
   "altin int [1 .. 64]",
 ]);
+
+// The analyser listens to the kick (channel 1), whose pumping the fake RTA draws in the lows.
+leaf("/cfg/rta/rtasrc", 1);
+leaf("/cfg/rta/rtatap", "IN");
+
+// I/O groups (wing-patch.ts, the patch sheet): a group is a branch listing its ports. LCL are the
+// console's own ports, A the AES50-A stage box (the bass comes from it, above). The outputs feed the
+// bus/main taps, so the patch sheet can say "DL32 out 1 = Mon Drums".
+const range = (n: number): string[] => Array.from({ length: n }, (_, i) => String(i + 1));
+mock.defineBranch("/io/in", ["LCL", "A", "B", "C"]);
+mock.defineBranch("/io/in/LCL", range(24));
+mock.defineBranch("/io/in/A", range(48));
+mock.defineBranch("/io/in/B", range(48));
+mock.defineBranch("/io/in/C", range(48));
+mock.defineBranch("/io/out", ["LCL", "A"]);
+mock.defineBranch("/io/out/LCL", range(8));
+mock.defineBranch("/io/out/A", range(48));
+// Monitor wedges and IEMs leave on the stage box (outputs 1-8 = buses 1-8), the PA on the local outputs.
+for (let n = 1; n <= 8; n++) block(`/io/out/A/${n}`, { grp: "BUS", in: n * 2 - 1, mode: "M", lock: 0, name: "", col: 1, icon: 0 });
+block("/io/out/LCL/1", { grp: "MAIN", in: 1, name: "PA L", col: 1, icon: 0 });
+block("/io/out/LCL/2", { grp: "MAIN", in: 2, name: "PA R", col: 1, icon: 0 });
+block("/io/out/LCL/3", { grp: "MAIN", in: 3, name: "Subs", col: 1, icon: 0 });
+block("/io/out/LCL/4", { grp: "MAIN", in: 5, name: "Fills", col: 1, icon: 0 });
+// The tapped strips' names ("$BUS/7" and "/8" are bus 4's left and right).
+BUSES.forEach((name, i) => {
+  for (const side of [1, 2]) leaf(`/io/in/$BUS/${i * 2 + side}/name`, name);
+});
+MAINS.forEach((name, i) => {
+  for (const side of [1, 2]) leaf(`/io/in/$MAIN/${i * 2 + side}/name`, name);
+});
 
 // Scenes: the list is only reachable by describing the parent branch, as on hardware (wing-scenes.ts).
 mock.defineDescribe("/$ctl/lib", [`$scenes list [${SCENES.join(", ")}]`, "$actidx int [0 .. 999]"]);
@@ -406,7 +441,7 @@ function rtaWords(t: number): number[] {
 }
 
 /** The fake console's I/O groups, by size: LCL, AUX, A, B, C (a source/output meter is that many words). */
-const IO_SIZES = { source: [8, 8, 48, 48, 48], output: [8, 8, 48, 48, 48] };
+const IO_SIZES = { source: [24, 8, 48, 48, 48], output: [8, 8, 48, 48, 48] };
 
 function groupWords(type: MeterGroupType, index: number | undefined, t: number): number[] {
   const count = meterGroupWordCount({ type, index }, IO_SIZES) ?? 0;
