@@ -207,7 +207,7 @@ export class WingBridgeOsc {
   private readonly clients = new Map<string, ClientState>();
   private sweepTimer: NodeJS.Timeout | null = null;
   private readonly timers = new Set<NodeJS.Timeout>();
-  private stats = { messagesIn: 0, forwarded: 0, blocked: 0, pushesSent: 0, dropped: 0 };
+  private readonly stats = { messagesIn: 0, forwarded: 0, blocked: 0, pushesSent: 0, dropped: 0 };
   private lastError: string | null = null;
 
   constructor(opts: WingBridgeOscOptions) {

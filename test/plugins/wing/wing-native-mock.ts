@@ -142,7 +142,7 @@ export class WingNativeMock {
   private readonly byPath = new Map<string, MockNode>();
   private server: net.Server | null = null;
   private readonly sessions = new Set<Session>();
-  private salt = new Map<string, number>();
+  private readonly salt = new Map<string, number>();
   /** Every token received on the control channel, by connection number. */
   readonly received: { conn: number; token: NativeToken }[] = [];
   /** Every applied write: path and new value. */

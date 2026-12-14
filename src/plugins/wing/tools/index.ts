@@ -473,7 +473,7 @@ const SHOW_MODE_EXEMPT_TOOLS = new Set([
   "wing_fade_cancel",
 ]);
 
-type ToolConfig = { annotations?: { readOnlyHint?: boolean }; inputSchema?: Record<string, z.ZodTypeAny> };
+type ToolConfig = { annotations?: { readOnlyHint?: boolean }; inputSchema?: Record<string, z.ZodType> };
 
 /**
  * Wraps `server` so every non-read-only tool call runs inside its own journal batch (see

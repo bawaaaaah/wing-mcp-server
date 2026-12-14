@@ -1,0 +1,17 @@
+{
+  // Stricter flags for the files already clean under them; `npm run typecheck:strict`
+  // (tools/typecheck-strict.mjs) fails on an error in one of these files only, since the files
+  // they import are not clean yet. Add a file here once it compiles under these flags.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true
+  },
+  "include": [
+    "src/plugins/wing/wing-sync.ts",
+    "src/plugins/wing/wing-sync-ops.ts",
+    "src/plugins/wing/wing-config.ts",
+    "src/plugins/wing/tools/sync.ts",
+    "src/plugins/wing/http-routes/sync.ts"
+  ]
+}

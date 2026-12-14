@@ -193,7 +193,7 @@ function CurveField({
   const parse = useParseMicCalibration();
   const [choices, setChoices] = useState<{ fileName: string; candidates: MicCalibrationCandidate[] } | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
-  const use = (candidate: MicCalibrationCandidate, fileName: string) => onChange({ sourceFiles: candidate.files, points: candidate.points }, fileName);
+  const applyCandidate = (candidate: MicCalibrationCandidate, fileName: string) => onChange({ sourceFiles: candidate.files, points: candidate.points }, fileName);
 
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -203,7 +203,7 @@ function CurveField({
     setReadError(null);
     try {
       const { candidates } = await parse.mutateAsync({ fileName: file.name, contentBase64: toBase64(await file.arrayBuffer()) });
-      if (candidates.length === 1) use(candidates[0], file.name);
+      if (candidates.length === 1) applyCandidate(candidates[0], file.name);
       else setChoices({ fileName: file.name, candidates });
     } catch (err) {
       setReadError(err instanceof Error ? err.message : String(err));
@@ -234,7 +234,7 @@ function CurveField({
         <select
           value=""
           onChange={(e) => {
-            use(choices.candidates[Number(e.target.value)], choices.fileName);
+            applyCandidate(choices.candidates[Number(e.target.value)], choices.fileName);
             setChoices(null);
           }}
           aria-label="Pick the calibration curve"

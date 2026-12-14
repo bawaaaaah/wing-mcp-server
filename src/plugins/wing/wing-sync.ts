@@ -753,8 +753,8 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private sync: WingSyncConfig | undefined;
   /** Bumped by every configure() that changes the settings: a run that started under older ones re-resolves or stops. */
   private generation = 0;
-  private byA = new Map<string, ResolvedStripSync>();
-  private byB = new Map<string, ResolvedStripSync>();
+  private readonly byA = new Map<string, ResolvedStripSync>();
+  private readonly byB = new Map<string, ResolvedStripSync>();
   private readonly endpoints: Record<SyncSide, WingSyncEndpoint | null> = { A: null, B: null };
   private readonly subscriptions: Partial<Record<SyncSide, { handle: WingSyncSubscription; onChange: (c: WingSyncChange) => void; onGap: () => void }>> = {};
   /**

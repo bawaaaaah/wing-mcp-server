@@ -752,7 +752,7 @@ export class WingOscClient extends EventEmitter {
     };
   }
 
-  private handleMessage = (message: OscMessage, _timeTag?: unknown, info?: OscRemoteInfo): void => {
+  private readonly handleMessage = (message: OscMessage, _timeTag?: unknown, info?: OscRemoteInfo): void => {
     // Before anything else — the mirror included: a datagram that is not from the console is not
     // console traffic, whatever it claims to be.
     if (info && !isFromConsole(this.consoleSources, info.address)) {

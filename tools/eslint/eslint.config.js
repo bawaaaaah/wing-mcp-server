@@ -25,6 +25,7 @@
 
 import stylistic from "@stylistic/eslint-plugin";
 import importX from "eslint-plugin-import-x";
+import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,7 +94,9 @@ export default tseslint.config(
       "@typescript-eslint/naming-convention": "off",
       "@typescript-eslint/no-empty-function": "warn",
       "@typescript-eslint/no-empty-object-type": "warn",
-      "@typescript-eslint/no-explicit-any": "off",
+      "@typescript-eslint/no-explicit-any": "error",
+      "@typescript-eslint/no-deprecated": "error",
+      "@typescript-eslint/prefer-readonly": "error",
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-import-type-side-effects": "error",
       "@typescript-eslint/no-inferrable-types": "off",
@@ -176,6 +179,14 @@ export default tseslint.config(
   {
     files: ["web/src/**/*.ts", "web/src/**/*.tsx"],
     languageOptions: { globals: { ...globals.browser, ...globals.es2021 } },
+    plugins: { "react-hooks": reactHooks },
+    rules: {
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
+      // React 19 deprecated MutableRefObject and FormEvent, still used in four places of the
+      // dashboard: a warning until they are replaced.
+      "@typescript-eslint/no-deprecated": "warn",
+    },
   },
   {
     files: ["test/**/*.ts"],

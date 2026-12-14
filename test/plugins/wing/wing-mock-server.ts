@@ -290,7 +290,7 @@ export class WingMockServer {
 
   // --- OSC message dispatch ---------------------------------------------
 
-  private handleOscMessage = (message: OscMessage, _timeTag: unknown, info: OscRemoteInfo): void => {
+  private readonly handleOscMessage = (message: OscMessage, _timeTag: unknown, info: OscRemoteInfo): void => {
     const address = message.address;
     const args = normalizeArgs(message.args);
 

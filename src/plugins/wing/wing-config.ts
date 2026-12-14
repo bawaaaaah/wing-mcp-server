@@ -176,7 +176,7 @@ const WingSyncConfigObject = z.object({
 });
 
 export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx) => {
-  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
   if (sync.enabled && !sync.peerHost) issue(["peerHost"], "The second console's host is required to enable sync.");
   // An empty list would leave the strip (or every inheriting strip) listed but silently inert.
   if (sync.scopes.length === 0) issue(["scopes"], "At least one scope is required (to stop a strip syncing, use direction off or enabled false).");
@@ -280,25 +280,25 @@ export const WingConfigSchema = z
     for (const field of ["oscPort", "discoveryPort", "meterTcpPort", "meterUdpPort", "bridgeOscPort", "bridgeNativePort"] as const) {
       const value = config[field];
       if (!Number.isInteger(value) || value < 1 || value > 65535) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} must be an integer between 1 and 65535 (got ${value}).` });
+        ctx.addIssue({ code: "custom", path: [field], message: `${field} must be an integer between 1 and 65535 (got ${value}).` });
       }
     }
     if (config.bridgeEnabled) refineBridge(config, ctx);
     const clash = syncPeerHostClash(config.host, config.sync);
-    if (clash) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sync", "peerHost"], message: clash });
+    if (clash) ctx.addIssue({ code: "custom", path: ["sync", "peerHost"], message: clash });
     const ids = new Set<string>();
     for (const [i, profile] of config.bridgeProfiles.entries()) {
-      if (ids.has(profile.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bridgeProfiles", i, "id"], message: `Duplicate profile id "${profile.id}".` });
+      if (ids.has(profile.id)) ctx.addIssue({ code: "custom", path: ["bridgeProfiles", i, "id"], message: `Duplicate profile id "${profile.id}".` });
       ids.add(profile.id);
     }
     if (!config.oscMirrorEnabled) {
       return;
     }
     if (!config.oscMirrorHost) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["oscMirrorHost"], message: "A target host is required to enable the OSC mirror." });
+      ctx.addIssue({ code: "custom", path: ["oscMirrorHost"], message: "A target host is required to enable the OSC mirror." });
     }
     if (!Number.isInteger(config.oscMirrorPort) || config.oscMirrorPort < 1 || config.oscMirrorPort > 65535) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["oscMirrorPort"], message: "A valid port (1..65535) is required to enable the OSC mirror." });
+      ctx.addIssue({ code: "custom", path: ["oscMirrorPort"], message: "A valid port (1..65535) is required to enable the OSC mirror." });
     }
   });
 
@@ -436,7 +436,7 @@ function refineBridge(
   config: { host: string; oscPort: number; discoveryPort: number; meterTcpPort: number; bridgeOsc: boolean; bridgeNative: boolean; bridgeDiscovery: boolean; bridgeOscPort: number; bridgeNativePort: number },
   ctx: z.RefinementCtx,
 ): void {
-  const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
   if (config.bridgeOsc && config.bridgeNative && config.bridgeOscPort === config.bridgeNativePort) {
     issue("bridgeNativePort", "The bridge's OSC and native ports must differ.");
   }

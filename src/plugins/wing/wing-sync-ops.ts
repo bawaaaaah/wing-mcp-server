@@ -169,7 +169,7 @@ export const SYNC_STRIP_REF_SHAPE = {
 /** A strip of console A, its index within the count of its kind. */
 export const SyncStripRefSchema = z.object(SYNC_STRIP_REF_SHAPE).superRefine((ref, ctx) => {
   const max = SYNC_STRIP_COUNTS[ref.kind];
-  if (ref.a > max) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["a"], message: `${ref.kind} index must be 1..${max} (got ${ref.a}).` });
+  if (ref.a > max) ctx.addIssue({ code: "custom", path: ["a"], message: `${ref.kind} index must be 1..${max} (got ${ref.a}).` });
 });
 
 export const SYNC_NOW_SHAPE = {
