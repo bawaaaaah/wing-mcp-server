@@ -395,7 +395,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         </label>
         {dirty && (
           <>
-            <button type="button" className="button--primary" disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
+            <button type="button" className="button--primary" data-pending={configure.isPending || undefined} disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
               Apply
             </button>
             <button
@@ -1173,7 +1173,7 @@ function ProfileEditor({
         </p>
       )}
       <div className="mixer-fade-actions profile-editor__actions">
-        <button type="button" className="button--primary" disabled={save.isPending || !profile.name.trim() || tableMissing} onClick={submit}>
+        <button type="button" className="button--primary" data-pending={save.isPending || undefined} disabled={save.isPending || !profile.name.trim() || tableMissing} onClick={submit}>
           Save profile
         </button>
         <button type="button" onClick={onDone}>

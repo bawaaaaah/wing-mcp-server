@@ -490,6 +490,9 @@ export function WingSyncTab(): JSX.Element {
       : liveToggleLine(liveState, turningOn) ??
         notice ??
         (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : tail);
+  // Quiet confirmation when nothing else is worth saying: the line is never blank while Live sync is on.
+  // Shown, not announced: it would only repeat what the switch already says.
+  const idleLine = liveOn && !alert && problems.length === 0 && !lineText ? "Live sync is on." : "";
   const announce =
     problems.length > 0 && first
       ? `${problems.length === 1 ? "1 problem" : `${problems.length} problems`}: ${first.message}`
@@ -591,10 +594,10 @@ export function WingSyncTab(): JSX.Element {
               {problems.length > 1 && <span className="sync-bar__more">+{problems.length - 1} more</span>}
             </p>
           )}
-          {!alert && problems.length === 0 && lineText && (
-            <p title={lineText}>
+          {!alert && problems.length === 0 && (lineText || idleLine) && (
+            <p title={lineText || idleLine}>
               {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
-              <span className="sync-bar__text">{lineText}</span>
+              <span className="sync-bar__text">{lineText || idleLine}</span>
             </p>
           )}
         </div>
@@ -628,7 +631,7 @@ export function WingSyncTab(): JSX.Element {
           <span className="sync-actions__spacer" />
           <button
             type="button"
-            className={emphasiseCompare ? "button--primary" : undefined}
+            className={emphasiseCompare ? "button--primary sync-actions__compare" : "sync-actions__compare"}
             aria-disabled={!canAct || compare.isPending}
             onClick={() => {
               if (!canAct || compare.isPending) return;

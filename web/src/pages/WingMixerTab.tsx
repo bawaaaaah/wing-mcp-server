@@ -1615,6 +1615,7 @@ function DynamicsLiveCard({
               <>
                 <button
                   className="button--primary dyn-live__run"
+                  data-pending
                   onClick={() =>
                     autoCompress.mutate({
                       kind,
@@ -1679,6 +1680,7 @@ function DynamicsLiveCard({
               <>
                 <button
                   className="button--primary dyn-live__run"
+                  data-pending
                   onClick={() =>
                     autoGate.mutate({
                       kind,

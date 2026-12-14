@@ -41,14 +41,14 @@ export function twoTables(status: RoutingStatus): boolean {
 
 /** "console B" in a server message, as the page names it everywhere else: "Console B". */
 export function normalizeConsoleNames(text: string): string {
-  return text.replace(/\bconsole ([AB])\b/g, "Console $1");
+  return text.replace(/\bconsole ([AB])\b/gi, (_all, id: string) => `Console ${id.toUpperCase()}`);
 }
 
 /** A server's reason for operator text: no config keys like "(sync.peerHost)", console names normalised, one short line. */
 export function cleanDetail(text: string, max = 80): string {
-  const clean = normalizeConsoleNames(text)
-    .replace(/\s*\((?:[a-z]+\.[A-Za-z.]+)\)/g, "")
-    .replace(/\s+/g, " ")
+  // Whitespace first (one pass, linear), so nothing below backtracks over a long run of it.
+  const clean = normalizeConsoleNames(text.replace(/\s+/g, " ").trim())
+    .replace(/ ?\((?:[a-z]+\.[A-Za-z.]+)\)/g, "")
     .trim();
   if (clean.length <= max) return clean;
   // Cut at a word, and never inside an opened parenthesis.
@@ -161,13 +161,15 @@ export function routingProblemText(p: RoutingProblem): string {
 }
 
 /** The raw refusal ("routed to console B, which is not configured (no sync peer host)") in a few words. */
-export function shortRouteError(error: string): string {
-  const id = /console ([AB])/i.exec(error)?.[1]?.toUpperCase();
+export function shortRouteError(raw: string): string {
+  const error = raw.replace(/\s+/g, " ").trim();
+  const id = /console ([AB])\b/i.exec(error)?.[1]?.toUpperCase();
   if (/MAC address unknown/i.test(error)) return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
   if (/not configured|no .*host/i.test(error)) return `Refused: Console ${id ?? "B"} has no address`;
-  // "routed to console B, which did not answer": drop the prefix only when what is left stands alone.
-  const rest = error.replace(/^routed to console [AB][,:]? ?/i, "");
-  const text = normalizeConsoleNames(/^which\b/i.test(rest) ? error : rest);
+  // "routed to console B, handshake failed": drop the prefix only when what is left stands alone (not empty,
+  // not a clause that continues the prefix: "which did not answer", "and ...").
+  const rest = error.replace(/^routed to console [AB]\b[,:;]? ?/i, "");
+  const text = normalizeConsoleNames(rest === "" || /^(?:which|whose|that|and|but)\b/i.test(rest) ? error : rest);
   return `Refused: ${text.length > 80 ? `${text.slice(0, 79)}…` : text}`;
 }
 

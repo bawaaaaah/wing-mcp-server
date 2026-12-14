@@ -63,6 +63,17 @@ describe("bridge tables (two consoles)", () => {
     // The prefix goes only when the rest stands alone: never "Refused: which did not answer".
     expect(shortRouteError("routed to console B, which did not answer")).to.equal("Refused: routed to Console B, which did not answer");
     expect(shortRouteError("routed to console B: socket closed")).to.equal("Refused: socket closed");
+    expect(shortRouteError("routed to console B,")).to.equal("Refused: routed to Console B,");
+    expect(shortRouteError("routed to console B")).to.equal("Refused: routed to Console B");
+    expect(shortRouteError("routed to console B,   which   did not answer")).to.equal("Refused: routed to Console B, which did not answer");
+    expect(shortRouteError("routed to console B and then nothing")).to.equal("Refused: routed to Console B and then nothing");
+    expect(shortRouteError("routed to console Backup: refused")).to.equal("Refused: routed to console Backup: refused");
+    expect(shortRouteError("Routed to Console a; handshake failed")).to.equal("Refused: handshake failed");
+    expect(shortRouteError("routed to console B, connect ETIMEDOUT " + "x".repeat(100))).to.have.length(9 + 80).and.to.match(/…$/);
+    const t0 = Date.now();
+    shortRouteError("routed to console B," + " ".repeat(200000) + "x");
+    cleanDetail("a" + " ".repeat(200000) + "(b");
+    expect(Date.now() - t0).to.be.below(500);
     expect(shortRouteError("routed to console A, handshake failed")).to.equal("Refused: handshake failed");
     expect(shortRouteError("routed to console B: MAC address unknown (no ARP entry)")).to.match(/^Refused: MAC unknown here.*Key that profile on IP\.$/);
     const longDetail = routingProblemText({ console: "B", kind: "unreachable", profiles: ["A1", "A2", "A3", "A4", "A5"], isDefault: false, detail: "x".repeat(120) });

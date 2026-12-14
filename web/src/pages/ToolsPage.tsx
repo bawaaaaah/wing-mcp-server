@@ -319,7 +319,7 @@ export function ToolsPage(): JSX.Element {
             <button type="button" disabled={mutation.isPending} onClick={reset}>
               Reset
             </button>
-            <button type="button" className="button--primary" disabled={mutation.isPending} onClick={save}>
+            <button type="button" className="button--primary" data-pending={mutation.isPending || undefined} disabled={mutation.isPending} onClick={save}>
               {mutation.isPending ? "Saving..." : "Save"}
             </button>
           </div>

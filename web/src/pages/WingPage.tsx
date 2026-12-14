@@ -695,7 +695,7 @@ function WingPresetsTab() {
         <span>Overwrite a preset with the same name</span>
       </label>
       </div>
-      <button className="button--primary form-stack__submit" disabled={!name || parsedIndices.length === 0 || savePreset.isPending} onClick={handleSave}>
+      <button className="button--primary form-stack__submit" data-pending={savePreset.isPending || undefined} disabled={!name || parsedIndices.length === 0 || savePreset.isPending} onClick={handleSave}>
         Save preset
       </button>
       {savePreset.isError && <p className="error">{(savePreset.error as Error).message}</p>}

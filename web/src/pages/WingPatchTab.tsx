@@ -851,7 +851,7 @@ export function WingPatchTab(): JSX.Element {
             <input type="checkbox" checked={consolePage} onChange={(e) => chooseConsolePage(e.target.checked)} aria-label="Include the console's ports page in the PDF" />
             <span>Console ports page</span>
           </label>
-          <button type="button" className="button--primary patch-toolbar__end" data-focus="generate" onClick={() => void generate()} disabled={busy}>
+          <button type="button" className="button--primary patch-toolbar__end" data-focus="generate" data-pending={busy || undefined} onClick={() => void generate()} disabled={busy}>
             {busy ? "Generating..." : dirty ? "Generate PDF (saved boxes)" : "Generate PDF"}
           </button>
         </div>
@@ -909,7 +909,7 @@ export function WingPatchTab(): JSX.Element {
                 {saveBlockedBy}
               </span>
             )}
-            <button type="button" className="button--primary" disabled={invalid || saveBoxes.isPending || savePreset.isPending || !dirty} onClick={saveAll} aria-describedby={saveBlockedBy ? "patch-save-why" : undefined}>
+            <button type="button" className="button--primary" data-pending={saveBoxes.isPending || savePreset.isPending || undefined} disabled={invalid || saveBoxes.isPending || savePreset.isPending || !dirty} onClick={saveAll} aria-describedby={saveBlockedBy ? "patch-save-why" : undefined}>
               {saveBoxes.isPending ? "Saving..." : "Save boxes"}
             </button>
             {dirty && (
