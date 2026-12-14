@@ -9,7 +9,7 @@ import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-br
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
-import { WingValueError } from "./wing-errors.js";
+import { WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
@@ -1337,10 +1337,10 @@ export function bridgeRoutingChangesNeedingConfirm(
 }
 
 /** A routing change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
-export class WingBridgeConfirmRequiredError extends WingValueError {
-  constructor(readonly reasons: string[]) {
+export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
+  constructor(reasons: string[]) {
     const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
-    super(`Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`);
+    super(`Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`, reasons);
   }
 }
 

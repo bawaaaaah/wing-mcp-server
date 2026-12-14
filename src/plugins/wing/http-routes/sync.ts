@@ -15,7 +15,6 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
-import { WingValueError } from "../wing-errors.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import {
   describeSyncIssues,
@@ -25,8 +24,8 @@ import {
   saveSyncConfig,
   SYNC_NOW_SHAPE,
   syncConfigFromBody,
-  WingSyncConfirmRequiredError,
 } from "../wing-sync-ops.js";
+import { respond } from "./shared.js";
 
 const SyncNowBody = z.object(SYNC_NOW_SHAPE);
 
@@ -44,16 +43,11 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
     const body: unknown = req.body;
     const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
     const { confirm, ...fields } = isObject ? (body as Record<string, unknown>) : {};
-    try {
-      const candidate = syncConfigFromBody(ctx, isObject ? fields : body);
-      res.json({ config: await saveSyncConfig(ctx, candidate, { confirm: confirm === true }) });
-    } catch (err) {
-      if (err instanceof WingSyncConfirmRequiredError) {
-        res.status(403).json({ error: err.message, reasons: err.reasons });
-        return;
-      }
-      res.status(err instanceof WingValueError ? 400 : 500).json({ error: err instanceof Error ? err.message : String(err) });
-    }
+    await respond(
+      res,
+      async () => ({ config: await saveSyncConfig(ctx, syncConfigFromBody(ctx, isObject ? fields : body), { confirm: confirm === true }) }),
+      { valueStatus: 400, otherStatus: 500 },
+    );
   });
 
   router.post("/sync/now", express.json(), async (req: Request, res: Response) => {
@@ -67,10 +61,6 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
       res.status(403).json({ error: "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true)." });
       return;
     }
-    try {
-      res.json(await runSyncNow(ctx, body, false));
-    } catch (err) {
-      res.status(err instanceof WingValueError ? 422 : 502).json({ error: err instanceof Error ? err.message : String(err) });
-    }
+    await respond(res, () => runSyncNow(ctx, body, false));
   });
 }

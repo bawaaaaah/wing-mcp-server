@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, syncPeerHostClash } from "./wing-config.js";
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
-import { WingValueError } from "./wing-errors.js";
+import { WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import type { WingPluginContext } from "./wing-plugin.js";
 import { listSyncedStrips, type WingSyncReport, type WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
@@ -65,12 +65,13 @@ export function syncChangesNeedingConfirm(
 }
 
 /** A sync change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
-export class WingSyncConfirmRequiredError extends WingValueError {
-  constructor(readonly reasons: string[]) {
+export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
+  constructor(reasons: string[]) {
     const shown = reasons.slice(0, 5).join("; ") + (reasons.length > 5 ? `; … ${reasons.length - 5} more` : "");
     super(
       `Show mode is on and this sync change makes one console follow the other live (${shown}). ` +
         "Confirm with the operator, then send it again with confirm: true.",
+      reasons,
     );
   }
 }
@@ -146,7 +147,13 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
     const reasons = [...syncChangesNeedingConfirm(readSyncConfig(ctx), next), ...bridgeRoutingChangesNeedingConfirm(ctx.getConfig(), { ...ctx.getConfig(), sync: next }, () => ctx.bridge.routingGate())];
     if (reasons.length > 0) throw new WingSyncConfirmRequiredError(reasons);
   }
-  await ctx.updateConfig({ sync: next }, { bridgeConfirmed: true });
+  try {
+    await ctx.updateConfig({ sync: next }, { bridgeConfirmed: true });
+  } catch (err) {
+    // The whole plugin config refusing it (a rule across sections): a value error, like the bridge's.
+    if (err instanceof z.ZodError) throw new WingValueError(describeSyncIssues(err));
+    throw err;
+  }
   return next;
 }
 

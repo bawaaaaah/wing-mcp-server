@@ -25,6 +25,19 @@ export class WingQueueWaitTimeoutError extends WingTimeoutError {}
 export class WingValueError extends WingError {}
 
 /**
+ * A change show mode refuses without `confirm: true`; `reasons` lists what it would do. The
+ * dashboard routes answer it with 403 and the reasons.
+ */
+export class WingConfirmRequiredError extends WingValueError {
+  constructor(
+    message: string,
+    readonly reasons: string[],
+  ) {
+    super(message);
+  }
+}
+
+/**
  * The console replied to a bulk-set with a non-OK ack status. Carries the
  * raw ack string (e.g. "NODE NOT FOUND", "VALUE ERROR") for diagnostics.
  */

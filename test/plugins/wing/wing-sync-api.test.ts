@@ -336,6 +336,16 @@ describe("wing sync routes", () => {
     expect(rig.config().sync).to.deep.equal(saved);
   });
 
+  it("PUT /sync/config answers 400 with the issues when the plugin config refuses the change", async () => {
+    await start(false);
+    (rig.ctx as { updateConfig: unknown }).updateConfig = async () => {
+      throw new z.ZodError([{ code: "custom", path: ["sync", "peerHost"], message: "refused by the whole config", input: undefined }]);
+    };
+    const res = await send("PUT", "/sync/config", syncBody());
+    expect(res.status).to.equal(400);
+    expect(res.body.error).to.equal("sync.peerHost: refused by the whole config");
+  });
+
   it("POST /sync/now refuses a strip index past its kind's count", async () => {
     await start(false);
     expect((await send("POST", "/sync/now", { dryRun: true, strips: [{ kind: "aux", a: 9 }] })).status).to.equal(400);

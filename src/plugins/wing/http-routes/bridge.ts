@@ -10,27 +10,12 @@ import {
   configureBridge,
   setBridgeProfiles,
   setBridgeSafes,
-  WingBridgeConfirmRequiredError,
   type BridgeProfilesMode,
   type BridgeSafesMode,
-  type BridgeStatus,
 } from "../wing-bridge.js";
 import { BridgeProfileSchema } from "../wing-config.js";
-import { WingValueError } from "../wing-errors.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { parseBodyOr400 } from "./shared.js";
-
-async function respond(res: Response, run: () => Promise<BridgeStatus>): Promise<void> {
-  try {
-    res.json(await run());
-  } catch (err) {
-    if (err instanceof WingBridgeConfirmRequiredError) {
-      res.status(403).json({ error: err.message, reasons: err.reasons });
-      return;
-    }
-    res.status(err instanceof WingValueError ? 422 : 502).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-}
+import { parseBodyOr400, respond } from "./shared.js";
 
 /** `confirm` for show mode: in the body (`confirm: true`) or the query (`?confirm=1`). */
 function confirmed(req: Request): boolean {
