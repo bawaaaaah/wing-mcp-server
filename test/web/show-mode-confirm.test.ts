@@ -1,5 +1,6 @@
 import { expect } from "chai";
-import { sendWithShowModeConfirm, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
+import { ApiError, errorReasons } from "../../web/src/api/api-error.js";
+import { sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
 
 describe("show mode's question (Bridge and Sync tabs): a change refused with 403", () => {
   /** Show mode's refusal, as the fake server throws it. */
@@ -103,5 +104,34 @@ describe("show mode's question (Bridge and Sync tabs): a change refused with 403
       questions: [{ reasons: MOVED, afterConfirm: false }],
       resets: 1,
     });
+  });
+});
+
+describe("show mode's question: only show mode's 403 is one (showModeReasonsOf, the tabs' refusalOf)", () => {
+  /** The ApiError the client throws for a response `status` with `body` (client.ts: failure(status, …, errorReasons(body))). */
+  const thrown = (status: number, body: unknown): ApiError => new ApiError("refused", status, errorReasons(body));
+
+  it("a 403 with show mode's `reasons` list is a question with those reasons (an empty list too)", () => {
+    const err = thrown(403, { error: "Show mode is on", reasons: ["default console A -> B", 7] });
+    expect(err.reasons).to.deep.equal(["default console A -> B"]);
+    expect(showModeReasonsOf(err)).to.deep.equal(["default console A -> B"]);
+    expect(showModeReasonsOf(thrown(403, { error: "Show mode is on", reasons: [] }))).to.deep.equal([]);
+  });
+
+  it("a 403 without one (a token without the right, a proxy) is an error to show, not a question", () => {
+    const err = thrown(403, { error: "Forbidden" });
+    expect(err.reasons).to.equal(null);
+    expect(showModeReasonsOf(err)).to.equal(null);
+    expect(showModeReasonsOf(thrown(403, "<html>Forbidden</html>"))).to.equal(null);
+    expect(showModeReasonsOf(thrown(403, { error: "Forbidden", reasons: "not a list" }))).to.equal(null);
+    expect(showModeReasonsOf(new ApiError("Forbidden", 403))).to.equal(null);
+  });
+
+  it("any other status, or anything but an error from the client, is never a question", () => {
+    expect(showModeReasonsOf(thrown(400, { error: "bad", reasons: ["x"] }))).to.equal(null);
+    expect(showModeReasonsOf(new ApiError("server", 500, ["x"]))).to.equal(null);
+    expect(showModeReasonsOf(new Error("boom"))).to.equal(null);
+    expect(showModeReasonsOf(null)).to.equal(null);
+    expect(showModeReasonsOf("403")).to.equal(null);
   });
 });

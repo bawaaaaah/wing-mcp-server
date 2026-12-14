@@ -13,7 +13,6 @@ import {
   type WingSyncStrip,
   type WingSyncStripStatus,
 } from "../api/queries.js";
-import { ApiError } from "../api/client.js";
 import { SyncPreviewDialog, type SyncPreviewOutcome, type SyncPreviewRequest } from "./SyncPreviewDialog.js";
 import {
   ADVANCED_SCOPES,
@@ -70,7 +69,7 @@ import {
   type LiveToggleEvent,
   type LiveToggleState,
 } from "./sync-model.js";
-import { sendWithShowModeConfirm } from "./show-mode-confirm.js";
+import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 
 const EMPTY_CONFIG: WingSyncConfig = {
@@ -251,7 +250,7 @@ export function WingSyncTab(): JSX.Element {
     const outcome = await sendWithShowModeConfirm({
       confirmed,
       send: (withConfirm) => mutation.mutateAsync({ config, confirm: withConfirm }),
-      refusalOf: (err) => (err instanceof ApiError && err.status === 403 ? err.reasons : null),
+      refusalOf: showModeReasonsOf,
       reset: () => mutation.reset(),
       ask: async ({ reasons, afterConfirm }) => {
         // The operator already hit the panic OFF: it must not wait behind a question about this save.

@@ -1,18 +1,8 @@
 import { clearToken, getToken } from "../auth/token-store.js";
+import { ApiError, errorMessage, errorReasons, readableError } from "./api-error.js";
 import { liveConnection, LiveRequestError, type LiveResponse } from "./liveSocket.js";
 
-export class ApiError extends Error {
-  readonly status: number;
-  /** The `reasons` list a route answered with (sync's 403 names why it needs a confirmation). */
-  readonly reasons: readonly string[];
-
-  constructor(message: string, status: number, reasons: readonly string[] = []) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.reasons = reasons;
-  }
-}
+export { ApiError, readableError };
 
 /**
  * Every dashboard API call goes through here. While the live control connection is open, a JSON
@@ -60,28 +50,8 @@ async function tryOverLiveConnection(path: string, opts: RequestInit): Promise<L
   }
 }
 
-/**
- * A server error as it reads to someone at the desk: without the exception's class name the route
- * stringified ("WingTimeoutError: …"), and an OSC timeout said plainly.
- */
-export function readableError(message: string): string {
-  const text = message.replace(/^(?:Wing\w*Error|Error):\s*/, "");
-  return /OSC request timed out/i.test(text) ? "The console did not answer in time." : text;
-}
-
-/** The `error` a route answered with, when its body carries one. */
-function errorMessage(body: unknown): string {
-  return body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : "";
-}
-
-/** The `reasons` strings of an error body, when it carries any. */
-function errorReasons(body: unknown): string[] {
-  const reasons = body && typeof body === "object" ? (body as { reasons?: unknown }).reasons : undefined;
-  return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : [];
-}
-
 /** A failed response as an ApiError; a 401 also signs the browser out (the token is no longer good). */
-function failure(status: number, message: string, reasons: string[] = []): ApiError {
+function failure(status: number, message: string, reasons: string[] | null = null): ApiError {
   if (status === 401) clearToken();
   return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, reasons);
 }
@@ -100,7 +70,7 @@ async function authorizedFetch(path: string, opts: RequestInit): Promise<Respons
   const response = await fetch(path, { ...opts, headers });
   if (!response.ok) {
     let message = "";
-    let reasons: string[] = [];
+    let reasons: string[] | null = null;
     try {
       const body: unknown = await response.json();
       message = errorMessage(body);

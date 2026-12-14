@@ -13,6 +13,17 @@ export interface ShowModeRefusal {
   afterConfirm: boolean;
 }
 
+/**
+ * Show mode's refusal in an error the API client threw (ApiError): the reasons of a 403 whose body
+ * carried a `reasons` list, which show mode's always does (maybe empty). Null for anything else: a
+ * 403 without one (a token without the right, a proxy) is an error to show, not a question to ask.
+ */
+export function showModeReasonsOf(err: unknown): readonly string[] | null {
+  if (typeof err !== "object" || err === null) return null;
+  const { status, reasons } = err as { status?: unknown; reasons?: unknown };
+  return status === 403 && Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : null;
+}
+
 /** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */
 export type ShowModeSendOutcome = "saved" | "declined" | "failed";
 

@@ -173,8 +173,9 @@ sync settings, console B, the bridge's routing, show mode) makes it answer `403`
 reason it has now, even when they read as before (the same words can stand for another effect:
 another console B, more devices routed to it): review it against the current settings, then send it
 again. A save that changed nothing they read (the box map, the safes, a name) does not. The Sync tab
-shows the reasons of any `403` and asks: it never sends a change again with `confirm: true` before
-the operator has answered them, after a `confirm: true` of its own included.
+shows the reasons of show mode's `403` and asks: it never sends a change again with `confirm: true`
+before the operator has answered them, after a `confirm: true` of its own included. A `403` without
+a `reasons` list (a token without the right, a proxy) is an error, shown as one, never a question.
 
 Turning sync off is never refused, in show mode or not, confirmed or not: it turns off the sync
 settings in force when it applies (saved after it was sent included), everything else kept, and

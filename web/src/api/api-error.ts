@@ -1,0 +1,38 @@
+// The dashboard API's error and what it reads of an error body, apart from the transport (client.ts,
+// which needs a browser) so that Node tests can load them.
+
+export class ApiError extends Error {
+  readonly status: number;
+  /**
+   * The `reasons` list a route answered with (show mode's 403 names why it needs a confirmation);
+   * null when the body carried none (any other error, a 403 from anything but show mode included).
+   */
+  readonly reasons: readonly string[] | null;
+
+  constructor(message: string, status: number, reasons: readonly string[] | null = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.reasons = reasons;
+  }
+}
+
+/**
+ * A server error as it reads to someone at the desk: without the exception's class name the route
+ * stringified ("WingTimeoutError: …"), and an OSC timeout said plainly.
+ */
+export function readableError(message: string): string {
+  const text = message.replace(/^(?:Wing\w*Error|Error):\s*/, "");
+  return /OSC request timed out/i.test(text) ? "The console did not answer in time." : text;
+}
+
+/** The `error` a route answered with, when its body carries one. */
+export function errorMessage(body: unknown): string {
+  return body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : "";
+}
+
+/** The `reasons` strings of an error body; null when it carries no such list (show mode's 403 always does). */
+export function errorReasons(body: unknown): string[] | null {
+  const reasons = body && typeof body === "object" ? (body as { reasons?: unknown }).reasons : undefined;
+  return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : null;
+}

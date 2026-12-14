@@ -220,7 +220,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   again: it never sends the change again on the confirmation given for what it did before. It asks
   the same way when a change it sent without `confirm` is refused (show mode turned on since the page
   read the config), even after the tab's own question: a change goes again with `confirm: true` only
-  once the operator has answered the server's reasons.
+  once the operator has answered the server's reasons. Its "Turn bridge on" button asks only then (the
+  bridge turned on with another routing than it last ran with). A `403` without a `reasons` list (a
+  token without the right, a proxy) is an error, shown as one, never a question.
 - **Status.** `wing_bridge_status`, `GET /api/plugins/wing/bridge` and the Bridge tab list each client's
   table (and why it is refused, if it is), and per table: its address, profiles, clients, native link,
   node map and safes state. A table's native `lastError` is the last failure of its connection and is

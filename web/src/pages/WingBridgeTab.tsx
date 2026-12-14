@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useRef, useState, type JSX } from "react";
-import { ApiError } from "../api/client.js";
 import {
   useBridgeStatus,
   usePluginConfig,
@@ -34,7 +33,7 @@ import {
   twoTables,
   consoleNotice,
 } from "./bridge-tables.js";
-import { sendWithShowModeConfirm } from "./show-mode-confirm.js";
+import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
 
 /** The profile the editor opens on: a new one (`isNew`, possibly from a connected app) or an existing one. */
 interface Draft {
@@ -94,13 +93,14 @@ function useShowMode(): boolean {
 }
 
 /**
- * A routing change (default console, a profile's console, a profile removed): the operator is asked
- * first (`ask`: what moves and how many connected apps), then it is sent, with `confirm: true` when
- * show mode is on. When the server answers 403 all the same, its reasons are shown and the operator
+ * A routing change (default console, a profile's console, a profile removed, the bridge turned on):
+ * the operator is asked first when the page knows what moves (`ask`: what moves and how many
+ * connected apps), then it is sent, with `confirm: true` when show mode is on and the operator said
+ * yes. When the server answers show mode's 403 all the same, its reasons are shown and the operator
  * asked again, whatever the page asked before: show mode turned on since the config was read, or the
- * settings the change depends on changed after it was confirmed (see sendWithShowModeConfirm). The
+ * settings the change depends on changed after it was confirmed (see sendWithShowModeConfirm). That
  * 403 is a question, not an error, so the mutation is reset and nothing stays on screen after a
- * Cancel.
+ * Cancel. A 403 without show mode's reasons (a token without the right) is an error, shown as one.
  */
 async function confirmAndSend(
   confirm: AskConfirm,
@@ -111,22 +111,30 @@ async function confirmAndSend(
     confirmed: opts.ask !== undefined && opts.showMode,
     send: opts.send,
     reset: opts.reset,
-    refusalOf: (err) => (err instanceof ApiError && err.status === 403 ? (err.reasons.length > 0 ? err.reasons : [err.message]) : null),
-    ask: ({ reasons, afterConfirm }) =>
-      confirm({
+    refusalOf: showModeReasonsOf,
+    ask: ({ reasons, afterConfirm }) => {
+      // As the operator reads them, each once (two reasons may read the same once the console names are said).
+      const shown = [...new Set(reasons.map(normalizeConsoleNames))];
+      return confirm({
         title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
         message: (
           <>
             <p>
               {afterConfirm
-                ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
-                : "Show mode is on. This change moves devices to another console:"}
+                ? shown.length > 0
+                  ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
+                  : "Show mode is on, and the settings this change depends on changed after it was confirmed: it needs a new confirmation."
+                : shown.length > 0
+                  ? "Show mode is on. This change moves devices to another console:"
+                  : "Show mode is on. This change needs your confirmation."}
             </p>
-            <ul>
-              {reasons.map((reason) => (
-                <li key={reason}>{normalizeConsoleNames(reason)}</li>
-              ))}
-            </ul>
+            {shown.length > 0 && (
+              <ul>
+                {shown.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            )}
             <p>
               {opts.apps === 0
                 ? "No connected app is affected."
@@ -138,7 +146,8 @@ async function confirmAndSend(
         ),
         confirmLabel: "Confirm and save",
         danger: true,
-      }),
+      });
+    },
   });
   return outcome === "saved";
 }
@@ -228,6 +237,7 @@ function RoutingBanner({ status }: { status: BridgeStatus }) {
 
 function BridgeStatusCard({ status }: { status: BridgeStatus }) {
   const configure = useConfigureBridge();
+  const confirm = useConfirm();
   const [port, setPort] = useState(String(status.osc?.port ?? 2223));
   const listening = status.osc?.listening ?? false;
   const pill = !status.enabled ? "" : listening ? " status-pill--ok" : " status-pill--error";
@@ -249,7 +259,21 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
         it on its own network, VLAN or behind a firewall.
       </p>
       <div className="mixer-fade-actions">
-        <button type="button" disabled={configure.isPending} onClick={() => configure.mutate({ enabled: !status.enabled })}>
+        <button
+          type="button"
+          disabled={configure.isPending}
+          onClick={() => {
+            const enabled = !status.enabled;
+            // Turning it on can move devices (another routing than the one it last ran with): in show mode the
+            // server asks, and only its 403 does (nothing is asked up front), so it goes through show mode's question.
+            void confirmAndSend(confirm, {
+              showMode: false,
+              apps: status.clients.length,
+              send: (confirmed) => configure.mutateAsync({ enabled, ...(confirmed ? { confirm: true } : {}) }),
+              reset: configure.reset,
+            });
+          }}
+        >
           {status.enabled ? "Turn bridge off" : "Turn bridge on"}
         </button>
         <div className="bridge-port-group">
