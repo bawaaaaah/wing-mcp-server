@@ -120,7 +120,8 @@ export class WingMeterClient extends EventEmitter {
   }
 
   /**
-   * Connects: the TCP control connection, then the UDP listen port. Rejects when that fails, except
+   * Connects: the TCP control connection, then the UDP listen port, then the subscription asked so
+   * far (see subscribe()). Rejects when that fails (the reconnect loop then keeps trying), except
    * when disconnect() cut it short: it then resolves without connecting, as the owner asked last (a
    * subscribe() chained on it subscribes nothing, see subscribe()).
    */
@@ -165,6 +166,9 @@ export class WingMeterClient extends EventEmitter {
     // The port actually bound: the configured one, or the one the OS picked for port 0.
     const bound = this.udpSocket?.address().port ?? this.udpListenPort;
     this.writeChannelPayload(encodeUdpPortAnnouncement(bound));
+    // What subscribe() was asked, on this connection too: asked before it (or before a connect that
+    // failed, the reconnect loop's), or on the one before it (a reconnect).
+    if (this.lastRequests) await this.subscribe(this.lastRequests);
     this.clearReconnectStableTimer();
     this.reconnectStableTimer = setTimeout(() => {
       this.reconnectStableTimer = null;
@@ -329,9 +333,14 @@ export class WingMeterClient extends EventEmitter {
     }
   }
 
+  /**
+   * Subscribes `requests`: now when connected, and on every connection made later (connect(), the
+   * reconnect loop's), so it may be called before connect() or after one that failed. Kept until
+   * unsubscribe() or disconnect().
+   */
   async subscribe(requests: MeterRequest[]): Promise<void> {
-    // After disconnect() (a subscribe chained on a connect it cut short): its keepalive timer would
-    // run forever, on a client nobody connects again.
+    // After disconnect() (a subscribe chained on a connect it cut short): nobody connects this client
+    // again, and nothing should be kept for it.
     if (this.explicitlyDisconnected) return;
     this.lastRequests = requests;
     this.flattenedGroups = flattenRequests(requests);
@@ -342,7 +351,8 @@ export class WingMeterClient extends EventEmitter {
     // dead code: the id never changed, so a stale packet always matched.
     this.reportId = crypto.randomInt(0, 2 ** 32);
     this.writeSubscription();
-    this.startKeepalive();
+    // Without a connection there is nothing to keep alive: the next connection subscribes again.
+    if (this.tcpSocket) this.startKeepalive();
   }
 
   /**
@@ -529,10 +539,7 @@ export class WingMeterClient extends EventEmitter {
     }
     this.emit("status", "reconnecting" satisfies WingMeterClientStatus);
     try {
-      await this.connect();
-      if (this.lastRequests) {
-        await this.subscribe(this.lastRequests);
-      }
+      await this.connect(); // subscribes what was asked (see doConnect)
     } catch (err) {
       this.emitError(err);
       this.scheduleReconnect();

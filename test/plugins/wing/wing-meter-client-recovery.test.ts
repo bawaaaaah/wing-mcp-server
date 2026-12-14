@@ -9,9 +9,12 @@
 import { expect } from "chai";
 import dgram from "node:dgram";
 import net from "node:net";
+import { EventBus } from "../../../src/core/event-bus.js";
 import { WingMeterClient } from "../../../src/plugins/wing/wing-meter-client.js";
 import { WingChannelDemuxer } from "../../../src/plugins/wing/wing-meter-protocol.js";
+import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
+import { WingMockServer } from "./wing-mock-server.js";
 
 async function waitFor(condition: () => boolean, timeoutMs = 3000, intervalMs = 20): Promise<void> {
   const start = Date.now();
@@ -314,27 +317,137 @@ describe("WingMeterClient disconnect() during a connect", () => {
     }
   });
 
-  it("a listen port another program holds: the connection is dropped and tried again, not left connected and deaf", async () => {
-    const server = await acceptingServer();
+  it("a listen port another program holds at boot: the connection is dropped and tried again, not left connected and deaf; freed, the subscription asked after the failed connect streams", async () => {
+    const simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 2000, meterIntervalMs: 25 });
+    const { tcpPort } = await simulator.start();
     const holder = await bindUdp(0);
     if (holder instanceof Error) throw holder;
-    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort: holder.address().port });
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort, udpListenPort: holder.address().port, keepaliveIntervalMs: 200 });
     meter.on("error", () => undefined);
     const statuses: string[] = [];
     meter.on("status", (status: string) => statuses.push(status));
+    let snapshots = 0;
+    meter.on("snapshot", () => snapshots++);
     try {
       const failure = await meter.connect().then(
         () => null,
         (err: unknown) => err,
       );
       expect(failure).to.have.property("code", "EADDRINUSE");
+      // Asked once the connect failed: kept, and subscribed by the connection the reconnect loop makes.
+      await meter.subscribe([{ type: "channel", indices: [1, 2] }]);
       await waitFor(() => statuses.includes("disconnected"));
       expect(internals(meter).tcpSocket).to.equal(null);
+      expect(internals(meter).keepaliveTimer, "no keepalive without a connection").to.equal(null);
       await closeUdp(holder);
       await waitFor(() => statuses.includes("connected"), 5000); // the first retry comes after ~1 s
+      await waitFor(() => snapshots >= 3, 3000);
+      expect(simulator.currentReportId).to.be.a("number");
     } finally {
       await meter.disconnect();
-      await server.close();
+      await simulator.stop();
+    }
+  });
+
+  it("the console's meter port refused at boot, up later: the subscription asked before connect() streams once the reconnect loop connects", async () => {
+    const tcpPort = await refusedPort();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort, udpListenPort: await freeUdpPort(), keepaliveIntervalMs: 200 });
+    meter.on("error", () => undefined);
+    const statuses: string[] = [];
+    meter.on("status", (status: string) => statuses.push(status));
+    let snapshots = 0;
+    meter.on("snapshot", () => snapshots++);
+    const simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 2000, meterIntervalMs: 25 });
+    try {
+      // As the plugin does: the requests first (kept), then the connect, which fails.
+      await meter.subscribe([{ type: "channel", indices: [1, 2] }]);
+      expect(internals(meter).keepaliveTimer, "no keepalive without a connection").to.equal(null);
+      const failure = await meter.connect().then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(failure).to.have.property("code", "ECONNREFUSED");
+      await simulator.start({ tcpPort });
+      await waitFor(() => statuses.includes("connected"), 5000); // the first retry comes after ~1 s
+      await waitFor(() => snapshots >= 3, 3000);
+      expect(statuses.filter((status) => status === "connected")).to.have.length(1);
+    } finally {
+      await meter.disconnect();
+      await simulator.stop();
+    }
+  });
+});
+
+describe("WingPlugin's meter stream when its first meter connect fails", function () {
+  this.timeout(15000);
+
+  /** A local TCP port nothing listens on yet. */
+  async function closedTcpPort(): Promise<number> {
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as net.AddressInfo;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    return port;
+  }
+
+  async function freeUdp(): Promise<{ port: number; socket: dgram.Socket }> {
+    const socket = dgram.createSocket("udp4");
+    await new Promise<void>((resolve) => socket.bind(0, () => resolve()));
+    return { port: socket.address().port, socket };
+  }
+
+  /** A real plugin on a mock console (OSC) whose meter endpoint is `meterTcpPort`; `body` gets the meter events it publishes. */
+  async function withPlugin(meterTcpPort: number, meterUdpPort: number, body: (meters: () => number) => Promise<void>): Promise<void> {
+    const mock = new WingMockServer();
+    const { oscPort } = await mock.start();
+    let disk: unknown = { host: "127.0.0.1", oscPort, meterTcpPort, meterUdpPort, warmCacheOnConnect: false };
+    const bus = new EventBus();
+    let meters = 0;
+    const unsubscribe = bus.subscribe((event) => {
+      if (event.type === "meters") meters++;
+    });
+    const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config) }, bus);
+    const consoleError = console.error;
+    console.error = () => undefined; // the failed connects are logged, as they should be
+    try {
+      await plugin.start();
+      await body(() => meters);
+    } finally {
+      await plugin.stop();
+      unsubscribe();
+      console.error = consoleError;
+      await mock.stop();
+    }
+  }
+
+  it("the console's meter port refused at boot, up later: meters are published once the meter client's reconnect loop connects", async () => {
+    const tcpPort = await closedTcpPort();
+    const udp = await freeUdp();
+    await new Promise<void>((resolve) => udp.socket.close(() => resolve()));
+    const simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 2000, meterIntervalMs: 25 });
+    try {
+      await withPlugin(tcpPort, udp.port, async (meters) => {
+        await new Promise((resolve) => setTimeout(resolve, 200)); // the first connect is refused
+        await simulator.start({ tcpPort });
+        await waitFor(() => meters() >= 3, 6000);
+      });
+    } finally {
+      await simulator.stop();
+    }
+  });
+
+  it("the meter listen port held by another program at boot, freed later: meters are published once the meter client's reconnect loop binds it", async () => {
+    const simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 2000, meterIntervalMs: 25 });
+    const { tcpPort } = await simulator.start();
+    const holder = await freeUdp();
+    try {
+      await withPlugin(tcpPort, holder.port, async (meters) => {
+        await new Promise((resolve) => setTimeout(resolve, 200)); // the first connect fails to bind
+        await new Promise<void>((resolve) => holder.socket.close(() => resolve()));
+        await waitFor(() => meters() >= 3, 6000);
+      });
+    } finally {
+      await simulator.stop();
     }
   });
 });

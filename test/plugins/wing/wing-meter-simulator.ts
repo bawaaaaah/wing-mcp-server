@@ -120,7 +120,8 @@ export class WingMeterSimulator {
     this.currentSocket?.destroy();
   }
 
-  async start(): Promise<{ tcpPort: number }> {
+  /** Listens on `tcpPort` (default: any free port): a console that comes up on a port a client already tries. */
+  async start(opts: { tcpPort?: number } = {}): Promise<{ tcpPort: number }> {
     const udpSocket = dgram.createSocket("udp4");
     await new Promise<void>((resolve, reject) => {
       udpSocket.once("error", reject);
@@ -158,7 +159,7 @@ export class WingMeterSimulator {
 
     const tcpPort = await new Promise<number>((resolve, reject) => {
       tcpServer.once("error", reject);
-      tcpServer.listen(0, "127.0.0.1", () => {
+      tcpServer.listen(opts.tcpPort ?? 0, "127.0.0.1", () => {
         const address = tcpServer.address();
         resolve(typeof address === "object" && address !== null ? address.port : 0);
       });

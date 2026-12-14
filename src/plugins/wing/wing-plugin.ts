@@ -1116,16 +1116,16 @@ export class WingPlugin implements McpPlugin {
     meterClient.on("status", this.onMeterStatus);
     meterClient.on("error", this.onMeterError);
 
+    // Asked first: the client subscribes it on every connection it makes, this connect's or, when
+    // that fails (the console off, the listen port held), the first one of its reconnect loop.
+    void meterClient.subscribe(buildDefaultMeterRequests());
     // Not awaited: an unreachable console's TCP connect can sit on the OS-level timeout (tens of
     // seconds) before rejecting, and blocking start() on it would delay the HTTP server binding its
     // port — which is exactly when the dashboard is needed to fix a wrong WING_HOST. The client's own
     // reconnect loop (see wing-meter-client.ts) takes over from here regardless of how this settles.
-    meterClient
-      .connect()
-      .then(() => meterClient.subscribe(buildDefaultMeterRequests()))
-      .catch((err) => {
-        console.error("[wing-plugin] meter client failed to connect/subscribe (continuing without live metering):", err);
-      });
+    meterClient.connect().catch((err: unknown) => {
+      console.error("[wing-plugin] meter client failed to connect (it keeps trying; live metering starts once it connects):", err);
+    });
   }
 
   private async disconnectClients(): Promise<void> {
