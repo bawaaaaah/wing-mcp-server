@@ -1850,7 +1850,7 @@ export interface BridgeConsoleStatus {
   isDefault: boolean;
   profiles: string[];
   clients: number;
-  native: { configured: boolean; endpoint: string | null; upstream: NativeLink; sessions: number; map: NativeMap; lastError: string | null } | null;
+  native: { configured: boolean; endpoint: string | null; upstream: NativeLink; sessions: number; map: NativeMap; lastError: string | null; notice: { message: string; at: number } | null } | null;
   oscUpstreamSockets: number;
   oscClient: "attached" | "none";
   safesState: "none" | "resolving" | "ready";
@@ -1954,6 +1954,7 @@ export function useBridgeStatus(): UseQueryResult<BridgeStatus> {
     queryKey: BRIDGE_QUERY_KEY,
     queryFn: () => apiFetch<BridgeStatus>("/api/plugins/wing/bridge"),
     refetchInterval: 2000,
+    retry: 1,
   });
 }
 
