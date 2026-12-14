@@ -4,7 +4,7 @@ import type { OscArgument, OscMessage, OscRemoteInfo, UDPPort } from "osc";
 import { discoverWingConsoles, type WingDiscoveryResult } from "./wing-discovery.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { isAudiblePath, isAudibleWrite, type WingJournalEntry, type WingWriteJournal } from "./wing-write-journal.js";
-import { WingQueueOverflowError, WingTimeoutError, WingUnavailableError } from "./wing-errors.js";
+import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError, WingUnavailableError } from "./wing-errors.js";
 import {
   assertBulkSetKey,
   assertStringFits,
@@ -628,7 +628,7 @@ export class WingOscClient extends EventEmitter {
       entry.queueTimer = setTimeout(() => {
         this.dropQueuedEntry(
           entry,
-          new WingTimeoutError(`WING OSC request waited more than ${this.maxQueueWaitMs}ms in the queue without being sent`),
+          new WingQueueWaitTimeoutError(`WING OSC request waited more than ${this.maxQueueWaitMs}ms in the queue without being sent`),
         );
       }, this.maxQueueWaitMs);
       entry.queueTimer.unref?.();

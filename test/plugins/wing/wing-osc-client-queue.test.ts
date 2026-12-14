@@ -7,7 +7,7 @@
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
-import { WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingQueueWaitTimeoutError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 
 /** Binds a UDP socket, immediately closes it, and returns the (now-free, nobody-listening) port. */
@@ -60,6 +60,7 @@ describe("WingOscClient queue-wait deadline (nothing ever answers)", () => {
     expect(queuedResult.ok).to.equal(false);
     expect(queuedResult.error).to.be.instanceOf(WingTimeoutError);
     expect((queuedResult.error as Error).message).to.include("in the queue without being sent");
+    expect(queuedResult.error).to.be.instanceOf(WingQueueWaitTimeoutError);
     // It must give up on its own schedule, not inherit the head's.
     expect(queuedResult.ms).to.be.lessThan(REQUEST_TIMEOUT_MS);
 

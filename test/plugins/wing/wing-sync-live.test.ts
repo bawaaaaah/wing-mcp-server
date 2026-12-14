@@ -22,7 +22,7 @@ import {
   type WingSyncSubscription,
 } from "../../../src/plugins/wing/wing-sync.js";
 import { saveSyncConfig, syncChangesNeedingConfirm, validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
-import { WingQueueOverflowError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingQueueOverflowError, WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 
 type Value = number | string;
 /** A console's echo lag after the ack well past a write's round trip (the sixth review's replays use 60 ms). */
@@ -746,7 +746,7 @@ describe("wing sync (fourth review)", () => {
 
   for (const [name, error] of [
     ["the queue was full", () => new WingQueueOverflowError("WING OSC request queue is full")],
-    ["it waited in the queue too long", () => new WingTimeoutError("WING OSC request waited more than 10000ms in the queue without being sent")],
+    ["it waited in the queue too long", () => new WingQueueWaitTimeoutError("WING OSC request waited more than 10000ms in the queue")],
   ] as const) {
     it(`4: a write refused before it was sent (${name}) leaves no echo candidate behind`, async () => {
       const { engine, A, B } = setup(BOTH, { debounceMs: 2 });
@@ -1662,3 +1662,31 @@ describe("wing sync (sixth review)", () => {
     engine.stop();
   });
 });
+
+describe("wing sync: a throwing write listener", () => {
+  it("does not turn an acked live write into a failed one, nor break an initial sync", async () => {
+    const { engine, A, B, errors } = setup({ direction: "toSlave", scopes: ["fader"], strips: [{ kind: "ch", a: 1 }] }, { real: true });
+    engine.on("write", () => {
+      throw new Error("listener bug");
+    });
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      A.operator("/ch/1/fdr", -7);
+      await wait(40);
+      expect(B.state.get("/ch/1/fdr")).to.equal(-7);
+      expect(errors).to.deep.equal([]);
+      const status = await engine.status({ compare: false });
+      expect(status.counters).to.include({ writes: 1, errors: 0 });
+      expect(status.resyncReason).to.not.equal("write-failed");
+      A.state.set("/ch/1/fdr", -3);
+      const report = await engine.initialSync({});
+      expect(report.ok).to.equal(true);
+      expect(B.state.get("/ch/1/fdr")).to.equal(-3);
+    } finally {
+      console.warn = warn;
+      engine.stop();
+    }
+  });
+});
+

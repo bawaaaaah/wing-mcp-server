@@ -15,7 +15,7 @@ import {
   type SyncStripKind,
   type WingSyncConfig,
 } from "./wing-config.js";
-import { WingQueueOverflowError, WingTimeoutError } from "./wing-errors.js";
+import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
 import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
 import { parseDumpNumber } from "./wing-value-codec.js";
 
@@ -1638,10 +1638,13 @@ export class WingSyncEngine extends EventEmitter {
           continue;
         }
         this.ackWrite(target, remembered);
-        for (const key of Object.keys(fresh)) done.push(byKey.get(key) as KeyDiff);
+        for (const key of Object.keys(fresh)) {
+          const diff = byKey.get(key);
+          if (diff) done.push(diff);
+        }
       }
       if (done.length > 0 && !this.stopped) {
-        this.emit("write", { edge, base: dstBase, assignments: Object.fromEntries(done.map((c) => [c.key, c.next])) });
+        this.emitGuarded("write", { edge, base: dstBase, assignments: Object.fromEntries(done.map((c) => [c.key, c.next])) });
       }
       return { changed: done, status, ...(error !== undefined ? { error } : {}) };
     } finally {
@@ -1927,7 +1930,8 @@ export class WingSyncEngine extends EventEmitter {
           this.ackWrite(target, remembered);
           this.counters.writes++;
           this.counters.keysWritten += Object.keys(chunk).length;
-          this.emit("write", { edge: entry.edge, base: entry.base, assignments: chunk });
+          // Guarded: a throwing listener must not turn this acked write into a failed one below.
+          this.emitGuarded("write", { edge: entry.edge, base: entry.base, assignments: chunk });
         } catch (err) {
           if (this.stopped || this.epoch !== epoch || this.endpoints[target] !== endpoint) return;
           // A timeout or a socket error says nothing about whether the console applied the write;
@@ -2259,10 +2263,15 @@ export class WingSyncEngine extends EventEmitter {
   }
 
   private emitError(e: WingSyncError): void {
+    this.emitGuarded("sync-error", e);
+  }
+
+  /** Emits without letting a throwing listener reach the engine's own control flow. */
+  private emitGuarded(event: "sync-error" | "write", payload: unknown): void {
     try {
-      this.emit("sync-error", e);
+      this.emit(event, payload);
     } catch (err) {
-      console.warn("[wing-sync] a sync-error listener threw:", err);
+      console.warn(`[wing-sync] a ${event} listener threw:`, err);
     }
   }
 
@@ -2330,7 +2339,7 @@ export class SyncWaitTimeoutError extends WingTimeoutError {}
 
 /** A request the client refused before sending it: it cannot have changed anything. */
 function neverSent(err: unknown): boolean {
-  return err instanceof WingQueueOverflowError || (err instanceof WingTimeoutError && /without being sent/.test(err.message));
+  return err instanceof WingQueueOverflowError || err instanceof WingQueueWaitTimeoutError;
 }
 
 /** "ch:1|eq.1g" -> ["ch:1", "eq.1g"]. */

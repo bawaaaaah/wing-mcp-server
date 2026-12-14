@@ -18,6 +18,9 @@ export class WingUnavailableError extends WingError {}
 /** A request to the console did not receive a matching reply in time. */
 export class WingTimeoutError extends WingError {}
 
+/** A request that waited too long in the client's queue and was dropped without ever being sent. */
+export class WingQueueWaitTimeoutError extends WingTimeoutError {}
+
 /** A value failed local validation (range, enum membership, type) before send. */
 export class WingValueError extends WingError {}
 
