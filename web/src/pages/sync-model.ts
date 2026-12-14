@@ -55,6 +55,10 @@ export function directionArrow(direction: SyncStripDirection, master: SyncSide):
   if (direction === "toSlave") return `${master} → ${slave}`;
   if (direction === "toMaster") return `${slave} → ${master}`;
   if (direction === "both") return `${master} ⇄ ${slave}`;
+  if (direction === "off") return "off";
+  // Compile-time exhaustiveness: a new direction fails the build here. At run time, as before, "off".
+  const unhandled: never = direction;
+  void unhandled;
   return "off";
 }
 
@@ -214,7 +218,7 @@ export function masterFlipLines(saved: WingSyncConfig, next: WingSyncConfig): st
   return lines;
 }
 
-/** Audible keys: what a listener hears change on the other console (mirrors the server's AUDIBLE_SYNC_SCOPES). */
+/** Audible keys: what a listener hears change on the other console. */
 export const AUDIBLE_SCOPES: readonly SyncScope[] = ["fader", "mute", "sends", "mains", "pan", "preamp", "inserts"];
 
 /**
@@ -538,8 +542,6 @@ export function reportSummary(report: Pick<WingSyncReport, "totalChanged" | "str
   const changed = report.strips.filter((s) => s.changed.length > 0).length;
   return `${applied ? "Written" : "Would change"} ${plural(report.totalChanged, "value")} on ${plural(changed, "strip")}`;
 }
-
-export const DIRECTION_OPTIONS: readonly SyncDirection[] = ["toSlave", "toMaster", "both"];
 
 /** Format a key value of a diff for display. */
 export function formatDiffValue(value: number | string | null): string {

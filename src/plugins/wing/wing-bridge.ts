@@ -471,20 +471,20 @@ export class WingBridge {
     this.onConsoleChange("A", change);
   }
 
-  private onConsoleChange(console: BridgeConsole, change: WingParamChange): void {
+  private onConsoleChange(consoleId: BridgeConsole, change: WingParamChange): void {
     const model = MODEL_PATH_RE.exec(change.path);
     if (model && this.native && this.hasRestrictions()) {
-      this.native.forgetSubtree(model[1], console);
+      this.native.forgetSubtree(model[1], consoleId);
     }
     const insert = INSERT_PATH_RE.exec(change.path);
     if (insert && this.mixStrips().some((strip) => strip.kind === insert[1] && strip.index === Number(insert[2]))) {
-      void this.resolveInserts(console);
+      void this.resolveInserts(consoleId);
     }
     const match = CONN_PATH_RE.exec(change.path);
     if (!match || !this.settings) return;
     const kind = match[1] as "ch" | "aux";
     if (!this.safeStrips(kind).includes(Number(match[2]))) return;
-    void this.resolveSources(console);
+    void this.resolveSources(consoleId);
   }
 
   /** Anything restricted for anyone: global safes, or a device profile. */
@@ -604,10 +604,10 @@ export class WingBridge {
    * routed there: null otherwise, so a write is never judged by the other console's rules). Null
    * too while the client is being identified or is refused: its writes are refused, never let through.
    */
-  policyFor(client: { address: string; userAgent?: string }, console?: BridgeConsole): ClientPolicy | null {
+  policyFor(client: { address: string; userAgent?: string }, consoleId?: BridgeConsole): ClientPolicy | null {
     const route = this.routeFor(client);
     if (!route || "refuse" in route || route.profile === undefined) return null;
-    if (console && route.console !== console) return null;
+    if (consoleId && route.console !== consoleId) return null;
     const side = this.sides[route.console];
     return route.profile ? (side.profilePolicies.get(route.profile) ?? null) : side.globalPolicy;
   }
@@ -728,8 +728,8 @@ export class WingBridge {
     };
   }
 
-  getRules(console: BridgeConsole = "A"): SafeRules {
-    return this.sides[console].rules;
+  getRules(consoleId: BridgeConsole = "A"): SafeRules {
+    return this.sides[consoleId].rules;
   }
 
   private peerOscEndpoint(): { host: string; port: number } | null {
@@ -845,10 +845,10 @@ export class WingBridge {
   }
 
   /** A tablet's meter session, fed from the meter stream of the console it is routed to. */
-  private createMeterSession(peer: { address: string; port: number }, console: BridgeConsole): NativeMeterSession {
-    if (console === "B") this.ensurePeerMeters();
-    const session = this.sides[console].meters.createSession(peer);
-    if (console !== "B") return session;
+  private createMeterSession(peer: { address: string; port: number }, consoleId: BridgeConsole): NativeMeterSession {
+    if (consoleId === "B") this.ensurePeerMeters();
+    const session = this.sides[consoleId].meters.createSession(peer);
+    if (consoleId !== "B") return session;
     return {
       feedByte: (byte) => session.feedByte(byte),
       close: () => {
@@ -914,17 +914,17 @@ export class WingBridge {
       bindAddress: settings.bindAddress || "0.0.0.0",
       safety: {
         hasSafes: () => this.hasRestrictions(),
-        policyFor: (client, console) => this.policyFor(client, console),
+        policyFor: (client, consoleId) => this.policyFor(client, consoleId),
         routeFor: (client) => {
           const route = this.routeFor(client);
           return route && "console" in route ? { console: route.console } : route;
         },
-        walkTargets: (console) => {
-          const side = this.sides[console];
+        walkTargets: (consoleId) => {
+          const side = this.sides[consoleId];
           return [...new Set([side.globalPolicy, ...side.profilePolicies.values()].flatMap((policy) => policy.walkPatterns()))];
         },
       },
-      createMeterSession: (peer, console) => this.createMeterSession(peer, console),
+      createMeterSession: (peer, consoleId) => this.createMeterSession(peer, consoleId),
     });
     // Console B's native link just opened: it answers, so patches it did not give earlier may come now.
     native.on("connected", (consoleId) => {
@@ -1002,7 +1002,7 @@ export class WingBridge {
         const route = this.routeFor(client);
         return route && "console" in route ? { console: route.console } : route;
       },
-      getPolicy: (client, console) => this.policyFor(client, console),
+      getPolicy: (client, consoleId) => this.policyFor(client, consoleId),
       onBlocked: (blocked) => this.noteBlocked(blocked),
     });
     try {

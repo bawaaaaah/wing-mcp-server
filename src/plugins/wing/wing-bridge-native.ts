@@ -85,7 +85,6 @@ export interface NativeClientInfo {
 
 /** The consoles a tablet can be served by: "A" (the server's own) and "B" (the sync peer). */
 export type NativeConsoleId = ConsoleId;
-export const NATIVE_CONSOLES: readonly NativeConsoleId[] = ["A", "B"];
 
 /** Where one console's native protocol answers. */
 export interface NativeEndpoint {

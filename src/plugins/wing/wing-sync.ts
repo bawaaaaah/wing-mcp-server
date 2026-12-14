@@ -949,10 +949,6 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     return this.sync;
   }
 
-  isEnabled(): boolean {
-    return !!this.sync?.enabled;
-  }
-
   /** The strips that currently sync, resolved. */
   syncedStrips(): ResolvedStripSync[] {
     return [...this.byA.values()];

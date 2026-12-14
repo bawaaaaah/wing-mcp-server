@@ -592,7 +592,7 @@ export class WingPlugin implements McpPlugin {
       const routingIssue = previous ? bridgeRoutingIssue(parsed) : null;
       if (previous && routingIssue !== null) {
         // Only what decides routing: a profile's name or safes edited does not send anyone to B.
-        const routing = (c: WingConfig) => c.bridgeProfiles.map(({ id, match, console }) => ({ id, match, console }));
+        const routing = (c: WingConfig) => c.bridgeProfiles.map(({ id, match, console: consoleId }) => ({ id, match, console: consoleId }));
         const routingTouched =
           !previous.bridgeEnabled ||
           previous.bridgeDefaultConsole !== parsed.bridgeDefaultConsole ||
