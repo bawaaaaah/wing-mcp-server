@@ -1,3 +1,4 @@
+import net from "node:net";
 import { z } from "zod";
 import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
 import type { KeyedChannelScope } from "./wing-channel-copy.js";
@@ -163,10 +164,26 @@ export type WingSyncStrip = z.infer<typeof WingSyncStripSchema>;
 
 const PEER_OSC_PORT_MESSAGE = "peerOscPort must be an integer between 1 and 65535.";
 
+const PEER_HOST_FORMAT_MESSAGE =
+  "peerHost must be a hostname or an IP address (letters, digits, '-' and '.'; no scheme, port, path or spaces; at most 253 characters, 63 per label). Give the OSC port in peerOscPort.";
+const HOST_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+
+/** A DNS hostname (one trailing dot allowed) or an IPv4/IPv6 address; the empty string is for "not set". */
+function isPeerHost(value: string): boolean {
+  if (value === "") return true;
+  if (net.isIP(value)) return true;
+  const name = value.endsWith(".") ? value.slice(0, -1) : value;
+  if (name.length === 0 || name.length > 253) return false;
+  const labels = name.split(".");
+  if (!labels.every((label) => HOST_LABEL.test(label))) return false;
+  // Digits and dots alone is a (malformed) IPv4 address, not a name: "300.1.1.1" must not pass as one.
+  return !/^[0-9.]+$/.test(name);
+}
+
 const WingSyncConfigObject = z.object({
   enabled: z.boolean().default(false),
   /** Console B. Console A is the top-level `host`. */
-  peerHost: z.string().trim().default(""),
+  peerHost: z.string().trim().refine(isPeerHost, PEER_HOST_FORMAT_MESSAGE).default(""),
   peerOscPort: z.number().int().min(1, PEER_OSC_PORT_MESSAGE).max(65535, PEER_OSC_PORT_MESSAGE).default(2223),
   master: z.enum(CONSOLE_IDS).default("A"),
   direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
@@ -203,14 +220,21 @@ export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx)
 });
 export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 
+/** Trimmed, lower-cased, no trailing dot, and every spelling of this machine ("localhost", 127.0.0.1, ::1) as one. */
+function canonicalHost(host: string): string {
+  const name = host.trim().toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
+  return name === "localhost" || name === "127.0.0.1" || name === "::1" || name === "::ffff:127.0.0.1" ? "loopback" : name;
+}
+
 /**
  * Sync enabled towards console A itself (peerHost = host): every write would be pushed back as an
- * operator move of the "other" console. Compared trimmed and case-insensitively; null when fine.
+ * operator move of the "other" console. Compared trimmed, case-insensitively, ignoring a trailing dot and with the loopback aliases (localhost,
+ * 127.0.0.1, ::1) as one host; null when fine.
  */
 export function syncPeerHostClash(host: string, sync: Pick<WingSyncConfig, "enabled" | "peerHost"> | undefined): string | null {
   if (!sync?.enabled) return null;
-  const peer = sync.peerHost.toLowerCase();
-  if (!peer || peer !== host.trim().toLowerCase()) return null;
+  const peer = canonicalHost(sync.peerHost);
+  if (!peer || peer !== canonicalHost(host)) return null;
   return "The second console's host (peerHost) must differ from this server's console host.";
 }
 

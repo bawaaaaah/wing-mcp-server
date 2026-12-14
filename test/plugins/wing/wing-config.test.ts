@@ -9,6 +9,31 @@ describe("WingSyncConfigSchema", () => {
     expect(syncPeerHostClash(" 10.0.0.2 ", WingSyncConfigSchema.parse({ enabled: true, peerHost: " 10.0.0.2" }))).to.match(/must differ/);
   });
 
+  it("accepts a hostname or an IP for peerHost and refuses anything else, with a readable message", () => {
+    for (const ok of ["wing-b.local", "192.168.1.51", "b", "::1", "fe80::1", "My-Console2", "a".repeat(63) + ".lan"]) {
+      expect(WingSyncConfigSchema.safeParse({ peerHost: ok }).success, ok).to.equal(true);
+    }
+    const bad = ["http://10.0.0.2", "10.0.0.2:2223", "10.0.0.2/24", "a b", "host\nname", "-lead.lan", "trail-.lan", "a..b", "x".repeat(64) + ".lan", ("a".repeat(60) + ".").repeat(5) + "lan", "h\u00f4te", "10.0.0.2;rm", "300.1.1.1", "a_b"];
+    for (const host of bad) {
+      const result = WingSyncConfigSchema.safeParse({ peerHost: host });
+      expect(result.success, JSON.stringify(host)).to.equal(false);
+      if (!result.success) expect(result.error.issues[0].message, JSON.stringify(host)).to.match(/peerHost.*(hostname|IP)/i);
+    }
+  });
+
+  it("treats loopback aliases, case and a trailing dot as the same console as host", () => {
+    const on = (peerHost: string) => WingSyncConfigSchema.parse({ enabled: true, peerHost });
+    for (const [host, peer] of [
+      ["127.0.0.1", "localhost"], ["localhost", "127.0.0.1"], ["LocalHost", "127.0.0.1"], ["::1", "localhost"],
+      ["Wing-A.local", "wing-a.LOCAL."], ["wing-a.local.", "WING-A.local"],
+    ]) {
+      expect(syncPeerHostClash(host, on(peer)), `${host} vs ${peer}`).to.match(/must differ/);
+    }
+    expect(syncPeerHostClash("127.0.0.1", on("127.0.0.2"))).to.equal(null);
+    expect(syncPeerHostClash("10.0.0.1", on("10.0.0.2"))).to.equal(null);
+    expect(WingConfigSchema.safeParse({ host: "127.0.0.1", sync: { enabled: true, peerHost: "localhost" } }).success).to.equal(false);
+  });
+
   it("bounds peerOscPort to 1..65535, and a stored out-of-range port is repaired to the default", () => {
     for (const port of [0, 65536, 1.5]) expect(WingSyncConfigSchema.safeParse({ peerOscPort: port }).success, String(port)).to.equal(false);
     expect(WingSyncConfigSchema.parse({ peerOscPort: 65535 }).peerOscPort).to.equal(65535);
