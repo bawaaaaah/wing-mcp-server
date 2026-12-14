@@ -8,7 +8,8 @@
 // refused (WingConfigChangedMeanwhileError, M8) unless what every gate reads is what it was for the
 // change confirmed (R3), even when its reasons read the same (R9-R12: another console A or B, more
 // devices behind B, another profile match). Turning sync off is never refused (E8): the sync
-// settings in force when it applies are turned off, whatever else the OFF body carries. R5, R6 and
+// settings in force when it applies are turned off. Settings that turn sync off and change anything
+// else are no OFF: refused, nothing saved (a copy made before sync was turned on). R5, R6 and
 // R8 hand a clearance over by hand: with another patch, a second time, or with its patch changed
 // afterwards; R7 pins that an exact clearance is not evaluated again. The second block: saves made
 // at the same time as an OFF or as another save (same tick, or while the first is being saved) each
@@ -27,20 +28,22 @@
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
 // (E8, console B moved or a strip added: the peer moved back under the bridged devices, the strip
-// dropped). Until the step 2 rework, an OFF body that differed from the settings in force was saved
-// as sent: in show mode, one that moved console B under the bridged devices refused the OFF itself
-// (sync left on), and with confirm: true it moved console B; a sync save was the whole section as
-// its caller read it: P1 turned sync back on, P2 turned it off, the second edit undid the first; a
-// confirmed change passed when its reasons were among those confirmed: R9-R12 were saved; and the
-// plugin config route saved its body as sent, over whatever had landed meanwhile (P4b). Before the
-// OFF as asked for was carried into the queue, an OFF was told from an edit by the settings in force
-// when it arrived: one sent while an ON was queued or being saved was an edit, saved over the ON, and
-// answered with sync on (P5). The plugin config route compared what a body sent as sent (safes or a
-// strip without their defaults put back over a save that landed meanwhile), and a sync section that
-// changed one setting replaced the whole section (sync turned back on behind an OFF) (P4c). Sync kept
-// running until the OFF's turn came, and after it when its write failed; later it stopped, but the
-// next save of any setting started it again (show mode on too, with no confirm: true), and an ON
-// connecting console B when the OFF arrived attached it once connected (P6).
+// dropped); later such a copy turned sync off, its other changes dropped, so a page's Save made while
+// sync was off turned off an ON landed meanwhile and answered "saved". Until the step 2 rework, an OFF
+// body that differed from the settings in force was saved as sent: in show mode, one that moved
+// console B under the bridged devices refused the OFF itself (sync left on), and with confirm: true it
+// moved console B; a sync save was the whole section as its caller read it: P1 turned sync back on, P2
+// turned it off, the second edit undid the first; a confirmed change passed when its reasons were
+// among those confirmed: R9-R12 were saved; and the plugin config route saved its body as sent, over
+// whatever had landed meanwhile (P4b). Before the OFF as asked for was carried into the queue, an OFF
+// was told from an edit by the settings in force when it arrived: one sent while an ON was queued or
+// being saved was an edit, saved over the ON, and answered with sync on (P5). The plugin config route
+// compared what a body sent as sent (safes or a strip without their defaults put back over a save that
+// landed meanwhile), and a sync section that changed one setting replaced the whole section (sync
+// turned back on behind an OFF) (P4c). Sync kept running until the OFF's turn came, and after it when
+// its write failed; later it stopped, but the next save of any setting started it again (show mode on
+// too, with no confirm: true), and an ON connecting console B when the OFF arrived attached it once
+// connected (P6).
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -454,48 +457,69 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     }
   }
 
-  // Nothing lands first, but the OFF body is not the settings in force: the Sync tab's OFF button
-  // sends its own copy of them, which predates a change saved from elsewhere (console B moved under
-  // the devices routed to it, a strip added), and a tool may pass other fields with enabled: false.
-  // Saving that copy would move console B back under the devices (refused in show mode: the panic
-  // OFF itself refused, sync left on; or, with confirm: true, saved, console B moved by an OFF).
-  const STALE_OFFS: { what: string; given: Record<string, unknown>; body: WingSyncConfig; saved: WingSyncConfig }[] = [
+  // Nothing lands first, but the body turning sync off is not the settings in force: a copy made
+  // before a change saved from elsewhere (console B moved under the devices routed to it, a strip
+  // added), or a page's Save made while sync was off, arriving after an ON landed. Saving that copy
+  // would move console B back under the devices, or turn off an ON confirmed meanwhile and answer
+  // "saved"; turning sync off without the rest would drop the edits it carries. Nothing tells the two
+  // from a deliberate OFF with changes: refused, nothing saved, sync left on. The OFF alone is never
+  // refused (P5, the races above), nor the settings without enabled (an edit, sync as it is).
+  const STALE_OFFS: { what: string; given: Record<string, unknown>; body: WingSyncConfig; others: string }[] = [
     {
       what: "another console B, devices routed to B",
       given: { ...SHOW_ROUTED_TO_B, sync: SYNC_ON },
       body: { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false },
-      saved: { ...SYNC_ON, enabled: false },
+      others: "peerHost",
     },
     {
       what: "console B as it was before it moved, devices routed to B",
       given: { ...SHOW_ROUTED_TO_B, sync: { ...SYNC_ON, peerHost: "10.0.0.3" } },
       body: { ...SYNC_ON, enabled: false },
-      saved: { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false },
+      others: "peerHost",
     },
-    { what: "another strip list", given: { showMode: true, sync: SYNC_ON }, body: { ...SYNC_PLUS, enabled: false }, saved: { ...SYNC_ON, enabled: false } },
+    { what: "another strip list", given: { showMode: true, sync: SYNC_ON }, body: { ...SYNC_PLUS, enabled: false }, others: "strips" },
     {
       what: "every other setting changed, show mode off",
       given: { showMode: false, sync: SYNC_ON },
       body: { ...SYNC_PLUS, enabled: false, peerHost: "10.0.0.3", master: "B", direction: "both", scopes: ["eq", "dyn"], syncAll: true },
-      saved: { ...SYNC_ON, enabled: false },
+      others: "peerHost, master, direction, scopes, syncAll, strips",
     },
   ];
-  for (const { what, given, body, saved } of STALE_OFFS) {
+  for (const { what, given, body, others } of STALE_OFFS) {
     for (const confirm of [undefined, true]) {
-      it(`E8 turning sync off${confirm ? " (confirm: true)" : ""} with a body that differs from the settings in force (${what}): never refused, the settings in force turned off, nothing else of the body saved`, async () => {
+      it(`E8 the whole settings turning sync off${confirm ? " (confirm: true)" : ""} with other changes (${what}): refused, nothing saved, sync on`, async () => {
         await withPlugin(given, async ({ ctx, expectSaved }) => {
-          expect(await saveSyncConfig(ctx, body, { confirm }), "resolves with the settings saved").to.deep.equal(saved);
-          expectSaved({ sync: saved });
+          const refused = await thrownBy(saveSyncConfig(ctx, body, { confirm }));
+          expect(refused, String(refused)).to.be.instanceOf(WingValueError);
+          expect((refused as Error).message).to.equal(
+            `enabled: false with other changes (${others}): refused, as these may be settings copied before sync was turned on. ` +
+              'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
+          );
+          expect((await ctx.sync.status()).enabled, "sync on").to.equal(true);
+          expectSaved({});
         });
       });
     }
   }
 
-  it("E8 turning sync off (confirm: true) with another console B, behind the bridge turned on (confirmed): never refused (not M8), the settings in force turned off, the bridge on", async () => {
+  it("E8 a page's Save made while sync was off (enabled: false as it was, a strip removed) arriving after a confirmed ON landed: refused, the ON kept; without enabled, the strip saved, sync on", async () => {
+    await withPlugin({ showMode: true, sync: { ...SYNC_PLUS, enabled: false } }, async ({ ctx, expectSaved }) => {
+      const page = { ...SYNC_ON, enabled: false };
+      expect(await configureSync(ctx, { enabled: true, confirm: true })).to.deep.equal(SYNC_PLUS);
+      expect(await thrownBy(saveSyncConfig(ctx, page)), "refused").to.be.instanceOf(WingValueError);
+      expectSaved({ sync: SYNC_PLUS });
+      const withoutEnabled = Object.fromEntries(Object.entries(page).filter(([key]) => key !== "enabled"));
+      expect(await saveSyncConfig(ctx, withoutEnabled), "the Sync tab's Save").to.deep.equal(SYNC_ON);
+      expect((await ctx.sync.status()).enabled, "sync on").to.equal(true);
+      expectSaved({ sync: SYNC_ON });
+    });
+  });
+
+  it("E8 turning sync off (confirm: true, the whole settings changing nothing else), behind the bridge turned on (confirmed): never refused (not M8), the settings in force turned off, the bridge on", async () => {
     await withPlugin({ ...SHOW_ROUTED_TO_B, bridgeEnabled: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
       const bridgeOn = configureBridge(ctx, { enabled: true, confirm: true });
-      // Checked with the bridge off: console B moving then moves no device. Applied with it on.
-      const off = saveSyncConfig(ctx, { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false }, { confirm: true });
+      // Checked with the bridge off, applied with it on: the gates read another routing by then.
+      const off = saveSyncConfig(ctx, { ...SYNC_ON, enabled: false }, { confirm: true });
       await bridgeOn;
       expect(await off, "resolves with the settings saved").to.deep.equal({ ...SYNC_ON, enabled: false });
       expectSaved({ bridgeEnabled: true, sync: { ...SYNC_ON, enabled: false } });
@@ -526,7 +550,7 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
   this.timeout(10000);
 
   type SyncSave = (ctx: WingPluginContext) => Promise<WingSyncConfig>;
-  const routeOff: SyncSave = (ctx) => saveSyncConfig(ctx, syncConfigFromBody(ctx, { enabled: false }).config);
+  const routeOff: SyncSave = (ctx) => saveSyncConfig(ctx, syncConfigFromBody({ enabled: false }).config);
   const toolOff: SyncSave = (ctx) => configureSync(ctx, { enabled: false });
   // Each made from the settings before the OFF, as a client that has not seen it yet sends it.
   const STALE: { what: string; off: SyncSave; stale: SyncSave; saved: WingSyncConfig }[] = [
@@ -669,7 +693,7 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
   // the settings in force when their turn comes, whatever they arrived over: an ON landing first
   // included, from any path. Never refused, nothing else saved, never answered with sync on.
   const routeOffConfirmed: SyncSave = (ctx) => {
-    const { config, confirm } = syncConfigFromBody(ctx, { enabled: false, confirm: true });
+    const { config, confirm } = syncConfigFromBody({ enabled: false, confirm: true });
     return saveSyncConfig(ctx, config, { confirm });
   };
   const PANIC_OFFS: { what: string; off: SyncSave }[] = [

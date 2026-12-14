@@ -10,10 +10,11 @@
 //   see syncChangesNeedingConfirm).
 //   `confirm` rides in the config body itself and is never persisted.
 //
-// PUT /sync/config replaces the whole settings (every field required), except a body with
-// `enabled: false`: `{ "enabled": false }` alone turns off the settings in force when it applies,
-// whatever the state when it arrived; any other such body is laid over the saved settings and, while
-// sync is on, only turns them off. An OFF is never refused and saves nothing else.
+// PUT /sync/config replaces the whole settings (every field required but `enabled`: left out, sync
+// stays as it is), except `{ "enabled": false }` alone, the OFF: it turns off the settings in force
+// when it applies, whatever the state when it arrived, is never refused and saves nothing else. The
+// whole settings turning sync off are an OFF too when that is all they change; with other changes
+// they are refused (400): send the OFF alone, and the settings without `enabled`.
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
@@ -46,7 +47,7 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
     await respond(
       res,
       async () => {
-        const { config, confirm } = syncConfigFromBody(ctx, req.body);
+        const { config, confirm } = syncConfigFromBody(req.body);
         return { config: await saveSyncConfig(ctx, config, { confirm }) };
       },
       { valueStatus: 400, otherStatus: 500 },

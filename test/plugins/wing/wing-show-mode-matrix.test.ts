@@ -537,10 +537,10 @@ const CASES: Case[] = [
     existing: "wing-sync-api.test.ts:307 (show off)",
   },
   {
-    id: "P3.K5b", path: "P3 PUT /sync/config", change: "K5 { enabled: false } with an invalid field: turned off anyway",
-    given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { enabled: false, scopes: [] }),
+    id: "P3.K5b", path: "P3 PUT /sync/config", change: "K5 the whole settings turning sync off, nothing else changed",
+    given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { ...SYNC_ON, enabled: false }),
     columns: [off(saved(["sync.enabled", false], ["sync.scopes", ["eq"]])), on(saved(["sync.enabled", false], ["sync.scopes", ["eq"]])), onConfirmed(saved(["sync.enabled", false]))],
-    existing: "wing-sync-live.test.ts:891 (saveSyncConfig, show off)",
+    existing: "wing-show-mode-race.test.ts E8 (saveSyncConfig: the races, and with other changes refused)",
   },
 
   // ---- P4 wing_sync_now, P5 POST /sync/now (audible-write rule, not a config gate) ----------------

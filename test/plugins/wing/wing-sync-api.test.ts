@@ -383,7 +383,7 @@ describe("wing sync routes", () => {
     const saved = rig.config().sync;
     const empty = await send("PUT", "/sync/config", {});
     expect(empty.status).to.equal(400);
-    expect(empty.body.error).to.match(/^enabled, peerHost, peerOscPort, master, direction, scopes, syncAll, strips: required/);
+    expect(empty.body.error).to.match(/^peerHost, peerOscPort, master, direction, scopes, syncAll, strips: required/);
     const partial = await send("PUT", "/sync/config", { enabled: true, peerHost: "10.0.0.2" });
     expect(partial.status).to.equal(400);
     expect(partial.body.error).to.match(/^peerOscPort, master, direction, scopes, syncAll, strips: required/);
@@ -405,7 +405,7 @@ describe("wing sync routes", () => {
     expect((await send("PUT", "/sync/config", full)).status).to.equal(200);
     const saved = rig.config().sync;
     expect(saved).to.include({ master: "B", direction: "both", syncAll: true });
-    for (const field of Object.keys(full)) {
+    for (const field of Object.keys(full).filter((key) => key !== "enabled")) {
       const partial: Record<string, unknown> = { ...full };
       delete partial[field];
       const res = await send("PUT", "/sync/config", partial);
@@ -418,6 +418,36 @@ describe("wing sync routes", () => {
     expect(bare.status).to.equal(400);
     expect(bare.body.error).to.match(/peerOscPort, master, direction, scopes, syncAll: required/);
     expect(rig.config().sync).to.deep.equal(saved);
+  });
+
+  it("PUT /sync/config without enabled saves the settings and leaves sync as it is, on or off", async () => {
+    await start(false);
+    for (const enabled of [false, true]) {
+      expect((await send("PUT", "/sync/config", syncBody({ enabled }))).status).to.equal(200);
+      const settings = Object.fromEntries(Object.entries(syncBody({ syncAll: true })).filter(([key]) => key !== "enabled"));
+      const res = await send("PUT", "/sync/config", settings);
+      expect(res.status, String(enabled)).to.equal(200);
+      expect(res.body.config, String(enabled)).to.deep.equal(syncBody({ enabled, syncAll: true }));
+      expect(rig.config().sync, String(enabled)).to.deep.equal(syncBody({ enabled, syncAll: true }));
+    }
+  });
+
+  it("PUT /sync/config: the whole settings turning sync off are the OFF when that is all they change, refused with 400 when they change anything else", async () => {
+    await start(false);
+    expect((await send("PUT", "/sync/config", syncBody())).status).to.equal(200);
+    const mixed = await send("PUT", "/sync/config", syncBody({ enabled: false, syncAll: true }));
+    expect(mixed.status).to.equal(400);
+    expect(mixed.body.error).to.equal(
+      "enabled: false with other changes (syncAll): refused, as these may be settings copied before sync was turned on. " +
+        'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
+    );
+    expect(rig.config().sync).to.deep.equal(syncBody());
+    const off = await send("PUT", "/sync/config", syncBody({ enabled: false }));
+    expect([off.status, off.body.config]).to.deep.equal([200, syncBody({ enabled: false })]);
+    expect(rig.config().sync).to.deep.equal(syncBody({ enabled: false }));
+    // With sync off, enabled: false is as it was: an edit, saved.
+    const edit = await send("PUT", "/sync/config", syncBody({ enabled: false, syncAll: true }));
+    expect([edit.status, edit.body.config]).to.deep.equal([200, syncBody({ enabled: false, syncAll: true })]);
   });
 
   it("PUT /sync/config answers 400 with the issues when the plugin config refuses the change", async () => {
