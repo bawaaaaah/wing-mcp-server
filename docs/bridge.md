@@ -73,14 +73,18 @@ device is first identified (a few milliseconds, when a profile keys on MAC), its
 let through.
 
 How identities are kept: a device's MAC is read from the server's ARP table when it is first seen and
-refreshed every minute (every second while a profile needs it and it is not known, for every connected
-client in turn, the longest unanswered first, even one that sends nothing meanwhile). On Linux the table is read from `/proc/net/arp`, with no
+refreshed every minute (every second while a profile needs it and it is not known), for every connected
+client in turn, the longest unanswered first, even one that sends nothing meanwhile. On Linux the table is read from `/proc/net/arp`, with no
 process started; elsewhere, or where that file cannot be read, from `arp -n`. A MAC once known is
-kept when a refresh finds nothing (the ARP entry aged out while the tablet was idle); only another MAC
-answering at that IP replaces it, as when DHCP hands the IP to another device. Identities are cached per
+kept when a refresh finds nothing (the ARP entry aged out while the tablet was idle), for 5 minutes
+after the ARP table last showed it there, no longer: datagrams forged from the IP of a device that left
+are not taken for it beyond that. Another MAC answering at that IP replaces it at once, as when DHCP
+hands the IP to another device (and a profile's MAC pinned there, see below, is unpinned). Identities are cached per
 IP and user agent: 8 user agents per IP and 256 IPs at most, so many user agents from one IP push out
-only that IP's own entries. A client whose entry was pushed out is answered from the MAC the ARP table
-showed at its IP in the last 5 minutes, if any, while it is looked up again. At most 4 ARP lookups run
+only that IP's own entries. A client whose entry was pushed out (or a new one at a known IP) is routed by
+the MAC the ARP table showed at its IP in the last minute, if any, while it is looked up again; one
+older than that is not trusted for routing (the IP may be another device's by now): it is being
+identified, as a new client. The client caps (below) still count it as that MAC's for 5 minutes. At most 4 ARP lookups run
 at once, one per IP at a time (an IP is looked up once a second at most), and 10 a second for IPs not
 seen before, so datagrams from many forged addresses cannot make the server read its ARP table without
 end. 2 more are kept for tablets holding a native (TCP) session and IPs a profile names, which the
@@ -164,7 +168,9 @@ refused page shows in the Bridge tab's refusals.
 When a cap is reached:
 
 - A device a profile names by IP or MAC (by MAC: at the IP the ARP table last showed it, for 5 minutes
-  after it was last identified there, which a connected device is every second even while idle) is never let go for one no such profile names; the newcomer is refused instead.
+  after it last did, which it does every minute for a connected device even while idle, as long as
+  it is still in the table) is never let go for one no such profile names; the newcomer is refused
+  instead. An IP a profile names counts while its MAC is not known yet.
 - A tablet no profile names is protected against a crowd from fewer addresses: the tablet let go is the
   least recently active one of the address holding more connections than the newcomer's (the newcomer
   counted), or of the newcomer's own address. Connections flooding in from a few addresses make room

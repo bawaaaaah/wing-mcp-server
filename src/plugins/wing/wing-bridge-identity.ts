@@ -99,7 +99,8 @@ export function systemArpLookup(deps: { platform?: NodeJS.Platform; readTable?: 
   };
 }
 
-const MAC_CACHE_MS = 60_000;
+/** How long a MAC ARP found is answered again without looking it up: also how long a client is routed by it. */
+export const MAC_CACHE_MS = 60_000;
 /** "Not in the ARP table" is kept only briefly: the entry usually appears as soon as the device talks. */
 const NO_MAC_CACHE_MS = 1_000;
 /** ARP lookups tryLookup lets run at once. */
