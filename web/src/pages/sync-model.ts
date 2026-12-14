@@ -421,7 +421,10 @@ export function offKeptServerSettings(sent: WingSyncConfig, returned: WingSyncCo
  * wording for a client ("send it again with confirm: true") goes.
  */
 export function humaniseSyncText(text: string): string {
+  // Whitespace runs are collapsed first so the patterns below only ever see single spaces: `\s*`
+  // in front of a pattern that fails is quadratic on a long run (a pasted host name is operator-typed).
   return text
+    .replace(/\s{2,}/g, " ")
     .replace(/,?\s*(?:and\s+)?(?:then\s+)?(?:send|resend|retry)\s+(?:it|the request)\s+again\s+with\s+`?confirm:?\s*true`?(\.?)/gi, "$1")
     .replace(/\s*->\s*/g, " → ")
     .replace(/\s{2,}/g, " ")
