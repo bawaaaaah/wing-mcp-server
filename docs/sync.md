@@ -197,14 +197,17 @@ again once. Failing twice (`500` with `code: "sync_off_not_saved"`, the tool's e
 but the OFF could not be saved ..."), the OFF stays in force without being saved: sync stays off,
 every check reads it off (turning it back on needs `confirm: true` in show mode, like any ON), and
 the next save of any setting, made over the settings in force, saves it. The server also tries to
-save it in the background, a pause after each failure (1 s, then 2 s, 5 s, then every 30 s), until
-a write succeeds, a save of any setting lands, or the server stops. Until then the sync status's
+save it in the background: 1 s after the OFF failed, then after each of those tries that fails, 2 s,
+5 s, then every 30 s (the OFF sent again and failing meanwhile neither adds a try nor puts the next
+one off), until a write succeeds or a save of any setting lands. Stopping the server tries once more
+(waiting up to 2 s), so that a restart after the disk recovered reads sync off; nothing is tried or
+saved after that (a save sent while the server stops is refused). Until then the sync status's
 `offNotSaved` says why (the last failure), and the Sync tab shows it, saying that the server keeps
 trying, with a button that sends the OFF again; its alert reads that code (any other failure of the
 OFF may have left sync on, and says so), and an ON tapped after a failed OFF reads the settings
-again first, so that it asks "Turn live sync on?" when sync is off. A restart before then reads the
-saved settings, still on, and starts sync again: send the OFF again, or save any setting, before
-restarting.
+again first, so that it asks "Turn live sync on?" when sync is off. A restart while it is still not
+saved (that last try failing too, a crash) reads the saved settings, still on, and starts sync
+again: send the OFF again, or save any setting, before restarting.
 
 An OFF carries nothing else. `{ "enabled": false }` alone (what the Sync tab's OFF button sends,
 with `confirm: true`) and `wing_sync_configure` with `enabled: false` are an OFF whatever the state

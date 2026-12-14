@@ -31,7 +31,7 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { errorMessage, WingQueueOverflowError, WingSyncOffNotSavedError, WingValueError } from "./wing-errors.js";
+import { errorMessage, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
@@ -244,14 +244,18 @@ const SUBSCRIPTION_BURST_MAX_WAIT_MS = 2_000;
 const OFF_WRITE_RETRY_DELAY_MS = 100;
 /** See WingPluginOptions.offSaveRetryDelaysMs. */
 const OFF_SAVE_RETRY_DELAYS_MS: readonly [number, ...number[]] = [1_000, 2_000, 5_000, 30_000];
+/** See WingPluginOptions.offSaveAtStopMs. */
+const OFF_SAVE_AT_STOP_MS = 2_000;
 
 export interface WingPluginOptions {
   /**
    * While a panic OFF in force is not saved (see writeOffAgain), the pause before each try to save
-   * it in the background, after each failure, the last one repeating (default 1 s, 2 s, 5 s, then
-   * every 30 s).
+   * it in the background: the first after the OFF failed, the next after each of those tries that
+   * failed, the last one repeating (default 1 s, 2 s, 5 s, then every 30 s).
    */
   offSaveRetryDelaysMs?: readonly [number, ...number[]];
+  /** How long stop() waits for its last try to save such an OFF (default 2 s), see saveOffAtStop. */
+  offSaveAtStopMs?: number;
 }
 
 /**
@@ -345,10 +349,16 @@ export class WingPlugin implements McpPlugin {
   private syncOffsWaiting = 0;
   /** Why the panic OFF in force could not be saved (see writeOffAgain), null when nothing is pending. */
   private offNotSaved: string | null = null;
-  /** The next background try to save the OFF not saved (see setOffNotSaved). */
+  /** The next background try to save the OFF not saved, from when it is armed until its turn in the queue (see setOffNotSaved). */
   private offSaveTimer: NodeJS.Timeout | undefined;
-  /** Failures to save it so far, foreground and background: which pause comes next. */
-  private offSaveFailures = 0;
+  /** Background tries to save it that failed so far: which pause comes next. */
+  private offSaveTries = 0;
+  /**
+   * From the moment stop() is called until start(): no save is taken (applyConfig) and no try in the
+   * background armed (setOffNotSaved), so nothing outlives the shutdown; only stop()'s own last try
+   * writes (saveOffAtStop).
+   */
+  private stopped = false;
   /**
    * The stored sync section the schema refused at load, as stored (`raw`), and the repaired one
    * the plugin runs with (`repaired`). While the sync settings are not saved again, every save
@@ -496,7 +506,10 @@ export class WingPlugin implements McpPlugin {
   }
 
   async start(): Promise<void> {
+    this.stopped = false;
     await this.serialized(async () => {
+      // The stored settings are the ones in force from here: an OFF not saved before is not pending.
+      this.setOffNotSaved(null);
       const config = await this.resolveConfig();
       this.config = config;
       this.applyOscMirrorConfig(config);
@@ -521,11 +534,14 @@ export class WingPlugin implements McpPlugin {
   }
 
   async stop(): Promise<void> {
+    // From now, not from this turn in the queue: a try due meanwhile (its time coming while this
+    // waits) or a save made meanwhile would rebuild what this tears down, after it.
+    this.stopped = true;
+    clearTimeout(this.offSaveTimer);
+    this.offSaveTimer = undefined;
     // Behind any reconnect in progress, so nothing it is about to create outlives the shutdown.
     await this.serialized(async () => {
-      // An OFF not saved is not tried in the background any more (a try or a failure queued before
-      // this has run): the stored settings stay as they are.
-      clearTimeout(this.offSaveTimer);
+      await this.saveOffAtStop();
       await this.disconnectPeer();
       this.syncEngine.stop();
       await this.disconnectClients();
@@ -684,6 +700,9 @@ export class WingPlugin implements McpPlugin {
    * writeOffAgain). `clearance`: see assertConfigChangeAllowed. Resolves with the config saved.
    */
   private async applyConfig(build: ConfigBuild, clearance?: ShowModeClearance): Promise<WingConfig> {
+    // Behind stop() in the queue, it would connect the clients and bind the bridge's ports again
+    // after the shutdown. One queued before stop() is called is saved.
+    if (this.stopped) throw new WingUnavailableError("The Wing plugin is stopping: this change was not saved.");
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
     parseWingConfig(build(this.config).config);
@@ -730,12 +749,8 @@ export class WingPlugin implements McpPlugin {
       ),
     ];
     if (problems.length > 0) throw new Error(problems.join(" "));
-    // A sync section repaired at load and left untouched by this save goes back to disk as it was
-    // stored; one saved on purpose (even exactly as shown), or that changed, is the user's new
-    // settings, and the issue is over.
     const invalid = this.syncInvalid;
-    const keepRaw = invalid !== null && !syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
-    const stored = keepRaw ? { ...parsed, sync: invalid.raw } : parsed;
+    const { stored, keepRaw } = this.storedForm(parsed, syncSaved);
     try {
       await this.configStore.set(stored);
     } catch (err) {
@@ -1002,42 +1017,81 @@ export class WingPlugin implements McpPlugin {
   }
 
   /**
+   * What a save of `parsed` writes. A sync section repaired at load goes back to disk as it was stored
+   * (`keepRaw`) when the save leaves it as it is and does not save it on purpose (`syncSaved`); one
+   * saved on purpose (even exactly as shown), or that changed, is the user's new settings, and the
+   * issue is over.
+   */
+  private storedForm(parsed: WingConfig, syncSaved: boolean): { stored: unknown; keepRaw: boolean } {
+    const invalid = this.syncInvalid;
+    const keepRaw = invalid !== null && !syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
+    return { stored: keepRaw ? { ...parsed, sync: invalid.raw } : parsed, keepRaw };
+  }
+
+  /**
    * `reason`: why the panic OFF in force could not be saved, again (foreground or background), or
-   * null once it is saved. While it is not, it is tried again in the background (retryOffSave) after
-   * each failure, on a schedule (WingPluginOptions.offSaveRetryDelaysMs), until a save lands or the
-   * plugin stops: the longer it stays unsaved, the likelier a restart (a crash, a supervisor) reads
-   * the stored settings, still on, and turns sync back on.
+   * null once it is saved. While it is not, it is tried again in the background (retryOffSave) on a
+   * schedule (WingPluginOptions.offSaveRetryDelaysMs) until a save lands or the plugin stops: the
+   * longer it stays unsaved, the likelier a restart (a crash, a supervisor) reads the stored
+   * settings, still on, and turns sync back on. A failure while a try is due (the OFF sent again)
+   * keeps that try at its time: only the tries in the background move the schedule on.
    */
   private setOffNotSaved(reason: string | null): void {
     this.offNotSaved = reason;
     this.syncEngine.setOffNotSaved(reason);
-    clearTimeout(this.offSaveTimer);
     if (reason === null) {
-      this.offSaveFailures = 0;
+      clearTimeout(this.offSaveTimer);
+      this.offSaveTimer = undefined;
+      this.offSaveTries = 0;
       return;
     }
+    if (this.offSaveTimer !== undefined || this.stopped) return;
     const delays = this.opts.offSaveRetryDelaysMs ?? OFF_SAVE_RETRY_DELAYS_MS;
-    const delay = delays[Math.min(this.offSaveFailures, delays.length - 1)];
-    this.offSaveFailures++;
-    this.offSaveTimer = setTimeout(() => void this.retryOffSave(), delay);
-    this.offSaveTimer.unref();
+    const timer: NodeJS.Timeout = setTimeout(() => void this.retryOffSave(timer), delays[Math.min(this.offSaveTries, delays.length - 1)]);
+    timer.unref();
+    this.offSaveTimer = timer;
   }
 
   /**
-   * One background try to save the OFF in force not saved, at its turn in the queue: the config in
-   * force saved again, as a save of any setting saves it. Nothing is written when a save that landed
-   * first has saved it.
+   * One background try (`timer`'s) to save the OFF in force not saved, at its turn in the queue: the
+   * config in force saved again, as a save of any setting saves it. Nothing is done when it was
+   * called off before its turn came: by a save that landed and saved it (setOffNotSaved(null)), or
+   * by stop(), its time coming while stop() waits in the queue.
    */
-  private retryOffSave(): Promise<void> {
+  private retryOffSave(timer: NodeJS.Timeout): Promise<void> {
     return this.serialized(async () => {
-      if (this.offNotSaved === null) return;
+      if (this.offSaveTimer !== timer) return;
+      this.offSaveTimer = undefined;
       try {
         await this.saveInQueue((current) => ({ config: current }));
       } catch (err) {
         console.error("[wing-plugin] failed to save the sync OFF in the background (sync stays off; trying again):", err);
+        this.offSaveTries++;
         this.setOffNotSaved(errorMessage(err));
       }
     });
+  }
+
+  /**
+   * stop()'s last try to save the OFF in force not saved, at its turn in the queue (the tries in the
+   * background end with stop()): a restart after the disk recovered then reads sync off, not the
+   * settings saved before the OFF. Best effort, bounded (WingPluginOptions.offSaveAtStopMs): a write
+   * still running then is left to end on its own (it saves the OFF, nothing more), and stop() goes on.
+   */
+  private async saveOffAtStop(): Promise<void> {
+    if (this.offNotSaved === null || !this.config) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<Error>((resolve) => {
+      timer = setTimeout(() => resolve(new Error("not written in time")), this.opts.offSaveAtStopMs ?? OFF_SAVE_AT_STOP_MS);
+    });
+    const written = this.configStore.set(this.storedForm(this.config, false).stored).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    const failure = await Promise.race([written, timedOut]);
+    clearTimeout(timer);
+    if (failure === null) this.setOffNotSaved(null);
+    else console.error("[wing-plugin] stopping with the sync OFF not saved: the saved settings still say on, a restart turns sync back on:", failure);
   }
 
   /** Sync turned off while the bridge still uses console B: the client stays, sync lets go of it. */

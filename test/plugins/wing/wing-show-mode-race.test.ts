@@ -24,8 +24,9 @@
 // setting by setting (P4c). A panic OFF stops sync when it arrives, before the saves queued ahead of
 // it land (an ON connecting console B when it arrives does not attach it once connected); its write
 // is tried again once and, failing twice, the OFF stays in force without being saved, said so in the
-// sync status, until a save of any setting saves it (P6). Each test checks the whole config saved, on
-// disk and in force.
+// sync status, until a save of any setting, a try in the background or stop()'s last try saves it;
+// nothing is saved or tried once stop() is called but that last try (P6). Each test checks the whole
+// config saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -45,19 +46,22 @@
 // turned back on behind an OFF) (P4c). Sync kept running until the OFF's turn came, and after it when
 // its write failed; later it stopped, but the next save of any setting started it again (show mode on
 // too, with no confirm: true), and an ON connecting console B when the OFF arrived attached it once
-// connected (P6). Before enabled: false with confirm: true was taken as the OFF (what an older Sync
-// tab's OFF button sends), the whole settings turning sync off with other changes were refused with
-// it too (E8), and sent while an ON was queued they were an edit, saved over that ON and answered
-// with sync on (P2, P5).
+// connected (P6). A try in the background due while stop() waited in the queue ran after it (writing,
+// binding the bridge's port again), a save sent meanwhile too, stop() made no last try, and the OFF
+// sent again and failing put the next try off (P6). Before enabled: false with confirm: true was
+// taken as the OFF (what an older Sync tab's OFF button sends), the whole settings turning sync off
+// with other changes were refused with it too (E8), and sent while an ON was queued they were an
+// edit, saved over that ON and answered with sync on (P2, P5).
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
-import { WingSyncOffNotSavedError, WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingSyncOffNotSavedError, WingUnavailableError, WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext, type WingPluginOptions } from "../../../src/plugins/wing/wing-plugin.js";
@@ -88,6 +92,17 @@ async function freeUdpPort(): Promise<number> {
   const { port } = socket.address() as AddressInfo;
   await new Promise<void>((resolve) => socket.close(() => resolve()));
   return port;
+}
+
+/** Whether nothing holds `port` on loopback (it can be bound). */
+async function udpPortFree(port: number): Promise<boolean> {
+  const socket = dgram.createSocket("udp4");
+  const free = await new Promise<boolean>((resolve) => {
+    socket.once("error", () => resolve(false));
+    socket.bind(port, "127.0.0.1", () => resolve(true));
+  });
+  if (free) await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return free;
 }
 
 interface Rig {
@@ -1170,20 +1185,25 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     );
   });
 
-  it("P6 an OFF not saved, sent again and failing again while a background try is due: that try put off to the next pause, not added", async () => {
+  it("P6 an OFF not saved, sent again and failing again while a background try is due: that try kept at its time, the schedule not advanced (only the tries in the background count)", async () => {
     await withPlugin(
       { showMode: false, sync: SYNC_ON },
       async ({ ctx, expectSaved, failNextWrite, writeTimes }) => {
-        failNextWrite(new Error("disk full"), 4);
+        failNextWrite(new Error("disk full"), 5);
         expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+        await sleep(100);
         expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
         await waitUntil(async () => (await ctx.sync.status()).offNotSaved === null);
+        // Two OFFs, two writes each; the try due 300 ms after the first OFF failed, failing; the
+        // next one after the second pause (500 ms), not the third.
         const times = writeTimes();
-        expect(times).to.have.length(5); // two OFFs, two writes each, then one in the background
-        expect(gapsOf(times)[3], String(gapsOf(times))).to.be.within(560, 1000);
+        expect(times).to.have.length(6);
+        const [, offFailed = 0, , , tried = 0, saved = 0] = times;
+        expect(tried - offFailed, String(gapsOf(times))).to.be.within(290, 420);
+        expect(saved - tried, String(gapsOf(times))).to.be.within(490, 800);
         expectSaved({ sync: SYNC_ON_OFF });
       },
-      { offSaveRetryDelaysMs: [250, 600] },
+      { offSaveRetryDelaysMs: [300, 500, 1500] },
     );
   });
 
@@ -1224,16 +1244,132 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     );
   });
 
-  it("P6 an OFF not saved, then the plugin stops: nothing tried in the background any more", async () => {
+  it("P6 an OFF not saved, then the plugin stops: stop() tries once more and saves it (the disk recovered); nothing tried after", async () => {
     await withPlugin(
       { showMode: false, sync: SYNC_ON },
-      async ({ plugin, ctx, failNextWrite, writeTimes }) => {
-        failNextWrite(new Error("disk full"), 3);
+      async ({ plugin, ctx, before, failNextWrite, stored, writeTimes }) => {
+        failNextWrite(new Error("disk full"), 2);
         expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
         await plugin.stop();
-        const written = writeTimes().length;
+        expect(stored(), "saved: a restart reads sync off").to.deep.equal({ ...before, sync: SYNC_ON_OFF });
+        expect((await ctx.sync.status()).offNotSaved).to.equal(null);
+        expect(writeTimes(), "the OFF's two writes, stop()'s try").to.have.length(3);
         await sleep(250);
-        expect(writeTimes(), "no background write after stop()").to.have.length(written);
+        expect(writeTimes(), "no write after stop()").to.have.length(3);
+      },
+      RETRY,
+    );
+  });
+
+  it("P6 an OFF not saved, a background try due while stop() waits in the queue (behind a save, failing): never made; stop()'s own try fails too: nothing written or bound after stop()", async () => {
+    await withPlugin(
+      { showMode: false, bridgeEnabled: true, sync: SYNC_ON },
+      async ({ plugin, ctx, before, failNextWrite, holdNextWrite, writeTimes }) => {
+        expect(await udpPortFree(before.bridgeOscPort), "the bridge listens").to.equal(false);
+        failNextWrite(new Error("disk full"), 2);
+        expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+        const held = holdNextWrite();
+        const saving = thrownBy(ctx.updateConfig({ bridgeName: "x" }));
+        await held.started;
+        const stopping = plugin.stop();
+        await sleep(200); // the try due 80 ms after the OFF failed: its time comes while stop() waits
+        failNextWrite(new Error("disk still full"), 2); // the save's write, then stop()'s try
+        held.release();
+        expect(String(await saving)).to.equal("Error: disk still full");
+        await stopping;
+        expect(writeTimes(), "the OFF's two writes, the save, stop()'s try").to.have.length(4);
+        await sleep(400);
+        expect(writeTimes(), "nothing written after stop()").to.have.length(4);
+        expect(await udpPortFree(before.bridgeOscPort), "the bridge's port let go, not bound again").to.equal(true);
+      },
+      { offSaveRetryDelaysMs: [80, 200] },
+    );
+  });
+
+  it("P6 a panic OFF in the queue when the plugin stops, its writes failing: not saved, stop()'s own try fails too: nothing tried after stop()", async () => {
+    await withPlugin(
+      { showMode: false, sync: SYNC_ON },
+      async ({ plugin, ctx, failNextWrite, holdNextWrite, writeTimes }) => {
+        const held = holdNextWrite();
+        const off = thrownBy(routeOff(ctx));
+        await held.started;
+        const stopping = plugin.stop();
+        failNextWrite(new Error("disk full"), 3); // the OFF's two writes, then stop()'s try
+        held.release();
+        expect(await off).to.be.instanceOf(WingSyncOffNotSavedError);
+        await stopping;
+        expect(writeTimes(), "the OFF's two writes, stop()'s try").to.have.length(3);
+        await sleep(300);
+        expect(writeTimes(), "no try after stop()").to.have.length(3);
+      },
+      RETRY,
+    );
+  });
+
+  it("P6 an OFF not saved, the plugin stopping while the disk hangs: stop()'s try is bounded, stop() ends without it; the write ending later saves it, nothing else", async () => {
+    await withPlugin(
+      { showMode: false, bridgeEnabled: true, sync: SYNC_ON },
+      async ({ plugin, ctx, before, failNextWrite, holdNextWrite, stored, writeTimes }) => {
+        failNextWrite(new Error("disk full"), 2);
+        expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+        const held = holdNextWrite();
+        const stopping = plugin.stop();
+        expect(await Promise.race([held.started.then(() => true), sleep(1000).then(() => false)]), "stop() tries once more").to.equal(true);
+        const startedAt = Date.now();
+        await stopping;
+        expect(Date.now() - startedAt, "bounded").to.be.within(90, 700);
+        held.release();
+        await waitUntil(() => isDeepStrictEqual(stored(), { ...before, sync: SYNC_ON_OFF }));
+        await sleep(100);
+        expect(writeTimes(), "nothing else written").to.have.length(3);
+        expect(await udpPortFree(before.bridgeOscPort), "nothing bound again").to.equal(true);
+      },
+      { ...RETRY, offSaveAtStopMs: 100 },
+    );
+  });
+
+  it("P6 a save made once stop() is called: refused, nothing written or bound after stop(); one queued before it is saved", async () => {
+    await withPlugin(
+      { showMode: false, bridgeEnabled: true, sync: SYNC_ON },
+      async ({ plugin, ctx, before, holdNextWrite, stored, writeTimes }) => {
+        const held = holdNextWrite();
+        const saving = ctx.updateConfig({ bridgeName: "x" });
+        await held.started;
+        const stopping = plugin.stop();
+        const refusing = [thrownBy(ctx.updateConfig({ bridgeName: "y" })), thrownBy(routeOff(ctx))];
+        held.release();
+        await saving;
+        await stopping;
+        const [refused, off] = await Promise.all(refusing);
+        expect(refused, String(refused)).to.be.instanceOf(WingUnavailableError);
+        expect((refused as Error).message).to.equal("The Wing plugin is stopping: this change was not saved.");
+        expect(off, `a panic OFF too: ${String(off)}`).to.be.instanceOf(WingUnavailableError);
+        expect(stored(), "the save queued before stop()").to.deep.equal({ ...before, bridgeName: "x" });
+        expect(writeTimes()).to.have.length(1);
+        expect(await udpPortFree(before.bridgeOscPort), "nothing bound again").to.equal(true);
+      },
+    );
+  });
+
+  it("P6 an OFF not saved when the plugin stops, its last try failing too: started again, it runs the saved settings (sync on), nothing pending; an OFF not saved then is tried from the first pause", async () => {
+    await withPlugin(
+      { showMode: false, sync: SYNC_ON },
+      async ({ plugin, ctx, expectSaved, failNextWrite, writeTimes }) => {
+        failNextWrite(new Error("disk full"), 4);
+        expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+        await waitUntil(() => writeTimes().length >= 3); // a try in the background, failing
+        await plugin.stop(); // its last try failing
+        expect(writeTimes()).to.have.length(4);
+        await plugin.start();
+        const restarted = await ctx.sync.status();
+        expect([restarted.enabled, restarted.offNotSaved], "the saved settings: on; nothing pending").to.deep.equal([true, null]);
+        failNextWrite(new Error("disk full"), 2);
+        expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+        await waitUntil(async () => (await ctx.sync.status()).offNotSaved === null);
+        const times = writeTimes();
+        expect(times).to.have.length(7);
+        expect(gapsOf(times)[5], String(gapsOf(times))).to.be.within(35, 150);
+        expectSaved({ sync: SYNC_ON_OFF });
       },
       RETRY,
     );
