@@ -253,6 +253,49 @@ describe("WingMeterClient disconnect() during a connect", () => {
     }
   });
 
+  it("disconnect() while a slow bind of the UDP listen port is under way: the socket is closed unbound, the port never taken, connect() settles", async () => {
+    // A bind still under way once the TCP connection has closed (an address to look up, a busy event
+    // loop): disconnect() reaches the UDP socket while it binds, and closes it there.
+    const server = await acceptingServer();
+    const udpListenPort = await freeUdpPort();
+    const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort });
+    meter.on("error", () => undefined);
+    const bind = Object.getOwnPropertyDescriptor(dgram.Socket.prototype, "bind");
+    const realBind = bind?.value as (this: dgram.Socket, ...args: unknown[]) => unknown;
+    const pending: { disconnect: Promise<void> | null } = { disconnect: null };
+    let listened = 0;
+    Object.defineProperty(dgram.Socket.prototype, "bind", {
+      ...bind,
+      value: function (this: dgram.Socket, ...args: unknown[]): dgram.Socket {
+        Object.defineProperty(dgram.Socket.prototype, "bind", bind ?? {}); // only the meter's bind is slow
+        let closed = false;
+        this.once("close", () => (closed = true));
+        this.once("listening", () => (listened += 1));
+        pending.disconnect = meter.disconnect();
+        // Lands 50 ms later; as Node does for a socket closed while its address was looked up, a socket
+        // closed meanwhile is not bound.
+        setTimeout(() => {
+          if (!closed) realBind.apply(this, args);
+        }, 50);
+        return this;
+      },
+    });
+    try {
+      const connecting = meter.connect();
+      await waitFor(() => pending.disconnect !== null);
+      await pending.disconnect;
+      expect(await outcome(connecting)).to.equal("resolved");
+      await sleep(150); // past the slow bind
+      expect(listened, "the listen port was never bound").to.equal(0);
+      expect(internals(meter).udpSocket).to.equal(null);
+      expect(await udpPortFree(udpListenPort)).to.equal(true);
+    } finally {
+      Object.defineProperty(dgram.Socket.prototype, "bind", bind ?? {});
+      await meter.disconnect();
+      await server.close();
+    }
+  });
+
   it("an error with nobody listening is logged, not thrown (an \"error\" emitted with no listener throws)", async () => {
     const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: await refusedPort(), udpListenPort: await freeUdpPort() });
     const logged: unknown[] = [];
