@@ -21,7 +21,7 @@ import {
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import { tokensMatch } from "./auth.js";
 import { bodyField, bodyString } from "./http-body.js";
-import { WholeStateWriter, type ConfigStore, type RetryDelaysMs } from "./config-store.js";
+import { putBackFirst, WholeStateWriter, type ConfigStore, type RetryDelaysMs } from "./config-store.js";
 import { PasskeyError, type PasskeyService } from "./passkeys.js";
 
 /**
@@ -67,8 +67,13 @@ function hashToken(token: string): string {
 class InMemoryClientsStore implements OAuthRegisteredClientsStore {
   /** Kept in least-recently-used-first order (in memory; a restart falls back to registration order). */
   private readonly clients = new Map<string, OAuthClientInformationFull>();
-  /** Writes the registrations whole; a write that fails (a revocation's too) is tried again. */
+  /**
+   * Writes the registrations whole; a removal whose write fails is tried again, a registration whose
+   * write fails is taken back.
+   */
   private readonly writer: WholeStateWriter | undefined;
+  /** Counts the removals, found or not: a registration taken back puts back what it pushed out only if none came since. */
+  private removals = 0;
 
   constructor(
     configStore?: ConfigStore,
@@ -115,26 +120,32 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
 
   // The register handler (SDK) already fills in client_id/client_id_issued_at before calling this.
   async registerClient(client: OAuthClientInformationFull): Promise<OAuthClientInformationFull> {
+    const removals = this.removals;
+    let victim: OAuthClientInformationFull | undefined;
     if (this.clients.size >= CLIENTS_STORE_MAX_SIZE) {
-      let victim: string | undefined;
-      for (const clientId of this.clients.keys()) {
+      for (const [clientId, registered] of this.clients) {
         if (this.isEvictable(clientId)) {
-          victim = clientId;
+          victim = registered;
           break;
         }
       }
       if (victim === undefined) {
         throw new TooManyRequestsError("Too many registered clients; try again later");
       }
-      this.clients.delete(victim);
-      this.onEvicted?.(victim);
+      this.clients.delete(victim.client_id);
+      this.onEvicted?.(victim.client_id);
     }
     this.clients.set(client.client_id, client);
-    await this.persist();
+    await this.writer?.saveAddition(() => {
+      if (this.clients.get(client.client_id) === client) this.clients.delete(client.client_id);
+      if (victim === undefined || this.removals !== removals || this.clients.has(victim.client_id)) return;
+      putBackFirst(this.clients, victim.client_id, victim);
+    });
     return client;
   }
 
   async remove(clientId: string): Promise<boolean> {
+    this.removals += 1;
     if (!this.clients.delete(clientId)) return false;
     await this.persist();
     return true;
@@ -169,8 +180,10 @@ type StoredToken = z.infer<typeof storedTokenSchema>;
  */
 class OAuthTokenStore {
   private readonly tokens = new Map<string, StoredToken>();
-  /** Writes the token set whole; a write that fails (a revocation's too) is tried again. */
+  /** Writes the token set whole; a revocation whose write fails is tried again, a grant whose write fails is taken back. */
   private readonly writer: WholeStateWriter | undefined;
+  /** Counts the revocations, found or not: a grant taken back puts back what it pushed out only if none came since. */
+  private revocations = 0;
 
   constructor(configStore?: ConfigStore, saveRetryDelaysMs?: RetryDelaysMs) {
     this.writer =
@@ -190,44 +203,57 @@ class OAuthTokenStore {
 
   /** A fresh grant: one access token and one refresh token sharing a grant id. */
   async issue(clientId: string, scopes: string[], resource: string | undefined): Promise<OAuthTokens> {
-    const tokens = this.mint(clientId, scopes, resource);
-    await this.persist();
-    return tokens;
+    return this.grant([], clientId, scopes, resource);
   }
 
   /**
    * A refresh: the old grant is dropped and its replacement minted, in memory, then written once.
    * Two writes (revoke, then issue) left a window — and, if the second failed, a state on disk —
-   * where the client had lost its old tokens without having new ones it could rely on.
+   * where the client had lost its old tokens without having new ones it could rely on. If the write
+   * fails, the replacement is taken back and the old grant kept: the client can refresh again.
    */
   async rotate(oldGrantId: string, clientId: string, scopes: string[], resource: string | undefined): Promise<OAuthTokens> {
-    this.dropGrant(oldGrantId);
-    const tokens = this.mint(clientId, scopes, resource);
-    await this.persist();
+    return this.grant(this.dropGrant(oldGrantId), clientId, scopes, resource);
+  }
+
+  /**
+   * Mints a grant, the client's oldest beyond the limit pushed out, and writes it with `spent` (what
+   * it replaces) gone. A write that fails takes the grant back and puts back what it took out, unless
+   * a revocation came since: then nothing comes back.
+   */
+  private async grant(spent: StoredToken[], clientId: string, scopes: string[], resource: string | undefined): Promise<OAuthTokens> {
+    const revocations = this.revocations;
+    this.sweep();
+    const pushedOut = [...spent, ...this.enforceGrantLimit(clientId)];
+    const { tokens, minted } = this.mint(clientId, scopes, resource);
+    await this.writer?.saveAddition(() => {
+      for (const stored of minted) if (this.tokens.get(stored.hash) === stored) this.tokens.delete(stored.hash);
+      if (this.revocations !== revocations) return;
+      for (const stored of pushedOut) if (!this.tokens.has(stored.hash)) this.tokens.set(stored.hash, stored);
+    });
     return tokens;
   }
 
-  private mint(clientId: string, scopes: string[], resource: string | undefined): OAuthTokens {
-    this.sweep();
-    this.enforceGrantLimit(clientId);
+  private mint(clientId: string, scopes: string[], resource: string | undefined): { tokens: OAuthTokens; minted: StoredToken[] } {
     const grantId = crypto.randomUUID();
     const now = Date.now();
     const accessToken = ACCESS_TOKEN_PREFIX + crypto.randomBytes(32).toString("base64url");
     const refreshToken = REFRESH_TOKEN_PREFIX + crypto.randomBytes(32).toString("base64url");
     const common = { clientId, grantId, scopes, ...(resource ? { resource } : {}), createdAt: now };
-    this.tokens.set(hashToken(accessToken), { ...common, hash: hashToken(accessToken), kind: "access", expiresAt: now + ACCESS_TOKEN_TTL_MS });
-    this.tokens.set(hashToken(refreshToken), {
-      ...common,
-      hash: hashToken(refreshToken),
-      kind: "refresh",
-      expiresAt: now + REFRESH_TOKEN_TTL_MS,
-    });
+    const minted: StoredToken[] = [
+      { ...common, hash: hashToken(accessToken), kind: "access", expiresAt: now + ACCESS_TOKEN_TTL_MS },
+      { ...common, hash: hashToken(refreshToken), kind: "refresh", expiresAt: now + REFRESH_TOKEN_TTL_MS },
+    ];
+    for (const stored of minted) this.tokens.set(stored.hash, stored);
     return {
-      access_token: accessToken,
-      token_type: "bearer",
-      expires_in: Math.floor(ACCESS_TOKEN_TTL_MS / 1000),
-      refresh_token: refreshToken,
-      scope: scopes.join(" "),
+      tokens: {
+        access_token: accessToken,
+        token_type: "bearer",
+        expires_in: Math.floor(ACCESS_TOKEN_TTL_MS / 1000),
+        refresh_token: refreshToken,
+        scope: scopes.join(" "),
+      },
+      minted,
     };
   }
 
@@ -238,23 +264,31 @@ class OAuthTokenStore {
     return stored;
   }
 
-  /** Ends a whole grant (its access and refresh token together). */
-  async revokeGrant(grantId: string): Promise<void> {
-    if (this.dropGrant(grantId)) await this.persist();
+  /**
+   * RFC 7009: ends the grant `token` belongs to (its access and refresh token together), if it is
+   * `clientId`'s. A revocation even when nothing is found: the token may be one a refresh still on its
+   * way has spent, and that refresh, if its write fails, must not bring it back.
+   */
+  async revoke(token: string, clientId: string): Promise<void> {
+    this.revocations += 1;
+    const stored = this.findValid(token, "access") ?? this.findValid(token, "refresh");
+    if (stored?.clientId === clientId && this.dropGrant(stored.grantId).length > 0) await this.persist();
   }
 
-  private dropGrant(grantId: string): boolean {
-    let changed = false;
+  /** What it removed. */
+  private dropGrant(grantId: string): StoredToken[] {
+    const removed: StoredToken[] = [];
     for (const [hash, stored] of this.tokens) {
       if (stored.grantId === grantId) {
         this.tokens.delete(hash);
-        changed = true;
+        removed.push(stored);
       }
     }
-    return changed;
+    return removed;
   }
 
   async revokeClient(clientId: string): Promise<number> {
+    this.revocations += 1;
     let removed = 0;
     for (const [hash, stored] of this.tokens) {
       if (stored.clientId === clientId) {
@@ -290,17 +324,16 @@ class OAuthTokenStore {
     return changed;
   }
 
-  private enforceGrantLimit(clientId: string): void {
+  /** Makes room for one more grant of the client: what it removed. */
+  private enforceGrantLimit(clientId: string): StoredToken[] {
     const grants = new Map<string, number>();
     for (const stored of this.tokens.values()) {
       if (stored.clientId === clientId) grants.set(stored.grantId, stored.createdAt);
     }
     const oldestFirst = [...grants.entries()].sort((a, b) => a[1] - b[1]);
-    for (const [grantId] of oldestFirst.slice(0, Math.max(0, oldestFirst.length - MAX_GRANTS_PER_CLIENT + 1))) {
-      for (const [hash, stored] of this.tokens) {
-        if (stored.grantId === grantId) this.tokens.delete(hash);
-      }
-    }
+    return oldestFirst
+      .slice(0, Math.max(0, oldestFirst.length - MAX_GRANTS_PER_CLIENT + 1))
+      .flatMap(([grantId]) => this.dropGrant(grantId));
   }
 
   /** Stops retrying a write that failed, after one last try. */
@@ -493,8 +526,7 @@ export class WingOAuthProvider implements OAuthServerProvider {
 
   /** RFC 7009. Unknown or foreign tokens are ignored, as the RFC requires, rather than reported. */
   async revokeToken(client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest): Promise<void> {
-    const stored = this.tokens.findValid(request.token, "access") ?? this.tokens.findValid(request.token, "refresh");
-    if (stored && stored.clientId === client.client_id) await this.tokens.revokeGrant(stored.grantId);
+    await this.tokens.revoke(request.token, client.client_id);
   }
 
   listClients(): OAuthClientSummary[] {

@@ -12,7 +12,7 @@ import {
 } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { AuthMiddleware } from "./auth.js";
-import { WholeStateWriter, type ConfigStore, type RetryDelaysMs } from "./config-store.js";
+import { putBackFirst, WholeStateWriter, type ConfigStore, type RetryDelaysMs } from "./config-store.js";
 import { bodyField, bodyString } from "./http-body.js";
 import { HttpError } from "./http-errors.js";
 import { createRateLimit } from "./rate-limit.js";
@@ -191,7 +191,8 @@ function summarize(passkey: StoredPasskey): PasskeySummary {
  * Passkeys and sessions are persisted through the config store, so neither a registered passkey nor
  * an open dashboard session is lost on restart. They change in memory first, then are written whole:
  * a removal or a sign-out is in force at once, and its write, if it fails, is tried again until one
- * lands (see WholeStateWriter), so that a restart does not bring them back.
+ * lands (see WholeStateWriter), so that a restart does not bring them back. A registration or a
+ * session whose write fails is taken back instead: its caller is told it failed.
  */
 export class PasskeyService {
   private readonly passkeys: StoredPasskey[];
@@ -200,6 +201,8 @@ export class PasskeyService {
   private listeningPort: number | undefined;
   private readonly extraOrigins: string[];
   private readonly writer: WholeStateWriter;
+  /** Counts the removals and sign-outs, found or not: a session taken back puts back the one it pushed out only if none came since. */
+  private revocations = 0;
 
   constructor(
     configStore: ConfigStore,
@@ -323,7 +326,10 @@ export class PasskeyService {
       createdAt: new Date().toISOString(),
     };
     this.passkeys.push(passkey);
-    await this.persist();
+    await this.writer.saveAddition(() => {
+      const index = this.passkeys.indexOf(passkey);
+      if (index !== -1) this.passkeys.splice(index, 1);
+    });
     return summarize(passkey);
   }
 
@@ -370,6 +376,7 @@ export class PasskeyService {
 
   /** Removes a passkey and closes every web session that was opened with it. */
   async remove(id: string): Promise<boolean> {
+    this.revocations += 1;
     const index = this.passkeys.findIndex((passkey) => passkey.id === id);
     if (index === -1) return false;
     this.passkeys.splice(index, 1);
@@ -381,11 +388,13 @@ export class PasskeyService {
   }
 
   async createSession(passkeyId: string): Promise<{ token: string; expiresAt: string }> {
+    const revocations = this.revocations;
     this.sweepSessions();
+    let oldest: StoredSession | undefined;
     if (this.sessions.size >= SESSIONS_MAX_SIZE) {
-      // Map preserves insertion order — the first key is the oldest session.
-      const oldest = this.sessions.keys().next().value;
-      if (oldest !== undefined) this.sessions.delete(oldest);
+      // Map preserves insertion order — the first session is the oldest.
+      oldest = this.sessions.values().next().value;
+      if (oldest !== undefined) this.sessions.delete(oldest.tokenHash);
     }
     const token = crypto.randomBytes(32).toString("base64url");
     const now = Date.now();
@@ -396,7 +405,11 @@ export class PasskeyService {
       expiresAt: now + SESSION_TTL_MS,
     };
     this.sessions.set(session.tokenHash, session);
-    await this.persist();
+    await this.writer.saveAddition(() => {
+      if (this.sessions.get(session.tokenHash) === session) this.sessions.delete(session.tokenHash);
+      if (oldest === undefined || this.revocations !== revocations || this.sessions.has(oldest.tokenHash)) return;
+      putBackFirst(this.sessions, oldest.tokenHash, oldest);
+    });
     return { token, expiresAt: new Date(session.expiresAt).toISOString() };
   }
 
@@ -407,6 +420,7 @@ export class PasskeyService {
   }
 
   async revokeSession(token: string): Promise<boolean> {
+    this.revocations += 1;
     if (!this.sessions.delete(hashSessionToken(token))) return false;
     await this.persist();
     return true;

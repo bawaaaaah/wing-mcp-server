@@ -312,6 +312,13 @@ and, if the state is still not saved, tries once more: 2 s at most in all. **Unt
 still holds the revoked credential, and a restart brings it back**: fix the disk before restarting, or
 revoke it again after the restart.
 
+An addition whose write fails — an OAuth client's registration, a grant, a refresh, a passkey, a
+passkey session — is taken back instead, since the request answers with the error and nobody holds
+what it made: no later write saves it. What it pushed out comes back (the grant a refresh replaces,
+so the client can refresh again; the client's oldest grant beyond the ten it may hold; the least
+recently used registration or the oldest session beyond the cap), unless a revocation or a sign-out
+came meanwhile. An authorization code stays spent: the client starts the flow again.
+
 ## Changing a persisted value
 
 Because the file wins over the environment, changing `WING_HOST`, `MCP_AUTH_TOKEN` or `PUBLIC_URL`

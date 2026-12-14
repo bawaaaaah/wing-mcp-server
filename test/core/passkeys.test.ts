@@ -337,6 +337,20 @@ describe("Passkey authentication", () => {
     expect(clients.clients.map((listed) => listed.clientId)).to.not.include(client.client_id);
   });
 
+  it("takes back a passkey whose registration's write fails: the same passkey can be registered again", async () => {
+    const authenticator = new SoftAuthenticator();
+    const loud = quietErrors();
+    const failing = failRenames(1);
+    try {
+      expect((await register(authenticator)).status).to.equal(500);
+    } finally {
+      failing.restore();
+      loud();
+    }
+    expect(await (await call("/api/auth/passkeys/status")).json()).to.deep.equal({ available: false });
+    expect((await register(authenticator)).status).to.equal(201);
+  });
+
   it("approves a pending OAuth authorization with a passkey instead of the token", async () => {
     const authenticator = new SoftAuthenticator();
     await register(authenticator);
@@ -394,8 +408,9 @@ describe("Passkey authentication", () => {
 
 // The service on its own: a revocation is in force at once, in memory; writing it to the config file
 // can still fail. It is written again until a write lands, otherwise a restart would read the file
-// from before it and bring the passkey or the session back.
-describe("PasskeyService: a revocation whose write fails", () => {
+// from before it and bring the passkey or the session back. An addition (a session) whose write
+// fails is taken back instead: nobody holds it.
+describe("PasskeyService: a write that fails", () => {
   const PASSKEY = {
     id: "lost-phone",
     publicKey: "AAAA",
@@ -472,5 +487,74 @@ describe("PasskeyService: a revocation whose write fails", () => {
     expect(reloaded.hasPasskeys(), "only the session was signed out").to.equal(true);
     await passkeys.close();
     await reloaded.close();
+  });
+
+  /** `count` sessions of PASSKEY, oldest first, whose tokens are "session-0", "session-1"… */
+  async function withSessions(count: number): Promise<void> {
+    const sessions = Array.from({ length: count }, (_, i) => ({
+      tokenHash: crypto.createHash("sha256").update("session-" + i, "utf8").digest("hex"),
+      passkeyId: PASSKEY.id,
+      createdAt: i,
+      expiresAt: Date.now() + 60 * 60 * 1000,
+    }));
+    await store.setPasskeyState({ credentials: [PASSKEY], sessions });
+  }
+
+  const sessionsOnDisk = (): unknown[] =>
+    (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { sessions: unknown[] } } }).server.passkeys.sessions;
+
+  it("a session whose write fails is taken back: the retries do not save it", async () => {
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
+    const failing = failRenames(1);
+    try {
+      expect(await passkeys.createSession(PASSKEY.id).catch((e: unknown) => e)).to.be.instanceOf(Error);
+    } finally {
+      failing.restore();
+    }
+    await passkeys.close();
+    expect(sessionsOnDisk()).to.deep.equal([]);
+  });
+
+  it("a session whose write fails puts back the oldest one it pushed out, still the oldest", async () => {
+    await withSessions(100);
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
+    const failing = failRenames(1);
+    try {
+      expect(await passkeys.createSession(PASSKEY.id).catch((e: unknown) => e)).to.be.instanceOf(Error);
+    } finally {
+      failing.restore();
+    }
+    expect(passkeys.isValidSession("session-0")).to.equal(true);
+    await passkeys.createSession(PASSKEY.id);
+    expect(passkeys.isValidSession("session-0"), "pushed out again: still the oldest").to.equal(false);
+    expect(passkeys.isValidSession("session-1")).to.equal(true);
+    await passkeys.close();
+  });
+
+  it("...but not one signed out while its write was on its way", async () => {
+    await withSessions(100);
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
+    const rename = fs.promises.rename;
+    let renames = 0;
+    fs.promises.rename = async (from, to) => {
+      renames += 1;
+      if (renames === 1) {
+        await sleep(100);
+        throw new Error("disk full");
+      }
+      return rename(from, to);
+    };
+    try {
+      const creating = passkeys.createSession(PASSKEY.id).catch((e: unknown) => e);
+      await sleep(20);
+      // Already pushed out in memory: nothing to remove, but its holder signed out.
+      expect(await passkeys.revokeSession("session-0")).to.equal(false);
+      expect(await creating).to.be.instanceOf(Error);
+    } finally {
+      fs.promises.rename = rename;
+    }
+    expect(passkeys.isValidSession("session-0")).to.equal(false);
+    await passkeys.close();
+    expect(sessionsOnDisk()).to.have.lengthOf(99);
   });
 });

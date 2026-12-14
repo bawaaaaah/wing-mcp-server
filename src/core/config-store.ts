@@ -352,6 +352,17 @@ export const WHOLE_STATE_LAST_TRY_MS = 2_000;
 /** A write that keeps failing is logged when it first fails in the background, then at most this often. */
 export const WHOLE_STATE_LOG_EVERY_MS = 60 * 60 * 1_000;
 
+/**
+ * Puts an entry an addition pushed out back where it was, first: for a map kept oldest first (or least
+ * recently used first), what made room was its first entry.
+ */
+export function putBackFirst<K, V>(map: Map<K, V>, key: K, value: V): void {
+  const rest = [...map];
+  map.clear();
+  map.set(key, value);
+  for (const [otherKey, otherValue] of rest) map.set(otherKey, otherValue);
+}
+
 /** What a failed write is logged with: its message, not the error, whose fields could carry anything. */
 function failureText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -365,6 +376,10 @@ function failureText(err: unknown): string {
  * once more at close() (the server is stopping: the next start reads the file). The caller is still
  * told its write failed. Each try writes the state as it is at that moment, so any write that lands
  * (a retry, or the caller's next change) carries every change before it and ends the retries.
+ *
+ * An addition (a grant, a session, a registration) is the other way round: its caller is told it
+ * failed, so nobody holds what it made, and the retries must not save it. It is written with
+ * saveAddition(), which takes it back when its write fails.
  */
 export class WholeStateWriter {
   /** The next background try, while a write is failing. */
@@ -400,6 +415,24 @@ export class WholeStateWriter {
     } catch (err) {
       this.failing = true;
       this.retryLater();
+      throw err;
+    }
+  }
+
+  /**
+   * Writes an addition now. If the write fails, `undo` takes the addition back before the failure is
+   * thrown to the caller: it removes what the addition put in (only that: other changes made since
+   * stay) and puts back what it pushed out, unless a revocation came since. The state as it then is
+   * is written again, tried again until a write lands like any other: a write queued meanwhile may
+   * have saved the addition.
+   */
+  async saveAddition(undo: () => void): Promise<void> {
+    try {
+      await this.attempt();
+    } catch (err) {
+      this.failing = true;
+      undo();
+      void this.save().catch(() => undefined);
       throw err;
     }
   }
