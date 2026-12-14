@@ -310,6 +310,12 @@ describe("show mode gate registry", () => {
       { what: "the default console moved to B (more devices behind console B)", landed: (c) => ({ ...c, bridgeDefaultConsole: "B" }), reasons: [SYNC_REASON, BRIDGE_REASON] },
       { what: "another profile on console B", landed: (c) => ({ ...c, bridgeProfiles: [MON_B, KEYS_B] }), reasons: [SYNC_REASON, BRIDGE_REASON] },
       { what: "the bridge turned off (it moves fewer devices now, still not what was confirmed)", landed: (c) => ({ ...c, bridgeEnabled: false }), reasons: [SYNC_REASON] },
+      {
+        // The same config after it as confirmed, from another one: the devices move from another console B.
+        what: "console B moved elsewhere (the patch sets it to where it was confirmed to go)",
+        landed: (c) => ({ ...c, sync: { ...SYNC_ON, peerHost: "10.0.0.9" } }),
+        reasons: ["peer changed (10.0.0.9:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.9 -> 10.0.0.3) while devices are routed to it"],
+      },
       // Passes: what every gate reads is as it was.
       { what: "the box map", landed: (c) => ({ ...c, boxMap: { A: [] } }) },
       { what: "the bridge's safes and name", landed: (c) => ({ ...c, bridgeName: "FOH", bridgeSafes: { ...c.bridgeSafes, ch: [1, 2] } }) },
@@ -333,6 +339,15 @@ describe("show mode gate registry", () => {
         }
       });
     }
+
+    it("confirm: true given while show mode was off (nothing checked), then show mode turned on landing first: refused with the reasons it has now (WingConfigChangedMeanwhileError)", () => {
+      const { previous, patch } = bothGatesFind();
+      const off = { ...previous, showMode: false };
+      const clearance = issue({ previous: off, patch }, true);
+      const err = thrownBy(() => apply({ ...off, showMode: true }, patch, clearance, counted().sources));
+      expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
+      expect((err as WingConfigChangedMeanwhileError).reasons).to.deep.equal([SYNC_REASON, BRIDGE_REASON]);
+    });
 
     it("confirm: true, console A replaced while sync was off (not gated) under a confirmed sync ON: the same reasons, refused (WingConfigChangedMeanwhileError)", () => {
       const previous = config({ sync: { ...SYNC_ON, enabled: false } });
