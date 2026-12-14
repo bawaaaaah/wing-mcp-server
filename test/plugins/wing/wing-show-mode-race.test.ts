@@ -768,14 +768,20 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     });
   });
 
-  it("P6 a panic OFF whose write fails: refused with that error, sync stays stopped, the settings in force still on; the next save of any setting puts them back into effect", async () => {
+  it("P6 a panic OFF whose write fails: refused with that error, sync stays stopped (console B let go), the settings in force still on; the next save of any setting puts them back into effect", async () => {
     await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved, failNextWrite }) => {
+      const peer = (await ctx.sync.status()).peer.state;
+      expect(peer, "console B attached to sync").to.not.equal("disabled");
       failNextWrite(new Error("disk full"));
       expect(String(await thrownBy(routeOff(ctx)))).to.include("disk full");
-      expect((await ctx.sync.status()).enabled, "stopped all the same").to.equal(false);
+      const stopped = await ctx.sync.status();
+      expect(stopped.enabled, "stopped all the same").to.equal(false);
+      expect(stopped.peerAttached, "console B let go").to.equal(false);
       expectSaved({});
       await ctx.updateConfig({ bridgeName: "x" });
-      expect((await ctx.sync.status()).enabled, "the settings in force, on, back into effect").to.equal(true);
+      const again = await ctx.sync.status();
+      expect(again.enabled, "the settings in force, on, back into effect").to.equal(true);
+      expect([again.peerAttached, again.peer.state], "console B attached again").to.deep.equal([true, peer]);
       expectSaved({ bridgeName: "x" });
     });
   });
