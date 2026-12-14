@@ -1867,7 +1867,7 @@ describe("wing sync: what attach() and stop() forget (characterization)", () => 
     for (const side of ["A", "B"] as const) Object.assign(sides[side], { silent: true, doubtful: true, echoProof: 7, pushesBack: true, lastEcho: { lagMs: 1, beforeAck: false } });
     const before = { A: snapshot(sides.A), B: snapshot(sides.B) };
     for (const side of ["A", "B"] as const)
-      for (const key of Object.keys(fresh(side)).filter((k) => k !== "side"))
+      for (const key of Object.keys(fresh(side)))
         expect(before[side][key], `${side}.${key} is set before the attach`).to.not.deep.equal(fresh(side)[key]);
     engine.attach("A", new SerialConsole(), { subscribe: true });
     engine.attach("B", new SerialConsole(), { subscribe: true });

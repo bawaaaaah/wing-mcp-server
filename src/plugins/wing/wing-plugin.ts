@@ -103,8 +103,10 @@ export interface WingPluginContext {
   oscMirror: WingOscMirror;
   /** Tablets and OSC apps connected through this server, and the strips they may not change. */
   bridge: WingBridge;
-  /** Two-console sync (wing-sync.ts). Always present; inert while `sync.enabled` is off. */
-  /** Only what the sync tools and routes call (wing-sync-ops.ts); the plugin drives the rest. */
+  /**
+   * Two-console sync (wing-sync.ts). Always present; inert while `sync.enabled` is off. Only what
+   * the sync tools and routes call (wing-sync-ops.ts); the plugin drives the rest.
+   */
   sync: Pick<WingSyncEngine, "initialSync" | "status">;
 }
 
