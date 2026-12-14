@@ -24,7 +24,7 @@ import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
 import { WingOscMirror } from "./wing-osc-mirror.js";
-import { WingBridge, WingBridgeShowModeGateError, bridgeNeedsPeer, bridgeRoutingChangesNeedingConfirm, bridgeRoutingIssue, bridgeSettingsFromConfig } from "./wing-bridge.js";
+import { WingBridge, bridgeNeedsPeer, bridgeRoutingIssue, bridgeSettingsFromConfig } from "./wing-bridge.js";
 import {
   WingOscClient,
   type WingParamChange,
@@ -35,7 +35,7 @@ import { WingQueueOverflowError, WingValueError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
-import { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./wing-sync-ops.js";
+import { assertConfigChangeAllowed, isShowModeClearance, type ConfigGateId, type ShowModeClearance } from "./wing-show-mode.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
 
 /**
@@ -88,11 +88,11 @@ export interface WingPluginContext {
   getConfig(): WingConfig;
   /**
    * Merges `patch` into the plugin config and persists it (same path as the dashboard's Config tab).
-   * `bridgeConfirmed`: the caller already applied the show-mode check on moving bridged devices to
-   * another console (see bridgeRoutingChangesNeedingConfirm); otherwise such a change is refused in
-   * show mode.
+   * In show mode the change meets the generic route's gate (wing-show-mode.ts) unless the caller
+   * already evaluated every gate: `clearance`, from clearConfigChange(). `bridgeConfirmed`, the flag
+   * the clearance replaces, still skips the bridge routing gate; nothing in src passes it any more.
    */
-  updateConfig(patch: Partial<WingConfig>, opts?: { bridgeConfirmed?: boolean }): Promise<WingConfig>;
+  updateConfig(patch: Partial<WingConfig>, opts?: { clearance?: ShowModeClearance; bridgeConfirmed?: boolean }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
   journal: WingWriteJournal;
   buildOverviewSnapshot(): Promise<unknown>;
@@ -555,10 +555,11 @@ export class WingPlugin implements McpPlugin {
    * confirm): a stored section repaired at load is then replaced even when saved exactly as shown.
    * Otherwise (the generic config route, or a patch without `sync`) a body without `sync` keeps the
    * current sync settings, and in show mode a sync change that makes more follow live, or console
-   * A's host changing while sync is on, is refused (see WingSyncShowModeGateError), and so is moving
-   * bridged devices to another console unless `bridgeConfirmed` (see WingBridgeShowModeGateError).
+   * A's host changing while sync is on, is refused (see WingSyncShowModeGateError). Moving bridged
+   * devices to another console is refused too (see WingBridgeShowModeGateError) unless `clearance`
+   * (or the older flag `bridgeConfirmed`) says the caller evaluated it.
    */
-  async setConfig(config: unknown, opts: { syncSaved?: boolean; bridgeConfirmed?: boolean } = {}): Promise<void> {
+  async setConfig(config: unknown, opts: { syncSaved?: boolean; bridgeConfirmed?: boolean; clearance?: ShowModeClearance } = {}): Promise<void> {
     // Parsed before queueing, so an invalid config is refused at once rather than after whatever
     // reconnect is already in progress.
     const parsed = WingConfigSchema.parse(config);
@@ -573,21 +574,14 @@ export class WingPlugin implements McpPlugin {
         if (previous?.sync) parsed.sync = previous.sync;
         else delete parsed.sync;
       }
-      if (!opts.syncSaved && (previous?.showMode || parsed.showMode) && parsed.sync) {
-        const syncChanged = !isDeepStrictEqual(parsed.sync, previous?.sync);
-        const hostChanged = !!previous && previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase();
-        const reasons =
-          syncChanged || hostChanged
-            ? syncChangesNeedingConfirm(previous?.sync, parsed.sync, hostChanged && previous ? { before: previous.host, after: parsed.host } : undefined)
-            : [];
-        if (reasons.length > 0) throw new WingSyncShowModeGateError(reasons);
-      }
-      // Moving bridged devices to another console (a profile's console, the default one, console B's
-      // address) is gated like sync: the bridge routes and tools confirm it themselves.
-      if (!opts.bridgeConfirmed && (previous?.showMode || parsed.showMode)) {
-        const reasons = bridgeRoutingChangesNeedingConfirm(previous, parsed, () => this.bridge.routingGate());
-        if (reasons.length > 0) throw new WingBridgeShowModeGateError(reasons);
-      }
+      // Show mode (wing-show-mode.ts): what would newly follow live, or move bridged devices to another
+      // console, is refused here, where no confirm exists. Gates the caller already applied are skipped:
+      // the sync gate when the sync section was saved on purpose (`syncSaved`), the routing gate for a
+      // cleared change (or the older `bridgeConfirmed`).
+      const checked = new Set<ConfigGateId>();
+      if (opts.syncSaved) checked.add("sync");
+      if (opts.bridgeConfirmed || isShowModeClearance(opts.clearance)) checked.add("bridge-routing");
+      assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, checked);
       // Routing a device to console B with no B to reach is refused while the bridge is on, from
       // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's
       // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
@@ -1093,7 +1087,10 @@ export class WingPlugin implements McpPlugin {
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
       updateConfig: async (patch, opts) => {
-        await this.setConfig({ ...(this.config ?? defaultWingConfigFromEnv()), ...patch }, { syncSaved: "sync" in patch, bridgeConfirmed: opts?.bridgeConfirmed === true });
+        await this.setConfig(
+          { ...(this.config ?? defaultWingConfigFromEnv()), ...patch },
+          { syncSaved: "sync" in patch, bridgeConfirmed: opts?.bridgeConfirmed === true, ...(opts?.clearance ? { clearance: opts.clearance } : {}) },
+        );
         return this.config ?? defaultWingConfigFromEnv();
       },
       journal: this.journal,

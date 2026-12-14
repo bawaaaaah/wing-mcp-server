@@ -2,7 +2,7 @@ import type { OscArgument } from "osc";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, countSafes, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
-import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
+import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
@@ -26,6 +26,7 @@ import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUN
 import type { WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
+import { clearConfigChange, type BridgeRoutingGateOptions, type BridgeRoutingView } from "./wing-show-mode.js";
 
 /** The bridge settings in force, plus where the consoles are (the proxies forward there). */
 export interface BridgeSettings {
@@ -1268,28 +1269,9 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
   return next;
 }
 
-/**
- * What decides which console each bridged device reaches: console A's address, the default console,
- * the profiles' criteria, order and consoles, and console B's address. Built from a saved config or
- * from the settings the bridge runs with.
- */
-export interface BridgeRoutingView {
-  host: string;
-  defaultConsole: BridgeConsole;
-  profiles: Pick<BridgeProfile, "id" | "name" | "match" | "console">[];
-  peerHost: string;
-  peerOscPort: number;
-}
-
-export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
-  return {
-    host: config.host.trim().toLowerCase(),
-    defaultConsole: config.bridgeDefaultConsole,
-    profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
-    peerHost: config.sync?.peerHost.toLowerCase() ?? "",
-    peerOscPort: config.sync?.peerOscPort ?? 2223,
-  };
-}
+// The routing gate (show mode: moving devices to another console) lives with the other config gates.
+export { bridgeRoutingChangesNeedingConfirm, routingViewOfConfig, WingBridgeShowModeGateError } from "./wing-show-mode.js";
+export type { BridgeRoutingGateOptions, BridgeRoutingView } from "./wing-show-mode.js";
 
 function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
   return {
@@ -1301,90 +1283,9 @@ function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
   };
 }
 
-function viewRoutesToB(view: BridgeRoutingView): boolean {
-  return view.defaultConsole === "B" || view.profiles.some((p) => p.console === "B");
-}
-
-function viewRoutesToA(view: BridgeRoutingView): boolean {
-  return view.defaultConsole === "A" || view.profiles.some((p) => p.console === "A");
-}
-
 /** The console `identity` reaches under `view` (the console it would be refused on counts as that one). */
 export function consoleUnder(view: BridgeRoutingView, identity: ClientIdentity): BridgeConsole {
   return matchProfile(view.profiles, identity)?.console ?? view.defaultConsole;
-}
-
-function matchKey(match: BridgeProfile["match"]): string {
-  return JSON.stringify([match.ip ?? "", match.mac ? (normalizeMac(match.mac) ?? match.mac) : "", (match.model ?? "").toLowerCase()]);
-}
-
-export interface BridgeRoutingGateOptions {
-  /**
-   * How devices were routed when the bridge was last on: turning it back on is compared with that
-   * (a routing change saved while it was off moves the devices that were on it). Null: it has not
-   * run in this process.
-   */
-  lastActive?: BridgeRoutingView | null;
-  /** The connected clients whose console differs between two routings ("10.0.0.21 (SM-X700): A -> B"). */
-  movedClients?: (before: BridgeRoutingView, after: BridgeRoutingView) => string[];
-}
-
-/**
- * What going from `previous` to `next` would move to another console, live, while the bridge is on:
- * - with a device routed to console B before or after, any change to what decides routing — the
- *   default console, a profile's console, criteria (IP, MAC, model) or place in the list, a profile
- *   added or removed (a more specific one takes devices from another);
- * - console A's address while devices are routed to it, console B's while devices are routed to it;
- * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`).
- * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
- * bridge off is never gated, and with every device on console A before and after, profile edits move
- * nobody to another console. In show mode each needs `confirm: true`.
- */
-export function bridgeRoutingChangesNeedingConfirm(
-  previous: WingConfig | null | undefined,
-  next: WingConfig,
-  gate: BridgeRoutingGateOptions | (() => BridgeRoutingGateOptions) = {},
-): string[] {
-  if (!previous || !next.bridgeEnabled) return [];
-  // Read from the running bridge only when it matters (a check that refuses nothing touches nothing).
-  const opts = typeof gate === "function" ? gate() : gate;
-  const before = previous.bridgeEnabled ? routingViewOfConfig(previous) : (opts.lastActive ?? null);
-  if (!before) return [];
-  const after = routingViewOfConfig(next);
-  const reasons: string[] = [];
-  const turnedOn = !previous.bridgeEnabled;
-  const twoConsoles = viewRoutesToB(before) || viewRoutesToB(after);
-  if (twoConsoles) {
-    if (before.defaultConsole !== after.defaultConsole) reasons.push(`default console ${before.defaultConsole} -> ${after.defaultConsole}`);
-    const was = new Map(before.profiles.map((p) => [p.id, p]));
-    const now = new Map(after.profiles.map((p) => [p.id, p]));
-    for (const profile of after.profiles) {
-      const old = was.get(profile.id);
-      if (!old) {
-        reasons.push(`new profile "${profile.name}" on console ${profile.console}`);
-        continue;
-      }
-      if (old.console !== profile.console) reasons.push(`profile "${profile.name}" console ${old.console} -> ${profile.console}`);
-      if (matchKey(old.match) !== matchKey(profile.match)) reasons.push(`profile "${profile.name}" now matches other devices (console ${profile.console})`);
-    }
-    for (const profile of before.profiles) {
-      if (!now.has(profile.id)) reasons.push(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`);
-    }
-    const order = (v: BridgeRoutingView) => v.profiles.filter((p) => was.has(p.id) && now.has(p.id)).map((p) => p.id).join("\u0000");
-    if (order(before) !== order(after)) reasons.push("profiles reordered: a tie between equally specific profiles may now go the other way");
-  }
-  if (before.host && before.host !== after.host && viewRoutesToA(before) && viewRoutesToA(after)) {
-    reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
-  }
-  const peer = (v: BridgeRoutingView) => `${v.peerHost}:${v.peerOscPort}`;
-  if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after)) {
-    reasons.push(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`);
-  }
-  if (reasons.length === 0) return [];
-  if (turnedOn) reasons.unshift("bridge turned on with a routing other than the one it last ran with");
-  const moved = opts.movedClients?.(before, after) ?? [];
-  if (moved.length > 0) reasons.push(`connected now and moving: ${moved.join(", ")}`);
-  return reasons;
 }
 
 /** A routing change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
@@ -1392,24 +1293,6 @@ export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
   constructor(reasons: string[]) {
     const shown = shownReasons(reasons);
     super(`Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`, reasons);
-  }
-}
-
-/**
- * The generic plugin config route refusing, in show mode, a change that moves bridged devices to
- * another console: that route has no `confirm`; the bridge routes and tools do.
- */
-export class WingBridgeShowModeGateError extends WingValueError {
-  constructor(readonly reasons: string[]) {
-    const shown = shownReasons(reasons);
-    super(
-      reasons.some((r) => r.startsWith("console A moved"))
-        ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
-          `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). ` +
-            "Turn show mode off or the bridge off to move console A, then turn it back on."
-        : `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
-            "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
-    );
   }
 }
 
@@ -1433,13 +1316,15 @@ async function persist(ctx: WingPluginContext, patch: Partial<WingConfig>, opts:
   const routingIssue = bridgeRoutingIssue(next);
   // Only when this change brings it on: an unrelated save does not trip over a state saved while off.
   if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in patch || "bridgeDefaultConsole" in patch)) throw new WingValueError(routingIssue);
-  if (current.showMode && opts.confirm !== true) {
-    const reasons = bridgeRoutingChangesNeedingConfirm(current, next, () => ctx.bridge.routingGate());
-    if (reasons.length > 0) throw new WingBridgeConfirmRequiredError(reasons);
-  }
+  // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds routing reasons.
+  const clearance = clearConfigChange(
+    { previous: current, next },
+    { bridgeRouting: () => ctx.bridge.routingGate() },
+    { confirm: opts.confirm, refuse: (reasons) => new WingBridgeConfirmRequiredError(reasons) },
+  );
   try {
     // Checked here (confirm given, or nothing re-pointed): the plugin's own gate is for the generic route.
-    await ctx.updateConfig(patch, { bridgeConfirmed: true });
+    await ctx.updateConfig(patch, { clearance });
   } catch (err) {
     if (err instanceof z.ZodError) {
       throw new WingValueError(formatZodIssues(err.issues, "config"));

@@ -51,6 +51,27 @@ export class WingValueError extends WingError {}
  * dashboard routes answer it with 403 and the reasons.
  */
 export class WingConfirmRequiredError extends WingValueError {
+  /** Type-only (never emitted): keeps a WingShowModeGateError, of the same shape, from passing for one. */
+  private declare readonly confirmable: true;
+
+  constructor(
+    message: string,
+    readonly reasons: string[],
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * A change show mode refuses on the one path that has no `confirm`: the generic plugin config route
+ * (PUT /api/plugins/wing/config), which answers it 400. The sibling of WingConfirmRequiredError,
+ * never a subclass: a client that follows the 403 contract ("send it again with confirm: true")
+ * would loop on a route where confirm does not exist.
+ */
+export abstract class WingShowModeGateError extends WingValueError {
+  /** Type-only (never emitted): keeps a WingConfirmRequiredError, of the same shape, from passing for one. */
+  private declare readonly unconfirmable: true;
+
   constructor(
     message: string,
     readonly reasons: string[],

@@ -7,9 +7,12 @@ import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStri
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import type { WingPluginContext } from "./wing-plugin.js";
-import { listSyncedStrips, type WingSyncReport, type WingSyncStatus } from "./wing-sync.js";
+import { clearConfigChange } from "./wing-show-mode.js";
+import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
-import { bridgeRoutingChangesNeedingConfirm } from "./wing-bridge.js";
+
+// The sync gate's reasons and its generic-route refusal live with the other gates (wing-show-mode.ts).
+export { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./wing-show-mode.js";
 
 /** The stored sync settings, or null when none were ever saved. */
 export function readSyncConfig(ctx: WingPluginContext): WingSyncConfig | null {
@@ -20,50 +23,6 @@ export function describeSyncIssues(error: z.ZodError): string {
   return formatZodIssues(error.issues, "sync");
 }
 
-const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}`;
-
-/**
- * What going from `previous` to `next` would newly carry between the consoles, live: sync turned
- * on, master, global direction or peer console (host or port) changed while on, a strip that starts
- * syncing (or maps to another strip of B), a strip gaining an edge or any scope (processing and
- * cosmetic ones too: a scope gained on a running strip rewrites that section of the other console
- * at the next move), or, with `hosts`, console A replaced (its host changed) while sync stays on.
- * Empty when the change only narrows sync (or leaves it off). In show mode each of these needs
- * `confirm: true`.
- */
-export function syncChangesNeedingConfirm(
-  previous: WingSyncConfig | null | undefined,
-  next: WingSyncConfig,
-  hosts?: { before: string; after: string },
-): string[] {
-  if (!next.enabled) return [];
-  const before = previous ?? defaultSyncConfig();
-  const reasons: string[] = [];
-  if (!before.enabled) reasons.push("turns sync on");
-  else {
-    if (hosts && hosts.before.trim().toLowerCase() !== hosts.after.trim().toLowerCase()) reasons.push("console A host changed");
-    if (before.master !== next.master) reasons.push(`master ${before.master} -> ${next.master}`);
-    if (before.direction !== next.direction) reasons.push(`direction ${before.direction} -> ${next.direction}`);
-    if (peerAddress(before) !== peerAddress(next)) {
-      reasons.push(`peer changed (${before.peerHost}:${before.peerOscPort} -> ${next.peerHost}:${next.peerOscPort})`);
-    }
-  }
-  const old = new Map(listSyncedStrips(before.enabled ? before : undefined).map((s) => [`${s.kind}:${s.a}`, s]));
-  for (const s of listSyncedStrips(next)) {
-    const label = `${s.kind} ${s.a}`;
-    const was = old.get(`${s.kind}:${s.a}`);
-    if (!was || was.b !== s.b) {
-      reasons.push(`${label} starts syncing to ${s.kind} ${s.b}`);
-      continue;
-    }
-    const edges = s.edges.filter((e) => !was.edges.includes(e));
-    if (edges.length > 0) reasons.push(`${label} gains ${edges.join(", ")}`);
-    const scopes = s.scopes.filter((sc) => !was.scopes.includes(sc));
-    if (scopes.length > 0) reasons.push(`${label} gains ${scopes.join(", ")}`);
-  }
-  return reasons;
-}
-
 /** A sync change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
 export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
   constructor(reasons: string[]) {
@@ -72,23 +31,6 @@ export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
       `Show mode is on and this sync change makes one console follow the other live (${shown}). ` +
         "Confirm with the operator, then send it again with confirm: true.",
       reasons,
-    );
-  }
-}
-
-/**
- * The generic plugin config route (PUT /api/plugins/wing/config) refusing, in show mode, a change
- * that makes one console follow the other live: that route has no `confirm`; the sync route does.
- */
-export class WingSyncShowModeGateError extends WingValueError {
-  constructor(readonly reasons: string[]) {
-    const shown = shownReasons(reasons);
-    const hostOnly = reasons.every((r) => r === "console A host changed");
-    super(
-      `Show mode is on and this config change makes one console follow the other live (${shown}). ` +
-        (hostOnly
-          ? "Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host."
-          : "Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config."),
     );
   }
 }
@@ -143,17 +85,19 @@ export function syncConfigFromBody(ctx: WingPluginContext, body: unknown): { con
 
 /**
  * Validates and persists a whole sync config. In show mode a change that newly carries anything
- * between the consoles (see `syncChangesNeedingConfirm`) is refused unless `confirm`.
+ * between the consoles (see `syncChangesNeedingConfirm`), or that moves console B while the bridge
+ * routes devices to it, is refused unless `confirm` (every gate of wing-show-mode.ts, sync's first).
  */
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
   const next = validateSyncConfig(ctx, candidate);
-  if (ctx.getConfig().showMode && opts.confirm !== true) {
-    // Console B moving also re-points the bridge's devices routed to it.
-    const reasons = [...syncChangesNeedingConfirm(readSyncConfig(ctx), next), ...bridgeRoutingChangesNeedingConfirm(ctx.getConfig(), { ...ctx.getConfig(), sync: next }, () => ctx.bridge.routingGate())];
-    if (reasons.length > 0) throw new WingSyncConfirmRequiredError(reasons);
-  }
+  const current = ctx.getConfig();
+  const clearance = clearConfigChange(
+    { previous: current, next: { ...current, sync: next } },
+    { bridgeRouting: () => ctx.bridge.routingGate() },
+    { confirm: opts.confirm, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
+  );
   try {
-    await ctx.updateConfig({ sync: next }, { bridgeConfirmed: true });
+    await ctx.updateConfig({ sync: next }, { clearance });
   } catch (err) {
     // The whole plugin config refusing it (a rule across sections): a value error, like the bridge's.
     if (err instanceof z.ZodError) throw new WingValueError(describeSyncIssues(err));
