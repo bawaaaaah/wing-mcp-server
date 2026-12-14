@@ -96,6 +96,9 @@ Every other client's exact steps differ — the dashboard's own **Connect** page
 the server is running) generates a ready-to-paste snippet (with your token filled in when you signed in with it) for
 Claude Code, Claude Desktop, claude.ai, Witsy, Hermes, MCP Inspector and raw `curl`.
 
+Using **VS Code with GitHub Copilot**? The [install guide](docs/install-npm.md#vs-code-github-copilot-chat-over-http)
+has a ready-made `.vscode/mcp.json` example.
+
 ### Local, over stdio
 
 When the client and the console are reachable from the same machine, skip the network entirely:
