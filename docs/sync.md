@@ -144,6 +144,15 @@ answers `403 { error, reasons: string[] }` without it; `confirm` is sent in the 
 (`{ ...syncConfig, confirm: true }`) and is never stored. A real `POST .../sync/now` asks for
 `confirm: true` too. Other dashboard writes bypass show mode (see [bridge.md](bridge.md)).
 
+A change is checked against the settings in force when it arrives, then applied in turn with every
+other save (another client, the Bridge tab, a tool): if one lands first, the change is checked again on
+what is then in force. What it then makes more follow needs `confirm: true` as above, and after
+`confirm: true` a reason that was not there to confirm (sync turned off meanwhile: the change now turns
+it back on) answers `403` too, with every reason it has now: review it against the current settings,
+then send it again. Such a race never refuses turning sync off: an OFF that meets sync settings saved
+after it was sent turns those off, everything else kept, and `PUT .../sync/config` answers the
+settings saved.
+
 ### The generic plugin config route
 
 `PUT /api/plugins/wing/config` saves the whole plugin config. For sync:

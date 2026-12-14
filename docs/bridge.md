@@ -210,7 +210,10 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
   there it is refused with "turn show mode off or the bridge off to move console A" (the bridge tools
-  cannot change `host`).
+  cannot change `host`). When another save (two clients at once) changes the config between a change's
+  check and its turn to be applied, the change is checked again on the config then in force: what it
+  then moves asks for confirmation as above, and after `confirm: true` a reason that was not there to
+  confirm (the bridge turned on meanwhile, say) answers `403` with every reason it has now.
 - **Status.** `wing_bridge_status`, `GET /api/plugins/wing/bridge` and the Bridge tab list each client's
   table (and why it is refused, if it is), and per table: its address, profiles, clients, native link,
   node map and safes state. A table's native `lastError` is the last failure of its connection and is
