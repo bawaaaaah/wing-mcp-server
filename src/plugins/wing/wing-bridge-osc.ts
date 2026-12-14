@@ -693,19 +693,30 @@ export class WingBridgeOsc {
       if (!this.makeRoomAtAddress(sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, key, now)) return null;
       if (viaReplyPort && !known) this.replyPortOpenings.set(address, [...recent, now]);
       if (this.clients.size >= this.opts.maxClients) {
-        // Full: the least recently seen client makes room, so a crowd of idle (or forged) clients
-        // never locks a new app out; a known device is never let go for an unknown one.
-        // From the address holding the most clients first (see crowdVictim): forged clients from a
-        // few addresses make room from their own.
+        // Full: the least recently seen client of the address holding more than the newcomer's (or of
+        // its own) makes room, so forged clients from a few addresses make room from their own; at a
+        // tie (every address holding as many) the newcomer is ignored (see crowdVictim). A known
+        // device is never let go for an unknown one, and gets in even at a tie, for an unknown one.
         const isKnown = (c: { address: string }): boolean => this.opts.isKnown?.(c) ?? false;
-        const pick = (eligible: (entry: [string, ClientState]) => boolean): [string, ClientState] | null =>
-          crowdVictim(this.clients.entries(), address, { address: ([, c]) => c.address, lastActive: ([, c]) => c.lastSeenAt, eligible });
-        const victim = pick(([, c]) => !isKnown(c)) ?? (isKnown({ address }) ? pick(() => true) : null);
+        const pick = (eligible: (entry: [string, ClientState]) => boolean, breakTies = false): [string, ClientState] | null =>
+          crowdVictim(this.clients.entries(), address, { address: ([, c]) => c.address, lastActive: ([, c]) => c.lastSeenAt, eligible, breakTies });
+        const unknown = ([, c]: [string, ClientState]): boolean => !isKnown(c);
+        const newcomerKnown = isKnown({ address });
+        let victim = pick(unknown);
+        let why = "the least recently seen of the address holding the most";
+        if (victim === null && newcomerKnown) {
+          victim = pick(unknown, true);
+          why = "a profiled device";
+          if (victim === null) {
+            victim = pick(() => true);
+            why = "the least recently seen of the address holding the most";
+          }
+        }
         if (victim === null) {
-          this.lastError = `too many OSC clients (${this.opts.maxClients}), none of them may be let go (known devices): ignoring ${key}`;
+          this.lastError = `too many OSC clients (${this.opts.maxClients}): every address holds as many as ${address} or its clients are profiled devices, none may be let go: ignoring ${key}`;
           return null;
         }
-        this.lastError = `too many OSC clients (${this.opts.maxClients}): ${victim[0]}, the least recently seen, let go for ${key} (from the address holding the most)`;
+        this.lastError = `too many OSC clients (${this.opts.maxClients}): ${victim[0]} let go for ${key} (${why})`;
         this.dropClient(victim);
       }
       client = {

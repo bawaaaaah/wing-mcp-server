@@ -93,7 +93,7 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     await sleep(150);
     expect(late.got).to.deep.equal([]);
     expect(b.getClients().map((c) => c.address).sort()).to.deep.equal(["127.0.0.2", "127.0.0.3", "127.0.0.4", "127.0.0.5"]);
-    expect(b.getStats().lastError).to.match(/none of them may be let go/);
+    expect(b.getStats().lastError).to.match(/every address holds as many as 127\.0\.0\.100 .*none may be let go/);
   });
 
   it("every slot taken: an address holding two makes room for a new app, its least recently seen one", async () => {
@@ -110,7 +110,7 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     await sleep(150);
     expect(legit.got).to.deep.equal(["/ch/1/fdr"]);
     expect(b.getClients().map((c) => c.address).sort()).to.deep.equal(["127.0.0.100", "127.0.0.2", "127.0.0.3", "127.0.0.4"]);
-    expect(b.getStats().lastError).to.match(new RegExp(`127\\.0\\.0\\.3:${crowd[1]?.port}, the least recently seen, let go`));
+    expect(b.getStats().lastError).to.match(new RegExp(`127\\.0\\.0\\.3:${crowd[1]?.port} let go for .* \\(the least recently seen of the address holding the most\\)`));
   });
 
   it("a full house: 64 forged clients from 64 addresses let no client go", async () => {
@@ -147,6 +147,43 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     bridge.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
     await sleep(100);
     expect(subscriber.got).to.include("/ch/1/fdr");
+  });
+
+  it("every slot taken, one client per address: a known device still gets in, the least recently seen unknown app goes", async () => {
+    const b = await start({ maxClients: 4, isKnown: (c) => c.address === "127.0.0.100" || c.address === "127.0.0.2" });
+    const crowd = [await app("127.0.0.2"), await app("127.0.0.3"), await app("127.0.0.4"), await app("127.0.0.5")];
+    for (const c of crowd) {
+      c.sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(5);
+    }
+    await sleep(50);
+    const known = await app("127.0.0.100");
+    known.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(150);
+    expect(known.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(b.getClients().map((c) => c.address).sort()).to.deep.equal(["127.0.0.100", "127.0.0.2", "127.0.0.4", "127.0.0.5"]);
+    expect(b.getStats().lastError).to.match(/127\.0\.0\.3:\d+ let go for 127\.0\.0\.100:\d+ \(a profiled device\)/);
+  });
+
+  it("every slot taken by known devices: a known newcomer replaces one only from a more crowded address", async () => {
+    const b = await start({ maxClients: 3, isKnown: () => true });
+    const crowd = [await app("127.0.0.2"), await app("127.0.0.3"), await app("127.0.0.2")];
+    for (const c of crowd) {
+      c.sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(5);
+    }
+    await sleep(50);
+    const known = await app("127.0.0.100");
+    known.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(150);
+    expect(known.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(b.getClients().map((c) => c.address).sort()).to.deep.equal(["127.0.0.100", "127.0.0.2", "127.0.0.3"]);
+    // Every address holding one known device: the next known newcomer is refused.
+    const late = await app("127.0.0.101");
+    late.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(150);
+    expect(late.got).to.deep.equal([]);
+    expect(b.getStats().lastError).to.match(/none may be let go/);
   });
 
   it("never lets a known device go for an unknown one when every slot is taken", async () => {

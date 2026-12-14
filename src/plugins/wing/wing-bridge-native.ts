@@ -1414,14 +1414,18 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   /**
    * The connection to close so that `client` fits, among `candidates` (all of them at a cap): from
    * the address holding the most, the least recently active there (see crowdVictim), never a known
-   * device's (see NativeSafety.isKnown) for an unknown newcomer. Null: none may go, the newcomer is
-   * refused.
+   * device's (see NativeSafety.isKnown) for an unknown newcomer. A known newcomer gets in even at a
+   * tie, for an unknown tablet; for a known one only from a more crowded address. Null: none may go,
+   * the newcomer is refused.
    */
   private makeRoomFor(client: NativeClientInfo, candidates: NativeSession[]): NativeSession | null {
     const isKnown = (c: NativeClientInfo): boolean => this.opts.safety.isKnown?.(c) ?? false;
-    const pick = (eligible: (s: NativeSession) => boolean): NativeSession | null =>
-      crowdVictim(candidates, client.address, { address: (s) => s.peer.address, lastActive: (s) => s.lastActiveAt, eligible });
-    return pick((s) => !isKnown(s.client)) ?? (isKnown(client) ? pick(() => true) : null);
+    const pick = (eligible: (s: NativeSession) => boolean, breakTies = false): NativeSession | null =>
+      crowdVictim(candidates, client.address, { address: (s) => s.peer.address, lastActive: (s) => s.lastActiveAt, eligible, breakTies });
+    const unknown = (s: NativeSession): boolean => !isKnown(s.client);
+    const victim = pick(unknown);
+    if (victim !== null || !isKnown(client)) return victim;
+    return pick(unknown, true) ?? pick(() => true);
   }
 
   /**

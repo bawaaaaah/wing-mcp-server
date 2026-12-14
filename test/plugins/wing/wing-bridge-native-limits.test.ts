@@ -394,6 +394,37 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect(asked.sort()).to.deep.equal(["127.0.0.2", "127.0.0.2", "127.0.0.3", "127.0.0.3"]);
     });
 
+    it("a known newcomer gets in at a tie: the least recently active unknown tablet makes room", async () => {
+      await setup({ safety: { ...openSafety, isKnown: (c) => c.address === "127.0.0.100" || c.address === "127.0.0.2" } });
+      const hosts = Array.from({ length: 32 }, (_, i) => i + 2);
+      const all = await crowd(hosts, 1);
+      // .2 (known) is the least recently active; .3 the least recently active unknown one.
+      for (const c of all.slice(2)) await served(c);
+      const known = await newcomer();
+      await served(known);
+      expect(all[0]?.closed).to.equal(false);
+      expect(all[1]?.closed).to.equal(true);
+      expect(all.filter((c) => c.closed)).to.have.length(1);
+    });
+
+    it("a known newcomer replaces a known tablet only from a more crowded address; at a tie of known ones it is refused", async () => {
+      await setup({ safety: { ...openSafety, isKnown: () => true } });
+      const big = await crowd([2], 16);
+      const other = await crowd([3], 16);
+      const known = await newcomer();
+      await served(known);
+      expect(big.filter((c) => c.closed)).to.have.length(1);
+      expect(other.some((c) => c.closed)).to.equal(false);
+    });
+
+    it("known newcomer, every tablet known and alone on its address: refused, nobody let go", async () => {
+      await setup({ safety: { ...openSafety, isKnown: () => true } });
+      const all = await crowd(Array.from({ length: 32 }, (_, i) => i + 2), 1);
+      const known = await newcomer();
+      await waitFor(() => known.closed, 2000, "known newcomer refused at a tie of known tablets");
+      expect(all.some((c) => c.closed)).to.equal(false);
+    });
+
     it("never closes a known device's tablet for an unknown one: then the newcomer is refused", async () => {
       await setup({ safety: { ...openSafety, isKnown: (c) => c.address !== "127.0.0.100" } });
       const known = await crowd([2, 3], 16);

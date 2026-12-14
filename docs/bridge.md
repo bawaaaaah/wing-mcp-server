@@ -151,7 +151,10 @@ When a cap is reached:
   from their own.
 - When every address holds as many as the newcomer's (one each, say), nobody is let go: the newcomer is
   refused. A crowd from as many addresses as there are slots (about 30 on one table) therefore locks new
-  tablets out, but never pushes a connected one out.
+  unprofiled tablets out, but never pushes a connected one out.
+- A newcomer a profile names by IP or MAC gets in even then: the least recently active unprofiled
+  connection of the most crowded address makes room. When every connection is a profiled device's, it
+  takes the place of one only from an address holding more than its own; at a tie it is refused.
 - No tablet is let go before the newcomer is served (routed, and its table's connection open): one that
   is then refused, never identified, or whose table cannot be reached costs no one their slot. While
   being identified, tablets are capped apart (64, by the same rule).
@@ -173,7 +176,8 @@ at most 64 may be on their way at once (16 per address, the oldest closed first;
 from the address holding the most, and with 64 addresses holding one each, the new one is closed).
 On the OSC port, 64 apps are held (8 per address) and, when all are taken, the same rule applies:
 the least recently seen app of an address holding more, a profiled device never for an unprofiled one,
-and with every address holding one, the new app is ignored. A `/%port/` reply-port prefix may open at
+and with every address holding one, the new app is ignored (a profiled one still gets in, for an
+unprofiled app). A `/%port/` reply-port prefix may open at
 most 2 reply ports per address and 4 new ones per address in 10 s, so it cannot aim the bridge's pushes
 at many ports. Only distinct new ports count against those 4: a port the address was served on in the
 last minute (the 8 it used last) is not new, so forged datagrams from an app's address cannot use up

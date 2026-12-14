@@ -276,6 +276,14 @@ describe("wing-bridge-identity", () => {
     // ... unless it comes from an address that already holds one: that one goes.
     expect(crowdVictim([{ a: "p", t: 4 }, { a: "q", t: 2 }], "p", of)).to.deep.equal({ a: "p", t: 4 });
     expect(crowdVictim([], "r", of)).to.equal(null);
+    // breakTies (a profiled newcomer): the most crowded address pays, a tie or a smaller one included.
+    const singles = [
+      { a: "p", t: 4 },
+      { a: "q", t: 2 },
+    ];
+    expect(crowdVictim(singles, "r", { ...of, breakTies: true })).to.deep.equal({ a: "q", t: 2 });
+    expect(crowdVictim([...singles, { a: "r", t: 0, known: true }, { a: "r", t: 1, known: true }], "r", { ...of, breakTies: true })).to.deep.equal({ a: "q", t: 2 });
+    expect(crowdVictim([{ a: "p", t: 4 }, { a: "q", t: 2 }, { a: "p", t: 9 }], "r", { ...of, breakTies: true })).to.deep.equal({ a: "p", t: 4 });
   });
 
   it("WingBridge keeps knowing a device by its profile's MAC however many user agents churn the identity cache", async () => {

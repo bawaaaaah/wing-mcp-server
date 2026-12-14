@@ -116,12 +116,13 @@ export const IDENTITY_CACHE_LIMIT = 256;
  * own. A crowd from a few addresses thus pays for itself, and at a tie (every address holding as many
  * as the newcomer's, one each say) nobody is let go: the newcomer is refused, so a crowd from many
  * addresses locks newcomers out but never pushes a connected device out. `eligible`: which candidates
- * may go at all. Null: none may.
+ * may go at all. `breakTies` (a profiled newcomer, eligible being the unprofiled): the most crowded
+ * address pays whatever it holds, a tie included. Null: none may.
  */
 export function crowdVictim<T>(
   candidates: Iterable<T>,
   address: string,
-  of: { address: (c: T) => string; lastActive: (c: T) => number; eligible?: (c: T) => boolean },
+  of: { address: (c: T) => string; lastActive: (c: T) => number; eligible?: (c: T) => boolean; breakTies?: boolean },
 ): T | null {
   const list = [...candidates];
   const counts = new Map<string, number>();
@@ -133,7 +134,7 @@ export function crowdVictim<T>(
   for (const c of list) {
     if (of.eligible && !of.eligible(c)) continue;
     const n = counts.get(of.address(c)) ?? 0;
-    if (n < own || (n === own && of.address(c) !== address)) continue;
+    if (!of.breakTies && (n < own || (n === own && of.address(c) !== address))) continue;
     if (victim === null || n > victimCount || (n === victimCount && of.lastActive(c) < of.lastActive(victim))) {
       victim = c;
       victimCount = n;
