@@ -120,13 +120,32 @@ export interface WingBridgeOscOptions {
   /**
    * At the global cap, for a newcomer not known (yet): starts identifying its address (a profile may
    * name its MAC, which only an ARP lookup tells) and resolves once that is done; null when there is
-   * nothing to wait for. Its datagram is then handled again, once: admitted if it turned out known.
+   * nothing to wait for. Its datagrams are then handled again, once, in order: admitted if it turned
+   * out known. Settle within HOLD_TIMEOUT_MS (more than an ARP lookup takes), or they are dropped.
    */
   identify?: (client: { address: string }) => Promise<void> | null;
 }
 
 /** Newcomers' datagrams held at the global cap while their address is identified (see `identify`). */
 const MAX_AWAITING_IDENTITY = 16;
+/** Per held address, the first datagram (an app's subscription, often) and the latest ones after it. */
+const MAX_HELD_DATAGRAMS = 3;
+/** An address not identified within this is released, its held datagrams dropped (an ARP lookup times out sooner). */
+const HOLD_TIMEOUT_MS = 2_500;
+
+interface HeldDatagram {
+  buf: Buffer;
+  rinfo: dgram.RemoteInfo;
+  /** The client it is for (`address:port`, the port a `/%port/` prefix asks for). */
+  key: string;
+}
+
+interface Hold {
+  datagrams: HeldDatagram[];
+  /** Clients at the address served meanwhile: their held datagrams are stale, never replayed. */
+  served: Set<string>;
+  timer: NodeJS.Timeout;
+}
 
 export interface WingBridgeOscStats {
   listening: boolean;
@@ -526,8 +545,8 @@ export class WingBridgeOsc {
   private readonly replyPortOpenings = new LruMap<string, number[]>(4 * IDENTITY_CACHE_LIMIT);
   /** The `/%port/` reply ports each IP was served on lately, with when (see REMEMBERED_REPLY_PORTS). */
   private readonly replyPortsUsed = new LruMap<string, Map<number, number>>(4 * IDENTITY_CACHE_LIMIT);
-  /** Per address, the last datagram of a newcomer held while its address is identified (see `identify`). */
-  private readonly awaitingIdentity = new Map<string, { buf: Buffer; rinfo: dgram.RemoteInfo }>();
+  /** Per address, a newcomer's datagrams held while its address is identified (see `awaitIdentity`). */
+  private readonly awaitingIdentity = new Map<string, Hold>();
   /** The address whose held datagram is being handled again: it is not held a second time. */
   private retryingIdentity: string | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
@@ -697,11 +716,14 @@ export class WingBridgeOsc {
 
     const { replyPort, address } = splitReplyPortPrefix(message.address);
     const client = this.clientFor(rinfo.address, replyPort ?? rinfo.port, replyPort !== null && replyPort !== rinfo.port, { buf, rinfo });
+    const hold = this.awaitingIdentity.get(rinfo.address);
     if (!client) {
       // Held while its address is identified (see awaitIdentity): not dropped yet.
-      if (this.awaitingIdentity.get(rinfo.address)?.buf !== buf) this.stats.dropped += 1;
+      if (!hold?.datagrams.some((held) => held.buf === buf)) this.stats.dropped += 1;
       return;
     }
+    // Served while datagrams of its address are held: those held for it are stale now.
+    hold?.served.add(`${client.address}:${client.port}`);
     client.messages += 1;
     client.lastSeenAt = Date.now();
     if (client.viaReplyPort) this.rememberReplyPort(client.address, client.port, client.lastSeenAt);
@@ -877,7 +899,6 @@ export class WingBridgeOsc {
       }
       const sameHost = [...this.clients.entries()].filter(([, c]) => c.address === address);
       if (!this.makeRoomAtAddress(address, sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, key, known, now)) return null;
-      if (viaReplyPort && !known) this.replyPortOpenings.set(address, [...recent, now]);
       if (this.clients.size >= this.opts.maxClients) {
         // Full: the least recently seen client of the address holding more than the newcomer's (or of
         // its own) makes room, so forged clients from a few addresses make room from their own; at a
@@ -893,7 +914,7 @@ export class WingBridgeOsc {
         const unknown = (entry: [string, ClientState]): boolean => !isKnown(entry[1]) && !ownInUse(entry);
         const newcomerKnown = isKnown({ address });
         // Not known yet: its address is identified first (a profile may name its MAC), then it is tried again.
-        if (!newcomerKnown && this.awaitIdentity(address, datagram)) return null;
+        if (!newcomerKnown && this.awaitIdentity(address, { ...datagram, key })) return null;
         let victim = pick(unknown);
         let why = "the least recently seen of the address holding the most";
         if (victim === null && newcomerKnown) {
@@ -912,6 +933,8 @@ export class WingBridgeOsc {
         this.lastError = `too many OSC clients (${this.opts.maxClients}): ${victim[0]} let go for ${key} (${why})`;
         this.dropClient(victim);
       }
+      // Charged once admitted: a newcomer held or ignored opened nothing.
+      if (viaReplyPort && !known) this.replyPortOpenings.set(address, [...recent, now]);
       client = {
         viaReplyPort,
         address,
@@ -1091,13 +1114,21 @@ export class WingBridgeOsc {
 
   /**
    * Holds `datagram`, a newcomer's refused at the global cap, while its address is identified (see
-   * `identify`), and handles it again once that is done: true when held. At most
-   * MAX_AWAITING_IDENTITY addresses at once, one datagram each (the latest), each tried again once.
+   * `identify`), and handles the held datagrams again, once, in order, once that is done: true when
+   * held. At most MAX_AWAITING_IDENTITY addresses at once, each with MAX_HELD_DATAGRAMS datagrams
+   * (the first, then the latest: those replaced are dropped). One held for a client served meanwhile
+   * is stale and dropped, not replayed over what was served since. Released, its datagrams dropped,
+   * if identifying takes more than HOLD_TIMEOUT_MS.
    */
-  private awaitIdentity(address: string, datagram: { buf: Buffer; rinfo: dgram.RemoteInfo }): boolean {
+  private awaitIdentity(address: string, datagram: HeldDatagram): boolean {
     if (!this.opts.identify || this.retryingIdentity === address) return false;
-    if (this.awaitingIdentity.has(address)) {
-      this.awaitingIdentity.set(address, datagram);
+    const held = this.awaitingIdentity.get(address);
+    if (held) {
+      if (held.datagrams.length >= MAX_HELD_DATAGRAMS) {
+        held.datagrams.splice(1, 1);
+        this.stats.dropped += 1;
+      }
+      held.datagrams.push(datagram);
       return true;
     }
     if (this.awaitingIdentity.size >= MAX_AWAITING_IDENTITY) return false;
@@ -1108,15 +1139,33 @@ export class WingBridgeOsc {
       return false;
     }
     if (identified === null) return false;
-    this.awaitingIdentity.set(address, datagram);
+    const timer = setTimeout(() => {
+      // Cleared once identified (see retry): still this hold.
+      this.timers.delete(timer);
+      this.awaitingIdentity.delete(address);
+      this.stats.dropped += hold.datagrams.length;
+      this.lastError = `${address} not identified within ${HOLD_TIMEOUT_MS / 1000} s: its ${hold.datagrams.length} held datagram(s) dropped`;
+    }, HOLD_TIMEOUT_MS);
+    timer.unref?.();
+    this.timers.add(timer);
+    const hold: Hold = { datagrams: [datagram], served: new Set(), timer };
+    this.awaitingIdentity.set(address, hold);
     this.lastError = `too many OSC clients (${this.opts.maxClients}): identifying ${address} before deciding`;
     const retry = () => {
-      const held = this.awaitingIdentity.get(address);
+      // Released meanwhile (timed out, closed): a later hold of the address is not this one's.
+      if (this.awaitingIdentity.get(address) !== hold) return;
       this.awaitingIdentity.delete(address);
-      if (!held) return;
+      clearTimeout(hold.timer);
+      this.timers.delete(hold.timer);
       this.retryingIdentity = address;
       try {
-        this.onClientMessage(held.buf, held.rinfo, true);
+        for (const { buf, rinfo, key } of hold.datagrams) {
+          if (hold.served.has(key)) {
+            this.stats.dropped += 1;
+            continue;
+          }
+          this.onClientMessage(buf, rinfo, true);
+        }
       } finally {
         this.retryingIdentity = null;
       }

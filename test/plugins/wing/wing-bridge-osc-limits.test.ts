@@ -561,7 +561,7 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       return got;
     }
 
-    it("held while identified, then handled again once: its latest datagram, admitted when it turned out known", async () => {
+    it("held while identified, then handled again once, in order: the first and the latest 2, admitted when it turned out known", async () => {
       let known = false;
       let done = (): void => {};
       const calls: string[] = [];
@@ -573,24 +573,120 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
           return new Promise<void>((resolve) => (done = resolve));
         },
       });
-      await fill(b, 4);
+      // One crowded address, so both of the device's apps may stay once it is known.
+      for (let i = 0; i < 4; i += 1) (await app("127.0.0.2")).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(40);
+      expect(b.getClients()).to.have.length(4);
       const got = consoleGot();
       const newcomer = await app("127.0.0.100");
-      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: 1 }]), b.port, "127.0.0.1");
-      await sleep(20);
-      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: 2 }]), b.port, "127.0.0.1");
+      // An app's start: a subscription, then writes; and a second app on the same device.
+      newcomer.sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(10);
+      for (const value of [1, 2, 3]) {
+        newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value }]), b.port, "127.0.0.1");
+        await sleep(10);
+      }
+      const other = await app("127.0.0.100");
+      other.sock.send(msg("/ch/2/fdr", [{ type: "f", value: 9 }]), b.port, "127.0.0.1");
       await sleep(20);
       expect(calls).to.deep.equal(["127.0.0.100"]);
       expect(b.getStats().lastError).to.match(/identifying 127\.0\.0\.100 before deciding/);
       expect(got).to.deep.equal([]);
       known = true;
       done();
+      await sleep(60);
+      // Its subscription kept (the first), the 2 latest after it, in order; 2 in between dropped.
+      expect(got).to.deep.equal(["/ch/1/fdr 3", "/ch/2/fdr 9"]);
+      const clients = b.getClients().filter((c) => c.address === "127.0.0.100");
+      expect(clients.map((c) => c.port).sort()).to.deep.equal([newcomer.port, other.port].sort());
+      expect(clients.find((c) => c.port === newcomer.port)?.subscription).to.equal("/*s");
+      expect(b.getStats().messagesIn).to.equal(4 + 5);
+      expect(b.getStats().dropped).to.equal(2);
+    });
+
+    it("a held datagram is dropped, not replayed, once a newer one from that client was served", async () => {
+      let done = (): void => {};
+      const b = await start({ maxClients: 4, isKnown: () => false, identify: () => new Promise<void>((resolve) => (done = resolve)) });
+      await fill(b, 4);
+      const got = consoleGot();
+      const newcomer = await app("127.0.0.100");
+      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: -10 }]), b.port, "127.0.0.1");
+      await sleep(20);
+      // A slot frees meanwhile: its next datagram is served at once.
+      const internals = b as unknown as { clients: Map<string, unknown>; dropClient(entry: [string, unknown]): void };
+      const [key, client] = [...internals.clients.entries()][0] as [string, unknown];
+      internals.dropClient([key, client]);
+      newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: -5 }]), b.port, "127.0.0.1");
+      await sleep(20);
+      done();
       await sleep(40);
-      expect(got).to.deep.equal(["/ch/1/fdr 2"]);
-      expect(b.getClients().map((c) => c.address)).to.include("127.0.0.100");
-      // Each counted in once; the first, replaced while held, is not counted dropped: nothing was refused.
-      expect(b.getStats().messagesIn).to.equal(4 + 2);
+      expect(got).to.deep.equal(["/ch/1/fdr -5"]);
+      expect(b.getStats().dropped).to.equal(1);
+    });
+
+    it("released after 2.5 s should identifying it never end: counted dropped, the address free to be held again", async () => {
+      const calls: string[] = [];
+      const b = await start({
+        maxClients: 4,
+        identify: (c) => {
+          calls.push(c.address);
+          return new Promise<void>(() => undefined);
+        },
+      });
+      await fill(b, 4);
+      const newcomer = await app("127.0.0.100");
+      newcomer.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      newcomer.sock.send(msg("/ch/1/mute"), b.port, "127.0.0.1");
+      await sleep(2300);
       expect(b.getStats().dropped).to.equal(0);
+      await sleep(400);
+      expect(b.getStats().dropped).to.equal(2);
+      expect(b.getStats().lastError).to.match(/127\.0\.0\.100 not identified within 2\.5 s/);
+      newcomer.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(30);
+      expect(calls).to.deep.equal(["127.0.0.100", "127.0.0.100"]);
+    });
+
+    it("a hold's timeout ends once identified: a later hold of the address gets its own 2.5 s", async () => {
+      let identifications = 0;
+      const b = await start({
+        maxClients: 4,
+        identify: () => {
+          identifications += 1;
+          // The first settles at once (still not known: dropped at the cap), the next never.
+          return identifications === 1 ? Promise.resolve() : new Promise<void>(() => undefined);
+        },
+      });
+      await fill(b, 4);
+      const newcomer = await app("127.0.0.100");
+      newcomer.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(1000);
+      expect(b.getStats().dropped).to.equal(1);
+      newcomer.sock.send(msg("/ch/1/mute"), b.port, "127.0.0.1");
+      await sleep(1800);
+      // 2.8 s after the first hold, 1.8 s into the second: still held.
+      expect(identifications).to.equal(2);
+      expect(b.getStats().dropped).to.equal(1);
+      await sleep(900);
+      expect(b.getStats().dropped).to.equal(2);
+    });
+
+    it("a /%port/ newcomer held is charged its reply port once, when admitted", async () => {
+      let known = false;
+      let done = (): void => {};
+      const b = await start({ maxClients: 4, isKnown: (c) => known && c.address === "127.0.0.100", identify: () => new Promise<void>((resolve) => (done = resolve)) });
+      await fill(b, 4);
+      const newcomer = await app("127.0.0.100");
+      const rx = await app("127.0.0.100");
+      newcomer.sock.send(msg(`/%${rx.port}/ch/1/fdr`), b.port, "127.0.0.1");
+      await sleep(20);
+      const openings = (b as unknown as { replyPortOpenings: Map<string, number[]> }).replyPortOpenings;
+      expect(openings.get("127.0.0.100") ?? []).to.have.length(0);
+      known = true;
+      done();
+      await sleep(40);
+      expect(rx.got).to.deep.equal(["/ch/1/fdr"]);
+      expect(openings.get("127.0.0.100")).to.have.length(1);
     });
 
     it("tried again once only: still not known, it is ignored (and counted dropped once)", async () => {

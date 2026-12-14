@@ -221,11 +221,16 @@ the least recently seen app of an address holding more, a profiled device never 
 and with every address holding one, the new app is ignored (a profiled one still gets in, for an
 unprofiled app, when its address holds nothing yet; its further clients make room from its own). A new
 app whose address is not known yet is first identified: while a profile keys on MAC, its datagram is
-held until its address's ARP lookup answers (16 addresses held at most, the latest datagram each), then
-handled once more, so a tablet a profile names by MAC gets in on its first datagram. An IP a profile
-names counts as known while its MAC is not known yet. A `/%port/` reply-port prefix may open at
-most 2 reply ports per address and 4 new ones per address in 10 s, so it cannot aim the bridge's pushes
-at many ports. Only distinct new ports count against those 4: a port the address was served on in the
+held until its address's ARP lookup answers, then handled once more, so a tablet a profile names by
+MAC gets in on its first datagram. At most 16 addresses are held, each with 3 datagrams kept in order:
+the first (an app's subscription, often) and the latest 2. Those in between are replaced and counted
+dropped. Datagrams of every app on that device are kept, each replayed for its own client. One held for
+an app that was served meanwhile (a slot freed) is stale: it is dropped, not replayed over the newer
+value. An address whose lookup has not answered within 2.5 s (more than an ARP lookup takes) is
+released and its datagrams are dropped. An IP a profile names counts as known while its MAC is not
+known yet. A `/%port/` reply-port prefix may open at most 2 reply ports per address and 4 new ones per
+address in 10 s, so it cannot aim the bridge's pushes at many ports. A held newcomer is charged its
+reply port once, when admitted. Only distinct new ports count against those 4: a port the address was served on in the
 last minute (the 8 it used last) is not new, so forged datagrams from an app's address cannot use up
 the app's own window. At the per-address caps (8 clients, 2 reply ports, remembered ports included),
 the least recently seen client of that address makes room for a new one, unless it is an app in use:
