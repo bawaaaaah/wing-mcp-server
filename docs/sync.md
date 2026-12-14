@@ -130,6 +130,12 @@ The tools and the route do not take the same shape:
   `null`-able in the tool's JSON schema (`anyOf` integer/null, `type: ["boolean", "null"]`):
   nothing else in this server needs a "clear" value, so there is no other convention to follow, and
   a plain optional field could not tell "leave as is" from "clear".
+- **Saves made at the same time** (two clients, a tool and the Sync tab) are applied one after the
+  other, each over the settings the one before left, not over the ones it was made from:
+  `PUT .../sync/config` and `wing_sync_configure` change the fields that differ from the settings
+  in force when they arrived (a field sent as it was changes nothing, so a copy made before an OFF
+  does not turn sync back on), `wing_sync_strip_set` changes its one strip (another strip saved
+  meanwhile is kept), and turning sync off turns off whatever is in force then.
 
 ### Show mode
 

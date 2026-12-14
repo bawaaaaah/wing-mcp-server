@@ -9,14 +9,19 @@
 // M8). Turning sync off is never refused (E8): the sync settings in force when it applies are turned
 // off, whatever else the OFF body carries. R5, R6 and R8 hand a clearance over by hand: with
 // another patch, a second time, or with its patch changed afterwards; R7 pins that an exact
-// clearance is not evaluated again. Each test checks the whole config saved, on disk and in force.
+// clearance is not evaluated again. The second block: sync saves made at the same time as an OFF or
+// as another sync save (same tick, or while the first is being saved) each change what they changed,
+// over the sync settings in force: a copy made before an OFF never turns sync back on (P1, show mode
+// off too), a strip excluded while sync was off does not cancel a confirmed ON (P2), two strip or
+// settings edits both stay. Each test checks the whole config saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
 // (E8, console B moved or a strip added: the peer moved back under the bridged devices, the strip
 // dropped). Until the step 2 rework, an OFF body that differed from the settings in force was saved
 // as sent: in show mode, one that moved console B under the bridged devices refused the OFF itself
-// (sync left on), and with confirm: true it moved console B.
+// (sync left on), and with confirm: true it moved console B; and a sync save was the whole section
+// as its caller read it: P1 turned sync back on, P2 turned it off, the second edit undid the first.
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -27,7 +32,7 @@ import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSy
 import type { WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
-import { configureSync, saveSyncConfig, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { configureSync, saveSyncConfig, setSyncStrip, syncConfigFromBody, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
@@ -66,12 +71,24 @@ interface Rig {
   sources: ConfigGateSources;
   /** routingGate() reads so far. */
   reads: () => number;
+  /** Holds the next save's write until `release()`: that save is in the queue, not in force yet. */
+  holdNextWrite: () => { started: Promise<void>; release: () => void };
 }
 
 /** A real plugin with no console A (host unset, nothing to connect to), its bridge on loopback. */
 async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
   let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...stored };
-  const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config) }, new EventBus());
+  let hold: { started: () => void; released: Promise<void> } | null = null;
+  const set = async (config: unknown): Promise<void> => {
+    const held = hold;
+    hold = null;
+    if (held) {
+      held.started();
+      await held.released;
+    }
+    disk = config;
+  };
+  const plugin = new WingPlugin({ get: () => disk, set }, new EventBus());
   // Console B (10.0.0.2) answers nothing here: sync on only warns about it.
   const [warn, error] = [console.warn, console.error];
   console.warn = console.error = () => undefined;
@@ -94,7 +111,15 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
       if (disk === stored0) expect(changes, "nothing saved").to.deep.equal({});
       else expect(disk, "saved").to.deep.equal(expected);
     };
-    await body({ plugin, ctx, before, expectSaved, sources: { bridgeRouting: () => ctx.bridge.routingGate() }, reads: () => reads });
+    const holdNextWrite = (): { started: Promise<void>; release: () => void } => {
+      let started = (): void => undefined;
+      let release = (): void => undefined;
+      const begun = new Promise<void>((resolve) => (started = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      hold = { started, released };
+      return { started: begun, release };
+    };
+    await body({ plugin, ctx, before, expectSaved, sources: { bridgeRouting: () => ctx.bridge.routingGate() }, reads: () => reads, holdNextWrite });
   } finally {
     await plugin.stop();
     console.warn = warn;
@@ -169,15 +194,15 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     });
   }
 
-  it("R4 sync turned off by a save landing first: a sync change confirmed before it would turn sync back on, refused (M8), sync stays off", async () => {
+  it("R4 sync turned off by a save landing first: a sync change confirmed before it is laid over the settings then in force, sync stays off", async () => {
     await withPlugin({ showMode: true, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
       const off = saveSyncConfig(ctx, { ...SYNC_ON, enabled: false });
-      // Confirmed with sync on: one strip more.
-      const plus = thrownBy(saveSyncConfig(ctx, SYNC_PLUS, { confirm: true }));
+      // Confirmed with sync on: one strip more. What it changes is the strip, not enabled.
+      const plus = saveSyncConfig(ctx, SYNC_PLUS, { confirm: true });
       await off;
-      const reasons = ["turns sync on", "ch 1 starts syncing to ch 1", "ch 2 starts syncing to ch 2"];
-      expectRefused(await plus, WingConfigChangedMeanwhileError, M8(reasons.join("; ")), reasons);
-      expectSaved({ sync: { ...SYNC_ON, enabled: false } });
+      const saved = { ...SYNC_PLUS, enabled: false };
+      expect(await plus, "resolves with the settings saved").to.deep.equal(saved);
+      expectSaved({ sync: saved });
     });
   });
 
@@ -320,6 +345,88 @@ describe("show mode: a clearance clears its patch over the config it was issued 
       expectSaved({});
       expect(await saveSyncConfig(ctx, moved, { confirm: true })).to.deep.equal(moved);
       expectSaved({ sync: moved });
+    });
+  });
+});
+
+describe("sync saves in the plugin's queue: each changes what it changed, over the sync settings in force (a real plugin)", function () {
+  this.timeout(10000);
+
+  type SyncSave = (ctx: WingPluginContext) => Promise<WingSyncConfig>;
+  const routeOff: SyncSave = (ctx) => saveSyncConfig(ctx, syncConfigFromBody(ctx, { enabled: false }).config);
+  const toolOff: SyncSave = (ctx) => configureSync(ctx, { enabled: false });
+  // Each made from the settings before the OFF, as a client that has not seen it yet sends it.
+  const STALE: { what: string; off: SyncSave; stale: SyncSave; saved: WingSyncConfig }[] = [
+    { what: "wing_sync_strip_set adding a strip", off: routeOff, stale: (ctx) => setSyncStrip(ctx, { kind: "ch", a: 2 }), saved: { ...SYNC_PLUS, enabled: false } },
+    { what: "wing_sync_configure (syncAll)", off: toolOff, stale: (ctx) => configureSync(ctx, { syncAll: true }), saved: { ...SYNC_ON, enabled: false, syncAll: true } },
+    {
+      what: "wing_sync_configure passing enabled: true as it was",
+      off: toolOff,
+      stale: (ctx) => configureSync(ctx, { enabled: true, syncAll: true }),
+      saved: { ...SYNC_ON, enabled: false, syncAll: true },
+    },
+    {
+      what: "PUT /sync/config with the whole settings (another scope)",
+      off: routeOff,
+      stale: (ctx) => saveSyncConfig(ctx, { ...SYNC_ON, scopes: ["eq", "dyn"] }),
+      saved: { ...SYNC_ON, enabled: false, scopes: ["eq", "dyn"] },
+    },
+  ];
+  for (const { what, off, stale, saved } of STALE) {
+    it(`P1 show mode off: a panic OFF, then ${what} made in the same tick: sync stays off, that change saved over it`, async () => {
+      await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+        const turningOff = off(ctx);
+        const later = stale(ctx);
+        await turningOff;
+        expect(await later, "resolves with the settings saved").to.deep.equal(saved);
+        expectSaved({ sync: saved });
+      });
+    });
+
+    it(`P1 show mode off: a panic OFF, then ${what} made while the OFF is being saved: sync stays off, that change saved over it`, async () => {
+      await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved, holdNextWrite }) => {
+        const write = holdNextWrite();
+        const turningOff = off(ctx);
+        await write.started;
+        expect(ctx.getConfig().sync, "the OFF is not in force yet").to.deep.equal(SYNC_ON);
+        const later = stale(ctx);
+        write.release();
+        await turningOff;
+        expect(await later, "resolves with the settings saved").to.deep.equal(saved);
+        expectSaved({ sync: saved });
+      });
+    });
+  }
+
+  it("P2 show mode on: a confirmed sync ON, then a strip excluded (made while sync was off) in the same tick: both saved, sync stays on", async () => {
+    await withPlugin({ showMode: true, sync: { ...SYNC_ON, enabled: false } }, async ({ ctx, expectSaved }) => {
+      const on = saveSyncConfig(ctx, SYNC_ON, { confirm: true });
+      const excluded = setSyncStrip(ctx, { kind: "ch", a: 2, enabled: false });
+      const saved = { ...SYNC_ON, strips: [...SYNC_ON.strips, { kind: "ch" as const, a: 2, enabled: false, direction: "inherit" as const, scopes: "inherit" as const }] };
+      expect(await on).to.deep.equal(SYNC_ON);
+      expect(await excluded, "resolves with the settings saved").to.deep.equal(saved);
+      expectSaved({ sync: saved });
+    });
+  });
+
+  it("two wing_sync_strip_set calls in the same tick (ch 2, then ch 3): both strips kept", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      await Promise.all([setSyncStrip(ctx, { kind: "ch", a: 2 }), setSyncStrip(ctx, { kind: "ch", a: 3 })]);
+      expectSaved({ sync: WingSyncConfigSchema.parse({ ...SYNC_ON, strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2 }, { kind: "ch", a: 3 }] }) });
+    });
+  });
+
+  it("a strip removed while another is set in the same tick: the removed one stays removed", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_PLUS }, async ({ ctx, expectSaved }) => {
+      await Promise.all([setSyncStrip(ctx, { kind: "ch", a: 1, remove: true }), setSyncStrip(ctx, { kind: "ch", a: 2, scopes: ["eq", "dyn"] })]);
+      expectSaved({ sync: WingSyncConfigSchema.parse({ ...SYNC_ON, strips: [{ kind: "ch", a: 2, scopes: ["eq", "dyn"] }] }) });
+    });
+  });
+
+  it("two wing_sync_configure calls in the same tick (master, then direction): both kept", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      await Promise.all([configureSync(ctx, { master: "B" }), configureSync(ctx, { direction: "both" })]);
+      expectSaved({ sync: { ...SYNC_ON, master: "B", direction: "both" } });
     });
   });
 });
