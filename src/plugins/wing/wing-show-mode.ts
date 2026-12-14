@@ -19,8 +19,9 @@
 // wing-bridge-identity): wing-bridge.ts, wing-sync-ops.ts and wing-plugin.ts import this file.
 
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import { normalizeMac } from "./wing-bridge-identity.js";
-import { defaultSyncConfig, type BridgeConsole, type BridgeProfile, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { BRIDGE_CONSOLES, defaultSyncConfig, type BridgeConsole, type BridgeProfile, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, WingShowModeGateError } from "./wing-errors.js";
 import { listSyncedStrips } from "./wing-sync.js";
 
@@ -105,9 +106,41 @@ export interface BridgeRoutingView {
   peerOscPort: number;
 }
 
+const BridgeRoutingViewSchema = z.object({
+  host: z.string(),
+  defaultConsole: z.enum(BRIDGE_CONSOLES),
+  profiles: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      match: z.object({ ip: z.string().optional(), mac: z.string().optional(), model: z.string().optional() }),
+      console: z.enum(BRIDGE_CONSOLES),
+    }),
+  ),
+  peerHost: z.string(),
+  peerOscPort: z.number(),
+});
+
+/** A saved routing view (config.bridgeLastActiveRouting), or null when absent or not one. */
+export function parseRoutingView(saved: unknown): BridgeRoutingView | null {
+  const parsed = BridgeRoutingViewSchema.safeParse(saved);
+  return parsed.success ? parsed.data : null;
+}
+
 /**
- * What the bridge-routing gate reads of a config. Exported for tests only (a `lastActive` view built
- * from a config, wing-bridge-routing-hardening.test.ts): the bridge builds its own from its settings.
+ * What config.bridgeLastActiveRouting is after saving `next` over `previous`: the routing of `next`
+ * while the bridge is on, the routing it ran with when this save turns it off, and otherwise what
+ * was recorded before — never what the saved body carries (it is the server's record, not a
+ * setting). Undefined: nothing is known.
+ */
+export function lastActiveRoutingFor(previous: WingConfig | null | undefined, next: WingConfig): Record<string, unknown> | undefined {
+  const view = next.bridgeEnabled ? routingViewOfConfig(next) : previous?.bridgeEnabled ? routingViewOfConfig(previous) : parseRoutingView(previous?.bridgeLastActiveRouting);
+  return view ? { ...view } : undefined;
+}
+
+/**
+ * What the bridge-routing gate reads of a config (also what config.bridgeLastActiveRouting records,
+ * see lastActiveRoutingFor); the bridge builds its own from its settings.
  */
 export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
   return {

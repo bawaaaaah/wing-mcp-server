@@ -281,11 +281,10 @@ Limits:
   is 1 MiB at most. OSC: 8 clients per address (the oldest let go past it), 64 in all.
 - A native tablet that sends nothing for 30 s is dropped. Before it is identified, what it sends is
   buffered (256 KiB at most) and replayed in order once it is routed.
-- Show mode's "last ran with" (the routing compared with when the bridge is turned back on) is kept in
-  memory only: after a server restart, turning the bridge on is not compared with anything, so it
-  asks for no confirmation even if the routing was edited while off. Left as is here: a separate
-  change (the `secbridge` work) persists it in the config (`bridgeLastActiveRouting`) and closes
-  this. Until it is in, confirm by hand after a restart if the routing was edited while off.
+- Show mode's "last ran with" (the routing compared with when the bridge is turned back on) is saved
+  in the config (`bridgeLastActiveRouting`, kept by the server: a saved body's own value is ignored), so
+  it holds across a restart. A config last saved with the bridge on records it on its next save; one that
+  was off before this record existed has none, and turning the bridge on is then compared with nothing.
 - Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so
   nothing moves from one table to the other. Intentional.

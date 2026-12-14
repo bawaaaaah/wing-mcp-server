@@ -35,7 +35,7 @@ import { errorMessage, WingQueueOverflowError, WingSyncOffNotSavedError, WingUna
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
-import { assertConfigChangeAllowed, type ShowModeClearance } from "./wing-show-mode.js";
+import { assertConfigChangeAllowed, lastActiveRoutingFor, type ShowModeClearance } from "./wing-show-mode.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
 
 /**
@@ -749,6 +749,10 @@ export class WingPlugin implements McpPlugin {
       ),
     ];
     if (problems.length > 0) throw new Error(problems.join(" "));
+    // The routing the bridge last ran with is the server's record (show-mode gate across restarts).
+    const lastActiveRouting = lastActiveRoutingFor(previous, parsed);
+    if (lastActiveRouting) parsed.bridgeLastActiveRouting = lastActiveRouting;
+    else delete parsed.bridgeLastActiveRouting;
     const invalid = this.syncInvalid;
     const { stored, keepRaw } = this.storedForm(parsed, syncSaved);
     try {

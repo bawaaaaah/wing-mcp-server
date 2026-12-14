@@ -26,7 +26,7 @@ import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUN
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
-import { clearConfigChange, type BridgeRoutingGateOptions, type BridgeRoutingView } from "./wing-show-mode.js";
+import { clearConfigChange, parseRoutingView, type BridgeRoutingGateOptions, type BridgeRoutingView } from "./wing-show-mode.js";
 
 /** The bridge settings in force, plus where the consoles are (the proxies forward there). */
 export interface BridgeSettings {
@@ -54,6 +54,11 @@ export interface BridgeSettings {
   defaultConsole?: BridgeConsole;
   /** Extra browser origins allowed on the native WebSocket (WING-Q's own always is). Absent: none. */
   allowedOrigins?: string[];
+  /**
+   * How devices were routed when the bridge was last on, as saved (config.bridgeLastActiveRouting):
+   * the show-mode gate compares turning it on with that, across restarts. Absent: not known.
+   */
+  lastActiveRouting?: BridgeRoutingView | null;
   /** Console B (the Sync settings' peer); empty: not configured, devices routed to it are refused. */
   peerHost?: string;
   peerOscPort?: number;
@@ -139,6 +144,7 @@ export function bridgeSettingsFromConfig(config: WingConfig): BridgeSettings {
     consoleDiscoveryPort: config.discoveryPort,
     defaultConsole: config.bridgeDefaultConsole,
     allowedOrigins: config.bridgeAllowedOrigins,
+    lastActiveRouting: parseRoutingView(config.bridgeLastActiveRouting),
     // Whether or not sync itself is on: the peer is where console B is.
     peerHost: config.sync?.peerHost ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
@@ -395,7 +401,11 @@ export class WingBridge {
       void this.resolveInserts();
     }
     if (next.enabled) this.lastActiveRouting = routingViewOfSettings(next);
-    else for (const side of Object.values(this.sides)) this.clearSourcesRetry(side);
+    else {
+      // Off since the process started: the routing it last ran with is the one saved (a restart).
+      this.lastActiveRouting ??= next.lastActiveRouting ?? null;
+      for (const side of Object.values(this.sides)) this.clearSourcesRetry(side);
+    }
     this.updateMacRecheck();
     const route = routingKey(next);
     if (route !== this.routingKeyInUse) {

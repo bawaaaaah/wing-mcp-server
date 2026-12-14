@@ -383,6 +383,11 @@ export const WingConfigSchema = z
     // of WING-Q's own (`http://localhost`), `file://` pages, and clients sending no Origin or "null".
     // Every other http(s) Origin is refused: a web page on a LAN machine must not drive the console.
     bridgeAllowedOrigins: z.array(z.string().trim().max(200)).max(32).default([]),
+    // Kept by the server, never taken from a saved body: how devices were routed when the bridge was
+    // last on (see lastActiveRoutingFor in wing-bridge.ts), so that turning it back on after a restart
+    // with devices now routed elsewhere still needs confirm in show mode. Opaque here (a record, so the
+    // config form shows no field for it); wing-bridge.ts reads it.
+    bridgeLastActiveRouting: z.record(z.string(), z.unknown()).optional(),
     // Keeping a second console in step with this one (see WingSyncConfigSchema, wing-sync.ts).
     // Absent = off. Like the mirror and the bridge, changing it never reconnects console A.
     sync: WingSyncConfigSchema.optional(),
