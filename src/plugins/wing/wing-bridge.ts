@@ -333,6 +333,12 @@ export class WingBridge {
    * (least recently used dropped): the key is client-supplied, so a flood of user agents can't grow it.
    */
   private readonly identities = new LruMap<string, IdentityEntry>(IDENTITY_CACHE_LIMIT);
+  /**
+   * The IP each MAC a profile names was last seen at (from ARP): what isKnownDevice reads, so a
+   * device a profile names by MAC stays known however many user agents churn `identities`. Only
+   * profiles' MACs are kept (pruned on configure): bounded by the profiles.
+   */
+  private readonly profileMacAt = new Map<string, string>();
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
   /** Serializes listener restarts: two quick config saves must not race to bind the same port. */
@@ -390,6 +396,8 @@ export class WingBridge {
   configure(next: BridgeSettings): Promise<void> {
     const previous = this.settings;
     this.settings = next;
+    const macs = this.profileMacs();
+    for (const mac of [...this.profileMacAt.keys()]) if (!macs.has(mac)) this.profileMacAt.delete(mac);
     const peerMoved = peerEndpointKey(previous) !== peerEndpointKey(next);
     if (peerMoved) this.closePeerMeters();
     if (
@@ -708,6 +716,7 @@ export class WingBridge {
         const previous = this.identities.get(key)?.identity ?? null;
         const mac = found ?? previous?.mac ?? null;
         this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false, since });
+        if (mac !== null && this.profileMacs().has(mac)) this.profileMacAt.set(mac, client.address);
         if (!previous || previous.mac !== mac || previous.model !== model) this.recheckRoutes();
       });
     }
@@ -769,8 +778,22 @@ export class WingBridge {
   isKnownDevice(client: { address: string; userAgent?: string }): boolean {
     const naming = (this.settings?.profiles ?? []).filter((p) => p.match.ip || p.match.mac);
     if (naming.length === 0) return false;
-    const identity = this.identities.get(identityKey(client))?.identity ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
-    return naming.some((profile) => matchProfile([profile], identity) !== null);
+    const cached = this.identities.get(identityKey(client))?.identity;
+    const model = cached?.model ?? parseDeviceModel(client.userAgent);
+    const identities = [cached ?? { ip: client.address, mac: null, model }];
+    // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
+    for (const [mac, ip] of this.profileMacAt) if (ip === client.address) identities.push({ ip: client.address, mac, model });
+    return identities.some((identity) => naming.some((profile) => matchProfile([profile], identity) !== null));
+  }
+
+  /** The MACs the profiles name, normalised as ARP's are. */
+  private profileMacs(): Set<string> {
+    const macs = new Set<string>();
+    for (const profile of this.settings?.profiles ?? []) {
+      const mac = normalizeMac(profile.match.mac);
+      if (mac) macs.add(mac);
+    }
+    return macs;
   }
 
   /** Re-routes every connected client (OSC re-pointed, native let go when its console changed). */

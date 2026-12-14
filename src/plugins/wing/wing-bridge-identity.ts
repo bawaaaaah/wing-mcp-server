@@ -106,6 +106,37 @@ const NO_MAC_CACHE_MS = 1_000;
 export const IDENTITY_CACHE_LIMIT = 256;
 
 /**
+ * Which of `candidates` (connections at a cap) makes room for a newcomer from `address`: one from the
+ * address holding the most of them, the newcomer counted with its own address, and the least recently
+ * active there; never one from an address holding fewer than the newcomer's would. A crowd from a few
+ * addresses thus pays for itself, and a device alone on its address is let go only when every address
+ * holds as few. `eligible`: which candidates may go at all. Null: none may.
+ */
+export function crowdVictim<T>(
+  candidates: Iterable<T>,
+  address: string,
+  of: { address: (c: T) => string; lastActive: (c: T) => number; eligible?: (c: T) => boolean },
+): T | null {
+  const list = [...candidates];
+  const counts = new Map<string, number>();
+  for (const c of list) counts.set(of.address(c), (counts.get(of.address(c)) ?? 0) + 1);
+  const own = (counts.get(address) ?? 0) + 1;
+  counts.set(address, own);
+  let victim: T | null = null;
+  let victimCount = 0;
+  for (const c of list) {
+    if (of.eligible && !of.eligible(c)) continue;
+    const n = counts.get(of.address(c)) ?? 0;
+    if (n < own) continue;
+    if (victim === null || n > victimCount || (n === victimCount && of.lastActive(c) < of.lastActive(victim))) {
+      victim = c;
+      victimCount = n;
+    }
+  }
+  return victim;
+}
+
+/**
  * A Map holding at most `limit` entries: setting one more drops the least recently used (read or
  * set). For caches keyed by what clients send (IP, user agent), which must not grow without end.
  */

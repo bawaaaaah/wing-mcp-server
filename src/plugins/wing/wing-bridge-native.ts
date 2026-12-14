@@ -38,7 +38,7 @@ import {
 import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "./wing-native-node-map.js";
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
-import { truncateUserAgent } from "./wing-bridge-identity.js";
+import { crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js";
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, providedRouteForBound, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
@@ -1128,7 +1128,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   readonly limits: NativeQueueLimits;
   private readonly routeTimers = new Set<NodeJS.Timeout>();
   /** Connections not yet a tablet, oldest first, with their deadline (see HANDSHAKE_TIMEOUT_MS). */
-  private readonly handshakes = new Map<net.Socket, { address: string; timer: NodeJS.Timeout }>();
+  private readonly handshakes = new Map<net.Socket, { address: string; timer: NodeJS.Timeout; startedAt: number }>();
 
   constructor(private readonly opts: NativeProxyOptions) {
     super();
@@ -1348,22 +1348,25 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
 
   /**
    * A new connection, not yet a tablet: closed if it is not one within the handshake timeout. Past
-   * the caps, the oldest handshake from the same address (or from anyone) is closed to make room, so
-   * half-open connections can neither pile up nor lock new tablets out.
+   * the caps, the oldest handshake from the same address, or (all handshakes taken) the oldest from
+   * the address holding the most (see crowdVictim), is closed to make room, so half-open connections
+   * can neither pile up nor lock new tablets out, nor a churn from a few addresses starve another's.
    */
   private startHandshake(socket: net.Socket): void {
     const address = plainIpv4(socket.remoteAddress ?? "");
     const sameAddress = [...this.handshakes].filter(([, h]) => h.address === address);
     const oldestFromAddress = sameAddress.length >= MAX_HANDSHAKES_PER_ADDRESS ? sameAddress[0]?.[0] : undefined;
     if (oldestFromAddress) this.dropHandshake(oldestFromAddress);
-    const oldest = this.handshakes.size >= MAX_HANDSHAKES ? this.handshakes.keys().next().value : undefined;
-    if (oldest) this.dropHandshake(oldest);
+    if (this.handshakes.size >= MAX_HANDSHAKES) {
+      const victim = crowdVictim(this.handshakes, address, { address: ([, h]) => h.address, lastActive: ([, h]) => h.startedAt });
+      if (victim) this.dropHandshake(victim[0]);
+    }
     const timer = setTimeout(() => {
       this.lastError = `${address}:${socket.remotePort ?? 0}: closed, not a tablet within ${this.timing.handshakeTimeoutMs} ms`;
       socket.destroy();
     }, this.timing.handshakeTimeoutMs);
     timer.unref?.();
-    this.handshakes.set(socket, { address, timer });
+    this.handshakes.set(socket, { address, timer, startedAt: Date.now() });
     socket.once("close", () => this.endHandshake(socket));
   }
 
@@ -1381,15 +1384,16 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   }
 
   /**
-   * The connection to close so that `client` fits, among `candidates` (all of them at a cap): the
-   * least recently active one, never a known device's (see NativeSafety.isKnown) for an unknown
-   * newcomer. Null: none may go, the newcomer is refused.
+   * The connection to close so that `client` fits, among `candidates` (all of them at a cap): from
+   * the address holding the most, the least recently active there (see crowdVictim), never a known
+   * device's (see NativeSafety.isKnown) for an unknown newcomer. Null: none may go, the newcomer is
+   * refused.
    */
   private makeRoomFor(client: NativeClientInfo, candidates: NativeSession[]): NativeSession | null {
     const isKnown = (c: NativeClientInfo): boolean => this.opts.safety.isKnown?.(c) ?? false;
-    const unknown = candidates.filter((s) => !isKnown(s.client));
-    const pool = unknown.length > 0 ? unknown : isKnown(client) ? candidates : [];
-    return pool.reduce<NativeSession | null>((idlest, s) => (idlest === null || s.lastActiveAt < idlest.lastActiveAt ? s : idlest), null);
+    const pick = (eligible: (s: NativeSession) => boolean): NativeSession | null =>
+      crowdVictim(candidates, client.address, { address: (s) => s.peer.address, lastActive: (s) => s.lastActiveAt, eligible });
+    return pick((s) => !isKnown(s.client)) ?? (isKnown(client) ? pick(() => true) : null);
   }
 
   private accept(link: TabletLink): void {

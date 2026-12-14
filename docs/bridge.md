@@ -114,13 +114,17 @@ connection). Entries are origins only, `scheme://host[:port]`: a path, query or 
 when the config is saved; case, a trailing slash and the default port (80, 443) do not count. A
 refused page shows in the Bridge tab's refusals.
 
-**Client caps never lock a new device out.** The native port holds 64 tablets (32 per table, 16 per
-address); when a cap is reached, the least recently active tablet is let go for the newcomer, except
-that a device a profile names by IP or MAC is never let go for one no such profile names (the newcomer
-is refused instead). A connection must become a tablet (raw TCP recognised, or its WebSocket upgrade
-done) within 2 s, and at most 64 may be on their way at once (16 per address, the oldest closed first).
-On the OSC port, 64 apps are held (8 per address) and the least recently seen one gives way the same
-way. A `/%port/` reply-port prefix may open at most 2 reply ports per address (its least recently seen
+**Client caps never lock a new device out, nor let a crowd push devices out.** The native port holds
+64 tablets (32 per table, 16 per address). When a cap is reached, a tablet from the address holding the
+most connections (the newcomer counted with its own) is let go, the least recently active one there,
+and never one from an address holding fewer than the newcomer's: connections flooding in from a few
+addresses make room from their own, and a tablet alone on its address goes only once every address
+holds as few. A device a profile names by IP or MAC (by MAC: as last seen in the ARP table) is never let
+go for one no such profile names (the newcomer is refused instead). A connection must become a tablet
+(raw TCP recognised, or its WebSocket upgrade done) within 2 s, and at most 64 may be on their way at
+once (16 per address, the oldest closed first; past 64, the oldest from the address holding the most).
+On the OSC port, 64 apps are held (8 per address) and, when all are taken, the least recently seen one
+from the address holding the most gives way the same way. A `/%port/` reply-port prefix may open at most 2 reply ports per address (its least recently seen
 one gives way) and 4 new ones per address in 10 s, so it cannot aim the bridge's pushes at many ports.
 A tablet with more than 256 requests waiting for replies is let go, and while 2048 requests wait on one
 table's connection, the tablets asking are not read until it drains.

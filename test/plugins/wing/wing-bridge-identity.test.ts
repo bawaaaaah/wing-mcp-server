@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+  crowdVictim,
   IDENTITY_CACHE_LIMIT,
   LruMap,
   MacResolver,
@@ -141,6 +142,54 @@ describe("wing-bridge-identity", () => {
     expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(false);
     internals.identities.set("10.0.0.6|", { identity: { ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: Date.now(), looking: false, since: Date.now() });
     expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+    await bridge.close();
+  });
+
+  it("crowdVictim: from the address holding the most (the newcomer counted), least recently active there, never a smaller one", () => {
+    type C = { a: string; t: number; known?: boolean };
+    const of = { address: (c: C) => c.a, lastActive: (c: C) => c.t, eligible: (c: C) => !c.known };
+    const crowd: C[] = [
+      { a: "x", t: 5 },
+      { a: "y", t: 1 },
+      { a: "y", t: 9 },
+      { a: "y", t: 3 },
+      { a: "z", t: 2 },
+      { a: "z", t: 0 },
+    ];
+    // y holds 3: its least recently active goes, though x and z hold older ones.
+    expect(crowdVictim(crowd, "w", of)).to.equal(crowd[1]);
+    // A newcomer from z (3 with it) ties with y: the least recently active of both.
+    expect(crowdVictim(crowd, "z", of)).to.equal(crowd[5]);
+    // From y (4 with it): y alone may pay.
+    expect(crowdVictim(crowd, "y", of)).to.equal(crowd[1]);
+    // y's are known and may not go; z and x hold fewer than a newcomer from y would: none.
+    const knownY = crowd.map((c) => (c.a === "y" ? { ...c, known: true } : c));
+    expect(crowdVictim(knownY, "y", of)).to.equal(null);
+    // ... but from anywhere else, z (2) is the most crowded that may pay.
+    expect(crowdVictim(knownY, "w", of)).to.deep.equal({ a: "z", t: 0 });
+    // Everyone alone: the least recently active of all.
+    expect(crowdVictim([{ a: "p", t: 4 }, { a: "q", t: 2 }], "r", of)).to.deep.equal({ a: "q", t: 2 });
+    expect(crowdVictim([], "r", of)).to.equal(null);
+  });
+
+  it("WingBridge keeps knowing a device by its profile's MAC however many user agents churn the identity cache", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      identities: LruMap<string, unknown>;
+      identify(client: { address: string; userAgent?: string }): unknown;
+    };
+    internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    internals.identify({ address: "10.0.0.6" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 44; n += 1) internals.identify({ address: "10.0.0.7", userAgent: `churn ${n}` });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(internals.identities.has("10.0.0.6|")).to.equal(false);
+    expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+    expect(bridge.isKnownDevice({ address: "10.0.0.6", userAgent: "another app on it" })).to.equal(true);
+    expect(bridge.isKnownDevice({ address: "10.0.0.7" })).to.equal(false);
     await bridge.close();
   });
 

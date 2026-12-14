@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { normalizeBridgePath, type ClientPolicy } from "./wing-bridge-safes.js";
-import { IDENTITY_CACHE_LIMIT, LruMap } from "./wing-bridge-identity.js";
+import { crowdVictim, IDENTITY_CACHE_LIMIT, LruMap } from "./wing-bridge-identity.js";
 import { joinNodePath } from "./wing-osc-client.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { splitTopLevelAssignments } from "./wing-value-codec.js";
@@ -615,17 +615,18 @@ export class WingBridgeOsc {
       if (this.clients.size >= this.opts.maxClients) {
         // Full: the least recently seen client makes room, so a crowd of idle (or forged) clients
         // never locks a new app out; a known device is never let go for an unknown one.
+        // From the address holding the most clients first (see crowdVictim): forged clients from a
+        // few addresses make room from their own.
         const isKnown = (c: { address: string }): boolean => this.opts.isKnown?.(c) ?? false;
-        const all = [...this.clients.entries()];
-        const unknown = all.filter(([, c]) => !isKnown(c));
-        const pool = unknown.length > 0 ? unknown : isKnown({ address }) ? all : [];
-        if (pool.length === 0) {
-          this.lastError = `too many OSC clients (${this.opts.maxClients}), all of them known devices: ignoring ${key}`;
+        const pick = (eligible: (entry: [string, ClientState]) => boolean): [string, ClientState] | null =>
+          crowdVictim(this.clients.entries(), address, { address: ([, c]) => c.address, lastActive: ([, c]) => c.lastSeenAt, eligible });
+        const victim = pick(([, c]) => !isKnown(c)) ?? (isKnown({ address }) ? pick(() => true) : null);
+        if (victim === null) {
+          this.lastError = `too many OSC clients (${this.opts.maxClients}), none of them may be let go (known devices): ignoring ${key}`;
           return null;
         }
-        const [goneKey] = leastRecentlySeen(pool);
-        this.lastError = `too many OSC clients (${this.opts.maxClients}): ${goneKey}, the least recently seen, let go for ${key}`;
-        this.dropClient(leastRecentlySeen(pool));
+        this.lastError = `too many OSC clients (${this.opts.maxClients}): ${victim[0]}, the least recently seen, let go for ${key} (from the address holding the most)`;
+        this.dropClient(victim);
       }
       client = {
         viaReplyPort,

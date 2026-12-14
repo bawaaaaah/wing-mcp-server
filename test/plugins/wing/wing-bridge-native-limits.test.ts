@@ -238,6 +238,67 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect(proxy.getStatus().sessions).to.have.length(32);
     });
 
+    it("3 idle tablets, then 32 connections from 2 addresses: the crowd makes room from itself, the tablets stay", async () => {
+      await setup();
+      const tablets = await crowd([50, 51, 52], 1);
+      const flood: NativeTestClient[] = [];
+      for (const host of [2, 3]) {
+        for (let i = 0; i < 16; i += 1) flood.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      }
+      clients.push(...flood);
+      await waitFor(() => flood.filter((c) => c.closed).length === 3, 3000, "three of the crowd let go");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(tablets.map((c) => c.closed)).to.deep.equal([false, false, false]);
+      expect(proxy.getStatus().sessions).to.have.length(32);
+      for (const tablet of tablets) await served(tablet);
+    });
+
+    it("a newcomer from a crowded address makes room from that address, never from a smaller one", async () => {
+      await setup();
+      const small = await crowd([50, 51], 1);
+      const big = await crowd([2], 16);
+      const mid = await crowd([3], 14);
+      // 2 + 16 + 14 = 32: full. One more from .3 (15 with it): .2 holds more, so .2 pays.
+      const extra = await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3");
+      clients.push(extra);
+      await waitFor(() => big.some((c) => c.closed), 2000, "one of .2 let go");
+      await served(extra);
+      expect(big.filter((c) => c.closed)).to.have.length(1);
+      expect(big[0]?.closed).to.equal(true);
+      expect(mid.some((c) => c.closed)).to.equal(false);
+      expect(small.some((c) => c.closed)).to.equal(false);
+    });
+
+    it("a raw-TCP newcomer still sniffing survives a churn of half-open connections from 8 addresses", async () => {
+      await setup();
+      const churn: net.Socket[] = [];
+      let stop = false;
+      const churning = (async () => {
+        while (!stop) {
+          for (let host = 2; host <= 9; host += 1) {
+            for (let i = 0; i < 4; i += 1) {
+              const s = net.connect({ port: proxy.port, host: "127.0.0.1", localAddress: `127.0.0.${host}` });
+              s.on("error", () => undefined);
+              s.on("connect", () => s.write("GET "));
+              churn.push(s);
+            }
+          }
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+      })();
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const raw = await newcomer();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        expect(raw.closed, String(proxy.getStatus().lastError)).to.equal(false);
+        expect(proxy.getStatus().sessions.map((s) => s.address.replace(/:\d+$/, ""))).to.include("127.0.0.100");
+      } finally {
+        stop = true;
+        await churning;
+        for (const s of churn) s.destroy();
+      }
+    });
+
     it("never closes a known device's tablet for an unknown one: then the newcomer is refused", async () => {
       await setup({ safety: { ...openSafety, isKnown: (c) => c.address !== "127.0.0.100" } });
       const known = await crowd([2, 3], 16);

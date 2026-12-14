@@ -96,6 +96,25 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(b.getStats().lastError).to.match(/127\.0\.0\.2:\d+, the least recently seen, let go/);
   });
 
+  it("a full house: forged clients from 8 addresses make room from their own, a subscriber elsewhere stays", async () => {
+    const subscriber = await app("127.0.0.50");
+    subscriber.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+    await sleep(50);
+    for (let host = 2; host <= 9; host += 1) {
+      for (let p = 0; p < 8; p += 1) {
+        const forger = await app(`127.0.0.${host}`);
+        forger.sock.send(msg("/x"), bridge.port, "127.0.0.1");
+      }
+      await sleep(10);
+    }
+    await sleep(100);
+    expect(bridge.getClients().filter((c) => c.address === "127.0.0.50")).to.have.length(1);
+    expect(bridge.getClients()).to.have.length(64);
+    bridge.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
+    await sleep(100);
+    expect(subscriber.got).to.include("/ch/1/fdr");
+  });
+
   it("never lets a known device go for an unknown one when every slot is taken", async () => {
     const b = await start({ maxClients: 2, isKnown: (c) => c.address !== "127.0.0.100" });
     const known = [await app("127.0.0.2"), await app("127.0.0.3")];
