@@ -10,7 +10,16 @@ import type { OscArgument } from "osc";
 import { MacResolver } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
 import { WingBridgeOsc, type BridgeBlockedWrite } from "../../../src/plugins/wing/wing-bridge-osc.js";
-import { POLICY_GLOBAL, POLICY_PENDING, ROUTE_IDENTIFYING, refusedRoute, routedTo, type TransportRoute } from "../../../src/plugins/wing/wing-bridge-route.js";
+import {
+  POLICY_GLOBAL,
+  POLICY_PENDING,
+  ROUTE_IDENTIFYING,
+  assertNever,
+  refusedRoute,
+  routedTo,
+  type RouteDecision,
+  type TransportRoute,
+} from "../../../src/plugins/wing/wing-bridge-route.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
@@ -264,6 +273,33 @@ describe("Bridge route decision (characterization)", () => {
     expect(seen.nativeRouteError).to.equal(B_NOT_CONFIGURED);
   });
 
+  it("S6: a profile whose policy is not built (yet): no policy, never the console's global safes", async () => {
+    await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { ip: CLIENT.address }, console: "B" })] }));
+    (bridge as unknown as Sides).sides.B.profilePolicies.delete("mon");
+    expect(bridge.decideRoute(CLIENT)).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
+    expect(bridge.policyFor(CLIENT)).to.equal(null);
+    expect(bridge.policyFor(CLIENT, "B")).to.equal(null);
+    expect(bridge.policyFor(CLIENT, "A")).to.equal(null);
+  });
+
+  it("a routed decision whose policy is malformed (no policy, unknown kind): no policy, and policyFor does not throw", async () => {
+    await bridge.configure(settings());
+    for (const policy of [undefined, null, { kind: "quarantined" }]) {
+      const decision = { kind: "routed", console: "A", policy } as unknown as RouteDecision;
+      Object.assign(bridge, { decideRoute: () => decision });
+      expect(() => bridge.policyFor(CLIENT), JSON.stringify(policy)).not.to.throw();
+      expect(bridge.policyFor(CLIENT), JSON.stringify(policy)).to.equal(null);
+      expect(bridge.policyFor(CLIENT, "A"), JSON.stringify(policy)).to.equal(null);
+    }
+  });
+
+  it("a decision of an unknown kind: no policy, and policyFor does not throw", async () => {
+    await bridge.configure(settings());
+    Object.assign(bridge, { decideRoute: () => ({ kind: "quarantined", console: "A", policy: POLICY_GLOBAL }) });
+    expect(() => bridge.policyFor(CLIENT)).not.to.throw();
+    expect(bridge.policyFor(CLIENT, "A")).to.equal(null);
+  });
+
   it("S7: profiles, none matches: the default console, the global safes", async () => {
     await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { ip: "10.0.0.99" }, console: "B" })] }));
     connectFakes();
@@ -371,6 +407,204 @@ describe("Transport refusals (characterization)", () => {
 
     it("lets go of a tablet routed to console B while B is not configured, with the one sentence", async () => {
       await refusedTablet(routedTo("B"), B_NOT_CONFIGURED);
+    });
+  });
+});
+
+describe("Route contract (fail closed)", () => {
+  it("routedTo with a policy argument always yields a policy: a JS undefined is the pending one, never a route without a policy", () => {
+    expect(routedTo("A", undefined as never)).to.deep.equal({ kind: "routed", console: "A", policy: POLICY_PENDING });
+    expect(routedTo("B", POLICY_GLOBAL)).to.deep.equal({ kind: "routed", console: "B", policy: POLICY_GLOBAL });
+    expect(routedTo("A")).to.deep.equal({ kind: "routed", console: "A" });
+    expect(routedTo("A")).not.to.have.property("policy");
+  });
+
+  it("assertNever names what was unexpected, a route or anything else", () => {
+    expect(() => assertNever({ kind: "quarantined" } as never)).to.throw('unexpected value: {"kind":"quarantined"}');
+    expect(() => assertNever({ kind: "quarantined" } as never, "route policy")).to.throw('unexpected route policy: {"kind":"quarantined"}');
+  });
+});
+
+// A routeFor that hands back something that is not a TransportRoute (a test double, a cast, a
+// future lookup returning undefined) must never reach a console: null meant "identifying" before
+// the RouteDecision refactor, and an unknown shape is refused. Nothing throws from a socket handler.
+describe("Malformed routes from a provided routeFor (fail closed)", () => {
+  const NULLISH: [string, unknown][] = [
+    ["null", null],
+    ["undefined", undefined],
+  ];
+  const MALFORMED: [string, unknown][] = [
+    ["an unknown kind", { kind: "quarantined" }],
+    ["the legacy {console} shape", { console: "B" }],
+    ["the legacy {refuse} shape", { refuse: "no" }],
+    ["a string", "B"],
+    ["routed to an unknown console", { kind: "routed", console: "C" }],
+  ];
+  const INVALID = /^invalid route /;
+
+  describe("OSC", () => {
+    async function udp(): Promise<{ sock: dgram.Socket; port: number; got: string[] }> {
+      const sock = dgram.createSocket("udp4");
+      await new Promise<void>((resolve) => sock.bind(0, "127.0.0.1", () => resolve()));
+      const got: string[] = [];
+      sock.on("message", (b) => {
+        try {
+          got.push(osc.readMessage(b, { metadata: true }).address);
+        } catch {
+          got.push("?");
+        }
+      });
+      return { sock, port: (sock.address() as { port: number }).port, got };
+    }
+    const msg = (address: string, args: OscArgument[] = []) => Buffer.from(osc.writeMessage({ address, args }, { metadata: true }));
+
+    /** A read and a write from one app: what reached console A or B, the refusal, the client's state. */
+    async function run(value: unknown) {
+      const A = await udp();
+      const B = await udp();
+      const app = await udp();
+      const blocked: BridgeBlockedWrite[] = [];
+      const bridge = new WingBridgeOsc({
+        port: 0,
+        bindAddress: "127.0.0.1",
+        consoleHost: "127.0.0.1",
+        consolePort: A.port,
+        peer: { host: "127.0.0.1", port: B.port },
+        snapBackDelayMs: 10,
+        routeFor: () => value as TransportRoute,
+        getPolicy: () => emptyPolicy,
+        onBlocked: (b) => blocked.push(b),
+      });
+      await bridge.start();
+      try {
+        app.sock.send(msg("/ch/2/name"), bridge.port, "127.0.0.1");
+        app.sock.send(msg("/ch/3/fdr", [{ type: "f", value: -9 }]), bridge.port, "127.0.0.1");
+        await waitFor(() => blocked.length === 1, 1000, "write refused");
+        await sleep(50);
+        expect(A.got, "console A").to.deep.equal([]);
+        expect(B.got, "console B").to.deep.equal([]);
+        expect(app.got).to.deep.equal([]);
+        expect(bridge.getStats()).to.deep.include({ upstreamSockets: 0 });
+        return { blocked: blocked[0], client: bridge.getClients()[0], lastError: bridge.getStats().lastError };
+      } finally {
+        await bridge.close();
+        for (const s of [A, B, app]) s.sock.close();
+      }
+    }
+
+    for (const [label, value] of NULLISH) {
+      it(`routeFor returning ${label}: held as identifying, nothing reaches console A or B`, async () => {
+        const seen = await run(value);
+        expect(seen.blocked).to.deep.include({ console: null, path: "/ch/3/fdr", reason: "identifying the device" });
+        expect(seen.client).to.deep.include({ console: null, routeError: null });
+      });
+    }
+
+    for (const [label, value] of MALFORMED) {
+      it(`routeFor returning ${label}: refused, nothing reaches console A or B`, async () => {
+        const seen = await run(value);
+        expect(seen.blocked).to.deep.include({ console: null, path: "/ch/3/fdr" });
+        expect(seen.blocked?.reason).to.match(label === "routed to an unknown console" ? /^routed to console C, which is not configured$/ : INVALID);
+        expect(seen.client).to.deep.include({ console: null, routeError: seen.blocked?.reason });
+        expect(seen.lastError).to.match(new RegExp(`: ${seen.blocked?.reason.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+      });
+    }
+  });
+
+  describe("native", () => {
+    let mockA: WingNativeMock;
+    let mockB: WingNativeMock;
+    let proxy: WingNativeProxy;
+    let route: unknown;
+    const tablets: NativeTestClient[] = [];
+
+    beforeEach(async () => {
+      mockA = new WingNativeMock();
+      mockB = new WingNativeMock();
+      const { port: portA } = await mockA.start();
+      const { port: portB } = await mockB.start();
+      const safety: NativeSafety = { hasSafes: () => false, policyFor: () => emptyPolicy, walkTargets: () => [], routeFor: () => route as TransportRoute };
+      proxy = new WingNativeProxy({
+        consoleHost: () => "127.0.0.1",
+        consolePort: () => portA,
+        peerEndpoint: () => ({ host: "127.0.0.1", port: portB }),
+        listenPort: 0,
+        bindAddress: "127.0.0.1",
+        safety,
+        timing: { identifyTimeoutMs: 150 },
+      });
+      await proxy.start();
+    });
+
+    afterEach(async () => {
+      for (const t of tablets.splice(0)) t.close();
+      await proxy.stop();
+      await mockA.stop();
+      await mockB.stop();
+    });
+
+    async function tablet(): Promise<NativeTestClient> {
+      const t = await new NativeTestClient().connect(proxy.port, "127.0.0.1");
+      tablets.push(t);
+      return t;
+    }
+
+    function nothingReachedAConsole(): void {
+      expect(mockA.connectionsAccepted, "console A").to.equal(0);
+      expect(mockB.connectionsAccepted, "console B").to.equal(0);
+      expect(mockA.get("ch/2/mute")).to.equal(0);
+      expect(mockB.get("ch/2/mute")).to.equal(0);
+    }
+
+    for (const [label, value] of NULLISH) {
+      it(`routeFor returning ${label}: held as identifying, then let go; no console is opened, the write reaches none`, async () => {
+        route = value;
+        const t = await tablet();
+        t.send(encodeNodeId(mockA.idOf("ch/2/mute")), encodeInt(1));
+        await waitFor(() => t.closed, 2000, "tablet let go");
+        nothingReachedAConsole();
+        expect(proxy.blocked[0]).to.deep.include({ session: true, console: null, reason: "could not be identified in time" });
+      });
+    }
+
+    for (const [label, value] of MALFORMED) {
+      it(`routeFor returning ${label}: let go at once; no console is opened, the write reaches none`, async () => {
+        route = value;
+        const t = await tablet();
+        t.send(encodeNodeId(mockA.idOf("ch/2/mute")), encodeInt(1));
+        await waitFor(() => t.closed, 2000, "tablet let go");
+        nothingReachedAConsole();
+        expect(proxy.blocked[0]).to.deep.include({ session: true, console: null });
+        expect(proxy.blocked[0]?.reason).to.match(label === "routed to an unknown console" ? /^routed to console C, which is not configured$/ : INVALID);
+      });
+    }
+
+    it("recheckRoutes: a bound tablet whose route goes back to identifying is kept, not let go", async () => {
+      route = routedTo("A");
+      const t = await tablet();
+      await waitFor(() => proxy.getStatus().sessions[0]?.console === "A", 2000, "tablet routed to A");
+      route = ROUTE_IDENTIFYING;
+      proxy.recheckRoutes();
+      await sleep(100);
+      expect(t.closed).to.equal(false);
+      expect(proxy.getStatus().sessions).to.have.length(1);
+      expect(proxy.getStatus().sessions[0]).to.deep.include({ console: "A" });
+      expect(proxy.blocked).to.deep.equal([]);
+    });
+
+    it("recheckRoutes: a malformed route lets go of each bound tablet (fail closed) without throwing, the loop goes on to the next", async () => {
+      route = routedTo("A");
+      const first = await tablet();
+      const second = await tablet();
+      await waitFor(() => proxy.getStatus().sessions.filter((s) => s.console === "A").length === 2, 2000, "both tablets routed to A");
+      route = { kind: "quarantined" };
+      expect(() => proxy.recheckRoutes()).not.to.throw();
+      await waitFor(() => first.closed && second.closed, 2000, "both tablets let go");
+      expect(proxy.blocked).to.have.length(2);
+      for (const entry of proxy.blocked) {
+        expect(entry).to.deep.include({ session: true, console: "A" });
+        expect(entry.reason).to.match(INVALID);
+      }
     });
   });
 });

@@ -57,3 +57,7 @@ export function everyKind(route: RouteDecision): string {
 // The bridge hands its decision to the transports as is.
 export const decisionIsTransport = (route: RouteDecision): TransportRoute => route;
 export const routedGlobal: RouteDecision = routedTo("B", POLICY_GLOBAL);
+
+// A policy argument is a policy: undefined is not one (at run time it is the pending policy).
+// @ts-expect-error -- routedTo(console, undefined)
+export const routedWithUndefinedPolicy = routedTo("A", undefined);
