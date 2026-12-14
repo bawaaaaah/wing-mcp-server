@@ -126,6 +126,9 @@ once (16 per address, the oldest closed first; past 64, the oldest from the addr
 On the OSC port, 64 apps are held (8 per address) and, when all are taken, the least recently seen one
 from the address holding the most gives way the same way. A `/%port/` reply-port prefix may open at most 2 reply ports per address (its least recently seen
 one gives way) and 4 new ones per address in 10 s, so it cannot aim the bridge's pushes at many ports.
+Only distinct new ports count: a port the address was served on in the last minute (the 8 it used
+last) is never refused, so forged datagrams from an app's address cannot lock the app's own reply
+port out.
 A tablet with more than 256 requests waiting for replies is let go, and while 2048 requests wait on one
 table's connection, the tablets asking are not read until it drains.
 

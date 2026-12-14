@@ -128,6 +128,52 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(b.getStats().dropped).to.equal(1);
   });
 
+  it("/%port/: forged new ports from an app's address never lock that app's own reply port out", async () => {
+    const rx = await app("127.0.0.50");
+    const legit = await app("127.0.0.50");
+    legit.sock.send(msg(`/%${rx.port}/ch/1/fdr`), bridge.port, "127.0.0.1");
+    await sleep(100);
+    expect(rx.got).to.deep.equal(["/ch/1/fdr"]);
+    const forger = await app("127.0.0.50");
+    for (let i = 0; i < 4; i += 1) forger.sock.send(msg(`/%${30000 + i}/x`), bridge.port, "127.0.0.1");
+    await sleep(100);
+    rx.got.length = 0;
+    for (let i = 0; i < 5; i += 1) {
+      legit.sock.send(msg(`/%${rx.port}/ch/1/fdr`), bridge.port, "127.0.0.1");
+      await sleep(40);
+    }
+    await sleep(100);
+    expect(rx.got, String(bridge.getStats().lastError)).to.have.length(5);
+  });
+
+  it("/%port/: only distinct new ports count against the window, not ports the address used again", async () => {
+    const receivers = [await app(), await app(), await app()];
+    const sender = await app();
+    // Three ports, two held at a time: each comes back after the other two pushed it out.
+    for (let round = 0; round < 3; round += 1) {
+      for (const r of receivers) {
+        sender.sock.send(msg(`/%${r.port}/ch/1/fdr`), bridge.port, "127.0.0.1");
+        await sleep(20);
+      }
+    }
+    await sleep(100);
+    expect(bridge.getStats().dropped).to.equal(0);
+    for (const r of receivers) expect(r.got).to.have.length(3);
+  });
+
+  it("/%port/: remembers the 8 reply ports per address used last", async () => {
+    const b = await start({ replyPortsPerWindow: 100 });
+    const sender = await app();
+    // 31000 used again after seven others: it is among the last used, and stays.
+    for (const port of [31000, 31001, 31002, 31003, 31004, 31005, 31006, 31007, 31000, 31008, 31009]) {
+      sender.sock.send(msg(`/%${port}/x`), b.port, "127.0.0.1");
+      await sleep(5);
+    }
+    await sleep(100);
+    const used = (b as unknown as { replyPortsUsed: { get(address: string): Map<number, number> | undefined } }).replyPortsUsed.get("127.0.0.1");
+    expect([...(used?.keys() ?? [])]).to.deep.equal([31003, 31004, 31005, 31006, 31007, 31000, 31008, 31009]);
+  });
+
   it("opens at most four new /%port/ reply ports per address in ten seconds (no aiming pushes at many ports)", async () => {
     const victims = [await app(), await app(), await app(), await app(), await app(), await app()];
     const sender = await app();

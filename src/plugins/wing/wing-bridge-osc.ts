@@ -238,6 +238,13 @@ const MAX_CLIENTS = 64;
 const MAX_REPLY_PORTS_PER_ADDRESS = 2;
 const REPLY_PORTS_PER_WINDOW = 4;
 const REPLY_PORT_WINDOW_MS = 10_000;
+/**
+ * Reply ports an address used lately (served through `/%port/`) are not new: opening one of them
+ * again (after a forged burst from its address pushed it out, say) is not rate-limited. At most this
+ * many per address, for this long since last used.
+ */
+const REMEMBERED_REPLY_PORTS = 8;
+const REPLY_PORT_MEMORY_MS = 60_000;
 
 /**
  * The OSC side of the bridge (UDP, 2223 by default): apps talk to this server as if it were the
@@ -264,6 +271,8 @@ export class WingBridgeOsc {
   private readonly clients = new Map<string, ClientState>();
   /** When each IP last opened `/%port/` clients (see replyPortsPerWindow); capped, as IPs can be forged. */
   private readonly replyPortOpenings = new LruMap<string, number[]>(4 * IDENTITY_CACHE_LIMIT);
+  /** The `/%port/` reply ports each IP was served on lately, with when (see REMEMBERED_REPLY_PORTS). */
+  private readonly replyPortsUsed = new LruMap<string, Map<number, number>>(4 * IDENTITY_CACHE_LIMIT);
   private sweepTimer: NodeJS.Timeout | null = null;
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly stats = { messagesIn: 0, forwarded: 0, blocked: 0, pushesSent: 0, dropped: 0 };
@@ -435,6 +444,7 @@ export class WingBridgeOsc {
     }
     client.messages += 1;
     client.lastSeenAt = Date.now();
+    if (client.viaReplyPort) this.rememberReplyPort(client.address, client.port, client.lastSeenAt);
 
     const request = classifyOscRequest(address, message.args);
     // Routed before anything of it goes upstream; a refused or unidentified app reaches no console.
@@ -595,14 +605,19 @@ export class WingBridgeOsc {
     let client = this.clients.get(key);
     if (!client) {
       const now = Date.now();
+      // A port this address was served on lately is not new: never rate-limited, never counted.
+      const usedAt = this.replyPortsUsed.get(address)?.get(port);
+      const known = usedAt !== undefined && now - usedAt < REPLY_PORT_MEMORY_MS;
       if (viaReplyPort) {
-        const recent = (this.replyPortOpenings.get(address) ?? []).filter((at) => now - at < REPLY_PORT_WINDOW_MS);
-        if (recent.length >= this.opts.replyPortsPerWindow) {
-          this.replyPortOpenings.set(address, recent);
-          this.lastError = `${address}: more than ${this.opts.replyPortsPerWindow} new /%port/ reply ports in ${REPLY_PORT_WINDOW_MS / 1000} s: ignoring ${key}`;
-          return null;
+        if (!known) {
+          const recent = (this.replyPortOpenings.get(address) ?? []).filter((at) => now - at < REPLY_PORT_WINDOW_MS);
+          if (recent.length >= this.opts.replyPortsPerWindow) {
+            this.replyPortOpenings.set(address, recent);
+            this.lastError = `${address}: more than ${this.opts.replyPortsPerWindow} new /%port/ reply ports in ${REPLY_PORT_WINDOW_MS / 1000} s: ignoring ${key}`;
+            return null;
+          }
+          this.replyPortOpenings.set(address, [...recent, now]);
         }
-        this.replyPortOpenings.set(address, [...recent, now]);
         const replyPorts = [...this.clients.entries()].filter(([, c]) => c.address === address && c.viaReplyPort);
         // The same device asking with yet another reply port: its least recently seen one goes.
         if (replyPorts.length >= this.opts.maxReplyPortsPerAddress) this.dropClient(leastRecentlySeen(replyPorts));
@@ -747,6 +762,19 @@ export class WingBridgeOsc {
     }
     client.upstream = null;
     client.upstreamKey = null;
+  }
+
+  /** `port` was just served to `address` through `/%port/`: remembered, the least recently used past the bound forgotten. */
+  private rememberReplyPort(address: string, port: number, at: number): void {
+    const used = this.replyPortsUsed.get(address) ?? new Map<number, number>();
+    used.delete(port);
+    used.set(port, at);
+    // Insertion order is last use: the first entries are the least recently used.
+    for (const [old] of used) {
+      if (used.size <= REMEMBERED_REPLY_PORTS) break;
+      used.delete(old);
+    }
+    this.replyPortsUsed.set(address, used);
   }
 
   /** Lets a client go: its upstream socket closed, its entry removed. */
