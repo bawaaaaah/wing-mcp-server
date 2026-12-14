@@ -24,6 +24,8 @@ describe("dashboard fallback", () => {
       configStore,
       eventBus: new EventBus(),
       dashboardDistPath: path.join(dir, "dist"),
+      manageSignals: false,
+      log: () => undefined,
     });
     await server.init();
     base = "http://127.0.0.1:" + (server.port as number);
@@ -35,7 +37,7 @@ describe("dashboard fallback", () => {
   });
 
   it("serves index.html for SPA routes", async () => {
-    for (const p of ["/", "/wing", "/wing/sync"]) {
+    for (const p of ["/", "/wing", "/wing/sync", "/wing/sync/", "/v1.2/route"]) {
       const res = await fetch(base + p);
       expect(res.status, p).to.equal(200);
       expect(res.headers.get("content-type")).to.match(/text\/html/);
@@ -43,11 +45,28 @@ describe("dashboard fallback", () => {
   });
 
   it("answers 404, not index.html, for a missing file", async () => {
-    for (const p of ["/favicon.ico", "/apple-touch-icon.png", "/robots.txt"]) {
+    for (const p of ["/favicon.ico", "/apple-touch-icon.png", "/robots.txt", "/assets/x.js.map"]) {
       const res = await fetch(base + p);
       expect(res.status, p).to.equal(404);
       expect(res.headers.get("content-type")).to.not.match(/text\/html/);
     }
+  });
+
+  it("answers HEAD like GET for SPA routes and 404 for the rest", async () => {
+    expect((await fetch(base + "/wing", { method: "HEAD" })).status).to.equal(200);
+    expect((await fetch(base + "/favicon.ico", { method: "HEAD" })).status).to.equal(404);
+  });
+
+  it("answers 404 for dotfiles and dot directories", async () => {
+    for (const p of ["/.env", "/.git/config", "/.well-known/security", "/wing/.hidden"]) {
+      expect((await fetch(base + p)).status, p).to.equal(404);
+    }
+  });
+
+  it("leaves /api and /mcp to their own handlers", async () => {
+    const res = await fetch(base + "/api/nothing-here.json");
+    expect(res.status).to.not.equal(200);
+    expect(await res.text()).to.not.include("<title>dash</title>");
   });
 
   it("still serves a file that exists", async () => {

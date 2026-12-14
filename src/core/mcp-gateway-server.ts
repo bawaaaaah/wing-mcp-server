@@ -732,7 +732,7 @@ export class McpGatewayServer {
     app.use(express.static(dashboardDistPath));
 
     app.use((req: Request, res: Response, next: NextFunction) => {
-      if (req.method !== "GET") {
+      if (req.method !== "GET" && req.method !== "HEAD") {
         next();
         return;
       }
@@ -740,9 +740,10 @@ export class McpGatewayServer {
         next();
         return;
       }
-      // A path with a file extension (/favicon.ico, /robots.txt, /apple-touch-icon.png) is a file that
-      // does not exist, not a dashboard route: answer 404 instead of serving index.html as HTML.
-      if (path.extname(req.path) !== "") {
+      // A path with a file extension (/favicon.ico, /robots.txt, /apple-touch-icon.png, /assets/x.js.map) is a
+      // file that does not exist, and so is anything under a dot segment (/.env, /.git/config,
+      // /.well-known/...): none of them is a dashboard route, so answer 404 instead of index.html.
+      if (path.extname(req.path) !== "" || req.path.split("/").some((segment) => segment.startsWith("."))) {
         res.status(404).type("text/plain").send("Not found");
         return;
       }

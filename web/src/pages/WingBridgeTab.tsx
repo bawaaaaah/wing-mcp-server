@@ -395,7 +395,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         </label>
         {dirty && (
           <>
-            <button type="button" className="button--primary" data-pending={configure.isPending || undefined} disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
+            <button type="button" className="button--primary" data-pending={(configure.isPending && configure.variables?.defaultConsole !== undefined) || undefined} disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
               Apply
             </button>
             <button

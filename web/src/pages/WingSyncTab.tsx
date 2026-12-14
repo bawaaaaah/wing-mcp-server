@@ -633,6 +633,7 @@ export function WingSyncTab(): JSX.Element {
           <button
             type="button"
             className={emphasiseCompare ? "button--primary sync-actions__compare" : "sync-actions__compare"}
+            data-pending={compare.isPending || undefined}
             aria-disabled={!canAct || compare.isPending}
             onClick={() => {
               if (!canAct || compare.isPending) return;
