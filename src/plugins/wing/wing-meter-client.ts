@@ -86,7 +86,11 @@ export class WingMeterClient extends EventEmitter {
   private readonly keepaliveIntervalMs: number;
 
   private tcpSocket: net.Socket | null = null;
+  /** A TCP connect under way (connectTcp): disconnect() aborts it, so it neither connects nor fails later. */
+  private pendingTcpSocket: net.Socket | null = null;
   private udpSocket: dgram.Socket | null = null;
+  /** A UDP bind under way (bindUdpSocket): disconnect() aborts it, so the listen port is never left bound. */
+  private pendingUdpSocket: dgram.Socket | null = null;
   private readonly demuxer = new WingChannelDemuxer();
 
   private reportId: number | null = null;
@@ -115,12 +119,19 @@ export class WingMeterClient extends EventEmitter {
     this.keepaliveIntervalMs = opts.keepaliveIntervalMs ?? DEFAULT_KEEPALIVE_INTERVAL_MS;
   }
 
+  /**
+   * Connects: the TCP control connection, then the UDP listen port. Rejects when that fails, except
+   * when disconnect() cut it short: it then resolves without connecting, as the owner asked last (a
+   * subscribe() chained on it subscribes nothing, see subscribe()).
+   */
   async connect(): Promise<void> {
     if (this.connecting) {
       return this.connecting;
     }
     this.explicitlyDisconnected = false;
-    const promise = this.doConnect();
+    const promise = this.doConnect().catch((err: unknown) => {
+      if (!this.explicitlyDisconnected) throw err;
+    });
     this.connecting = promise.finally(() => {
       this.connecting = null;
     });
@@ -141,7 +152,16 @@ export class WingMeterClient extends EventEmitter {
       throw new Error("WING meter TCP connection closed before the metering channel could be selected");
     }
     socket.write(encodeChannelSelect(METER_CHANNEL_ID));
-    await this.bindUdpSocket();
+    try {
+      await this.bindUdpSocket();
+      if (this.explicitlyDisconnected) throw new Error("WING meter client disconnected while connecting");
+    } catch (err) {
+      // The listen port could not be bound (another program holds it, say): a connection without a
+      // meter stream is no connection. Dropping it schedules the reconnect (handleTcpClosed), which
+      // tries the bind again with the usual backoff, rather than sitting connected and deaf.
+      if (this.tcpSocket === socket) socket.destroy();
+      throw err;
+    }
     // The port actually bound: the configured one, or the one the OS picked for port 0.
     const bound = this.udpSocket?.address().port ?? this.udpListenPort;
     this.writeChannelPayload(encodeUdpPortAnnouncement(bound));
@@ -163,24 +183,37 @@ export class WingMeterClient extends EventEmitter {
   private connectTcp(): Promise<void> {
     return new Promise((resolve, reject) => {
       const socket = new net.Socket();
+      this.pendingTcpSocket = socket;
       let settled = false;
+      const settle = (err?: Error): void => {
+        if (settled) return;
+        settled = true;
+        if (this.pendingTcpSocket === socket) this.pendingTcpSocket = null;
+        if (err) reject(err);
+        else resolve();
+      };
 
       socket.once("connect", () => {
-        settled = true;
+        if (this.explicitlyDisconnected) {
+          // disconnect() ran while this connect was under way (it aborts the pending socket, so this is
+          // a last line): nobody wants this connection any more, and keeping it would leak it.
+          socket.destroy();
+          settle(new Error("WING meter client disconnected while connecting"));
+          return;
+        }
         this.tcpSocket = socket;
-        resolve();
+        settle();
       });
 
       socket.on("error", (err) => {
-        this.emit("error", err instanceof Error ? err : new Error(String(err)));
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
+        this.emitError(err);
+        settle(err);
       });
 
       socket.on("close", () => {
-        this.handleTcpClosed();
+        // Closed before "connect" without an error: aborted by disconnect().
+        settle(new Error("WING meter TCP connection closed before it was established"));
+        this.handleTcpClosed(socket);
       });
 
       socket.on("data", (chunk: Buffer) => {
@@ -201,17 +234,28 @@ export class WingMeterClient extends EventEmitter {
     }
     return new Promise((resolve, reject) => {
       const socket = dgram.createSocket("udp4");
+      this.pendingUdpSocket = socket;
       let settled = false;
+      const settle = (err?: Error): void => {
+        if (settled) return;
+        settled = true;
+        if (this.pendingUdpSocket === socket) this.pendingUdpSocket = null;
+        if (err) reject(err);
+        else resolve();
+      };
 
       socket.on("error", (err) => {
-        this.emit("error", err instanceof Error ? err : new Error(String(err)));
+        this.emitError(err);
         if (!settled) {
-          settled = true;
-          reject(err);
+          settle(err);
+          closeQuietly(socket); // the bind failed: nothing to keep
           return;
         }
         this.handleUdpFailure(socket);
       });
+
+      // Closed before it was bound: aborted by disconnect() (a socket closed while binding never binds).
+      socket.once("close", () => settle(new Error("WING meter UDP socket closed before it was bound")));
 
       // Deliberately not filtered by source address, unlike the OSC socket: frames arrive on a port
       // the console pushes to, which under Docker Desktop's port forwarding shows up as coming from
@@ -223,9 +267,16 @@ export class WingMeterClient extends EventEmitter {
       });
 
       socket.bind(this.udpListenPort, () => {
-        settled = true;
+        if (settled) return;
+        if (this.explicitlyDisconnected) {
+          // disconnect() ran while the port was being bound (it aborts the pending socket, so this is
+          // a last line): the port goes back at once, or a replacement client could not bind it.
+          closeQuietly(socket);
+          settle(new Error("WING meter client disconnected while binding its UDP port"));
+          return;
+        }
         this.udpSocket = socket;
-        resolve();
+        settle();
       });
     });
   }
@@ -279,6 +330,9 @@ export class WingMeterClient extends EventEmitter {
   }
 
   async subscribe(requests: MeterRequest[]): Promise<void> {
+    // After disconnect() (a subscribe chained on a connect it cut short): its keepalive timer would
+    // run forever, on a client nobody connects again.
+    if (this.explicitlyDisconnected) return;
     this.lastRequests = requests;
     this.flattenedGroups = flattenRequests(requests);
     // A new id every time, deliberately. handleUdpMessage() drops packets whose report id is not
@@ -394,26 +448,51 @@ export class WingMeterClient extends EventEmitter {
     await this.closeSockets();
   }
 
+  /**
+   * Closes both sockets, and aborts a connect or a bind still under way: left alone, it would connect
+   * (or fail) after disconnect() returned, holding a connection and the fixed UDP listen port that
+   * nothing releases (a replacement client then fails to bind it), or emit an error after the owner
+   * let go of its listener. Resolves once every socket has closed.
+   */
   private async closeSockets(): Promise<void> {
-    const tcp = this.tcpSocket;
+    const tcpSockets = [this.pendingTcpSocket, this.tcpSocket].filter((socket) => socket !== null);
+    this.pendingTcpSocket = null;
     this.tcpSocket = null;
-    if (tcp) {
-      await new Promise<void>((resolve) => {
-        tcp.once("close", () => resolve());
-        tcp.destroy();
-      });
-    }
+    await Promise.all(
+      tcpSockets.map(
+        (tcp) =>
+          new Promise<void>((resolve) => {
+            tcp.once("close", () => resolve());
+            tcp.destroy();
+          }),
+      ),
+    );
 
-    const udp = this.udpSocket;
+    const udpSockets = [this.pendingUdpSocket, this.udpSocket].filter((socket) => socket !== null);
+    this.pendingUdpSocket = null;
     this.udpSocket = null;
-    if (udp) {
-      await new Promise<void>((resolve) => {
-        udp.close(() => resolve());
-      });
-    }
+    await Promise.all(udpSockets.map((udp) => new Promise<void>((resolve) => closeQuietly(udp, resolve))));
   }
 
-  private handleTcpClosed(): void {
+  /**
+   * Reports `err` to the "error" listeners. Not after disconnect(): the owner may have let go of its
+   * listener by then (the plugin does once disconnect() has settled), and an "error" emitted with none
+   * throws, from a socket's event an uncaught exception that takes the server down. With no listener
+   * at all, it is logged instead, for the same reason.
+   */
+  private emitError(err: unknown): void {
+    if (this.explicitlyDisconnected) return;
+    const error = err instanceof Error ? err : new Error(String(err));
+    if (this.listenerCount("error") === 0) {
+      console.error("wing-meter-client:", error);
+      return;
+    }
+    this.emit("error", error);
+  }
+
+  private handleTcpClosed(socket: net.Socket): void {
+    // Another socket is the connection in use: this one closing late changes nothing about it.
+    if (this.tcpSocket !== null && this.tcpSocket !== socket) return;
     // Node never re-emits "close" for a socket that's already closed/destroyed — closeSockets()
     // awaits exactly that event, so leaving `tcpSocket` pointing at this now-dead socket would make
     // a disconnect() called during the "disconnected"/reconnecting window hang forever.
@@ -457,9 +536,19 @@ export class WingMeterClient extends EventEmitter {
         await this.subscribe(this.lastRequests);
       }
     } catch (err) {
-      this.emit("error", err instanceof Error ? err : new Error(String(err)));
+      this.emitError(err);
       this.scheduleReconnect();
     }
+  }
+}
+
+/** Closes a UDP socket that may be closed already (then `done` runs at once). */
+function closeQuietly(socket: dgram.Socket, done?: () => void): void {
+  try {
+    socket.close(done);
+  } catch {
+    // Already closed: nothing left to release.
+    done?.();
   }
 }
 
