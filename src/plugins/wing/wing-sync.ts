@@ -1877,7 +1877,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     const id = `${stripId}|${key}`;
     const rec = this.bounces.get(id);
     if (!rec) {
-      this.bounces.set(id, { lastTarget: target, streak: [] });
+      setBounded(this.bounces, id, { lastTarget: target, streak: [] }, this.maxKnownPaths);
       return false;
     }
     if (rec.lastTarget === target) {

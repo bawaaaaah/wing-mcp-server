@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { parseStoredWingConfig, peerHostFormatProblem, WingConfigSchema, WingSyncConfigSchema, defaultWingConfigFromEnv, repairStoredSync, syncPeerHostClash } from "../../../src/plugins/wing/wing-config.js";
 
 describe("WingSyncConfigSchema", () => {
@@ -6,7 +7,7 @@ describe("WingSyncConfigSchema", () => {
     const sync = WingSyncConfigSchema.parse({ enabled: true, peerHost: "  10.0.0.2 \t" });
     expect(sync.peerHost).to.equal("10.0.0.2");
     expect(WingSyncConfigSchema.safeParse({ enabled: true, peerHost: "   " }).success).to.equal(false);
-    expect(syncPeerHostClash(" 10.0.0.2 ", WingSyncConfigSchema.parse({ enabled: true, peerHost: " 10.0.0.2" }))).to.match(/must differ/);
+    expect(syncPeerHostClash(" 10.0.0.2 ", WingSyncConfigSchema.parse({ enabled: true, peerHost: " 10.0.0.2" }), 2223)).to.match(/must differ/);
   });
 
   it("refuses dangerous peerHost values and normalises the odd-but-real ones", () => {
@@ -16,7 +17,7 @@ describe("WingSyncConfigSchema", () => {
     expect(WingSyncConfigSchema.parse({ peerHost: "[fe80::1]" }).peerHost).to.equal("fe80::1");
     expect(WingSyncConfigSchema.parse({ peerHost: "10.0.0.2." }).peerHost).to.equal("10.0.0.2");
     expect(WingSyncConfigSchema.parse({ peerHost: "h\u00f4te.lan" }).peerHost).to.equal("xn--hte-kna.lan");
-    const dangerous = ["http://10.0.0.2", "10.0.0.2:2223", "10.0.0.2/24", "a b", "host\nname", "u@host", "a?b", "a#b", "x".repeat(254), "a\u0000b"];
+    const dangerous = ["http://10.0.0.2", "10.0.0.2:2223", "10.0.0.2/24", "a b", "host\nname", "u@host", "a?b", "a#b", "x".repeat(254), "a\u0000b", "a\\b", "a%20b", "a\u0085b", "a\u202eb", "a\ud800b"];
     for (const host of dangerous) {
       const result = WingSyncConfigSchema.safeParse({ peerHost: host });
       expect(result.success, JSON.stringify(host)).to.equal(false);
@@ -52,17 +53,26 @@ describe("WingSyncConfigSchema", () => {
       ["0.0.0.0", "localhost"], ["localhost.localdomain", "127.0.0.1"], ["10.0.0.5", "::ffff:10.0.0.5"], ["::ffff:10.0.0.5", "10.0.0.5"],
       ["fe80::1", "FE80:0:0:0:0:0:0:1"],
     ] as const) {
-      expect(syncPeerHostClash(host, on(peer)), `${host} vs ${peer}`).to.match(/must differ/);
+      expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
     }
-    expect(syncPeerHostClash("127.0.0.1", on("127.0.0.2"))).to.equal(null);
-    expect(syncPeerHostClash("::1", on("::2"))).to.equal(null);
-    expect(syncPeerHostClash("[::1]", on("[::2]"))).to.equal(null);
-    expect(syncPeerHostClash("10.0.0.1", on("10.0.0.2"))).to.equal(null);
+    expect(syncPeerHostClash("127.0.0.1", on("127.0.0.2"), 2223)).to.equal(null);
+    expect(syncPeerHostClash("::1", on("::2"), 2223)).to.equal(null);
+    expect(syncPeerHostClash("[::1]", on("[::2]"), 2223)).to.equal(null);
+    expect(syncPeerHostClash("10.0.0.1", on("10.0.0.2"), 2223)).to.equal(null);
     // Two simulators on one machine: same host, different OSC ports.
     expect(syncPeerHostClash("127.0.0.1", on("localhost", 2224), 2223)).to.equal(null);
     expect(syncPeerHostClash("127.0.0.1", on("localhost", 2224), 2224)).to.match(/must differ/);
     expect(WingConfigSchema.safeParse({ host: "127.0.0.1", oscPort: 2223, sync: { enabled: true, peerHost: "localhost", peerOscPort: 2224 } }).success).to.equal(true);
     expect(WingConfigSchema.safeParse({ host: "127.0.0.1", sync: { enabled: true, peerHost: "localhost" } }).success).to.equal(false);
+    // The console A port is part of the comparison, both ways.
+    const config = (oscPort: number, peerOscPort: number) =>
+      WingConfigSchema.safeParse({ host: "127.0.0.1", oscPort, sync: { enabled: true, peerHost: "localhost", peerOscPort } }).success;
+    expect(config(3000, 3000), "same host and port").to.equal(false);
+    expect(config(3000, 2223), "same host, other port").to.equal(true);
+    expect(config(2223, 3000)).to.equal(true);
+    // A real hostname never collides with the stand-in for "this machine"; punycode names compare as such.
+    expect(syncPeerHostClash("this-machine", on("localhost"), 2223)).to.equal(null);
+    expect(syncPeerHostClash("h\u00f4te.lan", on("xn--hte-kna.lan"), 2223)).to.match(/must differ/);
   });
 
   it("bounds peerOscPort to 1..65535, and a stored out-of-range port is repaired to the default", () => {
@@ -148,5 +158,32 @@ describe("WingConfigSchema", () => {
         process.env = saved;
       }
     });
+  });
+});
+
+describe("WING_OSC_STRICT_SOURCE_PORT", () => {
+  const KEY = "WING_OSC_STRICT_SOURCE_PORT";
+  let saved: string | undefined;
+  beforeEach(() => void (saved = process.env[KEY]));
+  afterEach(() => {
+    if (saved === undefined) delete process.env[KEY];
+    else process.env[KEY] = saved;
+  });
+
+  it("seeds the config key (off unless set)", () => {
+    delete process.env[KEY];
+    expect(defaultWingConfigFromEnv().oscStrictSourcePort).to.equal(false);
+    process.env[KEY] = "true";
+    expect(defaultWingConfigFromEnv().oscStrictSourcePort).to.equal(true);
+  });
+
+  it("is the client's fallback when the option is not given, and the option wins", () => {
+    const strict = (opts: { strictSourcePort?: boolean }) =>
+      (new WingOscClient({ host: "127.0.0.1", ...opts }) as unknown as { strictSourcePort: boolean }).strictSourcePort;
+    delete process.env[KEY];
+    expect(strict({})).to.equal(false);
+    process.env[KEY] = "true";
+    expect(strict({})).to.equal(true);
+    expect(strict({ strictSourcePort: false })).to.equal(false);
   });
 });

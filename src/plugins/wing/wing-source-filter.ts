@@ -63,7 +63,7 @@ export function createPortDropReporter(label: string, host: string, expectedPort
     if (reported.has(key) || reported.size >= 20) return;
     reported.add(key);
     console.warn(
-      `[${label}] ignoring UDP from ${key}:${port}: the console (${host}) answers from OSC port ${expectedPort} (oscStrictSourcePort is on; turn it off if this console answers from another port)`,
+      `[${label}] ignoring UDP from ${key}:${port}: the console (${host}) answers from OSC port ${expectedPort} (oscStrictSourcePort / WING_OSC_STRICT_SOURCE_PORT is on; turn it off if this console answers from another port)`,
     );
   };
 }

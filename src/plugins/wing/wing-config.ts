@@ -189,7 +189,9 @@ export function normalizePeerHost(raw: string): string {
 export function peerHostDanger(host: string): string | null {
   if (host === "") return null;
   if (host.length > PEER_HOST_MAX_LENGTH) return `peerHost is longer than ${PEER_HOST_MAX_LENGTH} characters.`;
-  if (/[\x00-\x20\x7f]|\s/.test(host)) return "peerHost must not contain spaces or control characters.";
+  // Anything outside printable ASCII (after normalisation) is not part of a host: spaces, C0/C1
+  // controls, bidi marks, surrogates.
+  if (/[^\x21-\x7e]/.test(host)) return "peerHost must not contain spaces, control or non-ASCII characters.";
   if (/[/\\@?#%]/.test(host)) return "peerHost must be a bare hostname or IP address: no scheme, path, credentials or query.";
   if (host.includes(":") && !net.isIP(host)) return "peerHost must be a bare hostname or IP address: give the OSC port in peerOscPort, not as host:port.";
   return null;
@@ -261,13 +263,17 @@ export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx)
 });
 export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 
+/** Stands for every spelling of this machine; not a possible hostname (it has a space). */
+const LOOPBACK = "<this machine>";
+
 /**
- * Trimmed, lower-cased, no trailing dot, no brackets, an IPv6 address in its one compressed form,
- * "::ffff:a.b.c.d" (as URL spells it, ::ffff:7f00:1, too) as "a.b.c.d", and every spelling of this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1"
- * and "localhost.localdomain" included) as one.
+ * Normalised like peerHost (trimmed, punycode, no brackets), lower-cased, no trailing dot, an IPv6
+ * address in its one compressed form, "::ffff:a.b.c.d" (as URL spells it, ::ffff:7f00:1, too) as
+ * "a.b.c.d", and every spelling of this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1" and
+ * "localhost.localdomain" included) as one.
  */
 function canonicalHost(host: string): string {
-  let name = host.trim().toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
+  let name = normalizePeerHost(host).toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
   if (net.isIPv6(name)) {
     try {
       name = new URL(`http://[${name}]`).hostname.replace(/^\[(.*)\]$/, "$1");
@@ -282,7 +288,7 @@ function canonicalHost(host: string): string {
     const lo = parseInt(mapped[2] as string, 16);
     name = `${Math.floor(hi / 256)}.${hi % 256}.${Math.floor(lo / 256)}.${lo % 256}`;
   }
-  return LOCAL_HOSTS.has(name) ? "loopback" : name;
+  return LOCAL_HOSTS.has(name) ? LOOPBACK : name;
 }
 
 /**
@@ -295,7 +301,7 @@ function canonicalHost(host: string): string {
 export function syncPeerHostClash(
   host: string,
   sync: Pick<WingSyncConfig, "enabled" | "peerHost" | "peerOscPort"> | undefined,
-  oscPort = 2223,
+  oscPort: number,
 ): string | null {
   if (!sync?.enabled) return null;
   const peer = canonicalHost(sync.peerHost);

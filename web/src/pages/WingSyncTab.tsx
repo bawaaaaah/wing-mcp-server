@@ -517,7 +517,7 @@ export function WingSyncTab(): JSX.Element {
       )}
       {!issue && status.configWarning && (
         <p className="sync-warning" role="status">
-          {status.configWarning} Sync keeps working with it as saved.
+          {status.configWarning}
         </p>
       )}
       {issue && (

@@ -553,11 +553,15 @@ describe("wing sync (third review): settings changing under a running sync", () 
 });
 
 describe("wing sync (third review): settings", () => {
-  const ctxWith = (sync: WingSyncConfig | undefined) => ({ getConfig: () => ({ host: "10.0.0.1", sync }) }) as unknown as WingPluginContext;
+  const ctxWith = (sync: WingSyncConfig | undefined) => ({ getConfig: () => ({ host: "10.0.0.1", oscPort: 2223, sync }) }) as unknown as WingPluginContext;
 
   it("a malformed peerHost is refused when new, kept when already saved, and warned about in the status", async () => {
     const saved = syncConfig({ peerHost: "-b.lan" });
     expect(() => validateSyncConfig(ctxWith(undefined), { ...saved })).to.throw(/not a valid hostname/);
+    // The route compares against console A's port too.
+    const local = (oscPort: number) => ({ getConfig: () => ({ host: "127.0.0.1", oscPort, sync: undefined }) }) as unknown as WingPluginContext;
+    expect(() => validateSyncConfig(local(3000), syncConfig({ peerHost: "localhost", peerOscPort: 3000 }))).to.throw(/must differ/);
+    expect(validateSyncConfig(local(3000), syncConfig({ peerHost: "localhost", peerOscPort: 2223 })).peerHost).to.equal("localhost");
     expect(() => validateSyncConfig(ctxWith(syncConfig({ peerHost: "10.0.0.5" })), { ...saved })).to.throw(/not a valid hostname/);
     expect(validateSyncConfig(ctxWith(saved), { ...saved, scopes: ["fader"] }).peerHost, "unchanged: kept").to.equal("-b.lan");
     const { engine } = setup({ peerHost: "-b.lan" });
@@ -1954,18 +1958,26 @@ describe("wing sync: memories are bounded", () => {
     engine.stop();
   });
 
-  it("a paused key whose master value was forgotten flags a resync instead of staying silent", async () => {
+  it("bounces and the ackedTime of writes that threw are bounded too", async () => {
+    const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 5 });
+    const internals = engine as unknown as { bounces: Map<string, unknown>; noteBounce(strip: string, key: string, target: "A" | "B", path: string, value: number): boolean };
+    for (let i = 0; i < 3000; i++) internals.noteBounce("ch:1", `invented${i}`, "A", `/ch/1/invented${i}`, i);
+    expect(internals.bounces.size).to.equal(5);
+    A.loseAck = 12; // the writes to A are applied but never acked: the throw path (uncertainWrite)
+    for (let n = 1; n <= 12; n++) B.operator(`/ch/${n}/fdr`, -n);
+    await wait(500);
+    expect(maps(engine, "A").ackedTime.size).to.be.within(1, 5);
+    engine.stop();
+  });
+
+  it("a paused key whose master value was forgotten flags the slave's side for resync", async () => {
     const { engine } = setup({ master: "B", scopes: ["fader"], syncAll: true });
-    const internals = engine as unknown as { pausedKeys: Map<string, { until: number; timer: NodeJS.Timeout }>; endPause(id: string): void };
+    const internals = engine as unknown as { pausedKeys: Map<string, { until: number; timer: NodeJS.Timeout }>; endPause(id: string): void; sides: Record<"A" | "B", { needsResync: boolean }> };
     internals.pausedKeys.set("ch:1|fdr", { until: 0, timer: setTimeout(() => undefined, 1) });
-    const sides = (engine as unknown as { sides: Record<"A" | "B", { needsResync: boolean }> }).sides;
-    sides.A.needsResync = false;
-    sides.B.needsResync = false;
-    expect((await engine.status({ compare: false })).needsResync).to.equal(false);
+    internals.sides.A.needsResync = false;
+    internals.sides.B.needsResync = false;
     internals.endPause("ch:1|fdr");
-    const status = await engine.status({ compare: false });
-    expect(status.needsResync).to.equal(true);
-    expect(status.resyncReason).to.equal("paused-key");
+    expect({ A: internals.sides.A.needsResync, B: internals.sides.B.needsResync }, "master B: the slave is A").to.deep.equal({ A: true, B: false });
     engine.stop();
   });
 

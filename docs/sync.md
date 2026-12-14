@@ -29,8 +29,9 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   A listed strip syncs even without `syncAll`; `enabled: false` excludes it (also how to leave one
   strip out of `syncAll`). Only one strip of A may feed a given strip of B: a listed strip that syncs
   to B's strip *n* takes it away from `syncAll`'s own *n* -> *n* (a disabled entry does not).
-- **Validation.** `peerHost` must not be console A's own `host` (compared trimmed, case-insensitively)
-  while sync is on, and a scope list (global or per strip) may not be empty: use `direction: "off"` or
+- **Validation.** `peerHost:peerOscPort` must not be console A's own `host:oscPort` while sync is on (hosts compared trimmed,
+  case-insensitively, ignoring a trailing dot, with `localhost`, `127.0.0.1`, `::1`, `0.0.0.0` and
+  `::ffff:a.b.c.d` spellings as one machine, so two simulators on one machine need different ports), and a scope list (global or per strip) may not be empty: use `direction: "off"` or
   `enabled: false` to stop a strip instead. These rules apply when saving. Turning sync off always
   works: a body with `enabled: false` that fails validation turns the current settings off, the
   rest of them unchanged.
@@ -276,7 +277,7 @@ not chase each other.
 
 `GET /api/plugins/wing/sync` / `wing_sync_status` return, besides the settings and counters:
 `needsResync`, `peer.needsResync` and `resyncReason` (above), `configIssue` (string or null, sticky, see
-Validation), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
+Validation), `configWarning` (string or null: a saved `peerHost` that is not a well-formed hostname or IPv4 address, or is IPv6; a remark, nothing is repaired or turned off), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
 (`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset), `counters` (`changesSeen`,
 `writes`, `keysWritten`, `echoesIgnored`, `skippedMatching`, `dropped`, `conflicts`, `errors`), `peer`
 (`host`, `port`, `state`, `lastActivityAt`, `error`, `needsResync`), `consoleAttached` / `peerAttached`,
