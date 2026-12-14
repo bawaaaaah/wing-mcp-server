@@ -10,6 +10,8 @@ import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingSyncEngine, type WingSyncEndpoint } from "../../../src/plugins/wing/wing-sync.js";
+import { SYNC_CONFIGURE_SHAPE, SYNC_STRIP_SET_SHAPE, setSyncStrip } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { z } from "zod";
 
 type Value = number | string;
 
@@ -114,6 +116,33 @@ describe("wing sync tools", () => {
     expect(rig.config().sync?.strips).to.deep.equal([]);
   });
 
+  it("wing_sync_configure with no field answers Nothing to change and saves nothing", async () => {
+    const rig = makeRig();
+    const tools = captureTools(rig.ctx);
+    for (const args of [{}, { confirm: true }]) {
+      const res = await tools.get("wing_sync_configure")!(args, {});
+      expect(res.isError).to.equal(true);
+      expect(res.content[0]?.text).to.match(/Nothing to change: pass at least one of enabled, peerHost/);
+    }
+    expect(rig.config().sync).to.equal(undefined);
+  });
+
+  it("wing_sync_strip_set: a field left out of the call keeps its value, null clears b and enabled, a is bounded", async () => {
+    const rig = makeRig();
+    const shape = z.object(SYNC_STRIP_SET_SHAPE);
+    const set = (args: Record<string, unknown>) => setSyncStrip(rig.ctx, shape.parse(args));
+    await set({ kind: "ch", a: 2, b: 3, enabled: false, direction: "toMaster", scopes: ["eq", "dyn"] });
+    await set({ kind: "ch", a: 2 });
+    expect(rig.config().sync?.strips[0]).to.deep.equal({ kind: "ch", a: 2, b: 3, enabled: false, direction: "toMaster", scopes: ["eq", "dyn"] });
+    await set({ kind: "ch", a: 2, b: null, enabled: null });
+    expect(rig.config().sync?.strips[0]).to.deep.equal({ kind: "ch", a: 2, direction: "toMaster", scopes: ["eq", "dyn"] });
+    expect(shape.safeParse({ kind: "ch", a: 41 }).success).to.equal(false);
+    const configure = z.object(SYNC_CONFIGURE_SHAPE);
+    expect(configure.parse({})).to.deep.equal({});
+    expect(configure.safeParse({ peerOscPort: 0 }).success).to.equal(false);
+    expect(configure.parse({ peerHost: " 10.0.0.9 " }).peerHost).to.equal("10.0.0.9");
+  });
+
   it("refuses a real sync in show mode without confirm, but lets a dry run and a confirmed run through", async () => {
     const rig = makeRig(true);
     await rig.ctx.updateConfig({
@@ -171,7 +200,7 @@ describe("wing sync tools: show mode", () => {
     const { syncChangesNeedingConfirm } = await import("../../../src/plugins/wing/wing-sync-ops.js");
     const { WingSyncConfigSchema } = await import("../../../src/plugins/wing/wing-config.js");
     const prev = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }], scopes: ["fader"] });
-    expect(syncChangesNeedingConfirm(prev, { ...prev, peerHost: " 10.0.0.2 " }), "same peer, spelled differently").to.deep.equal([]);
+    expect(syncChangesNeedingConfirm(prev, WingSyncConfigSchema.parse({ ...prev, peerHost: " 10.0.0.2 " })), "same peer, spelled differently").to.deep.equal([]);
     expect(syncChangesNeedingConfirm(prev, { ...prev, peerHost: "10.0.0.9" })).to.deep.equal(["peer changed (10.0.0.2:2223 -> 10.0.0.9:2223)"]);
     expect(syncChangesNeedingConfirm(prev, { ...prev, scopes: ["fader", "eq", "color"] })).to.deep.equal(["ch 1 gains eq, color"]);
     expect(syncChangesNeedingConfirm({ ...prev, enabled: false }, { ...prev, peerHost: "10.0.0.9" })[0]).to.equal("turns sync on");

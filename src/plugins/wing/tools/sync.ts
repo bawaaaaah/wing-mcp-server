@@ -1,9 +1,18 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { SYNC_DIRECTIONS, SYNC_SCOPES, SYNC_STRIP_KINDS, type WingSyncConfig } from "../wing-config.js";
+import type { WingSyncConfig } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import type { SyncResyncReason, WingSyncReport, WingSyncStatus } from "../wing-sync.js";
-import { configureSync, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE, setSyncStrip } from "../wing-sync-ops.js";
+import {
+  configureSync,
+  readSyncConfig,
+  readSyncStatus,
+  runSyncNow,
+  SYNC_CONFIGURE_SHAPE,
+  SYNC_NOW_SHAPE,
+  SYNC_STRIP_SET_SHAPE,
+  setSyncStrip,
+} from "../wing-sync-ops.js";
 import { textResult, wrapWingTool } from "./generic.js";
 
 const DIRECTION_HELP =
@@ -104,16 +113,7 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "master, direction or the peer console (host/port) while on, makes a strip start syncing or adds any scope to a " +
         "syncing strip needs `confirm: true`, and so does moving the peer console while the bridge routes devices to it " +
         "(console B is where those devices go).",
-      inputSchema: {
-        enabled: z.boolean().optional(),
-        peerHost: z.string().optional().describe("Console B's address."),
-        peerOscPort: z.number().int().min(1).max(65535).optional().describe("Default 2223."),
-        master: z.enum(["A", "B"]).optional(),
-        direction: z.enum(SYNC_DIRECTIONS).optional().describe(DIRECTION_HELP),
-        scopes: z.array(z.enum(SYNC_SCOPES)).optional(),
-        syncAll: z.boolean().optional(),
-        confirm: z.boolean().optional().describe("Required in show mode when the change makes more follow live (see above)."),
-      },
+      inputSchema: { ...SYNC_CONFIGURE_SHAPE, direction: SYNC_CONFIGURE_SHAPE.direction.describe(DIRECTION_HELP) },
     },
     (input) =>
       wrapWingTool(async () => {
@@ -131,18 +131,10 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "Adds, updates or (`remove: true`) deletes the override of one strip, identified by `kind` and `a` (its index " +
         "on console A). A listed strip syncs even without syncAll; `enabled: false` excludes it. `b` is the index on " +
         "console B (default: same). `direction`: inherit (global), toSlave (master -> slave), toMaster (slave -> master), " +
-        "both (master wins a simultaneous move) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value. Persisted. " +
+        "both (master wins a simultaneous move) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value; " +
+        "`b` or `enabled` null clears it. Persisted. " +
         "In show mode, a change that makes the strip start syncing, gain a direction or any scope needs `confirm: true`.",
-      inputSchema: {
-        kind: z.enum(SYNC_STRIP_KINDS),
-        a: z.number().int().min(1),
-        b: z.number().int().min(1).optional(),
-        enabled: z.boolean().optional(),
-        direction: z.enum(["inherit", ...SYNC_DIRECTIONS, "off"]).optional(),
-        scopes: z.union([z.literal("inherit"), z.array(z.enum(SYNC_SCOPES))]).optional(),
-        remove: z.boolean().optional().describe("Delete the override instead."),
-        confirm: z.boolean().optional().describe("Required in show mode when the change makes more follow live (see above)."),
-      },
+      inputSchema: SYNC_STRIP_SET_SHAPE,
     },
     (input) =>
       wrapWingTool(async () => {

@@ -1,5 +1,20 @@
 import { expect } from "chai";
-import { WingConfigSchema, defaultWingConfigFromEnv } from "../../../src/plugins/wing/wing-config.js";
+import { WingConfigSchema, WingSyncConfigSchema, defaultWingConfigFromEnv, repairStoredSync, syncPeerHostClash } from "../../../src/plugins/wing/wing-config.js";
+
+describe("WingSyncConfigSchema", () => {
+  it("trims peerHost, so every consumer sees the same address", () => {
+    const sync = WingSyncConfigSchema.parse({ enabled: true, peerHost: "  10.0.0.2 \t" });
+    expect(sync.peerHost).to.equal("10.0.0.2");
+    expect(WingSyncConfigSchema.safeParse({ enabled: true, peerHost: "   " }).success).to.equal(false);
+    expect(syncPeerHostClash(" 10.0.0.2 ", WingSyncConfigSchema.parse({ enabled: true, peerHost: " 10.0.0.2" }))).to.match(/must differ/);
+  });
+
+  it("bounds peerOscPort to 1..65535, and a stored out-of-range port is repaired to the default", () => {
+    for (const port of [0, 65536, 1.5]) expect(WingSyncConfigSchema.safeParse({ peerOscPort: port }).success, String(port)).to.equal(false);
+    expect(WingSyncConfigSchema.parse({ peerOscPort: 65535 }).peerOscPort).to.equal(65535);
+    expect(repairStoredSync({ peerHost: " b ", peerOscPort: 70000 })).to.include({ peerHost: "b", peerOscPort: 2223, enabled: false });
+  });
+});
 
 describe("WingConfigSchema", () => {
   it("defaults the OSC mirror to disabled with an empty target", () => {

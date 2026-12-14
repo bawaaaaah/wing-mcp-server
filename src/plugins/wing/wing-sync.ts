@@ -721,7 +721,7 @@ const clonePending = (e: Pending): Pending => ({
   base: e.base, edge: e.edge, sourceKey: e.sourceKey, stripId: e.stripId, assignments: { ...e.assignments }, ticks: { ...e.ticks },
 });
 
-const peerAddress = (sync: WingSyncConfig | undefined): string => (sync ? `${sync.peerHost.trim().toLowerCase()}:${sync.peerOscPort}` : "");
+const peerAddress = (sync: WingSyncConfig | undefined): string => (sync ? `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}` : "");
 const keyPath = (base: string, key: string): string => `${base}/${key.replace(/\./g, "/")}`;
 
 /**

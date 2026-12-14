@@ -124,7 +124,7 @@ export function bridgeSettingsFromConfig(config: WingConfig): BridgeSettings {
     consoleDiscoveryPort: config.discoveryPort,
     defaultConsole: config.bridgeDefaultConsole,
     // Whether or not sync itself is on: the peer is where console B is.
-    peerHost: config.sync?.peerHost.trim() ?? "",
+    peerHost: config.sync?.peerHost ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
     // Console B's native port is not configurable: the WING serves it where console A does.
     peerNativePort: config.meterTcpPort,
@@ -138,7 +138,7 @@ export function bridgeRoutesToB(config: Pick<WingConfig, "bridgeDefaultConsole" 
 
 /** The bridge needs an OSC connection to console B (pushes, safes' input patches, I/O sizes). */
 export function bridgeNeedsPeer(config: WingConfig): boolean {
-  return config.bridgeEnabled && (config.bridgeOsc || config.bridgeNative) && bridgeRoutesToB(config) && !!config.sync?.peerHost.trim();
+  return config.bridgeEnabled && (config.bridgeOsc || config.bridgeNative) && bridgeRoutesToB(config) && !!config.sync?.peerHost;
 }
 
 const MAX_RECENT_BLOCKS = 50;
@@ -1235,7 +1235,7 @@ export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
     host: config.host.trim().toLowerCase(),
     defaultConsole: config.bridgeDefaultConsole,
     profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
-    peerHost: config.sync?.peerHost.trim().toLowerCase() ?? "",
+    peerHost: config.sync?.peerHost.toLowerCase() ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
   };
 }
@@ -1368,7 +1368,7 @@ export class WingBridgeShowModeGateError extends WingValueError {
  * off (as sync allows an empty peer while off), and refused at run time either way (fail closed).
  */
 export function bridgeRoutingIssue(config: WingConfig): string | null {
-  if (!config.bridgeEnabled || !bridgeRoutesToB(config) || config.sync?.peerHost.trim()) return null;
+  if (!config.bridgeEnabled || !bridgeRoutesToB(config) || config.sync?.peerHost) return null;
   const where = [
     ...(config.bridgeDefaultConsole === "B" ? ["the default console"] : []),
     ...config.bridgeProfiles.filter((p) => p.console === "B").map((p) => `profile "${p.name}"`),

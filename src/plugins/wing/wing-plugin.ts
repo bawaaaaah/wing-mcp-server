@@ -780,9 +780,9 @@ export class WingPlugin implements McpPlugin {
   private async applySyncConfig(config: WingConfig): Promise<void> {
     const sync = config.sync;
     this.syncEngine.configure(sync);
-    const syncOn = !!(sync?.enabled && sync.peerHost.trim());
+    const syncOn = !!(sync?.enabled && sync.peerHost);
     const forBridge = bridgeNeedsPeer(config);
-    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost.trim()}:${sync.peerOscPort}` : "";
+    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}` : "";
     if (wanted !== this.peerKey) {
       await this.disconnectPeer();
       if (!wanted || !sync) {
@@ -790,7 +790,7 @@ export class WingPlugin implements McpPlugin {
         return;
       }
       this.peerKey = wanted;
-      const created = new WingOscClient({ host: sync.peerHost.trim(), port: sync.peerOscPort, subscriptionMode: "/*s" });
+      const created = new WingOscClient({ host: sync.peerHost, port: sync.peerOscPort, subscriptionMode: "/*s" });
       this.peerClient = created;
       if (syncOn) this.syncEngine.setPeerState("connecting");
       try {

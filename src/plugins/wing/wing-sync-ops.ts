@@ -3,11 +3,11 @@
 // None of this touches wing-sync.ts's logic; the engine is reached only through `ctx.sync`.
 
 import { z } from "zod";
-import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, defaultSyncConfig, syncPeerHostClash } from "./wing-config.js";
-import type { SyncDirection, SyncScope, SyncStripKind, WingSyncConfig, WingSyncStrip } from "./wing-config.js";
+import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, syncPeerHostClash } from "./wing-config.js";
+import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { WingValueError } from "./wing-errors.js";
 import type { WingPluginContext } from "./wing-plugin.js";
-import { listSyncedStrips, type SyncEdge, type WingSyncReport, type WingSyncStatus } from "./wing-sync.js";
+import { listSyncedStrips, type WingSyncReport, type WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 import { bridgeRoutingChangesNeedingConfirm } from "./wing-bridge.js";
 
@@ -20,7 +20,7 @@ export function describeSyncIssues(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".") || "sync"}: ${i.message}`).join("; ");
 }
 
-const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.trim().toLowerCase()}:${sync.peerOscPort}`;
+const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}`;
 
 /**
  * What going from `previous` to `next` would newly carry between the consoles, live: sync turned
@@ -45,7 +45,7 @@ export function syncChangesNeedingConfirm(
     if (before.master !== next.master) reasons.push(`master ${before.master} -> ${next.master}`);
     if (before.direction !== next.direction) reasons.push(`direction ${before.direction} -> ${next.direction}`);
     if (peerAddress(before) !== peerAddress(next)) {
-      reasons.push(`peer changed (${before.peerHost.trim()}:${before.peerOscPort} -> ${next.peerHost.trim()}:${next.peerOscPort})`);
+      reasons.push(`peer changed (${before.peerHost}:${before.peerOscPort} -> ${next.peerHost}:${next.peerOscPort})`);
     }
   }
   const old = new Map(listSyncedStrips(before.enabled ? before : undefined).map((s) => [`${s.kind}:${s.a}`, s]));
@@ -171,13 +171,7 @@ export const SYNC_NOW_SHAPE = {
   strips: z.array(SyncStripRefSchema).optional(),
   confirm: z.boolean().optional(),
 };
-
-export interface SyncNowInput {
-  edge?: SyncEdge | undefined;
-  dryRun?: boolean | undefined;
-  strips?: { kind: SyncStripKind; a: number }[] | undefined;
-  confirm?: boolean | undefined;
-}
+export type SyncNowInput = z.infer<z.ZodObject<typeof SYNC_NOW_SHAPE>>;
 
 /**
  * Runs the initial sync. With `enforceShowMode` (the tools), a real run is refused in show mode
@@ -197,42 +191,61 @@ export async function readSyncStatus(ctx: WingPluginContext, compare: boolean): 
   return ctx.sync.status({ compare });
 }
 
-export interface SyncConfigureInput {
-  enabled?: boolean | undefined;
-  peerHost?: string | undefined;
-  peerOscPort?: number | undefined;
-  master?: "A" | "B" | undefined;
-  direction?: SyncDirection | undefined;
-  scopes?: SyncScope[] | undefined;
-  syncAll?: boolean | undefined;
-  confirm?: boolean | undefined;
+/** The global sync settings, each optional: a field left out keeps its saved value. */
+const SYNC_FIELDS = WingSyncConfigSchema.shape;
+export const SYNC_CONFIGURE_SHAPE = {
+  enabled: SYNC_FIELDS.enabled.unwrap().optional(),
+  peerHost: SYNC_FIELDS.peerHost.unwrap().optional().describe("Console B's address."),
+  peerOscPort: SYNC_FIELDS.peerOscPort.unwrap().optional().describe("Default 2223."),
+  master: SYNC_FIELDS.master.unwrap().optional(),
+  direction: SYNC_FIELDS.direction.unwrap().optional(),
+  scopes: SYNC_FIELDS.scopes.unwrap().optional(),
+  syncAll: SYNC_FIELDS.syncAll.unwrap().optional(),
+  confirm: z.boolean().optional().describe("Required in show mode when the change makes more follow live (see above)."),
+};
+export type SyncConfigureInput = z.infer<z.ZodObject<typeof SYNC_CONFIGURE_SHAPE>>;
+
+/** `value` without its undefined fields, so spreading it over saved settings keeps what was left out. */
+function definedFields<T extends object>(value: T): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as { [K in keyof T]?: Exclude<T[K], undefined> };
 }
 
 export async function configureSync(ctx: WingPluginContext, input: SyncConfigureInput): Promise<WingSyncConfig> {
   const { confirm, ...fields } = input;
-  const next: Record<string, unknown> = { ...(readSyncConfig(ctx) ?? defaultSyncConfig()) };
-  for (const [k, v] of Object.entries(fields)) if (v !== undefined) next[k] = v;
+  const changes = definedFields(fields);
+  if (Object.keys(changes).length === 0) {
+    const names = Object.keys(SYNC_CONFIGURE_SHAPE).filter((k) => k !== "confirm");
+    throw new WingValueError(`Nothing to change: pass at least one of ${names.join(", ")}.`);
+  }
+  const next: WingSyncConfig = { ...(readSyncConfig(ctx) ?? defaultSyncConfig()), ...changes };
   return saveSyncConfig(ctx, next, { confirm });
 }
 
-export interface SyncStripSetInput {
-  kind: SyncStripKind;
-  a: number;
-  b?: number | undefined;
-  enabled?: boolean | undefined;
-  direction?: WingSyncStrip["direction"] | undefined;
-  scopes?: WingSyncStrip["scopes"] | undefined;
-  remove?: boolean | undefined;
-  confirm?: boolean | undefined;
-}
+const STRIP_FIELDS = WingSyncStripSchema.shape;
+/** One strip's override. A field left out keeps its value; `b` or `enabled` null clears it. */
+export const SYNC_STRIP_SET_SHAPE = {
+  ...SYNC_STRIP_REF_SHAPE,
+  b: z.number().int().min(1).max(MAX_STRIP_INDEX).nullable().optional()
+    .describe("Index on console B (default: same as a); null goes back to the same index."),
+  enabled: STRIP_FIELDS.enabled.unwrap().nullable().optional().describe("false excludes the strip; null clears the flag (synced)."),
+  direction: STRIP_FIELDS.direction.unwrap().optional(),
+  scopes: STRIP_FIELDS.scopes.unwrap().optional(),
+  remove: z.boolean().optional().describe("Delete the override instead."),
+  confirm: z.boolean().optional().describe("Required in show mode when the change makes more follow live (see above)."),
+};
+export type SyncStripSetInput = z.infer<z.ZodObject<typeof SYNC_STRIP_SET_SHAPE>>;
 
 export async function setSyncStrip(ctx: WingPluginContext, input: SyncStripSetInput): Promise<WingSyncConfig> {
+  const { kind, a, b, enabled, remove, confirm, ...rest } = input;
   const current = readSyncConfig(ctx) ?? defaultSyncConfig();
-  const others = current.strips.filter((s) => !(s.kind === input.kind && s.a === input.a));
-  if (input.remove) return saveSyncConfig(ctx, { ...current, strips: others }, { confirm: input.confirm });
-  const existing = current.strips.find((s) => s.kind === input.kind && s.a === input.a);
-  const entry: Record<string, unknown> = { ...(existing ?? { direction: "inherit", scopes: "inherit" }), kind: input.kind, a: input.a };
-  for (const k of ["b", "enabled", "direction", "scopes"] as const) if (input[k] !== undefined) entry[k] = input[k];
+  const others = current.strips.filter((s) => !(s.kind === kind && s.a === a));
+  if (remove) return saveSyncConfig(ctx, { ...current, strips: others }, { confirm });
+  const existing = current.strips.find((s) => s.kind === kind && s.a === a);
+  const entry: WingSyncStrip = { ...(existing ?? { direction: "inherit", scopes: "inherit" }), kind, a, ...definedFields(rest) };
+  if (b === null) delete entry.b;
+  else if (b !== undefined) entry.b = b;
+  if (enabled === null) delete entry.enabled;
+  else if (enabled !== undefined) entry.enabled = enabled;
   const strips = existing ? current.strips.map((s) => (s === existing ? entry : s)) : [...current.strips, entry];
-  return saveSyncConfig(ctx, { ...current, strips }, { confirm: input.confirm });
+  return saveSyncConfig(ctx, { ...current, strips }, { confirm });
 }

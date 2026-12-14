@@ -155,8 +155,8 @@ export type WingSyncStrip = z.infer<typeof WingSyncStripSchema>;
 const WingSyncConfigObject = z.object({
   enabled: z.boolean().default(false),
   /** Console B. Console A is the top-level `host`. */
-  peerHost: z.string().default(""),
-  peerOscPort: z.number().int().default(2223),
+  peerHost: z.string().trim().default(""),
+  peerOscPort: z.number().int().min(1).max(65535).default(2223),
   master: z.enum(["A", "B"]).default("A"),
   direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
   scopes: z.array(z.enum(SYNC_SCOPES)).default([...DEFAULT_SYNC_SCOPES]),
@@ -168,10 +168,7 @@ const WingSyncConfigObject = z.object({
 
 export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
-  if (!Number.isInteger(sync.peerOscPort) || sync.peerOscPort < 1 || sync.peerOscPort > 65535) {
-    issue(["peerOscPort"], `peerOscPort must be an integer between 1 and 65535 (got ${sync.peerOscPort}).`);
-  }
-  if (sync.enabled && !sync.peerHost.trim()) issue(["peerHost"], "The second console's host is required to enable sync.");
+  if (sync.enabled && !sync.peerHost) issue(["peerHost"], "The second console's host is required to enable sync.");
   // An empty list would leave the strip (or every inheriting strip) listed but silently inert.
   if (sync.scopes.length === 0) issue(["scopes"], "At least one scope is required (to stop a strip syncing, use direction off or enabled false).");
   // One strip of A feeds one strip of B: two entries on either side would write the same strip twice.
@@ -201,7 +198,7 @@ export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
  */
 export function syncPeerHostClash(host: string, sync: Pick<WingSyncConfig, "enabled" | "peerHost"> | undefined): string | null {
   if (!sync?.enabled) return null;
-  const peer = sync.peerHost.trim().toLowerCase();
+  const peer = sync.peerHost.toLowerCase();
   if (!peer || peer !== host.trim().toLowerCase()) return null;
   return "The second console's host (peerHost) must differ from this server's console host.";
 }
@@ -315,8 +312,6 @@ export function repairStoredSync(raw: unknown): WingSyncConfig | undefined {
     const value = shape[field].safeParse(raw[field]);
     if (raw[field] !== undefined && value.success) candidate[field] = value.data;
   }
-  const port = candidate.peerOscPort;
-  if (typeof port === "number" && (port < 1 || port > 65535)) delete candidate.peerOscPort;
   if (Array.isArray(raw.scopes)) {
     const scopes = raw.scopes.filter((s): s is SyncScope => (SYNC_SCOPES as readonly unknown[]).includes(s));
     if (scopes.length > 0) candidate.scopes = [...new Set(scopes)];
