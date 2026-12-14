@@ -22,7 +22,9 @@
 // over an in-memory transport, and its HTTP routes through a real McpGatewayServer (auth, the
 // generic config route's 400 mapping). `existing` names a test elsewhere that already covers the
 // case, usually with a regex or a fake context (its rows end in "[E]" in the run): the rows here add
-// the exact text, the status and body shape, and the persistence check on the real plugin.
+// the exact text, the status and body shape, and the persistence check on the real plugin. A saved
+// row checks the whole config, persisted and applied: the keys it names hold their new values,
+// show mode is as the column toggles it, and nothing else changed.
 //
 // Not gated today, pinned as such so that gating them is a visible decision: a stored config
 // applied at start (P14: there is no config reload), the bridge turned on in a process where it
@@ -61,7 +63,7 @@ import {
   WingBridgeShowModeGateError,
   type BridgeRoutingGateOptions,
 } from "../../../src/plugins/wing/wing-bridge.js";
-import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { BridgeProfileSchema, bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingConfirmRequiredError, WingError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
@@ -318,6 +320,9 @@ const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
 const MON_B = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" } as const;
 const KEYS_A = { id: "keys", name: "Keys", match: { ip: "10.0.0.8" }, mode: "safes", console: "A" } as const;
 const DRUMS_A = { id: "drums", name: "Drums", match: { ip: "10.0.0.9" }, mode: "safes", console: "A" } as const;
+/** A profile or a strip as saved: the schema's defaults filled in. */
+const PROFILE = (profile: Json): Json => BridgeProfileSchema.parse(profile);
+const STRIP = (kind: string, a: number): Json => ({ kind, a, direction: "inherit", scopes: "inherit" });
 /** The bridge on, a device routed to console B (sync off: B is only the bridge's second console). */
 const ROUTED_TO_B = { bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [MON_B] };
 const BRIDGE_ON = { bridgeEnabled: true, sync: SYNC_OFF };
@@ -451,7 +456,7 @@ const CASES: Case[] = [
   {
     id: "P2.K4a", path: "P2 wing_sync_strip_set", change: "K4 a strip starts syncing",
     given: { sync: SYNC_ON }, send: tool("wing_sync_strip_set", { kind: "ch", a: 2 }),
-    columns: [off(saved(["sync.strips.1.a", 2])), on(refused("M1", "ch 2 starts syncing to ch 2")), onConfirmed(saved(["sync.strips.1.a", 2]))],
+    columns: [off(saved(["sync.strips.1", STRIP("ch", 2)])), on(refused("M1", "ch 2 starts syncing to ch 2")), onConfirmed(saved(["sync.strips.1", STRIP("ch", 2)]))],
     existing: "wing-sync-api.test.ts:164 (regex)",
   },
   {
@@ -482,9 +487,9 @@ const CASES: Case[] = [
     id: "P3.K1", path: "P3 PUT /sync/config", change: "K1 sync turned on (with a strip)",
     given: { sync: SYNC_OFF }, send: http("PUT", "/sync/config", { ...SYNC_ON }),
     columns: [
-      off(saved(["sync.enabled", true])),
+      off(saved(["sync.enabled", true], ["sync.strips", [STRIP("ch", 1)]])),
       on(refused("M1", "turns sync on", "ch 1 starts syncing to ch 1")),
-      onConfirmed(saved(["sync.enabled", true])),
+      onConfirmed(saved(["sync.enabled", true], ["sync.strips", [STRIP("ch", 1)]])),
       at("on", 'string "true"', refused("M1", "turns sync on", "ch 1 starts syncing to ch 1")),
     ],
     existing: "wing-sync-api.test.ts:288 (fake ctx, regex); the string confirm is new",
@@ -502,7 +507,7 @@ const CASES: Case[] = [
   {
     id: "P3.K4", path: "P3 PUT /sync/config", change: "K4 a strip added",
     given: { sync: SYNC_ON }, send: http("PUT", "/sync/config", { ...SYNC_ON, strips: [...SYNC_ON.strips, { kind: "aux", a: 2, direction: "inherit", scopes: "inherit" }] }),
-    columns: [off(saved(["sync.strips.1.kind", "aux"])), on(refused("M1", "aux 2 starts syncing to aux 2")), onConfirmed(saved(["sync.strips.1.kind", "aux"]))],
+    columns: [off(saved(["sync.strips.1", STRIP("aux", 2)])), on(refused("M1", "aux 2 starts syncing to aux 2")), onConfirmed(saved(["sync.strips.1", STRIP("aux", 2)]))],
   },
   {
     id: "P3.K10", path: "P3 PUT /sync/config", change: "K10 console B moved while a device is routed to it",
@@ -603,7 +608,7 @@ const CASES: Case[] = [
   {
     id: "P7.K8a", path: "P7 wing_bridge_set_profiles", change: "K8 a profile added on B",
     given: BRIDGE_ON, send: tool("wing_bridge_set_profiles", { profiles: [MON_B] }),
-    columns: [off(saved(["bridgeProfiles.0.console", "B"])), on(refused("M3", 'new profile "Monitors" on console B')), onConfirmed(saved(["bridgeProfiles.0.console", "B"]))],
+    columns: [off(saved(["bridgeProfiles", [PROFILE(MON_B)]])), on(refused("M3", 'new profile "Monitors" on console B')), onConfirmed(saved(["bridgeProfiles", [PROFILE(MON_B)]]))],
     existing: "wing-plugin-bridge-config.test.ts:256 (regex)",
   },
   {
@@ -633,9 +638,9 @@ const CASES: Case[] = [
     id: "P7.K8e", path: "P7 wing_bridge_set_profiles", change: "K8 profiles reordered, one on B",
     given: { ...ROUTED_TO_B, bridgeProfiles: [MON_B, KEYS_A] }, send: tool("wing_bridge_set_profiles", { profiles: [KEYS_A, MON_B] }),
     columns: [
-      off(saved(["bridgeProfiles.0.id", "keys"])),
+      off(saved(["bridgeProfiles", [PROFILE(KEYS_A), PROFILE(MON_B)]])),
       on(refused("M3", "profiles reordered: a tie between equally specific profiles may now go the other way")),
-      onConfirmed(saved(["bridgeProfiles.0.id", "keys"])),
+      onConfirmed(saved(["bridgeProfiles", [PROFILE(KEYS_A), PROFILE(MON_B)]])),
     ],
   },
   {
@@ -647,15 +652,15 @@ const CASES: Case[] = [
   {
     id: "P7.K8-A-only", path: "P7 wing_bridge_set_profiles", change: "K8 a profile added with every device on A before and after: nobody moves console",
     given: { ...BRIDGE_ON, bridgeProfiles: [KEYS_A] }, send: tool("wing_bridge_set_profiles", { mode: "upsert", profiles: [DRUMS_A] }),
-    columns: [off(saved(["bridgeProfiles.1.id", "drums"])), on(saved(["bridgeProfiles.1.id", "drums"]))],
+    columns: [off(saved(["bridgeProfiles", [PROFILE(KEYS_A), PROFILE(DRUMS_A)]])), on(saved(["bridgeProfiles", [PROFILE(KEYS_A), PROFILE(DRUMS_A)]]))],
   },
   {
     id: "P11.PUT.K8a", path: "P11 PUT /bridge/profiles", change: "K8 a profile added on B",
     given: BRIDGE_ON, send: http("PUT", "/bridge/profiles", { profiles: [MON_B] }),
     columns: [
-      off(saved(["bridgeProfiles.0.console", "B"])),
+      off(saved(["bridgeProfiles", [PROFILE(MON_B)]])),
       on(refused("M3", 'new profile "Monitors" on console B')),
-      onConfirmed(saved(["bridgeProfiles.0.console", "B"])),
+      onConfirmed(saved(["bridgeProfiles", [PROFILE(MON_B)]])),
       // PUT reads confirm from the body only.
       at("on", "?confirm=1", refused("M3", 'new profile "Monitors" on console B')),
     ],
@@ -664,11 +669,11 @@ const CASES: Case[] = [
     id: "P11.POST.K8a", path: "P11 POST /bridge/profiles", change: "K8 a profile added on B",
     given: BRIDGE_ON, send: http("POST", "/bridge/profiles", { ...MON_B }),
     columns: [
-      off(saved(["bridgeProfiles.0.console", "B"])),
+      off(saved(["bridgeProfiles", [PROFILE(MON_B)]])),
       on(refused("M3", 'new profile "Monitors" on console B')),
-      onConfirmed(saved(["bridgeProfiles.0.console", "B"])),
-      at("on", "?confirm=1", saved(["bridgeProfiles.0.console", "B"])),
-      at("on", "?confirm=true", saved(["bridgeProfiles.0.console", "B"])),
+      onConfirmed(saved(["bridgeProfiles", [PROFILE(MON_B)]])),
+      at("on", "?confirm=1", saved(["bridgeProfiles", [PROFILE(MON_B)]])),
+      at("on", "?confirm=true", saved(["bridgeProfiles", [PROFILE(MON_B)]])),
       at("on", "?confirm=yes", refused("M3", 'new profile "Monitors" on console B')),
     ],
     existing: "wing-http-routes.test.ts:425-429 (fake ctx, status only)",
@@ -723,7 +728,7 @@ const CASES: Case[] = [
     id: "P12.K4", path: "P12 PUT /config", change: "K4 a strip added",
     given: { sync: SYNC_ON },
     send: generic((c) => withSync(c, { strips: [...(c.sync?.strips ?? []), { kind: "ch", a: 2, direction: "inherit", scopes: "inherit" }] })),
-    columns: [off(saved(["sync.strips.1.a", 2])), on(refused("M2b", "ch 2 starts syncing to ch 2")), at("on", "true", refused("M2b", "ch 2 starts syncing to ch 2"))],
+    columns: [off(saved(["sync.strips.1", STRIP("ch", 2)])), on(refused("M2b", "ch 2 starts syncing to ch 2")), at("on", "true", refused("M2b", "ch 2 starts syncing to ch 2"))],
     existing: "wing-sync-live.test.ts:915 (regex)",
   },
   {
@@ -763,7 +768,7 @@ const CASES: Case[] = [
   {
     id: "P12.K8a", path: "P12 PUT /config", change: "K8 a profile added on B",
     given: BRIDGE_ON, send: generic((c) => ({ ...c, bridgeProfiles: [MON_B] })),
-    columns: [off(saved(["bridgeProfiles.0.console", "B"])), on(refused("M4b", 'new profile "Monitors" on console B'))],
+    columns: [off(saved(["bridgeProfiles", [PROFILE(MON_B)]])), on(refused("M4b", 'new profile "Monitors" on console B'))],
   },
   {
     id: "P12.K8c", path: "P12 PUT /config", change: "K8 a B profile's criteria changed",
@@ -829,12 +834,12 @@ const CASES: Case[] = [
   {
     id: "P13.box-map", path: "P13 wing_set_box_map (updateConfig, no options)", change: "K11 box map, sync on and devices on B",
     given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: tool("wing_set_box_map", { boxMap: { A: [{ range: [1, 8], device: "DL16" }] } }),
-    columns: [off(saved(["boxMap.A.0.device", "DL16"])), on(saved(["boxMap.A.0.device", "DL16"]))],
+    columns: [off(saved(["boxMap", { A: [{ range: [1, 8], device: "DL16" }] }])), on(saved(["boxMap", { A: [{ range: [1, 8], device: "DL16" }] }]))],
   },
   {
     id: "P13.osc-mirror", path: "P13 wing_set_osc_mirror (updateConfig, no options)", change: "K11 OSC mirror target, sync on and devices on B",
     given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: tool("wing_set_osc_mirror", { host: "127.0.0.1", port: 9000 }),
-    columns: [off(saved(["oscMirrorPort", 9000])), on(saved(["oscMirrorPort", 9000]))],
+    columns: [off(saved(["oscMirrorHost", "127.0.0.1"], ["oscMirrorPort", 9000])), on(saved(["oscMirrorHost", "127.0.0.1"], ["oscMirrorPort", 9000]))],
   },
   {
     id: "P13.update-K7", path: "P13 ctx.updateConfig(patch)", change: "K7 default console A -> B, no options: the generic route's refusal",
@@ -877,13 +882,16 @@ const CASES: Case[] = [
 
 // ---------------------------------------------------------------------------------------------
 
-function dig(value: unknown, dotted: string): unknown {
-  let node: unknown = value;
-  for (const key of dotted.split(".")) {
-    if (node === null || typeof node !== "object") return undefined;
-    node = (node as Record<string, unknown>)[key];
+/** Sets `value` at the dotted path of `config` (every step but the last must exist). */
+function put(config: Json, dotted: string, value: unknown): void {
+  const keys = dotted.split(".");
+  const last = keys.pop() as string;
+  let node: unknown = config;
+  for (const key of [...keys, last]) {
+    expect(typeof node === "object" && node !== null, `${dotted}: the parent of ${key} exists`).to.equal(true);
+    if (key === last) (node as Record<string, unknown>)[key] = value;
+    else node = (node as Record<string, unknown>)[key];
   }
-  return node;
 }
 
 interface Outcome {
@@ -1101,8 +1109,14 @@ describe("show-mode matrix: every path that saves a change", function () {
             expect(plugin.getConfig(), "nothing applied").to.deep.equal(live);
           } else {
             checkSucceeded(c.send, out);
-            if ("saved" in expectation) for (const [key, value] of expectation.saved) expect(dig(store.stored(), key), key).to.deep.equal(value);
-            else expect(store.stored(), "a sync run saves nothing").to.deep.equal(before);
+            if ("saved" in expectation) {
+              // The whole config: what the row names changed, show mode as toggled, nothing else.
+              const expected = structuredClone(live) as Json;
+              if (to !== undefined) expected.showMode = to === "on";
+              for (const [key, value] of expectation.saved) put(expected, key, value);
+              expect(store.stored(), "persisted").to.deep.equal(expected);
+              expect(plugin.getConfig(), "applied").to.deep.equal(expected);
+            } else expect(store.stored(), "a sync run saves nothing").to.deep.equal(before);
           }
           // `confirm` is a request flag, never a setting.
           expect(JSON.stringify(store.stored())).to.not.include("confirm");
