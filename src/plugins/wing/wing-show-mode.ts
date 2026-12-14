@@ -105,6 +105,10 @@ export interface BridgeRoutingView {
   peerOscPort: number;
 }
 
+/**
+ * What the bridge-routing gate reads of a config. Exported for tests only (a `lastActive` view built
+ * from a config, wing-bridge-routing-hardening.test.ts): the bridge builds its own from its settings.
+ */
 export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
   return {
     host: config.host.trim().toLowerCase(),
@@ -271,11 +275,16 @@ const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
 
 /**
  * Every gate, in order: sync's reasons come first in a combined refusal (a sync change that also
- * moves console B under bridged devices), and on the generic route sync's refusal wins.
+ * moves console B under bridged devices), and on the generic route sync's refusal wins. Exported for
+ * the registry test (wing-show-mode-registry.test.ts) only: the paths reach the gates through
+ * clearConfigChange() and assertConfigChangeAllowed().
  */
 export const CONFIG_GATES: readonly ConfigGate[] = Object.freeze([SYNC_GATE, BRIDGE_ROUTING_GATE]);
 
-/** Show mode applies when it is on before or after the change: turning it on in the same save does not slip through. */
+/**
+ * Show mode applies when it is on before or after the change: turning it on in the same save does not
+ * slip through. Exported for the registry test only, like CONFIG_GATES.
+ */
 export function showModeApplies({ previous, next }: ConfigChange): boolean {
   return previous?.showMode === true || next.showMode;
 }
@@ -322,7 +331,8 @@ const issued = new WeakMap<object, ClearedChange>();
 
 /**
  * Whether `value` is a clearance clearConfigChange() issued that no save has spent yet. Spends
- * nothing: for tests (the plugin checks a clearance with assertConfigChangeAllowed(), which spends it).
+ * nothing. Test-only (the registry test): the plugin checks a clearance with
+ * assertConfigChangeAllowed(), which spends it.
  */
 export function isShowModeClearance(value: unknown): value is ShowModeClearance {
   return typeof value === "object" && value !== null && issued.has(value);

@@ -151,7 +151,10 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
     { bridgeRouting: () => ctx.bridge.routingGate() },
     { confirm: opts.confirm, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
   );
-  // Over the settings checked, the settings checked; over others, the edit made again (and parsed).
+  // Over the settings checked, the settings checked; over others, the edit made again, parsed here:
+  // invalid with what landed first (two strips of A fed into one of B), it is refused with the issues
+  // worded as when made alone (validateSyncConfig: "strips.2.b: ..."), not as the plugin's parse of
+  // the whole config words them ("sync.strips.2.b: ...").
   const patch: WingConfigPatch = (inForce) => ({
     sync: isDeepStrictEqual(inForce.sync, current.sync) ? next : WingSyncConfigSchema.parse(edit(inForce.sync ?? defaultSyncConfig())),
   });

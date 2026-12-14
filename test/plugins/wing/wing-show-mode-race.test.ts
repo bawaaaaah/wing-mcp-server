@@ -14,12 +14,13 @@
 // at the same time as an OFF or as another save (same tick, or while the first is being saved) each
 // change what they changed, over the settings in force: a sync save or a whole plugin config made
 // before an OFF never turns sync back on (P1, P4b, show mode off too), a strip excluded while sync was
-// off does not cancel a confirmed ON (P2), two strip or settings edits both stay, and the OFF as
-// asked for (`{ "enabled": false }` alone, wing_sync_configure with enabled: false) turns off an ON
-// that lands first, from any path, show mode on or off (P5). The plugin config route compares a body
-// as parsed, defaults filled in, and `sync` setting by setting (P4c). A panic OFF stops sync when it
-// arrives, before the saves queued ahead of it land, and its write failing does not start it again
-// (P6). Each test checks the whole config saved, on disk and in force.
+// off does not cancel a confirmed ON (P2), two strip or settings edits both stay (invalid together:
+// the second refused as made alone), and the OFF as asked for (`{ "enabled": false }` alone,
+// wing_sync_configure with enabled: false) turns off an ON that lands first, from any path, show mode
+// on or off (P5). The plugin config route compares a body as parsed, defaults filled in, and `sync`
+// setting by setting (P4c). A panic OFF stops sync when it arrives, before the saves queued ahead of
+// it land, and its write failing does not start it again (P6). Each test checks the whole config
+// saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -43,7 +44,7 @@ import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
-import type { WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
 import { configureSync, saveSyncConfig, setSyncStrip, syncConfigFromBody, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
@@ -598,6 +599,23 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
       await Promise.all([configureSync(ctx, { master: "B" }), configureSync(ctx, { direction: "both" })]);
       expectSaved({ sync: { ...SYNC_ON, master: "B", direction: "both" } });
+    });
+  });
+
+  it("two wing_sync_strip_set calls in the same tick that feed one strip of B twice (ch 2 -> B 3, then ch 3): the second refused as it is made alone over the first, the first saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const first = setSyncStrip(ctx, { kind: "ch", a: 2, b: 3 });
+      const second = setSyncStrip(ctx, { kind: "ch", a: 3 });
+      const saved = WingSyncConfigSchema.parse({ ...SYNC_ON, strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2, b: 3 }] });
+      expect(await first).to.deep.equal(saved);
+      const message = "strips.2.b: ch 3 on console B is listed twice.";
+      const refused = await thrownBy(second);
+      expect(refused, String(refused)).to.be.instanceOf(WingValueError);
+      expect((refused as Error).message).to.equal(message);
+      expectSaved({ sync: saved });
+      const alone = await thrownBy(setSyncStrip(ctx, { kind: "ch", a: 3 }));
+      expect(alone, String(alone)).to.be.instanceOf(WingValueError);
+      expect((alone as Error).message).to.equal(message);
     });
   });
 
