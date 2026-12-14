@@ -6,9 +6,7 @@ import type { WingSyncConfig, WingSyncSettings } from "../api/sync-types.js";
 import { offKeptServerSettings, SYNC_OFF_REQUEST } from "./sync-model.js";
 
 /** The settings a Save sends: the page's draft without `enabled`, which the Live switch alone sets. */
-export function settingsToSave(draft: WingSyncConfig): WingSyncSettings {
-  const settings: WingSyncSettings = { ...draft, enabled: undefined };
-  delete settings.enabled;
+export function settingsToSave({ enabled: _enabled, ...settings }: WingSyncConfig): WingSyncSettings {
   return settings;
 }
 

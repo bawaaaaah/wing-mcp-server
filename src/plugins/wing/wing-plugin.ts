@@ -934,8 +934,9 @@ export class WingPlugin implements McpPlugin {
       this.bridge.attachPeerClient(created);
     }
     const peer = this.peerClient;
-    // Decided after the connect: a panic OFF arriving while it ran has stopped sync (withSyncStopped).
-    const attach = syncOn && this.syncOffsWaiting === 0 && this.syncEngine.getConfig()?.enabled === true;
+    // Decided after the connect: a panic OFF arriving while it ran has stopped sync (withSyncStopped
+    // halts the engine; it stays off while that OFF waits, as every configure() meanwhile is off).
+    const attach = syncOn && this.syncEngine.getConfig()?.enabled === true;
     if (attach && peer && !this.peerSyncAttached) this.attachSyncPeer(peer);
     else if (!attach && this.peerSyncAttached) this.detachSyncPeer();
     else if (!attach) this.syncEngine.setPeerState("disabled");

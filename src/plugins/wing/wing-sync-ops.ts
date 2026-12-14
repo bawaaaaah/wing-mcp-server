@@ -48,14 +48,24 @@ export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
  * other. Turning sync off never comes here (saveSyncOff validates nothing, so it is never refused).
  */
 export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): WingSyncConfig {
+  return checkSyncConfig(ctx, parseSyncConfig(candidate));
+}
+
+/** The schema's part of validateSyncConfig. */
+function parseSyncConfig(candidate: unknown): WingSyncConfig {
   const parsed = WingSyncConfigSchema.safeParse(candidate);
   if (!parsed.success) throw new WingValueError(describeSyncIssues(parsed.error));
-  const clash = syncPeerHostClash(ctx.getConfig().host, parsed.data, ctx.getConfig().oscPort);
+  return parsed.data;
+}
+
+/** The rest of validateSyncConfig, on settings the schema parsed. */
+function checkSyncConfig(ctx: WingPluginContext, sync: WingSyncConfig): WingSyncConfig {
+  const clash = syncPeerHostClash(ctx.getConfig().host, sync, ctx.getConfig().oscPort);
   if (clash) throw new WingValueError(`peerHost: ${clash}`);
   // A malformed name is refused when it is new; one already saved stays (and is only warned about).
-  const format = peerHostFormatProblem(parsed.data.peerHost);
-  if (format && parsed.data.peerHost !== readSyncConfig(ctx)?.peerHost) throw new WingValueError(format);
-  return parsed.data;
+  const format = peerHostFormatProblem(sync.peerHost);
+  if (format && sync.peerHost !== readSyncConfig(ctx)?.peerHost) throw new WingValueError(format);
+  return sync;
 }
 
 /**
@@ -196,16 +206,16 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
   const base = readSyncConfig(ctx) ?? defaultSyncConfig();
   if (opts.confirm === true && isRecord(candidate) && candidate.enabled === false) return saveConfirmedOff(ctx, candidate, base);
   const settings = isRecord(candidate) && !Object.hasOwn(candidate, "enabled") ? { ...candidate, enabled: base.enabled } : candidate;
-  const parsed = WingSyncConfigSchema.safeParse(settings);
-  if (parsed.success && base.enabled && !parsed.data.enabled) {
-    const others = changedFields(parsed.data, base).filter((key) => key !== "enabled");
+  const parsed = parseSyncConfig(settings);
+  if (base.enabled && !parsed.enabled) {
+    const others = changedFields(parsed, base).filter((key) => key !== "enabled");
     if (others.length === 0) return saveSyncOff(ctx);
     throw new WingValueError(
       `enabled: false with other changes (${others.join(", ")}): refused, as these may be settings copied before sync was turned on. ` +
         'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
     );
   }
-  const next = validateSyncConfig(ctx, settings);
+  const next = checkSyncConfig(ctx, parsed);
   const changed = Object.fromEntries(changedFields(next, base).map((key) => [key, next[key]]));
   return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), opts);
 }
