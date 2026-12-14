@@ -25,7 +25,7 @@ import {
 } from "../../../src/plugins/wing/wing-sync.js";
 import { syncChangesNeedingConfirm } from "../../../src/plugins/wing/wing-show-mode.js";
 import { validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
-import { WingQueueOverflowError, WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 
 type Value = number | string;
 /** A console's echo lag after the ack well past a write's round trip (the sixth review's replays use 60 ms). */
@@ -573,12 +573,17 @@ describe("wing sync (third review): settings", () => {
     engine.stop();
   });
 
-  it("12: turning sync off works even when the rest of the body is invalid", () => {
+  it("12: invalid settings are refused, enabled: false among them or not (turning sync off is never validated: see saveSyncOff)", () => {
     const current = syncConfig({ scopes: ["fader"], strips: [{ kind: "ch", a: 1 }] });
-    for (const body of [{ enabled: false, scopes: [] }, { enabled: false, strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 1 }] }, { enabled: false, peerOscPort: 0 }]) {
-      expect(validateSyncConfig(ctxWith(current), body), JSON.stringify(body)).to.deep.equal({ ...current, enabled: false });
+    const invalid: [Record<string, unknown>, RegExp][] = [
+      [{ enabled: false, scopes: [] }, /^scopes: At least one scope/],
+      [{ enabled: false, strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 1 }] }, /listed twice/],
+      [{ enabled: false, peerOscPort: 0 }, /^peerOscPort: /],
+      [{ enabled: true, scopes: [] }, /scopes: At least one scope/],
+    ];
+    for (const [body, issue] of invalid) {
+      expect(() => validateSyncConfig(ctxWith(current), body), JSON.stringify(body)).to.throw(WingValueError, issue);
     }
-    expect(() => validateSyncConfig(ctxWith(current), { enabled: true, scopes: [] })).to.throw(/scope/);
   });
 
   it("6: a stored sync section is repaired strip by strip, the rest kept and the raw section returned", () => {
@@ -927,7 +932,15 @@ describe("wing sync (fourth review): plugin config", () => {
       }
       const again = await bootPlugin({ host: "", sync: rawSync });
       try {
-        await again.save(again.ctx, { enabled: false, scopes: [] }); // the panic switch, garbage body
+        // Invalid settings are refused, enabled: false among them: nothing saved, the issue stays.
+        const refused = await again.save(again.ctx, { enabled: false, scopes: [] }).then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        expect(String(refused)).to.match(/^WingValueError: scopes: /);
+        expect((await again.ctx.sync.status({ compare: false })).configIssue).to.match(/no longer valid/);
+        expect(again.disk().sync).to.deep.equal(rawSync);
+        await again.save(again.ctx, { enabled: false }); // the panic switch
         expect((await again.ctx.sync.status({ compare: false })).configIssue).to.equal(null);
         expect((again.disk().sync as { enabled: boolean }).enabled).to.equal(false);
       } finally {
