@@ -108,6 +108,8 @@ export const MAX_CONCURRENT_ARP_LOOKUPS = 4;
 export const NEW_ADDRESS_LOOKUPS_PER_SECOND = 10;
 /** Entries kept per identity cache: far more than a stage's devices, small enough that a flood of clients can't grow it. */
 export const IDENTITY_CACHE_LIMIT = 256;
+/** User agents whose identity is kept per address: a device runs one or two apps, a flood churns only its own address. */
+export const IDENTITIES_PER_ADDRESS = 8;
 
 /**
  * Which of `candidates` (connections at a cap) makes room for a newcomer from `address`: one from the
@@ -162,6 +164,15 @@ export class LruMap<K, V> {
     return this.map.has(key);
   }
 
+  /** The value without making it the most recent. */
+  peek(key: K): V | undefined {
+    return this.map.get(key);
+  }
+
+  values(): IterableIterator<V> {
+    return this.map.values();
+  }
+
   get(key: K): V | undefined {
     if (!this.map.has(key)) return undefined;
     const value = this.map.get(key) as V;
@@ -191,6 +202,59 @@ export class LruMap<K, V> {
   }
 }
 
+/**
+ * An LruMap of LruMaps: at most `groupLimit` groups (the least recently used dropped whole), each
+ * holding at most `perGroupLimit` entries. For caches keyed by what one client sends (a user agent
+ * per address), so many keys from one group churn that group alone, never another's entries.
+ */
+export class GroupedLruMap<K, V> {
+  private readonly groups: LruMap<string, LruMap<K, V>>;
+
+  constructor(
+    groupLimit: number,
+    readonly perGroupLimit: number,
+    private readonly groupOf: (key: K) => string,
+  ) {
+    this.groups = new LruMap(groupLimit);
+    if (!Number.isInteger(perGroupLimit) || perGroupLimit < 1) throw new RangeError(`GroupedLruMap perGroupLimit must be a positive integer, got ${perGroupLimit}`);
+  }
+
+  get size(): number {
+    let n = 0;
+    for (const group of this.groups.values()) n += group.size;
+    return n;
+  }
+
+  has(key: K): boolean {
+    return this.groups.peek(this.groupOf(key))?.has(key) ?? false;
+  }
+
+  get(key: K): V | undefined {
+    const group = this.groups.get(this.groupOf(key));
+    return group?.get(key);
+  }
+
+  set(key: K, value: V): this {
+    const name = this.groupOf(key);
+    const group = this.groups.get(name) ?? new LruMap<K, V>(this.perGroupLimit);
+    group.set(key, value);
+    this.groups.set(name, group);
+    return this;
+  }
+
+  delete(key: K): boolean {
+    const name = this.groupOf(key);
+    const group = this.groups.peek(name);
+    if (!group?.delete(key)) return false;
+    if (group.size === 0) this.groups.delete(name);
+    return true;
+  }
+
+  clear(): void {
+    this.groups.clear();
+  }
+}
+
 /** A cached answer still good: a MAC for a minute, "none found" for a second. */
 function fresh(cached: { mac: string | null; at: number }): boolean {
   return Date.now() - cached.at < (cached.mac ? MAC_CACHE_MS : NO_MAC_CACHE_MS);
@@ -198,7 +262,8 @@ function fresh(cached: { mac: string | null; at: number }): boolean {
 
 /** Looks MAC addresses up in the ARP table, with a short cache. Never throws: unknown is null. */
 export class MacResolver {
-  private readonly cache: LruMap<string, { mac: string | null; at: number }>;
+  /** The last answer per IP, and the last MAC found there (kept when a later lookup finds none). */
+  private readonly cache: LruMap<string, { mac: string | null; at: number; found: { mac: string; at: number } | null }>;
   /** Lookups running, by IP; each is removed when it settles (arp runs with a 2 s timeout). */
   private readonly inFlight = new Map<string, Promise<string | null>>();
   /** ARP lookups made (not answered from the cache), and how many of them found a MAC. */
@@ -216,6 +281,12 @@ export class MacResolver {
   /** IPs cached (tests). */
   get cacheSize(): number {
     return this.cache.size;
+  }
+
+  /** The MAC last found at `ip` if no more than `maxAgeMs` ago, else null. Looks nothing up. */
+  lastFound(ip: string, maxAgeMs: number): string | null {
+    const found = this.cache.peek(ip)?.found;
+    return found && Date.now() - found.at <= maxAgeMs ? found.mac : null;
   }
 
   /**
@@ -252,7 +323,8 @@ export class MacResolver {
       } catch {
         mac = null;
       }
-      this.cache.set(ip, { mac, at: Date.now() });
+      const at = Date.now();
+      this.cache.set(ip, { mac, at, found: mac ? { mac, at } : (this.cache.peek(ip)?.found ?? null) });
       this.stats.lookups += 1;
       if (mac) this.stats.found += 1;
       return mac;

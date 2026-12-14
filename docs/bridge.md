@@ -77,7 +77,9 @@ client, even one that sends nothing meanwhile). On Linux the table is read from 
 process started; elsewhere, or where that file cannot be read, from `arp -n`. A MAC once known is
 kept when a refresh finds nothing (the ARP entry aged out while the tablet was idle); only another MAC
 answering at that IP replaces it, as when DHCP hands the IP to another device. Identities are cached per
-IP and user agent (256 at most). At most 4 ARP lookups run at once, one per IP at a time (an IP is looked
+IP and user agent: 8 user agents per IP and 256 IPs at most, so many user agents from one IP push out
+only that IP's own entries. A client whose entry was pushed out is answered from the MAC the ARP table
+showed at its IP in the last 5 minutes, if any, while it is looked up again. At most 4 ARP lookups run at once, one per IP at a time (an IP is looked
 up once a second at most), and 10 a second for IPs not seen before, so datagrams from many forged
 addresses cannot make the server read its ARP table without end; a client past those is still being
 identified, and is looked up at its next datagram. A resolved identity re-routes the clients at its IP only.
@@ -144,7 +146,7 @@ refused page shows in the Bridge tab's refusals.
 When a cap is reached:
 
 - A device a profile names by IP or MAC (by MAC: at the IP the ARP table last showed it, for 5 minutes
-  after that) is never let go for one no such profile names; the newcomer is refused instead.
+  after it was last identified there, which a connected device is every second even while idle) is never let go for one no such profile names; the newcomer is refused instead.
 - A tablet no profile names is protected against a crowd from fewer addresses: the tablet let go is the
   least recently active one of the address holding more connections than the newcomer's (the newcomer
   counted), or of the newcomer's own address. Connections flooding in from a few addresses make room
@@ -280,8 +282,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   (ARP not answering: another subnet, a router or Docker NAT in between, no `arp` tool), a device whose
   table depends on it is held for 5 s, then refused — never sent to the default table, which could be the
   wrong one. OSC apps are held the same way: nothing of theirs goes to any table meanwhile, and they hear
-  no table's pushes. When an identity changes (the MAC appears, another device takes the IP), every
-  connected client is re-routed at once. The bridge sends nothing to a device to make its MAC appear:
+  no table's pushes. When an identity changes (the MAC appears, another device takes the IP), the
+  clients connected from that IP are re-routed at once. The bridge sends nothing to a device to make its MAC appear:
   an OSC app that only listens (or sends rarely) is looked up again every second on its own, and served
   as soon as the server's ARP table has learned its MAC (from whatever traffic the system exchanges with
   it). If no lookup ever finds a MAC while a profile keys on one, `warnings` says so.

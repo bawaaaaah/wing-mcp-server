@@ -2,7 +2,7 @@ import type { OscArgument } from "osc";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, countSafes, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
-import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
+import { GroupedLruMap, IDENTITIES_PER_ADDRESS, IDENTITY_CACHE_LIMIT, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
@@ -332,9 +332,11 @@ export class WingBridge {
   private macRecheck: NodeJS.Timeout | null = null;
   /**
    * Identities by "ip|user agent", looked up once (MAC from ARP) and refreshed after a minute (see identify). Capped
-   * (least recently used dropped): the key is client-supplied, so a flood of user agents can't grow it.
+   * (least recently used dropped): the user agent is client-supplied, so IDENTITIES_PER_ADDRESS per IP, and
+   * IDENTITY_CACHE_LIMIT IPs: a flood of user agents churns its own IP's entries, never another's. One
+   * pushed out meanwhile is answered from what ARP last found at its IP (see cachedIdentity).
    */
-  private readonly identities = new LruMap<string, IdentityEntry>(IDENTITY_CACHE_LIMIT);
+  private readonly identities = new GroupedLruMap<string, IdentityEntry>(IDENTITY_CACHE_LIMIT, IDENTITIES_PER_ADDRESS, (key) => key.slice(0, key.indexOf("|")));
   /**
    * The IP each MAC a profile names was last seen at (from ARP): what isKnownDevice reads, so a
    * device a profile names by MAC stays known however many user agents churn `identities`. Only
@@ -713,6 +715,8 @@ export class WingBridge {
     const entry = this.identities.get(key);
     const needsMac = this.needsMac();
     const refreshMs = needsMac && entry?.identity && entry.identity.mac === null ? MAC_RETRY_MS : IDENTITY_REFRESH_MS;
+    // What this call answers if it knows nothing of its own: what ARP last found at the address.
+    const fallback = this.lastFoundIdentity(client.address, model);
     const lookup = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking ? this.macResolver.tryLookup(client.address) : null;
     if (lookup !== null) {
       const since = entry?.since ?? Date.now();
@@ -724,13 +728,41 @@ export class WingBridge {
         // Seen there only when ARP found it now (not a MAC kept from an earlier answer).
         if (found !== null && this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: Date.now() });
         // What identify() answered meanwhile: being identified while a profile needs the MAC, else no MAC.
-        const answered = previous ?? (needsMac ? null : { mac: null, model });
+        const answered = previous ?? fallback ?? (needsMac ? null : { mac: null, model });
         if (!answered || answered.mac !== mac || answered.model !== model) this.recheckRoutes(client.address);
       });
     }
-    const known = this.identities.get(key)?.identity;
-    if (known) return known;
+    const known = this.identities.get(key)?.identity ?? fallback;
+    if (known) {
+      this.renewProfileMac(known);
+      return known;
+    }
     return needsMac ? null : { ip: client.address, mac: null, model };
+  }
+
+  /**
+   * What ARP found at `ip` within PROFILE_MAC_TTL_MS (as long as a pin lasts: an IP reused by another
+   * device is not known for good), for a client whose own entry is gone or not answered yet: null if nothing.
+   */
+  private lastFoundIdentity(ip: string, model: string | null): ClientIdentity | null {
+    const mac = this.macResolver.lastFound(ip, PROFILE_MAC_TTL_MS);
+    return mac === null ? null : { ip, mac, model };
+  }
+
+  /** The client's identity as known, nothing looked up: its own entry, else what ARP last found at its IP. */
+  private cachedIdentity(client: { address: string; userAgent?: string }): ClientIdentity | null {
+    return this.identities.get(identityKey(client))?.identity ?? this.lastFoundIdentity(client.address, parseDeviceModel(client.userAgent));
+  }
+
+  /**
+   * A profile's MAC answered again at the IP it is pinned to (see profileMacAt) keeps it pinned
+   * there: an idle device that ARP has forgotten stays known while it is still identified there. It
+   * never pins a MAC anywhere else, nor revives a lapsed pin.
+   */
+  private renewProfileMac(identity: ClientIdentity): void {
+    if (identity.mac === null) return;
+    const pin = this.profileMacAt.get(identity.mac);
+    if (pin && pin.ip === identity.ip && Date.now() - pin.at <= PROFILE_MAC_TTL_MS) this.profileMacAt.set(identity.mac, { ip: pin.ip, at: Date.now() });
   }
 
   /**
@@ -761,9 +793,11 @@ export class WingBridge {
       ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined })),
     ];
     for (const client of clients) {
-      const entry = this.identities.get(identityKey(client));
-      // identify() asks ARP again once the last answer is older than MAC_RETRY_MS.
-      if (!entry?.identity || entry.identity.mac === null) this.identify(client);
+      const identity = this.cachedIdentity(client);
+      // identify() asks ARP again once the last answer is older than MAC_RETRY_MS. A known one (a
+      // device still connected, idle maybe) keeps its profile's MAC pinned there.
+      if (identity?.mac == null) this.identify(client);
+      else this.renewProfileMac(identity);
     }
   }
 
@@ -786,7 +820,7 @@ export class WingBridge {
   isKnownDevice(client: { address: string; userAgent?: string }): boolean {
     const naming = (this.settings?.profiles ?? []).filter((p) => p.match.ip || p.match.mac);
     if (naming.length === 0) return false;
-    const cached = this.identities.get(identityKey(client))?.identity;
+    const cached = this.cachedIdentity(client);
     const model = cached?.model ?? parseDeviceModel(client.userAgent);
     const identities = [cached ?? { ip: client.address, mac: null, model }];
     // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
@@ -834,7 +868,7 @@ export class WingBridge {
           ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined })),
         ];
         for (const client of seen) {
-          const identity = this.identities.get(identityKey(client))?.identity ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
+          const identity = this.cachedIdentity(client) ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
           const from = consoleUnder(before, identity);
           const to = consoleUnder(after, identity);
           if (from !== to) moved.add(`${client.address}${identity.model ? ` (${identity.model})` : ""}: ${from} -> ${to}`);

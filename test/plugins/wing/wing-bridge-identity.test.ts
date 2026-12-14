@@ -1,6 +1,8 @@
 import { expect } from "chai";
 import {
   crowdVictim,
+  GroupedLruMap,
+  IDENTITIES_PER_ADDRESS,
   IDENTITY_CACHE_LIMIT,
   LruMap,
   MacResolver,
@@ -76,6 +78,28 @@ describe("wing-bridge-identity", () => {
       throw new Error("no arp");
     });
     expect(await failing.lookup("10.0.0.3")).to.equal(null);
+  });
+
+  it("MacResolver.lastFound: the MAC last found at an address, kept when a later lookup finds none, within an age", async () => {
+    let answer = "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0";
+    const resolver = new MacResolver(async () => answer);
+    expect(resolver.lastFound("10.0.0.6", 60_000)).to.equal(null);
+    await resolver.lookup("10.0.0.6");
+    expect(resolver.lastFound("10.0.0.6", 60_000)).to.equal("aa:bb:cc:dd:ee:ff");
+    const realNow = Date.now;
+    Date.now = () => realNow() + 120_000;
+    try {
+      answer = "";
+      expect(await resolver.lookup("10.0.0.6")).to.equal(null);
+      expect(resolver.lastFound("10.0.0.6", 60_000)).to.equal(null);
+      expect(resolver.lastFound("10.0.0.6", 180_000)).to.equal("aa:bb:cc:dd:ee:ff");
+      answer = "? (10.0.0.6) at 11:22:33:44:55:66 [ether] on eth0";
+      Date.now = () => realNow() + 240_000;
+      await resolver.lookup("10.0.0.6");
+      expect(resolver.lastFound("10.0.0.6", 0)).to.equal("11:22:33:44:55:66");
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   it("caps the MAC cache and runs one arp per IP however many ask at once", async () => {
@@ -194,6 +218,63 @@ describe("wing-bridge-identity", () => {
     await bridge.close();
   });
 
+  it("WingBridge re-routes an address when a lookup finds another MAC than it answered, and only then", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      identities: LruMap<string, { identity: { ip: string; mac: string | null; model: string | null } | null; at: number; looking: boolean; since: number }>;
+      osc: { recheckRoutes(address?: string): void } | null;
+      identify(client: { address: string; userAgent?: string }): unknown;
+    };
+    let arp = "? (10.0.5.2) at aa:bb:cc:dd:ee:ff [ether] on eth0";
+    internals.macResolver = new MacResolver(async () => arp);
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    const rechecked: (string | undefined)[] = [];
+    internals.osc = { recheckRoutes: (address) => rechecked.push(address) };
+    internals.identify({ address: "10.0.5.2", userAgent: "first" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(rechecked).to.deep.equal(["10.0.5.2"]);
+    // Another app there is answered at once from what ARP found: its own lookup, finding the same, re-routes nobody.
+    expect(internals.identify({ address: "10.0.5.2", userAgent: "second" })).to.deep.equal({ ip: "10.0.5.2", mac: "aa:bb:cc:dd:ee:ff", model: null });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(rechecked).to.deep.equal(["10.0.5.2"]);
+    // A refresh finding another MAC there (another device took the IP) re-routes it.
+    arp = "? (10.0.5.2) at 11:22:33:44:55:66 [ether] on eth0";
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      internals.identify({ address: "10.0.5.2", userAgent: "first" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally {
+      Date.now = realNow;
+    }
+    expect(rechecked).to.deep.equal(["10.0.5.2", "10.0.5.2"]);
+    internals.osc = null;
+    await bridge.close();
+  });
+
+  it("GroupedLruMap: at most so many entries per group and so many groups, least recently used dropped", () => {
+    const map = new GroupedLruMap<string, number>(2, 2, (key) => key.split("|")[0] ?? "");
+    map.set("a|1", 1).set("a|2", 2).set("a|3", 3);
+    expect(map.has("a|1")).to.equal(false);
+    expect(map.size).to.equal(2);
+    map.set("b|1", 1);
+    // has() does not make a group recent: "a" stays the least recently used and goes first.
+    expect(map.has("a|2")).to.equal(true);
+    map.set("c|1", 1);
+    expect(map.has("a|2")).to.equal(false);
+    expect(map.get("b|1")).to.equal(1);
+    // A group emptied by delete() no longer counts against the group limit.
+    expect(map.delete("b|1")).to.equal(true);
+    expect(map.delete("b|1")).to.equal(false);
+    map.set("d|1", 4);
+    expect(map.get("c|1")).to.equal(1);
+    expect(map.get("d|1")).to.equal(4);
+    map.clear();
+    expect(map.size).to.equal(0);
+    expect(() => new GroupedLruMap(2, 0, () => "")).to.throw(RangeError);
+  });
+
   it("LruMap keeps the most recently used entries within its limit", () => {
     const lru = new LruMap<string, number>(2);
     lru.set("a", 1).set("b", 2);
@@ -220,10 +301,51 @@ describe("wing-bridge-identity", () => {
       arpCalls += 1;
       return "";
     });
+    internals.identify({ address: "10.0.0.6", userAgent: "tablet" });
     for (let n = 0; n < IDENTITY_CACHE_LIMIT + 100; n += 1) internals.identify({ address: "10.0.0.7", userAgent: `flood ${n}` });
     await new Promise((resolve) => setTimeout(resolve, 10));
+    // A few user agents per address: the flood churns its own address's entries, never another's.
+    expect(internals.identities.size).to.equal(IDENTITIES_PER_ADDRESS + 1);
+    expect(internals.identities.has("10.0.0.6|tablet")).to.equal(true);
+    expect(internals.identities.has(`10.0.0.7|flood ${IDENTITY_CACHE_LIMIT + 99}`)).to.equal(true);
+    expect(arpCalls).to.equal(2);
+    // Addresses are capped too, least recently used dropped.
+    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 10; n += 1) internals.identities.set(`10.1.${Math.floor(n / 256)}.${n % 256}|`, { identity: null, at: 0, looking: false, since: 0 });
     expect(internals.identities.size).to.equal(IDENTITY_CACHE_LIMIT);
-    expect(arpCalls).to.equal(1);
+    expect(internals.identities.has("10.0.0.6|tablet")).to.equal(false);
+    await bridge.close();
+  });
+
+  it("WingBridge answers from the MAC ARP found for the address when a client's own entry was churned out", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      identities: LruMap<string, unknown>;
+      identify(client: { address: string; userAgent?: string }): unknown;
+    };
+    internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    const tablet = { address: "10.0.0.6", userAgent: "tablet" };
+    internals.identify(tablet);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(bridge.decideRoute(tablet)).to.deep.include({ kind: "routed" });
+    // Many user agents from the same address push the tablet's own entry out.
+    for (let n = 0; n < 2 * IDENTITIES_PER_ADDRESS; n += 1) internals.identify({ address: "10.0.0.6", userAgent: `other ${n}` });
+    expect(internals.identities.has("10.0.0.6|tablet")).to.equal(false);
+    // Its writes are judged by its profile at once, not held as being identified (nor refused).
+    expect(internals.identify(tablet)).to.deep.equal({ ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null });
+    const route = bridge.decideRoute(tablet);
+    expect(route.kind === "routed" ? route.policy : route).to.deep.equal({ kind: "profile", id: "by-mac" });
+    // An address ARP never answered for has no such fallback.
+    expect(internals.identify({ address: "10.0.0.8", userAgent: "x" })).to.equal(null);
+    // Nor one ARP answered for longer ago than a pin lasts (an IP reused by another device).
+    const realNow = Date.now;
+    Date.now = () => realNow() + 5 * 60_000 + 1000;
+    try {
+      expect(internals.identify({ address: "10.0.0.6", userAgent: "yet another" })).to.equal(null);
+    } finally {
+      Date.now = realNow;
+    }
     await bridge.close();
   });
 
@@ -300,7 +422,8 @@ describe("wing-bridge-identity", () => {
     expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
     for (let n = 0; n < IDENTITY_CACHE_LIMIT + 44; n += 1) internals.identify({ address: "10.0.0.7", userAgent: `churn ${n}` });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(internals.identities.has("10.0.0.6|")).to.equal(false);
+    // Another address's user agents never push its entry out.
+    expect(internals.identities.has("10.0.0.6|")).to.equal(true);
     expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
     expect(bridge.isKnownDevice({ address: "10.0.0.6", userAgent: "another app on it" })).to.equal(true);
     expect(bridge.isKnownDevice({ address: "10.0.0.7" })).to.equal(false);
@@ -333,17 +456,89 @@ describe("wing-bridge-identity", () => {
       internals.identities.clear();
       offset = 8 * 60_000;
       expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
-      // Not seen since (a lookup that finds nothing does not renew it, even with the MAC still cached
-      // for that user agent): forgotten after 5 minutes.
+      // ARP no longer has it (idle), but identify still answers that MAC there: that renews the pin.
       arpHasIt = false;
       internals.identities.set("10.0.0.6|app", { identity: { ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: 0, looking: false, since: 0 });
       internals.identify({ address: "10.0.0.6", userAgent: "app" });
       await new Promise((resolve) => setTimeout(resolve, 10));
       internals.identities.clear();
-      offset = 9 * 60_000 + 1;
+      offset = 12 * 60_000;
+      expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+      // Not seen since (nothing answers that MAC there any more): forgotten 5 minutes after.
+      // An answer there once it lapsed does not revive it.
+      offset = 13 * 60_000 + 1;
+      internals.identities.set("10.0.0.6|app", { identity: { ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: Date.now(), looking: false, since: 0 });
+      internals.identify({ address: "10.0.0.6", userAgent: "app" });
+      internals.identities.clear();
       expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(false);
+      // ... and an answer for another address never pins (nor renews) it there.
+      internals.identities.set("10.0.0.9|app", { identity: { ip: "10.0.0.9", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: Date.now(), looking: false, since: 0 });
+      internals.identify({ address: "10.0.0.9", userAgent: "app" });
+      internals.identities.clear();
+      expect(bridge.isKnownDevice({ address: "10.0.0.9", userAgent: "other" })).to.equal(false);
     } finally {
       Date.now = realNow;
+      await bridge.close();
+    }
+  });
+
+  it("WingBridge knows a device by what ARP found at its address when its own entry is gone, a profile added since included", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      identities: LruMap<string, unknown>;
+      identify(client: { address: string; userAgent?: string }): unknown;
+    };
+    internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-ip", { ip: "10.0.0.9" })] })));
+    internals.identify({ address: "10.0.0.6", userAgent: "tablet" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // The MAC's profile comes after it was looked up (nothing pinned it), and its entry is gone.
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    internals.identities.clear();
+    expect(bridge.isKnownDevice({ address: "10.0.0.6", userAgent: "tablet" })).to.equal(true);
+    expect(bridge.isKnownDevice({ address: "10.0.0.7", userAgent: "tablet" })).to.equal(false);
+    await bridge.close();
+  });
+
+  it("WingBridge renews a profile's MAC pin for a connected device that stays idle (the MAC recheck)", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      identities: LruMap<string, unknown>;
+      osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
+      identify(client: { address: string; userAgent?: string }): unknown;
+      recheckUnknownMacs(): void;
+    };
+    let arpHasIt = true;
+    internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" && arpHasIt ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      internals.identify({ address: "10.0.0.6" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      arpHasIt = false;
+      internals.osc = { getClients: () => [{ address: "10.0.0.6" }], recheckRoutes: () => undefined };
+      // Connected and silent: every recheck finds its MAC known and renews the pin.
+      for (const minute of [4, 8, 12]) {
+        offset = minute * 60_000;
+        internals.recheckUnknownMacs();
+      }
+      offset = 16 * 60_000;
+      expect(bridge.isKnownDevice({ address: "10.0.0.6", userAgent: "another app on it" })).to.equal(true);
+      // Gone (not connected): it lapses 5 minutes after the last recheck, whatever answers that MAC at another address.
+      internals.osc = { getClients: () => [], recheckRoutes: () => undefined };
+      internals.recheckUnknownMacs();
+      offset = 16.5 * 60_000;
+      internals.identities.set("10.0.0.9|", { identity: { ip: "10.0.0.9", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: Date.now(), looking: false, since: 0 });
+      internals.identify({ address: "10.0.0.9" });
+      offset = 17 * 60_000 + 1;
+      expect(bridge.isKnownDevice({ address: "10.0.0.6", userAgent: "another app on it" })).to.equal(false);
+    } finally {
+      Date.now = realNow;
+      internals.osc = null;
       await bridge.close();
     }
   });
