@@ -193,6 +193,24 @@ describe("wing-bridge-identity", () => {
     await bridge.close();
   });
 
+  it("WingBridge hands isKnownDevice to both transports' client caps", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    try {
+      const base = bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "127.0.0.1", bridgeProfiles: [profile("by-ip", { ip: "127.0.0.9" })] }));
+      await bridge.configure({ ...base, enabled: true, osc: true, native: true, oscPort: 0, nativePort: 0, bindAddress: "127.0.0.1" });
+      const internals = bridge as unknown as {
+        osc: { opts: { isKnown?: (c: { address: string }) => boolean } } | null;
+        native: { opts: { safety: { isKnown?: (c: { address: string; port: number; userAgent?: string }) => boolean } } } | null;
+      };
+      expect(internals.osc?.opts.isKnown?.({ address: "127.0.0.9" })).to.equal(true);
+      expect(internals.osc?.opts.isKnown?.({ address: "127.0.0.8" })).to.equal(false);
+      expect(internals.native?.opts.safety.isKnown?.({ address: "127.0.0.9", port: 5000 })).to.equal(true);
+      expect(internals.native?.opts.safety.isKnown?.({ address: "127.0.0.8", port: 5000 })).to.equal(false);
+    } finally {
+      await bridge.close();
+    }
+  });
+
   it("prefers the most specific matching profile; one with no criterion is everyone's default", () => {
     const profiles = [profile("everyone", {}), profile("tabs", { model: "SM-X700" }), profile("paul", { model: "SM-X700", ip: "10.0.0.9" })];
     expect(matchProfile(profiles, { ip: "10.0.0.9", mac: null, model: "SM-X700" })?.id).to.equal("paul");

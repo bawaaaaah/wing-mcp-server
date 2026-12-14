@@ -486,6 +486,24 @@ export class WingBridgeOsc {
    * `routeError` says why). An app whose console changed (profile edited) is re-pointed: its
    * upstream socket is closed, so nothing of the previous console reaches it any more.
    */
+  /** Where `asked` sends an app, or why nowhere (a console with no endpoint refuses). */
+  private decide(asked: TransportRoute): { next: OscConsoleId | null; refusal: string | null } {
+    // Only A and B have an endpoint slot (requireConfigured asks about nothing else).
+    const route = requireConfigured(asked, (consoleId) => Object.hasOwn(this.endpoints, consoleId) && this.endpoints[consoleId] !== null);
+    switch (route.kind) {
+      case "identifying":
+        return { next: null, refusal: null };
+      case "refused":
+        return { next: null, refusal: route.reason };
+      case "routed":
+        return { next: route.console, refusal: null };
+      default:
+        // A route of no known kind (a cast, plain JS): refused, never thrown from the socket handler.
+        exhaustive(route);
+        return { next: null, refusal: invalidRouteRefusal(route) };
+    }
+  }
+
   private route(client: ClientState): OscConsoleId | null {
     // Without routeFor, console A; with it, only what it says: nothing it returns falls back to A.
     let asked: TransportRoute;
@@ -497,28 +515,15 @@ export class WingBridgeOsc {
     } catch (err) {
       asked = refusedRoute(`route lookup failed: ${errorMessage(err)}`);
     }
-    // Only A and B have an endpoint slot (requireConfigured asks about nothing else).
-    const route = requireConfigured(asked, (consoleId) => Object.hasOwn(this.endpoints, consoleId) && this.endpoints[consoleId] !== null);
     let next: OscConsoleId | null;
     let refusal: string | null;
-    switch (route.kind) {
-      case "identifying":
-        next = null;
-        refusal = null;
-        break;
-      case "refused":
-        next = null;
-        refusal = route.reason;
-        break;
-      case "routed":
-        next = route.console;
-        refusal = null;
-        break;
-      default:
-        // A route of no known kind (a cast, plain JS): refused, never thrown from the socket handler.
-        exhaustive(route);
-        next = null;
-        refusal = invalidRouteRefusal(route);
+    try {
+      ({ next, refusal } = this.decide(asked));
+    } catch (err) {
+      // A route that cannot even be read (a `kind` getter that throws): refused, never thrown from
+      // the socket handler.
+      next = null;
+      refusal = `route could not be read: ${errorMessage(err)}`;
     }
     if (next !== client.console) {
       // Re-pointed, refused, or being identified (again): no console's pushes, replies or snap-back

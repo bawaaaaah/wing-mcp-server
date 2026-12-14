@@ -3,7 +3,16 @@ import net from "node:net";
 import { WebSocket } from "ws";
 import { ROUTE_IDENTIFYING, refusedRoute, routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { MAX_USER_AGENT_LENGTH } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import { MAX_HANDSHAKES, MAX_PENDING_PER_SESSION, originAllowed, WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
+import {
+  MAX_HANDSHAKES,
+  MAX_HANDSHAKES_PER_ADDRESS,
+  MAX_PENDING_PER_SESSION,
+  MAX_SESSIONS_PER_ADDRESS,
+  MAX_UNROUTED_SESSIONS,
+  originAllowed,
+  WingNativeProxy,
+  type NativeSafety,
+} from "../../../src/plugins/wing/wing-bridge-native.js";
 import { encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
@@ -120,6 +129,60 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
     first.close();
     await waitFor(() => queueA().waiting + queueA().inFlight === 264, 2000, "second tablet read again");
     expect(second.closed).to.equal(false);
+  });
+
+  function upstreamA(): { pending: Map<unknown, number>; paused: Set<unknown> } {
+    return (proxy as unknown as { lanes: { A: { upstream: { pending: Map<unknown, number>; paused: Set<unknown> } } } }).lanes.A.upstream;
+  }
+
+  it("answers more than MAX_PENDING_PER_SESSION requests made one batch after another on one tablet", async () => {
+    await setup();
+    const fdr = mock.idOf("ch/1/fdr");
+    const c = await new NativeTestClient().connect(proxy.port);
+    clients.push(c);
+    for (let batch = 1; batch <= 3; batch += 1) {
+      c.send(encodeNodeId(fdr), Buffer.alloc(100, TOKEN_DATA_REQUEST));
+      await waitFor(() => c.count("end") === batch * 100, 3000, `batch ${batch} answered`);
+    }
+    expect(3 * 100).to.be.above(MAX_PENDING_PER_SESSION);
+    expect(c.closed).to.equal(false);
+    expect(upstreamA().pending.size).to.equal(0);
+  });
+
+  it("reads a paused tablet again as soon as replies drain the queue", async () => {
+    await setup({ limits: { maxPendingPerSession: 1000, maxWaiting: 10 } });
+    const fdr = mock.idOf("ch/1/fdr");
+    const c = await new NativeTestClient().connect(proxy.port);
+    clients.push(c);
+    c.send(encodeNodeId(fdr), Buffer.alloc(200, TOKEN_DATA_REQUEST));
+    await waitFor(() => c.count("end") === 200, 3000, "first burst answered");
+    // Paused by that burst: read again once replies drained the queue, not only when someone leaves.
+    c.send(encodeNodeId(fdr), Buffer.alloc(50, TOKEN_DATA_REQUEST));
+    await waitFor(() => c.count("end") === 250, 3000, "second burst read and answered");
+    expect(upstreamA().paused.size).to.equal(0);
+  });
+
+  it("a tablet that leaves while the queue is full leaves nothing behind, nor does a closed console link", async () => {
+    await setup({ limits: { maxPendingPerSession: 400, maxWaiting: 250 } }, { dataReplyEnd: false });
+    const fdr = mock.idOf("ch/1/fdr");
+    const first = await new NativeTestClient().connect(proxy.port);
+    const second = await new NativeTestClient().connect(proxy.port);
+    clients.push(first, second);
+    await waitFor(() => proxy.getStatus().sessions.length === 2, 2000, "tablets registered");
+    first.send(encodeNodeId(fdr), Buffer.alloc(250, TOKEN_DATA_REQUEST));
+    await waitFor(() => queueA().waiting + queueA().inFlight === 250, 2000, "first batch queued");
+    second.send(encodeNodeId(fdr), Buffer.alloc(100, TOKEN_DATA_REQUEST));
+    await waitFor(() => queueA().waiting + queueA().inFlight === 350, 2000, "second batch queued");
+    expect(upstreamA().paused.size).to.equal(1);
+    second.close();
+    await waitFor(() => queueA().waiting + queueA().inFlight === 250, 2000, "second tablet's requests dropped");
+    // The queue is still full of the first one's: the second is neither counted nor held paused.
+    expect(upstreamA().pending.size).to.equal(1);
+    expect(upstreamA().paused.size).to.equal(0);
+    await mock.stop();
+    await waitFor(() => first.closed, 2000, "first tablet let go with its console link");
+    expect(upstreamA().pending.size).to.equal(0);
+    expect(upstreamA().paused.size).to.equal(0);
   });
 
   describe("WebSocket Origin", () => {
@@ -411,6 +474,48 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       } finally {
         s.destroy();
       }
+    });
+
+    it("a tablet outlives the handshake timeout: raw TCP silent or speaking first, and a WebSocket", async () => {
+      await setup({ timing: { handshakeTimeoutMs: 400 } });
+      const fdr = mock.idOf("ch/1/fdr");
+      const silent = await new NativeTestClient().connect(proxy.port);
+      const speaking = await new NativeTestClient().connect(proxy.port);
+      speaking.send(encodeNodeId(fdr), [TOKEN_DATA_REQUEST]);
+      const ws = await new NativeTestClient().connectWebSocket(proxy.port);
+      clients.push(silent, speaking, ws);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      expect([silent.closed, speaking.closed, ws.closed]).to.deep.equal([false, false, false]);
+      for (const c of [silent, speaking, ws]) {
+        const before = c.count("end");
+        c.send(encodeNodeId(fdr), [TOKEN_DATA_REQUEST]);
+        await waitFor(() => c.count("end") === before + 1, 2000, "answered after the handshake timeout");
+      }
+    });
+
+    it("holds at most MAX_HANDSHAKES_PER_ADDRESS half-open connections from one address", async () => {
+      await setup();
+      const half: net.Socket[] = [];
+      for (let i = 0; i < 30; i += 1) {
+        const s = net.connect({ port: proxy.port, host: "127.0.0.1", localAddress: "127.0.0.2" });
+        s.on("error", () => undefined);
+        s.on("connect", () => s.write("GET "));
+        half.push(s);
+      }
+      try {
+        await waitFor(() => half.every((s) => s.readyState !== "opening"), 2000, "all connected");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect((proxy as unknown as { handshakes: Map<unknown, unknown> }).handshakes.size).to.equal(MAX_HANDSHAKES_PER_ADDRESS);
+        expect(await connections()).to.equal(MAX_HANDSHAKES_PER_ADDRESS);
+      } finally {
+        for (const s of half) s.destroy();
+      }
+    });
+
+    it("backs the caps with an OS-level connection limit", async () => {
+      await setup();
+      // 64 tablets, 64 being identified, 64 handshakes, and one address's margin.
+      expect((proxy as unknown as { server: net.Server }).server.maxConnections).to.equal(64 + MAX_UNROUTED_SESSIONS + MAX_HANDSHAKES + MAX_SESSIONS_PER_ADDRESS);
     });
 
     it("closes connections that never finish their WebSocket upgrade, and caps how many may be pending", async () => {

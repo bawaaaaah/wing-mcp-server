@@ -4,8 +4,9 @@ import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
-import { configureBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
+import { bridgeSettingsFromConfig, configureBridge, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
 import { lastActiveRoutingFor, routingViewOfConfig } from "../../../src/plugins/wing/wing-show-mode.js";
+import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
@@ -139,6 +140,34 @@ describe("bridge show-mode gate: the routing the bridge last ran with survives a
       refused = err;
     }
     expect(String((refused as Error | null)?.message)).to.match(/moves bridged devices/);
+  });
+});
+
+describe("WingBridge's last active routing in memory", () => {
+  it("a routing it ran with in this process wins over the saved record when it is turned off", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    try {
+      const config = (patch: Record<string, unknown>): WingConfig => WingConfigSchema.parse({ host: "127.0.0.1", ...patch });
+      const ran = config({ bridgeDefaultConsole: "A" });
+      await bridge.configure({ ...bridgeSettingsFromConfig(ran), enabled: true, osc: true, native: false, oscPort: 0, bindAddress: "127.0.0.1" });
+      // Turned off with a record saying otherwise (a stale or edited file): what it ran with is kept.
+      const stale = routingViewOfConfig(config({ bridgeDefaultConsole: "B", sync: { peerHost: "127.0.0.2" } }));
+      await bridge.configure({ ...bridgeSettingsFromConfig(ran), enabled: false, lastActiveRouting: stale });
+      expect(bridge.routingGate().lastActive).to.deep.equal(routingViewOfConfig(ran));
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  it("after a restart (nothing in memory) it takes the saved record", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    try {
+      const saved = routingViewOfConfig(WingConfigSchema.parse({ host: "127.0.0.1", bridgeDefaultConsole: "B", sync: { peerHost: "127.0.0.2" } }));
+      await bridge.configure({ ...bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "127.0.0.1" })), enabled: false, lastActiveRouting: saved });
+      expect(bridge.routingGate().lastActive).to.deep.equal(saved);
+    } finally {
+      await bridge.close();
+    }
   });
 });
 

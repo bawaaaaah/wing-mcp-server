@@ -146,6 +146,35 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(rx.got, String(bridge.getStats().lastError)).to.have.length(5);
   });
 
+  it("/%port/ naming the sender's own port is a plain client: no reply-port cap or window applies", async () => {
+    const apps = [await app(), await app(), await app(), await app(), await app()];
+    for (const a of apps) a.sock.send(msg(`/%${a.port}/ch/1/fdr`), bridge.port, "127.0.0.1");
+    await sleep(150);
+    for (const a of apps) expect(a.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(bridge.getClients()).to.have.length(5);
+    expect(bridge.getStats().dropped).to.equal(0);
+  });
+
+  it("a route whose kind cannot be read refuses the app, never thrown from the socket handler or a recheck", async () => {
+    const b = await start({
+      routeFor: () =>
+        ({
+          get kind(): string {
+            throw new Error("no kind");
+          },
+        }) as never,
+    });
+    const a = await app();
+    a.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(100);
+    expect(a.got).to.deep.equal([]);
+    expect(consoleSock.got).to.deep.equal([]);
+    expect(b.getClients()[0]).to.deep.include({ console: null });
+    expect(b.getClients()[0]?.routeError).to.match(/no kind/);
+    expect(() => b.recheckRoutes()).not.to.throw();
+    expect(b.getClients()[0]?.routeError).to.match(/no kind/);
+  });
+
   it("/%port/: only distinct new ports count against the window, not ports the address used again", async () => {
     const receivers = [await app(), await app(), await app()];
     const sender = await app();

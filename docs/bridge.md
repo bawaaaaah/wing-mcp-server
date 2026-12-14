@@ -134,8 +134,12 @@ one gives way) and 4 new ones per address in 10 s, so it cannot aim the bridge's
 Only distinct new ports count: a port the address was served on in the last minute (the 8 it used
 last) is never refused, so forged datagrams from an app's address cannot lock the app's own reply
 port out.
-A tablet with more than 256 requests waiting for replies is let go, and while 2048 requests wait on one
-table's connection, the tablets asking are not read until it drains.
+A tablet with more than 256 requests waiting for replies (`MAX_PENDING_PER_SESSION` in
+`wing-bridge-native.ts`) is let go rather than paused: each `0xdc` byte is a request, so past that it is
+flooding. WING-Q and WING Edit read the root once at start-up, then single nodes (A5, A9), far below it;
+a third-party client that pipelines more requests than that before reading the replies would be let go
+on every connection. While 2048 requests wait on one table's connection, the tablets asking are not read
+until it drains.
 
 ## How native apps share one connection
 
