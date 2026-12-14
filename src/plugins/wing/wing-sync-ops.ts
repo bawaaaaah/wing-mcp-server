@@ -167,7 +167,9 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
  * Validates and persists a whole sync config: what it changes from the settings of the moment (each
  * field that differs) is laid over the settings in force when it applies, see saveSyncEdit. A field
  * sent as it was changes nothing, so a stale copy does not undo a save that lands first (enabled:
- * true sent back as it was does not turn sync back on behind an OFF). `{ enabled: false }` alone
+ * true sent back as it was does not turn sync back on behind an OFF). The strips are one field: a
+ * candidate that changes them replaces the whole list, a strip saved meanwhile (setSyncStrip)
+ * included, as the whole settings it is (the Sync tab's Save) say. `{ enabled: false }` alone
  * (isOffAsAsked), or settings with `enabled: false` while sync is on (turnsSyncOff), are an OFF,
  * never refused: the settings in force when it applies are turned off, nothing else of the candidate
  * saved (saveSyncOff). Resolves with the sync settings saved.

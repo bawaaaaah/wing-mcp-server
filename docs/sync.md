@@ -137,9 +137,11 @@ The tools and the route do not take the same shape:
   other, each over the settings the one before left, not over the ones it was made from:
   `PUT .../sync/config` and `wing_sync_configure` change the fields that differ from the settings
   in force when they arrived (a field sent as it was changes nothing, so a copy made before an OFF
-  does not turn sync back on), `wing_sync_strip_set` changes its one strip (another strip saved
-  meanwhile is kept), and turning sync off turns off whatever is in force then (an ON saved after
-  the OFF was sent included).
+  does not turn sync back on). The strips are one field: a body that changes them replaces the
+  whole list, so a strip saved meanwhile (by `wing_sync_strip_set`, another tab) is dropped; to
+  keep it, send a list read after it was saved. `wing_sync_strip_set` changes its one strip (a
+  strip another call saved meanwhile is kept), and turning sync off turns off whatever is in force
+  then (an ON saved after the OFF was sent included).
 
 ### Show mode
 

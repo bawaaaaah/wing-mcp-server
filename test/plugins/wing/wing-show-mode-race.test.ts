@@ -582,6 +582,16 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     });
   });
 
+  it("a strip set, then PUT /sync/config with the whole settings and another strip list (made before it), in the same tick: the strips are one field, the list replaces them", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const strip = setSyncStrip(ctx, { kind: "ch", a: 2 });
+      const list = saveSyncConfig(ctx, { ...SYNC_ON, strips: [] });
+      expect(await strip).to.deep.equal(SYNC_PLUS);
+      expect(await list).to.deep.equal({ ...SYNC_ON, strips: [] });
+      expectSaved({ sync: { ...SYNC_ON, strips: [] } });
+    });
+  });
+
   it("two wing_sync_configure calls in the same tick (master, then direction): both kept", async () => {
     await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
       await Promise.all([configureSync(ctx, { master: "B" }), configureSync(ctx, { direction: "both" })]);
