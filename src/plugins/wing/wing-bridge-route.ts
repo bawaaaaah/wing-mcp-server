@@ -50,16 +50,3 @@ export function requireConfigured(route: TransportRoute, configured: (consoleId:
 export function assertNever(value: never): never {
   throw new Error(`unexpected route: ${JSON.stringify(value)}`);
 }
-
-/**
- * The shape transports were handed before RouteDecision: `null` while identifying, `{console}` or
- * `{refuse}`. Still accepted from a transport's `routeFor` until the tests pass TransportRoute.
- */
-export type LegacyTransportRoute = { console: ConsoleId } | { refuse: string } | null;
-
-/** Reads a route handed to a transport in either shape. */
-export function transportRouteOf(route: TransportRoute | LegacyTransportRoute): TransportRoute {
-  if (route === null) return ROUTE_IDENTIFYING;
-  if ("kind" in route) return route;
-  return "refuse" in route ? refusedRoute(route.refuse) : routedTo(route.console);
-}

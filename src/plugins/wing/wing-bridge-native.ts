@@ -39,7 +39,7 @@ import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
 import type { ConsoleId } from "./wing-config.js";
-import { assertNever, requireConfigured, routedTo, transportRouteOf, type LegacyTransportRoute, type TransportRoute } from "./wing-bridge-route.js";
+import { assertNever, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage } from "./wing-errors.js";
 
 const METER_CHANNEL_ID = 3;
@@ -93,9 +93,6 @@ export interface NativeEndpoint {
   port: number;
 }
 
-/** The legacy shape of a tablet's route (`null` while identifying); routeFor may still return it. */
-export type NativeRoute = Exclude<LegacyTransportRoute, null>;
-
 /** What decides which writes are refused. Owned by the bridge; may change at any time. */
 export interface NativeSafety {
   /** Anything restricted for anyone (global safes or device profiles): writes then wait for the map. */
@@ -112,7 +109,7 @@ export interface NativeSafety {
    * upstream meanwhile), or `refused` (it is let go). Never a fallback to another console. Absent:
    * every tablet goes to console A.
    */
-  routeFor?(client: NativeClientInfo): TransportRoute | NativeRoute | null;
+  routeFor?(client: NativeClientInfo): TransportRoute;
 }
 
 /** Per-tablet meter handling (channel 3); the bridge's meter fan-out provides it. */
@@ -1115,7 +1112,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
 
   /** The tablet's route; one to a console with no address is refused, never sent to the other console. */
   private routeOf(session: NativeSession): TransportRoute {
-    const route = this.opts.safety.routeFor ? transportRouteOf(this.opts.safety.routeFor(session.client)) : routedTo("A");
+    const route = this.opts.safety.routeFor?.(session.client) ?? routedTo("A");
     return requireConfigured(route, (consoleId) => this.lanes[consoleId].endpointKey() !== null);
   }
 

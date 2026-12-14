@@ -7,7 +7,7 @@ import { joinNodePath } from "./wing-osc-client.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { splitTopLevelAssignments } from "./wing-value-codec.js";
 import type { ConsoleId } from "./wing-config.js";
-import { requireConfigured, routedTo, transportRouteOf, type LegacyTransportRoute, type TransportRoute } from "./wing-bridge-route.js";
+import { requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage } from "./wing-errors.js";
 
 export type BridgeSubscriptionMode = "/*s" | "/*S";
@@ -41,9 +41,6 @@ export interface BridgeBlockedWrite {
 /** The consoles an app can be served by: "A" (the server's own) and "B" (the sync peer). */
 export type OscConsoleId = ConsoleId;
 
-/** The legacy shape of an app's route (`null` while identifying); routeFor may still return it. */
-export type OscRoute = Exclude<LegacyTransportRoute, null>;
-
 export interface OscEndpoint {
   host: string;
   port: number;
@@ -63,7 +60,7 @@ export interface WingBridgeOscOptions {
    * (nothing of it goes upstream meanwhile), or `refused`. Never a fallback to the other console.
    * Absent: every app goes to console A.
    */
-  routeFor?: (client: { address: string; port: number }) => TransportRoute | OscRoute | null;
+  routeFor?: (client: { address: string; port: number }) => TransportRoute;
   /**
    * The policy of the client writing on `console`, read on every write so a change applies to the
    * next datagram; null while the client is being identified (its writes are refused meanwhile).
@@ -379,7 +376,7 @@ export class WingBridgeOsc {
 
     const request = classifyOscRequest(address, message.args);
     // Routed before anything of it goes upstream; a refused or unidentified app reaches no console.
-    const route = this.route(client);
+    const routedConsole = this.route(client);
     switch (request.kind) {
       case "subscribe":
         client.subscription = request.mode;
@@ -388,14 +385,14 @@ export class WingBridgeOsc {
       case "ignore":
         return;
       case "read":
-        if (!route) {
+        if (routedConsole === null) {
           this.stats.dropped += 1;
           return;
         }
         this.forward(client, replyPort === null ? buf : null, { address, args: message.args });
         return;
       case "write": {
-        const reason = route ? this.refusal(request, client, route) : (client.routeError ?? "identifying the device");
+        const reason = routedConsole !== null ? this.refusal(request, client, routedConsole) : (client.routeError ?? "identifying the device");
         if (reason === null) {
           client.writesForwarded += 1;
           this.forward(client, replyPort === null ? buf : null, { address, args: message.args });
@@ -418,7 +415,7 @@ export class WingBridgeOsc {
    * upstream socket is closed, so nothing of the previous console reaches it any more.
    */
   private route(client: ClientState): OscConsoleId | null {
-    const asked = this.opts.routeFor ? transportRouteOf(this.opts.routeFor({ address: client.address, port: client.port })) : routedTo("A");
+    const asked = this.opts.routeFor?.({ address: client.address, port: client.port }) ?? routedTo("A");
     const route = requireConfigured(asked, (consoleId) => Boolean(this.endpoints[consoleId]));
     const next = route.kind === "routed" ? route.console : null;
     if (next !== client.console) {

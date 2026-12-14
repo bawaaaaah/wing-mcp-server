@@ -200,20 +200,6 @@ function statusProfile(route: RouteDecision): string | null | undefined {
   }
 }
 
-/** A RouteDecision in WingBridge.routeFor's legacy shape (`profile` present, undefined, while pending). */
-function toLegacyRoute(route: RouteDecision): BridgeRoute | BridgeRefusal | null {
-  switch (route.kind) {
-    case "identifying":
-      return null;
-    case "refused":
-      return { refuse: route.reason };
-    case "routed":
-      return { console: route.console, profile: statusProfile(route) };
-    default:
-      return assertNever(route);
-  }
-}
-
 function identityKey(client: { address: string; userAgent?: string }): string {
   return `${client.address}|${client.userAgent ?? ""}`;
 }
@@ -268,20 +254,6 @@ function newSide(id: BridgeConsole): ConsoleSide {
     sourcesRetry: null,
     sourcesRetryMs: SOURCES_RETRY_MIN_MS,
   };
-}
-
-/**
- * The legacy shape of a routed RouteDecision (see WingBridge.routeFor): profile null for the global
- * safes, undefined while the policy is pending.
- */
-export interface BridgeRoute {
-  console: BridgeConsole;
-  profile: string | null | undefined;
-}
-
-/** A client no console may serve, and why (never served by the other console instead). */
-export interface BridgeRefusal {
-  refuse: string;
 }
 
 /**
@@ -635,11 +607,6 @@ export class WingBridge {
     }
     const profile = matchProfile(profiles, identity);
     return profile ? routedTo(profile.console, { kind: "profile", id: profile.id }) : routedTo(fallback, POLICY_GLOBAL);
-  }
-
-  /** decideRoute in its legacy shape: null while identifying, `{refuse}`, or `{console, profile}`. Kept until the tests use decideRoute. */
-  routeFor(client: { address: string; userAgent?: string }): BridgeRoute | BridgeRefusal | null {
-    return toLegacyRoute(this.decideRoute(client));
   }
 
   /**
