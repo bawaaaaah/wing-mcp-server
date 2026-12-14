@@ -23,19 +23,50 @@ export function sameSettings(a: WingSyncConfig | WingSyncSettings, b: WingSyncCo
   return canonical({ ...a, enabled: undefined }) === canonical({ ...b, enabled: undefined });
 }
 
+type SettingKey = Exclude<keyof WingSyncConfig, "enabled">;
+
+/** The settings a Save carries, as the tab names them, in the order it shows them. */
+const SETTING_LABELS = {
+  peerHost: "console B's host",
+  peerOscPort: "console B's OSC port",
+  master: "master console",
+  direction: "default direction",
+  scopes: "default scopes",
+  syncAll: "sync all channels and aux",
+  strips: "strips",
+} as const satisfies Record<SettingKey, string>;
+const SETTING_KEYS = Object.keys(SETTING_LABELS) as SettingKey[];
+
+/** A list whose order means nothing, as a set: each item's canonical form, sorted, once. */
+function asSet(items: readonly unknown[]): string {
+  return canonical([...new Set(items.map(canonical))].sort());
+}
+
+/** Whether a setting holds the same value in both: the default scopes and the strips (each one's own scopes too) as sets. */
+function sameSetting(key: SettingKey, a: WingSyncConfig[SettingKey], b: WingSyncConfig[SettingKey]): boolean {
+  if (key === "scopes" && Array.isArray(a) && Array.isArray(b)) return asSet(a) === asSet(b);
+  if (key === "strips" && Array.isArray(a) && Array.isArray(b)) {
+    const strip = (s: unknown): unknown => (s !== null && typeof s === "object" && "scopes" in s && Array.isArray(s.scopes) ? { ...s, scopes: asSet(s.scopes) } : s);
+    return asSet(a.map(strip)) === asSet(b.map(strip));
+  }
+  return canonical(a) === canonical(b);
+}
+
 /**
  * What the page says once its Save is answered, and whether its edits stay on screen. `sent`: the
- * settings sent (no `enabled`); `shownOn`: whether the switch showed sync on then; `answered`: the
- * settings the server saved. The server lays what a Save changes over the settings in force when
- * its turn comes, so the answer differs from what was sent when another change landed first
- * (another client, a tool): the edits then stay, Discard showing the server's version. Sync turned
- * on or off meanwhile is said too: the Save itself never switches it.
+ * settings sent (no `enabled`); `base`: the server's settings the Save was made over (what the
+ * switch showed included); `answered`: the settings the server saved. A setting the Save changed is
+ * the server's now, as it saved it (a host trimmed, its brackets dropped): nothing to compare. One it
+ * left as it was reads otherwise only when another change landed first (another client, a tool, laid
+ * under the Save): the edits then stay, Discard showing the server's version, and the settings are
+ * named. Sync turned on or off meanwhile is said too: the Save itself never switches it.
  */
-export function saveOutcome(sent: WingSyncSettings, shownOn: boolean, answered: WingSyncConfig): { notice: string; keepEdits: boolean } {
-  const switched = answered.enabled === shownOn ? "" : answered.enabled ? " Live sync was turned on meanwhile: it is on." : " Live sync was turned off meanwhile: it is off.";
-  if (sameSettings(sent, answered)) return { notice: `Saved.${switched}`, keepEdits: false };
+export function saveOutcome(sent: WingSyncSettings, base: WingSyncConfig, answered: WingSyncConfig): { notice: string; keepEdits: boolean } {
+  const switched = answered.enabled === base.enabled ? "" : answered.enabled ? " Live sync was turned on meanwhile: it is on." : " Live sync was turned off meanwhile: it is off.";
+  const landed = SETTING_KEYS.filter((key) => sameSetting(key, sent[key], base[key]) && !sameSetting(key, answered[key], base[key]));
+  if (landed.length === 0) return { notice: `Saved.${switched}`, keepEdits: false };
   return {
-    notice: `Saved, but another change landed first: the server's settings differ from your screen, which still shows your edits (Discard shows the server's).${switched}`,
+    notice: `Saved, but another change landed first (${landed.map((key) => SETTING_LABELS[key]).join(", ")}): the server's settings differ from your screen, which still shows your edits (Discard shows the server's).${switched}`,
     keepEdits: true,
   };
 }

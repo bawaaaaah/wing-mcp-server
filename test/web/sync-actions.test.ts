@@ -52,23 +52,47 @@ describe("Sync tab actions: the Save sends the settings without `enabled`", () =
     expect(sameSettings(ON, { ...ON, strips: [{ ...ON.strips[0]!, b: 2 }] })).to.equal(false);
   });
 
+  // saveOutcome(sent, base, answered): `base` is the server's copy the Save was made over.
   it("saveOutcome: answered as sent -> 'Saved.', the edits dropped", () => {
-    expect(saveOutcome(settingsToSave(ON), true, ON)).to.deep.equal({ notice: "Saved.", keepEdits: false });
-    expect(saveOutcome(settingsToSave(OFF), false, OFF)).to.deep.equal({ notice: "Saved.", keepEdits: false });
+    expect(saveOutcome(settingsToSave(ON), ON, ON)).to.deep.equal({ notice: "Saved.", keepEdits: false });
+    expect(saveOutcome(settingsToSave(OFF), OFF, OFF)).to.deep.equal({ notice: "Saved.", keepEdits: false });
+    const edited = { ...ON, peerHost: "10.0.0.3", syncAll: true };
+    expect(saveOutcome(settingsToSave(edited), ON, edited)).to.deep.equal({ notice: "Saved.", keepEdits: false });
   });
 
   it("saveOutcome: sync turned off or on elsewhere meanwhile is said (the Save itself never switches it)", () => {
-    expect(saveOutcome(settingsToSave(ON), true, OFF)).to.deep.equal({ notice: "Saved. Live sync was turned off meanwhile: it is off.", keepEdits: false });
-    expect(saveOutcome(settingsToSave(OFF), false, ON)).to.deep.equal({ notice: "Saved. Live sync was turned on meanwhile: it is on.", keepEdits: false });
+    expect(saveOutcome(settingsToSave(ON), ON, OFF)).to.deep.equal({ notice: "Saved. Live sync was turned off meanwhile: it is off.", keepEdits: false });
+    expect(saveOutcome(settingsToSave(OFF), OFF, ON)).to.deep.equal({ notice: "Saved. Live sync was turned on meanwhile: it is on.", keepEdits: false });
   });
 
-  it("saveOutcome: answered with other settings (another change landed first) -> the edits stay, never just 'Saved.'", () => {
-    const outcome = saveOutcome(settingsToSave(ON), true, { ...ON, peerHost: "10.0.0.9" });
-    expect(outcome.keepEdits).to.equal(true);
-    expect(outcome.notice).to.match(/^Saved, but another change landed first: .*Discard shows the server's\)\.$/);
-    const andOff = saveOutcome(settingsToSave(ON), true, { ...OFF, peerHost: "10.0.0.9" });
+  it("saveOutcome: a field the Save changed is the server's as it saved it (a host trimmed, unbracketed): 'Saved.', the edits dropped", () => {
+    // A trailing space typed: saved trimmed.
+    expect(saveOutcome(settingsToSave({ ...ON, peerHost: "10.0.0.3 " }), ON, { ...ON, peerHost: "10.0.0.3" })).to.deep.equal({ notice: "Saved.", keepEdits: false });
+    // Brackets typed around an IPv6 host saved before IPv6 was refused (a saved one is kept): saved without them.
+    const v6: WingSyncConfig = { ...ON, peerHost: "fe80::1" };
+    expect(saveOutcome(settingsToSave({ ...v6, peerHost: "[fe80::1]" }), v6, v6)).to.deep.equal({ notice: "Saved.", keepEdits: false });
+  });
+
+  it("saveOutcome: lists whose order means nothing (scopes, strips) compare as sets", () => {
+    const two: WingSyncConfig = { ...ON, strips: [...ON.strips, { kind: "ch", a: 2, direction: "inherit", scopes: ["mute", "fader"] }] };
+    const reordered: WingSyncConfig = { ...two, scopes: ["dyn", "eq"], strips: [{ kind: "ch", a: 2, direction: "inherit", scopes: ["fader", "mute"] }, two.strips[0]!] };
+    // Reordered by the page: no change, nothing landed meanwhile.
+    expect(saveOutcome(settingsToSave(reordered), two, two)).to.deep.equal({ notice: "Saved.", keepEdits: false });
+    // Left as they were, answered in another order: the same settings.
+    expect(saveOutcome(settingsToSave(two), two, reordered)).to.deep.equal({ notice: "Saved.", keepEdits: false });
+  });
+
+  it("saveOutcome: a field the Save left as it was, answered otherwise (another change landed first) -> the edits stay, the field named", () => {
+    const sent = settingsToSave({ ...ON, peerHost: "10.0.0.3" }); // the Save changed the host only
+    const outcome = saveOutcome(sent, ON, { ...ON, peerHost: "10.0.0.3", scopes: ["eq"], syncAll: true });
+    expect(outcome).to.deep.equal({
+      notice:
+        "Saved, but another change landed first (default scopes, sync all channels and aux): the server's settings differ from your screen, which still shows your edits (Discard shows the server's).",
+      keepEdits: true,
+    });
+    const andOff = saveOutcome(settingsToSave(ON), ON, { ...OFF, peerHost: "10.0.0.9" });
     expect(andOff.keepEdits).to.equal(true);
-    expect(andOff.notice).to.match(/ Live sync was turned off meanwhile: it is off\.$/);
+    expect(andOff.notice).to.match(/^Saved, but another change landed first \(console B's host\): .* Live sync was turned off meanwhile: it is off\.$/);
   });
 });
 

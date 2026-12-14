@@ -299,8 +299,9 @@ export function WingSyncTab(): JSX.Element {
     abandonedRef.current = false;
     saveFailedRef.current = false;
     // The settings without `enabled`: the server keeps sync as it is when the Save lands (an ON or an
-    // OFF landed since this page read it included), and the switch alone turns it on or off.
-    const shownOn = saved.enabled;
+    // OFF landed since this page read it included), and the switch alone turns it on or off. `base`: the
+    // server's settings it is made over, to tell what it changed from what changed elsewhere meanwhile.
+    const base = latestConfig() ?? saved;
     const offsBefore = offsSentRef.current;
     const sent = settingsToSave(draft);
     const run = persist(save, sent, riskySyncChanges(saved, draft), { title: "Change a running sync?", confirmLabel: "Save changes" });
@@ -312,7 +313,7 @@ export function WingSyncTab(): JSX.Element {
       savingRef.current = null;
     }
     if (!answered) return;
-    const outcome = saveOutcome(sent, shownOn, answered);
+    const outcome = saveOutcome(sent, base, answered);
     // Edits typed while the save was in flight stay: only an exact match with what was sent is dropped. Another
     // change that landed first made the server's settings differ from the screen: the edits stay as well.
     if (!outcome.keepEdits) setEdits((current) => (current !== null && !sameSettings(current, sent) ? current : null));
