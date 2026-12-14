@@ -152,7 +152,11 @@ The tools and the route do not take the same shape:
   changes them replaces the whole list, so a strip saved meanwhile (by `wing_sync_strip_set`,
   another tab) is dropped; to keep it, send a list read after it was saved. `wing_sync_strip_set`
   changes its one strip (a strip another call saved meanwhile is kept), and turning sync off turns
-  off whatever is in force then (an ON saved after the OFF was sent included).
+  off whatever is in force then (an ON saved after the OFF was sent included). Which copy a body
+  was built from is not known, though: one built before an OFF and arriving after it lands (the
+  whole settings with `"enabled": true`, or a plugin config with sync on, see below) turns sync
+  back on outside show mode (in show mode, only with `confirm: true`, which only this route takes).
+  A revision check (an ETag sent back with `If-Match`) is the real fix; it is not done.
 
 ### Show mode
 
@@ -247,8 +251,9 @@ landed first) says so.
   settings then in force. The strips are one setting: a body that changes them replaces the whole
   list, a strip saved meanwhile included. Fields are compared as the config reads them, defaults
   filled in, so a strip sent without its defaults is as it was. A body built from an older copy
-  of the config puts back what was saved since (see the note in
-  [configuration.md](configuration.md#pluginswing)).
+  of the config puts back what was saved since, an OFF included (sync back on, outside show mode):
+  see the note in [configuration.md](configuration.md#pluginswing); there is no revision check
+  (`If-Match`) yet.
 
 ## Loop guard
 
