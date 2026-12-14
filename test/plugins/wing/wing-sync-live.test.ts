@@ -8,6 +8,8 @@ import { parseStoredWingConfig, WingSyncConfigSchema, type WingConfig, type Wing
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import {
   SYNC_ECHO_SETTLE_MS,
+  SYNC_META_CACHE_MAX,
+  syncMetaCacheSize,
   SYNC_IN_FLIGHT_MAX_MS,
   SYNC_REACTION_HOLD_MS,
   SYNC_TRIPPED_MEMORY_MS,
@@ -1894,5 +1896,28 @@ describe("wing sync: what attach() and stop() forget (characterization)", () => 
     status = await engine.status({ compare: false });
     expect(status.consoles).to.deep.equal({ A: ALL_FALSE, B: ALL_FALSE });
     expect([writes, errors]).to.deep.equal([[], []]);
+  });
+});
+
+describe("wing sync: memories are bounded", () => {
+  it("known keeps at most maxKnownPaths per console, newest first, and the engine keeps working", async () => {
+    const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 8 });
+    for (let n = 1; n <= 40; n++) A.push(`/ch/${n}/fdr`, -n);
+    const known = (engine as unknown as { sides: { A: { known: Map<string, unknown> } } }).sides.A.known;
+    expect(known.size).to.equal(8);
+    expect([...known.keys()].at(-1)).to.equal("/ch/40/fdr");
+    B.operator("/ch/1/fdr", -20);
+    await wait(30);
+    expect(A.state.get("/ch/1/fdr"), "sync still carries after eviction").to.equal(-20);
+    engine.stop();
+  });
+
+  it("the catalog memo stops growing at SYNC_META_CACHE_MAX distinct templates", () => {
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    for (let i = 0; i < SYNC_META_CACHE_MAX + 500; i++) {
+      const name = `q${letters[i % 26]}${letters[Math.floor(i / 26) % 26]}${letters[Math.floor(i / 676) % 26]}${letters[Math.floor(i / 17576)]}`;
+      syncValuesEqual("a", "b", `/ch/1/${name}`);
+    }
+    expect(syncMetaCacheSize()).to.be.greaterThan(1000).and.at.most(SYNC_META_CACHE_MAX);
   });
 });

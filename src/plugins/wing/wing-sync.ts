@@ -206,15 +206,38 @@ export const stripBase = (kind: SyncStripKind, index: number): string => `/${kin
 
 /** `findParamMeta` of a path's template, memoised: the catalog is searched linearly, and every push asks. */
 const metaCache = new Map<string, WingParamMeta | null>();
+/** The memo's size cap: the catalog is far smaller, so only invented paths ever reach it. */
+export const SYNC_META_CACHE_MAX = 4096;
+/** How many templates the memo holds right now (for tests). */
+export const syncMetaCacheSize = (): number => metaCache.size;
 function metaOf(path: string): WingParamMeta | undefined {
   const template = pathToTemplate(path);
   let meta = metaCache.get(template);
   if (meta === undefined) {
     meta = findParamMeta(template) ?? null;
-    metaCache.set(template, meta);
+    setBounded(metaCache, template, meta, SYNC_META_CACHE_MAX);
   }
   return meta ?? undefined;
 }
+
+/**
+ * `map.set` that keeps the map at `max` entries or fewer: the key moves to the newest position and
+ * the oldest ones (insertion order) are dropped. Every map it guards is a memory of something that
+ * can be learnt again (a catalog lookup, a value the console holds), so a dropped entry only costs
+ * that.
+ */
+function setBounded<V>(map: Map<string, V>, key: string, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next();
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
+}
+
+/** Distinct paths one console's `known` map remembers before the oldest are dropped. */
+export const SYNC_KNOWN_MAX = 20_000;
 
 /**
  * A parameter the catalog says is text (a name, a model, a choice): compared as strings, never read
@@ -530,6 +553,8 @@ export interface WingSyncStatus {
 export interface WingSyncEngineOptions {
   /** How long changes to one strip are gathered before being written. Default 30 ms. */
   debounceMs?: number;
+  /** Paths per console whose last known value is remembered (oldest dropped first). Default SYNC_KNOWN_MAX. */
+  maxKnownPaths?: number;
   /** How long, after its ack, a written value is recognised as our own echo. Default 800 ms. */
   echoWindowMs?: number;
   /** How long a write that threw (timeout, socket) stays an echo candidate. Default 3000 ms. */
@@ -926,6 +951,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   /** Set by stop(): a write still in flight then must not report or publish anything. */
   private stopped = false;
   private readonly debounceMs: number;
+  private readonly maxKnownPaths: number;
   private readonly echoWindowMs: number;
   private readonly uncertainEchoMs: number;
   private readonly loopLimit: number;
@@ -938,6 +964,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   constructor(opts: WingSyncEngineOptions = {}) {
     super();
     this.debounceMs = opts.debounceMs ?? 30;
+    this.maxKnownPaths = Math.max(1, opts.maxKnownPaths ?? SYNC_KNOWN_MAX);
     this.echoWindowMs = opts.echoWindowMs ?? 800;
     this.uncertainEchoMs = opts.uncertainEchoMs ?? 3000;
     this.loopLimit = opts.loopLimit ?? 6;
@@ -1164,7 +1191,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     // Stored, a late echo would make the next write of that value be skipped as matching
     // (regression: mute 1, 0, 1 40 ms apart, echoes 60 ms after the ack, left B on 0 unflagged).
     if (((verdict === "stored" || verdict === "maybe") && pushed.inFlight) || verdict === "ambiguous") state.known.delete(change.path);
-    else state.known.set(change.path, change.value);
+    else setBounded(state.known, change.path, change.value, this.maxKnownPaths);
     const deferredId = `${side}|${change.path}`;
     if (verdict === "echo" && pushed.lagMs !== undefined) state.lastEcho = { lagMs: Math.round(pushed.lagMs), beforeAck: !!pushed.beforeAck };
     if (verdict === "echo" && pushed.prompt && isContinuous(change.path, change.value)) {
@@ -2154,7 +2181,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         // Something else was pushed while it was in flight: whether the console applied it before
         // or after our write is not known, so neither value is assumed (no write is skipped on it).
         state.known.delete(path);
-      } else if (!consumed) state.known.set(path, entry.value);
+      } else if (!consumed) setBounded(state.known, path, entry.value, this.maxKnownPaths);
     }
     if (remembered.length > 0) this.scheduleWeigh(target, now + SYNC_UNANSWERED_MS + 1);
   }
