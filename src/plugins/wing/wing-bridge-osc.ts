@@ -8,7 +8,7 @@ import { joinNodePath } from "./wing-osc-client.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { splitTopLevelAssignments } from "./wing-value-codec.js";
 import type { ConsoleId } from "./wing-config.js";
-import { invalidRouteRefusal, providedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
+import { invalidRouteRefusal, providedRoute, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
 
 export type BridgeSubscriptionMode = "/*s" | "/*S";
@@ -476,8 +476,17 @@ export class WingBridgeOsc {
    */
   private route(client: ClientState): OscConsoleId | null {
     // Without routeFor, console A; with it, only what it says: nothing it returns falls back to A.
-    const asked = this.opts.routeFor ? providedRoute(this.opts.routeFor({ address: client.address, port: client.port })) : routedTo("A");
-    const route = requireConfigured(asked, (consoleId) => Boolean(this.endpoints[consoleId]));
+    let asked: TransportRoute;
+    try {
+      const provided = this.opts.routeFor ? this.opts.routeFor({ address: client.address, port: client.port }) : routedTo("A");
+      // Nullish is held as identifying (fail closed), but shown: it is a lookup that found nothing.
+      if (provided === null || provided === undefined) this.lastError = `${client.address}:${client.port}: no route given (${String(provided)}): held as identifying`;
+      asked = providedRoute(provided);
+    } catch (err) {
+      asked = refusedRoute(`route lookup failed: ${errorMessage(err)}`);
+    }
+    // Only A and B have an endpoint slot (requireConfigured asks about nothing else).
+    const route = requireConfigured(asked, (consoleId) => Object.hasOwn(this.endpoints, consoleId) && this.endpoints[consoleId] !== null);
     let next: OscConsoleId | null;
     let refusal: string | null;
     switch (route.kind) {
@@ -517,7 +526,17 @@ export class WingBridgeOsc {
    * at its next message.
    */
   recheckRoutes(): void {
-    for (const client of this.clients.values()) this.route(client);
+    for (const client of this.clients.values()) {
+      try {
+        this.route(client);
+      } catch (err) {
+        // Never out of the loop: this app reaches no console until its next message routes it.
+        this.closeUpstream(client);
+        client.console = null;
+        client.routeError = `route could not be checked again: ${errorMessage(err)}`;
+        this.lastError = `${client.address}:${client.port}: ${client.routeError}`;
+      }
+    }
   }
 
   private refusal(request: Extract<OscRequestKind, { kind: "write" }>, client: { address: string }, console: OscConsoleId): string | null {

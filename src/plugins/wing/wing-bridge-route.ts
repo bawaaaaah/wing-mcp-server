@@ -5,7 +5,7 @@
 // `routed` decision whose policy is `global` or `profile` lets a write through, and a value of no
 // known kind at run time (a cast, a test double, plain JS) is refused, never served.
 
-import { unconfiguredConsoleRefusal, type ConsoleId } from "./wing-config.js";
+import { CONSOLE_IDS, unconfiguredConsoleRefusal, type ConsoleId } from "./wing-config.js";
 
 /** Which safes judge a routed client's writes. */
 export type RoutePolicy =
@@ -56,22 +56,58 @@ export function providedRoute(route: TransportRoute | null | undefined): Transpo
   return route ?? ROUTE_IDENTIFYING;
 }
 
+/**
+ * What a provided `routeFor` returned, for a client already tied to a console (a recheck): nullish
+ * is refused, not held. "Identifying" keeps a bound client where it is, and a lookup that found
+ * nothing for it is no reason to keep serving it.
+ */
+export function providedRouteForBound(route: TransportRoute | null | undefined): TransportRoute {
+  return route ?? refusedRoute(invalidRouteRefusal(route));
+}
+
 /** Why a route of no known kind is refused (the default branch of a transport's switch). */
 export function invalidRouteRefusal(route: unknown): string {
   return `invalid route ${describeValue(route)}: refused, never served by a console`;
 }
 
+/** The longest description of a value put in a refusal (it is shown in the status and logs). */
+const MAX_DESCRIBED_LENGTH = 200;
+
+/** `value` as text for a message: JSON when it can be, bounded, and never throwing. */
 function describeValue(value: unknown): string {
+  let text: string;
   try {
-    return JSON.stringify(value) ?? String(value);
+    text = JSON.stringify(value) ?? String(value);
   } catch {
-    return String(value);
+    try {
+      text = String(value);
+    } catch {
+      // A value with no usable toString (Object.create(null), a throwing proxy).
+      text = "[a value that cannot be shown]";
+    }
   }
+  return text.length > MAX_DESCRIBED_LENGTH ? `${text.slice(0, MAX_DESCRIBED_LENGTH)}...` : text;
 }
 
-/** A route to a console that has no endpoint is a refusal, never the other console. */
+/**
+ * True for "A" and "B" only: never a key every object has ("constructor", "__proto__", "toString"),
+ * so a console id read from outside the type system cannot reach a prototype member.
+ */
+export function isConsoleId(value: unknown): value is ConsoleId {
+  return (CONSOLE_IDS as readonly unknown[]).includes(value);
+}
+
+/**
+ * A route to a console that has no endpoint is a refusal, never the other console. A console that is
+ * neither A nor B (a cast, plain JS) has none: `configured` is asked only about A and B.
+ */
 export function requireConfigured(route: TransportRoute, configured: (consoleId: ConsoleId) => boolean): TransportRoute {
-  return route.kind === "routed" && !configured(route.console) ? refusedRoute(unconfiguredConsoleRefusal(route.console)) : route;
+  if (route.kind !== "routed") return route;
+  const consoleId: unknown = route.console;
+  if (!isConsoleId(consoleId)) {
+    return refusedRoute(typeof consoleId === "string" ? unconfiguredConsoleRefusal(consoleId.slice(0, 40) as ConsoleId) : invalidRouteRefusal(route));
+  }
+  return configured(consoleId) ? route : refusedRoute(unconfiguredConsoleRefusal(consoleId));
 }
 
 /**

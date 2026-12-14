@@ -15,7 +15,9 @@ import {
   POLICY_PENDING,
   ROUTE_IDENTIFYING,
   assertNever,
+  invalidRouteRefusal,
   refusedRoute,
+  requireConfigured,
   routedTo,
   type RouteDecision,
   type TransportRoute,
@@ -300,6 +302,63 @@ describe("Bridge route decision (characterization)", () => {
     expect(bridge.policyFor(CLIENT, "A")).to.equal(null);
   });
 
+  // A console id that is neither A nor B (a cast, plain JS) — "C", or a key every object has — has
+  // no side and no policy: nothing is read off a prototype member, nothing throws.
+  const ALIEN_CONSOLES = ["C", "constructor", "__proto__", "toString", "hasOwnProperty"];
+
+  it("a routed decision to a console that is neither A nor B: no policy, and policyFor does not throw", async () => {
+    await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { ip: CLIENT.address } })] }));
+    for (const consoleId of ALIEN_CONSOLES) {
+      for (const policy of [POLICY_GLOBAL, { kind: "profile", id: "mon" }, POLICY_PENDING]) {
+        const decision = { kind: "routed", console: consoleId, policy } as unknown as RouteDecision;
+        Object.assign(bridge, { decideRoute: () => decision });
+        const what = `${consoleId} ${JSON.stringify(policy)}`;
+        expect(() => bridge.policyFor(CLIENT), what).not.to.throw();
+        expect(bridge.policyFor(CLIENT), what).to.equal(null);
+        expect(bridge.policyFor(CLIENT, consoleId as BridgeConsole), what).to.equal(null);
+        expect(bridge.policyFor(CLIENT, "A"), what).to.equal(null);
+      }
+    }
+  });
+
+  it("the native status: a tablet routed to a console that is neither A nor B is not configured", async () => {
+    await bridge.configure(settings());
+    connectFakes();
+    for (const consoleId of ALIEN_CONSOLES) {
+      Object.assign(bridge, { decideRoute: () => routedTo(consoleId as BridgeConsole, POLICY_GLOBAL) });
+      const native = bridge.getStatus().clients.find((c) => c.transport === "native");
+      expect(native?.routeError, consoleId).to.equal(`routed to console ${consoleId}, which is not configured`);
+    }
+  });
+
+  it("the native walk targets of a console that is neither A nor B: none, and nothing throws", async () => {
+    await bridge.configure(settings({ enabled: true, native: true, bindAddress: "127.0.0.1" }));
+    const native = (bridge as unknown as { native: WingNativeProxy | null }).native;
+    try {
+      expect(native, "native proxy").to.not.equal(null);
+      const { safety } = (native as unknown as { opts: { safety: NativeSafety } }).opts;
+      expect(safety.walkTargets("A")).to.be.an("array");
+      for (const consoleId of ALIEN_CONSOLES) {
+        expect(() => safety.walkTargets(consoleId as BridgeConsole), consoleId).not.to.throw();
+        expect(safety.walkTargets(consoleId as BridgeConsole), consoleId).to.deep.equal([]);
+      }
+    } finally {
+      // The afterEach drops the bridge's transports before closing it: this one is real, stop it here.
+      await native?.stop();
+    }
+  });
+
+  it("the status of a client whose routed decision has no policy, or one of an unknown kind: profile not known, nothing throws", async () => {
+    await bridge.configure(settings());
+    connectFakes();
+    for (const policy of [undefined, null, { kind: "quarantined" }]) {
+      Object.assign(bridge, { decideRoute: () => ({ kind: "routed", console: "A", policy }) });
+      let clients: ReturnType<WingBridge["getStatus"]>["clients"] = [];
+      expect(() => (clients = bridge.getStatus().clients), JSON.stringify(policy)).not.to.throw();
+      for (const client of clients) expect(client.identity?.profile, `${client.transport} ${JSON.stringify(policy)}`).to.equal(undefined);
+    }
+  });
+
   it("S7: profiles, none matches: the default console, the global safes", async () => {
     await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { ip: "10.0.0.99" }, console: "B" })] }));
     connectFakes();
@@ -419,6 +478,43 @@ describe("Route contract (fail closed)", () => {
     expect(routedTo("A")).not.to.have.property("policy");
   });
 
+  it("requireConfigured asks only about A and B: any other console is refused, whatever `configured` says", () => {
+    const asked: unknown[] = [];
+    const yes = (consoleId: BridgeConsole) => {
+      asked.push(consoleId);
+      return true;
+    };
+    for (const consoleId of ["C", "constructor", "__proto__", "toString", "hasOwnProperty", ""]) {
+      expect(requireConfigured(routedTo(consoleId as BridgeConsole), yes), consoleId).to.deep.equal(refusedRoute(`routed to console ${consoleId}, which is not configured`));
+    }
+    expect(requireConfigured({ kind: "routed", console: 7 } as unknown as TransportRoute, yes)).to.deep.equal(refusedRoute(invalidRouteRefusal({ kind: "routed", console: 7 })));
+    expect(asked).to.deep.equal([]);
+    expect(requireConfigured(routedTo("A"), yes)).to.deep.equal(routedTo("A"));
+    expect(requireConfigured(routedTo("B"), () => false)).to.deep.equal(refusedRoute(B_NOT_CONFIGURED));
+    expect(asked).to.deep.equal(["A"]);
+  });
+
+  it("an invalid route is described in 200 characters at most, and describing one never throws", () => {
+    const long = invalidRouteRefusal({ kind: "x".repeat(5000) });
+    expect(long).to.match(/^invalid route \{"kind":"x+\.\.\.: refused, never served by a console$/);
+    expect(long.length).to.be.at.most(260);
+    // No toJSON, no toString: JSON throws (a cycle), String throws (no prototype).
+    const bare = Object.create(null) as Record<string, unknown>;
+    bare.self = bare;
+    expect(() => invalidRouteRefusal(bare)).not.to.throw();
+    expect(invalidRouteRefusal(bare)).to.equal("invalid route [a value that cannot be shown]: refused, never served by a console");
+    const hostile = {
+      toJSON: () => {
+        throw new Error("no JSON");
+      },
+      toString: () => {
+        throw new Error("no string");
+      },
+    };
+    expect(() => invalidRouteRefusal(hostile)).not.to.throw();
+    expect(invalidRouteRefusal("y".repeat(5000)).length).to.be.at.most(260);
+  });
+
   it("assertNever names what was unexpected, a route or anything else", () => {
     expect(() => assertNever({ kind: "quarantined" } as never)).to.throw('unexpected value: {"kind":"quarantined"}');
     expect(() => assertNever({ kind: "quarantined" } as never, "route policy")).to.throw('unexpected route policy: {"kind":"quarantined"}');
@@ -433,14 +529,18 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
     ["null", null],
     ["undefined", undefined],
   ];
-  const MALFORMED: [string, unknown][] = [
-    ["an unknown kind", { kind: "quarantined" }],
-    ["the legacy {console} shape", { console: "B" }],
-    ["the legacy {refuse} shape", { refuse: "no" }],
-    ["a string", "B"],
-    ["routed to an unknown console", { kind: "routed", console: "C" }],
-  ];
   const INVALID = /^invalid route /;
+  const notConfigured = (consoleId: string) => new RegExp(`^routed to console ${consoleId}, which is not configured$`);
+  // A console that is neither A nor B, a prototype key included: no endpoint, refused, never served.
+  const MALFORMED: [string, unknown, RegExp][] = [
+    ["an unknown kind", { kind: "quarantined" }, INVALID],
+    ["the legacy {console} shape", { console: "B" }, INVALID],
+    ["the legacy {refuse} shape", { refuse: "no" }, INVALID],
+    ["a string", "B", INVALID],
+    ...["C", "constructor", "__proto__", "toString", "hasOwnProperty"].map(
+      (consoleId): [string, unknown, RegExp] => [`routed to console "${consoleId}"`, { kind: "routed", console: consoleId }, notConfigured(consoleId)],
+    ),
+  ];
 
   describe("OSC", () => {
     async function udp(): Promise<{ sock: dgram.Socket; port: number; got: string[] }> {
@@ -457,6 +557,42 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
       return { sock, port: (sock.address() as { port: number }).port, got };
     }
     const msg = (address: string, args: OscArgument[] = []) => Buffer.from(osc.writeMessage({ address, args }, { metadata: true }));
+
+    it("recheckRoutes: a lookup that throws refuses each app in turn, the loop goes on, nothing reaches a console", async () => {
+      const A = await udp();
+      const apps = [await udp(), await udp()];
+      let failing = false;
+      const bridge = new WingBridgeOsc({
+        port: 0,
+        bindAddress: "127.0.0.1",
+        consoleHost: "127.0.0.1",
+        consolePort: A.port,
+        peer: null,
+        snapBackDelayMs: 10,
+        routeFor: () => {
+          if (failing) throw new Error("lookup broke");
+          return routedTo("A");
+        },
+        getPolicy: () => emptyPolicy,
+      });
+      await bridge.start();
+      try {
+        for (const app of apps) app.sock.send(msg("/ch/2/name"), bridge.port, "127.0.0.1");
+        await waitFor(() => A.got.length === 2, 1000, "both apps reach console A");
+        failing = true;
+        expect(() => bridge.recheckRoutes()).not.to.throw();
+        const clients = bridge.getClients();
+        expect(clients).to.have.length(2);
+        for (const client of clients) expect(client).to.deep.include({ console: null, routeError: "route lookup failed: lookup broke" });
+        expect(bridge.getStats()).to.deep.include({ upstreamSockets: 0 });
+        for (const app of apps) app.sock.send(msg("/ch/3/fdr", [{ type: "f", value: -9 }]), bridge.port, "127.0.0.1");
+        await sleep(100);
+        expect(A.got).to.deep.equal(["/ch/2/name", "/ch/2/name"]);
+      } finally {
+        await bridge.close();
+        for (const s of [A, ...apps]) s.sock.close();
+      }
+    });
 
     /** A read and a write from one app: what reached console A or B, the refusal, the client's state. */
     async function run(value: unknown) {
@@ -493,18 +629,19 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
     }
 
     for (const [label, value] of NULLISH) {
-      it(`routeFor returning ${label}: held as identifying, nothing reaches console A or B`, async () => {
+      it(`routeFor returning ${label}: held as identifying, nothing reaches console A or B, and the lookup is shown`, async () => {
         const seen = await run(value);
         expect(seen.blocked).to.deep.include({ console: null, path: "/ch/3/fdr", reason: "identifying the device" });
         expect(seen.client).to.deep.include({ console: null, routeError: null });
+        expect(seen.lastError).to.match(new RegExp(`: no route given \\(${label}\\): held as identifying$`));
       });
     }
 
-    for (const [label, value] of MALFORMED) {
+    for (const [label, value, expected] of MALFORMED) {
       it(`routeFor returning ${label}: refused, nothing reaches console A or B`, async () => {
         const seen = await run(value);
         expect(seen.blocked).to.deep.include({ console: null, path: "/ch/3/fdr" });
-        expect(seen.blocked?.reason).to.match(label === "routed to an unknown console" ? /^routed to console C, which is not configured$/ : INVALID);
+        expect(seen.blocked?.reason).to.match(expected);
         expect(seen.client).to.deep.include({ console: null, routeError: seen.blocked?.reason });
         expect(seen.lastError).to.match(new RegExp(`: ${seen.blocked?.reason.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
       });
@@ -567,7 +704,7 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
       });
     }
 
-    for (const [label, value] of MALFORMED) {
+    for (const [label, value, expected] of MALFORMED) {
       it(`routeFor returning ${label}: let go at once; no console is opened, the write reaches none`, async () => {
         route = value;
         const t = await tablet();
@@ -575,9 +712,43 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
         await waitFor(() => t.closed, 2000, "tablet let go");
         nothingReachedAConsole();
         expect(proxy.blocked[0]).to.deep.include({ session: true, console: null });
-        expect(proxy.blocked[0]?.reason).to.match(label === "routed to an unknown console" ? /^routed to console C, which is not configured$/ : INVALID);
+        expect(proxy.blocked[0]?.reason).to.match(expected);
       });
     }
+
+    for (const [label, value] of NULLISH) {
+      it(`recheckRoutes: a bound tablet whose route turns ${label} is let go, not kept`, async () => {
+        route = routedTo("A");
+        const t = await tablet();
+        await waitFor(() => proxy.getStatus().sessions[0]?.console === "A", 2000, "tablet routed to A");
+        route = value;
+        expect(() => proxy.recheckRoutes()).not.to.throw();
+        await waitFor(() => t.closed, 2000, "tablet let go");
+        await waitFor(() => proxy.getStatus().sessions.length === 0, 2000, "session gone");
+        expect(proxy.getStatus().consoles.A.sessions).to.equal(0);
+        expect(proxy.blocked).to.have.length(1);
+        expect(proxy.blocked[0]).to.deep.include({ session: true, console: "A" });
+        expect(proxy.blocked[0]?.reason).to.match(INVALID);
+      });
+    }
+
+    it("recheckRoutes: a lookup that throws lets go of each bound tablet, the loop goes on to the next", async () => {
+      route = routedTo("A");
+      const first = await tablet();
+      const second = await tablet();
+      await waitFor(() => proxy.getStatus().sessions.filter((s) => s.console === "A").length === 2, 2000, "both tablets routed to A");
+      route = undefined;
+      Object.assign((proxy as unknown as { opts: { safety: NativeSafety } }).opts.safety, {
+        routeFor: () => {
+          throw new Error("lookup broke");
+        },
+      });
+      expect(() => proxy.recheckRoutes()).not.to.throw();
+      await waitFor(() => first.closed && second.closed, 2000, "both tablets let go");
+      await waitFor(() => proxy.getStatus().sessions.length === 0, 2000, "sessions gone");
+      expect(proxy.getStatus().consoles.A.sessions).to.equal(0);
+      expect(proxy.blocked.map((b) => b.reason)).to.deep.equal(["route lookup failed: lookup broke", "route lookup failed: lookup broke"]);
+    });
 
     it("recheckRoutes: a bound tablet whose route goes back to identifying is kept, not let go", async () => {
       route = routedTo("A");
@@ -605,6 +776,8 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
         expect(entry).to.deep.include({ session: true, console: "A" });
         expect(entry.reason).to.match(INVALID);
       }
+      await waitFor(() => proxy.getStatus().sessions.length === 0, 2000, "sessions gone");
+      expect(proxy.getStatus().consoles.A.sessions).to.equal(0);
     });
   });
 });

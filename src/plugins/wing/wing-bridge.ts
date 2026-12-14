@@ -12,6 +12,7 @@ import {
   ROUTE_IDENTIFYING,
   assertNever,
   invalidRouteRefusal,
+  isConsoleId,
   refusedRoute,
   requireConfigured,
   routedTo,
@@ -205,17 +206,22 @@ function statusProfile(route: RouteDecision): string | null | undefined {
       return undefined;
     case "refused":
       return null;
-    case "routed":
-      switch (route.policy.kind) {
+    case "routed": {
+      // A routed decision built without a policy (plain JS, a cast) is shown as pending, never thrown.
+      const policy = route.policy as RoutePolicy | null | undefined;
+      switch (policy?.kind) {
+        case undefined:
         case "pending":
           return undefined;
         case "global":
           return null;
         case "profile":
-          return route.policy.id;
+          return policy.id;
         default:
-          return assertNever(route.policy, "route policy");
+          exhaustive(policy);
+          return undefined;
       }
+    }
     default:
       return assertNever(route, "route");
   }
@@ -659,6 +665,8 @@ export class WingBridge {
   private routedPolicy(consoleId: BridgeConsole, policy: RoutePolicy): ClientPolicy | null {
     // A routed decision built without a policy (plain JS, a cast) has none to read: no policy.
     const given = policy as RoutePolicy | undefined | null;
+    // A console that is neither A nor B (a cast, plain JS, a prototype key) has no side: no policy.
+    if (!isConsoleId(consoleId)) return null;
     const side = this.sides[consoleId];
     switch (given?.kind) {
       case undefined:
@@ -886,8 +894,9 @@ export class WingBridge {
   /** Why a native tablet not tied to a console is held: being identified, or its console is not configured. */
   private nativeRouteError(session: { address: string; userAgent: string | null }): string | null {
     const decided = this.decideRoute({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
-    // The transports' rule, from this side: a console with no endpoint refuses (A always has one here).
-    const route = requireConfigured(decided, (consoleId) => consoleId !== "B" || Boolean(this.settings?.peerHost));
+    // The transports' rule, from this side: a console with no endpoint refuses (A always has one here,
+    // B once it has an address; requireConfigured refuses any other id before asking).
+    const route = requireConfigured(decided, (consoleId) => consoleId === "A" || (consoleId === "B" && Boolean(this.settings?.peerHost)));
     switch (route.kind) {
       case "identifying":
       case "routed":
@@ -1001,6 +1010,7 @@ export class WingBridge {
         routeFor: (client) => this.decideRoute(client),
         isKnown: (client) => this.isKnownDevice(client),
         walkTargets: (consoleId) => {
+          if (!isConsoleId(consoleId)) return [];
           const side = this.sides[consoleId];
           return [...new Set([side.globalPolicy, ...side.profilePolicies.values()].flatMap((policy) => policy.walkPatterns()))];
         },

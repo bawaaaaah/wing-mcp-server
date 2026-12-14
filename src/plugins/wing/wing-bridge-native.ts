@@ -40,7 +40,7 @@ import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
 import { truncateUserAgent } from "./wing-bridge-identity.js";
 import type { ConsoleId } from "./wing-config.js";
-import { invalidRouteRefusal, providedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
+import { invalidRouteRefusal, providedRoute, providedRouteForBound, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
 
 const METER_CHANNEL_ID = 3;
@@ -1266,38 +1266,59 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     // Connected or idle: a lane whose map was built for another address starts afresh.
     for (const lane of Object.values(this.lanes)) lane.checkEndpoint();
     for (const session of [...this.sessions]) {
-      if (!session.lane) continue;
-      const route = this.routeOf(session);
-      switch (route.kind) {
-        case "identifying":
-          break;
-        case "refused":
-          this.noteSessionError(session, route.reason);
-          session.close();
-          break;
-        case "routed":
-          if (route.console !== session.lane.consoleId) {
-            this.noteSessionError(session, `now routed to console ${route.console}: disconnected so it reconnects there`);
-            session.close();
-          }
-          break;
-        default:
-          // A route of no known kind (a cast, plain JS): this tablet is let go (fail closed), and the
-          // loop goes on to the next one rather than throwing out of it.
-          exhaustive(route);
-          this.noteSessionError(session, invalidRouteRefusal(route));
-          session.close();
+      const lane = session.lane;
+      if (!lane) continue;
+      try {
+        this.recheckRoute(session, lane);
+      } catch (err) {
+        // Whatever went wrong for this tablet: it is let go, and the loop goes on to the next one.
+        this.noteSessionError(session, `route could not be checked again: ${errorMessage(err)}`);
+        session.close();
       }
     }
   }
 
-  /** The tablet's route; one to a console with no address is refused, never sent to the other console. */
-  private routeOf(session: NativeSession): TransportRoute {
+  /** One tablet tied to `lane`, routed again: kept, or let go (refused, or now routed elsewhere). */
+  private recheckRoute(session: NativeSession, lane: ConsoleLane): void {
+    // Already tied to a console: a lookup that finds nothing lets it go (see providedRouteForBound).
+    const route = this.routeOf(session, true);
+    switch (route.kind) {
+      case "identifying":
+        break;
+      case "refused":
+        this.noteSessionError(session, route.reason);
+        session.close();
+        break;
+      case "routed":
+        if (route.console !== lane.consoleId) {
+          this.noteSessionError(session, `now routed to console ${route.console}: disconnected so it reconnects there`);
+          session.close();
+        }
+        break;
+      default:
+        // A route of no known kind (a cast, plain JS): this tablet is let go (fail closed).
+        exhaustive(route);
+        this.noteSessionError(session, invalidRouteRefusal(route));
+        session.close();
+    }
+  }
+
+  /**
+   * The tablet's route; one to a console with no address is refused, never sent to the other
+   * console. `bound`: the tablet is already tied to a console (a recheck), so a nullish route lets
+   * it go rather than holding it. A lookup that throws refuses it, never thrown from here.
+   */
+  private routeOf(session: NativeSession, bound = false): TransportRoute {
     // Without routeFor, console A; with it, only what it says: nothing it returns falls back to A.
     const { safety } = this.opts;
-    const route = safety.routeFor ? providedRoute(safety.routeFor(session.client)) : routedTo("A");
-    // A console with no lane (a cast, plain JS) is not configured either: refused, not a TypeError.
-    return requireConfigured(route, (consoleId) => (this.lanes[consoleId] as ConsoleLane | undefined)?.endpointKey() != null);
+    let route: TransportRoute;
+    try {
+      route = safety.routeFor ? (bound ? providedRouteForBound : providedRoute)(safety.routeFor(session.client)) : routedTo("A");
+    } catch (err) {
+      return refusedRoute(`route lookup failed: ${errorMessage(err)}`);
+    }
+    // Only A and B have a lane (requireConfigured asks about nothing else).
+    return requireConfigured(route, (consoleId) => Object.hasOwn(this.lanes, consoleId) && this.lanes[consoleId].endpointKey() !== null);
   }
 
   /**
