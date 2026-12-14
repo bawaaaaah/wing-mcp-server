@@ -78,21 +78,22 @@ export interface WingBridgeOscOptions {
   /**
    * Clients (`ip:port` reply targets, each with its own upstream socket) one IP may hold at once. A
    * `/%port/` prefix picks the reply port freely, so without a cap one host could open sockets
-   * without end; past it, that IP's least recently seen idle client is let go (see clientIdleMs), or
-   * else the newcomer is ignored.
+   * without end; past it, that IP's least recently seen client not in use is let go (see
+   * clientIdleMs), or else the newcomer is ignored.
    */
   maxClientsPerAddress?: number;
   /** Clients held at once in all; past it, the least recently seen one is let go for a new one. */
   maxClients?: number;
   /**
    * Clients one IP may hold through a `/%port/` prefix (a reply port other than the one it sends
-   * from): an app needs one. Past it, that IP's least recently seen idle such client is let go (see
-   * clientIdleMs), or else the newcomer is ignored, remembered port or not.
+   * from): an app needs one. Past it, that IP's least recently seen such client not in use is let go
+   * (see clientIdleMs), or else the newcomer is ignored, remembered port or not.
    */
   maxReplyPortsPerAddress?: number;
   /**
-   * At a per-address cap, only a client silent this long and not subscribed may make room for a new
-   * one from that address: forged datagrams from an app's IP never push its live client out.
+   * At a per-address cap, an app in use (subscribed, answered by its console, past its first
+   * datagrams) seen within this long is never let go for a new client from that address: forged
+   * datagrams from an app's IP never push its live client out.
    */
   clientIdleMs?: number;
   /**
@@ -294,6 +295,8 @@ interface ClientState extends BridgeOscClientInfo {
   upstreamKey: string | null;
   /** Paths read back after a refused write, so their answer is also pushed to a subscriber. */
   snapBacks: Map<string, number>;
+  /** When its console last answered it (0: never): an app in use, see inUse. */
+  answeredAt: number;
 }
 
 const MAX_SNAPBACK_PATHS = 16;
@@ -311,6 +314,8 @@ const MAX_REPLY_PORTS_PER_ADDRESS = 2;
 const REPLY_PORTS_PER_WINDOW = 4;
 const REPLY_PORT_WINDOW_MS = 10_000;
 const CLIENT_IDLE_MS = 10_000;
+/** Datagrams a client must have sent before it can count as in use (see inUse). */
+const MIN_MESSAGES_IN_USE = 3;
 /**
  * Reply ports an address used lately (served through `/%port/`) are not new: opening one of them
  * again (after a forged burst from its address pushed it out, say) is not rate-limited. At most this
@@ -700,7 +705,8 @@ export class WingBridgeOsc {
         const isKnown = (c: { address: string }): boolean => this.opts.isKnown?.(c) ?? false;
         const pick = (eligible: (entry: [string, ClientState]) => boolean, breakTies = false): [string, ClientState] | null =>
           crowdVictim(this.clients.entries(), address, { address: ([, c]) => c.address, lastActive: ([, c]) => c.lastSeenAt, eligible, breakTies });
-        const unknown = ([, c]: [string, ClientState]): boolean => !isKnown(c);
+        // Never, from the newcomer's own address, an app in use there (forged datagrams from its IP).
+        const unknown = ([, c]: [string, ClientState]): boolean => !isKnown(c) && !(c.address === address && this.inUse(c, now));
         const newcomerKnown = isKnown({ address });
         let victim = pick(unknown);
         let why = "the least recently seen of the address holding the most";
@@ -733,6 +739,7 @@ export class WingBridgeOsc {
         upstream: null,
         upstreamKey: null,
         snapBacks: new Map(),
+        answeredAt: 0,
         console: null,
         routeError: null,
       };
@@ -786,6 +793,7 @@ export class WingBridgeOsc {
         this.reportDrop(rinfo.address);
         return;
       }
+      client.answeredAt = Date.now();
       this.sendToClient(client, buf);
       if (client.snapBacks.size > 0) this.pushSnapBack(client, buf);
     });
@@ -853,23 +861,40 @@ export class WingBridgeOsc {
     this.replyPortsUsed.set(address, used);
   }
 
-  /** Lets a client go: its upstream socket closed, its entry removed. */
   /**
-   * At a per-address cap (`held` holding `cap` or more): lets the least recently seen of them go if
-   * it has been silent for clientIdleMs and is not subscribed, and says true; else, every one of them
-   * in use, says false (the newcomer `key` is ignored, nobody let go).
+   * An app in use, which a cap never lets go for a newcomer from its own address: subscribed, answered
+   * by its console, past its first datagrams, and seen within clientIdleMs. A one-shot sender, a client
+   * that only subscribes (as forged datagrams can) or one gone quiet is not.
+   */
+  private inUse(c: ClientState, now: number): boolean {
+    return (
+      c.subscription !== null &&
+      c.subscriptionExpiresAt > now &&
+      c.answeredAt > 0 &&
+      c.messages >= MIN_MESSAGES_IN_USE &&
+      now - c.lastSeenAt < this.opts.clientIdleMs
+    );
+  }
+
+  /**
+   * At a per-address cap (`held` holding `cap` or more): lets the least recently seen of them that is
+   * not in use go (see inUse; any of them for a profiled address), and says true; else says false
+   * (the newcomer `key` is ignored, nobody let go).
    */
   private makeRoomAtAddress(held: [string, ClientState][], cap: number, what: string, key: string, now: number): boolean {
     if (held.length < cap) return true;
-    const idle = held.filter(([, c]) => now - c.lastSeenAt >= this.opts.clientIdleMs && !(c.subscription !== null && c.subscriptionExpiresAt > now));
-    if (idle.length === 0) {
-      this.lastError = `${what}, none idle for ${this.opts.clientIdleMs / 1000} s: ignoring ${key}`;
+    const address = held[0]?.[1].address ?? "";
+    const known = this.opts.isKnown?.({ address }) ?? false;
+    const free = known ? held : held.filter(([, c]) => !this.inUse(c, now));
+    if (free.length === 0) {
+      this.lastError = `${what}, every one subscribed and answered within ${this.opts.clientIdleMs / 1000} s: ignoring ${key}`;
       return false;
     }
-    this.dropClient(leastRecentlySeen(idle));
+    this.dropClient(leastRecentlySeen(free));
     return true;
   }
 
+  /** Lets a client go: its upstream socket closed, its entry removed. */
   private dropClient([key, client]: [string, ClientState]): void {
     this.closeUpstream(client);
     this.clients.delete(key);

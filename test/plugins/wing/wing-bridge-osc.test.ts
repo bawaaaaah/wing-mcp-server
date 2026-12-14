@@ -247,10 +247,10 @@ describe("WingBridgeOsc (against the mock console)", () => {
     });
     await capped.start();
     try {
-      // One host, ever-new /%port/ reply targets: while both are in use, the newcomers are ignored.
+      // One host, ever-new /%port/ reply targets, none in use (one read each): its oldest gives way.
       for (const replyPort of [40001, 40002, 40003, 40004]) appA.send(capped.port, `/%${replyPort}/ch/2/name`);
       await sleep(80);
-      expect(capped.getClients().map((c) => c.port)).to.deep.equal([40001, 40002]);
+      expect(capped.getClients().map((c) => c.port)).to.deep.equal([40003, 40004]);
       expect(capped.getStats().upstreamSockets).to.equal(2);
 
       // In all: a third client fits, a fourth (from the same host, but under higher per-host caps)

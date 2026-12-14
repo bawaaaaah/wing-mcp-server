@@ -52,6 +52,20 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     return a;
   }
 
+  /**
+   * Makes `sender` an app in use on `b`: subscribed, and three reads answered by the console (sent
+   * with a `/%port/` prefix when `replyPort` is given, so the client is that reply port's).
+   */
+  async function inUse(b: WingBridgeOsc, sender: dgram.Socket, replyPort?: number): Promise<void> {
+    const prefix = replyPort === undefined ? "" : `/%${replyPort}`;
+    sender.send(msg(`${prefix}/*s`), b.port, "127.0.0.1");
+    for (let i = 0; i < 3; i += 1) {
+      sender.send(msg(`${prefix}/ch/1/fdr`), b.port, "127.0.0.1");
+      await sleep(10);
+    }
+    await sleep(40);
+  }
+
   beforeEach(async () => {
     consoleSock = await udp();
     // The console answers every read with the same address.
@@ -305,32 +319,34 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("/%port/: at the 2 reply ports cap, a new one is ignored while both are in use: nobody let go", async () => {
     const victims = [await app(), await app(), await app(), await app()];
     const sender = await app();
-    for (const v of victims) sender.sock.send(msg(`/%${v.port}/*s`), bridge.port, "127.0.0.1");
+    for (const v of victims.slice(0, 2)) await inUse(bridge, sender.sock, v.port);
+    for (const v of victims.slice(2)) sender.sock.send(msg(`/%${v.port}/*s`), bridge.port, "127.0.0.1");
     await sleep(100);
+    for (const v of victims) v.got.length = 0;
     bridge.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
     await sleep(100);
     expect(victims.map((v) => v.got.length > 0)).to.deep.equal([true, true, false, false]);
     expect(bridge.getStats().dropped).to.equal(2);
-    expect(bridge.getStats().lastError).to.match(/2 \/%port\/ reply ports in use, none idle/);
+    expect(bridge.getStats().lastError).to.match(/2 \/%port\/ reply ports in use, every one subscribed and answered/);
   });
 
-  it("/%port/: an app's subscribed reply port is never let go for forged ports, remembered ones included", async () => {
+  it("/%port/: an app's reply port in use is never let go for forged ports, remembered ones included", async () => {
     // Room for many clients per address: only the reply-port cap is at work.
     const b = await start({ maxClientsPerAddress: 32 });
     const rx = await app("127.0.0.50");
     const legit = await app("127.0.0.50");
-    legit.sock.send(msg(`/%${rx.port}/*s`), b.port, "127.0.0.1");
-    await sleep(50);
+    await inUse(b, legit.sock, rx.port);
     // Eight ports this address was served on lately (remembered: they skip the new-port window).
     const forged = Array.from({ length: 8 }, (_, i) => 32000 + i);
     const used = (b as unknown as { replyPortsUsed: { set(address: string, ports: Map<number, number>): void } }).replyPortsUsed;
     used.set("127.0.0.50", new Map([...forged.map((port): [number, number] => [port, Date.now()]), [rx.port, Date.now()]]));
     const forger = await app("127.0.0.50");
     for (let round = 0; round < 3; round += 1) {
-      for (const port of forged) forger.sock.send(msg(`/%${port}/x`), b.port, "127.0.0.1");
+      for (const port of forged) forger.sock.send(msg(`/%${port}/*s`), b.port, "127.0.0.1");
       await sleep(20);
     }
     await sleep(50);
+    rx.got.length = 0;
     b.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
     await sleep(100);
     expect(rx.got, String(b.getStats().lastError)).to.include("/ch/1/fdr");
@@ -339,25 +355,140 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(held).to.have.length(2);
   });
 
-  it("at the per-address cap, a client idle for clientIdleMs and not subscribed makes room; a busy or subscribed one never", async () => {
-    const b = await start({ maxClientsPerAddress: 2, clientIdleMs: 100 });
-    const subscribed = await app("127.0.0.60");
-    const quiet = await app("127.0.0.60");
-    subscribed.sock.send(msg("/*s"), b.port, "127.0.0.1");
-    quiet.sock.send(msg("/x"), b.port, "127.0.0.1");
+  it("per-address cap: one-shot senders from one address (a fresh socket per message) all get through", async () => {
+    const writes = consoleSock.got.length;
+    for (let i = 0; i < 20; i += 1) {
+      const once = await app("127.0.0.7");
+      once.sock.send(msg("/ch/1/mute", [{ type: "i", value: i % 2 }]), bridge.port, "127.0.0.1");
+      await sleep(20);
+    }
+    await sleep(100);
+    expect(consoleSock.got.length - writes).to.equal(20);
+    expect(bridge.getClients().filter((c) => c.address === "127.0.0.7").length).to.be.at.most(8);
+  });
+
+  it("per-address cap: forged subscribers from an app's address never lock the app out", async () => {
+    const forged: Awaited<ReturnType<typeof app>>[] = [];
+    for (let i = 0; i < 8; i += 1) forged.push(await app("127.0.0.9"));
+    // Each of the 8 slots held by a forged subscriber past its first datagrams, renewed all along.
+    for (let round = 0; round < 3; round += 1) for (const f of forged) f.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
     await sleep(30);
-    // Both in use: a third from that address is ignored.
+    expect(bridge.getClients().filter((c) => c.address === "127.0.0.9").map((c) => c.messages)).to.deep.equal([3, 3, 3, 3, 3, 3, 3, 3]);
+    const keep = setInterval(() => {
+      for (const f of forged) f.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+    }, 30);
+    try {
+      await sleep(80);
+      let served = 0;
+      for (let i = 0; i < 5; i += 1) {
+        const restart = await app("127.0.0.9");
+        restart.sock.send(msg("/ch/1/fdr"), bridge.port, "127.0.0.1");
+        await sleep(60);
+        if (restart.got.includes("/ch/1/fdr")) served += 1;
+      }
+      expect(served, String(bridge.getStats().lastError)).to.equal(5);
+    } finally {
+      clearInterval(keep);
+    }
+  });
+
+  it("per-address cap: forged datagrams never push out an app in use (subscribed, answered, active)", async () => {
+    const live = await app("127.0.0.60");
+    await inUse(bridge, live.sock);
+    const others: Awaited<ReturnType<typeof app>>[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      const other = await app("127.0.0.60");
+      await inUse(bridge, other.sock);
+      others.push(other);
+    }
+    for (let i = 0; i < 12; i += 1) (await app("127.0.0.60")).sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+    await sleep(100);
+    live.got.length = 0;
+    bridge.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
+    await sleep(100);
+    expect(live.got).to.include("/ch/1/fdr");
+    const held = bridge.getClients().filter((c) => c.address === "127.0.0.60");
+    expect(held.map((c) => c.port).sort()).to.deep.equal([live.port, ...others.map((o) => o.port)].sort());
+    expect(bridge.getStats().lastError).to.match(/127\.0\.0\.60: 8 clients from this address, every one subscribed and answered/);
+  });
+
+  it("per-address cap: an app in use goes once it has been silent for clientIdleMs; a profiled address lets its own go", async () => {
+    const b = await start({ maxClientsPerAddress: 2, clientIdleMs: 150, isKnown: (c) => c.address === "127.0.0.61" });
+    const pair = [await app("127.0.0.60"), await app("127.0.0.60")];
+    for (const a of pair) await inUse(b, a.sock);
     const early = await app("127.0.0.60");
     early.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
     await sleep(50);
     expect(early.got).to.deep.equal([]);
-    expect(b.getStats().lastError).to.match(/127\.0\.0\.60: 2 clients from this address, none idle/);
-    // Past clientIdleMs: the quiet one goes, never the subscribed one (silent as long, but subscribed).
-    await sleep(100);
+    await sleep(150);
+    // Both silent past clientIdleMs: the least recently seen goes.
     const late = await app("127.0.0.60");
     late.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
-    await sleep(80);
+    await sleep(60);
     expect(late.got).to.deep.equal(["/ch/1/fdr"]);
-    expect(b.getClients().map((c) => c.port).sort()).to.deep.equal([late.port, subscribed.port].sort());
+    expect(b.getClients().map((c) => c.port).sort()).to.deep.equal([late.port, pair[1]?.port].sort());
+
+    const own = [await app("127.0.0.61"), await app("127.0.0.61")];
+    for (const a of own) await inUse(b, a.sock);
+    const third = await app("127.0.0.61");
+    third.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(60);
+    expect(third.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(b.getClients().filter((c) => c.address === "127.0.0.61").map((c) => c.port).sort()).to.deep.equal([own[1]?.port, third.port].sort());
+  });
+
+  it("per-address cap: an app polling without a subscription, or whose subscription lapsed, is not in use", async () => {
+    const b = await start({ maxClientsPerAddress: 1, subscriptionTimeoutMs: 100 });
+    const poller = await app("127.0.0.62");
+    for (let i = 0; i < 3; i += 1) poller.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(40);
+    const next = await app("127.0.0.62");
+    await inUse(b, next.sock);
+    expect(b.getClients().map((c) => c.port)).to.deep.equal([next.port]);
+    // Still reading, but its subscription not renewed: a newcomer from its address may take its place.
+    for (let i = 0; i < 4; i += 1) {
+      next.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      await sleep(30);
+    }
+    const last = await app("127.0.0.62");
+    last.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(40);
+    expect(last.got).to.deep.equal(["/ch/1/fdr"]);
+    // Subscribed and answered, but after two datagrams only (as a forger can be): not in use yet.
+    const brief = await app("127.0.0.63");
+    brief.sock.send(msg("/*s"), b.port, "127.0.0.1");
+    brief.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(40);
+    const after = await app("127.0.0.63");
+    after.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(40);
+    expect(after.got).to.deep.equal(["/ch/1/fdr"]);
+  });
+
+  it("a full house: a forged datagram from the address of an app in use never takes its place", async () => {
+    const b = await start({ maxClients: 4 });
+    const live = await app("127.0.0.200");
+    await inUse(b, live.sock);
+    for (const host of [2, 3, 4]) (await app(`127.0.0.${host}`)).sock.send(msg("/x"), b.port, "127.0.0.1");
+    await sleep(50);
+    const forged = await app("127.0.0.200");
+    forged.sock.send(msg("/*"), b.port, "127.0.0.1");
+    await sleep(50);
+    live.got.length = 0;
+    b.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
+    await sleep(100);
+    expect(live.got).to.include("/ch/1/fdr");
+    expect(b.getClients().map((c) => c.port)).to.include(live.port).and.not.include(forged.port);
+    // An app of that address not in use (never subscribed) makes room for its own newcomer.
+    const b2 = await start({ maxClients: 2 });
+    const idle = await app("127.0.0.201");
+    idle.sock.send(msg("/x"), b2.port, "127.0.0.1");
+    (await app("127.0.0.2")).sock.send(msg("/x"), b2.port, "127.0.0.1");
+    await sleep(50);
+    const next = await app("127.0.0.201");
+    next.sock.send(msg("/ch/1/fdr"), b2.port, "127.0.0.1");
+    await sleep(60);
+    expect(next.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(b2.getClients().map((c) => c.port)).to.not.include(idle.port);
   });
 });

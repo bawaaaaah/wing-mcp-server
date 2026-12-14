@@ -182,9 +182,14 @@ most 2 reply ports per address and 4 new ones per address in 10 s, so it cannot 
 at many ports. Only distinct new ports count against those 4: a port the address was served on in the
 last minute (the 8 it used last) is not new, so forged datagrams from an app's address cannot use up
 the app's own window. At the per-address caps (8 clients, 2 reply ports, remembered ports included),
-only a client silent for 10 s and not subscribed may make room for a new one from that address;
-otherwise the newcomer is ignored, so forged datagrams from an app's address never push its live,
-subscribed client out.
+the least recently seen client of that address makes room for a new one, unless it is an app in use:
+subscribed, answered by the console, past its first 2 datagrams and seen in the last 10 s. When every
+one is in use, the newcomer is ignored (a profiled address lets its own least recently seen go). So
+one-shot senders (a fresh socket per message) all get through, forged subscribers that are never
+answered cannot hold an app's address, and forged datagrams never push an app in use out; at the
+global cap either, an app in use is never let go for a newcomer from its own address. A forger that
+also reads (and so is answered) and keeps renewing can hold the slots of an address that has no app in
+use yet.
 A tablet with more than 256 requests waiting for replies (`MAX_PENDING_PER_SESSION` in
 `wing-bridge-native.ts`) is let go rather than paused: each `0xdc` byte is a request, so past that it is
 flooding. WING-Q and WING Edit read the root once at start-up, then single nodes (A5, A9), far below it;
@@ -349,9 +354,9 @@ Limits:
   identified included), so one host or a crowd on one table cannot lock the other table out. Several
   devices can share an address (behind NAT, a router or a Docker port mapping), hence the margin; past
   it, that address's least recently active connection is closed for the new one (an app reconnecting
-  before its old socket timed out is never locked out), as OSC does. A WebSocket message from a tablet
-  is 1 MiB at most. OSC: 8 clients per address (past it, one silent for 10 s and not subscribed is let
-go, else the newcomer is ignored), 64 in all.
+  before its old socket timed out is never locked out). A WebSocket message from a tablet is 1 MiB at
+  most. OSC: 8 clients per address (past it, the least recently seen one not in use is let go, else the
+  newcomer is ignored), 64 in all.
 - A native tablet that sends nothing for 30 s is dropped. Before it is identified, what it sends is
   buffered (256 KiB at most) and replayed in order once it is routed.
 - Show mode's "last ran with" (the routing compared with when the bridge is turned back on) is saved
