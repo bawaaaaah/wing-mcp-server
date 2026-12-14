@@ -408,6 +408,7 @@ export function WingSyncTab(): JSX.Element {
     if (!result.ok) return; // the error is shown in the bar; the switch goes back to what the server has
     resetCompare();
     setComparedAt(null);
+    abandonedRef.current = false; // said once: an OFF sent again later (the "not saved" card's) gave up no save
     if (saveFailedRef.current) {
       saveFailedRef.current = false;
       save.reset(); // the "Not saved." alert gives way to the confirmation below
