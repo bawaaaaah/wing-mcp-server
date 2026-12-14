@@ -1280,6 +1280,22 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     );
   });
 
+  // No flow reaches this state today: an OFF left pending needs sync on before it, saved on purpose,
+  // which ends the repaired section's issue (start() also clears what is pending). Set by hand, it
+  // pins that stop()'s last try writes what every save writes (storedForm), not the config in force.
+  it("P6 stop()'s last try writes what any save writes: a sync section repaired at load and left as it is goes back as it was stored", async () => {
+    const rawSync = { enabled: true, peerHost: "10.0.0.2", scopes: [], strips: [{ kind: "ch", a: 41 }, { kind: "ch", a: 2 }] };
+    await withPlugin({ showMode: false, sync: rawSync }, async ({ plugin, ctx, before, stored, writeTimes }) => {
+      expect(before.sync?.enabled, "repaired at load: off").to.equal(false);
+      expect((await ctx.sync.status()).configIssue).to.match(/no longer valid/);
+      (plugin as unknown as { setOffNotSaved(reason: string | null): void }).setOffNotSaved("disk full");
+      await plugin.stop();
+      expect(writeTimes(), "stop()'s try").to.have.length(1);
+      expect(stored(), "the section as stored, the rest as in force").to.deep.equal({ ...before, sync: rawSync });
+      expect((await ctx.sync.status()).offNotSaved).to.equal(null);
+    });
+  });
+
   it("P6 an OFF not saved, a background try due while stop() waits in the queue (behind a save, failing): never made; stop()'s own try fails too: nothing written or bound after stop()", async () => {
     await withPlugin(
       { showMode: false, bridgeEnabled: true, sync: SYNC_ON },

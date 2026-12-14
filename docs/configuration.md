@@ -319,6 +319,20 @@ so the client can refresh again; the client's oldest grant beyond the ten it may
 recently used registration or the oldest session beyond the cap), unless a revocation or a sign-out
 came meanwhile. An authorization code stays spent: the client starts the flow again.
 
+### How the file is written
+
+Each write goes to a temp file next to the config, `config.json.tmp-<16 hex digits>` (created
+`0600`), which is synced to disk, then renamed over `config.json`; the directory is synced last, so
+that a write reported done survives a power cut. Where a directory cannot be synced (Windows, some
+network or FUSE filesystems), that last step is skipped: the write is made, but a power cut right
+after it can bring back the file it replaced.
+
+A process killed between creating its temp file and the rename leaves that file behind: a whole copy
+of the config, secrets included. The server removes them as it starts — this config file's, in its
+directory, last changed before it started (a newer one may be another process's write on its way).
+`--print-token` leaves them alone: it runs beside the server, whose write on its way could be one. By
+hand, with the server stopped: `rm data/config.json.tmp-*`.
+
 ## Changing a persisted value
 
 Because the file wins over the environment, changing `WING_HOST`, `MCP_AUTH_TOKEN` or `PUBLIC_URL`

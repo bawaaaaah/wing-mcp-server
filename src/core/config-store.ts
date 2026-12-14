@@ -95,9 +95,29 @@ function copyOf(data: PersistedConfigFile): PersistedConfigFile {
 const SECRET_FILE_MODE = 0o600;
 const SECRET_DIR_MODE = 0o700;
 
+/** What a write's temp file adds to the config file's name: `.tmp-` and 8 random bytes in hex. */
+const TEMP_FILE_SUFFIX = /^\.tmp-[0-9a-f]{16}$/;
+
+/**
+ * Puts a rename made in `dir` on disk: until the directory itself is synced, a power cut can bring
+ * back the file the rename replaced, although the write was reported done. Best effort: Windows
+ * cannot open a directory, and some filesystems refuse to sync one; the write stands without it.
+ */
+async function syncDirectory(dir: string): Promise<void> {
+  let handle: fs.promises.FileHandle | undefined;
+  try {
+    handle = await fs.promises.open(dir, "r");
+    await handle.sync();
+  } catch {
+    // Not supported here: the rename is made, only not yet sure to outlive a power cut.
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
 // JSON-file-backed config store. Writes are atomic (write to a temp file in
-// the same directory, fsync, then rename) and serialized through a single
-// write queue so concurrent callers never interleave writes.
+// the same directory, fsync, rename, then fsync the directory) and serialized
+// through a single write queue so concurrent callers never interleave writes.
 export class ConfigStore {
   /** Where this store persists — named in messages that send an operator to the file. */
   readonly filePath: string;
@@ -113,8 +133,14 @@ export class ConfigStore {
     this.filePath = opts.filePath;
   }
 
-  async load(): Promise<void> {
+  /**
+   * Reads the file (defaults when there is none), first removing the temp files of writes whose
+   * process died (see removeOrphanedTempFiles). `keepTempFiles`: not those, for a process that runs
+   * beside the server (--print-token), where one may be a write of the server's still on its way.
+   */
+  async load(opts: { keepTempFiles?: boolean } = {}): Promise<void> {
     await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true, mode: SECRET_DIR_MODE });
+    if (opts.keepTempFiles !== true) await this.removeOrphanedTempFiles();
 
     let raw: string;
     try {
@@ -145,6 +171,35 @@ export class ConfigStore {
   private loaded(data: PersistedConfigFile): void {
     this.saved = data;
     this.data = copyOf(data);
+  }
+
+  /**
+   * Removes the temp files of writes whose process died before their rename (killed, a power cut):
+   * each holds a whole copy of the config, secrets included, and nothing else would ever remove it.
+   * Only this file's (its name, `.tmp-` and 16 hex digits, in its directory), regular files, and
+   * last changed before this process started: one changed since may be another process's write on
+   * its way. Best effort: what cannot be listed or removed is left, and the load goes on.
+   */
+  private async removeOrphanedTempFiles(): Promise<void> {
+    const dir = path.dirname(this.filePath);
+    const base = path.basename(this.filePath);
+    const processStart = Date.now() - process.uptime() * 1_000;
+    let names: string[];
+    try {
+      names = await fs.promises.readdir(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!name.startsWith(base) || !TEMP_FILE_SUFFIX.test(name.slice(base.length))) continue;
+      const tempPath = path.join(dir, name);
+      try {
+        const stats = await fs.promises.lstat(tempPath);
+        if (stats.isFile() && stats.mtimeMs < processStart) await fs.promises.unlink(tempPath);
+      } catch {
+        // Gone meanwhile, or not ours to remove: left as it is.
+      }
+    }
   }
 
   /**
@@ -341,6 +396,7 @@ export class ConfigStore {
       await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
       throw err;
     }
+    await syncDirectory(dir);
   }
 }
 

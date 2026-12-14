@@ -3,7 +3,35 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { isMainModule } from "../../src/index.js";
+import { isMainModule, readAuthToken } from "../../src/index.js";
+
+describe("readAuthToken (--print-token)", () => {
+  let dir: string;
+  let previous: string | undefined;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-print-token-"));
+    previous = process.env.MCP_CONFIG_PATH;
+    process.env.MCP_CONFIG_PATH = path.join(dir, "config.json");
+  });
+
+  afterEach(() => {
+    if (previous === undefined) delete process.env.MCP_CONFIG_PATH;
+    else process.env.MCP_CONFIG_PATH = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("leaves the temp files next to the config alone: it runs beside the server, and one may be the server's write on its way", async () => {
+    const token = "print-token-test-0123456789abcdef0123456789";
+    fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ version: 1, server: { authToken: token }, plugins: {} }));
+    const temp = path.join(dir, "config.json.tmp-0123456789abcdef");
+    fs.writeFileSync(temp, "{}");
+    const beforeStart = new Date(Date.now() - process.uptime() * 1_000 - 60_000);
+    fs.utimesSync(temp, beforeStart, beforeStart);
+    expect(await readAuthToken()).to.equal(token);
+    expect(fs.existsSync(temp)).to.equal(true);
+  });
+});
 
 describe("isMainModule", () => {
   let dir: string;

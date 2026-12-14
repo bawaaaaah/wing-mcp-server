@@ -124,6 +124,122 @@ describe("ConfigStore", () => {
     expect(leftoverTmpFiles).to.have.lengthOf(0);
   });
 
+  it("removes at load the temp files a write left when its process died before the rename (each a copy of every secret): only its own, and none changed since this process started", async () => {
+    const beforeStart = new Date(Date.now() - process.uptime() * 1_000 - 60_000);
+    const files = {
+      orphan: "config.json.tmp-0123456789abcdef",
+      changedSince: "config.json.tmp-fedcba9876543210", // another process's write on its way
+      anotherStore: "backup.json.tmp-0123456789abcdef",
+      notAWrite: "config.json.tmp-notes",
+      corrupt: "config.json.corrupt-1700000000000",
+    };
+    for (const name of Object.values(files)) fs.writeFileSync(path.join(dir, name), "{}");
+    const [aDirectory, aLink] = ["config.json.tmp-00000000000000aa", "config.json.tmp-00000000000000bb"];
+    fs.mkdirSync(path.join(dir, aDirectory));
+    fs.symlinkSync(path.join(dir, files.corrupt), path.join(dir, aLink));
+    for (const name of [files.orphan, files.anotherStore, files.notAWrite, files.corrupt, aDirectory]) {
+      fs.utimesSync(path.join(dir, name), beforeStart, beforeStart);
+    }
+    fs.lutimesSync(path.join(dir, aLink), beforeStart, beforeStart);
+    fs.writeFileSync(filePath, JSON.stringify({ version: 1, server: { authToken: "kept" }, plugins: {} }));
+
+    // Not by a process beside the server (--print-token): the server's write on its way could be one.
+    await new ConfigStore({ filePath }).load({ keepTempFiles: true });
+    expect(fs.existsSync(path.join(dir, files.orphan)), "kept").to.equal(true);
+
+    const store = new ConfigStore({ filePath });
+    await store.load();
+    expect(store.getServerAuthToken()).to.equal("kept");
+    expect(fs.readdirSync(dir).sort(), "only regular files are removed").to.deep.equal(
+      ["config.json", files.changedSince, files.anotherStore, files.notAWrite, files.corrupt, aDirectory, aLink].sort(),
+    );
+
+    // The same with no config file yet (a crash before the first write landed).
+    fs.rmSync(filePath);
+    fs.writeFileSync(path.join(dir, files.orphan), "{}");
+    fs.utimesSync(path.join(dir, files.orphan), beforeStart, beforeStart);
+    await new ConfigStore({ filePath }).load();
+    expect(fs.existsSync(path.join(dir, files.orphan))).to.equal(false);
+  });
+
+  describe("makes a write that landed survive a power cut", () => {
+    /**
+     * Records the steps of the writes from now: each sync and close of a file opened, each rename.
+     * `refuse` may throw in place of an open or a sync. restore() puts fs back.
+     */
+    function watchWrites(refuse: (step: "open" | "sync", opened: string) => void = () => undefined): { steps: string[]; restore: () => void } {
+      const { open, rename } = fs.promises;
+      const steps: string[] = [];
+      const shown = (opened: string): string => (opened === dir ? "the directory" : path.basename(opened).replace(/[0-9a-f]{16}$/, "<hex>"));
+      fs.promises.open = async (...args: Parameters<typeof open>) => {
+        const opened = String(args[0]);
+        refuse("open", opened);
+        const handle = await open(...args);
+        const [sync, close] = [handle.sync.bind(handle), handle.close.bind(handle)];
+        handle.sync = async () => {
+          refuse("sync", opened);
+          steps.push(`sync ${shown(opened)}`);
+          return sync();
+        };
+        handle.close = async () => {
+          steps.push(`close ${shown(opened)}`);
+          return close();
+        };
+        return handle;
+      };
+      fs.promises.rename = async (from, to) => {
+        steps.push("rename");
+        return rename(from, to);
+      };
+      return {
+        steps,
+        restore: () => {
+          fs.promises.open = open;
+          fs.promises.rename = rename;
+        },
+      };
+    }
+
+    it("syncs the directory once the temp file is renamed over the config: the rename itself is then on disk", async () => {
+      const store = new ConfigStore({ filePath });
+      await store.load();
+      const watched = watchWrites();
+      try {
+        await store.setServerAuthToken("abc123");
+      } finally {
+        watched.restore();
+      }
+      expect(watched.steps).to.deep.equal([
+        "sync config.json.tmp-<hex>",
+        "close config.json.tmp-<hex>",
+        "rename",
+        "sync the directory",
+        "close the directory",
+      ]);
+    });
+
+    it("a directory that cannot be opened or synced (Windows, some filesystems) does not fail the write, and is closed", async () => {
+      const store = new ConfigStore({ filePath });
+      await store.load();
+      const refusal = (step: string) => Object.assign(new Error(`EPERM: operation not permitted, ${step}`), { code: "EPERM" });
+      let refused: "open" | "sync" = "open";
+      const watched = watchWrites((step, opened) => {
+        if (opened === dir && step === refused) throw refusal(step);
+      });
+      try {
+        await store.setServerAuthToken("first");
+        refused = "sync";
+        await store.setServerAuthToken("second");
+      } finally {
+        watched.restore();
+      }
+      expect(watched.steps.filter((step) => !step.includes("config.json.tmp-"))).to.deep.equal(["rename", "rename", "close the directory"]);
+      const reloaded = new ConfigStore({ filePath });
+      await reloaded.load();
+      expect(reloaded.getServerAuthToken()).to.equal("second");
+    });
+  });
+
   // A setter that rejects has not saved its change: a later write (of anything) must not save it
   // either. The Wing plugin reports a sync ON whose write failed as not saved, and keeps the OFF in
   // force; an OAuth token written a moment later must not put that ON on disk for the next start.
@@ -305,6 +421,29 @@ describe("ConfigStore", () => {
       await sleep(250);
       await writer.close();
       expect(flaky.calls, "no background try, and nothing left for close() to try").to.have.lengthOf(2);
+    });
+
+    it("a write that lands starts the pauses over: the next failure is tried again after the first pause, not the one reached before", async () => {
+      const fails = [true, true, false, true, false];
+      const calls: number[] = [];
+      const start = Date.now();
+      const writer = new WholeStateWriter(
+        async () => {
+          calls.push(Date.now() - start);
+          if (fails[calls.length - 1]) throw new Error("disk full");
+        },
+        "test state",
+        [40, 300],
+      );
+      await writer.save().catch(() => undefined);
+      for (let i = 0; i < 100 && calls.length < 3; i++) await sleep(10);
+      expect(calls, "the caller's failed write, a background try that failed, the one that landed").to.have.lengthOf(3);
+      expect(calls[2] - calls[1], "the second pause").to.be.at.least(290);
+      await writer.save().catch(() => undefined);
+      for (let i = 0; i < 100 && calls.length < 5; i++) await sleep(10);
+      expect(calls, "a new failure of the caller, the background try that landed").to.have.lengthOf(5);
+      expect(calls[4] - calls[3], "the first pause again").to.be.below(200);
+      await writer.close();
     });
 
     it("only the background tries lengthen the pause; a caller's failed write neither lengthens nor pushes it back", async () => {

@@ -25,7 +25,9 @@ function configPathFromEnv(): string {
  */
 export async function readAuthToken(): Promise<string> {
   const configStore = new ConfigStore({ filePath: configPathFromEnv() });
-  await configStore.load();
+  // Run beside the server: a temp file next to the config may be one of its writes still on its way
+  // (begun before this process started, on a slow disk), not one left by a process that died.
+  await configStore.load({ keepTempFiles: true });
   return resolveAuthToken(configStore);
 }
 
