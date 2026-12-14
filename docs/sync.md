@@ -32,7 +32,8 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
 - **Validation.** `peerHost:peerOscPort` must not be console A's own `host:oscPort` while sync is on (hosts compared trimmed,
   case-insensitively, ignoring a trailing dot, with `localhost`, `127.0.0.1`, `::1`, `0.0.0.0` and
   `::ffff:a.b.c.d` spellings as one machine, so two simulators on one machine need different ports), and a scope list (global or per strip) may not be empty: use `direction: "off"` or
-  `enabled: false` to stop a strip instead. These rules apply when saving. Turning sync off always
+  `enabled: false` to stop a strip instead. These rules apply when saving, while sync is off too (an
+  invalid edit is refused, never answered as saved). Turning sync off always
   works: while sync is on, a body with `enabled: false` turns the saved settings off, the rest of
   them unchanged, whatever else it carries (valid or not; see `PUT .../sync/config` below).
 - **Settings saved before stricter rules.** A stored `sync` section that no longer passes does not

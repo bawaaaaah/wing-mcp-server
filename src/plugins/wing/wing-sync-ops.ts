@@ -35,17 +35,12 @@ export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
 
 /**
  * Validates a whole sync config: the schema, and console B not being console A. WingValueError
- * names each problem. Turning sync off always works: a body with `enabled: false` that fails
- * validation (a field the operator could not fix in a hurry) turns the current settings off,
- * everything else kept as it was.
+ * names each problem, `enabled: false` or not: an edit made while sync is off is checked like any
+ * other. Turning sync off never comes here (saveSyncOff validates nothing, so it is never refused).
  */
 export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): WingSyncConfig {
   const parsed = WingSyncConfigSchema.safeParse(candidate);
-  if (!parsed.success) {
-    const turningOff = typeof candidate === "object" && candidate !== null && (candidate as Record<string, unknown>).enabled === false;
-    if (turningOff) return { ...(readSyncConfig(ctx) ?? defaultSyncConfig()), enabled: false };
-    throw new WingValueError(describeSyncIssues(parsed.error));
-  }
+  if (!parsed.success) throw new WingValueError(describeSyncIssues(parsed.error));
   const clash = syncPeerHostClash(ctx.getConfig().host, parsed.data, ctx.getConfig().oscPort);
   if (clash) throw new WingValueError(`peerHost: ${clash}`);
   // A malformed name is refused when it is new; one already saved stays (and is only warned about).

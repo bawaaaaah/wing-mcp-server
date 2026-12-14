@@ -132,6 +132,23 @@ describe("wing sync tools", () => {
     expect(alone.content[0]?.text).to.not.include("Not saved");
   });
 
+  it("with sync off, an invalid change is refused and nothing is saved: a strip of B fed twice, no scope at all", async () => {
+    const rig = makeRig();
+    const tools = captureTools(rig.ctx);
+    const configure = (args: Record<string, unknown>) => tools.get("wing_sync_configure")!(args, {});
+    const strip = (args: Record<string, unknown>) => tools.get("wing_sync_strip_set")!(args, {});
+    expect((await configure({ peerHost: "10.0.0.2", scopes: ["eq"] })).isError).to.equal(undefined);
+    expect((await strip({ kind: "ch", a: 2, b: 3 })).isError).to.equal(undefined);
+    const saved = rig.config().sync;
+    expect(saved?.enabled, "sync off").to.equal(false);
+    const twice = await strip({ kind: "ch", a: 3 });
+    expect([twice.isError, twice.content[0]?.text]).to.deep.equal([true, "strips.1.b: ch 3 on console B is listed twice."]);
+    const noScope = await configure({ scopes: [] });
+    expect(noScope.isError).to.equal(true);
+    expect(noScope.content[0]?.text).to.match(/^scopes: /);
+    expect(rig.config().sync, "nothing saved").to.deep.equal(saved);
+  });
+
   it("wing_sync_configure with no field answers Nothing to change and saves nothing", async () => {
     const rig = makeRig();
     const tools = captureTools(rig.ctx);
@@ -322,6 +339,16 @@ describe("wing sync routes", () => {
     // Validation comes first.
     expect((await send("PUT", "/sync/config", syncBody({ peerHost: "127.0.0.1" }))).status).to.equal(400);
     expect((await send("PUT", "/sync/config", syncBody({ scopes: [] }))).status).to.equal(400);
+  });
+
+  it("PUT /sync/config with sync off: invalid settings (two strips fed into one strip of B, with syncAll) are refused with 400, nothing saved", async () => {
+    await start(false);
+    expect((await send("PUT", "/sync/config", syncBody({ enabled: false }))).status).to.equal(200);
+    const saved = rig.config().sync;
+    const strips = [1, 2].map((a) => ({ kind: "ch", a, b: 3, direction: "inherit", scopes: "inherit" }));
+    const bad = await send("PUT", "/sync/config", syncBody({ enabled: false, syncAll: true, strips }));
+    expect([bad.status, bad.body.error]).to.deep.equal([400, "strips.1.b: ch 3 on console B is listed twice."]);
+    expect(rig.config().sync, "nothing saved").to.deep.equal(saved);
   });
 
   it("PUT /sync/config { enabled: false } turns sync off and keeps the peer and the strips", async () => {
