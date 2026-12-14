@@ -515,6 +515,11 @@ export function WingSyncTab(): JSX.Element {
           updates by itself once the server answers.
         </p>
       )}
+      {!issue && status.configWarning && (
+        <p className="sync-warning" role="status">
+          {status.configWarning} Sync keeps working with it as saved.
+        </p>
+      )}
       {issue && (
         <section ref={issueRef} tabIndex={-1} className="sync-warning sync-issue" aria-label="Saved sync settings were invalid">
           <p>

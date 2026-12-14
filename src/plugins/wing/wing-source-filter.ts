@@ -50,3 +50,20 @@ export function createDropReporter(label: string, host: string): (address: strin
     console.warn(`[${label}] ignoring UDP from ${key}: not the console (${host})`);
   };
 }
+
+/**
+ * Like `createDropReporter`, for datagrams from the console's own address but not its OSC port (only
+ * with `oscStrictSourcePort`). Its own budget, so port noise cannot use up the slots that report a
+ * foreign address; the line names the port that was expected.
+ */
+export function createPortDropReporter(label: string, host: string, expectedPort: number): (address: string | undefined, port: number) => void {
+  const reported = new Set<string>();
+  return (address, port) => {
+    const key = `${address ?? "unknown"}:${port}`;
+    if (reported.has(key) || reported.size >= 20) return;
+    reported.add(key);
+    console.warn(
+      `[${label}] ignoring UDP from ${key}: the console (${host}) answers from OSC port ${expectedPort} (oscStrictSourcePort is on; turn it off if this console answers from another port)`,
+    );
+  };
+}

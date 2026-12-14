@@ -3,7 +3,7 @@
 // None of this touches wing-sync.ts's logic; the engine is reached only through `ctx.sync`.
 
 import { z } from "zod";
-import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, syncPeerHostClash } from "./wing-config.js";
+import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, peerHostFormatProblem, syncPeerHostClash } from "./wing-config.js";
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import type { WingPluginContext } from "./wing-plugin.js";
@@ -106,8 +106,11 @@ export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): 
     if (turningOff) return { ...(readSyncConfig(ctx) ?? defaultSyncConfig()), enabled: false };
     throw new WingValueError(describeSyncIssues(parsed.error));
   }
-  const clash = syncPeerHostClash(ctx.getConfig().host, parsed.data);
+  const clash = syncPeerHostClash(ctx.getConfig().host, parsed.data, ctx.getConfig().oscPort);
   if (clash) throw new WingValueError(`peerHost: ${clash}`);
+  // A malformed name is refused when it is new; one already saved stays (and is only warned about).
+  const format = peerHostFormatProblem(parsed.data.peerHost);
+  if (format && parsed.data.peerHost !== readSyncConfig(ctx)?.peerHost) throw new WingValueError(format);
   return parsed.data;
 }
 

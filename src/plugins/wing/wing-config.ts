@@ -1,4 +1,5 @@
 import net from "node:net";
+import { domainToASCII } from "node:url";
 import { z } from "zod";
 import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
 import type { KeyedChannelScope } from "./wing-channel-copy.js";
@@ -164,26 +165,61 @@ export type WingSyncStrip = z.infer<typeof WingSyncStripSchema>;
 
 const PEER_OSC_PORT_MESSAGE = "peerOscPort must be an integer between 1 and 65535.";
 
-const PEER_HOST_FORMAT_MESSAGE =
-  "peerHost must be a hostname or an IP address (letters, digits, '-' and '.'; no scheme, port, path or spaces; at most 253 characters, 63 per label). Give the OSC port in peerOscPort.";
-const HOST_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const PEER_HOST_MAX_LENGTH = 253;
+const PEER_HOST_LABEL = /^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$/;
 
-/** A DNS hostname (one trailing dot allowed) or an IPv4/IPv6 address; the empty string is for "not set". */
-function isPeerHost(value: string): boolean {
-  if (value === "") return true;
-  if (net.isIP(value)) return true;
-  const name = value.endsWith(".") ? value.slice(0, -1) : value;
-  if (name.length === 0 || name.length > 253) return false;
-  const labels = name.split(".");
-  if (!labels.every((label) => HOST_LABEL.test(label))) return false;
-  // Digits and dots alone is a (malformed) IPv4 address, not a name: "300.1.1.1" must not pass as one.
-  return !/^[0-9.]+$/.test(name);
+/**
+ * What a host field is made of once trimmed: "[fe80::1]" loses its brackets, "10.0.0.2." its dot,
+ * and a non-ASCII name goes through punycode (what a resolver wants). Anything it cannot convert
+ * is returned as typed (`peerHostFormatProblem` then says so).
+ */
+export function normalizePeerHost(raw: string): string {
+  let host = raw.trim();
+  if (/^\[[^\]]*\]$/.test(host)) host = host.slice(1, -1);
+  if (host.endsWith(".") && net.isIP(host.slice(0, -1))) host = host.slice(0, -1);
+  if (/[^\x00-\x7f]/.test(host) && !/\s/.test(host)) host = domainToASCII(host) || host;
+  return host;
+}
+
+/**
+ * Values that can never be a host and are dangerous to carry around (they end up in logs, URLs and
+ * socket calls): control characters, whitespace, a scheme, a path, a query, credentials, "host:port",
+ * or more than 253 characters. Refused everywhere, a stored one included (it is repaired away).
+ */
+export function peerHostDanger(host: string): string | null {
+  if (host === "") return null;
+  if (host.length > PEER_HOST_MAX_LENGTH) return `peerHost is longer than ${PEER_HOST_MAX_LENGTH} characters.`;
+  if (/[\x00-\x20\x7f]|\s/.test(host)) return "peerHost must not contain spaces or control characters.";
+  if (/[/\\@?#%]/.test(host)) return "peerHost must be a bare hostname or IP address: no scheme, path, credentials or query.";
+  if (host.includes(":") && !net.isIP(host)) return "peerHost must be a bare hostname or IP address: give the OSC port in peerOscPort, not as host:port.";
+  return null;
+}
+
+/**
+ * A value that is not dangerous but is not a well-formed name or address either ("a..b", "-a.lan",
+ * "300.1.1.1", a 64-character label). A new value is refused (see validateSyncConfig); a stored one is
+ * kept as it is and reported as a warning, since a resolver may still know it.
+ */
+export function peerHostFormatProblem(host: string): string | null {
+  if (host === "" || net.isIP(host)) return null;
+  const name = host.endsWith(".") ? host.slice(0, -1) : host;
+  const bad = (): string =>
+    `peerHost "${host.slice(0, 80)}" is not a valid hostname or IP address (letters, digits, '-' and '_' in labels of at most 63 characters, separated by single dots).`;
+  if (name.length === 0 || !name.split(".").every((label) => PEER_HOST_LABEL.test(label))) return bad();
+  return /^[0-9.]+$/.test(name) ? bad() : null;
 }
 
 const WingSyncConfigObject = z.object({
   enabled: z.boolean().default(false),
   /** Console B. Console A is the top-level `host`. */
-  peerHost: z.string().trim().refine(isPeerHost, PEER_HOST_FORMAT_MESSAGE).default(""),
+  peerHost: z
+    .string()
+    .transform(normalizePeerHost)
+    .superRefine((host, ctx) => {
+      const danger = peerHostDanger(host);
+      if (danger) ctx.addIssue({ code: "custom", message: danger });
+    })
+    .default(""),
   peerOscPort: z.number().int().min(1, PEER_OSC_PORT_MESSAGE).max(65535, PEER_OSC_PORT_MESSAGE).default(2223),
   master: z.enum(CONSOLE_IDS).default("A"),
   direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
@@ -227,15 +263,21 @@ function canonicalHost(host: string): string {
 }
 
 /**
- * Sync enabled towards console A itself (peerHost = host): every write would be pushed back as an
- * operator move of the "other" console. Compared trimmed, case-insensitively, ignoring a trailing dot and with the loopback aliases (localhost,
- * 127.0.0.1, ::1) as one host; null when fine.
+ * Sync enabled towards console A itself (peerHost:peerOscPort = host:oscPort): every write would be
+ * pushed back as an operator move of the "other" console. Hosts are compared trimmed,
+ * case-insensitively, ignoring a trailing dot and with the loopback aliases (localhost, 127.0.0.1,
+ * ::1) as one host; the ports must match too, so two simulators on one machine (127.0.0.1:2223 and
+ * localhost:2224) are two consoles. Null when fine.
  */
-export function syncPeerHostClash(host: string, sync: Pick<WingSyncConfig, "enabled" | "peerHost"> | undefined): string | null {
+export function syncPeerHostClash(
+  host: string,
+  sync: Pick<WingSyncConfig, "enabled" | "peerHost" | "peerOscPort"> | undefined,
+  oscPort = 2223,
+): string | null {
   if (!sync?.enabled) return null;
   const peer = canonicalHost(sync.peerHost);
-  if (!peer || peer !== canonicalHost(host)) return null;
-  return "The second console's host (peerHost) must differ from this server's console host.";
+  if (!peer || peer !== canonicalHost(host) || sync.peerOscPort !== oscPort) return null;
+  return "The second console's host and OSC port (peerHost, peerOscPort) must differ from this server's console (host, oscPort).";
 }
 
 /** The sync settings with every default applied (sync off), for a config saved before they existed. */
@@ -252,6 +294,11 @@ export const WingConfigSchema = z
     // server is already running), and simply skip connecting until a real host is set.
     host: z.string(),
     oscPort: z.number().int().default(2223),
+    /**
+     * Drop OSC datagrams that do not come from the console's OSC port (oscPort), not only from its
+     * address. Off by default: the console is assumed, not yet shown, to answer from that port.
+     */
+    oscStrictSourcePort: z.boolean().optional(),
     discoveryPort: z.number().int().default(2222),
     meterTcpPort: z.number().int().default(2222),
     meterUdpPort: z.number().int().default(14135),
@@ -310,7 +357,7 @@ export const WingConfigSchema = z
       }
     }
     if (config.bridgeEnabled) refineBridge(config, ctx);
-    const clash = syncPeerHostClash(config.host, config.sync);
+    const clash = syncPeerHostClash(config.host, config.sync, config.oscPort);
     if (clash) ctx.addIssue({ code: "custom", path: ["sync", "peerHost"], message: clash });
     const ids = new Set<string>();
     for (const [i, profile] of config.bridgeProfiles.entries()) {
@@ -502,6 +549,7 @@ export function defaultWingConfigFromEnv(): WingConfig {
   return WingConfigSchema.parse({
     host: getEnvString("WING_HOST", ""),
     oscPort: getEnvInt("WING_OSC_PORT", 2223),
+    oscStrictSourcePort: getEnvBool("WING_OSC_STRICT_SOURCE_PORT", false),
     discoveryPort: getEnvInt("WING_DISCOVERY_PORT", 2222),
     meterTcpPort: getEnvInt("WING_METER_TCP_PORT", 2222),
     meterUdpPort: getEnvInt("WING_METER_UDP_PORT", 14135),

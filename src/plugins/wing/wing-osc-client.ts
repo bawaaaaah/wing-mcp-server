@@ -1,8 +1,9 @@
 import { EventEmitter } from "node:events";
 import osc from "osc";
+import { getEnvBool } from "../../core/env.js";
 import type { OscArgument, OscMessage, OscRemoteInfo, UDPPort } from "osc";
 import { discoverWingConsoles, type WingDiscoveryResult } from "./wing-discovery.js";
-import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
+import { createDropReporter, createPortDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { isAudiblePath, isAudibleWrite, type WingJournalEntry, type WingWriteJournal } from "./wing-write-journal.js";
 import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError, WingUnavailableError } from "./wing-errors.js";
 import {
@@ -20,6 +21,12 @@ export interface WingOscClientOptions {
   port?: number;
   /** Not used by the client (discovery has its own socket); accepted so callers can pass the whole config. */
   discoveryPort?: number;
+  /**
+   * Also require the datagram's source port to be `port` (the console's OSC port), not only its
+   * address. Default: the `WING_OSC_STRICT_SOURCE_PORT` environment variable, else off. The plugin
+   * passes the `oscStrictSourcePort` setting.
+   */
+  strictSourcePort?: boolean;
   requestTimeoutMs?: number;
   subscriptionMode?: "/*S" | "/*s";
   subscriptionRenewalIntervalMs?: number;
@@ -259,6 +266,8 @@ function canonicalizeShadowAddress(address: string): string {
 export class WingOscClient extends EventEmitter {
   private readonly host: string;
   private readonly remotePort: number;
+  private readonly strictSourcePort: boolean;
+  private readonly reportPortDrop: (address: string | undefined, port: number) => void;
   private readonly requestTimeoutMs: number;
   private readonly defaultSubscriptionMode: "/*S" | "/*s";
   private readonly subscriptionRenewalIntervalMs: number;
@@ -289,6 +298,8 @@ export class WingOscClient extends EventEmitter {
     super();
     this.host = opts.host;
     this.remotePort = opts.port ?? 2223;
+    this.strictSourcePort = opts.strictSourcePort ?? getEnvBool("WING_OSC_STRICT_SOURCE_PORT", false);
+    this.reportPortDrop = createPortDropReporter("wing-osc-client", opts.host, this.remotePort);
     this.requestTimeoutMs = opts.requestTimeoutMs ?? 1000;
     this.defaultSubscriptionMode = opts.subscriptionMode ?? "/*S";
     this.subscriptionRenewalIntervalMs = opts.subscriptionRenewalIntervalMs ?? 4000;
@@ -759,11 +770,12 @@ export class WingOscClient extends EventEmitter {
       this.reportDrop(info.address);
       return;
     }
-    // The console answers from the OSC port we send to (a unicast reply, and its subscription
-    // pushes, leave from 2223): another process on its address — or a second device behind the same
-    // NAT — sends from some other port and is not the console.
-    if (info && typeof info.port === "number" && info.port !== this.remotePort) {
-      this.reportDrop(`${info.address}:${info.port}`);
+    // Opt-in (oscStrictSourcePort): the console is expected to answer from the OSC port we send to,
+    // so a datagram from another port of its address (another process on that host, or a second
+    // device behind the same NAT) is not the console. Not assumed by default: a console, a relay or
+    // a NAT that answers from another port would otherwise go unheard.
+    if (this.strictSourcePort && info && typeof info.port === "number" && info.port !== this.remotePort) {
+      this.reportPortDrop(info.address, info.port);
       return;
     }
     const args = normalizeArgs(message.args);

@@ -236,6 +236,7 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 | --- | --- | --- | --- |
 | `host` | `WING_HOST` | `""` | Empty is valid: the server boots and simply does not connect until you set it. |
 | `oscPort` | `WING_OSC_PORT` | `2223` | OSC control, UDP. |
+| `oscStrictSourcePort` | `WING_OSC_STRICT_SOURCE_PORT` | `false` | Also drop OSC datagrams whose source port is not `oscPort` (the console's address is always checked). Off by default: that the console answers from its OSC port is assumed, not yet confirmed on real hardware. Turn it on to ignore another process on the console's address; if the console, a relay or a NAT answers from another port, every request times out and the log names the expected port. |
 | `discoveryPort` | `WING_DISCOVERY_PORT` | `2222` | `WING?` broadcast, UDP. |
 | `meterTcpPort` | `WING_METER_TCP_PORT` | `2222` | Metering subscription, TCP. |
 | `meterUdpPort` | `WING_METER_UDP_PORT` | `14135` | Where the console pushes meter frames. Announced to the console by number, so under Docker the host and container sides must match. |

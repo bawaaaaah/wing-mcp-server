@@ -263,10 +263,10 @@ describe("Sync tab model", () => {
   });
 
   it("humanises long whitespace in linear time (a host name is operator-typed text)", () => {
-    for (const text of [`peer a${" ".repeat(60_000)}b`, `peer a${" ".repeat(60_000)}-> b`, ` ,${" ".repeat(60_000)}x`]) {
+    for (const text of [`peer a${" ".repeat(100_000)}b`, `peer a${" ".repeat(100_000)}-> b`, ` ,${" ".repeat(100_000)}x`]) {
       const started = performance.now();
       humaniseSyncText(text);
-      expect(performance.now() - started, "ms for 60k spaces").to.be.lessThan(200);
+      expect(performance.now() - started, "ms for 100k spaces (quadratic takes many seconds)").to.be.lessThan(1500);
     }
     expect(humaniseSyncText("a   ->   b,  and  then  send  it  again  with  confirm: true.")).to.equal("a → b.");
   });

@@ -555,6 +555,19 @@ describe("wing sync (third review): settings changing under a running sync", () 
 describe("wing sync (third review): settings", () => {
   const ctxWith = (sync: WingSyncConfig | undefined) => ({ getConfig: () => ({ host: "10.0.0.1", sync }) }) as unknown as WingPluginContext;
 
+  it("a malformed peerHost is refused when new, kept when already saved, and warned about in the status", async () => {
+    const saved = syncConfig({ peerHost: "-b.lan" });
+    expect(() => validateSyncConfig(ctxWith(undefined), { ...saved })).to.throw(/not a valid hostname/);
+    expect(() => validateSyncConfig(ctxWith(syncConfig({ peerHost: "10.0.0.5" })), { ...saved })).to.throw(/not a valid hostname/);
+    expect(validateSyncConfig(ctxWith(saved), { ...saved, scopes: ["fader"] }).peerHost, "unchanged: kept").to.equal("-b.lan");
+    const { engine } = setup({ peerHost: "-b.lan" });
+    expect((await engine.status({ compare: false })).configWarning).to.match(/not a valid hostname/);
+    expect((await engine.status({ compare: false })).configIssue).to.equal(null);
+    engine.configure(syncConfig({ peerHost: "wing-b.local" }));
+    expect((await engine.status({ compare: false })).configWarning).to.equal(null);
+    engine.stop();
+  });
+
   it("12: turning sync off works even when the rest of the body is invalid", () => {
     const current = syncConfig({ scopes: ["fader"], strips: [{ kind: "ch", a: 1 }] });
     for (const body of [{ enabled: false, scopes: [] }, { enabled: false, strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 1 }] }, { enabled: false, peerOscPort: 0 }]) {

@@ -15,6 +15,7 @@ import {
   type SyncScope,
   type SyncStripKind,
   type WingSyncConfig,
+  peerHostFormatProblem,
 } from "./wing-config.js";
 import { errorMessage, exhaustive, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
 import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
@@ -539,6 +540,11 @@ export interface WingSyncStatus {
    * Sticky: not cleared by `resetCounters` or by later errors, only once the sync settings are saved.
    */
   configIssue: string | null;
+  /**
+   * A non-blocking remark on the current settings (today: a saved peerHost that is not a well-formed
+   * hostname or IP). Sync works as saved; this only says what to look at. Follows the settings.
+   */
+  configWarning: string | null;
   consoleAttached: boolean;
   peerAttached: boolean;
   counters: WingSyncCounters;
@@ -1475,6 +1481,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       needsResync: this.sides.A.needsResync || this.sides.B.needsResync,
       resyncReason: this.sides.A.needsResync || this.sides.B.needsResync ? this.resyncReason : null,
       configIssue: this.configIssue,
+      configWarning: this.sync ? peerHostFormatProblem(this.sync.peerHost) : null,
       consoleAttached: this.sides.A.endpoint !== null,
       peerAttached: this.sides.B.endpoint !== null,
       counters: { ...this.counters },

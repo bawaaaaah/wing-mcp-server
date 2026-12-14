@@ -85,6 +85,8 @@ export interface WingSyncStatus {
   lastError: WingSyncLastError | null;
   /** Why the stored sync settings were repaired and turned off at boot. Sticky until sync is saved. */
   configIssue: string | null;
+  /** A non-blocking remark on the saved settings (e.g. a peerHost that is not a well-formed name). */
+  configWarning: string | null;
   /** Keys the loop breaker paused (not synced either way until `until`). */
   pausedKeys: WingSyncPausedKey[];
   /** Per console, how it answers sync's writes (not shown yet; for the first hardware test). */

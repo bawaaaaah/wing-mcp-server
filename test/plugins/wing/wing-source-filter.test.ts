@@ -5,7 +5,7 @@ import { expect } from "chai";
 import dgram from "node:dgram";
 import osc from "osc";
 import { WingOscClient, type WingParamChange } from "../../../src/plugins/wing/wing-osc-client.js";
-import { isFromConsole, normalizeAddress, resolveConsoleSources } from "../../../src/plugins/wing/wing-source-filter.js";
+import { createDropReporter, createPortDropReporter, isFromConsole, normalizeAddress, resolveConsoleSources } from "../../../src/plugins/wing/wing-source-filter.js";
 
 function pushFrom(sourceAddress: string, targetPort: number, address: string, sourcePort = 0): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -44,12 +44,12 @@ describe("console source filtering", () => {
     expect(isFromConsole(null, "10.0.0.1")).to.equal(true);
   });
 
-  it("drops an OSC push from another host, and keeps one from the console", async function () {
+  it("strict source port: drops an OSC push from another host or another port, and keeps one from the console", async function () {
     // The "other host" is 127.0.0.2. Linux answers on all of 127.0.0.0/8; macOS only on 127.0.0.1
     // unless an alias is configured, so binding it fails (EADDRNOTAVAIL) and the test can't run.
     if (process.platform === "darwin") this.skip();
     const consolePort = await freePort();
-    const client = new WingOscClient({ host: "127.0.0.1", port: consolePort, subscriptionRenewalIntervalMs: 60_000 });
+    const client = new WingOscClient({ host: "127.0.0.1", port: consolePort, strictSourcePort: true, subscriptionRenewalIntervalMs: 60_000 });
     await client.connect();
     try {
       const localPort = (client as unknown as { udpPort: { socket: dgram.Socket } }).udpPort.socket.address().port;
@@ -73,6 +73,40 @@ describe("console source filtering", () => {
       handle.close();
     } finally {
       await client.close();
+    }
+  });
+
+  it("by default a push from the console's address on another port is accepted (the console may answer from elsewhere)", async () => {
+    const consolePort = await freePort();
+    const client = new WingOscClient({ host: "127.0.0.1", port: consolePort, subscriptionRenewalIntervalMs: 60_000 });
+    await client.connect();
+    try {
+      const localPort = (client as unknown as { udpPort: { socket: dgram.Socket } }).udpPort.socket.address().port;
+      const changes: WingParamChange[] = [];
+      const handle = client.subscribe();
+      handle.on("change", (change) => changes.push(change));
+      await pushFrom("127.0.0.1", localPort, "/ch/1/$fdr");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(changes.map((change) => change.path)).to.deep.equal(["/ch/1/fdr"]);
+      handle.close();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("port drops name the expected port and do not use up the foreign-address warning slots", () => {
+    const lines: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => void lines.push(args.join(" "));
+    try {
+      const reportPort = createPortDropReporter("t", "10.0.0.1", 2223);
+      const reportAddress = createDropReporter("t", "10.0.0.1");
+      for (let port = 40000; port < 40100; port++) reportPort("10.0.0.1", port);
+      reportAddress("10.0.0.9");
+      expect(lines.filter((l) => l.includes("2223"))).to.have.length(20);
+      expect(lines.some((l) => l.includes("10.0.0.9"))).to.equal(true);
+    } finally {
+      console.warn = original;
     }
   });
 });
