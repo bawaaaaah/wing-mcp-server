@@ -209,22 +209,24 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   });
 
   it("/%port/: only distinct new ports count against the window, not ports the address used again", async () => {
+    // Any client may be let go at once (none is ever "recently active"): only the window limits.
+    const b = await start({ clientIdleMs: 0 });
     const receivers = [await app(), await app(), await app()];
     const sender = await app();
     // Three ports, two held at a time: each comes back after the other two pushed it out.
     for (let round = 0; round < 3; round += 1) {
       for (const r of receivers) {
-        sender.sock.send(msg(`/%${r.port}/ch/1/fdr`), bridge.port, "127.0.0.1");
+        sender.sock.send(msg(`/%${r.port}/ch/1/fdr`), b.port, "127.0.0.1");
         await sleep(20);
       }
     }
     await sleep(100);
-    expect(bridge.getStats().dropped).to.equal(0);
+    expect(b.getStats().dropped).to.equal(0);
     for (const r of receivers) expect(r.got).to.have.length(3);
   });
 
   it("/%port/: remembers the 8 reply ports per address used last", async () => {
-    const b = await start({ replyPortsPerWindow: 100 });
+    const b = await start({ replyPortsPerWindow: 100, clientIdleMs: 0 });
     const sender = await app();
     // 31000 used again after seven others: it is among the last used, and stays.
     for (const port of [31000, 31001, 31002, 31003, 31004, 31005, 31006, 31007, 31000, 31008, 31009]) {
@@ -237,15 +239,74 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   });
 
   it("opens at most four new /%port/ reply ports per address in ten seconds (no aiming pushes at many ports)", async () => {
+    const b = await start({ maxReplyPortsPerAddress: 10 });
     const victims = [await app(), await app(), await app(), await app(), await app(), await app()];
+    const sender = await app();
+    for (const v of victims) sender.sock.send(msg(`/%${v.port}/*s`), b.port, "127.0.0.1");
+    await sleep(100);
+    b.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
+    await sleep(100);
+    expect(victims.filter((v) => v.got.length > 0)).to.have.length(4);
+    expect(b.getStats().dropped).to.equal(2);
+    expect(b.getStats().lastError).to.match(/new \/%port\/ reply ports/);
+  });
+
+  it("/%port/: at the 2 reply ports cap, a new one is ignored while both are in use: nobody let go", async () => {
+    const victims = [await app(), await app(), await app(), await app()];
     const sender = await app();
     for (const v of victims) sender.sock.send(msg(`/%${v.port}/*s`), bridge.port, "127.0.0.1");
     await sleep(100);
     bridge.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
     await sleep(100);
-    // Two reply ports held at most, out of the four the window let it open.
-    expect(victims.filter((v) => v.got.length > 0)).to.have.length(2);
+    expect(victims.map((v) => v.got.length > 0)).to.deep.equal([true, true, false, false]);
     expect(bridge.getStats().dropped).to.equal(2);
-    expect(bridge.getStats().lastError).to.match(/new \/%port\/ reply ports/);
+    expect(bridge.getStats().lastError).to.match(/2 \/%port\/ reply ports in use, none idle/);
+  });
+
+  it("/%port/: an app's subscribed reply port is never let go for forged ports, remembered ones included", async () => {
+    // Room for many clients per address: only the reply-port cap is at work.
+    const b = await start({ maxClientsPerAddress: 32 });
+    const rx = await app("127.0.0.50");
+    const legit = await app("127.0.0.50");
+    legit.sock.send(msg(`/%${rx.port}/*s`), b.port, "127.0.0.1");
+    await sleep(50);
+    // Eight ports this address was served on lately (remembered: they skip the new-port window).
+    const forged = Array.from({ length: 8 }, (_, i) => 32000 + i);
+    const used = (b as unknown as { replyPortsUsed: { set(address: string, ports: Map<number, number>): void } }).replyPortsUsed;
+    used.set("127.0.0.50", new Map([...forged.map((port): [number, number] => [port, Date.now()]), [rx.port, Date.now()]]));
+    const forger = await app("127.0.0.50");
+    for (let round = 0; round < 3; round += 1) {
+      for (const port of forged) forger.sock.send(msg(`/%${port}/x`), b.port, "127.0.0.1");
+      await sleep(20);
+    }
+    await sleep(50);
+    b.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
+    await sleep(100);
+    expect(rx.got, String(b.getStats().lastError)).to.include("/ch/1/fdr");
+    const held = b.getClients().filter((c) => c.address === "127.0.0.50");
+    expect(held.map((c) => c.port)).to.include(rx.port);
+    expect(held).to.have.length(2);
+  });
+
+  it("at the per-address cap, a client idle for clientIdleMs and not subscribed makes room; a busy or subscribed one never", async () => {
+    const b = await start({ maxClientsPerAddress: 2, clientIdleMs: 100 });
+    const subscribed = await app("127.0.0.60");
+    const quiet = await app("127.0.0.60");
+    subscribed.sock.send(msg("/*s"), b.port, "127.0.0.1");
+    quiet.sock.send(msg("/x"), b.port, "127.0.0.1");
+    await sleep(30);
+    // Both in use: a third from that address is ignored.
+    const early = await app("127.0.0.60");
+    early.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(50);
+    expect(early.got).to.deep.equal([]);
+    expect(b.getStats().lastError).to.match(/127\.0\.0\.60: 2 clients from this address, none idle/);
+    // Past clientIdleMs: the quiet one goes, never the subscribed one (silent as long, but subscribed).
+    await sleep(100);
+    const late = await app("127.0.0.60");
+    late.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(80);
+    expect(late.got).to.deep.equal(["/ch/1/fdr"]);
+    expect(b.getClients().map((c) => c.port).sort()).to.deep.equal([late.port, subscribed.port].sort());
   });
 });

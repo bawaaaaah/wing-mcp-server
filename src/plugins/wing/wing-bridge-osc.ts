@@ -78,16 +78,23 @@ export interface WingBridgeOscOptions {
   /**
    * Clients (`ip:port` reply targets, each with its own upstream socket) one IP may hold at once. A
    * `/%port/` prefix picks the reply port freely, so without a cap one host could open sockets
-   * without end; past it, that IP's least recently seen client is let go.
+   * without end; past it, that IP's least recently seen idle client is let go (see clientIdleMs), or
+   * else the newcomer is ignored.
    */
   maxClientsPerAddress?: number;
   /** Clients held at once in all; past it, the least recently seen one is let go for a new one. */
   maxClients?: number;
   /**
    * Clients one IP may hold through a `/%port/` prefix (a reply port other than the one it sends
-   * from): an app needs one. Past it, that IP's least recently seen such client is let go.
+   * from): an app needs one. Past it, that IP's least recently seen idle such client is let go (see
+   * clientIdleMs), or else the newcomer is ignored, remembered port or not.
    */
   maxReplyPortsPerAddress?: number;
+  /**
+   * At a per-address cap, only a client silent this long and not subscribed may make room for a new
+   * one from that address: forged datagrams from an app's IP never push its live client out.
+   */
+  clientIdleMs?: number;
   /**
    * New `/%port/` clients one IP may open per REPLY_PORT_WINDOW_MS: a prefix makes the bridge push to
    * a port the sender chose, so it is not a way to aim pushes at many ports (or many hosts' ports).
@@ -298,6 +305,7 @@ const MAX_CLIENTS = 64;
 const MAX_REPLY_PORTS_PER_ADDRESS = 2;
 const REPLY_PORTS_PER_WINDOW = 4;
 const REPLY_PORT_WINDOW_MS = 10_000;
+const CLIENT_IDLE_MS = 10_000;
 /**
  * Reply ports an address used lately (served through `/%port/`) are not new: opening one of them
  * again (after a forged burst from its address pushed it out, say) is not rate-limited. At most this
@@ -347,6 +355,7 @@ export class WingBridgeOsc {
       maxClients: MAX_CLIENTS,
       maxReplyPortsPerAddress: MAX_REPLY_PORTS_PER_ADDRESS,
       replyPortsPerWindow: REPLY_PORTS_PER_WINDOW,
+      clientIdleMs: CLIENT_IDLE_MS,
       ...opts,
     };
     this.endpoints = { A: opts.consoleHost ? { host: opts.consoleHost, port: opts.consolePort } : null, B: opts.peer?.host ? opts.peer : null };
@@ -664,25 +673,20 @@ export class WingBridgeOsc {
       // A port this address was served on lately is not new: never rate-limited, never counted.
       const usedAt = this.replyPortsUsed.get(address)?.get(port);
       const known = usedAt !== undefined && now - usedAt < REPLY_PORT_MEMORY_MS;
+      const recent = (this.replyPortOpenings.get(address) ?? []).filter((at) => now - at < REPLY_PORT_WINDOW_MS);
       if (viaReplyPort) {
-        if (!known) {
-          const recent = (this.replyPortOpenings.get(address) ?? []).filter((at) => now - at < REPLY_PORT_WINDOW_MS);
-          if (recent.length >= this.opts.replyPortsPerWindow) {
-            this.replyPortOpenings.set(address, recent);
-            this.lastError = `${address}: more than ${this.opts.replyPortsPerWindow} new /%port/ reply ports in ${REPLY_PORT_WINDOW_MS / 1000} s: ignoring ${key}`;
-            return null;
-          }
-          this.replyPortOpenings.set(address, [...recent, now]);
+        if (!known && recent.length >= this.opts.replyPortsPerWindow) {
+          this.replyPortOpenings.set(address, recent);
+          this.lastError = `${address}: more than ${this.opts.replyPortsPerWindow} new /%port/ reply ports in ${REPLY_PORT_WINDOW_MS / 1000} s: ignoring ${key}`;
+          return null;
         }
+        // The cap holds for a remembered port too: cycling through them must not push a live one out.
         const replyPorts = [...this.clients.entries()].filter(([, c]) => c.address === address && c.viaReplyPort);
-        // The same device asking with yet another reply port: its least recently seen one goes.
-        if (replyPorts.length >= this.opts.maxReplyPortsPerAddress) this.dropClient(leastRecentlySeen(replyPorts));
+        if (!this.makeRoomAtAddress(replyPorts, this.opts.maxReplyPortsPerAddress, `${address}: ${this.opts.maxReplyPortsPerAddress} /%port/ reply ports in use`, key, now)) return null;
       }
       const sameHost = [...this.clients.entries()].filter(([, c]) => c.address === address);
-      if (sameHost.length >= this.opts.maxClientsPerAddress) {
-        // The same device asking with yet another reply port: its oldest one goes.
-        this.dropClient(leastRecentlySeen(sameHost));
-      }
+      if (!this.makeRoomAtAddress(sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, key, now)) return null;
+      if (viaReplyPort && !known) this.replyPortOpenings.set(address, [...recent, now]);
       if (this.clients.size >= this.opts.maxClients) {
         // Full: the least recently seen client makes room, so a crowd of idle (or forged) clients
         // never locks a new app out; a known device is never let go for an unknown one.
@@ -834,6 +838,22 @@ export class WingBridgeOsc {
   }
 
   /** Lets a client go: its upstream socket closed, its entry removed. */
+  /**
+   * At a per-address cap (`held` holding `cap` or more): lets the least recently seen of them go if
+   * it has been silent for clientIdleMs and is not subscribed, and says true; else, every one of them
+   * in use, says false (the newcomer `key` is ignored, nobody let go).
+   */
+  private makeRoomAtAddress(held: [string, ClientState][], cap: number, what: string, key: string, now: number): boolean {
+    if (held.length < cap) return true;
+    const idle = held.filter(([, c]) => now - c.lastSeenAt >= this.opts.clientIdleMs && !(c.subscription !== null && c.subscriptionExpiresAt > now));
+    if (idle.length === 0) {
+      this.lastError = `${what}, none idle for ${this.opts.clientIdleMs / 1000} s: ignoring ${key}`;
+      return false;
+    }
+    this.dropClient(leastRecentlySeen(idle));
+    return true;
+  }
+
   private dropClient([key, client]: [string, ClientState]): void {
     this.closeUpstream(client);
     this.clients.delete(key);
