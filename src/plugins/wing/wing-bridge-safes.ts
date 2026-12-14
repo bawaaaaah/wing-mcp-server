@@ -298,10 +298,13 @@ export type InsertLookup = (kind: "bus" | "main" | "mtx", index: number) => numb
 /**
  * Under "mix", refused on the device's own bus/main/matrix: which FX is loaded in an insert (switching
  * it on/off stays allowed), and the strip's own outgoing sends — to matrices, other buses and mains
- * (`send/*`, `main/*`) — which feed other people's mixes.
+ * (`send/*`, `main/*`) — which feed other people's mixes. A plain write on the insert's branch itself
+ * (`preins`, above `preins/ins`) is refused too, as the safes refuse one above a protected node: a
+ * bulk-set there has its keys judged one by one instead.
  */
 const INSERT_NODES = new Set(["preins", "postins"]);
-const denyOwnMix = (rest: string[]) => (INSERT_NODES.has(rest[0] as string) && rest[1] === "ins") || rest[0] === "send" || rest[0] === "main";
+const denyOwnMix = (rest: string[]) =>
+  (INSERT_NODES.has(rest[0] as string) && (rest.length === 1 || rest[1] === "ins")) || rest[0] === "send" || rest[0] === "main";
 /** ...and so does the model of the FX loaded there: only its parameters are the device's. */
 const denyFxModel = (rest: string[]) => rest[0] === "mdl";
 
