@@ -273,7 +273,9 @@ export function splitTopLevelAssignments(raw: string): string[] {
 export function parseFlatAssignmentString(raw: string): Record<string, string | number> {
   const result: Record<string, string | number> = {};
 
-  for (const { path, value: rawValue } of resolveFlatAssignments(raw)) {
+  for (const { path, value: rawValue, tooDeep } of resolveFlatAssignments(raw)) {
+    // Deeper than any node of the console: not a dump's, left out (and kept from costing more).
+    if (tooDeep) continue;
     let value = rawValue;
     const quoted = value.length >= 2 && value.startsWith("'") && value.endsWith("'");
     if (quoted) {
@@ -299,7 +301,14 @@ export interface FlatAssignment {
   value: string;
   /** The key pops more segments than the pairs before it built: past the node the string belongs to. */
   poppedPastStart: boolean;
+  /** The key descends past `maxDepth` segments of context: its path is cut there, and is not the console's. */
+  tooDeep: boolean;
+  /** How many of `path`'s segments (its leaf included) the key itself names; the rest is the context before it. */
+  own: number;
 }
+
+/** Context segments a flat assignment string may nest (a whole console dump nests 5 at most). */
+export const MAX_FLAT_DEPTH = 16;
 
 /**
  * The pairs of a flat assignment string with each key resolved the way the console reads them, in
@@ -308,11 +317,12 @@ export interface FlatAssignment {
  * after `ch.1.mute=0`, `send.3.lvl` is `ch.1.send.3.lvl`. A pair without "=" or a key with no
  * segment is skipped, as parseFlatAssignmentString skips it.
  */
-export function resolveFlatAssignments(raw: string): FlatAssignment[] {
+export function resolveFlatAssignments(raw: string, maxDepth = MAX_FLAT_DEPTH, split: (raw: string) => string[] = splitTopLevelAssignments): FlatAssignment[] {
   const assignments: FlatAssignment[] = [];
+  // Never deeper than maxDepth: each path is a copy of it, so a deep string costs linear time, not quadratic.
   const contextStack: string[] = [];
 
-  for (const pair of splitTopLevelAssignments(raw)) {
+  for (const pair of split(raw)) {
     const trimmedPair = pair.trim();
     if (!trimmedPair) {
       continue;
@@ -342,9 +352,18 @@ export function resolveFlatAssignments(raw: string): FlatAssignment[] {
       contextStack.length = Math.max(0, contextStack.length - dotCount);
     }
     const leaf = segments[segments.length - 1] as string;
-    contextStack.push(...segments.slice(0, -1));
+    const before = contextStack.length;
+    let tooDeep = false;
+    for (const segment of segments.slice(0, -1)) {
+      if (contextStack.length >= maxDepth) {
+        tooDeep = true;
+        break;
+      }
+      contextStack.push(segment);
+    }
 
-    assignments.push({ key: rawKey, path: [...contextStack, leaf], value: rawValue, poppedPastStart });
+    const own = contextStack.length - before + 1;
+    assignments.push({ key: rawKey, path: [...contextStack, leaf], value: rawValue, poppedPastStart, tooDeep, own });
   }
 
   return assignments;

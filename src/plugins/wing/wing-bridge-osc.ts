@@ -7,7 +7,8 @@ import { crowdVictim, IDENTITY_CACHE_LIMIT, LruMap } from "./wing-bridge-identit
 import { joinNodePath } from "./wing-osc-client.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
-import { resolveFlatAssignments, splitTopLevelAssignments } from "./wing-value-codec.js";
+import { resolveFlatAssignments, splitTopLevelAssignments, type FlatAssignment } from "./wing-value-codec.js";
+import { WING_PARAM_CATALOG } from "./wing-param-catalog.js";
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
@@ -139,6 +140,11 @@ export type OscRequestKind =
       bulk: boolean;
       /** A key the bridge cannot place (relative `..key`, or a `/#hash` node id). */
       unresolved: boolean;
+      /**
+       * A bulk-set's keys as they would land had the console not descended as far as the bridge did
+       * (each under every shorter context): judged by the policy too, never logged nor read back.
+       */
+      alsoJudged?: string[];
     };
 
 const READ_ARGS = new Set(["*", "?", "#"]);
@@ -148,6 +154,94 @@ const READ_ARGS = new Set(["*", "?", "#"]);
  * (refused while anything is restricted). A whole channel's dump is about 280 pairs.
  */
 export const MAX_BULK_PAIRS = 2048;
+/** Nor is one longer than this (characters): a whole channel's dump is about 2.1 K. */
+export const MAX_BULK_TEXT = 16_384;
+/** Nor one whose keys nest more than this below the node it is sent to (`in.set.trim` from a strip is 2, from the root 4). */
+export const MAX_BULK_DEPTH = 8;
+
+/** A node's shape: indexes as `#`, matrix sends as `mx#` (`ch/#/send/mx#`), from normalised segments. */
+function shapeOf(segments: readonly string[]): string {
+  return segments.map((segment) => (/^\d+$/.test(segment) ? "#" : /^mx\d+$/.test(segment) ? "mx#" : segment)).join("/");
+}
+
+/**
+ * The branch nodes a bulk-set key may descend through while anything is restricted: every node the
+ * parameter catalog shows above a parameter, and the sections a real channel dump holds. A key
+ * through any other node (`zz.a`, `mute.x`) may leave the console somewhere else than the bridge
+ * judged (an unknown node skipped, the next key then read from the node before): unplaceable.
+ * Conservative: a real branch missing here only makes a bulk-set through it refused while
+ * something is restricted; extend it from captured dumps.
+ */
+const KNOWN_BRANCHES: ReadonlySet<string> = (() => {
+  const branches = new Set<string>([""]);
+  const add = (segments: string[]) => {
+    for (let i = 1; i <= segments.length; i += 1) branches.add(shapeOf(segments.slice(0, i)));
+  };
+  for (const meta of WING_PARAM_CATALOG) add(normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1")).slice(0, -1));
+  // Sections of a real channel dump the catalog lists no parameter of (see wing-channel-dump.fixture.ts).
+  for (const section of ["in/set", "in/conn", "flt", "peq", "gate", "gatesc", "eq", "dyn", "dynxo", "dynsc", "preins", "postins"]) add(["ch", "1", ...section.split("/")]);
+  // Every bus, main and matrix has inserts (see InsertLookup); so do auxes.
+  for (const kind of ["aux", "bus", "main", "mtx"]) for (const slot of ["preins", "postins"]) add([kind, "1", slot]);
+  return branches;
+})();
+
+/** Text parameters of the catalog, by shape: a lone string with "=" written to one is its value, not a bulk-set. */
+const STRING_LEAVES: ReadonlySet<string> = new Set(
+  WING_PARAM_CATALOG.filter((meta) => meta.type === "string").map((meta) => shapeOf(normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1")))),
+);
+
+/** As splitTopLevelAssignments, with a backslash taken as itself: how a console that does not honour `\'` would split. */
+function splitIgnoringEscapes(raw: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (const char of raw) {
+    if (char === "'") inQuotes = !inQuotes;
+    if (char === "," && !inQuotes) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  if (current.length > 0) parts.push(current);
+  return parts;
+}
+
+/**
+ * Whether every raw pair is written as the repo's encoder or the console's own dump writes it: no
+ * whitespace around it or its "=", none empty but after a last comma (a dump ends with one).
+ */
+function pairsTight(pairs: string[]): boolean {
+  // An empty pair (`a=1,,b=2`) has no "=": the caller refuses it. The splitter drops a last empty one.
+  return pairs.every((pair) => {
+    if (pair !== pair.trim()) return false;
+    const eq = pair.indexOf("=");
+    return eq < 0 || (!/\s/.test(pair[eq - 1] ?? "") && !/\s/.test(pair[eq + 1] ?? ""));
+  });
+}
+
+/** Judges a bulk-set's resolved keys: their paths, those under each shorter context, and whether they can be placed. */
+function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string[]; alsoJudged: string[]; placeable: boolean } {
+  const base = normalizeBridgePath(address);
+  let placeable = KNOWN_BRANCHES.has(shapeOf(base));
+  const alsoJudged = new Set<string>();
+  const paths = resolved.map(({ key, path, value, poppedPastStart, tooDeep, own }) => {
+    // A key that is not a plain node path, pops past `address` or nests too deep: fail closed.
+    if (poppedPastStart || tooDeep || !BULK_KEY.test(key)) placeable = false;
+    // A quote that does not wrap the whole value, a stray backslash, or a separator outside quotes:
+    // the console may split the text elsewhere than the bridge did, and apply pairs it never saw.
+    if (!bulkValuePlaceable(value)) placeable = false;
+    // Every node the key descends through must be a known branch (never a leaf, never unknown).
+    const lower = normalizeBridgePath(path.join("/"));
+    for (let i = 1; i < lower.length && placeable; i += 1) if (!KNOWN_BRANCHES.has(shapeOf([...base, ...lower.slice(0, i)]))) placeable = false;
+    // As the console would read it from each shorter context the pairs before built.
+    const before = path.slice(0, path.length - own);
+    for (let k = 0; k < before.length; k += 1) alsoJudged.add(joinNodePath(address, [...before.slice(0, k), ...path.slice(path.length - own)].join(".")));
+    return joinNodePath(address, path.join("."));
+  });
+  return { paths, alsoJudged: [...alsoJudged], placeable };
+}
 
 /**
  * Sorts a client message into what the bridge must do with it. A bulk-set is a single string
@@ -168,44 +262,48 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
   if (isString(args[0])) {
     const text = String(args[0]?.value);
     if (READ_ARGS.has(text)) return { kind: "read" };
-    const pairs = splitTopLevelAssignments(text).filter((pair) => pair.trim().length > 0);
-    // Judged as a bulk-set as soon as ANY pair assigns: the console may apply the pairs that do even
-    // when others don't parse, so "ch.5.fdr=-144,x" must not pass as a plain write to `address`.
-    const assignments = pairs.filter((pair) => pair.includes("="));
-    if (assignments.length > MAX_BULK_PAIRS) return { kind: "write", paths: [address], bulk: true, unresolved: true };
-    if (assignments.length > 0) {
+    if (text.includes("=")) {
+      // A lone "a=b" written to a text parameter (a name) is its value: as a bulk-set it could only
+      // reach a child of that leaf, which has none.
+      if (!text.includes(",") && STRING_LEAVES.has(shapeOf(normalizeBridgePath(address)))) return { kind: "write", paths: [address], bulk: false, unresolved };
+      // Judged as a bulk-set as soon as ANY pair assigns: the console may apply the pairs that do even
+      // when others don't parse, so "ch.5.fdr=-144,x" must not pass as a plain write to `address`.
+      // Too long to judge cheaply: one write nobody can place.
+      if (text.length > MAX_BULK_TEXT) return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      const pairs = splitTopLevelAssignments(text);
+      if (pairs.length > MAX_BULK_PAIRS) return { kind: "write", paths: [address], bulk: true, unresolved: true };
       // Each key as the console resolves it: from the context the keys before it built (after
       // `ch.1.mute=0`, `send.3.lvl` is /ch/1/send/3/lvl), never joined to `address` on its own.
-      const resolved = resolveFlatAssignments(text);
-      // A pair with no "=", or a key with no segment, cannot be placed: fail closed.
-      let unplaceable = assignments.length !== pairs.length || resolved.length !== assignments.length;
-      const paths = resolved.map(({ key, path, value, poppedPastStart }) => {
-        // A key that is not a plain node path, or that pops past `address`: fail closed.
-        if (poppedPastStart || !BULK_KEY.test(key)) unplaceable = true;
-        // A quote that does not wrap the whole value, a backslash, or a separator outside quotes: the
-        // console may split the text elsewhere than the bridge did, and apply pairs it never saw.
-        if (!bulkValuePlaceable(value)) unplaceable = true;
-        return joinNodePath(address, path.join("."));
-      });
-      return { kind: "write", paths, bulk: true, unresolved: unresolved || unplaceable };
+      const resolved = resolveFlatAssignments(text, MAX_BULK_DEPTH);
+      // A pair with no "=", a key with no segment, an empty pair or whitespace around one or its "=":
+      // never what the encoder writes, and the console may read it otherwise. Fail closed.
+      let placeable = pairsTight(pairs) && pairs.every((pair) => pair.includes("=")) && resolved.length === pairs.length;
+      // With a backslash, the console must split the text the same whether or not it honours `\'`.
+      if (placeable && text.includes("\\")) {
+        const plain = resolveFlatAssignments(text, MAX_BULK_DEPTH, splitIgnoringEscapes);
+        placeable = plain.length === resolved.length && plain.every((a, i) => a.path.join("/") === resolved[i]?.path.join("/"));
+      }
+      const judged = judgeBulk(address, resolved);
+      return { kind: "write", paths: judged.paths, bulk: true, unresolved: unresolved || !placeable || !judged.placeable, alsoJudged: judged.alsoJudged };
     }
   }
   return { kind: "write", paths: [address], bulk: false, unresolved };
 }
 
 /**
- * True when a bulk-set `value` can only be read one way: no backslash (whether the console honours
- * `\'` is not known), and either one single-quoted string with no quote inside (`'a,b c;d'`) or an
- * unquoted value of printable ASCII with no space, `;` or `=` (`-90`, `MX2`): a space, a control
- * character, a `;` or an `=` the console might take as a pair separator (it splits an unquoted
- * value on `=`, see encodeBulkSetValue). Not `a'b`, `'ab`, `'a'b'`, `0 ch.5.fdr=-90`,
- * `0\u001bch.5.fdr=-90`, nor anything with a double quote.
+ * True when a bulk-set `value` is written as the repo's encoder writes it (encodeBulkSetValue):
+ * either one single-quoted string whose only backslashes escape a quote or a backslash
+ * (`'a,b c;d'`, `'L\'orgue'`), or an unquoted value of printable ASCII with no backslash, space, `;`
+ * or `=` (`-90`, `MX2`): a space, a control character, a `;` or an `=` the console might take as a
+ * pair separator (it splits an unquoted value on `=`). Not `a'b`, `'ab`, `'a'b'`, `'a\x'`,
+ * `0 ch.5.fdr=-90`, `0\u001bch.5.fdr=-90`, nor anything with a double quote (whether the console
+ * takes `"` as a quote too is not known). Whether it honours `\'` is not known either: classifyOscRequest
+ * also splits the text as if it did not, and needs the same pairs both ways.
  */
 function bulkValuePlaceable(value: string): boolean {
-  if (value.includes("\\")) return false;
-  if (!value.includes("'") && !value.includes('"')) return /^[\x21-\x3a\x3c\x3e-\x7e]*$/.test(value);
-  if (value.includes('"') || value.length < 2 || !value.startsWith("'") || !value.endsWith("'")) return false;
-  return !value.slice(1, -1).includes("'");
+  if (value.includes('"')) return false;
+  if (!value.includes("'")) return !value.includes("\\") && /^[\x21-\x3a\x3c\x3e-\x7e]*$/.test(value);
+  return /^'(?:[^'\\]|\\['\\])*'$/.test(value);
 }
 
 /**
@@ -642,7 +740,7 @@ export class WingBridgeOsc {
       const issue = strictAddressIssue(path);
       if (issue !== null) return issue;
     }
-    for (const path of request.paths) {
+    for (const path of [...request.paths, ...(request.alsoJudged ?? [])]) {
       const reason = policy.refusalFor(path);
       if (reason !== null) return reason;
     }

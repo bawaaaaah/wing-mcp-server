@@ -118,17 +118,30 @@ a sign, a decimal point or a space; every index, at the strip or deeper, 1 to 3 
 `5a`, `-5`, `0x5`, `3-` or `4294967299`; only the console's own EQ bands under `eq` or `peq` (`1g`,
 `3f`), dynamics band leaves under `dyn` or `gate` (`1-thr`) and `MX1`..`MX8` besides); a strip's index
 (after `ch`, `aux`, `bus`, `main`, `mtx`, `dca`, `$`-prefixed or not) within the strip's range
-(`/ch/1`..`/ch/40`, not `/ch/41` or `/ch/261`); and a bulk-set's values one way to read: quoted values
-whole (`name='a,b c'`, not `a'b`), no backslash, and outside quotes only printable ASCII without space,
-`;` or `=` (no control character or line break) — the console could read those as other nodes or other
-pairs than the safes judged. A bulk-set's keys are placed the way the console reads them: each from
+(`/ch/1`..`/ch/40`, not `/ch/41` or `/ch/261`); and a bulk-set written as this server's encoder or the
+console's own dump writes it: quoted values whole (`name='a,b c'`, not `a'b`), backslashes only to
+escape a quote or a backslash inside quotes (`name='L\'orgue'`), no double quote, outside quotes only
+printable ASCII without space, `;` or `=` (no control character or line break), no whitespace around a
+pair or its `=` (`name= 'x'`: the console might not take that quote as one), and no empty pair (a
+dump's last comma is fine) — the console could read those as other nodes or other pairs than the safes
+judged. Whether the console honours `\'` is not known: a bulk-set with a backslash must split into the
+same pairs whether it does or not, so an escaped value passes alone or last (`fdr=0,name='L\'orgue'`),
+not before other pairs. A bulk-set's keys are placed the way the console reads them: each from
 the context the keys before it built (after `ch.1.mute=0`, `send.3.lvl` is `/ch/1/send/3/lvl`; a key
 with N leading dots first pops N segments), so every node it really writes is judged; a key popping
-past the node the bulk-set was sent to cannot be placed. A bulk-set (one `s` or `S` string with
-`key=value` pairs) with more than 2048 pairs, or a message with more than one argument where one of
-them assigns (`"fdr=-90"`), is not split up and judged as a write nobody can place; below that, a
-whole strip pasted (a channel's dump is about 280 pairs) is judged pair by pair and passes when none
-of its nodes is protected. Such writes are refused; a refused bulk-set logs its first 8 paths and how
+past the node the bulk-set was sent to cannot be placed. While anything is restricted, a bulk-set must
+be sent to the root or a branch node the parameter catalog or a real dump shows (not a leaf such as
+`/ch/1/fdr`, nor an unknown node), and its keys may only descend through such branch nodes: a key
+through an unknown one (`zz.a=1`, `mute.x=1`) cannot be placed, as the console might skip it and read
+the next keys from elsewhere. Each key is also judged as it would land under every shorter context
+(had the console not descended as far), so `ch.1.mute=0,main.1.fdr=-90` sent to the root is judged as
+`/main/1/fdr` too. A lone `a=b` (no comma) written to a text parameter (`/bus/1/name`) is that
+parameter's value, judged as a plain write. A bulk-set (one `s` or `S` string with `key=value` pairs)
+longer than 16 KB, with more than 2048 pairs or keys nested more than 8 below its node, or a message
+with more than one argument where one of them assigns (`"fdr=-90"`), is not split up and judged as a
+write nobody can place (it costs the server no more than reading it once); below that, a whole strip
+pasted (a channel's dump is about 280 pairs, 2.1 KB) is judged pair by pair and passes when none of its
+nodes is protected. Such writes are refused; a refused bulk-set logs its first 8 paths and how
 many more, and reads back at most 16. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
 
 **Safes only hold if the apps cannot reach the console directly.** Otherwise a tablet can pick the console
@@ -244,7 +257,11 @@ S8), writes blocked (`npm run wing:capture`, see the capture section of the prot
 Still open (need writes, so a scratch parameter and your go-ahead): **A6**, whether the console echoes a
 write to the connection that made it (if it does, tablets just get the value twice); **A7**, whether OSC
 `/#<hash>` addresses are native ids (until then `/#` writes are refused while anything is safe); **A15**,
-whether changing a processing model renumbers the nodes under it (re-mapped in any case).
+whether changing a processing model renumbers the nodes under it (re-mapped in any case); **A16**, how
+the console reads an OSC bulk-set through a node it does not have (`zz.q=1,name=X`, `zz.a=1,mute=1` sent
+to a scratch strip: are the later pairs applied, and where?), with whitespace before a quote
+(`name= 'x,mute=1'`: one value or two pairs?), and whether it honours `\'` in a bulk-set it is sent.
+Until then the bridge refuses all of these while anything is restricted (see the strict rules above).
 
 ## Deployment notes
 

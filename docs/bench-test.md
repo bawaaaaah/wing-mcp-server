@@ -370,6 +370,17 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
 - [ ] **Write down:** the app works yes / no ______; B untouched yes / no ______.
 - [ ] **If it fails:** Bridge off; app must use the server's address, not the console's.
 
+### 5.1b OSC bulk-set edge cases (A16, scratch strip only)
+
+- [ ] **Do:** with the bridge off (straight to the console) and a scratch channel (say 40, nothing
+  patched, nothing routed), send these to `/ch/40` from an OSC tool, reading the channel back with
+  `/ch/40` `*` after each: `zz.q=1,name=X`; `zz.a=1,mute=1`; `name= 'x,mute=1'` (a space before the
+  quote); `name='L\'x',mute=1`.
+- [ ] **Expect / write down:** for each, which pairs the console applied and to which node: name X
+  ______; mute set by the second ______; one name `x,mute=1` or mute set ______; name `L'x` and mute set ______.
+- [ ] **Then:** put channel 40 back. The bridge refuses all four while anything is restricted; if the
+  console reads them harmlessly, [bridge.md](bridge.md) A16 can say so and the rule can be relaxed.
+
 ### 5.2 OSC app on B
 
 - [ ] **Do:** give the OSC app's device a profile on `console: "B"`. Move a fader in the app, then on B's

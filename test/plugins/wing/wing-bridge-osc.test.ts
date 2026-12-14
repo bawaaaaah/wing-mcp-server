@@ -67,7 +67,7 @@ describe("classifyOscRequest", () => {
     expect(classifyOscRequest("/ch/1", [{ type: "s", value: "*" }])).to.deep.equal({ kind: "read" });
     expect(classifyOscRequest("/ch/1/mute", [{ type: "i", value: -1 }])).to.deep.include({ kind: "write", paths: ["/ch/1/mute"], bulk: false });
     expect(classifyOscRequest("/ch/1/name", [{ type: "s", value: "Kick" }])).to.deep.include({ kind: "write", paths: ["/ch/1/name"] });
-    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "fdr=0,eq.on=1,tags='#D1,#M1'" }])).to.deep.equal({
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "fdr=0,eq.on=1,tags='#D1,#M1'" }])).to.deep.include({
       kind: "write",
       // After `eq.on`, the context is `eq`: a plain `tags` is the console's /ch/1/eq/tags.
       paths: ["/ch/1/fdr", "/ch/1/eq/on", "/ch/1/eq/tags"],
@@ -80,7 +80,7 @@ describe("classifyOscRequest", () => {
 
   it("judges every assigning pair of a bulk-set, even when other pairs don't assign", () => {
     // Not every pair has "=": formerly a plain write to "/" — which no safe rule covers.
-    expect(classifyOscRequest("/", [{ type: "s", value: "ch.5.fdr=-144,x" }])).to.deep.equal({
+    expect(classifyOscRequest("/", [{ type: "s", value: "ch.5.fdr=-144,x" }])).to.deep.include({
       kind: "write",
       paths: ["/ch/5/fdr"],
       bulk: true,
@@ -90,7 +90,7 @@ describe("classifyOscRequest", () => {
     // A key that is no plain node path cannot be placed.
     expect(classifyOscRequest("/", [{ type: "s", value: "'ch.5.fdr'=0" }])).to.deep.include({ bulk: true, unresolved: true });
     expect(classifyOscRequest("/", [{ type: "s", value: "=0" }])).to.deep.include({ bulk: true, unresolved: true });
-    expect(classifyOscRequest("/", [{ type: "s", value: "ch.5.fdr=0,..bus.1.$mute=1" }])).to.deep.equal({
+    expect(classifyOscRequest("/", [{ type: "s", value: "ch.5.fdr=0,..bus.1.$mute=1" }])).to.deep.include({
       kind: "write",
       paths: ["/ch/5/fdr", "/bus/1/$mute"],
       bulk: true,
