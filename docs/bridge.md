@@ -216,7 +216,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check reads (console A or B, the default console, a profile's criteria or console, the bridge turned
   on or off, show mode) answers `403` with every reason it has now, even when they read as before (a
   profile matching other devices, or more devices behind console B, gives the same words); one that
-  changed nothing it reads (safes, a name) does not.
+  changed nothing it reads (safes, a name) does not. The Bridge tab then shows those reasons and asks
+  again: it never sends the change again on the confirmation given for what it did before.
 - **Status.** `wing_bridge_status`, `GET /api/plugins/wing/bridge` and the Bridge tab list each client's
   table (and why it is refused, if it is), and per table: its address, profiles, clients, native link,
   node map and safes state. A table's native `lastError` is the last failure of its connection and is

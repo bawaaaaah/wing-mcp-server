@@ -28,6 +28,7 @@ import {
   unreachableNote,
   routingProblems,
   routingProblemText,
+  sendWithShowModeConfirm,
   shortRouteError,
   tableLabel,
   tidyWarning,
@@ -96,29 +97,34 @@ function useShowMode(): boolean {
  * A routing change (default console, a profile's console, a profile removed) in ONE confirmation:
  * the operator is asked first (`ask`: what moves and how many connected apps), then it is sent, with
  * `confirm: true` when show mode is on. When the server still answers 403 (show mode turned on since
- * the config was read) and nothing was asked yet, its reasons go into the one question; the 403 is
- * a question, not an error, so the mutation is reset and nothing stays on screen after a Cancel.
+ * the config was read) and nothing was asked yet, its reasons go into the one question. A 403 to a
+ * change sent with `confirm: true` (the settings it depends on changed after it was confirmed) shows
+ * the server's reasons and asks again: see sendWithShowModeConfirm. The 403 is a question, not an
+ * error, so the mutation is reset and nothing stays on screen after a Cancel.
  */
 async function confirmAndSend(
   confirm: AskConfirm,
   opts: { ask?: ConfirmOptions; showMode: boolean; apps: number; send: (confirmed: boolean) => Promise<unknown>; reset: () => void },
 ): Promise<boolean> {
   if (opts.ask && !(await confirm(opts.ask))) return false;
-  try {
-    await opts.send(opts.ask !== undefined && opts.showMode);
-    return true;
-  } catch (err) {
-    if (!(err instanceof ApiError) || err.status !== 403) return false;
-    opts.reset();
-    const ok =
-      opts.ask !== undefined ||
-      (await confirm({
-        title: "Show mode asks for a confirmation",
+  return sendWithShowModeConfirm({
+    asked: opts.ask !== undefined,
+    showMode: opts.showMode,
+    send: opts.send,
+    reset: opts.reset,
+    refusalOf: (err) => (err instanceof ApiError && err.status === 403 ? (err.reasons.length > 0 ? err.reasons : [err.message]) : null),
+    ask: ({ reasons, afterConfirm }) =>
+      confirm({
+        title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
         message: (
           <>
-            <p>Show mode is on. This change moves devices to another console:</p>
+            <p>
+              {afterConfirm
+                ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
+                : "Show mode is on. This change moves devices to another console:"}
+            </p>
             <ul>
-              {(err.reasons.length > 0 ? err.reasons : [err.message]).map((reason) => (
+              {reasons.map((reason) => (
                 <li key={reason}>{normalizeConsoleNames(reason)}</li>
               ))}
             </ul>
@@ -133,15 +139,8 @@ async function confirmAndSend(
         ),
         confirmLabel: "Confirm and save",
         danger: true,
-      }));
-    if (!ok) return false;
-    try {
-      await opts.send(true);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+      }),
+  });
 }
 
 /**

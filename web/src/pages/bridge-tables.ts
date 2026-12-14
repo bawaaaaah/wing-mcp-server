@@ -184,3 +184,48 @@ export function affectedClients(
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** Show mode refusing a change from the Bridge tab (HTTP 403): what the operator is asked about. */
+export interface ShowModeRefusal {
+  /** The server's reasons (what the change does now). */
+  reasons: readonly string[];
+  /**
+   * The change refused already carried `confirm: true`: the settings it depends on changed after the
+   * operator confirmed it, so what it does now needs a new confirmation.
+   */
+  afterConfirm: boolean;
+}
+
+/**
+ * Sends a routing change from the Bridge tab once the operator has answered the tab's own question
+ * (`asked`), with `confirm: true` when show mode is on. When show mode refuses it (`refusalOf`: the
+ * server's reasons for a 403, null for any other error), it is sent again with `confirm: true` at once
+ * only if the operator already confirmed this very change and it went without (show mode turned on
+ * since the page read the config). Otherwise the operator is asked first (`ask`, with the reasons):
+ * nothing was asked yet, or the change already carried `confirm: true` and the settings it depends on
+ * changed after it was confirmed. Never sent again on a confirmation given for what it did before.
+ * Resolves true once saved; false when the operator says no or the change fails otherwise (`reset`
+ * only after a refusal: any other error stays on screen).
+ */
+export async function sendWithShowModeConfirm(opts: {
+  asked: boolean;
+  showMode: boolean;
+  send: (confirmed: boolean) => Promise<unknown>;
+  refusalOf: (err: unknown) => readonly string[] | null;
+  reset: () => void;
+  ask: (refusal: ShowModeRefusal) => Promise<boolean>;
+}): Promise<boolean> {
+  let confirmed = opts.asked && opts.showMode;
+  for (;;) {
+    try {
+      await opts.send(confirmed);
+      return true;
+    } catch (err) {
+      const reasons = opts.refusalOf(err);
+      if (reasons === null) return false;
+      opts.reset();
+      if ((confirmed || !opts.asked) && !(await opts.ask({ reasons, afterConfirm: confirmed }))) return false;
+      confirmed = true;
+    }
+  }
+}
