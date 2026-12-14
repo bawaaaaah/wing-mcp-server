@@ -18,6 +18,7 @@ import { SyncPreviewDialog, type SyncPreviewOutcome, type SyncPreviewRequest } f
 import {
   ADVANCED_SCOPES,
   BASIC_SCOPES,
+  LIVE_IDLE,
   SCOPE_LABEL,
   STRIP_COUNTS,
   STRIP_KINDS,
@@ -42,10 +43,15 @@ import {
   friendlyError,
   humaniseSyncText,
   lastErrorMessage,
+  liveBusy as isLiveBusy,
+  liveShownOn,
+  liveToggleLine,
   otherSide,
   parseOptionalIndex,
   parseWhole,
   pruneSelection,
+  queuedLiveStep,
+  reduceLiveToggle,
   removeStrips,
   riskySyncChanges,
   showNum,
@@ -59,6 +65,9 @@ import {
   syncableSelection,
   toggleScope,
   updateStrip,
+  type LiveStep,
+  type LiveToggleEvent,
+  type LiveToggleState,
 } from "./sync-model.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 
@@ -114,14 +123,9 @@ export function WingSyncTab(): JSX.Element {
   const [preview, setPreview] = useState<SyncPreviewRequest | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [comparedAt, setComparedAt] = useState<number | null>(null);
-  // Live sync OFF was tapped and waits for (or runs after) a save in flight: the switch already shows it.
-  const [offQueued, setOffQueued] = useState(false);
-  // ...and whether it waits for a save (the line says "after the save") or only for an ON request.
-  const [offAfterSave, setOffAfterSave] = useState(false);
-  // ON was tapped during a save: it waits for it (the switch shows ON, busy).
-  const [onWait, setOnWait] = useState(false);
-  // ON was tapped while an OFF was in flight: the OFF finishes, then the ON runs (and asks its usual question).
-  const [onQueued, setOnQueued] = useState(false);
+  // The Live switch's sequence (see reduceLiveToggle): the state for the render, the ref for the loop that must not wait for one.
+  const [liveState, setLiveState] = useState<LiveToggleState>(LIVE_IDLE);
+  const liveRef = useRef<LiveToggleState>(LIVE_IDLE);
   // A repair of rejected settings was saved: the old "last sync error" is then resolved, not current.
   const [repair, setRepair] = useState<{ at: number; issue: string } | null>(null);
   const issueRef = useRef<HTMLElement>(null);
@@ -134,15 +138,8 @@ export function WingSyncTab(): JSX.Element {
   const barRef = useRef<HTMLElement>(null);
   /** The save (with its confirmations) in flight; an OFF waits for it, then builds on what it saved. */
   const savingRef = useRef<Promise<boolean> | null>(null);
-  const liveBusyRef = useRef(false);
-  /** A panic OFF is queued: a show-mode confirmation of the save in flight is dropped, not asked. */
-  const offQueuedRef = useRef(false);
   /** The queued OFF made the pending save give up (its edits stay on screen, unsaved). */
   const abandonedRef = useRef(false);
-  /** Which request the switch is running: a tap that arrives meanwhile queues behind it or cancels the queued one. */
-  const inFlightRef = useRef<"on" | "off" | null>(null);
-  /** ON was tapped while an OFF was in flight (the ref the loop in setLive reads without awaiting). */
-  const onQueuedRef = useRef(false);
   /** The last save failed with an error (not a declined dialog): an OFF then says the edits were not saved. */
   const saveFailedRef = useRef(false);
   const hasData = overview.data !== undefined;
@@ -199,17 +196,10 @@ export function WingSyncTab(): JSX.Element {
   const problemList = syncProblems(draft);
   const problems = problemList.map((p) => p.message);
   const peerState = status.peer.state;
-  const liveBusy = offQueued || onWait || onQueued || live.isPending;
+  // The display notion of busy: false while the "Turn live sync on?" dialog is open (the gate, liveRef.current.running, is up).
+  const liveBusy = isLiveBusy(liveState, live.isPending);
   // What the switch shows is the operator's LAST tap, even while a save or a request is still in flight.
-  const liveOn = onQueued
-    ? true
-    : offQueued
-      ? false
-      : onWait
-        ? true
-        : live.isPending && live.variables
-          ? live.variables.config.enabled
-          : saved.enabled;
+  const liveOn = liveShownOn(liveState, live.isPending && live.variables ? live.variables.config.enabled : null, saved.enabled);
 
   function change(next: WingSyncConfig): void {
     setNotice(null);
@@ -266,7 +256,7 @@ export function WingSyncTab(): JSX.Element {
         }
         mutation.reset();
         // The operator already hit the panic OFF: it must not wait behind a question about this save.
-        if (offQueuedRef.current) {
+        if (liveRef.current.offWanted) {
           abandonedRef.current = true;
           return false;
         }
@@ -287,7 +277,7 @@ export function WingSyncTab(): JSX.Element {
   }
 
   async function commit(): Promise<void> {
-    if (problems.length > 0 || savingRef.current || liveBusyRef.current) return;
+    if (problems.length > 0 || savingRef.current || liveRef.current.running !== null) return;
     abandonedRef.current = false;
     saveFailedRef.current = false;
     const sent = draft;
@@ -330,6 +320,12 @@ export function WingSyncTab(): JSX.Element {
     }, 30);
   }
 
+  /** One writer for both: the loop reads the ref at once, the render reads the state. */
+  function sendLive(event: LiveToggleEvent): void {
+    liveRef.current = reduceLiveToggle(liveRef.current, event);
+    setLiveState(liveRef.current);
+  }
+
   /**
    * The panic button: OFF always wins. It skips validation and every confirmation, always sends
    * confirm:true, and when a save is in flight it waits for it and then turns off the config that save
@@ -337,62 +333,36 @@ export function WingSyncTab(): JSX.Element {
    * Turning ON asks the usual questions.
    */
   async function setLive(enabled: boolean): Promise<void> {
-    if (liveBusyRef.current) {
+    if (liveRef.current.running !== null) {
       // The last tap wins and none is dropped. During an ON request: OFF queues behind it, ON cancels a queued OFF.
       // During an OFF: ON queues behind it (asking its usual question once the OFF is done), OFF cancels that.
-      if (inFlightRef.current === "off") {
-        onQueuedRef.current = enabled;
-        setOnQueued(enabled);
-      } else {
-        offQueuedRef.current = !enabled;
-        setOffAfterSave(savingRef.current !== null);
-        setOffQueued(!enabled);
-      }
+      sendLive({ type: "tap", enabled, saving: savingRef.current !== null });
       return;
     }
-    liveBusyRef.current = true;
     setNotice(null);
     try {
-      let next: boolean | null = enabled;
+      let next: LiveStep | null = enabled ? "on" : "off";
       while (next !== null) {
-        if (next) {
-          inFlightRef.current = "on";
-          if (savingRef.current) setOnWait(true);
+        // The first step raises the gate in the tick of the tap, before any await: that is what makes a double tap queue.
+        sendLive({ type: "step", step: next, saving: savingRef.current !== null });
+        if (next === "on") {
           await turnOn();
-          setOnWait(false);
-          // No await between this check and the end of the step: a tap cannot slip in unseen.
-          const queuedOff = offQueuedRef.current;
-          next = queuedOff ? false : null;
+          // No await between this read and the end of the step: a tap cannot slip in unseen.
+          next = queuedLiveStep(liveRef.current, { step: "on" });
+          sendLive({ type: "on-settled" });
         } else {
-          inFlightRef.current = "off";
           const turnedOff = await turnOff();
-          inFlightRef.current = null;
-          const queuedOn = onQueuedRef.current;
-          onQueuedRef.current = false;
-          setOnQueued(false);
-          offQueuedRef.current = false;
-          setOffQueued(false);
-          setOffAfterSave(false);
           // An OFF that failed leaves the sync on, which is what the queued ON wanted anyway.
-          next = queuedOn && turnedOff ? true : null;
+          next = queuedLiveStep(liveRef.current, { step: "off", ok: turnedOff });
+          sendLive({ type: "off-settled" });
         }
       }
     } finally {
-      inFlightRef.current = null;
-      liveBusyRef.current = false;
-      offQueuedRef.current = false;
-      onQueuedRef.current = false;
-      setOffQueued(false);
-      setOffAfterSave(false);
-      setOnWait(false);
-      setOnQueued(false);
+      sendLive({ type: "finished" });
     }
   }
 
   async function turnOff(): Promise<boolean> {
-    offQueuedRef.current = true;
-    setOffAfterSave(savingRef.current !== null);
-    setOffQueued(true);
     await savingRef.current;
     const next = { ...(latestConfig() ?? saved), enabled: false };
     let answered: WingSyncConfig;
@@ -423,9 +393,9 @@ export function WingSyncTab(): JSX.Element {
   async function turnOn(): Promise<void> {
     abandonedRef.current = false;
     await savingRef.current;
-    setOnWait(false);
+    sendLive({ type: "save-awaited" });
     // An OFF tapped while this waited for the save wins: no question is asked for an ON nobody wants any more.
-    if (offQueuedRef.current) return;
+    if (liveRef.current.offWanted) return;
     const base = latestConfig() ?? saved;
     const next = { ...base, enabled: true };
     const bad = syncProblems(next);
@@ -517,17 +487,9 @@ export function WingSyncTab(): JSX.Element {
   const lineText =
     problems.length > 0
       ? null
-      : onQueued
-        ? "Turning live sync off, then on again…"
-        : offQueued
-        ? offAfterSave
-          ? "Turning live sync off after the save…"
-          : "Turning live sync off…"
-        : onWait
-          ? "Turning live sync on after the save…"
-          : turningOn
-            ? "Turning live sync on…"
-            : notice ?? (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : tail);
+      : liveToggleLine(liveState, turningOn) ??
+        notice ??
+        (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : tail);
   const announce =
     problems.length > 0 && first
       ? `${problems.length === 1 ? "1 problem" : `${problems.length} problems`}: ${first.message}`
