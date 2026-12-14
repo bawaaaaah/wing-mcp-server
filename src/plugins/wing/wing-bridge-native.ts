@@ -1304,14 +1304,15 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
    * Routing settings changed (profiles, default console, console B's address): each tablet whose
    * console is no longer the one it is tied to is let go, so it reconnects and is routed afresh — a
    * session never moves to another console with the first one's position, map or pending replies.
-   * A console whose address changed is reset (its tablets let go, its connection closed).
+   * A console whose address changed is reset (its tablets let go, its connection closed). With
+   * `address`, only the tablets at that IP are routed again (its identity was just resolved).
    */
-  recheckRoutes(): void {
+  recheckRoutes(address?: string): void {
     // Connected or idle: a lane whose map was built for another address starts afresh.
     for (const lane of Object.values(this.lanes)) lane.checkEndpoint();
     for (const session of [...this.sessions]) {
       const lane = session.lane;
-      if (!lane) continue;
+      if (!lane || (address !== undefined && session.peer.address !== address)) continue;
       try {
         this.recheckRoute(session, lane);
       } catch (err) {

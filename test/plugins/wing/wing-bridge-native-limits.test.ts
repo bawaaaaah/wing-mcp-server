@@ -382,6 +382,18 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       }
     });
 
+    it("recheckRoutes(address) routes again the tablets at that address only", async () => {
+      const asked: string[] = [];
+      await setup({ safety: { ...openSafety, routeFor: (c) => (asked.push(c.address), routedTo("A")) } });
+      await crowd([2, 3], 2);
+      asked.length = 0;
+      proxy.recheckRoutes("127.0.0.3");
+      expect(asked).to.deep.equal(["127.0.0.3", "127.0.0.3"]);
+      asked.length = 0;
+      proxy.recheckRoutes();
+      expect(asked.sort()).to.deep.equal(["127.0.0.2", "127.0.0.2", "127.0.0.3", "127.0.0.3"]);
+    });
+
     it("never closes a known device's tablet for an unknown one: then the newcomer is refused", async () => {
       await setup({ safety: { ...openSafety, isKnown: (c) => c.address !== "127.0.0.100" } });
       const known = await crowd([2, 3], 16);

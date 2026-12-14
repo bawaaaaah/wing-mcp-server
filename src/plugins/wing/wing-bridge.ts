@@ -703,8 +703,9 @@ export class WingBridge {
    * the Bridge tab can show it and a profile can be keyed on it, then refreshed every minute — every
    * second while a profile needs it and it is not known. A MAC once known is kept when a refresh
    * finds nothing (an ARP entry ages out while the device is idle); only another MAC replaces it.
-   * Returns null only while a profile needs the MAC and the first lookup has not answered yet.
-   * A change of identity re-checks every connected client's route.
+   * Returns null only while a profile needs the MAC and the first lookup has not answered yet (or
+   * not started: past the resolver's caps, it is asked again at the client's next datagram or retry).
+   * A change from what was answered re-checks the routes of the clients at that address only.
    */
   private identify(client: { address: string; userAgent?: string }): ClientIdentity | null {
     const model = parseDeviceModel(client.userAgent);
@@ -712,16 +713,19 @@ export class WingBridge {
     const entry = this.identities.get(key);
     const needsMac = this.needsMac();
     const refreshMs = needsMac && entry?.identity && entry.identity.mac === null ? MAC_RETRY_MS : IDENTITY_REFRESH_MS;
-    if ((!entry || Date.now() - entry.at > refreshMs) && !entry?.looking) {
+    const lookup = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking ? this.macResolver.tryLookup(client.address) : null;
+    if (lookup !== null) {
       const since = entry?.since ?? Date.now();
       this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? 0, looking: true, since });
-      void this.macResolver.lookup(client.address).then((found) => {
+      void lookup.then((found) => {
         const previous = this.identities.get(key)?.identity ?? null;
         const mac = found ?? previous?.mac ?? null;
         this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false, since });
         // Seen there only when ARP found it now (not a MAC kept from an earlier answer).
         if (found !== null && this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: Date.now() });
-        if (!previous || previous.mac !== mac || previous.model !== model) this.recheckRoutes();
+        // What identify() answered meanwhile: being identified while a profile needs the MAC, else no MAC.
+        const answered = previous ?? (needsMac ? null : { mac: null, model });
+        if (!answered || answered.mac !== mac || answered.model !== model) this.recheckRoutes(client.address);
       });
     }
     const known = this.identities.get(key)?.identity;
@@ -803,10 +807,10 @@ export class WingBridge {
     return macs;
   }
 
-  /** Re-routes every connected client (OSC re-pointed, native let go when its console changed). */
-  private recheckRoutes(): void {
-    this.osc?.recheckRoutes();
-    this.native?.recheckRoutes();
+  /** Re-routes every connected client, or those at `address` (OSC re-pointed, native let go when its console changed). */
+  private recheckRoutes(address?: string): void {
+    this.osc?.recheckRoutes(address);
+    this.native?.recheckRoutes(address);
   }
 
   private identityStatus(client: { address: string; userAgent?: string }): BridgeClientIdentityStatus {

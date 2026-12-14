@@ -607,11 +607,11 @@ export class WingBridgeOsc {
   /**
    * Routing changed (profiles, default console, a device identified): every app is routed afresh at
    * once, so one whose console changed stops hearing the previous console's pushes now rather than
-   * at its next message.
+   * at its next message. With `address`, only the apps at that IP (its identity was just resolved).
    */
-  recheckRoutes(): void {
+  recheckRoutes(address?: string): void {
     // route() never throws: a lookup or a route that cannot be read is held as a refusal there.
-    for (const client of this.clients.values()) this.route(client);
+    for (const client of this.clients.values()) if (address === undefined || client.address === address) this.route(client);
   }
 
   private refusal(request: Extract<OscRequestKind, { kind: "write" }>, client: { address: string }, console: OscConsoleId): string | null {

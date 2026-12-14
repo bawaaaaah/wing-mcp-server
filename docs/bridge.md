@@ -77,7 +77,10 @@ client, even one that sends nothing meanwhile). On Linux the table is read from 
 process started; elsewhere, or where that file cannot be read, from `arp -n`. A MAC once known is
 kept when a refresh finds nothing (the ARP entry aged out while the tablet was idle); only another MAC
 answering at that IP replaces it, as when DHCP hands the IP to another device. Identities are cached per
-IP and user agent (256 at most).
+IP and user agent (256 at most). At most 4 ARP lookups run at once, one per IP at a time (an IP is looked
+up once a second at most), and 10 a second for IPs not seen before, so datagrams from many forged
+addresses cannot make the server read its ARP table without end; a client past those is still being
+identified, and is looked up at its next datagram. A resolved identity re-routes the clients at its IP only.
 
 **Profiles are not authentication.** IP, MAC and model are all chosen by the device: anyone on the tablet
 network can set a static IP, clone a MAC or send another model in its user agent, and get that device's

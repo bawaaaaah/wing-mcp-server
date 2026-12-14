@@ -102,6 +102,10 @@ export function systemArpLookup(deps: { platform?: NodeJS.Platform; readTable?: 
 const MAC_CACHE_MS = 60_000;
 /** "Not in the ARP table" is kept only briefly: the entry usually appears as soon as the device talks. */
 const NO_MAC_CACHE_MS = 1_000;
+/** ARP lookups tryLookup lets run at once. */
+export const MAX_CONCURRENT_ARP_LOOKUPS = 4;
+/** Lookups of addresses the cache does not hold that tryLookup starts per second, all addresses together. */
+export const NEW_ADDRESS_LOOKUPS_PER_SECOND = 10;
 /** Entries kept per identity cache: far more than a stage's devices, small enough that a flood of clients can't grow it. */
 export const IDENTITY_CACHE_LIMIT = 256;
 
@@ -186,6 +190,11 @@ export class LruMap<K, V> {
   }
 }
 
+/** A cached answer still good: a MAC for a minute, "none found" for a second. */
+function fresh(cached: { mac: string | null; at: number }): boolean {
+  return Date.now() - cached.at < (cached.mac ? MAC_CACHE_MS : NO_MAC_CACHE_MS);
+}
+
 /** Looks MAC addresses up in the ARP table, with a short cache. Never throws: unknown is null. */
 export class MacResolver {
   private readonly cache: LruMap<string, { mac: string | null; at: number }>;
@@ -193,6 +202,8 @@ export class MacResolver {
   private readonly inFlight = new Map<string, Promise<string | null>>();
   /** ARP lookups made (not answered from the cache), and how many of them found a MAC. */
   readonly stats = { lookups: 0, found: 0 };
+  /** When tryLookup last started lookups of addresses the cache did not hold (the last second's). */
+  private newAddressLookups: number[] = [];
 
   constructor(
     private readonly arp: ArpLookup = systemArpLookup(),
@@ -206,9 +217,30 @@ export class MacResolver {
     return this.cache.size;
   }
 
+  /**
+   * lookup(), unless it would start an ARP lookup past the caps: MAX_CONCURRENT_ARP_LOOKUPS running,
+   * or NEW_ADDRESS_LOOKUPS_PER_SECOND started for addresses the cache does not hold (each datagram
+   * from a forged address would cost one). Null then: nothing was looked up, ask again later. One
+   * address is looked up once a second at most anyway (cache and lookups running, see lookup()).
+   */
+  tryLookup(ip: string): Promise<string | null> | null {
+    const cached = this.cache.get(ip);
+    if (cached && fresh(cached)) return this.lookup(ip);
+    const running = this.inFlight.get(ip);
+    if (running) return running;
+    if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS) return null;
+    if (!cached) {
+      const now = Date.now();
+      this.newAddressLookups = this.newAddressLookups.filter((at) => now - at < 1000);
+      if (this.newAddressLookups.length >= NEW_ADDRESS_LOOKUPS_PER_SECOND) return null;
+      this.newAddressLookups.push(now);
+    }
+    return this.lookup(ip);
+  }
+
   async lookup(ip: string): Promise<string | null> {
     const cached = this.cache.get(ip);
-    if (cached && Date.now() - cached.at < (cached.mac ? MAC_CACHE_MS : NO_MAC_CACHE_MS)) return cached.mac;
+    if (cached && fresh(cached)) return cached.mac;
     // One `arp` per IP at a time, however many clients (user agents) from it ask meanwhile.
     const running = this.inFlight.get(ip);
     if (running) return running;

@@ -3,6 +3,7 @@ import dgram from "node:dgram";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { WingBridgeOsc, type WingBridgeOscOptions } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { policyFromRules, buildSafeRules } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 
@@ -206,6 +207,19 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(b.getClients()[0]?.routeError).to.match(/no kind/);
     expect(() => b.recheckRoutes()).not.to.throw();
     expect(b.getClients()[0]?.routeError).to.match(/no kind/);
+  });
+
+  it("recheckRoutes(address) routes again the apps at that address only", async () => {
+    const asked: string[] = [];
+    const b = await start({ routeFor: (c) => (asked.push(c.address), routedTo("A")) });
+    for (const host of ["127.0.0.2", "127.0.0.3", "127.0.0.3"]) (await app(host)).sock.send(msg("/x"), b.port, "127.0.0.1");
+    await sleep(80);
+    asked.length = 0;
+    b.recheckRoutes("127.0.0.3");
+    expect(asked).to.deep.equal(["127.0.0.3", "127.0.0.3"]);
+    asked.length = 0;
+    b.recheckRoutes();
+    expect(asked.sort()).to.deep.equal(["127.0.0.2", "127.0.0.3", "127.0.0.3"]);
   });
 
   it("/%port/: only distinct new ports count against the window, not ports the address used again", async () => {

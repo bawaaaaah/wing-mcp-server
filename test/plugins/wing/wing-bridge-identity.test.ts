@@ -91,6 +91,109 @@ describe("wing-bridge-identity", () => {
     expect(resolver.cacheSize).to.equal(4);
   });
 
+  it("tryLookup runs at most 4 ARP lookups at once, and at most 10 for new addresses a second", async () => {
+    let calls = 0;
+    const release: (() => void)[] = [];
+    const resolver = new MacResolver(
+      (ip) =>
+        new Promise((resolve) => {
+          calls += 1;
+          release.push(() => resolve(`? (${ip}) at 1:2:3:4:5:6 on en0`));
+        }),
+    );
+    const started = Array.from({ length: 8 }, (_, n) => resolver.tryLookup(`10.0.2.${n}`));
+    expect(started.map((p) => p !== null)).to.deep.equal([true, true, true, true, false, false, false, false]);
+    // The same address again joins the lookup running for it.
+    const again = resolver.tryLookup("10.0.2.0");
+    expect(again).to.not.equal(null);
+    expect(calls).to.equal(4);
+    for (const r of release.splice(0)) r();
+    await Promise.all([...started.filter((p) => p !== null), again]);
+    // Answered from the cache: no slot needed, even with every slot taken.
+    const busy = ["10.0.2.4", "10.0.2.5", "10.0.2.6", "10.0.2.7"].map((ip) => resolver.tryLookup(ip));
+    expect(busy.every((p) => p !== null)).to.equal(true);
+    expect(await resolver.tryLookup("10.0.2.0")).to.equal("01:02:03:04:05:06");
+    expect(calls).to.equal(8);
+    for (const r of release.splice(0)) r();
+    await Promise.all(busy.filter((p) => p !== null));
+
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      const fast = new MacResolver(async () => "");
+      const look = async (ip: string): Promise<boolean> => {
+        const p = fast.tryLookup(ip);
+        if (p) await p;
+        return p !== null;
+      };
+      expect(await look("10.0.3.0")).to.equal(true);
+      offset = 500;
+      let lookedUp = 1;
+      for (let n = 1; n < 30; n += 1) if (await look(`10.0.3.${n}`)) lookedUp += 1;
+      expect(lookedUp).to.equal(10);
+      expect(fast.stats.lookups).to.equal(10);
+      // A second on: the first one's slot is free again, and its "none found" is stale.
+      offset = 1001;
+      expect(await look("10.0.3.100")).to.equal(true);
+      // An address looked up before is not new: asked again past the budget for new ones.
+      expect(await look("10.0.3.0")).to.equal(true);
+      expect(await look("10.0.3.101")).to.equal(false);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("WingBridge: a flood of new addresses costs at most 10 ARP lookups a second, and a resolved identity re-routes its own address only", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      osc: { recheckRoutes(address?: string): void } | null;
+      native: { recheckRoutes(address?: string): void } | null;
+      identify(client: { address: string; userAgent?: string }): unknown;
+    };
+    let arpCalls = 0;
+    internals.macResolver = new MacResolver(async (ip) => {
+      arpCalls += 1;
+      return ip === "10.0.4.1" ? "? (10.0.4.1) at aa:bb:cc:dd:ee:ff [ether] on eth0" : "";
+    });
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    const rechecked: (string | undefined)[] = [];
+    internals.osc = { recheckRoutes: (address) => rechecked.push(address) };
+    internals.native = { recheckRoutes: (address) => rechecked.push(address) };
+    for (let n = 1; n <= 200; n += 1) internals.identify({ address: `10.0.4.${n}` });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(arpCalls).to.be.at.most(10);
+    // Each identity resolved re-routed the clients at its own address, OSC and native: never everyone.
+    expect(rechecked).to.have.length(2 * arpCalls);
+    expect(rechecked.every((address) => address !== undefined && /^10\.0\.4\.\d+$/.test(address))).to.equal(true);
+    expect(rechecked).to.include("10.0.4.1");
+    // An address not looked up yet is still being identified, and is looked up when budget allows.
+    expect(internals.identify({ address: "10.0.4.200" })).to.equal(null);
+    internals.osc = null;
+    internals.native = null;
+    await bridge.close();
+  });
+
+  it("WingBridge re-routes nobody when a lookup changes nothing it already answered", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      osc: { recheckRoutes(address?: string): void } | null;
+      identify(client: { address: string; userAgent?: string }): unknown;
+    };
+    internals.macResolver = new MacResolver(async () => "");
+    // No profile needs a MAC: the identity is answered at once, MAC unknown.
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-ip", { ip: "10.0.0.9" })] })));
+    const rechecked: (string | undefined)[] = [];
+    internals.osc = { recheckRoutes: (address) => rechecked.push(address) };
+    expect(internals.identify({ address: "10.0.5.1" })).to.deep.equal({ ip: "10.0.5.1", mac: null, model: null });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(rechecked).to.deep.equal([]);
+    internals.osc = null;
+    await bridge.close();
+  });
+
   it("LruMap keeps the most recently used entries within its limit", () => {
     const lru = new LruMap<string, number>(2);
     lru.set("a", 1).set("b", 2);
