@@ -73,7 +73,7 @@ describe("WING REST routes", () => {
       cache: new WingStateCache(),
       eventBus: new EventBus(),
       getConfig: () => config,
-      updateConfig: async (patch) => (config = { ...config, ...patch }),
+      updateConfig: async (patch) => (config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) }),
       journal: new WingWriteJournal(),
       buildOverviewSnapshot: async () => ({}),
       getLastRta: () => null,

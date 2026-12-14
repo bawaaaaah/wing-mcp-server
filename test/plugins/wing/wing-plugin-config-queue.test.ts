@@ -1,0 +1,145 @@
+// Config saves queued in the plugin (WingPlugin.applyConfig): each is laid over the config in force
+// when its turn comes, so a save that lands first is kept. Every test starts two saves in the same
+// tick: the second is made, and its path's own checks run, before the first is applied. Each test
+// checks the whole config saved (on disk and in force): both changes, nothing else.
+//
+// Before, ctx.updateConfig() built the whole config when it was called, so the second save put back
+// every field the first had just changed (show mode turned back off, the safes wiped, the bridge
+// back on, sync back off), and the bridge's profile and safe lists were computed from the list of
+// that moment (a profile or a safe saved meanwhile was dropped, a removed one came back).
+
+import { expect } from "chai";
+import dgram from "node:dgram";
+import type { AddressInfo } from "node:net";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { configureBridge, setBridgeProfiles, setBridgeSafes } from "../../../src/plugins/wing/wing-bridge.js";
+import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { saveSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
+
+const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
+const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
+const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
+const KEYS_A = BridgeProfileSchema.parse({ id: "keys", name: "Keys", match: { ip: "10.0.0.8" }, mode: "safes", console: "A" });
+const DRUMS_A = BridgeProfileSchema.parse({ id: "drums", name: "Drums", match: { ip: "10.0.0.9" }, mode: "safes", console: "A" });
+/** Show mode on, the bridge on, a device routed to console B. */
+const SHOW_ROUTED_TO_B = { showMode: true, bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [MON_B] };
+
+async function freeUdpPort(): Promise<number> {
+  const socket = dgram.createSocket("udp4");
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
+  const { port } = socket.address() as AddressInfo;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
+
+interface Rig {
+  plugin: WingPlugin;
+  ctx: WingPluginContext;
+  /** The config in force before the test's saves. */
+  before: WingConfig;
+  /** Both saves are in, nothing else: `before` with `changes`, on disk and in force. */
+  expectSaved: (changes: Partial<WingConfig>) => void;
+}
+
+/** A real plugin with no console A (host unset, nothing to connect to), its bridge on loopback. */
+async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
+  let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...stored };
+  const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config) }, new EventBus());
+  await plugin.start();
+  try {
+    const ctx = (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
+    const before = structuredClone(plugin.getConfig() as WingConfig);
+    const expectSaved = (changes: Partial<WingConfig>): void => {
+      const expected = { ...before, ...changes };
+      expect(disk, "saved").to.deep.equal(expected);
+      expect(plugin.getConfig(), "in force").to.deep.equal(expected);
+    };
+    await body({ plugin, ctx, before, expectSaved });
+  } finally {
+    await plugin.stop();
+  }
+}
+
+describe("wing plugin config saves: each is laid over the config in force when its turn comes", function () {
+  this.timeout(10000);
+
+  it("show mode turned on, then a bridge rename made before it landed: both saved (show mode stays on)", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_OFF }, async ({ plugin, ctx, before, expectSaved }) => {
+      await Promise.all([plugin.setConfig({ ...before, showMode: true }), configureBridge(ctx, { name: "FOH" })]);
+      expectSaved({ showMode: true, bridgeName: "FOH" });
+    });
+  });
+
+  it("show mode turned on, then an update without a clearance (the OSC mirror and box map tools): both saved", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_OFF }, async ({ plugin, ctx, before, expectSaved }) => {
+      await Promise.all([plugin.setConfig({ ...before, showMode: true }), ctx.updateConfig({ oscMirrorPort: 9999 })]);
+      expectSaved({ showMode: true, oscMirrorPort: 9999 });
+    });
+  });
+
+  it("in show mode, an unrelated update queued ahead of a bridge rename: both saved", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
+      await Promise.all([ctx.updateConfig({ oscMirrorPort: 9998 }), configureBridge(ctx, { name: "X" })]);
+      expectSaved({ oscMirrorPort: 9998, bridgeName: "X" });
+    });
+  });
+
+  it("safes saved, then a bridge rename made before they landed: both saved (the safes are not wiped)", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, before, expectSaved }) => {
+      await Promise.all([setBridgeSafes(ctx, "replace", { ch: [1, 2] }), configureBridge(ctx, { name: "FOH" })]);
+      expectSaved({ bridgeSafes: { ...before.bridgeSafes, ch: [1, 2] }, bridgeName: "FOH" });
+    });
+  });
+
+  it("the bridge turned off, then a rename made before that landed: both saved (the bridge stays off)", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
+      await Promise.all([configureBridge(ctx, { enabled: false }), configureBridge(ctx, { name: "FOH" })]);
+      expectSaved({ bridgeEnabled: false, bridgeName: "FOH" });
+    });
+  });
+
+  it("sync turned on (confirmed), then a bridge rename made before that landed: both saved (sync stays on)", async () => {
+    const [warn, error] = [console.warn, console.error];
+    // Console B (10.0.0.2) answers nothing here.
+    console.warn = console.error = () => undefined;
+    try {
+      await withPlugin({ showMode: true, sync: SYNC_OFF }, async ({ ctx, expectSaved }) => {
+        await Promise.all([saveSyncConfig(ctx, SYNC_ON, { confirm: true }), configureBridge(ctx, { name: "FOH" })]);
+        expectSaved({ sync: SYNC_ON, bridgeName: "FOH" });
+      });
+    } finally {
+      console.warn = warn;
+      console.error = error;
+    }
+  });
+
+  it("the box map saved, then a bridge rename made before it landed: both saved", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
+      const boxMap = { A: [{ range: [1, 8] as [number, number], device: "DL16" }] };
+      await Promise.all([ctx.updateConfig({ boxMap }), configureBridge(ctx, { name: "FOH" })]);
+      expectSaved({ boxMap, bridgeName: "FOH" });
+    });
+  });
+
+  it("two profiles upserted in the same tick: both kept", async () => {
+    await withPlugin({ bridgeEnabled: true, sync: SYNC_OFF }, async ({ ctx, expectSaved }) => {
+      await Promise.all([setBridgeProfiles(ctx, "upsert", [KEYS_A]), setBridgeProfiles(ctx, "upsert", [DRUMS_A])]);
+      expectSaved({ bridgeProfiles: [KEYS_A, DRUMS_A] });
+    });
+  });
+
+  it("a profile removed while another is upserted: the removed one stays removed", async () => {
+    await withPlugin({ bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [KEYS_A] }, async ({ ctx, expectSaved }) => {
+      await Promise.all([setBridgeProfiles(ctx, "remove", undefined, ["keys"]), setBridgeProfiles(ctx, "upsert", [DRUMS_A])]);
+      expectSaved({ bridgeProfiles: [DRUMS_A] });
+    });
+  });
+
+  it("two safes added in the same tick: both kept", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, before, expectSaved }) => {
+      await Promise.all([setBridgeSafes(ctx, "add", { ch: [1] }), setBridgeSafes(ctx, "add", { ch: [2] })]);
+      expectSaved({ bridgeSafes: { ...before.bridgeSafes, ch: [1, 2] } });
+    });
+  });
+});

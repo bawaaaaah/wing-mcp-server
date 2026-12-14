@@ -641,8 +641,9 @@ function createFakeContext(presetDir: string): {
     sync: new WingSyncEngine(),
     journal: new WingWriteJournal(),
     updateConfig: async (patch) => {
-      configSaves.push(patch);
-      return { ...ctx.getConfig(), ...patch };
+      const fields = typeof patch === "function" ? patch(ctx.getConfig()) : patch;
+      configSaves.push(fields);
+      return { ...ctx.getConfig(), ...fields };
     },
   };
   return { ctx, handle, rta, meterClient, oscMirror, configSaves };

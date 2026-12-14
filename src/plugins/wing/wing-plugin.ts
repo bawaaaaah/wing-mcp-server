@@ -75,6 +75,13 @@ function hasFiles(dir: string): boolean {
 }
 
 /**
+ * What ctx.updateConfig() lays over the config in force: the fields to set, or a function of that
+ * config returning them, for a change computed from it (a profile added to the list). A function is
+ * called once when the update is made, to refuse an invalid one at once, and again when it applies.
+ */
+export type WingConfigPatch = Partial<WingConfig> | ((current: WingConfig) => Partial<WingConfig>);
+
+/**
  * The seam handed to the tools/resources/HTTP-routes layer (owned by another
  * module): everything it needs to read/write console state, subscribe to
  * live updates, and report a snapshot, without reaching back into
@@ -87,12 +94,14 @@ export interface WingPluginContext {
   eventBus: EventBus;
   getConfig(): WingConfig;
   /**
-   * Merges `patch` into the plugin config and persists it (same path as the dashboard's Config tab).
+   * Merges `patch` into the plugin config and persists it (same path as the dashboard's Config tab),
+   * laid over the config in force when its turn in the plugin's queue comes: a save that lands
+   * first is kept, not overwritten. Resolves with the config saved.
    * In show mode the change meets the generic route's gate (wing-show-mode.ts) unless the caller
    * already evaluated every gate: `clearance`, from clearConfigChange(). `bridgeConfirmed`, the flag
    * the clearance replaces, still skips the bridge routing gate; nothing in src passes it any more.
    */
-  updateConfig(patch: Partial<WingConfig>, opts?: { clearance?: ShowModeClearance; bridgeConfirmed?: boolean }): Promise<WingConfig>;
+  updateConfig(patch: WingConfigPatch, opts?: { clearance?: ShowModeClearance; bridgeConfirmed?: boolean }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
   journal: WingWriteJournal;
   buildOverviewSnapshot(): Promise<unknown>;
@@ -214,6 +223,14 @@ function buildDefaultMeterRequests(): MeterRequest[] {
     { type: "dca", indices: range(DCA_COUNT) },
     { type: "rta" },
   ];
+}
+
+/** The schema's parse, with one spelling per box-map group whichever client sent it. */
+function parseWingConfig(config: unknown): WingConfig {
+  const parsed = WingConfigSchema.parse(config);
+  parsed.boxMap = normalizeBoxMap(parsed.boxMap);
+  if (parsed.boxPresets) parsed.boxPresets = Object.fromEntries(Object.entries(parsed.boxPresets).map(([n, m]) => [n, normalizeBoxMap(m)]));
+  return parsed;
 }
 
 export class WingPlugin implements McpPlugin {
@@ -403,13 +420,16 @@ export class WingPlugin implements McpPlugin {
     });
   }
 
-  private serialized(fn: () => Promise<void>): Promise<void> {
+  private serialized<T>(fn: () => Promise<T>): Promise<T> {
     // Outside any journal batch: a config change may come from a tool call (wing_sync_configure),
     // and the clients, subscriptions and timers built here would otherwise inherit that call's
     // AsyncLocalStorage scope and record their writes into its batch for as long as they live.
     const run = this.configChain.then(() => this.journal.outsideBatch(fn));
     // A failed step must not wedge every later one behind a rejected promise.
-    this.configChain = run.catch(() => undefined);
+    this.configChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
   }
 
@@ -560,16 +580,28 @@ export class WingPlugin implements McpPlugin {
    * (or the older flag `bridgeConfirmed`) says the caller evaluated it.
    */
   async setConfig(config: unknown, opts: { syncSaved?: boolean; bridgeConfirmed?: boolean; clearance?: ShowModeClearance } = {}): Promise<void> {
-    // Parsed before queueing, so an invalid config is refused at once rather than after whatever
-    // reconnect is already in progress.
-    const parsed = WingConfigSchema.parse(config);
-    const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
-    // One spelling per group, whichever client sent it.
-    parsed.boxMap = normalizeBoxMap(parsed.boxMap);
-    if (parsed.boxPresets) parsed.boxPresets = Object.fromEntries(Object.entries(parsed.boxPresets).map(([n, m]) => [n, normalizeBoxMap(m)]));
-    await this.serialized(async () => {
+    await this.applyConfig(() => ({ config, syncSaved: opts.syncSaved === true }), opts);
+  }
+
+  /**
+   * Saves the config `build` makes from the one in force when this save's turn in the queue comes
+   * (null before start()), so that a save landing first is built upon, not overwritten: updateConfig()
+   * lays its patch over that config, not over the one of the moment it was called. `syncSaved`: see
+   * setConfig(). Resolves with the config saved.
+   */
+  private async applyConfig(
+    build: (current: WingConfig | null) => { config: unknown; syncSaved: boolean },
+    opts: { bridgeConfirmed?: boolean; clearance?: ShowModeClearance },
+  ): Promise<WingConfig> {
+    // Also built and parsed before queueing, so an invalid config is refused at once rather than after
+    // whatever reconnect is already in progress.
+    parseWingConfig(build(this.config).config);
+    return this.serialized(async () => {
       const previous = this.config;
-      if (!hasSync && !opts.syncSaved) {
+      const { config, syncSaved } = build(previous);
+      const parsed = parseWingConfig(config);
+      const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
+      if (!hasSync && !syncSaved) {
         // A body without `sync` (a client that does not know about it) keeps the current settings.
         if (previous?.sync) parsed.sync = previous.sync;
         else delete parsed.sync;
@@ -579,7 +611,7 @@ export class WingPlugin implements McpPlugin {
       // the sync gate when the sync section was saved on purpose (`syncSaved`), the routing gate for a
       // cleared change (or the older `bridgeConfirmed`).
       const checked = new Set<ConfigGateId>();
-      if (opts.syncSaved) checked.add("sync");
+      if (syncSaved) checked.add("sync");
       if (opts.bridgeConfirmed || isShowModeClearance(opts.clearance)) checked.add("bridge-routing");
       assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, checked);
       // Routing a device to console B with no B to reach is refused while the bridge is on, from
@@ -610,7 +642,7 @@ export class WingPlugin implements McpPlugin {
       // stored; one saved on purpose (even exactly as shown), or that changed, is the user's new
       // settings, and the issue is over.
       const invalid = this.syncInvalid;
-      const keepRaw = invalid !== null && !opts.syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
+      const keepRaw = invalid !== null && !syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
       await this.configStore.set(keepRaw ? { ...parsed, sync: invalid.raw } : parsed);
       // Only once the new settings are on disk: a failed write leaves the stored section (and the
       // issue that says it could not be used as saved) as it was.
@@ -634,6 +666,7 @@ export class WingPlugin implements McpPlugin {
         if (previous && previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase()) this.syncEngine.consoleReplaced();
       }
       await this.applySyncConfig(parsed);
+      return parsed;
     });
   }
 
@@ -1086,13 +1119,15 @@ export class WingPlugin implements McpPlugin {
       cache: this.cache,
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
-      updateConfig: async (patch, opts) => {
-        await this.setConfig(
-          { ...(this.config ?? defaultWingConfigFromEnv()), ...patch },
-          { syncSaved: "sync" in patch, bridgeConfirmed: opts?.bridgeConfirmed === true, ...(opts?.clearance ? { clearance: opts.clearance } : {}) },
-        );
-        return this.config ?? defaultWingConfigFromEnv();
-      },
+      updateConfig: (patch, opts) =>
+        this.applyConfig(
+          (current) => {
+            const base = current ?? defaultWingConfigFromEnv();
+            const fields = typeof patch === "function" ? patch(base) : patch;
+            return { config: { ...base, ...fields }, syncSaved: "sync" in fields };
+          },
+          { bridgeConfirmed: opts?.bridgeConfirmed === true, ...(opts?.clearance ? { clearance: opts.clearance } : {}) },
+        ),
       journal: this.journal,
       buildOverviewSnapshot: () => this.buildOverviewSnapshot(),
       getLastRta: () => this.lastRtaSnapshot,

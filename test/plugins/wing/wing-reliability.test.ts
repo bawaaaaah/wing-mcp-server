@@ -301,7 +301,7 @@ describe("verified writes and undo (real client, mock console)", () => {
       cache: new WingStateCache(),
       eventBus: new EventBus(),
       getConfig: () => config,
-      updateConfig: async (patch) => (config = { ...config, ...patch }),
+      updateConfig: async (patch) => (config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) }),
       journal,
       buildOverviewSnapshot: async () => ({}),
       getLastRta: () => null,

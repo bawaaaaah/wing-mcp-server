@@ -23,7 +23,7 @@ import { WingMeterClient } from "./wing-meter-client.js";
 import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
 import { errorMessage, exhaustive, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
-import type { WingPluginContext } from "./wing-plugin.js";
+import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
 import { clearConfigChange, type BridgeRoutingGateOptions, type BridgeRoutingView } from "./wing-show-mode.js";
@@ -1310,12 +1310,13 @@ export function bridgeRoutingIssue(config: WingConfig): string | null {
   return `Console B is the Sync settings' second console, and it has no host (sync.peerHost) yet: set it in the Sync tab first (sync may stay off), or turn the bridge off to save this anyway. Routed to B: ${where}.`;
 }
 
-async function persist(ctx: WingPluginContext, patch: Partial<WingConfig>, opts: { confirm?: boolean | undefined } = {}): Promise<BridgeStatus> {
+async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { confirm?: boolean | undefined } = {}): Promise<BridgeStatus> {
   const current = ctx.getConfig();
-  const next = { ...current, ...patch } as WingConfig;
+  const fields = typeof patch === "function" ? patch(current) : patch;
+  const next = { ...current, ...fields } as WingConfig;
   const routingIssue = bridgeRoutingIssue(next);
   // Only when this change brings it on: an unrelated save does not trip over a state saved while off.
-  if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in patch || "bridgeDefaultConsole" in patch)) throw new WingValueError(routingIssue);
+  if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in fields || "bridgeDefaultConsole" in fields)) throw new WingValueError(routingIssue);
   // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds routing reasons.
   const clearance = clearConfigChange(
     { previous: current, next },
@@ -1390,10 +1391,10 @@ export function setBridgeProfiles(
 ): Promise<BridgeStatus> {
   if (mode === "remove" && !ids?.length) throw new WingValueError("remove needs `ids`.");
   if (mode !== "remove" && !profiles) throw new WingValueError(`${mode} needs \`profiles\`.`);
-  return persist(ctx, { bridgeProfiles: applyProfilesChange(ctx.getConfig().bridgeProfiles, mode, profiles, ids) }, opts);
+  // From the list in force when the plugin saves it: a profile saved meanwhile is kept.
+  return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);
 }
 
 export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange): Promise<BridgeStatus> {
-  const next = applySafesChange(ctx.getConfig().bridgeSafes, mode, change);
-  return persist(ctx, { bridgeSafes: next });
+  return persist(ctx, (config) => ({ bridgeSafes: applySafesChange(config.bridgeSafes, mode, change) }));
 }
