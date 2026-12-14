@@ -11,7 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
-import { PasskeyService, VITE_DEV_ORIGIN } from "../../src/core/passkeys.js";
+import { PasskeyError, PasskeyService, VITE_DEV_ORIGIN } from "../../src/core/passkeys.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const authToken = "passkey-test-token";
@@ -337,6 +337,37 @@ describe("Passkey authentication", () => {
     expect(clients.clients.map((listed) => listed.clientId)).to.not.include(client.client_id);
   });
 
+  it("opens no session for a passkey removed while its login was being saved: the login is refused", async () => {
+    const authenticator = new SoftAuthenticator();
+    expect((await register(authenticator)).status).to.equal(201);
+    const options = await loginOptions();
+    const rename = fs.promises.rename;
+    let saving = (): void => undefined;
+    const loginSaving = new Promise<void>((resolve) => (saving = resolve));
+    let renames = 0;
+    fs.promises.rename = async (from, to) => {
+      renames += 1;
+      if (renames === 1) {
+        saving();
+        await sleep(300);
+      }
+      return rename(from, to);
+    };
+    try {
+      const verifying = call("/api/auth/passkeys/login/verify", { origin: localOrigin, body: { response: authenticator.get(options, localOrigin) } });
+      await loginSaving; // the assertion is verified: its counter's write is on its way
+      const removed = await call("/api/auth/passkeys/" + encodeURIComponent(authenticator.id), { method: "DELETE", token: authToken });
+      expect(removed.status).to.equal(204);
+      const refused = await verifying;
+      expect(refused.status).to.equal(400);
+      expect(((await refused.json()) as { error: string }).error).to.match(/removed/);
+    } finally {
+      fs.promises.rename = rename;
+    }
+    const state = (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { credentials: unknown[]; sessions: unknown[] } } }).server.passkeys;
+    expect(state).to.deep.equal({ credentials: [], sessions: [] });
+  });
+
   it("takes back a passkey whose registration's write fails: the same passkey can be registered again", async () => {
     const authenticator = new SoftAuthenticator();
     const loud = quietErrors();
@@ -503,6 +534,37 @@ describe("PasskeyService: a write that fails", () => {
   const sessionsOnDisk = (): unknown[] =>
     (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { sessions: unknown[] } } }).server.passkeys.sessions;
 
+  /** The next config write fails after `delayMs`, on its way meanwhile; restore() puts fs back. */
+  function failNextWriteSlowly(delayMs = 100): { restore: () => void } {
+    const rename = fs.promises.rename;
+    let renames = 0;
+    fs.promises.rename = async (from, to) => {
+      renames += 1;
+      if (renames === 1) {
+        await sleep(delayMs);
+        throw new Error("disk full");
+      }
+      return rename(from, to);
+    };
+    return { restore: () => (fs.promises.rename = rename) };
+  }
+
+  /**
+   * Starts registering a new passkey with `passkeys` (which listens on 4321) whose write fails after
+   * 100 ms; resolves once it is registered in memory, its write on its way.
+   */
+  async function registeringFailingSlowly(passkeys: PasskeyService): Promise<{ id: string; registering: Promise<unknown>; restore: () => void }> {
+    const origin = "http://localhost:4321";
+    const rp = passkeys.resolveRelyingParty(origin);
+    if (!rp) throw new Error("no relying party for " + origin);
+    const authenticator = new SoftAuthenticator();
+    const response = authenticator.create(await passkeys.registrationOptions(rp), origin);
+    const failing = failNextWriteSlowly();
+    const registering = passkeys.register(rp, response, "New phone").catch((e: unknown) => e);
+    for (let i = 0; i < 100 && !passkeys.list().some((listed) => listed.id === authenticator.id); i++) await sleep(5);
+    return { id: authenticator.id, registering, restore: failing.restore };
+  }
+
   it("a session whose write fails is taken back: the retries do not save it", async () => {
     const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
     const failing = failRenames(1);
@@ -556,5 +618,101 @@ describe("PasskeyService: a write that fails", () => {
     expect(passkeys.isValidSession("session-0")).to.equal(false);
     await passkeys.close();
     expect(sessionsOnDisk()).to.have.lengthOf(99);
+  });
+
+  it("...nor one opened with a passkey removed while its write was on its way", async () => {
+    const OTHER = { ...PASSKEY, id: "old-laptop", name: "Old laptop" };
+    const sessions = Array.from({ length: 100 }, (_, i) => ({
+      tokenHash: crypto.createHash("sha256").update("session-" + i, "utf8").digest("hex"),
+      passkeyId: i === 0 ? OTHER.id : PASSKEY.id,
+      createdAt: i,
+      expiresAt: Date.now() + 60 * 60 * 1000,
+    }));
+    await store.setPasskeyState({ credentials: [PASSKEY, OTHER], sessions });
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
+    const failing = failNextWriteSlowly();
+    try {
+      const creating = passkeys.createSession(PASSKEY.id).catch((e: unknown) => e);
+      await sleep(20);
+      // session-0, the oldest, already pushed out in memory, was opened with the passkey removed now.
+      expect(await passkeys.remove(OTHER.id)).to.equal(true);
+      expect(await creating).to.be.instanceOf(Error);
+    } finally {
+      failing.restore();
+    }
+    expect(passkeys.isValidSession("session-0")).to.equal(false);
+    await passkeys.close();
+    const saved = sessionsOnDisk() as { passkeyId: string }[];
+    expect(saved).to.have.lengthOf(99);
+    expect(saved.filter((session) => session.passkeyId === OTHER.id)).to.deep.equal([]);
+  });
+
+  it("sessions at the cap whose writes all fail: every one is taken back, and none puts back another that was", async () => {
+    await withSessions(100);
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [10_000] });
+    const rename = fs.promises.rename;
+    fs.promises.rename = () => Promise.reject(new Error("disk full"));
+    let results: PromiseSettledResult<unknown>[];
+    try {
+      // The hundred and first pushes out the first of them, whose own write fails too.
+      results = await Promise.allSettled(Array.from({ length: 101 }, () => passkeys.createSession(PASSKEY.id)));
+    } finally {
+      fs.promises.rename = rename;
+    }
+    expect(results.filter((result) => result.status === "rejected")).to.have.lengthOf(101);
+    await passkeys.close();
+    const held = new Set(Array.from({ length: 100 }, (_, i) => crypto.createHash("sha256").update("session-" + i, "utf8").digest("hex")));
+    const saved = sessionsOnDisk() as { tokenHash: string }[];
+    expect(saved.filter((session) => !held.has(session.tokenHash)), "a session nobody holds").to.deep.equal([]);
+    expect(saved).to.have.lengthOf(100);
+  });
+
+  it("opens no session for a passkey no longer registered", async () => {
+    const passkeys = new PasskeyService(store, new URL(publicOrigin));
+    expect(await passkeys.remove(PASSKEY.id)).to.equal(true);
+    const refused = await passkeys.createSession(PASSKEY.id).catch((e: unknown) => e);
+    expect(refused).to.be.instanceOf(PasskeyError).with.property("message").that.matches(/removed/);
+    await passkeys.close();
+    expect(sessionsOnDisk()).to.deep.equal([]);
+  });
+
+  it("does not accept a session whose passkey is gone (a file written by a race, or by hand)", async () => {
+    const tokenHash = crypto.createHash("sha256").update("orphan", "utf8").digest("hex");
+    await store.setPasskeyState({ credentials: [], sessions: [{ tokenHash, passkeyId: PASSKEY.id, createdAt: 0, expiresAt: Date.now() + 60_000 }] });
+    const passkeys = new PasskeyService(store, new URL(publicOrigin));
+    expect(passkeys.isValidSession("orphan")).to.equal(false);
+    await passkeys.close();
+  });
+
+  it("a passkey whose registration's write fails is taken back with the sessions opened with it meanwhile", async () => {
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { listeningPort: 4321, saveRetryDelaysMs: [10_000] });
+    const { id, registering, restore } = await registeringFailingSlowly(passkeys);
+    let token: string;
+    try {
+      // Registered in memory, its write on its way: a session opened with it now...
+      ({ token } = await passkeys.createSession(id));
+      expect(await registering).to.be.instanceOf(Error);
+    } finally {
+      restore();
+    }
+    // ...goes with it when it is taken back.
+    expect(passkeys.isValidSession(token)).to.equal(false);
+    await passkeys.close();
+    expect(sessionsOnDisk()).to.deep.equal([]);
+  });
+
+  it("a passkey removed while its registration's write was on its way: taking it back takes nothing else", async () => {
+    const passkeys = new PasskeyService(store, new URL(publicOrigin), { listeningPort: 4321, saveRetryDelaysMs: [10_000] });
+    const { token } = await passkeys.createSession(PASSKEY.id);
+    const { id, registering, restore } = await registeringFailingSlowly(passkeys);
+    try {
+      expect(await passkeys.remove(id)).to.equal(true);
+      expect(await registering).to.be.instanceOf(Error);
+    } finally {
+      restore();
+    }
+    expect(passkeys.list().map((listed) => listed.id)).to.deep.equal([PASSKEY.id]);
+    expect(passkeys.isValidSession(token)).to.equal(true);
+    await passkeys.close();
   });
 });

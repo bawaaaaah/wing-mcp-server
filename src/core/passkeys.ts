@@ -203,6 +203,8 @@ export class PasskeyService {
   private readonly writer: WholeStateWriter;
   /** Counts the removals and sign-outs, found or not: a session taken back puts back the one it pushed out only if none came since. */
   private revocations = 0;
+  /** The sessions taken back (their write failed): another's undo never puts one back. */
+  private readonly takenBack = new WeakSet<StoredSession>();
 
   constructor(
     configStore: ConfigStore,
@@ -328,7 +330,13 @@ export class PasskeyService {
     this.passkeys.push(passkey);
     await this.writer.saveAddition(() => {
       const index = this.passkeys.indexOf(passkey);
-      if (index !== -1) this.passkeys.splice(index, 1);
+      // Removed meanwhile: remove() closed its sessions, and the id may be registered again since.
+      if (index === -1) return;
+      this.passkeys.splice(index, 1);
+      // Taken back as a removal is made: with the sessions opened with it while its write was on its way.
+      for (const [hash, session] of this.sessions) {
+        if (session.passkeyId === passkey.id) this.sessions.delete(hash);
+      }
     });
     return summarize(passkey);
   }
@@ -387,7 +395,12 @@ export class PasskeyService {
     return true;
   }
 
+  /**
+   * Opens a web session for a login made with `passkeyId`. Refused (PasskeyError) when that passkey is
+   * no longer registered: removed while the login was being saved, its sessions already closed.
+   */
   async createSession(passkeyId: string): Promise<{ token: string; expiresAt: string }> {
+    if (!this.passkeys.some((passkey) => passkey.id === passkeyId)) throw new PasskeyError("This passkey has been removed");
     const revocations = this.revocations;
     this.sweepSessions();
     let oldest: StoredSession | undefined;
@@ -406,17 +419,25 @@ export class PasskeyService {
     };
     this.sessions.set(session.tokenHash, session);
     await this.writer.saveAddition(() => {
+      this.takenBack.add(session);
       if (this.sessions.get(session.tokenHash) === session) this.sessions.delete(session.tokenHash);
-      if (oldest === undefined || this.revocations !== revocations || this.sessions.has(oldest.tokenHash)) return;
+      // The oldest may be a session whose own write was on its way, and failed: it stays out.
+      if (oldest === undefined || this.takenBack.has(oldest) || this.revocations !== revocations || this.sessions.has(oldest.tokenHash)) return;
       putBackFirst(this.sessions, oldest.tokenHash, oldest);
     });
     return { token, expiresAt: new Date(session.expiresAt).toISOString() };
   }
 
-  /** Synchronous, so the regular Bearer middleware can accept a session token alongside the static one. */
+  /**
+   * Synchronous, so the regular Bearer middleware can accept a session token alongside the static one.
+   * Only while the passkey it was opened with is registered: removing one closes its sessions, and
+   * this holds even for one a race or a file left behind.
+   */
   isValidSession(token: string): boolean {
     const session = this.sessions.get(hashSessionToken(token));
-    return session !== undefined && Date.now() <= session.expiresAt;
+    return (
+      session !== undefined && Date.now() <= session.expiresAt && this.passkeys.some((passkey) => passkey.id === session.passkeyId)
+    );
   }
 
   async revokeSession(token: string): Promise<boolean> {

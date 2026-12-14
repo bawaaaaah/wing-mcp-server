@@ -317,7 +317,13 @@ passkey session — is taken back instead, since the request answers with the er
 what it made: no later write saves it. What it pushed out comes back (the grant a refresh replaces,
 so the client can refresh again; the client's oldest grant beyond the ten it may hold; the least
 recently used registration or the oldest session beyond the cap), unless a revocation or a sign-out
-came meanwhile. An authorization code stays spent: the client starts the flow again.
+came meanwhile, or it was itself an addition taken back. An authorization code stays spent: the client
+starts the flow again. A passkey taken back takes with it any session opened with it meanwhile, and a
+grant still being written neither counts toward the client's ten nor is pushed out to make room (a
+burst of grants at once can go over for a moment).
+
+A passkey session is valid only while its passkey is registered: removing the passkey closes it, and
+a sign-in whose passkey is removed while the sign-in is being saved is refused.
 
 ### How the file is written
 
