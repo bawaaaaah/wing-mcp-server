@@ -4,6 +4,7 @@ import {
   useSaveWingSyncConfig,
   useWingSync,
   useWingSyncCompare,
+  type SaveWingSyncConfigRequest,
   type SyncDirection,
   type SyncScope,
   type SyncSide,
@@ -26,8 +27,6 @@ import {
   applyDirection,
   compareHeadline,
   configIssueText,
-  offKeptServerSettings,
-  SYNC_OFF_REQUEST,
   pausedKeysParts,
   repeatedSuffix,
   differPhrase,
@@ -70,6 +69,7 @@ import {
   type LiveToggleState,
 } from "./sync-model.js";
 import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
+import { offFailedLead, onOutcomeNotice, sameSettings, saveOutcome, sendSyncOff, settingsToSave } from "./sync-actions.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 
 const EMPTY_CONFIG: WingSyncConfig = {
@@ -137,8 +137,15 @@ export function WingSyncTab(): JSX.Element {
   const syncNowRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const barRef = useRef<HTMLElement>(null);
-  /** The save (with its confirmations) in flight; an OFF waits for it, then builds on what it saved. */
-  const savingRef = useRef<Promise<boolean> | null>(null);
+  /**
+   * The save (with its confirmations) in flight: resolves with the settings it saved, null when it saved
+   * nothing. An ON waits for it; an OFF does not (the server applies the two in the order they arrive).
+   */
+  const savingRef = useRef<Promise<WingSyncConfig | null> | null>(null);
+  /** `edits` as of the last render, for a step that reads them after an await (the OFF's notice). */
+  const editsRef = useRef<WingSyncConfig | null>(null);
+  /** OFFs sent so far: a save that sees one sent while it ran leaves the line to the OFF, which says what became of it. */
+  const offsSentRef = useRef(0);
   /** The queued OFF made the pending save give up (its edits stay on screen, unsaved). */
   const abandonedRef = useRef(false);
   /** The last save failed with an error (not a declined dialog): an OFF then says the edits were not saved. */
@@ -146,9 +153,14 @@ export function WingSyncTab(): JSX.Element {
   const hasData = overview.data !== undefined;
 
   const saved = overview.data?.config ?? EMPTY_CONFIG;
-  const draft = edits ?? saved;
-  const dirty = edits !== null && JSON.stringify(edits) !== JSON.stringify(saved);
+  // `enabled` is the Live switch's alone: the draft always says what the server says, edits or not.
+  const draft = useMemo(() => (edits ? { ...edits, enabled: saved.enabled } : saved), [edits, saved]);
+  const dirty = edits !== null && !sameSettings(edits, saved);
   const selected = useMemo(() => pruneSelection(selectedRaw, draft), [selectedRaw, draft]);
+
+  useEffect(() => {
+    editsRef.current = edits;
+  }, [edits]);
 
   // Leaving the page (reload, close, address bar) with unsaved edits asks first.
   useEffect(() => {
@@ -200,7 +212,7 @@ export function WingSyncTab(): JSX.Element {
   // The display notion of busy: false while the "Turn live sync on?" dialog is open (the gate, liveRef.current.running, is up).
   const liveBusy = isLiveBusy(liveState, live.isPending);
   // What the switch shows is the operator's LAST tap, even while a save or a request is still in flight.
-  const liveOn = liveShownOn(liveState, live.isPending && live.variables ? live.variables.config.enabled : null, saved.enabled);
+  const liveOn = liveShownOn(liveState, live.isPending && live.variables ? (live.variables.config.enabled ?? null) : null, saved.enabled);
 
   function change(next: WingSyncConfig): void {
     setNotice(null);
@@ -228,14 +240,15 @@ export function WingSyncTab(): JSX.Element {
    * Saves `config` through `mutation`. `confirm: true` goes out only after the operator accepted a
    * dialog: ours (the edit looks risky) or, whenever the server answers 403 in show mode (after
    * `confirm: true` too: the settings the change depends on changed since), one that shows the
-   * server's own reasons (see sendWithShowModeConfirm). Resolves true once saved.
+   * server's own reasons (see sendWithShowModeConfirm). Resolves with the settings the server
+   * answered once saved, null when nothing was saved.
    */
   async function persist(
     mutation: typeof save,
-    config: WingSyncConfig,
+    config: SaveWingSyncConfigRequest["config"],
     lines: readonly string[],
     labels: { title: string; confirmLabel: string },
-  ): Promise<boolean> {
+  ): Promise<WingSyncConfig | null> {
     let confirmed = false;
     if (lines.length > 0) {
       const ok = await confirm({
@@ -244,12 +257,15 @@ export function WingSyncTab(): JSX.Element {
         confirmLabel: labels.confirmLabel,
         danger: true,
       });
-      if (!ok) return false;
+      if (!ok) return null;
       confirmed = true;
     }
+    let answered: WingSyncConfig | null = null;
     const outcome = await sendWithShowModeConfirm({
       confirmed,
-      send: (withConfirm) => mutation.mutateAsync({ config, confirm: withConfirm }),
+      send: async (withConfirm) => {
+        answered = (await mutation.mutateAsync({ config, confirm: withConfirm })).config;
+      },
       refusalOf: showModeReasonsOf,
       reset: () => mutation.reset(),
       ask: async ({ reasons, afterConfirm }) => {
@@ -275,25 +291,31 @@ export function WingSyncTab(): JSX.Element {
       },
     });
     if (outcome === "failed" && mutation === save) saveFailedRef.current = true;
-    return outcome === "saved";
+    return outcome === "saved" ? answered : null;
   }
 
   async function commit(): Promise<void> {
     if (problems.length > 0 || savingRef.current || liveRef.current.running !== null) return;
     abandonedRef.current = false;
     saveFailedRef.current = false;
-    const sent = draft;
-    const run = persist(save, sent, riskySyncChanges(saved, sent), { title: "Change a running sync?", confirmLabel: "Save changes" });
+    // The settings without `enabled`: the server keeps sync as it is when the Save lands (an ON or an
+    // OFF landed since this page read it included), and the switch alone turns it on or off.
+    const shownOn = saved.enabled;
+    const offsBefore = offsSentRef.current;
+    const sent = settingsToSave(draft);
+    const run = persist(save, sent, riskySyncChanges(saved, draft), { title: "Change a running sync?", confirmLabel: "Save changes" });
     savingRef.current = run;
-    let done = false;
+    let answered: WingSyncConfig | null = null;
     try {
-      done = await run;
+      answered = await run;
     } finally {
       savingRef.current = null;
     }
-    if (!done) return;
-    // Edits typed while the save was in flight stay: only an exact match with what was sent is dropped.
-    setEdits((current) => (current !== null && JSON.stringify(current) !== JSON.stringify(sent) ? current : null));
+    if (!answered) return;
+    const outcome = saveOutcome(sent, shownOn, answered);
+    // Edits typed while the save was in flight stay: only an exact match with what was sent is dropped. Another
+    // change that landed first made the server's settings differ from the screen: the edits stay as well.
+    if (!outcome.keepEdits) setEdits((current) => (current !== null && !sameSettings(current, sent) ? current : null));
     resetCompare();
     setComparedAt(null);
     // A repair of rejected settings: the server decides whether it is repaired, so look at what it says now.
@@ -308,7 +330,8 @@ export function WingSyncTab(): JSX.Element {
       }
       if (issueAfter === null) setRepair({ at: Date.now(), issue: issueBefore });
     }
-    setNotice(issueAfter !== null ? stillRejectedText(issueAfter) : "Saved.");
+    // An OFF sent while this save ran says what became of it ("Your changes were saved."): its line stays.
+    if (offsSentRef.current === offsBefore) setNotice(issueAfter !== null ? stillRejectedText(issueAfter) : outcome.notice);
     // Focus never falls to <body>. Still rejected: on the warning card, which says why. Otherwise on Save (it is
     // aria-disabled now): never hand it to a control that acts without asking, such as the Live sync switch, where a
     // stray Enter would turn the sync off. The line below says "Saved.".
@@ -330,10 +353,10 @@ export function WingSyncTab(): JSX.Element {
 
   /**
    * The panic button: OFF always wins. It skips validation and every confirmation, and sends
-   * `{ enabled: false }` alone with confirm:true, after this page's own save in flight: the server
-   * turns off the settings in force when it applies (that save's, or another client's ON, included),
-   * never a stale copy from the screen, so it cannot be overridden or override a save.
-   * Turning ON asks the usual questions.
+   * `{ enabled: false }` alone with confirm:true at once, never after this page's own save in flight:
+   * the server applies the two in the order they arrive and turns off the settings in force when the
+   * OFF applies (that save's, or another client's ON, included), never a stale copy from the screen,
+   * so it cannot be overridden or override a save. Turning ON asks the usual questions.
    */
   async function setLive(enabled: boolean): Promise<void> {
     if (liveRef.current.running !== null) {
@@ -351,12 +374,13 @@ export function WingSyncTab(): JSX.Element {
         if (next === "on") {
           await turnOn();
           // No await between this read and the end of the step: a tap cannot slip in unseen.
-          next = queuedLiveStep(liveRef.current, { step: "on" });
+          next = queuedLiveStep(liveRef.current, "on");
           sendLive({ type: "on-settled" });
         } else {
-          const turnedOff = await turnOff();
-          // An OFF that failed leaves the sync on, which is what the queued ON wanted anyway.
-          next = queuedLiveStep(liveRef.current, { step: "off", ok: turnedOff });
+          await turnOff();
+          // An ON tapped meanwhile runs now, the OFF failed or not: a failed OFF may have left sync off all the
+          // same (in force, not saved: see offFailedLead), and an ON over sync still on changes nothing.
+          next = queuedLiveStep(liveRef.current, "off");
           sendLive({ type: "off-settled" });
         }
       }
@@ -365,34 +389,30 @@ export function WingSyncTab(): JSX.Element {
     }
   }
 
-  async function turnOff(): Promise<boolean> {
-    await savingRef.current;
-    // What the page last read from the server, to tell whether the settings the OFF answers are others.
-    const shown = latestConfig() ?? saved;
-    let answered: WingSyncConfig;
-    try {
-      // `{ enabled: false }` alone: the server turns off its settings in force when the OFF applies (an
-      // ON saved meanwhile elsewhere included), never refused, and answers them. Never a copy of ours.
-      answered = (await live.mutateAsync(SYNC_OFF_REQUEST)).config;
-    } catch {
-      return false; // the error is shown in the bar; the switch goes back to what the server has
-    }
-    setEdits((current) => (current ? { ...current, enabled: false } : current));
+  async function turnOff(): Promise<void> {
+    // `{ enabled: false }` alone, sent at once (see sendSyncOff): the server turns off its settings in force when
+    // the OFF applies (an ON saved meanwhile elsewhere, or this page's save in flight, included), never refused,
+    // and answers them. Never a copy of ours. The page's save in flight is awaited only for what it says.
+    offsSentRef.current++;
+    const result = await sendSyncOff({
+      send: (request) => live.mutateAsync(request),
+      // What the page last read from the server, to tell whether the settings the OFF answers are others.
+      shown: latestConfig() ?? saved,
+      saving: savingRef.current,
+      after: () => ({
+        hasEdits: editsRef.current !== null && !sameSettings(editsRef.current, latestConfig() ?? saved),
+        abandoned: abandonedRef.current,
+        failedSave: saveFailedRef.current,
+      }),
+    });
+    if (!result.ok) return; // the error is shown in the bar; the switch goes back to what the server has
     resetCompare();
     setComparedAt(null);
-    const failedSave = saveFailedRef.current;
-    saveFailedRef.current = false;
-    if (failedSave) save.reset(); // the "Not saved." alert gives way to the confirmation below
-    setNotice(
-      abandonedRef.current
-        ? "Your edits were not saved: live sync was turned off."
-        : answered && offKeptServerSettings(shown, answered)
-          ? "Live sync is off. The server kept its own settings. Your screen still shows your unsaved edits; Discard shows the server's version."
-          : failedSave
-            ? "Live sync is off. Your edits were not saved."
-            : "Live sync is off.",
-    );
-    return true;
+    if (saveFailedRef.current) {
+      saveFailedRef.current = false;
+      save.reset(); // the "Not saved." alert gives way to the confirmation below
+    }
+    setNotice(result.notice);
   }
 
   async function turnOn(): Promise<void> {
@@ -408,13 +428,13 @@ export function WingSyncTab(): JSX.Element {
       setNotice(bad[0]?.message ?? "Fix the connection settings first.");
       return;
     }
-    const done = await persist(live, next, riskySyncChanges(base, next), { title: "Turn live sync on?", confirmLabel: "Turn live sync on" });
+    const answered = await persist(live, next, riskySyncChanges(base, next), { title: "Turn live sync on?", confirmLabel: "Turn live sync on" });
     abandonedRef.current = false; // an ON the queued OFF cancelled is not "edits that were not saved"
-    if (!done) return;
-    setEdits((current) => (current ? { ...current, enabled: true } : current));
+    if (!answered) return;
     resetCompare();
     setComparedAt(null);
-    setNotice("Live sync is on.");
+    // Saved is not on: an OFF sent elsewhere before this ON landed wins over it (the server says which).
+    setNotice(onOutcomeNotice(answered));
   }
 
   function closePreview(outcome: SyncPreviewOutcome): void {
@@ -469,7 +489,7 @@ export function WingSyncTab(): JSX.Element {
   // A short sentence first; the detail (often a long server message) follows in smaller type. It wraps, never cut.
   const alert = liveError
     ? {
-        lead: turningOffFailed ? "Live sync is still on: it could not be turned off." : "Live sync was not changed.",
+        lead: turningOffFailed ? offFailedLead(saved.enabled, status.offNotSaved) : "Live sync was not changed.",
         detail: liveError.text,
         raw: liveError.raw,
       }
@@ -522,6 +542,29 @@ export function WingSyncTab(): JSX.Element {
           <strong>Status is out of date</strong> (since {formatClock(overview.dataUpdatedAt)}). {plainError(overview.error).text} Showing the last known state; it
           updates by itself once the server answers.
         </p>
+      )}
+      {status.offNotSaved && (
+        // Sync is off on the server, but its saved settings still say on: the switch shows off (what is in force);
+        // this card says what is at stake and sends the OFF again (the switch, showing off, would send an ON).
+        <section className="sync-warning sync-issue" role="alert" aria-label="Turning live sync off was not saved">
+          <p>
+            <strong>Live sync is off, but turning it off was not saved</strong> ({status.offNotSaved}).
+          </p>
+          <p className="sync-issue__hint">
+            The saved settings still say on: a restart of the server would turn live sync back on. Send the OFF again (saving any other change saves it
+            too).
+          </p>
+          <button
+            type="button"
+            className="sync-issue__save"
+            aria-disabled={liveBusy}
+            onClick={() => {
+              if (!liveBusy) void setLive(false);
+            }}
+          >
+            Send the OFF again
+          </button>
+        </section>
       )}
       {!issue && status.configWarning && (
         <p className="sync-warning" role="status">

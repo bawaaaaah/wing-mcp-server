@@ -31,6 +31,12 @@ export interface WingSyncConfig {
   strips: WingSyncStrip[];
 }
 
+/**
+ * The settings without `enabled`: what the Sync tab's Save sends (the server keeps sync on or off as
+ * it is). `enabled` is typed absent so a request's `config.enabled` reads undefined, not an error.
+ */
+export type WingSyncSettings = Omit<WingSyncConfig, "enabled"> & { enabled?: undefined };
+
 export interface WingSyncStripStatus {
   kind: SyncStripKind;
   a: number;

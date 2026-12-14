@@ -1999,7 +1999,7 @@ export function useSetBridgeSafes(): UseMutationResult<BridgeStatus, Error, Brid
 // Types live in sync-types.ts (no DOM imports, so the unit tests can load them).
 
 export type * from "./sync-types.js";
-import type { ConsoleId, WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport } from "./sync-types.js";
+import type { ConsoleId, WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport, WingSyncSettings } from "./sync-types.js";
 
 const SYNC_QUERY_KEY = ["wing-sync"];
 
@@ -2024,10 +2024,11 @@ export function useWingSyncCompare(): UseMutationResult<WingSyncOverview, Error,
 
 export interface SaveWingSyncConfigRequest {
   /**
-   * The whole settings, or `{ enabled: false }` alone: the OFF, which turns off the settings in force
-   * on the server when it applies, whatever they are by then (see docs/sync.md).
+   * The whole settings (the ON: with `enabled: true`), the settings without `enabled` (the Save: sync
+   * stays as it is), or `{ enabled: false }` alone: the OFF, which turns off the settings in force on
+   * the server when it applies, whatever they are by then (see docs/sync.md).
    */
-  config: WingSyncConfig | { enabled: false };
+  config: WingSyncConfig | WingSyncSettings | { enabled: false };
   /** Sent as `confirm: true` in the body, only after the operator accepted the confirmation. */
   confirm: boolean;
 }
@@ -2046,6 +2047,8 @@ export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncCon
       void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
     },
+    // A failure may have changed something all the same (an OFF in force but not saved): read it again.
+    onError: () => void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY }),
   });
 }
 

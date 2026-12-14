@@ -15,7 +15,10 @@ import {
 // during a running sequence is queued or cancels a queued one (the last tap wins), an OFF is never blocked,
 // an ON asks its usual questions. This file pins the behaviour of the component as it was BEFORE the state
 // moved into `reduceLiveToggle`: `OldLive` below is a line-by-line transcription of those assignments, and
-// the reducer is proven equal to it on every reachable event sequence.
+// the reducer is proven equal to it on every reachable event sequence. Two lines of the oracle changed
+// since, on purpose (marked CHANGED IN ROUND 5): an OFF is sent at once, never after the page's save in
+// flight (so it never says "after the save" when it runs), and an ON tapped during an OFF runs once the
+// OFF is over even when the OFF failed (a failed OFF may have left sync off, in force but not saved).
 
 // ---------------------------------------------------------------------------------------------------------
 // The oracle: the imperative code of WingSyncTab.tsx before the refactor.
@@ -74,16 +77,17 @@ class OldLive {
   }
 
   /** The loop starts an OFF: `inFlightRef = "off"`, then turnOff's first three lines. */
-  stepOff(saving: boolean): void {
+  stepOff(_saving: boolean): void {
     this.busy = true;
     this.inFlight = "off";
     this.offQueuedRef = true;
-    this.offAfterSave = saving;
+    // CHANGED IN ROUND 5: the OFF is sent at once, it never waits for the save (was `= saving`).
+    this.offAfterSave = false;
     this.offQueued = true;
   }
 
-  /** The loop after `await turnOff()`. Returns the next step: `queuedOn && turnedOff ? true : null`. */
-  offSettled(turnedOff: boolean): Step | null {
+  /** The loop after `await turnOff()`. Returns the next step: `queuedOn ? true : null`. */
+  offSettled(_turnedOff: boolean): Step | null {
     this.inFlight = null;
     const queuedOn = this.onQueuedRef;
     this.onQueuedRef = false;
@@ -91,7 +95,8 @@ class OldLive {
     this.offQueuedRef = false;
     this.offQueued = false;
     this.offAfterSave = false;
-    return queuedOn && turnedOff ? "on" : null;
+    // CHANGED IN ROUND 5: the queued ON runs after a failed OFF too (was `queuedOn && turnedOff`).
+    return queuedOn ? "on" : null;
   }
 
   /** The loop's `finally`. */
@@ -192,7 +197,7 @@ describe("live toggle: the oracle (the component's imperative code, before the r
     expect(o.onSettled()).to.equal(null);
   });
 
-  it("ON tapped during an OFF: queued; runs after a successful OFF only", () => {
+  it("ON tapped during an OFF: queued; runs after the OFF, failed or not", () => {
     const ok = new OldLive();
     ok.stepOff(false);
     ok.tap(true, false);
@@ -202,7 +207,7 @@ describe("live toggle: the oracle (the component's imperative code, before the r
     const failed = new OldLive();
     failed.stepOff(false);
     failed.tap(true, false);
-    expect(failed.offSettled(false)).to.equal(null);
+    expect(failed.offSettled(false)).to.equal("on");
   });
 
   it("ON then OFF during an OFF: nothing queued", () => {
@@ -297,7 +302,7 @@ interface Move {
   readonly old: (o: OldLive) => Step | null | undefined;
   readonly event: LiveToggleEvent;
   /** The `settled` argument of queuedLiveStep, when the move settles a step. */
-  readonly settled?: { readonly step: "on" } | { readonly step: "off"; readonly ok: boolean };
+  readonly settled?: LiveStep;
 }
 
 const BOOLS = [false, true] as const;
@@ -317,12 +322,12 @@ const stepMoves = (step: Step): Move[] =>
   }));
 const finishedMove: Move = { label: "finished", old: (o) => void o.finished(), event: { type: "finished" } };
 const saveAwaitedMove: Move = { label: "save-awaited", old: (o) => void o.saveAwaited(), event: { type: "save-awaited" } };
-const onSettledMove: Move = { label: "on-settled", old: (o) => o.onSettled(), event: { type: "on-settled" }, settled: { step: "on" } };
+const onSettledMove: Move = { label: "on-settled", old: (o) => o.onSettled(), event: { type: "on-settled" }, settled: "on" };
 const offSettledMoves: Move[] = BOOLS.map((ok): Move => ({
   label: `off-settled (${ok ? "ok" : "failed"})`,
   old: (o) => o.offSettled(ok),
   event: { type: "off-settled" },
-  settled: { step: "off", ok },
+  settled: "off",
 }));
 
 /**
@@ -332,7 +337,7 @@ const offSettledMoves: Move[] = BOOLS.map((ok): Move => ({
  *   ON, save over             -> taps | on-settled | finished
  *   ON settled                -> step off (an OFF is queued) | finished   (no tap: no await in between)
  *   OFF running               -> taps | off-settled (ok / failed) | finished
- *   OFF settled               -> step on (queued ON, OFF ok) | finished   (no tap: no await in between)
+ *   OFF settled               -> step on (queued ON) | finished           (no tap: no await in between)
  * `finished` is also allowed mid-step: the `finally` runs whatever threw.
  */
 type Phase = "idle" | "on-before-save" | "on-after-save" | "on-settled" | "off-running" | "off-settled";
@@ -424,7 +429,7 @@ describe("live toggle: scenarios", () => {
     expect(liveBusy(state, false)).to.equal(false);
     expect(liveToggleLine(state, false)).to.equal(null);
     expect(liveShownOn(state, null, false)).to.equal(false); // until the request is out: what the server has
-    expect(queuedLiveStep(state, { step: "on" })).to.equal(null);
+    expect(queuedLiveStep(state, "on")).to.equal(null);
   });
 
   it("ON tapped during a save: shows ON, busy, 'on after the save'; the save ending lifts that", () => {
@@ -440,10 +445,10 @@ describe("live toggle: scenarios", () => {
     const state = last(run(stepOf("on"), tap(false)));
     expect(liveShownOn(state, null, true)).to.equal(false);
     expect(liveToggleLine(state, false)).to.equal("Turning live sync off…");
-    expect(queuedLiveStep(state, { step: "on" })).to.equal("off");
+    expect(queuedLiveStep(state, "on")).to.equal("off");
   });
 
-  it("OFF tapped during an ON that waits for a save: 'off after the save'", () => {
+  it("OFF tapped during an ON that waits for a save: 'off after the save' (queued behind that ON)", () => {
     const state = last(run(stepOf("on", true), tap(false, true)));
     expect(liveToggleLine(state, false)).to.equal("Turning live sync off after the save…");
     expect(liveShownOn(state, null, true)).to.equal(false);
@@ -452,26 +457,25 @@ describe("live toggle: scenarios", () => {
   it("OFF then ON during an ON: nothing queued (the last tap wins)", () => {
     const state = last(run(stepOf("on"), tap(false), tap(true)));
     expect(state.offWanted).to.equal(false);
-    expect(queuedLiveStep(state, { step: "on" })).to.equal(null);
+    expect(queuedLiveStep(state, "on")).to.equal(null);
   });
 
   it("OFF, ON, OFF during an ON: ends OFF", () => {
     const state = last(run(stepOf("on"), tap(false), tap(true), tap(false)));
-    expect(queuedLiveStep(state, { step: "on" })).to.equal("off");
+    expect(queuedLiveStep(state, "on")).to.equal("off");
   });
 
-  it("ON tapped during an OFF: 'off, then on again'; the ON runs when the OFF succeeded, not when it failed", () => {
+  it("ON tapped during an OFF: 'off, then on again'; the ON runs once the OFF is over, succeeded or failed", () => {
     const state = last(run(stepOf("off"), tap(true)));
     expect(liveToggleLine(state, false)).to.equal("Turning live sync off, then on again…");
     expect(liveShownOn(state, null, false)).to.equal(true);
-    expect(queuedLiveStep(state, { step: "off", ok: true })).to.equal("on");
-    expect(queuedLiveStep(state, { step: "off", ok: false })).to.equal(null);
+    expect(queuedLiveStep(state, "off")).to.equal("on");
   });
 
   it("ON then OFF during an OFF: nothing queued", () => {
     const state = last(run(stepOf("off"), tap(true), tap(false)));
     expect(state.onQueued).to.equal(false);
-    expect(queuedLiveStep(state, { step: "off", ok: true })).to.equal(null);
+    expect(queuedLiveStep(state, "off")).to.equal(null);
     expect(liveToggleLine(state, false)).to.equal("Turning live sync off…");
   });
 
@@ -482,9 +486,10 @@ describe("live toggle: scenarios", () => {
     expect(liveBusy(state, false)).to.equal(true);
   });
 
-  it("OFF tapped idle during a save: 'off after the save'", () => {
+  it("OFF tapped idle during a save: sent at once, never 'after the save'", () => {
     const state = last(run(stepOf("off", true)));
-    expect(liveToggleLine(state, false)).to.equal("Turning live sync off after the save…");
+    expect(state.offAfterSave).to.equal(false);
+    expect(liveToggleLine(state, false)).to.equal("Turning live sync off…");
   });
 
   it("a queued ON runs after the OFF, then the sequence ends idle", () => {

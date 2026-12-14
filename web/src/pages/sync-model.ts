@@ -596,7 +596,10 @@ export interface LiveToggleState {
   readonly onWaitsForSave: boolean;
   /** An OFF is wanted: queued behind an ON request, or running. */
   readonly offWanted: boolean;
-  /** ...and it waits for a save in flight (the line says "after the save"). */
+  /**
+   * ...and it waits for a save in flight (the line says "after the save"): queued behind an ON that
+   * waits for it. An OFF that runs never waits for a save: it is sent at once (WingSyncTab.turnOff).
+   */
   readonly offAfterSave: boolean;
   /** ON was tapped while an OFF ran: the OFF finishes, then the ON runs (and asks its usual question). */
   readonly onQueued: boolean;
@@ -638,7 +641,7 @@ export function reduceLiveToggle(state: LiveToggleState, event: LiveToggleEvent)
       return { ...state, offWanted: !event.enabled, offAfterSave: event.saving };
     case "step":
       if (event.step === "on") return { ...state, running: "on", onWaitsForSave: event.saving ? true : state.onWaitsForSave };
-      return { ...state, running: "off", offWanted: true, offAfterSave: event.saving };
+      return { ...state, running: "off", offWanted: true, offAfterSave: false };
     case "save-awaited":
     case "on-settled":
       return { ...state, onWaitsForSave: false };
@@ -653,11 +656,13 @@ export function reduceLiveToggle(state: LiveToggleState, event: LiveToggleEvent)
 
 /**
  * What runs next, read on the state as it is when the step settles (before the settle event is sent).
- * A failed OFF leaves sync on, which is what the queued ON wanted anyway.
+ * An ON tapped during an OFF runs once the OFF is over, whether the OFF succeeded or failed: a failed
+ * OFF may have left sync off all the same (in force on the server, not saved), and an ON over sync
+ * still on changes nothing. The ON asks its usual questions either way.
  */
-export function queuedLiveStep(state: LiveToggleState, settled: { readonly step: "on" } | { readonly step: "off"; readonly ok: boolean }): LiveStep | null {
-  if (settled.step === "on") return state.offWanted ? "off" : null;
-  return state.onQueued && settled.ok ? "on" : null;
+export function queuedLiveStep(state: LiveToggleState, settled: LiveStep): LiveStep | null {
+  if (settled === "on") return state.offWanted ? "off" : null;
+  return state.onQueued ? "on" : null;
 }
 
 /** The display notion of busy (false while the confirmation dialog of an ON is open). `requestPending`: `live.isPending`. */

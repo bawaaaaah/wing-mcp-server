@@ -1,0 +1,105 @@
+// What the Sync tab's Save, OFF and ON send, and what the page says once they are answered, apart
+// from React so that they can be tested: WingSyncTab wires them to its mutations, state and line.
+
+import type { WingSyncConfig, WingSyncSettings } from "../api/sync-types.js";
+import { offKeptServerSettings, SYNC_OFF_REQUEST } from "./sync-model.js";
+
+/** The settings a Save sends: the page's draft without `enabled`, which the Live switch alone sets. */
+export function settingsToSave(draft: WingSyncConfig): WingSyncSettings {
+  const settings: WingSyncSettings = { ...draft, enabled: undefined };
+  delete settings.enabled;
+  return settings;
+}
+
+/** `value` as JSON, object keys sorted: two values holding the same data read the same. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+}
+
+/** Whether two sets of sync settings hold the same values, `enabled` aside (the switch's). */
+export function sameSettings(a: WingSyncConfig | WingSyncSettings, b: WingSyncConfig | WingSyncSettings): boolean {
+  return canonical({ ...a, enabled: undefined }) === canonical({ ...b, enabled: undefined });
+}
+
+/**
+ * What the page says once its Save is answered, and whether its edits stay on screen. `sent`: the
+ * settings sent (no `enabled`); `shownOn`: whether the switch showed sync on then; `answered`: the
+ * settings the server saved. The server lays what a Save changes over the settings in force when
+ * its turn comes, so the answer differs from what was sent when another change landed first
+ * (another client, a tool): the edits then stay, Discard showing the server's version. Sync turned
+ * on or off meanwhile is said too: the Save itself never switches it.
+ */
+export function saveOutcome(sent: WingSyncSettings, shownOn: boolean, answered: WingSyncConfig): { notice: string; keepEdits: boolean } {
+  const switched = answered.enabled === shownOn ? "" : answered.enabled ? " Live sync was turned on meanwhile: it is on." : " Live sync was turned off meanwhile: it is off.";
+  if (sameSettings(sent, answered)) return { notice: `Saved.${switched}`, keepEdits: false };
+  return {
+    notice: `Saved, but another change landed first: the server's settings differ from your screen, which still shows your edits (Discard shows the server's).${switched}`,
+    keepEdits: true,
+  };
+}
+
+/** How the OFF button's request went, and what the page says about it (null: the error is in the bar). */
+export interface SyncOffResult {
+  readonly ok: boolean;
+  readonly notice: string | null;
+}
+
+/**
+ * The OFF button (WingSyncTab.turnOff): sends SYNC_OFF_REQUEST (`{ enabled: false }` alone) at once,
+ * never after the page's own save in flight: the server applies the two in the order they arrive,
+ * and the OFF turns off whatever is in force when its turn comes, that save's settings included.
+ * The save is awaited only to say what became of the page's edits. `shown`: the settings the page
+ * showed when the OFF was sent; `saving`: the page's save in flight (resolves with the settings it
+ * saved, or null when it saved nothing), null when there is none; `after()`: read once both are over.
+ */
+export async function sendSyncOff(io: {
+  send: (request: typeof SYNC_OFF_REQUEST) => Promise<{ config: WingSyncConfig }>;
+  shown: WingSyncConfig;
+  saving: Promise<WingSyncConfig | null> | null;
+  after: () => { readonly hasEdits: boolean; readonly abandoned: boolean; readonly failedSave: boolean };
+}): Promise<SyncOffResult> {
+  const saving = io.saving?.catch(() => null) ?? null;
+  let answered: WingSyncConfig;
+  try {
+    answered = (await io.send(SYNC_OFF_REQUEST)).config;
+  } catch {
+    return { ok: false, notice: null };
+  }
+  const savedBySave = saving ? await saving : null;
+  const { hasEdits, abandoned, failedSave } = io.after();
+  if (abandoned) return { ok: true, notice: "Your edits were not saved: live sync was turned off." };
+  if (savedBySave) return { ok: true, notice: "Live sync is off. Your changes were saved." };
+  if (failedSave) return { ok: true, notice: "Live sync is off. Your edits were not saved." };
+  if (offKeptServerSettings(io.shown, answered)) {
+    return {
+      ok: true,
+      notice: hasEdits
+        ? "Live sync is off. The server kept its own settings. Your screen still shows your unsaved edits; Discard shows the server's version."
+        : "Live sync is off. Its settings were changed elsewhere meanwhile: the screen shows them now.",
+    };
+  }
+  return { ok: true, notice: "Live sync is off." };
+}
+
+/**
+ * What the page says once its ON is answered with `answered`. Off: an OFF from elsewhere, sent
+ * before this ON arrived, landed first (the ON was sent while sync was on there: as it was, it
+ * changed nothing).
+ */
+export function onOutcomeNotice(answered: WingSyncConfig): string {
+  return answered.enabled
+    ? "Live sync is on."
+    : "Live sync is still off: it was turned off elsewhere just before this ON was saved. Turn it on again if you still want it.";
+}
+
+/**
+ * The alert's first words when the OFF request failed, from the settings and status read since
+ * (`savedOn`: the settings in force say on; `offNotSaved`: the status's): sync may be off all the
+ * same, in force but not saved, when the server could not write it.
+ */
+export function offFailedLead(savedOn: boolean, offNotSaved: string | null): string {
+  if (offNotSaved !== null) return "Live sync is off, but turning it off was not saved.";
+  return savedOn ? "Live sync is still on: it could not be turned off." : "Live sync is off.";
+}

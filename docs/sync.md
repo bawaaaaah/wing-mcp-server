@@ -203,7 +203,11 @@ saving the rest would move console B back where it was, under the devices routed
 strip saved meanwhile. Nothing tells such a copy from a deliberate OFF with changes; each half sent
 alone is clear. With sync already off, `enabled: false` is as it was: the body is an edit, checked
 and saved like any other, which never cancels an ON queued before it. The Sync tab's Save leaves
-`enabled` out: it never turns sync on or off.
+`enabled` out: it never turns sync on or off. Answered with other settings than it sent (another
+change landed first), the tab keeps the edits on screen and says so rather than "Saved."; sync
+turned on or off meanwhile is said too. Its OFF button sends the OFF at once, even while the tab's
+own Save is in flight (the server applies the two in the order they arrive, the OFF over what that
+Save saved); an ON answered with sync off (an OFF sent elsewhere landed first) says so.
 
 ### The generic plugin config route
 
