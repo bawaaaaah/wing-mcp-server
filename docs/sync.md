@@ -130,7 +130,9 @@ The tools and the route do not take the same shape:
   with no setting at all is an error (`Nothing to change: pass at least one of ...`), not a silent
   no-op. `enabled: false` is the OFF whatever the state when it is sent, like
   `{ "enabled": false }` above: the other fields of that call are not saved (the answer names
-  them; leave `enabled` out to change settings while sync stays off).
+  them; leave `enabled` out to change settings while sync stays off). `enabled: true` sent while
+  sync is on is as it was: when an OFF made before it lands first, sync stays off and the answer
+  says `enabled: true` was not applied (call again to turn sync on).
 - **`wing_sync_strip_set` merges too.** A field left out keeps its value; `b: null` goes back to
   the same index as `a` and `enabled: null` clears the flag (the strip is synced again). Both are
   `null`-able in the tool's JSON schema (`anyOf` integer/null, `type: ["boolean", "null"]`):

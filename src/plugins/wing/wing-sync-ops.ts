@@ -251,6 +251,27 @@ function definedFields<T extends object>(value: T): { [K in keyof T]?: Exclude<T
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as { [K in keyof T]?: Exclude<T[K], undefined> };
 }
 
+/**
+ * What wing_sync_configure's answer adds under the settings it shows, for `input` answered with
+ * `saved`: the fields given with enabled: false, which the OFF does not save, and an enabled: true
+ * answered with sync off. That one was sent while sync was on, before an OFF landed: as it was, it
+ * changed nothing, and the OFF turned sync off (it wins over a change made before it landed).
+ */
+export function configureSyncNotes(input: SyncConfigureInput, saved: WingSyncConfig): string[] {
+  const notes: string[] = [];
+  if (input.enabled === false) {
+    const ignored = Object.keys(definedFields(input)).filter((key) => key !== "enabled" && key !== "confirm");
+    if (ignored.length > 0) notes.push(`Not saved (enabled: false only turns sync off): ${ignored.join(", ")}. Send them without enabled to change them.`);
+  }
+  if (input.enabled === true && !saved.enabled) {
+    notes.push(
+      "Not applied: enabled: true. Sync was turned off after this call was made, before it was saved (an OFF wins over a change sent before it landed). " +
+        "Call again with enabled: true to turn it on.",
+    );
+  }
+  return notes;
+}
+
 export async function configureSync(ctx: WingPluginContext, input: SyncConfigureInput): Promise<WingSyncConfig> {
   const { confirm, ...fields } = input;
   const changes = definedFields(fields);

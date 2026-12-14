@@ -45,6 +45,7 @@
 // too, with no confirm: true), and an ON connecting console B when the OFF arrived attached it once
 // connected (P6).
 
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
@@ -52,6 +53,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingSyncOffNotSavedError, WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
@@ -202,6 +204,16 @@ async function withNextConnectHeld(body: (connect: { started: Promise<void>; rel
     release();
     Object.defineProperty(prototype, "connect", original);
   }
+}
+
+type ToolHandler = (args: Record<string, unknown>, extra: unknown) => Promise<{ isError?: boolean; content: { text?: string }[] }>;
+
+/** The sync MCP tools' handlers, over `ctx`. */
+function syncTools(ctx: WingPluginContext): Map<string, ToolHandler> {
+  const tools = new Map<string, ToolHandler>();
+  const server = { registerTool: (name: string, _config: unknown, handler: ToolHandler) => void tools.set(name, handler) } as unknown as McpServer;
+  registerSyncTools(server, ctx);
+  return tools;
 }
 
 /** What `promise` threw, or undefined. */
@@ -594,6 +606,29 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
       });
     });
   }
+
+  it("P1 show mode off: a panic OFF, then the wing_sync_configure tool passing enabled: true (and syncAll) while the OFF is being saved: sync stays off, syncAll saved, and the answer says enabled: true was not applied", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved, holdNextWrite }) => {
+      const write = holdNextWrite();
+      const turningOff = routeOff(ctx);
+      await write.started;
+      const answer = syncTools(ctx).get("wing_sync_configure")!({ enabled: true, syncAll: true }, {});
+      write.release();
+      await turningOff;
+      const { isError, content } = await answer;
+      expect(isError).to.equal(undefined);
+      const text = content[0]?.text ?? "";
+      expect(text).to.match(/^Sync off: /);
+      expect(text).to.include(
+        "\nNot applied: enabled: true. Sync was turned off after this call was made, before it was saved (an OFF wins over a change sent before it landed). " +
+          "Call again with enabled: true to turn it on.",
+      );
+      expectSaved({ sync: { ...SYNC_ON, enabled: false, syncAll: true } });
+      const again = (await syncTools(ctx).get("wing_sync_configure")!({ enabled: true }, {})).content[0]?.text ?? "";
+      expect(again, "called again: on").to.match(/^Sync ON: /);
+      expect(again, "no note").to.not.include("Not applied");
+    });
+  });
 
   // The plugin config route (PUT /api/plugins/wing/config) sends a whole config: what it sends as it
   // was when it arrived is taken from the config in force when it applies.

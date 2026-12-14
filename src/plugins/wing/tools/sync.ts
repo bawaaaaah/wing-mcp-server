@@ -5,6 +5,7 @@ import type { WingPluginContext } from "../wing-plugin.js";
 import type { SyncResyncReason, WingSyncReport, WingSyncStatus } from "../wing-sync.js";
 import {
   configureSync,
+  configureSyncNotes,
   readSyncConfig,
   readSyncStatus,
   runSyncNow,
@@ -57,7 +58,10 @@ function describeStatus(st: WingSyncStatus): string {
   lines.push(`Echo: A ${echo(st.consoles.A)}; B ${echo(st.consoles.B)}`);
   if (st.configIssue) lines.push(`Settings issue: ${st.configIssue}`);
   if (st.offNotSaved) {
-    lines.push(`OFF not saved (${st.offNotSaved}): sync is off, but the saved settings still say on (a restart would turn it back on). Call wing_sync_configure with enabled: false again.`);
+    lines.push(
+      `OFF not saved (${st.offNotSaved}): sync is off, but the saved settings still say on (a restart would turn it back on). ` +
+        "Call wing_sync_configure with enabled: false again.",
+    );
   }
   if (st.configWarning) lines.push(`Settings warning: ${st.configWarning}`);
   if (st.lastError) lines.push(`Last error: ${st.lastError.message}${st.lastError.repeated ? ` (+${st.lastError.repeated} more)` : ""}`);
@@ -124,11 +128,9 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
     (input) =>
       wrapWingTool(async () => {
         const config = await configureSync(ctx, input);
-        // enabled: false saves nothing else: say so, rather than let a field given with it look saved.
-        const notSaved =
-          input.enabled === false ? Object.entries(input).filter(([key, value]) => value !== undefined && key !== "enabled" && key !== "confirm").map(([key]) => key) : [];
-        const note = notSaved.length > 0 ? `\nNot saved (enabled: false only turns sync off): ${notSaved.join(", ")}. Send them without enabled to change them.` : "";
-        return { content: [textResult(describeConfig(config) + note)], structuredContent: { config } };
+        // What the settings shown do not say: a field given and not saved, an enabled: true not applied.
+        const text = [describeConfig(config), ...configureSyncNotes(input, config)].join("\n");
+        return { content: [textResult(text)], structuredContent: { config } };
       }),
   );
 
