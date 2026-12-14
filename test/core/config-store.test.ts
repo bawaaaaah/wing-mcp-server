@@ -422,6 +422,49 @@ describe("ConfigStore", () => {
       expect(Date.now() - start).to.be.within(90, 600);
       expect(calls).to.equal(1);
     });
+
+    it("needs at least one pause: an empty list (a try after another without any) does not compile", async () => {
+      // @ts-expect-error -- no pause to wait before the next try
+      const writer = new WholeStateWriter(async () => undefined, "test state", []);
+      await writer.close();
+    });
+
+    it("logs a write that keeps failing once, then at most every logEveryMs, and its landing: the error's message, nothing it carries", async () => {
+      let calls = 0;
+      let failing = true;
+      const writer = new WholeStateWriter(
+        async () => {
+          calls += 1;
+          if (failing) throw Object.assign(new Error("disk full"), { state: "SECRET-TOKEN-HASH" });
+        },
+        "test state",
+        [5],
+        300,
+      );
+      await writer.save().catch(() => undefined);
+      for (let i = 0; i < 100 && calls < 10; i++) await sleep(5);
+      expect(calls).to.be.at.least(10);
+      expect(logged, "the first failure in the background only").to.have.lengthOf(1);
+      for (let i = 0; i < 100 && logged.length < 2; i++) await sleep(10);
+      expect(logged, "once more after logEveryMs").to.have.lengthOf(2);
+      failing = false;
+      for (let i = 0; i < 100 && logged.length < 3; i++) await sleep(5);
+      failing = true;
+      const before = calls;
+      await writer.save().catch(() => undefined);
+      for (let i = 0; i < 100 && calls < before + 3; i++) await sleep(5);
+      expect(logged, "a failure after a landing is logged at once, however recent the last log").to.have.lengthOf(4);
+      failing = false;
+      for (let i = 0; i < 100 && logged.length < 5; i++) await sleep(5);
+      await writer.close();
+      const lines = logged.map((args) => args.map(String).join(" "));
+      expect(lines).to.have.lengthOf(5);
+      expect(lines[0]).to.include("test state").and.include("disk full");
+      expect(lines[2]).to.include("test state").and.include("saved now");
+      expect(lines[3]).to.include("still not saved");
+      expect(logged.flat().every((arg) => typeof arg === "string")).to.equal(true);
+      expect(lines.join("\n")).to.not.include("SECRET-TOKEN-HASH");
+    });
   });
 
   it("scoped() reads and writes through the parent store", async () => {

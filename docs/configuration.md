@@ -305,10 +305,12 @@ are left at the usual permissions.
 Removing a passkey, signing a passkey session out, and revoking an OAuth client or grant take effect
 at once, in memory; the file is written after. If that write fails (a full disk, a read-only mount),
 the request answers with the error, and the server writes the state again in the background — after
-1 s, 5 s, 30 s, then every minute, logging `still not saved` on stderr each time — until a write
-lands, and once more when it stops (waiting up to 2 s for it). **Until one lands, the file still holds
-the revoked credential, and a restart brings it back**: fix the disk before restarting, or revoke it
-again after the restart.
+1 s, 5 s, 30 s, then every minute — until a write lands. It logs `still not saved` on stderr (with the
+error's message) when the first of these tries fails, then at most once an hour while they keep
+failing, and `saved now` once one lands. When it stops, it waits for the writes still on their way
+and, if the state is still not saved, tries once more: 2 s at most in all. **Until one lands, the file
+still holds the revoked credential, and a restart brings it back**: fix the disk before restarting, or
+revoke it again after the restart.
 
 ## Changing a persisted value
 

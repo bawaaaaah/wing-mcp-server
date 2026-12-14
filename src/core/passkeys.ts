@@ -12,7 +12,7 @@ import {
 } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { AuthMiddleware } from "./auth.js";
-import { WholeStateWriter, type ConfigStore } from "./config-store.js";
+import { WholeStateWriter, type ConfigStore, type RetryDelaysMs } from "./config-store.js";
 import { bodyField, bodyString } from "./http-body.js";
 import { HttpError } from "./http-errors.js";
 import { createRateLimit } from "./rate-limit.js";
@@ -85,7 +85,7 @@ export interface PasskeyServiceOptions {
    * Each must be a localhost origin or an HTTPS one; anything else is ignored with a warning. */
   extraOrigins?: readonly string[];
   /** The pauses before each new try of a write that failed (tests shorten them). */
-  saveRetryDelaysMs?: readonly number[];
+  saveRetryDelaysMs?: RetryDelaysMs;
 }
 
 /** Login options are reachable pre-auth: per source IP, at most this many per window. */

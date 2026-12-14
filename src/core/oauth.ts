@@ -21,7 +21,7 @@ import {
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import { tokensMatch } from "./auth.js";
 import { bodyField, bodyString } from "./http-body.js";
-import { WholeStateWriter, type ConfigStore } from "./config-store.js";
+import { WholeStateWriter, type ConfigStore, type RetryDelaysMs } from "./config-store.js";
 import { PasskeyError, type PasskeyService } from "./passkeys.js";
 
 /**
@@ -76,7 +76,7 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
     private readonly isEvictable: (clientId: string) => boolean = () => true,
     /** Told about a registration evicted to make room, so anything left of it dies with it. */
     private readonly onEvicted?: (clientId: string) => void,
-    saveRetryDelaysMs?: readonly number[],
+    saveRetryDelaysMs?: RetryDelaysMs,
   ) {
     this.writer =
       configStore &&
@@ -172,7 +172,7 @@ class OAuthTokenStore {
   /** Writes the token set whole; a write that fails (a revocation's too) is tried again. */
   private readonly writer: WholeStateWriter | undefined;
 
-  constructor(configStore?: ConfigStore, saveRetryDelaysMs?: readonly number[]) {
+  constructor(configStore?: ConfigStore, saveRetryDelaysMs?: RetryDelaysMs) {
     this.writer =
       configStore && new WholeStateWriter(() => configStore.setOAuthTokens([...this.tokens.values()]), "OAuth tokens", saveRetryDelaysMs);
     const raw = configStore?.getOAuthTokens();
@@ -337,7 +337,7 @@ export interface OAuthClientSummary {
 
 export interface WingOAuthProviderOptions {
   /** The pauses before each new try of a client or token write that failed (tests shorten them). */
-  saveRetryDelaysMs?: readonly number[];
+  saveRetryDelaysMs?: RetryDelaysMs;
 }
 
 /**

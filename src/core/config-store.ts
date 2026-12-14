@@ -344,10 +344,18 @@ export class ConfigStore {
   }
 }
 
-/** The pauses before each new try of a whole-state write that failed; the last one repeats. */
-export const WHOLE_STATE_RETRY_DELAYS_MS: readonly number[] = [1_000, 5_000, 30_000, 60_000];
-/** How long close() waits for the last try of a write still failing. */
+/** The pauses before each new try of a whole-state write that failed, the last one repeating: at least one. */
+export type RetryDelaysMs = readonly [number, ...number[]];
+export const WHOLE_STATE_RETRY_DELAYS_MS: RetryDelaysMs = [1_000, 5_000, 30_000, 60_000];
+/** How long close() waits for the writes still on their way and the last try of one that failed. */
 export const WHOLE_STATE_LAST_TRY_MS = 2_000;
+/** A write that keeps failing is logged when it first fails in the background, then at most this often. */
+export const WHOLE_STATE_LOG_EVERY_MS = 60 * 60 * 1_000;
+
+/** What a failed write is logged with: its message, not the error, whose fields could carry anything. */
+function failureText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 /**
  * Saves state that a caller keeps in memory and writes whole each time: OAuth clients and tokens,
@@ -370,6 +378,10 @@ export class WholeStateWriter {
   private readonly inFlight = new Set<Promise<void>>();
   /** Background tries failed since the last write that landed: picks the next pause. */
   private failedTries = 0;
+  /** A write failed since the last one that landed: that landing is logged. */
+  private failing = false;
+  /** When a background failure was last logged, while writes keep failing. */
+  private loggedAt: number | undefined;
   private closed = false;
 
   constructor(
@@ -377,7 +389,8 @@ export class WholeStateWriter {
     private readonly write: () => Promise<void>,
     /** What the state is, for the log. */
     private readonly what: string,
-    private readonly retryDelaysMs: readonly number[] = WHOLE_STATE_RETRY_DELAYS_MS,
+    private readonly retryDelaysMs: RetryDelaysMs = WHOLE_STATE_RETRY_DELAYS_MS,
+    private readonly logEveryMs = WHOLE_STATE_LOG_EVERY_MS,
   ) {}
 
   /** Writes now. A failure is thrown to the caller, and tried again in the background until a write lands. */
@@ -385,6 +398,7 @@ export class WholeStateWriter {
     try {
       await this.attempt();
     } catch (err) {
+      this.failing = true;
       this.retryLater();
       throw err;
     }
@@ -408,7 +422,7 @@ export class WholeStateWriter {
       }
       if (!this.unsaved) return;
       const lastTry = this.attempt().catch((err: unknown) =>
-        console.error(`[config] ${this.what}: still not saved as the server stops:`, err),
+        console.error(`[config] ${this.what}: still not saved as the server stops (${failureText(err)}).`),
       );
       await Promise.race([lastTry, late]);
     } finally {
@@ -443,20 +457,31 @@ export class WholeStateWriter {
     try {
       await this.attempt();
     } catch (err) {
+      this.failing = true;
       this.failedTries += 1;
-      console.error(`[config] ${this.what}: still not saved (try ${this.failedTries + 1} failed), trying again:`, err);
+      // A disk that stays full or read-only fails every try: the first failure says so, then the log
+      // only reminds, so that it does not fill up with the same line.
+      const now = Date.now();
+      if (this.loggedAt === undefined || now - this.loggedAt >= this.logEveryMs) {
+        this.loggedAt = now;
+        console.error(
+          `[config] ${this.what}: still not saved (try ${this.failedTries + 1} failed: ${failureText(err)}), trying again; ` +
+            "logged again at most hourly while it fails.",
+        );
+      }
       this.retryLater();
-      return;
     }
-    console.error(`[config] ${this.what}: saved now.`);
   }
 
   private landed(): void {
     // A later write still on its way carries a newer state, and may yet fail: its outcome decides.
     if (this.inFlight.size > 0) return;
+    if (this.failing) console.error(`[config] ${this.what}: saved now.`);
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.unsaved = false;
     this.failedTries = 0;
+    this.failing = false;
+    this.loggedAt = undefined;
   }
 }
