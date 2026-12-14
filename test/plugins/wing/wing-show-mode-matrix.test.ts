@@ -957,15 +957,6 @@ describe("show-mode matrix: every path that saves a change", function () {
     await mock.stop();
   });
 
-  async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await check()) return;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    throw new Error("condition not met in time");
-  }
-
   async function boot(stored: Json): Promise<void> {
     store = memoryStore({
       host: "127.0.0.1",
@@ -988,13 +979,16 @@ describe("show-mode matrix: every path that saves a change", function () {
   }
 
   async function shutdown(): Promise<void> {
-    // A meter connection still opening when the plugin stops resets later, uncaught.
-    await waitUntil(async () => {
-      const { detail } = await plugin.getHealth();
-      return !detail?.host || detail.meterStatus === "connected";
-    });
-    await mcp.close();
-    await plugin.stop();
+    // Not waiting for the meter connection first any more: stop() aborts one still opening, which used
+    // to reset later, uncaught (wing-meter-client-recovery.test.ts). The wait failed a case about saves
+    // whenever the meter could not connect (its UDP port, found free by freeUdpPort(), taken meanwhile
+    // by another program), and left that case's plugin running: its meter reconnect loop then kept
+    // `npm test` (no --exit) alive after the run.
+    try {
+      await mcp.close();
+    } finally {
+      await plugin.stop();
+    }
   }
 
   const ctx = (): WingPluginContext => (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();

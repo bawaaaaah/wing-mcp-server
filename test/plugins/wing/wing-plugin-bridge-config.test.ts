@@ -112,19 +112,9 @@ describe("WingPlugin bridge config", () => {
     mcp = await connectMcp(plugin);
   });
 
-  /**
-   * Stopping while the meter client is still mid-connect leaves that connection to the simulator
-   * behind (it then resets, uncaught, and holds the simulator's stop() open): let it settle first.
-   */
-  async function settleMeters(): Promise<void> {
-    await waitUntil(async () => {
-      const { detail } = await plugin.getHealth();
-      return !detail?.host || detail.meterStatus === "connected";
-    });
-  }
-
+  // Stopped without waiting for the meter connection: stop() aborts one still opening, which used to
+  // be left behind (resetting later, uncaught, and holding the simulator's stop() open).
   afterEach(async () => {
-    await settleMeters();
     await mcp.close();
     await plugin.stop();
     await meters.stop();
@@ -206,7 +196,6 @@ describe("WingPlugin bridge config", () => {
 
   it("restores saved safes on the next start, and reports them in health", async () => {
     await callTool("wing_bridge_set_safes", { dca: [3] });
-    await settleMeters();
     await mcp.close();
     await plugin.stop();
 
