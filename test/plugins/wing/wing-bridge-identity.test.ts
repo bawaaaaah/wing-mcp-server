@@ -196,6 +196,47 @@ describe("wing-bridge-identity", () => {
     await bridge.close();
   });
 
+  it("WingBridge forgets a profile's MAC pinned to an IP 5 minutes after it was last seen there", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as {
+      macResolver: MacResolver;
+      identities: LruMap<string, unknown>;
+      identify(client: { address: string; userAgent?: string }): unknown;
+    };
+    let arpHasIt = true;
+    internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" && arpHasIt ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
+    await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      internals.identify({ address: "10.0.0.6", userAgent: "app" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      // Only the pin knows it now (the user agent's cache entry is gone).
+      internals.identities.clear();
+      expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+      // Seen there again at 4 minutes: the 5 minutes count from then.
+      offset = 4 * 60_000;
+      internals.identify({ address: "10.0.0.6", userAgent: "app" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      internals.identities.clear();
+      offset = 8 * 60_000;
+      expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+      // Not seen since (a lookup that finds nothing does not renew it, even with the MAC still cached
+      // for that user agent): forgotten after 5 minutes.
+      arpHasIt = false;
+      internals.identities.set("10.0.0.6|app", { identity: { ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: 0, looking: false, since: 0 });
+      internals.identify({ address: "10.0.0.6", userAgent: "app" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      internals.identities.clear();
+      offset = 9 * 60_000 + 1;
+      expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(false);
+    } finally {
+      Date.now = realNow;
+      await bridge.close();
+    }
+  });
+
   it("WingBridge hands isKnownDevice to both transports' client caps", async () => {
     const bridge = new WingBridge(new WingStateCache());
     try {

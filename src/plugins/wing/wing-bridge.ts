@@ -293,6 +293,8 @@ const MAC_RETRY_MS = 1000;
 /** ARP lookups that must all come back empty before the status warns that MACs cannot be read here. */
 const MAC_LOOKUPS_BEFORE_WARNING = 3;
 const IDENTITY_REFRESH_MS = 60_000;
+/** How long a profile's MAC stays pinned to the IP ARP last found it at (see profileMacAt). */
+const PROFILE_MAC_TTL_MS = 5 * 60_000;
 
 /**
  * Tablets and OSC apps connect to this server instead of the console, so the console sees one
@@ -336,9 +338,10 @@ export class WingBridge {
   /**
    * The IP each MAC a profile names was last seen at (from ARP): what isKnownDevice reads, so a
    * device a profile names by MAC stays known however many user agents churn `identities`. Only
-   * profiles' MACs are kept (pruned on configure): bounded by the profiles.
+   * profiles' MACs are kept (pruned on configure): bounded by the profiles. Forgotten
+   * PROFILE_MAC_TTL_MS after ARP last found it there: an IP reused by another device is not known for good.
    */
-  private readonly profileMacAt = new Map<string, string>();
+  private readonly profileMacAt = new Map<string, { ip: string; at: number }>();
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
   /** Serializes listener restarts: two quick config saves must not race to bind the same port. */
@@ -716,7 +719,8 @@ export class WingBridge {
         const previous = this.identities.get(key)?.identity ?? null;
         const mac = found ?? previous?.mac ?? null;
         this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false, since });
-        if (mac !== null && this.profileMacs().has(mac)) this.profileMacAt.set(mac, client.address);
+        // Seen there only when ARP found it now (not a MAC kept from an earlier answer).
+        if (found !== null && this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: Date.now() });
         if (!previous || previous.mac !== mac || previous.model !== model) this.recheckRoutes();
       });
     }
@@ -782,7 +786,10 @@ export class WingBridge {
     const model = cached?.model ?? parseDeviceModel(client.userAgent);
     const identities = [cached ?? { ip: client.address, mac: null, model }];
     // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
-    for (const [mac, ip] of this.profileMacAt) if (ip === client.address) identities.push({ ip: client.address, mac, model });
+    for (const [mac, seen] of this.profileMacAt) {
+      if (Date.now() - seen.at > PROFILE_MAC_TTL_MS) this.profileMacAt.delete(mac);
+      else if (seen.ip === client.address) identities.push({ ip: client.address, mac, model });
+    }
     return identities.some((identity) => naming.some((profile) => matchProfile([profile], identity) !== null));
   }
 

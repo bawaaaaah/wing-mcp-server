@@ -125,8 +125,8 @@ refused page shows in the Bridge tab's refusals.
 **What the client caps guarantee.** The native port holds 64 tablets (32 per table, 16 per address).
 When a cap is reached:
 
-- A device a profile names by IP or MAC (by MAC: as last seen in the ARP table) is never let go for one
-  no such profile names; the newcomer is refused instead.
+- A device a profile names by IP or MAC (by MAC: at the IP the ARP table last showed it, for 5 minutes
+  after that) is never let go for one no such profile names; the newcomer is refused instead.
 - A tablet no profile names is protected against a crowd from fewer addresses: the tablet let go is the
   least recently active one of the address holding more connections than the newcomer's (the newcomer
   counted), or of the newcomer's own address. Connections flooding in from a few addresses make room
