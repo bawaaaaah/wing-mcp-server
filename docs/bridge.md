@@ -99,6 +99,17 @@ page are served. An app that sends another web origin can be let in by listing i
 `bridgeAllowedOrigins` (plugin config, e.g. `["https://ipad.local"]`; read on every connection). A
 refused page shows in the Bridge tab's refusals.
 
+**Client caps never lock a new device out.** The native port holds 64 tablets (32 per table, 16 per
+address); when a cap is reached, the least recently active tablet is let go for the newcomer, except
+that a device a profile names by IP or MAC is never let go for one no such profile names (the newcomer
+is refused instead). A connection must become a tablet (raw TCP recognised, or its WebSocket upgrade
+done) within 2 s, and at most 64 may be on their way at once (16 per address, the oldest closed first).
+On the OSC port, 64 apps are held (8 per address) and the least recently seen one gives way the same
+way. A `/%port/` reply-port prefix may open at most 2 reply ports per address (its least recently seen
+one gives way) and 4 new ones per address in 10 s, so it cannot aim the bridge's pushes at many ports.
+A tablet with more than 256 requests waiting for replies is let go, and while 2048 requests wait on one
+table's connection, the tablets asking are not read until it drains.
+
 ## How native apps share one connection
 
 The native protocol keeps a "current node" per connection, moved by navigation tokens (to an id, to the

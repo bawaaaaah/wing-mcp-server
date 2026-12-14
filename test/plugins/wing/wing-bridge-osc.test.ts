@@ -252,7 +252,8 @@ describe("WingBridgeOsc (against the mock console)", () => {
       expect(capped.getClients().map((c) => c.port)).to.deep.equal([40003, 40004]);
       expect(capped.getStats().upstreamSockets).to.equal(2);
 
-      // In all: a third client fits, a fourth (from the same host, but under a higher per-host cap) is dropped.
+      // In all: a third client fits, a fourth (from the same host, but under higher per-host caps)
+      // takes the place of the least recently seen one.
       const roomy = new WingBridgeOsc({
         port: 0,
         bindAddress: "127.0.0.1",
@@ -260,14 +261,15 @@ describe("WingBridgeOsc (against the mock console)", () => {
         consolePort: 1,
         getPolicy: () => policyFromRules(rules),
         maxClientsPerAddress: 10,
+        maxReplyPortsPerAddress: 10,
         maxClients: 3,
       });
       await roomy.start();
       try {
         for (const replyPort of [40001, 40002, 40003, 40004]) appA.send(roomy.port, `/%${replyPort}/ch/2/name`);
         await sleep(80);
-        expect(roomy.getClients().map((c) => c.port)).to.deep.equal([40001, 40002, 40003]);
-        expect(roomy.getStats().dropped).to.equal(1);
+        expect(roomy.getClients().map((c) => c.port)).to.deep.equal([40002, 40003, 40004]);
+        expect(roomy.getStats().dropped).to.equal(0);
       } finally {
         await roomy.close();
       }

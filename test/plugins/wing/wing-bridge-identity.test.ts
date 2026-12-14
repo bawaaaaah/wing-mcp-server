@@ -8,9 +8,9 @@ import {
   parseArpOutput,
   parseDeviceModel,
 } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import { WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import { WingBridge, bridgeSettingsFromConfig } from "../../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
-import { BridgeProfileSchema, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
+import { BridgeProfileSchema, WingConfigSchema, type BridgeProfile } from "../../../src/plugins/wing/wing-config.js";
 
 const profile = (id: string, match: BridgeProfile["match"]): BridgeProfile => BridgeProfileSchema.parse({ id, name: id, match, mode: "allow" });
 
@@ -120,6 +120,27 @@ describe("wing-bridge-identity", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(internals.identities.size).to.equal(IDENTITY_CACHE_LIMIT);
     expect(arpCalls).to.equal(1);
+    await bridge.close();
+  });
+
+  it("WingBridge knows a device only from a profile naming its IP or MAC, never from a model alone", async () => {
+    const bridge = new WingBridge(new WingStateCache());
+    const internals = bridge as unknown as { identities: LruMap<string, { identity: { ip: string; mac: string | null; model: string | null } | null; at: number; looking: boolean; since: number }> };
+    await bridge.configure(
+      bridgeSettingsFromConfig(
+        WingConfigSchema.parse({
+          host: "10.0.0.1",
+          bridgeProfiles: [profile("by-ip", { ip: "10.0.0.9" }), profile("by-mac", { mac: "aa:bb:cc:dd:ee:ff" }), profile("by-model", { model: "SM-X700" })],
+        }),
+      ),
+    );
+    const ua = "Mozilla/5.0 (Linux; Android 16; SM-X700 Build/BP2A; wv)";
+    expect(bridge.isKnownDevice({ address: "10.0.0.9" })).to.equal(true);
+    expect(bridge.isKnownDevice({ address: "10.0.0.5", userAgent: ua })).to.equal(false);
+    // A MAC counts once it is known for that client.
+    expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(false);
+    internals.identities.set("10.0.0.6|", { identity: { ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: Date.now(), looking: false, since: Date.now() });
+    expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
     await bridge.close();
   });
 

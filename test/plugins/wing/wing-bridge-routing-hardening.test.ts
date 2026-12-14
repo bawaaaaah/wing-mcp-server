@@ -397,7 +397,8 @@ while True:
       try {
         for (let i = 0; i < MAX_SESSIONS_PER_ADDRESS + 1; i += 1) clients.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3"));
         await waitFor(() => clients.filter((c) => c.closed).length === 1, 2000, "one over the cap let go");
-        expect(proxy.getStatus().sessions.length).to.equal(MAX_SESSIONS_PER_ADDRESS);
+        // The one let go may be closed while still being sniffed (the handshake cap is per address too).
+        await waitFor(() => proxy.getStatus().sessions.length === MAX_SESSIONS_PER_ADDRESS, 2000, "the others served");
         const other = await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.4");
         clients.push(other);
         await waitFor(() => proxy.getStatus().sessions.length === MAX_SESSIONS_PER_ADDRESS + 1, 2000, "another address served");

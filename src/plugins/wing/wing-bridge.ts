@@ -743,6 +743,18 @@ export class WingBridge {
     ];
   }
 
+  /**
+   * A device some profile names by IP or MAC, from what is known of it (nothing is looked up): when a
+   * transport's client cap is reached, its connection is never closed for an unknown one. A model
+   * alone does not count: any client can send one.
+   */
+  isKnownDevice(client: { address: string; userAgent?: string }): boolean {
+    const naming = (this.settings?.profiles ?? []).filter((p) => p.match.ip || p.match.mac);
+    if (naming.length === 0) return false;
+    const identity = this.identities.get(identityKey(client))?.identity ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
+    return naming.some((profile) => matchProfile([profile], identity) !== null);
+  }
+
   /** Re-routes every connected client (OSC re-pointed, native let go when its console changed). */
   private recheckRoutes(): void {
     this.osc?.recheckRoutes();
@@ -977,6 +989,7 @@ export class WingBridge {
         hasSafes: () => this.hasRestrictions(),
         policyFor: (client, consoleId) => this.policyFor(client, consoleId),
         routeFor: (client) => this.decideRoute(client),
+        isKnown: (client) => this.isKnownDevice(client),
         walkTargets: (consoleId) => {
           const side = this.sides[consoleId];
           return [...new Set([side.globalPolicy, ...side.profilePolicies.values()].flatMap((policy) => policy.walkPatterns()))];
@@ -1060,6 +1073,7 @@ export class WingBridge {
       peer: this.peerOscEndpoint(),
       routeFor: (client) => this.decideRoute(client),
       getPolicy: (client, consoleId) => this.policyFor(client, consoleId),
+      isKnown: (client) => this.isKnownDevice(client),
       onBlocked: (blocked) => this.noteBlocked(blocked),
     });
     try {

@@ -1,7 +1,9 @@
 import { expect } from "chai";
+import net from "node:net";
 import { WebSocket } from "ws";
+import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { MAX_USER_AGENT_LENGTH } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import { MAX_PENDING_PER_SESSION, originAllowed, WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
+import { MAX_HANDSHAKES, MAX_PENDING_PER_SESSION, originAllowed, WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
 import { encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
@@ -37,6 +39,12 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       ...opts,
     });
     await proxy.start();
+  }
+
+  /** Connections the proxy's server holds (tablets and handshakes alike). */
+  function connections(): Promise<number> {
+    const server = (proxy as unknown as { server: net.Server }).server;
+    return new Promise((resolve) => server.getConnections((_err, n) => resolve(n)));
   }
 
   afterEach(async () => {
@@ -160,6 +168,91 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       const { ws, status } = await webPage("https://console.example");
       ws.terminate();
       expect(status).to.equal(101);
+    });
+  });
+
+  describe("connection caps", () => {
+    /** `perAddress` tablets from each of `hosts` (127.0.0.x), recognised as raw TCP. */
+    async function crowd(hosts: number[], perAddress: number): Promise<NativeTestClient[]> {
+      const before = proxy.getStatus().sessions.length;
+      const made: NativeTestClient[] = [];
+      for (const host of hosts) {
+        for (let i = 0; i < perAddress; i += 1) made.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      }
+      clients.push(...made);
+      await waitFor(() => proxy.getStatus().sessions.length === before + made.length, 3000, "crowd served");
+      return made;
+    }
+
+    async function newcomer(): Promise<NativeTestClient> {
+      const c = await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.100");
+      clients.push(c);
+      return c;
+    }
+
+    async function served(c: NativeTestClient): Promise<void> {
+      c.send(encodeNodeId(mock.idOf("ch/1/fdr")), [TOKEN_DATA_REQUEST]);
+      await waitFor(() => c.count("end") === 1, 2000, "newcomer answered");
+      expect(c.closed).to.equal(false);
+    }
+
+    it("a console full of idle tablets from two addresses makes room for a new one (its least recently active goes)", async () => {
+      await setup();
+      const idle = await crowd([2, 3], 16);
+      await served(await newcomer());
+      expect(idle.filter((c) => c.closed)).to.have.length(1);
+      expect(idle[0]?.closed).to.equal(true);
+      expect(proxy.getStatus().sessions).to.have.length(32);
+    });
+
+    it("never closes a known device's tablet for an unknown one: then the newcomer is refused", async () => {
+      await setup({ safety: { ...openSafety, isKnown: (c) => c.address !== "127.0.0.100" } });
+      const known = await crowd([2, 3], 16);
+      const stranger = await newcomer();
+      await waitFor(() => stranger.closed, 2000, "stranger refused");
+      expect(known.filter((c) => c.closed)).to.have.length(0);
+      expect(proxy.getStatus().lastError).to.match(/already serves 32 tablets/);
+    });
+
+    it("all 64 tablet slots taken (32 per console): a new tablet still gets in", async () => {
+      const mockB = new WingNativeMock();
+      const { port: portB } = await mockB.start();
+      try {
+        const toB = new Set(["127.0.0.4", "127.0.0.5"]);
+        await setup({
+          peerEndpoint: () => ({ host: "127.0.0.1", port: portB }),
+          safety: { ...openSafety, routeFor: (c) => routedTo(toB.has(c.address) ? "B" : "A") },
+        });
+        await crowd([2, 3, 4, 5], 16);
+        expect(proxy.getStatus().sessions).to.have.length(64);
+        await served(await newcomer());
+        expect(proxy.getStatus().sessions.length).to.be.at.most(64);
+      } finally {
+        for (const c of clients.splice(0)) c.close();
+        await mockB.stop();
+      }
+    });
+
+    it("closes connections that never finish their WebSocket upgrade, and caps how many may be pending", async () => {
+      await setup({ timing: { handshakeTimeoutMs: 300 } });
+      const half: net.Socket[] = [];
+      for (let i = 0; i < 100; i += 1) {
+        const s = net.connect({ port: proxy.port, host: "127.0.0.1", localAddress: `127.0.0.${2 + (i % 10)}` });
+        s.on("error", () => undefined);
+        s.on("connect", () => s.write("GET "));
+        half.push(s);
+      }
+      try {
+        await waitFor(() => half.every((s) => s.readyState !== "opening"), 2000, "all connected");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(await connections()).to.be.at.most(MAX_HANDSHAKES);
+        // A tablet still gets in meanwhile.
+        await served(await newcomer());
+        await waitFor(() => half.every((s) => s.destroyed || s.closed), 2000, "half-open connections closed");
+        expect(await connections()).to.equal(1);
+      } finally {
+        for (const s of half) s.destroy();
+      }
     });
   });
 });

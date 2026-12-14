@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { normalizeBridgePath, type ClientPolicy } from "./wing-bridge-safes.js";
+import { IDENTITY_CACHE_LIMIT, LruMap } from "./wing-bridge-identity.js";
 import { joinNodePath } from "./wing-osc-client.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { splitTopLevelAssignments } from "./wing-value-codec.js";
@@ -79,8 +80,23 @@ export interface WingBridgeOscOptions {
    * without end; past it, that IP's least recently seen client is let go.
    */
   maxClientsPerAddress?: number;
-  /** Clients held at once in all; past it, messages from new clients are dropped until one idles out. */
+  /** Clients held at once in all; past it, the least recently seen one is let go for a new one. */
   maxClients?: number;
+  /**
+   * Clients one IP may hold through a `/%port/` prefix (a reply port other than the one it sends
+   * from): an app needs one. Past it, that IP's least recently seen such client is let go.
+   */
+  maxReplyPortsPerAddress?: number;
+  /**
+   * New `/%port/` clients one IP may open per REPLY_PORT_WINDOW_MS: a prefix makes the bridge push to
+   * a port the sender chose, so it is not a way to aim pushes at many ports (or many hosts' ports).
+   */
+  replyPortsPerWindow?: number;
+  /**
+   * A device a profile names by IP or MAC: when the global cap is reached it is never let go for an
+   * unknown one. Absent: no device is known.
+   */
+  isKnown?: (client: { address: string }) => boolean;
 }
 
 export interface WingBridgeOscStats {
@@ -169,6 +185,8 @@ function shadowAddress(path: string): string {
 }
 
 interface ClientState extends BridgeOscClientInfo {
+  /** Opened through a `/%port/` prefix: replies go to a port it does not send from. */
+  viaReplyPort: boolean;
   subscriptionExpiresAt: number;
   upstream: dgram.Socket | null;
   /** "console|host:port" the upstream socket was opened for: replies are only taken from there. */
@@ -180,6 +198,9 @@ interface ClientState extends BridgeOscClientInfo {
 const MAX_SNAPBACK_PATHS = 16;
 const MAX_CLIENTS_PER_ADDRESS = 8;
 const MAX_CLIENTS = 64;
+const MAX_REPLY_PORTS_PER_ADDRESS = 2;
+const REPLY_PORTS_PER_WINDOW = 4;
+const REPLY_PORT_WINDOW_MS = 10_000;
 
 /**
  * The OSC side of the bridge (UDP, 2223 by default): apps talk to this server as if it were the
@@ -195,8 +216,8 @@ const MAX_CLIENTS = 64;
  * the app (and pushed, if it subscribes) so its control snaps back to where the console is.
  */
 export class WingBridgeOsc {
-  private readonly opts: Required<Omit<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "peer" | "routeFor">> &
-    Pick<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "routeFor">;
+  private readonly opts: Required<Omit<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "peer" | "routeFor" | "isKnown">> &
+    Pick<WingBridgeOscOptions, "onBlocked" | "bindAddress" | "routeFor" | "isKnown">;
   private socket: dgram.Socket | null = null;
   private boundPort = 0;
   private readonly endpoints: Record<OscConsoleId, OscEndpoint | null>;
@@ -204,6 +225,8 @@ export class WingBridgeOsc {
   private readonly consoleSources: Record<OscConsoleId, ConsoleSources> = { A: null, B: null };
   private readonly reportDrop: (address: string | undefined) => void;
   private readonly clients = new Map<string, ClientState>();
+  /** When each IP last opened `/%port/` clients (see replyPortsPerWindow); capped, as IPs can be forged. */
+  private readonly replyPortOpenings = new LruMap<string, number[]>(4 * IDENTITY_CACHE_LIMIT);
   private sweepTimer: NodeJS.Timeout | null = null;
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly stats = { messagesIn: 0, forwarded: 0, blocked: 0, pushesSent: 0, dropped: 0 };
@@ -216,6 +239,8 @@ export class WingBridgeOsc {
       snapBackDelayMs: 120,
       maxClientsPerAddress: MAX_CLIENTS_PER_ADDRESS,
       maxClients: MAX_CLIENTS,
+      maxReplyPortsPerAddress: MAX_REPLY_PORTS_PER_ADDRESS,
+      replyPortsPerWindow: REPLY_PORTS_PER_WINDOW,
       ...opts,
     };
     this.endpoints = { A: opts.consoleHost ? { host: opts.consoleHost, port: opts.consolePort } : null, B: opts.peer?.host ? opts.peer : null };
@@ -366,7 +391,7 @@ export class WingBridgeOsc {
     }
 
     const { replyPort, address } = splitReplyPortPrefix(message.address);
-    const client = this.clientFor(rinfo.address, replyPort ?? rinfo.port);
+    const client = this.clientFor(rinfo.address, replyPort ?? rinfo.port, replyPort !== null && replyPort !== rinfo.port);
     if (!client) {
       this.stats.dropped += 1;
       return;
@@ -500,24 +525,50 @@ export class WingBridgeOsc {
     this.timers.add(timer);
   }
 
-  /** The client replying to `address:port`, created if new; null when the client caps are reached. */
-  private clientFor(address: string, port: number): ClientState | null {
+  /**
+   * The client replying to `address:port`, created if new (`viaReplyPort`: asked for with a
+   * `/%port/` prefix); null when it may not be (too many new reply ports from that IP, or the global
+   * cap is reached and no client may make room).
+   */
+  private clientFor(address: string, port: number, viaReplyPort: boolean): ClientState | null {
     const key = `${address}:${port}`;
     let client = this.clients.get(key);
     if (!client) {
+      const now = Date.now();
+      if (viaReplyPort) {
+        const recent = (this.replyPortOpenings.get(address) ?? []).filter((at) => now - at < REPLY_PORT_WINDOW_MS);
+        if (recent.length >= this.opts.replyPortsPerWindow) {
+          this.replyPortOpenings.set(address, recent);
+          this.lastError = `${address}: more than ${this.opts.replyPortsPerWindow} new /%port/ reply ports in ${REPLY_PORT_WINDOW_MS / 1000} s: ignoring ${key}`;
+          return null;
+        }
+        this.replyPortOpenings.set(address, [...recent, now]);
+        const replyPorts = [...this.clients.entries()].filter(([, c]) => c.address === address && c.viaReplyPort);
+        // The same device asking with yet another reply port: its least recently seen one goes.
+        if (replyPorts.length >= this.opts.maxReplyPortsPerAddress) this.dropClient(leastRecentlySeen(replyPorts));
+      }
       const sameHost = [...this.clients.entries()].filter(([, c]) => c.address === address);
       if (sameHost.length >= this.opts.maxClientsPerAddress) {
         // The same device asking with yet another reply port: its oldest one goes.
-        const [oldestKey, oldest] = sameHost.reduce((a, b) => (b[1].lastSeenAt < a[1].lastSeenAt ? b : a));
-        this.closeUpstream(oldest);
-        this.clients.delete(oldestKey);
+        this.dropClient(leastRecentlySeen(sameHost));
       }
       if (this.clients.size >= this.opts.maxClients) {
-        this.lastError = `too many OSC clients (${this.opts.maxClients}): ignoring ${key}`;
-        return null;
+        // Full: the least recently seen client makes room, so a crowd of idle (or forged) clients
+        // never locks a new app out; a known device is never let go for an unknown one.
+        const isKnown = (c: { address: string }): boolean => this.opts.isKnown?.(c) ?? false;
+        const all = [...this.clients.entries()];
+        const unknown = all.filter(([, c]) => !isKnown(c));
+        const pool = unknown.length > 0 ? unknown : isKnown({ address }) ? all : [];
+        if (pool.length === 0) {
+          this.lastError = `too many OSC clients (${this.opts.maxClients}), all of them known devices: ignoring ${key}`;
+          return null;
+        }
+        const [goneKey] = leastRecentlySeen(pool);
+        this.lastError = `too many OSC clients (${this.opts.maxClients}): ${goneKey}, the least recently seen, let go for ${key}`;
+        this.dropClient(leastRecentlySeen(pool));
       }
-      const now = Date.now();
       client = {
+        viaReplyPort,
         address,
         port,
         firstSeenAt: now,
@@ -637,6 +688,12 @@ export class WingBridgeOsc {
     client.upstreamKey = null;
   }
 
+  /** Lets a client go: its upstream socket closed, its entry removed. */
+  private dropClient([key, client]: [string, ClientState]): void {
+    this.closeUpstream(client);
+    this.clients.delete(key);
+  }
+
   private sweep(): void {
     const now = Date.now();
     for (const [key, client] of this.clients) {
@@ -646,6 +703,11 @@ export class WingBridgeOsc {
       if (!client.subscription || client.subscriptionExpiresAt <= now) this.clients.delete(key);
     }
   }
+}
+
+/** The entry whose client was seen longest ago (`entries` is never empty). */
+function leastRecentlySeen(entries: [string, ClientState][]): [string, ClientState] {
+  return entries.reduce((a, b) => (b[1].lastSeenAt < a[1].lastSeenAt ? b : a));
 }
 
 function endpointKey(endpoint: OscEndpoint | null | undefined): string | null {

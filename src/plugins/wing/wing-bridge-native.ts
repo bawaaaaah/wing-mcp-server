@@ -75,6 +75,17 @@ const MAX_PENDING_WRITE_AGE_MS = 2000;
 const MAX_WS_PAYLOAD = 1024 * 1024;
 /** How long a new connection may stay silent before it is taken as raw TCP rather than a WebSocket. */
 const SNIFF_MS = 300;
+/**
+ * How long a connection may take to become a tablet (sniffed as raw TCP, or its WebSocket upgrade
+ * done). One that only sends "GET " and waits is closed past it.
+ */
+const HANDSHAKE_TIMEOUT_MS = 2000;
+/**
+ * Connections not yet a tablet (sniffing, WebSocket upgrade), from one address (as many as it may
+ * hold tablets: they all connect at once after a network blip) and in all.
+ */
+export const MAX_HANDSHAKES_PER_ADDRESS = MAX_SESSIONS_PER_ADDRESS;
+export const MAX_HANDSHAKES = 64;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 /**
  * Requests one tablet may have queued or in flight at once. Apps read the root once at start-up and
@@ -122,6 +133,12 @@ export interface NativeSafety {
    * every tablet goes to console A.
    */
   routeFor?(client: NativeClientInfo): TransportRoute;
+  /**
+   * A device a profile names by IP or MAC (not by model alone, which any client can claim). When a
+   * cap is reached, such a device's connection is never closed to make room for an unknown one.
+   * Absent: no device is known.
+   */
+  isKnown?(client: NativeClientInfo): boolean;
 }
 
 /** Per-tablet meter handling (channel 3); the bridge's meter fan-out provides it. */
@@ -157,6 +174,8 @@ export interface NativeProxyOptions {
     identifyTimeoutMs: number;
     /** How long opening a console connection may take before its tablets are refused. */
     connectTimeoutMs: number;
+    /** How long a connection may take to become a tablet (HANDSHAKE_TIMEOUT_MS). */
+    handshakeTimeoutMs: number;
   }>;
   /** Test hooks: the request queue's caps (MAX_PENDING_PER_SESSION, MAX_WAITING_REQUESTS). */
   limits?: Partial<NativeQueueLimits>;
@@ -1083,6 +1102,8 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   /** @internal */
   readonly limits: NativeQueueLimits;
   private readonly routeTimers = new Set<NodeJS.Timeout>();
+  /** Connections not yet a tablet, oldest first, with their deadline (see HANDSHAKE_TIMEOUT_MS). */
+  private readonly handshakes = new Map<net.Socket, { address: string; timer: NodeJS.Timeout }>();
 
   constructor(private readonly opts: NativeProxyOptions) {
     super();
@@ -1095,6 +1116,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       sessionIdleMs: SESSION_IDLE_MS,
       identifyTimeoutMs: IDENTIFY_TIMEOUT_MS,
       connectTimeoutMs: CONNECT_TIMEOUT_MS,
+      handshakeTimeoutMs: HANDSHAKE_TIMEOUT_MS,
       ...opts.timing,
     };
     this.limits = { maxPendingPerSession: MAX_PENDING_PER_SESSION, maxWaiting: MAX_WAITING_REQUESTS, ...opts.limits };
@@ -1131,14 +1153,19 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
         socket.destroySoon?.();
         return;
       }
-      this.webSockets.handleUpgrade(req, socket, head, (ws) => this.accept(webSocketLink(ws, req)));
+      this.webSockets.handleUpgrade(req, socket, head, (ws) => {
+        this.endHandshake(socket);
+        this.accept(webSocketLink(ws, req));
+      });
     });
     const server = net.createServer((socket) => {
       socket.on("error", () => socket.destroy());
+      this.startHandshake(socket);
       // The first bytes tell the transports apart: a WebSocket opens with an HTTP request. A raw
       // client may wait to be spoken to, so silence past a moment means raw TCP.
       const asRaw = setTimeout(() => {
         socket.off("data", onFirst);
+        this.endHandshake(socket);
         this.accept(tcpLink(socket));
       }, SNIFF_MS);
       const onFirst = (first: Buffer): void => {
@@ -1146,8 +1173,10 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
         socket.pause();
         socket.unshift(first);
         if (first.subarray(0, 4).toString("latin1") === "GET ") {
+          // Still a handshake until the upgrade is done (or HANDSHAKE_TIMEOUT_MS passes).
           this.upgrades.emit("connection", socket);
         } else {
+          this.endHandshake(socket);
           this.accept(tcpLink(socket));
         }
         socket.resume();
@@ -1163,6 +1192,9 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       });
     });
     server.on("error", (err) => (this.lastError = err.message));
+    // A backstop under the caps below (tablets, handshakes), which close the least useful
+    // connection first: past it the OS-level accept closes new connections at once.
+    server.maxConnections = MAX_SESSIONS + MAX_HANDSHAKES + MAX_SESSIONS_PER_ADDRESS;
     this.server = server;
   }
 
@@ -1173,6 +1205,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   async stop(): Promise<void> {
     for (const timer of this.routeTimers) clearTimeout(timer);
     this.routeTimers.clear();
+    for (const socket of [...this.handshakes.keys()]) socket.destroy();
     for (const session of [...this.sessions]) session.close();
     for (const lane of Object.values(this.lanes)) lane.reset();
     for (const ws of this.webSockets.clients) ws.terminate();
@@ -1267,6 +1300,52 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     return requireConfigured(route, (consoleId) => (this.lanes[consoleId] as ConsoleLane | undefined)?.endpointKey() != null);
   }
 
+  /**
+   * A new connection, not yet a tablet: closed if it is not one within the handshake timeout. Past
+   * the caps, the oldest handshake from the same address (or from anyone) is closed to make room, so
+   * half-open connections can neither pile up nor lock new tablets out.
+   */
+  private startHandshake(socket: net.Socket): void {
+    const address = plainIpv4(socket.remoteAddress ?? "");
+    const sameAddress = [...this.handshakes].filter(([, h]) => h.address === address);
+    const oldestFromAddress = sameAddress.length >= MAX_HANDSHAKES_PER_ADDRESS ? sameAddress[0]?.[0] : undefined;
+    if (oldestFromAddress) this.dropHandshake(oldestFromAddress);
+    const oldest = this.handshakes.size >= MAX_HANDSHAKES ? this.handshakes.keys().next().value : undefined;
+    if (oldest) this.dropHandshake(oldest);
+    const timer = setTimeout(() => {
+      this.lastError = `${address}:${socket.remotePort ?? 0}: closed, not a tablet within ${this.timing.handshakeTimeoutMs} ms`;
+      socket.destroy();
+    }, this.timing.handshakeTimeoutMs);
+    timer.unref?.();
+    this.handshakes.set(socket, { address, timer });
+    socket.once("close", () => this.endHandshake(socket));
+  }
+
+  /** Closes a connection still in its handshake, making room at once (its "close" comes later). */
+  private dropHandshake(socket: net.Socket): void {
+    this.endHandshake(socket);
+    socket.destroy();
+  }
+
+  private endHandshake(socket: net.Socket): void {
+    const handshake = this.handshakes.get(socket);
+    if (!handshake) return;
+    clearTimeout(handshake.timer);
+    this.handshakes.delete(socket);
+  }
+
+  /**
+   * The connection to close so that `client` fits, among `candidates` (all of them at a cap): the
+   * least recently active one, never a known device's (see NativeSafety.isKnown) for an unknown
+   * newcomer. Null: none may go, the newcomer is refused.
+   */
+  private makeRoomFor(client: NativeClientInfo, candidates: NativeSession[]): NativeSession | null {
+    const isKnown = (c: NativeClientInfo): boolean => this.opts.safety.isKnown?.(c) ?? false;
+    const unknown = candidates.filter((s) => !isKnown(s.client));
+    const pool = unknown.length > 0 ? unknown : isKnown(client) ? candidates : [];
+    return pool.reduce<NativeSession | null>((idlest, s) => (idlest === null || s.lastActiveAt < idlest.lastActiveAt ? s : idlest), null);
+  }
+
   private accept(link: TabletLink): void {
     const fromSameAddress = [...this.sessions].filter((s) => s.peer.address === link.peer.address);
     if (fromSameAddress.length >= MAX_SESSIONS_PER_ADDRESS) {
@@ -1277,9 +1356,17 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       idlest.close();
     }
     if (this.sessions.size >= MAX_SESSIONS) {
-      this.lastError = `${link.peer.address}:${link.peer.port}: refused, ${MAX_SESSIONS} tablets already`;
-      link.destroy();
-      return;
+      // Full: the least recently active tablet makes room, so a crowd of idle connections never
+      // locks a new tablet out (a known device is never closed for an unknown one).
+      const client: NativeClientInfo = { ...link.peer, userAgent: link.userAgent };
+      const idlest = this.makeRoomFor(client, [...this.sessions]);
+      if (!idlest) {
+        this.lastError = `${link.peer.address}:${link.peer.port}: refused, ${MAX_SESSIONS} tablets already (none of them may be closed for it)`;
+        link.destroy();
+        return;
+      }
+      this.noteSessionError(idlest, `${MAX_SESSIONS} tablets: the least recently active one was closed for ${link.peer.address}`);
+      idlest.close();
     }
     const session = new NativeSession(this.nextSessionId++, link, this, this.timing.sessionIdleMs);
     this.sessions.add(session);
@@ -1328,9 +1415,16 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     // Its console moved while its lane was idle: the old map says nothing about the new one.
     lane.checkEndpoint();
     if (lane.sessions.size >= MAX_SESSIONS_PER_CONSOLE) {
-      this.noteSessionError(session, `console ${lane.consoleId} already serves ${MAX_SESSIONS_PER_CONSOLE} tablets`);
-      session.close();
-      return;
+      // As for MAX_SESSIONS: the console's least recently active tablet makes room, unless it is a
+      // known device and this one is not.
+      const idlest = this.makeRoomFor(session.client, [...lane.sessions]);
+      if (!idlest) {
+        this.noteSessionError(session, `console ${lane.consoleId} already serves ${MAX_SESSIONS_PER_CONSOLE} tablets`);
+        session.close();
+        return;
+      }
+      this.noteSessionError(idlest, `console ${lane.consoleId} serves ${MAX_SESSIONS_PER_CONSOLE} tablets: the least recently active one was closed for ${session.address}`);
+      idlest.close();
     }
     lane.add(session);
     // Opening first: what the tablet sent meanwhile (played now) waits for it, briefly (see write()).
