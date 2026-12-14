@@ -92,6 +92,13 @@ snaps back. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
 itself in its list, or type its address. Put the console on a network the tablets cannot reach (a second
 network interface on the server, with `bridgeBindAddress` set to the tablet side, a VLAN, or a firewall).
 
+**Web pages cannot drive the bridge.** A browser lets any web page open a WebSocket to the native
+port, so the bridge refuses a WebSocket whose `Origin` is a web page (`http://` or `https://`) other than
+WING-Q's own (`http://localhost`), with 403; native clients sending no `Origin`, `null` or a `file://`
+page are served. An app that sends another web origin can be let in by listing it in
+`bridgeAllowedOrigins` (plugin config, e.g. `["https://ipad.local"]`; read on every connection). A
+refused page shows in the Bridge tab's refusals.
+
 ## How native apps share one connection
 
 The native protocol keeps a "current node" per connection, moved by navigation tokens (to an id, to the

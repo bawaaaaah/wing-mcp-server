@@ -379,6 +379,10 @@ export const WingConfigSchema = z
     bridgeProfiles: z.array(BridgeProfileSchema).default([]),
     // The console a device no profile matches is served by ("A" = host, "B" = sync.peerHost).
     bridgeDefaultConsole: z.enum(BRIDGE_CONSOLES).default("A"),
+    // Browser origins (`https://host:port`) whose pages may open the native bridge's WebSocket, on top
+    // of WING-Q's own (`http://localhost`), `file://` pages, and clients sending no Origin or "null".
+    // Every other http(s) Origin is refused: a web page on a LAN machine must not drive the console.
+    bridgeAllowedOrigins: z.array(z.string().trim().max(200)).max(32).default([]),
     // Keeping a second console in step with this one (see WingSyncConfigSchema, wing-sync.ts).
     // Absent = off. Like the mirror and the bridge, changing it never reconnects console A.
     sync: WingSyncConfigSchema.optional(),
@@ -634,5 +638,6 @@ export function bridgeConfigDefaults(): Pick<WingConfig, Extract<keyof WingConfi
     bridgeSafesScope: "mix",
     bridgeProfiles: [],
     bridgeDefaultConsole: "A",
+    bridgeAllowedOrigins: [],
   };
 }

@@ -140,6 +140,11 @@ export interface NativeProxyOptions {
   bindAddress?: string;
   safety: NativeSafety;
   createMeterSession?: (peer: { address: string; port: number }, console: NativeConsoleId) => NativeMeterSession;
+  /**
+   * Browser origins allowed to open the WebSocket besides the built-in ones (see originAllowed); read
+   * on every upgrade.
+   */
+  allowedOrigins?: () => readonly string[];
   /** Test hooks. */
   timing?: Partial<{
     keepaliveMs: number;
@@ -609,6 +614,28 @@ function webSocketLink(ws: WebSocket, req: http.IncomingMessage): TabletLink {
       ws.on("error", listener);
     },
   };
+}
+
+/** Origins WING-Q's WebView is known to send (A1 in docs/bridge.md). */
+const BUILT_IN_ORIGINS = ["http://localhost"];
+
+/** "HTTP://LocalHost/" -> "http://localhost": how two origins are compared. */
+function normalizeOrigin(origin: string): string {
+  return origin.trim().toLowerCase().replace(/\/+$/, "");
+}
+
+/**
+ * May a WebSocket with this Origin header open? A browser sets Origin to the page that opens the
+ * socket and a page cannot change it, so an http(s) origin is a web page: refused unless it is
+ * WING-Q's own or listed in `allowed`. No Origin (native clients), "null" (sandboxed or local
+ * content) and non-web schemes (file://, app schemes) are not a page someone could be lured to.
+ */
+export function originAllowed(origin: string | undefined, allowed: readonly string[] = []): boolean {
+  if (origin === undefined) return true;
+  const normalized = normalizeOrigin(origin);
+  if (normalized === "" || normalized === "null") return true;
+  if (!/^https?:\/\//.test(normalized)) return true;
+  return [...BUILT_IN_ORIGINS, ...allowed].some((entry) => normalizeOrigin(entry) === normalized);
 }
 
 /** Bytes a tablet may send before it is routed (its start-up burst is a few hundred). */
@@ -1094,6 +1121,16 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
 
   async start(): Promise<void> {
     this.upgrades.on("upgrade", (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
+      const origin = req.headers.origin;
+      if (!originAllowed(origin, this.opts.allowedOrigins?.() ?? [])) {
+        const address = `${plainIpv4(req.socket.remoteAddress ?? "")}:${req.socket.remotePort ?? 0}`;
+        const reason = `WebSocket from a web page refused (Origin ${JSON.stringify(String(origin).slice(0, 100))} is not WING-Q's nor in bridgeAllowedOrigins)`;
+        this.lastError = `${address}: ${reason}`;
+        this.noteBlocked({ at: Date.now(), client: address, path: null, id: null, reason, console: null, session: true });
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        socket.destroySoon?.();
+        return;
+      }
       this.webSockets.handleUpgrade(req, socket, head, (ws) => this.accept(webSocketLink(ws, req)));
     });
     const server = net.createServer((socket) => {

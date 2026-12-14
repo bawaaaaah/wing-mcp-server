@@ -36,7 +36,8 @@
       "bridgeSafesMode": "blacklist",
       "bridgeSafesScope": "mix",
       "bridgeProfiles": [],
-      "bridgeDefaultConsole": "A"
+      "bridgeDefaultConsole": "A",
+      "bridgeAllowedOrigins": []
     }
   }
 }

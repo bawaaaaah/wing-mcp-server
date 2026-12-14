@@ -1,6 +1,7 @@
 import { expect } from "chai";
+import { WebSocket } from "ws";
 import { MAX_USER_AGENT_LENGTH } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import { MAX_PENDING_PER_SESSION, WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
+import { MAX_PENDING_PER_SESSION, originAllowed, WingNativeProxy, type NativeSafety } from "../../../src/plugins/wing/wing-bridge-native.js";
 import { encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
@@ -111,5 +112,54 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
     first.close();
     await waitFor(() => queueA().waiting + queueA().inFlight === 264, 2000, "second tablet read again");
     expect(second.closed).to.equal(false);
+  });
+
+  describe("WebSocket Origin", () => {
+    it("lets WING-Q's origin, no origin, null and file:// pages in; refuses other web pages unless listed", () => {
+      for (const origin of [undefined, "", "null", "file://", "http://localhost", "HTTP://LocalHost/", "capacitor://localhost"]) {
+        expect(originAllowed(origin), String(origin)).to.equal(true);
+      }
+      for (const origin of ["http://evil.example", "https://localhost", "http://localhost:3000", "https://ipad.local", "http://127.0.0.1"]) {
+        expect(originAllowed(origin), origin).to.equal(false);
+      }
+      expect(originAllowed("https://iPad.local", ["https://ipad.local/"])).to.equal(true);
+    });
+
+    async function webPage(origin: string | undefined): Promise<{ ws: WebSocket; status: number | null }> {
+      const ws = new WebSocket(`ws://127.0.0.1:${proxy.port}/`, origin === undefined ? {} : { origin });
+      ws.on("error", () => undefined);
+      return new Promise((resolve) => {
+        ws.once("open", () => resolve({ ws, status: 101 }));
+        ws.once("unexpected-response", (_req, res) => resolve({ ws, status: res.statusCode ?? null }));
+        ws.once("close", () => resolve({ ws, status: null }));
+      });
+    }
+
+    it("refuses a web page's WebSocket (foreign Origin) with 403: nothing it sends reaches the console", async () => {
+      await setup();
+      const { ws, status } = await webPage("http://evil.example");
+      ws.terminate();
+      expect(status).to.equal(403);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(proxy.getStatus().sessions).to.have.length(0);
+      expect(mock.connectionsAccepted).to.equal(0);
+      expect(proxy.blocked[0]).to.deep.include({ session: true, console: null });
+      expect(proxy.blocked[0]?.reason).to.match(/Origin "http:\/\/evil\.example"/);
+    });
+
+    it("accepts WING-Q's origin, a client sending none, and an origin listed in bridgeAllowedOrigins", async () => {
+      const allowed: string[] = [];
+      await setup({ allowedOrigins: () => allowed });
+      for (const origin of ["http://localhost", undefined]) {
+        const opened = await webPage(origin);
+        opened.ws.terminate();
+        expect(opened.status, String(origin)).to.equal(101);
+      }
+      expect((await webPage("https://console.example")).status).to.equal(403);
+      allowed.push("https://console.example");
+      const { ws, status } = await webPage("https://console.example");
+      ws.terminate();
+      expect(status).to.equal(101);
+    });
   });
 });

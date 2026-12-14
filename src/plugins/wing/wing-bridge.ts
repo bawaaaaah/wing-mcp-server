@@ -52,6 +52,8 @@ export interface BridgeSettings {
   consoleDiscoveryPort: number;
   /** The console a device no profile matches is served by. Absent: "A". */
   defaultConsole?: BridgeConsole;
+  /** Extra browser origins allowed on the native WebSocket (WING-Q's own always is). Absent: none. */
+  allowedOrigins?: string[];
   /** Console B (the Sync settings' peer); empty: not configured, devices routed to it are refused. */
   peerHost?: string;
   peerOscPort?: number;
@@ -136,6 +138,7 @@ export function bridgeSettingsFromConfig(config: WingConfig): BridgeSettings {
     consoleNativePort: config.meterTcpPort,
     consoleDiscoveryPort: config.discoveryPort,
     defaultConsole: config.bridgeDefaultConsole,
+    allowedOrigins: config.bridgeAllowedOrigins,
     // Whether or not sync itself is on: the peer is where console B is.
     peerHost: config.sync?.peerHost ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
@@ -980,6 +983,8 @@ export class WingBridge {
         },
       },
       createMeterSession: (peer, consoleId) => this.createMeterSession(peer, consoleId),
+      // Read live: a list changed in the config applies to the next connection, no restart.
+      allowedOrigins: () => this.settings?.allowedOrigins ?? [],
     });
     // Console B's native link just opened: it answers, so patches it did not give earlier may come now.
     native.on("connected", (consoleId) => {

@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { WebSocket } from "ws";
 import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 import { discoverWingConsoles } from "../../../src/plugins/wing/wing-discovery.js";
@@ -154,5 +155,27 @@ describe("WingBridge with the native proxy and discovery on", () => {
     await bridge.configure({ ...settings, enabled: false });
     expect(bridge.getStatus().native.proxy).to.equal(null);
     expect(bridge.getStatus().discovery.responder).to.equal(null);
+  });
+
+  it("refuses a web page's WebSocket unless its Origin is in allowedOrigins, read without a restart", async () => {
+    const port = bridge.getStatus().native.proxy?.listenPort ?? 0;
+    const open = (origin: string) =>
+      new Promise<number | null>((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/`, { origin });
+        ws.on("error", () => undefined);
+        ws.once("open", () => {
+          ws.terminate();
+          resolve(101);
+        });
+        ws.once("unexpected-response", (_req, res) => {
+          ws.terminate();
+          resolve(res.statusCode ?? null);
+        });
+      });
+    expect(await open("https://ipad.example")).to.equal(403);
+    expect(bridge.getStatus().recentBlocks.at(-1)?.reason).to.match(/Origin "https:\/\/ipad\.example"/);
+    await bridge.configure({ ...settings, allowedOrigins: ["https://ipad.example"] });
+    expect(bridge.getStatus().native.proxy?.listenPort).to.equal(port);
+    expect(await open("https://ipad.example")).to.equal(101);
   });
 });
