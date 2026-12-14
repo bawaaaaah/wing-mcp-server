@@ -19,8 +19,9 @@
 // wing_sync_configure with enabled: false) turns off an ON that lands first, from any path, show mode
 // on or off (P5). The plugin config route compares a body as parsed, defaults filled in, and `sync`
 // setting by setting (P4c). A panic OFF stops sync when it arrives, before the saves queued ahead of
-// it land, and its write failing does not start it again (P6). Each test checks the whole config
-// saved, on disk and in force.
+// it land (an ON connecting console B when it arrives does not attach it once connected), and its
+// write failing does not start it again (P6). Each test checks the whole config saved, on disk and in
+// force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -36,7 +37,8 @@
 // answered with sync on (P5). The plugin config route compared what a body sent as sent (safes or a
 // strip without their defaults put back over a save that landed meanwhile), and a sync section that
 // changed one setting replaced the whole section (sync turned back on behind an OFF) (P4c). Sync kept
-// running until the OFF's turn came, and after it when its write failed (P6).
+// running until the OFF's turn came, and after it when its write failed; an ON connecting console B
+// when the OFF arrived attached it once connected (P6).
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -45,6 +47,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
 import { configureSync, saveSyncConfig, setSyncStrip, syncConfigFromBody, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
@@ -153,6 +156,40 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
     await plugin.stop();
     console.warn = warn;
     console.error = error;
+  }
+}
+
+/**
+ * Holds the next console connect (WingOscClient.connect, console B's here: console A has no host)
+ * until `release()`, then lets it run. Released and restored before `body` returns or throws: call it
+ * inside withPlugin's body, as the plugin's stop() waits for a save stuck in that connect.
+ */
+async function withNextConnectHeld(body: (connect: { started: Promise<void>; release: () => void }) => Promise<void>): Promise<void> {
+  const prototype = WingOscClient.prototype;
+  const original = Object.getOwnPropertyDescriptor(prototype, "connect");
+  if (!original) throw new Error("WingOscClient.prototype.connect not found");
+  let started = (): void => undefined;
+  let release = (): void => undefined;
+  const begun = new Promise<void>((resolve) => (started = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let armed = true;
+  const connect = original.value as (this: WingOscClient) => Promise<void>;
+  Object.defineProperty(prototype, "connect", {
+    ...original,
+    value: async function (this: WingOscClient): Promise<void> {
+      if (armed) {
+        armed = false;
+        started();
+        await released;
+      }
+      return connect.call(this);
+    },
+  });
+  try {
+    await body({ started: begun, release });
+  } finally {
+    release();
+    Object.defineProperty(prototype, "connect", original);
   }
 }
 
@@ -764,6 +801,25 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
       offWrite.release();
       expect(await turningOff).to.deep.equal(SYNC_ON_OFF);
       expect((await ctx.sync.status()).enabled).to.equal(false);
+      expectSaved({ sync: SYNC_ON_OFF });
+    });
+  });
+
+  it("P6 a panic OFF arriving while an ON connects console B: when the connect ends, console B is not attached to sync", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON_OFF }, async ({ ctx, expectSaved, holdNextWrite }) => {
+      await withNextConnectHeld(async (connect) => {
+        const on = configureSync(ctx, { enabled: true });
+        await connect.started;
+        const offWrite = holdNextWrite();
+        const turningOff = routeOff(ctx);
+        connect.release();
+        expect(await on).to.deep.equal(SYNC_ON);
+        await offWrite.started;
+        const status = await ctx.sync.status();
+        expect([status.enabled, status.peerAttached, status.peer.state], "the ON applied, the OFF being saved").to.deep.equal([false, false, "disabled"]);
+        offWrite.release();
+        expect(await turningOff).to.deep.equal(SYNC_ON_OFF);
+      });
       expectSaved({ sync: SYNC_ON_OFF });
     });
   });
