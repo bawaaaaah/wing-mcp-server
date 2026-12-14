@@ -357,6 +357,71 @@ describe("ConfigStore", () => {
       expect(Date.now() - start).to.be.within(90, 600);
       expect(calls).to.equal(2);
     });
+
+    it("close() waits for a write still in flight and, when it then fails, gives it the last try", async () => {
+      let state = "before";
+      let disk = "before";
+      let calls = 0;
+      const writer = new WholeStateWriter(
+        async () => {
+          const written = state;
+          calls += 1;
+          await sleep(50);
+          if (calls === 1) throw new Error("disk full");
+          disk = written;
+        },
+        "test state",
+        [10_000],
+      );
+      state = "revoked";
+      const saving = writer.save().catch((err: unknown) => err);
+      await writer.close();
+      expect(await saving, "the caller is still told its write failed").to.be.instanceOf(Error);
+      expect(disk, "written by the last try, made once the write in flight had failed").to.equal("revoked");
+      expect(calls).to.equal(2);
+    });
+
+    it("close() waits for every write in flight: an earlier one that lands does not stand for a later one that fails", async () => {
+      let state = 1;
+      let disk = 0;
+      let calls = 0;
+      const writer = new WholeStateWriter(
+        async () => {
+          const written = state;
+          const call = ++calls;
+          await sleep(call * 30);
+          if (call === 2) throw new Error("disk full");
+          disk = written;
+        },
+        "test state",
+        [10_000],
+      );
+      const first = writer.save();
+      state = 2;
+      const second = writer.save().catch((err: unknown) => err);
+      await writer.close();
+      await first;
+      expect(await second).to.be.instanceOf(Error);
+      expect(disk, "the later state, written by the last try").to.equal(2);
+      expect(calls).to.equal(3);
+    });
+
+    it("close() waits at most lastTryMs in all, for a write in flight too, and queues no last try behind one that never ends", async () => {
+      let calls = 0;
+      const stuck = new WholeStateWriter(
+        () => {
+          calls += 1;
+          return new Promise<void>(() => undefined);
+        },
+        "test state",
+        [10_000],
+      );
+      void stuck.save();
+      const start = Date.now();
+      await stuck.close(100);
+      expect(Date.now() - start).to.be.within(90, 600);
+      expect(calls).to.equal(1);
+    });
   });
 
   it("scoped() reads and writes through the parent store", async () => {

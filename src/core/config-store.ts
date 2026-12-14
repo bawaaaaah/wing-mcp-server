@@ -361,8 +361,13 @@ export const WHOLE_STATE_LAST_TRY_MS = 2_000;
 export class WholeStateWriter {
   /** The next background try, while a write is failing. */
   private retryTimer: NodeJS.Timeout | undefined;
-  /** A write failed and none has landed since. */
+  /**
+   * The file may not hold the state as it is: set as each write starts (it may yet fail), cleared once
+   * one lands with no other still on its way.
+   */
   private unsaved = false;
+  /** The writes started and not settled yet, whoever started them: close() waits for them. */
+  private readonly inFlight = new Set<Promise<void>>();
   /** Background tries failed since the last write that landed: picks the next pause. */
   private failedTries = 0;
   private closed = false;
@@ -378,31 +383,50 @@ export class WholeStateWriter {
   /** Writes now. A failure is thrown to the caller, and tried again in the background until a write lands. */
   async save(): Promise<void> {
     try {
-      await this.write();
+      await this.attempt();
     } catch (err) {
-      this.unsaved = true;
       this.retryLater();
       throw err;
     }
-    this.landed();
   }
 
   /**
-   * Stops the background tries, after one last try when a write is still failing, waited for at most
-   * `lastTryMs`. Writes asked for later are still made, but not tried again.
+   * Stops the background tries. First waits for the writes still on their way (one may yet fail),
+   * then, if the state is still not saved, makes one last try: `lastTryMs` bounds the whole wait. A
+   * write asked for later is still made, but not tried again.
    */
   async close(lastTryMs = WHOLE_STATE_LAST_TRY_MS): Promise<void> {
     this.closed = true;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
-    if (!this.unsaved) return;
     let timeout: NodeJS.Timeout | undefined;
-    const lastTry = this.write().then(
-      () => this.landed(),
-      (err: unknown) => console.error(`[config] ${this.what}: still not saved as the server stops:`, err),
-    );
-    await Promise.race([lastTry, new Promise<void>((resolve) => (timeout = setTimeout(resolve, lastTryMs)))]);
-    clearTimeout(timeout);
+    const late = new Promise<"late">((resolve) => (timeout = setTimeout(() => resolve("late"), lastTryMs)));
+    try {
+      while (this.inFlight.size > 0) {
+        // No last try behind a write that does not end: it would wait for it.
+        if ((await Promise.race([Promise.allSettled(this.inFlight), late])) === "late") return;
+      }
+      if (!this.unsaved) return;
+      const lastTry = this.attempt().catch((err: unknown) =>
+        console.error(`[config] ${this.what}: still not saved as the server stops:`, err),
+      );
+      await Promise.race([lastTry, late]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /** One write of the state as it is now, whoever asks for it. */
+  private async attempt(): Promise<void> {
+    this.unsaved = true;
+    const write = this.write();
+    this.inFlight.add(write);
+    try {
+      await write;
+    } finally {
+      this.inFlight.delete(write);
+    }
+    this.landed();
   }
 
   private retryLater(): void {
@@ -417,7 +441,7 @@ export class WholeStateWriter {
     if (this.retryTimer !== timer) return;
     this.retryTimer = undefined;
     try {
-      await this.write();
+      await this.attempt();
     } catch (err) {
       this.failedTries += 1;
       console.error(`[config] ${this.what}: still not saved (try ${this.failedTries + 1} failed), trying again:`, err);
@@ -425,10 +449,11 @@ export class WholeStateWriter {
       return;
     }
     console.error(`[config] ${this.what}: saved now.`);
-    this.landed();
   }
 
   private landed(): void {
+    // A later write still on its way carries a newer state, and may yet fail: its outcome decides.
+    if (this.inFlight.size > 0) return;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.unsaved = false;

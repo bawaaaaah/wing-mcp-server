@@ -256,6 +256,39 @@ describe("WingOAuthProvider", () => {
       }
     });
 
+    it("close() called while the revocation's write is still in flight waits for it, and tries it again when it fails", async () => {
+      await provider.close();
+      provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [10_000] });
+      const client = await provider.clientsStore.registerClient(clientInfo("revoked-as-it-stops"));
+      const tokens = await grant(client);
+      const rename = fs.promises.rename;
+      let renames = 0;
+      fs.promises.rename = async (from, to) => {
+        renames += 1;
+        if (renames === 1) {
+          await sleep(100);
+          throw new Error("disk full");
+        }
+        return rename(from, to);
+      };
+      try {
+        const revoking = rejection(provider.revokeToken(client, { token: tokens.access_token }));
+        await sleep(20);
+        await provider.close();
+        expect(await revoking).to.be.instanceOf(Error);
+      } finally {
+        fs.promises.rename = rename;
+      }
+
+      const reloaded = await reloadedProvider();
+      try {
+        expect(await rejection(reloaded.verifyAccessToken(tokens.access_token))).to.be.instanceOf(InvalidTokenError);
+        expect(await rejection(reloaded.exchangeRefreshToken(client, tokens.refresh_token as string))).to.be.instanceOf(InvalidGrantError);
+      } finally {
+        await reloaded.close();
+      }
+    });
+
     it("close() gives both writes still failing one last try", async () => {
       await provider.close();
       provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [10_000] });

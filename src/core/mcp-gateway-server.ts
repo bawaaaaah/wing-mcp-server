@@ -796,9 +796,14 @@ export class McpGatewayServer {
     }
     this.transports.clear();
 
-    // Once no request can change them any more: a revocation whose write is still failing gets one
-    // last try (bounded), since the next start reads the file.
-    await Promise.all([this.oauth.provider.close(), this.passkeys.close()]);
+    // The HTTP server is closed: no new request comes in. One already being handled can still change
+    // these states (its handler runs on after its connection is gone): close() waits for the writes
+    // still on their way and gives one that failed a last try, bounded, since the next start reads
+    // the file; a change made after that is written once, not tried again. Settled, not all: the
+    // plugins stop, and stop() resolves, whatever happens here.
+    for (const closed of await Promise.allSettled([this.oauth.provider.close(), this.passkeys.close()])) {
+      if (closed.status === "rejected") console.error("Error saving the OAuth or passkey state as the server stops:", closed.reason);
+    }
 
     if (this.opts.managePlugins ?? true) {
       await Promise.allSettled(this.plugins.map((plugin) => plugin.stop()));

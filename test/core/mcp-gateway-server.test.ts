@@ -10,6 +10,7 @@ import { z } from "zod";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
+import { PasskeyService } from "../../src/core/passkeys.js";
 import type { McpPlugin, PluginHealth } from "../../src/core/plugin.js";
 
 class FakePlugin implements McpPlugin {
@@ -192,5 +193,43 @@ describe("McpGatewayServer", () => {
     await connectClientAndEcho("first session");
     await connectClientAndEcho("second session");
     await connectClientAndEcho("third session");
+  });
+});
+
+describe("McpGatewayServer.stop()", () => {
+  it("still stops the plugins and resolves waitUntilStop when saving the OAuth or passkey state fails as it stops", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-gateway-stop-"));
+    const configStore = new ConfigStore({ filePath: path.join(dir, "config.json") });
+    await configStore.load();
+    let pluginStops = 0;
+    class StoppedPlugin extends FakePlugin {
+      override async stop(): Promise<void> {
+        pluginStops += 1;
+      }
+    }
+    const server = new McpGatewayServer([new StoppedPlugin()], {
+      port: 0,
+      authToken: "gateway-stop-token",
+      configStore,
+      eventBus: new EventBus(),
+    });
+    await server.init();
+
+    const close = Object.getOwnPropertyDescriptor(PasskeyService.prototype, "close");
+    if (!close) throw new Error("PasskeyService.prototype.close not found");
+    const originalError = console.error;
+    const logged: unknown[][] = [];
+    Object.defineProperty(PasskeyService.prototype, "close", { ...close, value: () => Promise.reject(new Error("disk gone")) });
+    console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      await server.stop();
+    } finally {
+      Object.defineProperty(PasskeyService.prototype, "close", close);
+      console.error = originalError;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    expect(pluginStops).to.equal(1);
+    await server.waitUntilStop();
+    expect(logged.flat().map(String).join(" ")).to.include("disk gone");
   });
 });
