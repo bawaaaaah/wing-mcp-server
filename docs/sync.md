@@ -176,10 +176,15 @@ Turning sync off is never refused, in show mode or not, confirmed or not: it tur
 settings in force when it applies (saved after it was sent included), everything else kept, and
 `PUT .../sync/config` answers the settings saved, off. Sync stops when the OFF arrives, not when it
 is saved: the saves queued before it (a reconnect to a console that does not answer, say) do not
-keep sync running meanwhile, and one of them landing first with sync on does not start it again. If
-saving the OFF fails (`500`, the tool's error), sync stays stopped all the same, until the next save
-of any setting (or a restart) puts the saved settings, still on, back into effect: send the OFF
-again.
+keep sync running meanwhile, and one of them landing first with sync on does not start it again (nor
+does an ON still connecting console B when the OFF arrives). If saving the OFF fails, it is tried
+again once. Failing twice (`500`, the tool's error: "Sync is off, but the OFF could not be
+saved ..."), the OFF stays in force without being saved: sync stays off, every check reads it off
+(turning it back on needs `confirm: true` in show mode, like any ON), and the next save of any
+setting, made over the settings in force, saves it. Until then the sync status's `offNotSaved` says
+why, and the Sync tab shows it, with a button that sends the OFF again. A restart before then reads
+the saved settings, still on, and starts sync again: send the OFF again, or save any setting, before
+restarting.
 
 Nothing else an OFF carries is saved: a copy of the settings sent with it may predate a change saved
 elsewhere, and saving that copy would move console B back where it was, under the devices routed to
@@ -335,7 +340,8 @@ not chase each other.
 
 `GET /api/plugins/wing/sync` / `wing_sync_status` return, besides the settings and counters:
 `needsResync`, `peer.needsResync` and `resyncReason` (above), `configIssue` (string or null, sticky, see
-Validation), `configWarning` (string or null: a saved `peerHost` that is not a well-formed hostname or IPv4 address, or is IPv6; a remark, nothing is repaired or turned off), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
+Validation), `offNotSaved` (string or null: why a panic OFF in force could not be saved, see
+[Show mode](#show-mode); null once a save succeeds), `configWarning` (string or null: a saved `peerHost` that is not a well-formed hostname or IPv4 address, or is IPv6; a remark, nothing is repaired or turned off), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
 (`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset), `counters` (`changesSeen`,
 `writes`, `keysWritten`, `echoesIgnored`, `skippedMatching`, `dropped`, `conflicts`, `errors`), `peer`
 (`host`, `port`, `state`, `lastActivityAt`, `error`, `needsResync`), `consoleAttached` / `peerAttached`,

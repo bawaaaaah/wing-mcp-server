@@ -314,6 +314,11 @@ export function defaultSyncConfig(): WingSyncConfig {
   return WingSyncConfigSchema.parse({});
 }
 
+/** `config`'s sync settings turned off, everything else in them kept (the panic OFF). */
+export function syncTurnedOff(config: WingConfig): WingSyncConfig {
+  return { ...(config.sync ?? defaultSyncConfig()), enabled: false };
+}
+
 const LOCAL_HOSTS = new Set(["localhost", "localhost.localdomain", "127.0.0.1", "::1", "0.0.0.0"]);
 
 export const WingConfigSchema = z

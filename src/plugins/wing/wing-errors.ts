@@ -106,3 +106,17 @@ export class WingCancelledError extends WingError {
     super(`${what} was cancelled by the caller`);
   }
 }
+
+/**
+ * A panic OFF in force that could not be saved (its write failed twice): sync is off, but the stored
+ * settings still say on, so a restart would turn it back on, until a save succeeds. Not a value
+ * error: the dashboard's sync route answers it with 500, the tools with this message.
+ */
+export class WingSyncOffNotSavedError extends WingError {
+  constructor(reason: string) {
+    super(
+      `Sync is off, but the OFF could not be saved (${reason}): the saved settings still say on, so a restart would turn sync back on. ` +
+        "Send the OFF again (saving any other setting saves it too).",
+    );
+  }
+}

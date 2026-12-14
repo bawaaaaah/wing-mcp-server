@@ -19,7 +19,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { defaultWingConfigFromEnv, parseStoredWingConfig, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { defaultWingConfigFromEnv, parseStoredWingConfig, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -31,7 +31,7 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { WingQueueOverflowError, WingValueError } from "./wing-errors.js";
+import { errorMessage, WingQueueOverflowError, WingSyncOffNotSavedError, WingValueError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
@@ -139,11 +139,19 @@ export interface WingPluginContext {
    * first is kept, not overwritten. Resolves with the config saved.
    * In show mode the change meets every gate of wing-show-mode.ts, refused as on the generic config
    * route, unless `clearance` (clearConfigChange() on this patch over the config in force) covers
-   * it: see assertConfigChangeAllowed. `turnsSyncOff`: the patch turns sync off (the panic OFF), so
-   * sync stops now, not when its turn comes, and no save landing before it starts sync again; if it
-   * fails, sync stays stopped until the next save puts the settings in force back into effect.
+   * it: see assertConfigChangeAllowed.
    */
-  updateConfig(patch: WingConfigPatch, opts?: { clearance?: ShowModeClearance; turnsSyncOff?: boolean }): Promise<WingConfig>;
+  updateConfig(patch: WingConfigPatch, opts?: { clearance?: ShowModeClearance }): Promise<WingConfig>;
+  /**
+   * Turns sync off (the panic OFF: saveSyncOff), the only save that can: the sync settings in force
+   * when its turn in the plugin's queue comes, turned off, the rest of them kept (syncTurnedOff).
+   * Sync stops now, not when its turn comes, and no save landing before it starts sync again. A write
+   * that fails is tried again once; failing twice, the OFF stays in force without being saved (sync
+   * off, the sync status's `offNotSaved` says why) until the next save of any setting saves it, and
+   * this rejects with WingSyncOffNotSavedError. `clearance`: as for updateConfig, on the patch
+   * `{ sync: syncTurnedOff(config) }`. Resolves with the config saved.
+   */
+  turnSyncOff(opts?: { clearance?: ShowModeClearance }): Promise<WingConfig>;
   /** Undo journal and unsaved-changes tracker — see wing-write-journal.ts. */
   journal: WingWriteJournal;
   buildOverviewSnapshot(): Promise<unknown>;
@@ -220,6 +228,9 @@ const SUBSCRIPTION_BURST_QUIET_MS = 150;
 /** Hard cap on `waitForSubscriptionBurstToSettle()` — a console under continuous live use may never
  * go fully quiet, so this bounds how long post-burst work stays deferred waiting for it. */
 const SUBSCRIPTION_BURST_MAX_WAIT_MS = 2_000;
+
+/** Pause before a panic OFF whose write failed is written again (see writeOffAgain): a file another program holds for a moment. */
+const OFF_WRITE_RETRY_DELAY_MS = 100;
 
 /**
  * Resolves once `handle`'s push stream has gone quiet for `SUBSCRIPTION_BURST_QUIET_MS` — i.e. the
@@ -307,6 +318,8 @@ export class WingPlugin implements McpPlugin {
   private peerConnectError: string | null = null;
   /** Saves turning sync off that have not landed or failed yet: sync stays off meanwhile (see withSyncStopped). */
   private syncOffsWaiting = 0;
+  /** Why the panic OFF in force could not be saved (see writeOffAgain), null when nothing is pending. */
+  private offNotSaved: string | null = null;
   /**
    * The stored sync section the schema refused at load, as stored (`raw`), and the repaired one
    * the plugin runs with (`repaired`). While the sync settings are not saved again, every save
@@ -639,6 +652,7 @@ export class WingPlugin implements McpPlugin {
   private async applyConfig(
     build: (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig> },
     clearance?: ShowModeClearance,
+    opts: { panicOff?: boolean } = {},
   ): Promise<WingConfig> {
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
@@ -687,7 +701,16 @@ export class WingPlugin implements McpPlugin {
       // settings, and the issue is over.
       const invalid = this.syncInvalid;
       const keepRaw = invalid !== null && !syncSaved && isDeepStrictEqual(parsed.sync, invalid.repaired);
-      await this.configStore.set(keepRaw ? { ...parsed, sync: invalid.raw } : parsed);
+      const stored = keepRaw ? { ...parsed, sync: invalid.raw } : parsed;
+      try {
+        await this.configStore.set(stored);
+      } catch (err) {
+        if (!opts.panicOff) throw err;
+        await this.writeOffAgain(stored, previous, parsed, err);
+      }
+      // The config in force is on disk now: a panic OFF that could not be saved (still in force, as
+      // every save is laid over it) is saved too.
+      this.setOffNotSaved(null);
       // Only once the new settings are on disk: a failed write leaves the stored section (and the
       // issue that says it could not be used as saved) as it was.
       if (invalid && !keepRaw && this.syncInvalid === invalid) {
@@ -904,12 +927,10 @@ export class WingPlugin implements McpPlugin {
   }
 
   /**
-   * Runs `save`, a panic OFF (ctx.updateConfig with `turnsSyncOff`), with sync stopped from now, not
-   * from when its turn in the queue comes: neither the saves queued before it (a slow reconnect) nor
-   * its write failing leave sync running meanwhile. Until it has landed or failed, a save landing
-   * first that leaves sync on does not start it again (applySyncConfig). If it fails, sync stays
-   * stopped until the next save of any setting (or a restart) puts the settings in force, still on,
-   * back into effect: the error says the OFF was not saved.
+   * Runs `save`, a panic OFF (ctx.turnSyncOff), with sync stopped from now, not from when its turn in
+   * the queue comes: the saves queued before it (a slow reconnect) do not leave sync running
+   * meanwhile. Until it has landed or failed, a save landing first that leaves sync on does not start
+   * it again (applySyncConfig). Its write failing does not either: see writeOffAgain.
    */
   private async withSyncStopped<T>(save: () => Promise<T>): Promise<T> {
     this.syncOffsWaiting++;
@@ -919,6 +940,35 @@ export class WingPlugin implements McpPlugin {
     } finally {
       this.syncOffsWaiting--;
     }
+  }
+
+  /**
+   * A panic OFF whose write failed (`first`): written again once, after a short pause (a file another
+   * program holds for a moment). Failing again, if it turned sync off, or an OFF before it could not
+   * be saved either, it stays in force without being saved: the config in force says off, so sync
+   * stays off, every check reads it off (turning it on again needs confirm: true in show mode), and
+   * every save after it, laid over it, saves it; the sync status says why until then
+   * (`offNotSaved`), and WingSyncOffNotSavedError says so to the sender. A restart before then reads
+   * the stored settings, still on. An OFF that changed nothing rejects with the write's own error.
+   */
+  private async writeOffAgain(stored: unknown, previous: WingConfig | null, parsed: WingConfig, first: unknown): Promise<void> {
+    console.error("[wing-plugin] failed to save the sync OFF, trying again:", first);
+    await new Promise((resolve) => setTimeout(resolve, OFF_WRITE_RETRY_DELAY_MS));
+    try {
+      await this.configStore.set(stored);
+    } catch (err) {
+      if (!previous?.sync?.enabled && this.offNotSaved === null) throw err;
+      console.error("[wing-plugin] failed to save the sync OFF again: sync stays off, not saved:", err);
+      this.config = parsed;
+      this.setOffNotSaved(errorMessage(err));
+      await this.applySyncConfig(parsed);
+      throw new WingSyncOffNotSavedError(errorMessage(err));
+    }
+  }
+
+  private setOffNotSaved(reason: string | null): void {
+    this.offNotSaved = reason;
+    this.syncEngine.setOffNotSaved(reason);
   }
 
   /** Sync turned off while the bridge still uses console B: the client stays, sync lets go of it. */
@@ -1184,15 +1234,24 @@ export class WingPlugin implements McpPlugin {
       cache: this.cache,
       eventBus: this.eventBus,
       getConfig: () => this.config ?? defaultWingConfigFromEnv(),
-      updateConfig: (patch, opts) => {
-        const save = () =>
-          this.applyConfig((current) => {
-            const base = current ?? defaultWingConfigFromEnv();
-            const fields = typeof patch === "function" ? patch(base) : patch;
-            return { config: { ...base, ...fields }, patch: fields };
-          }, opts?.clearance);
-        return opts?.turnsSyncOff ? this.withSyncStopped(save) : save();
-      },
+      updateConfig: (patch, opts) =>
+        this.applyConfig((current) => {
+          const base = current ?? defaultWingConfigFromEnv();
+          const fields = typeof patch === "function" ? patch(base) : patch;
+          return { config: { ...base, ...fields }, patch: fields };
+        }, opts?.clearance),
+      turnSyncOff: (opts) =>
+        this.withSyncStopped(() =>
+          this.applyConfig(
+            (current) => {
+              const base = current ?? defaultWingConfigFromEnv();
+              const fields = { sync: syncTurnedOff(base) };
+              return { config: { ...base, ...fields }, patch: fields };
+            },
+            opts?.clearance,
+            { panicOff: true },
+          ),
+        ),
       journal: this.journal,
       buildOverviewSnapshot: () => this.buildOverviewSnapshot(),
       getLastRta: () => this.lastRtaSnapshot,

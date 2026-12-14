@@ -19,9 +19,10 @@
 // wing_sync_configure with enabled: false) turns off an ON that lands first, from any path, show mode
 // on or off (P5). The plugin config route compares a body as parsed, defaults filled in, and `sync`
 // setting by setting (P4c). A panic OFF stops sync when it arrives, before the saves queued ahead of
-// it land (an ON connecting console B when it arrives does not attach it once connected), and its
-// write failing does not start it again (P6). Each test checks the whole config saved, on disk and in
-// force.
+// it land (an ON connecting console B when it arrives does not attach it once connected); its write
+// is tried again once and, failing twice, the OFF stays in force without being saved, said so in the
+// sync status, until a save of any setting saves it (P6). Each test checks the whole config saved, on
+// disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -37,8 +38,9 @@
 // answered with sync on (P5). The plugin config route compared what a body sent as sent (safes or a
 // strip without their defaults put back over a save that landed meanwhile), and a sync section that
 // changed one setting replaced the whole section (sync turned back on behind an OFF) (P4c). Sync kept
-// running until the OFF's turn came, and after it when its write failed; an ON connecting console B
-// when the OFF arrived attached it once connected (P6).
+// running until the OFF's turn came, and after it when its write failed; later it stopped, but the
+// next save of any setting started it again (show mode on too, with no confirm: true), and an ON
+// connecting console B when the OFF arrived attached it once connected (P6).
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -46,7 +48,7 @@ import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
-import { WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingSyncOffNotSavedError, WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
@@ -91,15 +93,17 @@ interface Rig {
   reads: () => number;
   /** Holds the next save's write until `release()`: that save is in the queue, not in force yet. */
   holdNextWrite: () => { started: Promise<void>; release: () => void };
-  /** Makes the next save's write fail with `err`: nothing written, that save rejected. */
-  failNextWrite: (err: Error) => void;
+  /** Makes the next `count` writes (default 1) fail with `err`: nothing written. */
+  failNextWrite: (err: Error, count?: number) => void;
+  /** What the store holds. */
+  stored: () => unknown;
 }
 
 /** A real plugin with no console A (host unset, nothing to connect to), its bridge on loopback. */
-async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
-  let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...stored };
+async function withPlugin(initial: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
+  let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...initial };
   let hold: { started: () => void; released: Promise<void> } | null = null;
-  let failure: Error | null = null;
+  let failures: { err: Error; left: number } | null = null;
   const set = async (config: unknown): Promise<void> => {
     const held = hold;
     hold = null;
@@ -107,9 +111,12 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
       held.started();
       await held.released;
     }
-    const failing = failure;
-    failure = null;
-    if (failing) throw failing;
+    const failing = failures;
+    if (failing) {
+      failing.left -= 1;
+      if (failing.left === 0) failures = null;
+      throw failing.err;
+    }
     disk = config;
   };
   const plugin = new WingPlugin({ get: () => disk, set }, new EventBus());
@@ -147,10 +154,11 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
       releases.push(release);
       return { started: begun, release };
     };
-    const failNextWrite = (err: Error): void => {
-      failure = err;
+    const failNextWrite = (err: Error, count = 1): void => {
+      failures = { err, left: count };
     };
-    await body({ plugin, ctx, before, expectSaved, sources: { bridgeRouting: () => ctx.bridge.routingGate() }, reads: () => reads, holdNextWrite, failNextWrite });
+    const stored = (): unknown => disk;
+    await body({ plugin, ctx, before, expectSaved, sources: { bridgeRouting: () => ctx.bridge.routingGate() }, reads: () => reads, holdNextWrite, failNextWrite, stored });
   } finally {
     for (const release of releases) release();
     await plugin.stop();
@@ -824,21 +832,76 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     });
   });
 
-  it("P6 a panic OFF whose write fails: refused with that error, sync stays stopped (console B let go), the settings in force still on; the next save of any setting puts them back into effect", async () => {
+  it("P6 a panic OFF whose write fails once: written again, saved, sync off", async () => {
     await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved, failNextWrite }) => {
-      const peer = (await ctx.sync.status()).peer.state;
-      expect(peer, "console B attached to sync").to.not.equal("disabled");
-      failNextWrite(new Error("disk full"));
-      expect(String(await thrownBy(routeOff(ctx)))).to.include("disk full");
-      const stopped = await ctx.sync.status();
-      expect(stopped.enabled, "stopped all the same").to.equal(false);
-      expect(stopped.peerAttached, "console B let go").to.equal(false);
+      failNextWrite(new Error("file busy"));
+      expect(await routeOff(ctx)).to.deep.equal(SYNC_ON_OFF);
+      const status = await ctx.sync.status();
+      expect([status.enabled, status.peerAttached, status.offNotSaved]).to.deep.equal([false, false, null]);
+      expectSaved({ sync: SYNC_ON_OFF });
+    });
+  });
+
+  const OFF_NOT_SAVED =
+    "Sync is off, but the OFF could not be saved (disk full): the saved settings still say on, so a restart would turn sync back on. " +
+    "Send the OFF again (saving any other setting saves it too).";
+  for (const showMode of [false, true]) {
+    it(`P6 show mode ${showMode ? "on" : "off"}: a panic OFF whose write fails twice: refused, saying so; sync stays off in force (console B let go), the status says why; the next save of any setting saves it`, async () => {
+      await withPlugin({ showMode, sync: SYNC_ON }, async ({ plugin, ctx, before, expectSaved, failNextWrite, stored }) => {
+        const disk = stored();
+        failNextWrite(new Error("disk full"), 2);
+        const refused = await thrownBy(showMode ? routeOffConfirmed(ctx) : routeOff(ctx));
+        expect(refused, String(refused)).to.be.instanceOf(WingSyncOffNotSavedError);
+        expect((refused as Error).message).to.equal(OFF_NOT_SAVED);
+        const off = await ctx.sync.status();
+        expect([off.enabled, off.peerAttached, off.peer.state, off.offNotSaved], "off, console B let go").to.deep.equal([false, false, "disabled", "disk full"]);
+        expect(plugin.getConfig(), "in force: off").to.deep.equal({ ...before, sync: SYNC_ON_OFF });
+        expect(stored(), "nothing written").to.equal(disk);
+        await ctx.updateConfig({ bridgeName: "x" });
+        const saved = await ctx.sync.status();
+        expect([saved.enabled, saved.peerAttached, saved.offNotSaved], "still off, saved").to.deep.equal([false, false, null]);
+        expectSaved({ sync: SYNC_ON_OFF, bridgeName: "x" });
+      });
+    });
+  }
+
+  it("P6 show mode on: after a panic OFF that could not be saved, turning sync on again needs confirm: true; confirmed, it is saved on", async () => {
+    await withPlugin({ showMode: true, sync: SYNC_ON }, async ({ ctx, expectSaved, failNextWrite }) => {
+      failNextWrite(new Error("disk full"), 2);
+      expect(await thrownBy(toolOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+      const reasons = ["turns sync on", "ch 1 starts syncing to ch 1"];
+      expectRefused(await thrownBy(configureSync(ctx, { enabled: true })), WingSyncConfirmRequiredError, M1(reasons.join("; ")), reasons);
+      expect((await ctx.sync.status()).offNotSaved, "not saved yet").to.equal("disk full");
+      expect(await configureSync(ctx, { enabled: true, confirm: true })).to.deep.equal(SYNC_ON);
+      const on = await ctx.sync.status();
+      expect([on.enabled, on.peerAttached, on.offNotSaved]).to.deep.equal([true, true, null]);
       expectSaved({});
-      await ctx.updateConfig({ bridgeName: "x" });
-      const again = await ctx.sync.status();
-      expect(again.enabled, "the settings in force, on, back into effect").to.equal(true);
-      expect([again.peerAttached, again.peer.state], "console B attached again").to.deep.equal([true, peer]);
-      expectSaved({ bridgeName: "x" });
+    });
+  });
+
+  it("P6 a panic OFF that could not be saved, sent again: saved, the status clear; failing twice again, it says so again", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON }, async ({ ctx, expectSaved, failNextWrite }) => {
+      failNextWrite(new Error("disk full"), 2);
+      expect(await thrownBy(routeOff(ctx))).to.be.instanceOf(WingSyncOffNotSavedError);
+      failNextWrite(new Error("disk still full"), 2);
+      const again = await thrownBy(toolOff(ctx));
+      expect(again, String(again)).to.be.instanceOf(WingSyncOffNotSavedError);
+      expect((again as Error).message).to.include("(disk still full)");
+      expect((await ctx.sync.status()).offNotSaved).to.equal("disk still full");
+      expect(await routeOff(ctx)).to.deep.equal(SYNC_ON_OFF);
+      expect((await ctx.sync.status()).offNotSaved).to.equal(null);
+      expectSaved({ sync: SYNC_ON_OFF });
+    });
+  });
+
+  it("P6 a panic OFF with sync already off whose write fails twice: refused with the write's own error, nothing pending", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON_OFF }, async ({ ctx, expectSaved, failNextWrite }) => {
+      failNextWrite(new Error("disk full"), 2);
+      const refused = await thrownBy(routeOff(ctx));
+      expect(refused, String(refused)).to.not.be.instanceOf(WingSyncOffNotSavedError);
+      expect(String(refused)).to.equal("Error: disk full");
+      expect((await ctx.sync.status()).offNotSaved).to.equal(null);
+      expectSaved({});
     });
   });
 });

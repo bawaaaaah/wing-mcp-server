@@ -59,7 +59,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../../src/core/mcp-gateway-server.js";
 import type { McpPlugin, PluginHealth } from "../../../src/core/plugin.js";
 import { configureBridge, setBridgeProfiles, setBridgeSafes, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
-import { BridgeProfileSchema, bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { BridgeProfileSchema, bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingConfirmRequiredError, WingError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
@@ -1226,6 +1226,10 @@ describe("show-mode matrix: the gates read the running bridge lazily", () => {
       getConfig: () => current,
       updateConfig: async (patch: Partial<WingConfig>) => {
         current = { ...current, ...patch };
+        return current;
+      },
+      turnSyncOff: async () => {
+        current = { ...current, sync: syncTurnedOff(current) };
         return current;
       },
     } as unknown as WingPluginContext;

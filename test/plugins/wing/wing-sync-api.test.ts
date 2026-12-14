@@ -7,7 +7,7 @@ import express from "express";
 import type { Server } from "node:http";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
-import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingConfigPatch, WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingSyncEngine, type WingSyncEndpoint } from "../../../src/plugins/wing/wing-sync.js";
 import { SYNC_CONFIGURE_SHAPE, SYNC_STRIP_SET_SHAPE, setSyncStrip } from "../../../src/plugins/wing/wing-sync-ops.js";
@@ -57,6 +57,11 @@ function makeRig(showMode = false): Rig {
     getConfig: () => config,
     updateConfig: async (patch: WingConfigPatch) => {
       config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) };
+      engine.configure(config.sync);
+      return config;
+    },
+    turnSyncOff: async () => {
+      config = { ...config, sync: syncTurnedOff(config) };
       engine.configure(config.sync);
       return config;
     },
@@ -114,6 +119,17 @@ describe("wing sync tools", () => {
 
     await call("wing_sync_strip_set", { kind: "ch", a: 1, remove: true });
     expect(rig.config().sync?.strips).to.deep.equal([]);
+  });
+
+  it("wing_sync_status says when the OFF in force could not be saved, and how to save it", async () => {
+    const rig = makeRig();
+    const tools = captureTools(rig.ctx);
+    const status = async () => (await tools.get("wing_sync_status")!({}, {})).content[0]?.text ?? "";
+    expect(await status()).to.not.include("OFF not saved");
+    (rig.ctx.sync as WingSyncEngine).setOffNotSaved("disk full");
+    expect(await status()).to.include(
+      "\nOFF not saved (disk full): sync is off, but the saved settings still say on (a restart would turn it back on). Call wing_sync_configure with enabled: false again.",
+    );
   });
 
   it("wing_sync_configure with enabled: false turns sync off and saves nothing else, sync on or off, and says which fields it did not save", async () => {

@@ -217,6 +217,9 @@ function createFakeContext(presetDir: string, fixtures: Map<number, ChannelFixtu
     updateConfig: async () => {
       throw new Error("updateConfig is not wired in this test");
     },
+    turnSyncOff: async () => {
+      throw new Error("turnSyncOff is not wired in this test");
+    },
     meterClient: {} as WingMeterClient,
     cache: new WingStateCache(),
     eventBus: new EventBus(),

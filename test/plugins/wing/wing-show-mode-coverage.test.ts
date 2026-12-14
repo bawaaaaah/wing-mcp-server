@@ -108,6 +108,7 @@ function captureTools(config: WingConfig, journal: WingWriteJournal): CapturedTo
     eventBus: throwingProxy("eventBus"),
     getConfig: () => config,
     updateConfig: () => Promise.reject(new Error("show-mode test: updateConfig was used")),
+    turnSyncOff: () => Promise.reject(new Error("show-mode test: turnSyncOff was used")),
     journal,
     buildOverviewSnapshot: () => Promise.reject(new Error("show-mode test: buildOverviewSnapshot was used")),
     getLastRta: () => null,

@@ -1,5 +1,5 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { bridgeConfigDefaults } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, syncTurnedOff } from "../../../src/plugins/wing/wing-config.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { expect } from "chai";
@@ -642,6 +642,11 @@ function createFakeContext(presetDir: string): {
     journal: new WingWriteJournal(),
     updateConfig: async (patch) => {
       const fields = typeof patch === "function" ? patch(ctx.getConfig()) : patch;
+      configSaves.push(fields);
+      return { ...ctx.getConfig(), ...fields };
+    },
+    turnSyncOff: async () => {
+      const fields = { sync: syncTurnedOff(ctx.getConfig()) };
       configSaves.push(fields);
       return { ...ctx.getConfig(), ...fields };
     },

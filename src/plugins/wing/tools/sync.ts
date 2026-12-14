@@ -56,6 +56,9 @@ function describeStatus(st: WingSyncStatus): string {
     `${c.lastEchoLagMs === null ? "" : `, last echo ${c.lastEchoLagMs} ms ${c.lastEchoBeforeAck ? "after send, before the ack" : "after the ack"}`}`;
   lines.push(`Echo: A ${echo(st.consoles.A)}; B ${echo(st.consoles.B)}`);
   if (st.configIssue) lines.push(`Settings issue: ${st.configIssue}`);
+  if (st.offNotSaved) {
+    lines.push(`OFF not saved (${st.offNotSaved}): sync is off, but the saved settings still say on (a restart would turn it back on). Call wing_sync_configure with enabled: false again.`);
+  }
   if (st.configWarning) lines.push(`Settings warning: ${st.configWarning}`);
   if (st.lastError) lines.push(`Last error: ${st.lastError.message}${st.lastError.repeated ? ` (+${st.lastError.repeated} more)` : ""}`);
   for (const p of st.pausedKeys) lines.push(`Loop breaker: ${p.strip} ${p.key} paused until ${p.until}`);

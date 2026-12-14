@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
-import { bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, syncTurnedOff, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingMeterClient } from "../../../src/plugins/wing/wing-meter-client.js";
 import { WingMicCalibrationStore } from "../../../src/plugins/wing/wing-mic-calibration-store.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT, MUTEGROUP_COUNT } from "../../../src/plugins/wing/wing-node-paths.js";
@@ -74,6 +74,7 @@ describe("WING REST routes", () => {
       eventBus: new EventBus(),
       getConfig: () => config,
       updateConfig: async (patch) => (config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) }),
+      turnSyncOff: async () => (config = { ...config, sync: syncTurnedOff(config) }),
       journal: new WingWriteJournal(),
       buildOverviewSnapshot: async () => ({}),
       getLastRta: () => null,

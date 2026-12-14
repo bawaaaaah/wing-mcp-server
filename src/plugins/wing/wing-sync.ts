@@ -541,6 +541,12 @@ export interface WingSyncStatus {
    */
   configIssue: string | null;
   /**
+   * Why the last panic OFF could not be saved (its write failed, twice): sync is off, in force, but
+   * the stored settings still say on, so a restart would turn it back on. Null once a save succeeds
+   * (any setting: it saves the settings in force, off), and while nothing is pending.
+   */
+  offNotSaved: string | null;
+  /**
    * A non-blocking remark on the current settings (today: a saved peerHost that is not a well-formed
    * hostname or IP). Sync works as saved; this only says what to look at. Follows the settings.
    */
@@ -945,6 +951,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private counters = emptyCounters();
   private lastError: WingSyncError | null = null;
   private configIssue: string | null = null;
+  private offNotSaved: string | null = null;
   /** Error rate limit: while the timer runs, errors are counted in `suppressed` instead of emitted. */
   private errorTimer: ReturnType<typeof setTimeout> | null = null;
   private suppressedErrors = 0;
@@ -1180,6 +1187,11 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   setConfigIssue(message: string | null): void {
     this.configIssue = message;
     if (message) this.recordError({ message }, { urgent: true });
+  }
+
+  /** See `status().offNotSaved`: set by the plugin when a panic OFF in force could not be saved, null once saved. */
+  setOffNotSaved(message: string | null): void {
+    this.offNotSaved = message;
   }
 
   /** One push from `side`. Cheap and synchronous: anything to write is queued. */
@@ -1492,6 +1504,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       needsResync: this.sides.A.needsResync || this.sides.B.needsResync,
       resyncReason: this.sides.A.needsResync || this.sides.B.needsResync ? this.resyncReason : null,
       configIssue: this.configIssue,
+      offNotSaved: this.offNotSaved,
       configWarning: this.sync ? peerHostFormatProblem(this.sync.peerHost) : null,
       consoleAttached: this.sides.A.endpoint !== null,
       peerAttached: this.sides.B.endpoint !== null,

@@ -85,6 +85,11 @@ export interface WingSyncStatus {
   lastError: WingSyncLastError | null;
   /** Why the stored sync settings were repaired and turned off at boot. Sticky until sync is saved. */
   configIssue: string | null;
+  /**
+   * Why the last panic OFF could not be saved: sync is off in force, but the saved settings still say
+   * on (a restart would turn it back on). Null once a save succeeds.
+   */
+  offNotSaved: string | null;
   /** A non-blocking remark on the saved settings (e.g. a peerHost that is not a well-formed name). */
   configWarning: string | null;
   /** Keys the loop breaker paused (not synced either way until `until`). */

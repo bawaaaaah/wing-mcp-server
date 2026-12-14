@@ -14,7 +14,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { registerWingTools } from "../../../src/plugins/wing/tools/index.js";
 import { planTransfer } from "../../../src/plugins/wing/wing-channel-copy.js";
 import { resolveColor, resolveIcon, searchIcons } from "../../../src/plugins/wing/wing-color-icon.js";
-import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import { describeSourceRef } from "../../../src/plugins/wing/wing-identity.js";
 import type { WingMeterClient } from "../../../src/plugins/wing/wing-meter-client.js";
@@ -302,6 +302,7 @@ describe("verified writes and undo (real client, mock console)", () => {
       eventBus: new EventBus(),
       getConfig: () => config,
       updateConfig: async (patch) => (config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) }),
+      turnSyncOff: async () => (config = { ...config, sync: syncTurnedOff(config) }),
       journal,
       buildOverviewSnapshot: async () => ({}),
       getLastRta: () => null,

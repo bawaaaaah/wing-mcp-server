@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { registerWingTools } from "../../../src/plugins/wing/tools/index.js";
-import { bridgeConfigDefaults, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingMeterClient } from "../../../src/plugins/wing/wing-meter-client.js";
 import { WingMicCalibrationStore } from "../../../src/plugins/wing/wing-mic-calibration-store.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
@@ -88,6 +88,7 @@ describe("wing_set_send (real client, mock console)", () => {
       eventBus: new EventBus(),
       getConfig: () => config,
       updateConfig: async (patch) => (config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) }),
+      turnSyncOff: async () => (config = { ...config, sync: syncTurnedOff(config) }),
       journal,
       buildOverviewSnapshot: async () => ({}),
       getLastRta: () => null,
@@ -320,6 +321,7 @@ describe("wing_bulk_set on a write the console rejects part-way (real client, mo
       eventBus: new EventBus(),
       getConfig: () => config,
       updateConfig: async () => config,
+      turnSyncOff: async () => config,
       journal,
       buildOverviewSnapshot: async () => ({}),
       getLastRta: () => null,

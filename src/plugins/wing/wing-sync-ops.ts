@@ -4,8 +4,8 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, peerHostFormatProblem, syncPeerHostClash } from "./wing-config.js";
-import type { WingConfig, WingSyncConfig, WingSyncStrip } from "./wing-config.js";
+import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, peerHostFormatProblem, syncPeerHostClash, syncTurnedOff } from "./wing-config.js";
+import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import { clearConfigChange } from "./wing-show-mode.js";
@@ -108,19 +108,18 @@ function turnsSyncOff(ctx: WingPluginContext, candidate: unknown): boolean {
  * Turns sync off: the sync settings in force when this save's turn in the plugin's queue comes,
  * turned off, everything else in them kept as it is then (the peer, the strips). Never refused, show
  * mode or not, confirmed or not: sync off carries nothing between the consoles and console B stays
- * where it is, so no gate finds anything. Sync stops at once, before the save waits for its turn
- * (`turnsSyncOff`, see ctx.updateConfig). Resolves with the sync settings saved, off.
+ * where it is, so no gate finds anything. Sync stops at once, before the save waits for its turn,
+ * and stays off if it cannot be saved (see ctx.turnSyncOff). Resolves with the sync settings saved, off.
  */
 async function saveSyncOff(ctx: WingPluginContext): Promise<WingSyncConfig> {
-  const off = (config: WingConfig): WingSyncConfig => ({ ...(config.sync ?? defaultSyncConfig()), enabled: false });
   const current = ctx.getConfig();
   const clearance = clearConfigChange(
-    { previous: current, patch: { sync: off(current) } },
+    { previous: current, patch: { sync: syncTurnedOff(current) } },
     { bridgeRouting: () => ctx.bridge.routingGate() },
     { confirm: undefined, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
   );
-  const saved = await ctx.updateConfig((inForce) => ({ sync: off(inForce) }), { clearance, turnsSyncOff: true });
-  return saved.sync ?? off(saved);
+  const saved = await ctx.turnSyncOff({ clearance });
+  return saved.sync ?? syncTurnedOff(saved);
 }
 
 /**
