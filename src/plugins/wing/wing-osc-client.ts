@@ -759,6 +759,13 @@ export class WingOscClient extends EventEmitter {
       this.reportDrop(info.address);
       return;
     }
+    // The console answers from the OSC port we send to (a unicast reply, and its subscription
+    // pushes, leave from 2223): another process on its address — or a second device behind the same
+    // NAT — sends from some other port and is not the console.
+    if (info && typeof info.port === "number" && info.port !== this.remotePort) {
+      this.reportDrop(`${info.address}:${info.port}`);
+      return;
+    }
     const args = normalizeArgs(message.args);
     this.emit("raw", { address: message.address, args });
     const msg = { address: message.address, args };
