@@ -1690,3 +1690,129 @@ describe("wing sync: a throwing write listener", () => {
   });
 });
 
+
+describe("wing sync: what attach() and stop() forget (characterization)", () => {
+  const ALL_FALSE = { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null };
+
+  it("1: attach forgets what was learned of a console's echo", async () => {
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
+    for (const c of [A, B]) c.latency = 2;
+    B.echoAfterAckMs = 40;
+    A.echo = false;
+    A.operator("/ch/1/eq/1g", 3); // B echoes 40 ms after its ack
+    B.operator("/ch/1/eq/2g", 2); // A never echoes
+    await wait(SYNC_UNANSWERED_MS + 100);
+    let status = await engine.status({ compare: false });
+    expect(status.consoles.A.silent, "learned: A leaves writes unanswered").to.equal(true);
+    expect(status.consoles.B.pushesBack, "learned: B pushes back").to.equal(true);
+    expect(status.consoles.B.lastEchoLagMs).to.not.equal(null);
+    engine.attach("A", new SerialConsole(), { subscribe: true });
+    engine.attach("B", new SerialConsole(), { subscribe: true });
+    status = await engine.status({ compare: false });
+    expect(status.consoles).to.deep.equal({ A: ALL_FALSE, B: ALL_FALSE });
+    engine.stop();
+  });
+
+  it("2: attach forgets what the console was thought to hold", async () => {
+    const { engine, A, B } = setup({ direction: "toSlave", scopes: ["fader"], strips: [{ kind: "ch", a: 1 }] });
+    A.operator("/ch/1/fdr", -10);
+    await wait(20);
+    expect(B.state.get("/ch/1/fdr")).to.equal(-10);
+    const skipped = (await engine.status({ compare: false })).counters.skippedMatching;
+    const B2 = new SerialConsole({ "/ch/1/fdr": -40 });
+    engine.attach("B", B2, { subscribe: true });
+    A.operator("/ch/1/fdr", -10);
+    await wait(20);
+    expect(B2.state.get("/ch/1/fdr"), "written, not skipped as matching").to.equal(-10);
+    expect((await engine.status({ compare: false })).counters.skippedMatching).to.equal(skipped);
+    engine.stop();
+  });
+
+  it("3: attach restarts the heartbeat count, and forgets that the console was down", async () => {
+    const { engine } = setup({ direction: "toSlave", scopes: ["fader"], strips: [{ kind: "ch", a: 1 }] });
+    engine.noteHeartbeat("B", false);
+    engine.attach("B", new SerialConsole({ "/ch/1/fdr": -10 }), { subscribe: true });
+    engine.noteHeartbeat("B", false);
+    expect((await engine.status({ compare: false })).peer.state, "one miss since the attach").to.not.equal("error");
+
+    // Side A: B's way back from "error" (setPeerState) asks for a resync of its own.
+    engine.noteHeartbeat("A", false);
+    engine.noteHeartbeat("A", false); // A taken as down
+    engine.attach("A", new SerialConsole({ "/ch/1/fdr": -10 }), { subscribe: true });
+    await engine.status({ compare: true });
+    expect(await resync(engine), "in step after the compare").to.equal(false);
+    engine.noteHeartbeat("A", true);
+    expect(await resync(engine), "a down flag left from the previous console would ask for a resync").to.equal(false);
+    engine.stop();
+  });
+
+  it("4: attach drops the pushes held for that console only", async () => {
+    const { engine, A, B } = setup({ direction: "both", scopes: ["fader", "dyn"], strips: [{ kind: "ch", a: 1 }] });
+    for (const c of [A, B]) c.echo = false;
+    A.operator("/ch/1/fdr", -9.6); // written to B
+    B.operator("/ch/1/dyn/thr", -9.6); // written to A
+    await wait(20);
+    B.operator("/ch/1/fdr", -9.65); // right after, near it: a possible reaction, held on B
+    A.operator("/ch/1/dyn/thr", -9.65); // the same, held on A
+    const B2 = new SerialConsole();
+    B2.echo = false;
+    engine.attach("B", B2, { subscribe: true });
+    const toA = A.bulkSets.length;
+    await wait(SYNC_REACTION_HOLD_MS + 60);
+    expect(A.bulkSets.slice(toA), "B's held push was dropped, not carried").to.deep.equal([]);
+    expect(B2.state.get("/ch/1/dyn/thr"), "A's held push was carried").to.equal(-9.65);
+    engine.stop();
+  });
+
+  it("5: attach does not set or clear needsResync by itself", async () => {
+    const { engine, B } = setup(BOTH);
+    await engine.status({ compare: true });
+    expect(await resync(engine)).to.equal(false);
+    engine.attach("B", B, { subscribe: true }); // the same endpoint again
+    expect(await resync(engine), "same endpoint").to.equal(false);
+    engine.attach("B", null);
+    engine.attach("B", new SerialConsole(), { subscribe: true });
+    expect(await resync(engine), "after a detach: not a replacement (the plugin calls consoleReplaced)").to.equal(false);
+    engine.markDesynced("A");
+    expect(await resync(engine)).to.equal(true);
+    engine.attach("A", new SerialConsole(), { subscribe: true });
+    engine.attach("A", null);
+    expect(await resync(engine), "a flag set before survives attaches").to.equal(true);
+    engine.stop();
+  });
+
+  it("6: attach closes the previous console's subscription", async () => {
+    const { engine, A, B } = setup(BOTH);
+    const B2 = new SerialConsole();
+    engine.attach("B", B2, { subscribe: true });
+    expect((B.subscribe() as unknown as EventEmitter).listenerCount("change")).to.equal(0);
+    B.operator("/ch/1/fdr", -5);
+    await wait(20);
+    expect(A.bulkSets, "the old console's push").to.deep.equal([]);
+    B2.operator("/ch/1/fdr", -5);
+    await wait(20);
+    expect(A.bulkSets.map((b) => b.assignments), "the new console's push").to.deep.equal([{ fdr: -5 }]);
+    engine.stop();
+  });
+
+  it("7: stop resets both consoles, and nothing is written or reported after it", async () => {
+    const { engine, A, B, errors } = setup(BOTH, { real: true, debounceMs: 5 });
+    for (const c of [A, B]) c.latency = 2;
+    A.operator("/ch/1/eq/1g", 3); // B's prompt echo: it pushes back
+    await wait(30);
+    expect((await engine.status({ compare: false })).consoles.B.pushesBack).to.equal(true);
+    B.echo = false;
+    A.operator("/ch/1/eq/1g", 4); // acked, left unanswered: weighed after SYNC_UNANSWERED_MS
+    await wait(30);
+    const writes: unknown[] = [];
+    engine.on("write", (w) => writes.push(w));
+    engine.stop();
+    let status = await engine.status({ compare: false });
+    expect([status.consoleAttached, status.peerAttached]).to.deep.equal([false, false]);
+    expect(status.consoles).to.deep.equal({ A: ALL_FALSE, B: ALL_FALSE });
+    await wait(SYNC_UNANSWERED_MS + 100);
+    status = await engine.status({ compare: false });
+    expect(status.consoles).to.deep.equal({ A: ALL_FALSE, B: ALL_FALSE });
+    expect([writes, errors]).to.deep.equal([[], []]);
+  });
+});
