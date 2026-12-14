@@ -116,20 +116,32 @@ connection). Entries are origins only, `scheme://host[:port]`: a path, query or 
 when the config is saved; case, a trailing slash and the default port (80, 443) do not count. A
 refused page shows in the Bridge tab's refusals.
 
-**Client caps never lock a new device out, nor let a crowd push devices out.** The native port holds
-64 tablets (32 per table, 16 per address). When a cap is reached, a tablet from the address holding the
-most connections (the newcomer counted with its own) is let go, the least recently active one there,
-and never one from an address holding fewer than the newcomer's: connections flooding in from a few
-addresses make room from their own, and a tablet alone on its address goes only once every address
-holds as few. No tablet is let go before the newcomer is served (routed, and its table's connection
-open): one that is then refused, never identified, or whose table cannot be reached costs no one their
-slot; while being identified, tablets are capped apart (64, the most crowded address's oldest giving
-way). A device a profile names by IP or MAC (by MAC: as last seen in the ARP table) is never let
-go for one no such profile names (the newcomer is refused instead). A connection must become a tablet
-(raw TCP recognised, or its WebSocket upgrade done) within 2 s, and at most 64 may be on their way at
-once (16 per address, the oldest closed first; past 64, the oldest from the address holding the most).
-On the OSC port, 64 apps are held (8 per address) and, when all are taken, the least recently seen one
-from the address holding the most gives way the same way. A `/%port/` reply-port prefix may open at most 2 reply ports per address (its least recently seen
+**What the client caps guarantee.** The native port holds 64 tablets (32 per table, 16 per address).
+When a cap is reached:
+
+- A device a profile names by IP or MAC (by MAC: as last seen in the ARP table) is never let go for one
+  no such profile names; the newcomer is refused instead.
+- A tablet no profile names is protected against a crowd from fewer addresses: the tablet let go is the
+  least recently active one of the address holding more connections than the newcomer's (the newcomer
+  counted), or of the newcomer's own address. Connections flooding in from a few addresses make room
+  from their own.
+- When every address holds as many as the newcomer's (one each, say), nobody is let go: the newcomer is
+  refused. A crowd from as many addresses as there are slots (about 30 on one table) therefore locks new
+  tablets out, but never pushes a connected one out.
+- No tablet is let go before the newcomer is served (routed, and its table's connection open): one that
+  is then refused, never identified, or whose table cannot be reached costs no one their slot. While
+  being identified, tablets are capped apart (64, by the same rule).
+
+These rules count source addresses. On a shared Wi-Fi, one machine can take dozens of addresses, so the
+only real protection is a profile naming each tablet by IP and MAC (and a network the public cannot
+join). A connection must become a tablet (raw TCP recognised, or its WebSocket upgrade done) within 2 s,
+and at most 64 may be on their way at once (16 per address, the oldest closed first; past 64, the oldest
+from the address holding the most, and with 64 addresses holding one each, the new one is closed). A
+silent raw-TCP client still being recognised can be kept out the same way by a churn from many
+addresses.
+On the OSC port, 64 apps are held (8 per address) and, when all are taken, the same rule applies:
+the least recently seen app of an address holding more, a profiled device never for an unprofiled one,
+and with every address holding one, the new app is ignored. A `/%port/` reply-port prefix may open at most 2 reply ports per address (its least recently seen
 one gives way) and 4 new ones per address in 10 s, so it cannot aim the bridge's pushes at many ports.
 Only distinct new ports count: a port the address was served on in the last minute (the 8 it used
 last) is never refused, so forged datagrams from an app's address cannot lock the app's own reply

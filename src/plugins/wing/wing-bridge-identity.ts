@@ -108,9 +108,11 @@ export const IDENTITY_CACHE_LIMIT = 256;
 /**
  * Which of `candidates` (connections at a cap) makes room for a newcomer from `address`: one from the
  * address holding the most of them, the newcomer counted with its own address, and the least recently
- * active there; never one from an address holding fewer than the newcomer's would. A crowd from a few
- * addresses thus pays for itself, and a device alone on its address is let go only when every address
- * holds as few. `eligible`: which candidates may go at all. Null: none may.
+ * active there; only from an address holding more than the newcomer's would, or from the newcomer's
+ * own. A crowd from a few addresses thus pays for itself, and at a tie (every address holding as many
+ * as the newcomer's, one each say) nobody is let go: the newcomer is refused, so a crowd from many
+ * addresses locks newcomers out but never pushes a connected device out. `eligible`: which candidates
+ * may go at all. Null: none may.
  */
 export function crowdVictim<T>(
   candidates: Iterable<T>,
@@ -127,7 +129,7 @@ export function crowdVictim<T>(
   for (const c of list) {
     if (of.eligible && !of.eligible(c)) continue;
     const n = counts.get(of.address(c)) ?? 0;
-    if (n < own) continue;
+    if (n < own || (n === own && of.address(c) !== address)) continue;
     if (victim === null || n > victimCount || (n === victimCount && of.lastActive(c) < of.lastActive(victim))) {
       victim = c;
       victimCount = n;

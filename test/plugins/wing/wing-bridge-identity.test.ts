@@ -158,8 +158,9 @@ describe("wing-bridge-identity", () => {
     ];
     // y holds 3: its least recently active goes, though x and z hold older ones.
     expect(crowdVictim(crowd, "w", of)).to.equal(crowd[1]);
-    // A newcomer from z (3 with it) ties with y: the least recently active of both.
+    // A newcomer from z (3 with it) ties with y: z pays for its own newcomer, never y.
     expect(crowdVictim(crowd, "z", of)).to.equal(crowd[5]);
+    expect(crowdVictim(crowd.map((c) => (c.a === "z" ? { ...c, t: c.t + 100 } : c)), "z", of)).to.deep.equal({ a: "z", t: 100 });
     // From y (4 with it): y alone may pay.
     expect(crowdVictim(crowd, "y", of)).to.equal(crowd[1]);
     // y's are known and may not go; z and x hold fewer than a newcomer from y would: none.
@@ -167,8 +168,10 @@ describe("wing-bridge-identity", () => {
     expect(crowdVictim(knownY, "y", of)).to.equal(null);
     // ... but from anywhere else, z (2) is the most crowded that may pay.
     expect(crowdVictim(knownY, "w", of)).to.deep.equal({ a: "z", t: 0 });
-    // Everyone alone: the least recently active of all.
-    expect(crowdVictim([{ a: "p", t: 4 }, { a: "q", t: 2 }], "r", of)).to.deep.equal({ a: "q", t: 2 });
+    // Everyone alone, the newcomer too: nobody is let go for it (it is refused).
+    expect(crowdVictim([{ a: "p", t: 4 }, { a: "q", t: 2 }], "r", of)).to.equal(null);
+    // ... unless it comes from an address that already holds one: that one goes.
+    expect(crowdVictim([{ a: "p", t: 4 }, { a: "q", t: 2 }], "p", of)).to.deep.equal({ a: "p", t: 4 });
     expect(crowdVictim([], "r", of)).to.equal(null);
   });
 

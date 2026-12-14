@@ -1190,7 +1190,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     });
     const server = net.createServer((socket) => {
       socket.on("error", () => socket.destroy());
-      this.startHandshake(socket);
+      if (!this.startHandshake(socket)) return;
       // The first bytes tell the transports apart: a WebSocket opens with an HTTP request. A raw
       // client may wait to be spoken to, so silence past a moment means raw TCP.
       const asRaw = setTimeout(() => {
@@ -1358,16 +1358,23 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
    * A new connection, not yet a tablet: closed if it is not one within the handshake timeout. Past
    * the caps, the oldest handshake from the same address, or (all handshakes taken) the oldest from
    * the address holding the most (see crowdVictim), is closed to make room, so half-open connections
-   * can neither pile up nor lock new tablets out, nor a churn from a few addresses starve another's.
+   * can neither pile up nor a churn from a few addresses starve another's. With 64 addresses holding
+   * one each, the new one is closed instead (false).
    */
-  private startHandshake(socket: net.Socket): void {
+  private startHandshake(socket: net.Socket): boolean {
     const address = plainIpv4(socket.remoteAddress ?? "");
     const sameAddress = [...this.handshakes].filter(([, h]) => h.address === address);
     const oldestFromAddress = sameAddress.length >= MAX_HANDSHAKES_PER_ADDRESS ? sameAddress[0]?.[0] : undefined;
     if (oldestFromAddress) this.dropHandshake(oldestFromAddress);
     if (this.handshakes.size >= MAX_HANDSHAKES) {
       const victim = crowdVictim(this.handshakes, address, { address: ([, h]) => h.address, lastActive: ([, h]) => h.startedAt });
-      if (victim) this.dropHandshake(victim[0]);
+      if (!victim) {
+        // One handshake per address everywhere: this one waits its turn (closed), nobody else's goes.
+        this.lastError = `${address}:${socket.remotePort ?? 0}: refused, ${MAX_HANDSHAKES} connections from as many addresses still being set up`;
+        socket.destroy();
+        return false;
+      }
+      this.dropHandshake(victim[0]);
     }
     const timer = setTimeout(() => {
       this.lastError = `${address}:${socket.remotePort ?? 0}: closed, not a tablet within ${this.timing.handshakeTimeoutMs} ms`;
@@ -1376,6 +1383,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     timer.unref?.();
     this.handshakes.set(socket, { address, timer, startedAt: Date.now() });
     socket.once("close", () => this.endHandshake(socket));
+    return true;
   }
 
   /** Closes a connection still in its handshake, making room at once (its "close" comes later). */

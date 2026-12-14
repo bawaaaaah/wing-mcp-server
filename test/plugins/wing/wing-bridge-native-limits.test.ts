@@ -316,6 +316,21 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       for (const tablet of tablets) await served(tablet);
     });
 
+    it("3 idle tablets, then 32 connections from 32 addresses: no tablet is let go, the last newcomers are refused", async () => {
+      await setup();
+      const tablets = await crowd([250, 251, 252], 1);
+      const flood: NativeTestClient[] = [];
+      for (let host = 2; host <= 33; host += 1) flood.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      clients.push(...flood);
+      await waitFor(() => flood.filter((c) => c.closed).length === 3, 3000, "three newcomers refused");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(tablets.map((c) => c.closed)).to.deep.equal([false, false, false]);
+      expect(flood.slice(29).map((c) => c.closed)).to.deep.equal([true, true, true]);
+      expect(proxy.getStatus().sessions).to.have.length(32);
+      expect(proxy.getStatus().lastError).to.match(/already serves 32 tablets/);
+      for (const tablet of tablets) await served(tablet);
+    });
+
     it("a newcomer from a crowded address makes room from that address, never from a smaller one", async () => {
       await setup();
       const small = await crowd([50, 51], 1);
@@ -454,6 +469,42 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect(late.closed).to.equal(false);
       expect(proxy.getStatus().sessions).to.have.length(64);
       expect(proxy.getStatus().sessions.map((s) => s.address.replace(/:\d+$/, ""))).to.include("127.0.0.100");
+    });
+
+    it("64 handshakes from 64 addresses: a 65th connection is closed, none of theirs", async () => {
+      await setup();
+      const half: net.Socket[] = [];
+      for (let host = 2; host <= 65; host += 1) {
+        const s = net.connect({ port: proxy.port, host: "127.0.0.1", localAddress: `127.0.0.${host}` });
+        s.on("error", () => undefined);
+        s.on("connect", () => s.write("GET "));
+        half.push(s);
+      }
+      try {
+        await waitFor(() => half.every((s) => s.readyState !== "opening"), 2000, "all connected");
+        await waitFor(() => (proxy as unknown as { handshakes: Map<unknown, unknown> }).handshakes.size === MAX_HANDSHAKES, 2000, "64 handshakes");
+        const late = net.connect({ port: proxy.port, host: "127.0.0.1", localAddress: "127.0.0.100" });
+        late.on("error", () => undefined);
+        let lateClosed = false;
+        late.on("close", () => (lateClosed = true));
+        await waitFor(() => lateClosed, 2000, "the 65th closed");
+        expect(half.filter((s) => s.destroyed || s.closed)).to.have.length(0);
+        expect(proxy.getStatus().lastError).to.match(/64 connections from as many addresses/);
+      } finally {
+        for (const s of half) s.destroy();
+      }
+    });
+
+    it("64 tablets being identified from 64 addresses: a 65th is refused, none of them let go", async () => {
+      await setup({ safety: { ...openSafety, routeFor: () => ROUTE_IDENTIFYING }, timing: { identifyTimeoutMs: 10_000 } });
+      const waiting: NativeTestClient[] = [];
+      for (let host = 2; host <= 65; host += 1) waiting.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      clients.push(...waiting);
+      await waitFor(() => proxy.getStatus().sessions.length === 64, 3000, "64 waiting");
+      const late = await newcomer();
+      await waitFor(() => late.closed, 2000, "the 65th refused");
+      expect(waiting.filter((c) => c.closed)).to.have.length(0);
+      expect(proxy.getStatus().lastError).to.match(/64 tablets already waiting to be routed/);
     });
 
     it("a connection dropped from the handshake caps is never taken as a raw tablet afterwards", async () => {

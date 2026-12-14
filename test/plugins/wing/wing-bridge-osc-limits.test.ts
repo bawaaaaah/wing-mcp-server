@@ -79,9 +79,25 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(legit.got).to.deep.equal(["/ch/1/fdr"]);
   });
 
-  it("lets the least recently seen client go when every slot is taken, rather than ignoring a new app", async () => {
+  it("every slot taken, one client per address: a new app from yet another address is ignored, nobody let go", async () => {
     const b = await start({ maxClients: 4 });
     const crowd = [await app("127.0.0.2"), await app("127.0.0.3"), await app("127.0.0.4"), await app("127.0.0.5")];
+    for (const c of crowd) {
+      c.sock.send(msg("/*s"), b.port, "127.0.0.1");
+      await sleep(5);
+    }
+    await sleep(50);
+    const late = await app("127.0.0.100");
+    late.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    await sleep(150);
+    expect(late.got).to.deep.equal([]);
+    expect(b.getClients().map((c) => c.address).sort()).to.deep.equal(["127.0.0.2", "127.0.0.3", "127.0.0.4", "127.0.0.5"]);
+    expect(b.getStats().lastError).to.match(/none of them may be let go/);
+  });
+
+  it("every slot taken: an address holding two makes room for a new app, its least recently seen one", async () => {
+    const b = await start({ maxClients: 4 });
+    const crowd = [await app("127.0.0.2"), await app("127.0.0.3"), await app("127.0.0.4"), await app("127.0.0.3")];
     for (const c of crowd) {
       c.sock.send(msg("/*s"), b.port, "127.0.0.1");
       await sleep(5);
@@ -92,8 +108,25 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     legit.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
     await sleep(150);
     expect(legit.got).to.deep.equal(["/ch/1/fdr"]);
-    expect(b.getClients().map((c) => c.address).sort()).to.deep.equal(["127.0.0.100", "127.0.0.3", "127.0.0.4", "127.0.0.5"]);
-    expect(b.getStats().lastError).to.match(/127\.0\.0\.2:\d+, the least recently seen, let go/);
+    expect(b.getClients().map((c) => c.address).sort()).to.deep.equal(["127.0.0.100", "127.0.0.2", "127.0.0.3", "127.0.0.4"]);
+    expect(b.getStats().lastError).to.match(new RegExp(`127\\.0\\.0\\.3:${crowd[1]?.port}, the least recently seen, let go`));
+  });
+
+  it("a full house: 64 forged clients from 64 addresses let no client go", async () => {
+    const subscriber = await app("127.0.0.250");
+    subscriber.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+    await sleep(50);
+    for (let host = 2; host <= 65; host += 1) {
+      const forger = await app(`127.0.0.${host}`);
+      forger.sock.send(msg("/x"), bridge.port, "127.0.0.1");
+    }
+    await sleep(150);
+    const held = bridge.getClients().map((c) => c.address);
+    expect(held).to.include("127.0.0.250");
+    expect(held).to.have.length(64);
+    // The first 63 forged ones fitted; the 64th was ignored, nobody let go for it.
+    expect(held).to.include("127.0.0.64");
+    expect(held).to.not.include("127.0.0.65");
   });
 
   it("a full house: forged clients from 8 addresses make room from their own, a subscriber elsewhere stays", async () => {
