@@ -1,6 +1,7 @@
 import { expect } from "chai";
+import { ApiError, errorCode } from "../../web/src/api/api-error.js";
 import type { WingSyncConfig } from "../../web/src/api/sync-types.js";
-import { offFailedLead, onOutcomeNotice, sameSettings, saveOutcome, sendSyncOff, settingsToSave } from "../../web/src/pages/sync-actions.js";
+import { offFailedLead, onBase, onOutcomeNotice, sameSettings, saveOutcome, sendSyncOff, settingsToSave } from "../../web/src/pages/sync-actions.js";
 import { SYNC_OFF_REQUEST } from "../../web/src/pages/sync-model.js";
 
 // What the Sync tab's Save, OFF and ON send, and what the page says once they are answered
@@ -181,10 +182,37 @@ describe("Sync tab actions: what the ON and a failed OFF say", () => {
     );
   });
 
-  it("offFailedLead: a failed OFF may have left sync off, in force but not saved", () => {
-    expect(offFailedLead(false, "disk full")).to.equal("Live sync is off, but turning it off was not saved.");
-    expect(offFailedLead(true, "disk full")).to.equal("Live sync is off, but turning it off was not saved.");
-    expect(offFailedLead(true, null)).to.equal("Live sync is still on: it could not be turned off.");
-    expect(offFailedLead(false, null)).to.equal("Live sync is off.");
+  it("offFailedLead: from the error alone: the server's code says the OFF is in force but not saved; any other failure may have left sync on", () => {
+    const notSaved = new ApiError("Sync is off, but the OFF could not be saved (disk full): …", 500, null, errorCode({ error: "…", code: "sync_off_not_saved" }));
+    expect(notSaved.code).to.equal("sync_off_not_saved");
+    expect(offFailedLead(notSaved)).to.equal("Live sync is off, but turning it off was not saved.");
+    for (const other of [new ApiError("disk full", 500), new ApiError("Unauthorized", 401), new ApiError("socket closed", 0), new TypeError("Failed to fetch")]) {
+      expect(offFailedLead(other), String(other)).to.equal("Live sync may still be on: it could not be turned off.");
+    }
+  });
+
+  it("errorCode: the body's `code` when it is a string, null otherwise", () => {
+    expect(errorCode({ error: "x", code: "sync_off_not_saved" })).to.equal("sync_off_not_saved");
+    for (const body of [{ error: "x" }, { error: "x", code: 5 }, null, "text", undefined]) expect(errorCode(body), JSON.stringify(body)).to.equal(null);
+    expect(new ApiError("x", 500).code).to.equal(null);
+  });
+});
+
+describe("Sync tab actions: what the ON is made over (turnOn)", () => {
+  it("as the page last read the settings: not read again", async () => {
+    let reads = 0;
+    const base = await onBase({ latest: () => ON, afterFailedOff: false, refresh: async () => (reads++, OFF) });
+    expect([base, reads]).to.deep.equal([ON, 0]);
+  });
+
+  it("after an OFF that failed: read again first, so that an OFF in force but not saved makes the ON ask its question", async () => {
+    let reads = 0;
+    const base = await onBase({ latest: () => ON, afterFailedOff: true, refresh: async () => (reads++, OFF) });
+    expect([base, reads]).to.deep.equal([OFF, 1]);
+  });
+
+  it("after an OFF that failed, the settings not read again: taken as off (the ON asks), the rest as last read", async () => {
+    const base = await onBase({ latest: () => ({ ...ON, syncAll: true }), afterFailedOff: true, refresh: async () => null });
+    expect(base).to.deep.equal({ ...ON, syncAll: true, enabled: false });
   });
 });

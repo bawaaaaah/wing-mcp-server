@@ -1,5 +1,5 @@
 import { clearToken, getToken } from "../auth/token-store.js";
-import { ApiError, errorMessage, errorReasons, readableError } from "./api-error.js";
+import { ApiError, errorCode, errorMessage, errorReasons, readableError } from "./api-error.js";
 import { liveConnection, LiveRequestError, type LiveResponse } from "./liveSocket.js";
 
 export { ApiError, readableError };
@@ -50,14 +50,15 @@ async function tryOverLiveConnection(path: string, opts: RequestInit): Promise<L
   }
 }
 
-/** A failed response as an ApiError; a 401 also signs the browser out (the token is no longer good). */
-function failure(status: number, message: string, reasons: string[] | null = null): ApiError {
+/** A failed response as an ApiError, from its body (null: none, or not JSON); a 401 also signs the browser out (the token is no longer good). */
+function failure(status: number, body: unknown, fallback = ""): ApiError {
   if (status === 401) clearToken();
-  return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, reasons);
+  const message = errorMessage(body) || fallback;
+  return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, errorReasons(body), errorCode(body));
 }
 
 function handleResponse<T>(status: number, body: unknown): T {
-  if (status < 200 || status >= 300) throw failure(status, errorMessage(body), errorReasons(body));
+  if (status < 200 || status >= 300) throw failure(status, body);
   return (status === 204 ? undefined : body) as T;
 }
 
@@ -69,16 +70,13 @@ async function authorizedFetch(path: string, opts: RequestInit): Promise<Respons
   }
   const response = await fetch(path, { ...opts, headers });
   if (!response.ok) {
-    let message = "";
-    let reasons: string[] | null = null;
+    let body: unknown = null;
     try {
-      const body: unknown = await response.json();
-      message = errorMessage(body);
-      reasons = errorReasons(body);
+      body = await response.json();
     } catch {
       // response body wasn't JSON — fall back to statusText
     }
-    throw failure(response.status, message || response.statusText, reasons);
+    throw failure(response.status, body, response.statusText);
   }
   return response;
 }

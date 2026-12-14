@@ -69,7 +69,7 @@ import {
   type LiveToggleState,
 } from "./sync-model.js";
 import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
-import { offFailedLead, onOutcomeNotice, sameSettings, saveOutcome, sendSyncOff, settingsToSave } from "./sync-actions.js";
+import { offFailedLead, onBase, onOutcomeNotice, sameSettings, saveOutcome, sendSyncOff, settingsToSave } from "./sync-actions.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 
 const EMPTY_CONFIG: WingSyncConfig = {
@@ -150,6 +150,8 @@ export function WingSyncTab(): JSX.Element {
   const abandonedRef = useRef(false);
   /** The last save failed with an error (not a declined dialog): an OFF then says the edits were not saved. */
   const saveFailedRef = useRef(false);
+  /** The last OFF failed: the next ON reads the settings again first (see onBase). */
+  const offFailedRef = useRef(false);
   const hasData = overview.data !== undefined;
 
   const saved = overview.data?.config ?? EMPTY_CONFIG;
@@ -380,7 +382,8 @@ export function WingSyncTab(): JSX.Element {
         } else {
           await turnOff();
           // An ON tapped meanwhile runs now, the OFF failed or not: a failed OFF may have left sync off all the
-          // same (in force, not saved: see offFailedLead), and an ON over sync still on changes nothing.
+          // same (in force, not saved: see offFailedLead), so that ON reads the settings again first and asks its
+          // question over them (onBase); an ON over sync still on changes nothing.
           next = queuedLiveStep(liveRef.current, "off");
           sendLive({ type: "off-settled" });
         }
@@ -406,6 +409,7 @@ export function WingSyncTab(): JSX.Element {
         failedSave: saveFailedRef.current,
       }),
     });
+    offFailedRef.current = !result.ok;
     if (!result.ok) return; // the error is shown in the bar; the switch goes back to what the server has
     resetCompare();
     setComparedAt(null);
@@ -423,7 +427,18 @@ export function WingSyncTab(): JSX.Element {
     sendLive({ type: "save-awaited" });
     // An OFF tapped while this waited for the save wins: no question is asked for an ON nobody wants any more.
     if (liveRef.current.offWanted) return;
-    const base = latestConfig() ?? saved;
+    const afterFailedOff = offFailedRef.current;
+    offFailedRef.current = false;
+    const base = await onBase({
+      latest: () => latestConfig() ?? saved,
+      afterFailedOff,
+      refresh: async () => {
+        const read = await overview.refetch();
+        return read.isSuccess ? read.data.config : null;
+      },
+    });
+    // Likewise for an OFF tapped while the settings were read again.
+    if (liveRef.current.offWanted) return;
     const next = { ...base, enabled: true };
     const bad = syncProblems(next);
     if (bad.length > 0) {
@@ -491,7 +506,7 @@ export function WingSyncTab(): JSX.Element {
   // A short sentence first; the detail (often a long server message) follows in smaller type. It wraps, never cut.
   const alert = liveError
     ? {
-        lead: turningOffFailed ? offFailedLead(saved.enabled, status.offNotSaved) : "Live sync was not changed.",
+        lead: turningOffFailed ? offFailedLead(live.error) : "Live sync was not changed.",
         detail: liveError.text,
         raw: liveError.raw,
       }

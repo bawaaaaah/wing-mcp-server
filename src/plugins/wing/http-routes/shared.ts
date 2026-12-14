@@ -3,7 +3,7 @@
 
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingValueError } from "../wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingValueError } from "../wing-errors.js";
 import { AUX_COUNT, CHANNEL_COUNT, resolveBusMainMatrixPath } from "../wing-node-paths.js";
 
 /** Number formatting helper for values pulled out of a `dump()` flat map. */
@@ -75,7 +75,8 @@ export function parseBodyOr400<Shape extends z.ZodRawShape>(
 
 /**
  * Answers a route with what `run` returns, or with its error: 403 and `reasons` for a show-mode
- * confirmation, `valueStatus` for a WingValueError, `otherStatus` for anything else.
+ * confirmation, `valueStatus` for a WingValueError, `otherStatus` for anything else, with the
+ * error's `code` when it has one (WingError.code: PUT /sync/config's OFF in force but not saved).
  * The defaults are the bridge's and POST /sync/now's (422, 502); PUT /sync/config passes its own.
  */
 export async function respond(
@@ -91,6 +92,7 @@ export async function respond(
       return;
     }
     const status = err instanceof WingValueError ? (statuses.valueStatus ?? 422) : (statuses.otherStatus ?? 502);
-    res.status(status).json({ error: errorMessage(err) });
+    const code = err instanceof WingError ? err.code : undefined;
+    res.status(status).json(code === undefined ? { error: errorMessage(err) } : { error: errorMessage(err), code });
   }
 }

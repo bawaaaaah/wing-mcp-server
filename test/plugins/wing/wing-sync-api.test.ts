@@ -8,6 +8,7 @@ import type { Server } from "node:http";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingSyncOffNotSavedError } from "../../../src/plugins/wing/wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingSyncEngine, type WingSyncEndpoint } from "../../../src/plugins/wing/wing-sync.js";
 import { SYNC_CONFIGURE_SHAPE, SYNC_STRIP_SET_SHAPE, setSyncStrip } from "../../../src/plugins/wing/wing-sync-ops.js";
@@ -475,6 +476,21 @@ describe("wing sync routes", () => {
       400,
       'peerHost, peerOscPort, master, direction, scopes, strips: required (the body replaces the whole sync settings; leave out enabled to keep sync as it is, or send { "enabled": false } alone to turn sync off and keep the settings).',
     ]);
+  });
+
+  it("PUT /sync/config: an OFF in force but not saved answers 500 with code sync_off_not_saved; another failure with no code", async () => {
+    await start(false);
+    expect((await send("PUT", "/sync/config", syncBody())).status).to.equal(200);
+    (rig.ctx as { turnSyncOff: unknown }).turnSyncOff = async () => {
+      throw new WingSyncOffNotSavedError("disk full");
+    };
+    const notSaved = await send("PUT", "/sync/config", { enabled: false, confirm: true });
+    expect([notSaved.status, notSaved.body]).to.deep.equal([500, { error: new WingSyncOffNotSavedError("disk full").message, code: "sync_off_not_saved" }]);
+    (rig.ctx as { turnSyncOff: unknown }).turnSyncOff = async () => {
+      throw new Error("disk full");
+    };
+    const other = await send("PUT", "/sync/config", { enabled: false });
+    expect([other.status, other.body]).to.deep.equal([500, { error: "disk full" }]);
   });
 
   it("PUT /sync/config answers 400 with the issues when the plugin config refuses the change", async () => {

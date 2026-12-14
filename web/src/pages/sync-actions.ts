@@ -1,6 +1,7 @@
 // What the Sync tab's Save, OFF and ON send, and what the page says once they are answered, apart
 // from React so that they can be tested: WingSyncTab wires them to its mutations, state and line.
 
+import { ApiError } from "../api/api-error.js";
 import type { WingSyncConfig, WingSyncSettings } from "../api/sync-types.js";
 import { offKeptServerSettings, SYNC_OFF_REQUEST } from "./sync-model.js";
 
@@ -125,12 +126,32 @@ export function onOutcomeNotice(answered: WingSyncConfig): string {
     : "Live sync is still off: it was turned off elsewhere just before this ON was saved. Turn it on again if you still want it.";
 }
 
+/** The `code` of PUT /sync/config's 500 when the OFF is in force but could not be saved (WingSyncOffNotSavedError). */
+export const SYNC_OFF_NOT_SAVED = "sync_off_not_saved";
+
 /**
- * The alert's first words when the OFF request failed, from the settings and status read since
- * (`savedOn`: the settings in force say on; `offNotSaved`: the status's): sync may be off all the
- * same, in force but not saved, when the server could not write it.
+ * The alert's first words when the OFF request failed, from its error alone, never from settings
+ * read before it (which may still say on): the server's code says when the OFF is in force but could
+ * not be saved; any other failure (no answer, a refusal) may have left sync on.
  */
-export function offFailedLead(savedOn: boolean, offNotSaved: string | null): string {
-  if (offNotSaved !== null) return "Live sync is off, but turning it off was not saved.";
-  return savedOn ? "Live sync is still on: it could not be turned off." : "Live sync is off.";
+export function offFailedLead(error: unknown): string {
+  return error instanceof ApiError && error.code === SYNC_OFF_NOT_SAVED
+    ? "Live sync is off, but turning it off was not saved."
+    : "Live sync may still be on: it could not be turned off.";
+}
+
+/**
+ * The settings an ON (WingSyncTab.turnOn) is made over, which decide what it asks: the server's as
+ * the page last read them (`latest`). After an OFF that failed (`afterFailedOff`) they are read
+ * again first (`refresh`, null when that fails): the OFF may be in force all the same, not saved,
+ * while a copy read before it still says on, and an ON made over that copy would not ask "Turn live
+ * sync on?". Not read again, sync is taken as off, so that the ON asks.
+ */
+export async function onBase(io: {
+  latest: () => WingSyncConfig;
+  afterFailedOff: boolean;
+  refresh: () => Promise<WingSyncConfig | null>;
+}): Promise<WingSyncConfig> {
+  if (!io.afterFailedOff) return io.latest();
+  return (await io.refresh()) ?? { ...io.latest(), enabled: false };
 }

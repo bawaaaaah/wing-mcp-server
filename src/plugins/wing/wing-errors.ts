@@ -32,6 +32,11 @@ export class WingError extends Error {
     super(message);
     this.name = new.target.name;
   }
+
+  /** A machine-readable code the dashboard routes put in their error body (`code`), for a client to act on; none by default. */
+  get code(): string | undefined {
+    return undefined;
+  }
 }
 
 /** The console is unreachable (connect failed, socket closed, no network path). */
@@ -118,5 +123,10 @@ export class WingSyncOffNotSavedError extends WingError {
       `Sync is off, but the OFF could not be saved (${reason}): the saved settings still say on, so a restart would turn sync back on. ` +
         "Send the OFF again (saving any other setting saves it too).",
     );
+  }
+
+  /** In PUT /sync/config's 500: the Sync tab says sync is off, not saved, rather than that it may still be on. */
+  override get code(): string {
+    return "sync_off_not_saved";
   }
 }

@@ -658,7 +658,8 @@ export function reduceLiveToggle(state: LiveToggleState, event: LiveToggleEvent)
  * What runs next, read on the state as it is when the step settles (before the settle event is sent).
  * An ON tapped during an OFF runs once the OFF is over, whether the OFF succeeded or failed: a failed
  * OFF may have left sync off all the same (in force on the server, not saved), and an ON over sync
- * still on changes nothing. The ON asks its usual questions either way.
+ * still on changes nothing. The ON asks its usual questions either way, after a failed OFF over the
+ * settings read again (see onBase in sync-actions.ts).
  */
 export function queuedLiveStep(state: LiveToggleState, settled: LiveStep): LiveStep | null {
   if (settled === "on") return state.offWanted ? "off" : null;

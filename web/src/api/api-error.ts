@@ -8,12 +8,18 @@ export class ApiError extends Error {
    * null when the body carried none (any other error, a 403 from anything but show mode included).
    */
   readonly reasons: readonly string[] | null;
+  /**
+   * The machine-readable `code` a route answered with (PUT /sync/config's "sync_off_not_saved": the
+   * OFF is in force but could not be saved); null when the body carried none.
+   */
+  readonly code: string | null;
 
-  constructor(message: string, status: number, reasons: readonly string[] | null = null) {
+  constructor(message: string, status: number, reasons: readonly string[] | null = null, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.reasons = reasons;
+    this.code = code;
   }
 }
 
@@ -35,4 +41,10 @@ export function errorMessage(body: unknown): string {
 export function errorReasons(body: unknown): string[] | null {
   const reasons = body && typeof body === "object" ? (body as { reasons?: unknown }).reasons : undefined;
   return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : null;
+}
+
+/** The `code` of an error body, when it carries one as a string; null otherwise. */
+export function errorCode(body: unknown): string | null {
+  const code = body && typeof body === "object" ? (body as { code?: unknown }).code : undefined;
+  return typeof code === "string" ? code : null;
 }
