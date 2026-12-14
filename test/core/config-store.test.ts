@@ -123,6 +123,92 @@ describe("ConfigStore", () => {
     expect(leftoverTmpFiles).to.have.lengthOf(0);
   });
 
+  // A setter that rejects has not saved its change: a later write (of anything) must not save it
+  // either. The Wing plugin reports a sync ON whose write failed as not saved, and keeps the OFF in
+  // force; an OAuth token written a moment later must not put that ON on disk for the next start.
+  describe("a write that fails", () => {
+    /** Makes the `n`-th rename from now (the last step of a write) fail; restore() puts it back. */
+    function failRename(n: number): { restore: () => void } {
+      const rename = fs.promises.rename;
+      let calls = 0;
+      fs.promises.rename = async (from, to) => {
+        calls += 1;
+        if (calls === n) throw new Error("disk full");
+        return rename(from, to);
+      };
+      return { restore: () => (fs.promises.rename = rename) };
+    }
+
+    async function reloaded(): Promise<ConfigStore> {
+      const store = new ConfigStore({ filePath });
+      await store.load();
+      return store;
+    }
+
+    it("takes its change back: the getter reads what is saved, and a later write of another setting does not save it", async () => {
+      await (await reloaded()).setPluginConfig("wing", { sync: "off" });
+      const store = await reloaded(); // its first write fails
+      const failing = failRename(1);
+      try {
+        expect(await store.setPluginConfig("wing", { sync: "on" }).catch((e: unknown) => e)).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(store.getPluginConfig("wing")).to.deep.equal({ sync: "off" });
+      await store.setServerAuthToken("t");
+      expect((await reloaded()).getPluginConfig("wing")).to.deep.equal({ sync: "off" });
+    });
+
+    it("is not saved by a write queued before it either: each write saves its own change over what is saved", async () => {
+      const store = await reloaded();
+      await store.setPluginConfig("wing", { sync: "off" });
+      const failing = failRename(2);
+      try {
+        const token = store.setServerAuthToken("t");
+        const wing = store.setPluginConfig("wing", { sync: "on" });
+        expect(store.getPluginConfig("wing"), "read at once, before its write").to.deep.equal({ sync: "on" });
+        await token;
+        expect(await wing.catch((e: unknown) => e)).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(store.getPluginConfig("wing")).to.deep.equal({ sync: "off" });
+      const onDisk = await reloaded();
+      expect(onDisk.getPluginConfig("wing")).to.deep.equal({ sync: "off" });
+      expect(onDisk.getServerAuthToken()).to.equal("t");
+    });
+
+    it("the same for the server's own settings: OAuth tokens whose write failed are not saved by a later plugin write", async () => {
+      await (await reloaded()).setOAuthTokens(["a"]);
+      const store = await reloaded();
+      const failing = failRename(1);
+      try {
+        expect(await store.setOAuthTokens(["a", "b"]).catch((e: unknown) => e)).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(store.getOAuthTokens()).to.deep.equal(["a"]);
+      await store.setPluginConfig("wing", { host: "a" });
+      expect((await reloaded()).getOAuthTokens()).to.deep.equal(["a"]);
+    });
+
+    it("does not take back a change queued behind it", async () => {
+      const store = await reloaded();
+      await store.setPluginConfig("wing", { sync: "off" });
+      const failing = failRename(1);
+      try {
+        const first = store.setPluginConfig("wing", { sync: "on" });
+        const second = store.setPluginConfig("wing", { sync: "on", peerHost: "b" });
+        expect(await first.catch((e: unknown) => e)).to.be.instanceOf(Error);
+        expect(store.getPluginConfig("wing"), "the second still waiting for its write").to.deep.equal({ sync: "on", peerHost: "b" });
+        await second;
+      } finally {
+        failing.restore();
+      }
+      expect((await reloaded()).getPluginConfig("wing")).to.deep.equal({ sync: "on", peerHost: "b" });
+    });
+  });
+
   it("scoped() reads and writes through the parent store", async () => {
     const store = new ConfigStore({ filePath });
     await store.load();

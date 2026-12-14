@@ -80,6 +80,11 @@ function defaultConfig(): PersistedConfigFile {
   return { version: 1, server: {}, plugins: {} };
 }
 
+/** A copy whose `server` and `plugins` fields can be set (what every change sets) without touching `data`'s. */
+function copyOf(data: PersistedConfigFile): PersistedConfigFile {
+  return { ...data, server: { ...data.server }, plugins: { ...data.plugins } };
+}
+
 /**
  * This file holds the master auth token, the client secrets of every dynamically-registered OAuth
  * client, and the passkey/session state — i.e. everything needed to take over the console. Node
@@ -96,7 +101,12 @@ const SECRET_DIR_MODE = 0o700;
 export class ConfigStore {
   /** Where this store persists — named in messages that send an operator to the file. */
   readonly filePath: string;
+  /** What the getters read: `saved` with the changes still waiting for their write (see update). */
   private data: PersistedConfigFile = defaultConfig();
+  /** What the file holds as far as this store knows: what load() read, then each write that succeeded. */
+  private saved: PersistedConfigFile = defaultConfig();
+  /** The changes in `data` not written yet, in the order of their writes. */
+  private readonly waiting: ((data: PersistedConfigFile) => void)[] = [];
   private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(opts: { filePath: string }) {
@@ -114,12 +124,12 @@ export class ConfigStore {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
         throw new ConfigFileUnreadableError(this.filePath, err);
       }
-      this.data = defaultConfig();
+      this.loaded(defaultConfig());
       return;
     }
 
     try {
-      this.data = persistedConfigSchema.parse(JSON.parse(raw));
+      this.loaded(persistedConfigSchema.parse(JSON.parse(raw)));
     } catch (err) {
       const corruptPath = this.filePath + ".corrupt-" + Date.now();
       try {
@@ -128,8 +138,13 @@ export class ConfigStore {
         console.error("Failed to rename corrupt config file:", renameErr);
       }
       console.error("Config file contained invalid JSON or an unexpected shape, resetting to defaults:", err);
-      this.data = defaultConfig();
+      this.loaded(defaultConfig());
     }
+  }
+
+  private loaded(data: PersistedConfigFile): void {
+    this.saved = data;
+    this.data = copyOf(data);
   }
 
   /**
@@ -154,18 +169,20 @@ export class ConfigStore {
     return this.data.server.authToken;
   }
 
-  async setServerAuthToken(token: string): Promise<void> {
-    this.data.server.authToken = token;
-    await this.persist();
+  setServerAuthToken(token: string): Promise<void> {
+    return this.update((data) => {
+      data.server.authToken = token;
+    });
   }
 
   getServerPublicUrl(): string | undefined {
     return this.data.server.publicUrl;
   }
 
-  async setServerPublicUrl(url: string): Promise<void> {
-    this.data.server.publicUrl = url;
-    await this.persist();
+  setServerPublicUrl(url: string): Promise<void> {
+    return this.update((data) => {
+      data.server.publicUrl = url;
+    });
   }
 
   // Survives restarts so a remote OAuth client (e.g. claude.ai's connector) that already completed
@@ -176,27 +193,30 @@ export class ConfigStore {
     return this.data.server.oauthClients ?? {};
   }
 
-  async setOAuthClients(clients: Record<string, unknown>): Promise<void> {
-    this.data.server.oauthClients = clients;
-    await this.persist();
+  setOAuthClients(clients: Record<string, unknown>): Promise<void> {
+    return this.update((data) => {
+      data.server.oauthClients = clients;
+    });
   }
 
   getOAuthTokens(): unknown {
     return this.data.server.oauthTokens;
   }
 
-  async setOAuthTokens(tokens: unknown): Promise<void> {
-    this.data.server.oauthTokens = tokens;
-    await this.persist();
+  setOAuthTokens(tokens: unknown): Promise<void> {
+    return this.update((data) => {
+      data.server.oauthTokens = tokens;
+    });
   }
 
   getServerSecurity(): unknown {
     return this.data.server.security;
   }
 
-  async setServerSecurity(security: unknown): Promise<void> {
-    this.data.server.security = security;
-    await this.persist();
+  setServerSecurity(security: unknown): Promise<void> {
+    return this.update((data) => {
+      data.server.security = security;
+    });
   }
 
   /**
@@ -214,27 +234,30 @@ export class ConfigStore {
     return this.data.server.tools;
   }
 
-  async setServerTools(tools: unknown): Promise<void> {
-    this.data.server.tools = tools;
-    await this.persist();
+  setServerTools(tools: unknown): Promise<void> {
+    return this.update((data) => {
+      data.server.tools = tools;
+    });
   }
 
   getPasskeyState(): unknown {
     return this.data.server.passkeys;
   }
 
-  async setPasskeyState(state: unknown): Promise<void> {
-    this.data.server.passkeys = state;
-    await this.persist();
+  setPasskeyState(state: unknown): Promise<void> {
+    return this.update((data) => {
+      data.server.passkeys = state;
+    });
   }
 
   getPluginConfig(id: string): unknown {
     return this.data.plugins[id];
   }
 
-  async setPluginConfig(id: string, config: unknown): Promise<void> {
-    this.data.plugins[id] = config;
-    await this.persist();
+  setPluginConfig(id: string, config: unknown): Promise<void> {
+    return this.update((data) => {
+      data.plugins[id] = config;
+    });
   }
 
   scoped(id: string): ScopedConfigStore {
@@ -244,19 +267,40 @@ export class ConfigStore {
     };
   }
 
-  private persist(): Promise<void> {
-    const result = this.writeQueue.then(() => this.writeNow());
+  /**
+   * Makes `change` now (the getters read it at once) and writes it at its turn in the write queue:
+   * what is saved with this change, not with the changes still waiting behind it. A write that fails
+   * takes its change back, so that no later write saves what its caller was told is not saved (the
+   * changes waiting behind it stay).
+   */
+  private update(change: (data: PersistedConfigFile) => void): Promise<void> {
+    change(this.data);
+    this.waiting.push(change);
+    const result = this.writeQueue.then(async () => {
+      const next = copyOf(this.saved);
+      change(next);
+      try {
+        await this.writeNow(next);
+      } catch (err) {
+        this.waiting.shift();
+        this.data = copyOf(this.saved);
+        for (const later of this.waiting) later(this.data);
+        throw err;
+      }
+      this.waiting.shift();
+      this.saved = next;
+    });
     // Keep the queue alive even if this write fails, so later writes aren't
     // permanently blocked behind a rejected promise.
     this.writeQueue = result.catch(() => undefined);
     return result;
   }
 
-  private async writeNow(): Promise<void> {
+  private async writeNow(data: PersistedConfigFile): Promise<void> {
     const dir = path.dirname(this.filePath);
     await fs.promises.mkdir(dir, { recursive: true, mode: SECRET_DIR_MODE });
     const tmpPath = path.join(dir, path.basename(this.filePath) + ".tmp-" + crypto.randomBytes(8).toString("hex"));
-    const json = JSON.stringify(this.data, null, 2);
+    const json = JSON.stringify(data, null, 2);
 
     // Mode on the *temp* file, before any secret is written to it: open() applies it at creation,
     // whereas a chmod after the fact leaves a window where the content is already on disk and
