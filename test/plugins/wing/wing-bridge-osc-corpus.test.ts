@@ -1,9 +1,9 @@
 import { expect } from "chai";
-import { classifyOscRequest, strictAddressIssue } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { classifyOscRequest, DUMP_LEAVES, strictAddressIssue } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { BridgeProfileSchema, emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 import { WING_PARAM_CATALOG, type WingParamMeta } from "../../../src/plugins/wing/wing-param-catalog.js";
-import { buildBulkSetString } from "../../../src/plugins/wing/wing-value-codec.js";
+import { buildBulkSetString, resolveFlatAssignments } from "../../../src/plugins/wing/wing-value-codec.js";
 import { REAL_CHANNEL_DUMP } from "./wing-channel-dump.fixture.js";
 
 const noSources = () => ({ main: null, alt: null });
@@ -18,6 +18,8 @@ const POLICIES: Record<string, ClientPolicy> = {
   "allow bus 3 (mix)": profile({ mode: "allow", scope: "mix", allow: { ...emptyBridgeSafes(), bus: [3] } }),
   "allow ch 1, bus 1 (full)": profile({ mode: "allow", scope: "full", allow: { ...emptyBridgeSafes(), ch: [1], bus: [1] } }),
   "whitelist ch 1-2, bus 1": buildGlobalPolicy({ ...emptyBridgeSafes(), ch: [1, 2], bus: [1] }, noSources, { protectGlobal: false, mode: "whitelist", scope: "full" }),
+  "safe ch 1, aux 1, bus 1": buildGlobalPolicy({ ...emptyBridgeSafes(), ch: [1], aux: [1], bus: [1] }, noSources, { protectGlobal: false, mode: "blacklist" }),
+  "whitelist bus 3 (mix)": buildGlobalPolicy({ ...emptyBridgeSafes(), bus: [3] }, noSources, { protectGlobal: false, mode: "whitelist", scope: "mix" }),
 };
 
 /** A plain write to `path`: passes the strict address check and the policy. */
@@ -110,5 +112,195 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
         expect(verdict(policy, base, text) === "ok" ? "ok" : "refused", `${name}: dump at ${base}`).to.equal(expected);
       }
     }
+  });
+});
+
+/**
+ * An independent model of the console reading a bulk-set: each key from the context the pairs before
+ * built (leading dots pop), and a key naming no node it has skipped, its context kept or left where
+ * it stopped descending. Which nodes
+ * exist is this test's own list (the catalog, a real channel dump, every strip's top-level leaves),
+ * spelled exactly (case, no leading zero, no `$` the catalog lacks). Every node it might write, under
+ * any choice of skipped keys, must pass the policy whenever the bridge forwards the bulk-set.
+ */
+const STRIP_KINDS = ["ch", "aux", "bus", "main", "mtx", "dca"];
+const STRIP_TOP = ["fdr", "mute", "pan", "wid", "name", "col", "icon", "led", "tags", "clink", "ptap", "mon", "solosafe", "proc", "tapwid", "busmono", "$solo"];
+const MODEL_NODES: ReadonlySet<string> = (() => {
+  const nodes = new Set<string>();
+  const add = (template: string) => {
+    for (const n of ["1", "2", "3", "4", "5", "8", "16", "40"]) nodes.add(template.replace(/\{n\}/g, n).replace(/^\//, ""));
+  };
+  for (const meta of WING_PARAM_CATALOG) add(meta.pathTemplate);
+  for (const { path } of resolveFlatAssignments(REAL_CHANNEL_DUMP)) add(`ch/{n}/${path.join("/")}`);
+  for (const kind of STRIP_KINDS) for (const leaf of STRIP_TOP) add(`${kind}/{n}/${leaf}`);
+  return nodes;
+})();
+
+function modelWrites(address: string, text: string): Set<string> {
+  const base = address.split("/").filter(Boolean);
+  const keys = text.split(",").filter((pair) => pair.includes("=")).map((pair) => pair.slice(0, pair.indexOf("=")));
+  const written = new Set<string>();
+  const walk = (i: number, context: string[]): void => {
+    if (i === keys.length) return;
+    const key = keys[i] as string;
+    const dots = /^\.*/.exec(key)?.[0].length ?? 0;
+    const own = key.slice(dots).split(".").filter(Boolean);
+    if (dots > context.length) return; // popped past the start: nothing placed (the bridge refuses those)
+    const node = [...context.slice(0, context.length - dots), ...own];
+    const full = [...base, ...node].join("/");
+    const exists = MODEL_NODES.has(full);
+    if (exists) written.add(`/${full}`);
+    walk(i + 1, node.slice(0, -1));
+    if (exists) return;
+    // Skipped: its context kept, or left where it stopped descending (popped, then any node on the way).
+    walk(i + 1, context);
+    for (let depth = context.length - dots; depth < node.length - 1; depth += 1) walk(i + 1, node.slice(0, depth));
+  };
+  walk(0, []);
+  return written;
+}
+
+describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and keeps its context", function () {
+  this.timeout(120_000);
+
+  it("refuses the reported bypasses: doubt about the context is never reset, a misspelled node never makes it sure, every strip's leaves judged", () => {
+    const cases: [string, string, string][] = [
+      ["safe ch 5", "/ch/5", "send.2.zz=0,lvl=0,fdr=-90"],
+      ["safe ch 1, aux 1, bus 1", "/ch/1", "send.3.zz=0,on=1,fdr=-90"],
+      ["safe ch 1, aux 1, bus 1", "/ch", "1.send.3.zz=0,on=1,fdr=-90"],
+      ["safe ch 1, aux 1, bus 1", "/", "ch.1.send.3.zz=0,on=1,fdr=-90"],
+      ["safe ch 5", "/ch/5", "Send.2.lvl=0,fdr=-90"],
+      ["safe ch 5", "/ch/5", "send.02.lvl=0,mute=1"],
+      ["safe ch 5", "/ch/5", "$send.2.on=1,pan=-100"],
+      ["safe main 1", "/main/1", "send.mx1.lvl=0,fdr=-90"],
+      ["allow bus 3 (mix)", "/ch/1", "Send.3.lvl=0,pan=-100"],
+      ["whitelist bus 3 (mix)", "/ch/1", "send.03.on=1,pan=-100"],
+      ["safe ch 1, aux 1, bus 1", "/aux/1", "send.3.zz=0,fdr=-90"],
+      ["safe ch 1, aux 1, bus 1", "/aux/1", "send.3.zz=0,mute=1"],
+      ["safe ch 1, aux 1, bus 1", "/", "aux.1.send.3.zz=0,name=X"],
+      ["safe ch 1, aux 1, bus 1", "/bus/1", "send.MX1.zz=0,tags=X"],
+      ["safe ch 1, aux 1, bus 1", "/bus/1", "send.MX1.zz=0,solosafe=1"],
+    ];
+    const passed = cases.filter(([policy, address, text]) => verdict(POLICIES[policy] as ClientPolicy, address, text) === "ok");
+    expect(passed).to.deep.equal([]);
+  });
+
+  it("forwards nothing the model might write to a protected node, for unknown keys before every strip's leaves", () => {
+    const bypass: string[] = [];
+    let cases = 0;
+    const heads = ["zz", "send.3.zz", "send.MX1.zz", "eq.zz", "in.set.zz", "main.1.zz", "Send.2.lvl", "send.02.lvl", "$send.2.on", "send.mx1.lvl", "send.3.lvl.zz"];
+    const middles = ["", "lvl=0,", "on=1,", "mute=0,", "send.4.lvl=0,"];
+    for (const [name, policy] of Object.entries(POLICIES)) {
+      for (const kind of STRIP_KINDS) {
+        for (const index of ["1", "3", "5"]) {
+          for (const head of heads) {
+            for (const middle of middles) {
+              for (const leaf of STRIP_TOP) {
+                const relative = `${head}=0,${middle}${leaf}=1`;
+                for (const [address, text] of [
+                  [`/${kind}/${index}`, relative],
+                  [`/${kind}`, `${index}.${relative}`],
+                  ["/", `${kind}.${index}.${relative}`],
+                ] as const) {
+                  cases += 1;
+                  if (verdict(policy, address, text) !== "ok") continue;
+                  const reached = [...modelWrites(address, text)].filter((node) => !plainOk(policy, node));
+                  if (reached.length > 0) bypass.push(`${name}: ${address} ${text} -> ${reached.join(" ")}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(cases).to.be.greaterThan(100_000);
+    expect(bypass.slice(0, 10), `${bypass.length} of ${cases} reach a protected node`).to.deep.equal([]);
+  });
+
+  it("refuses no window of 2, 3 or 5 pairs of a real channel dump, as the encoder writes it, that touches only writable nodes", () => {
+    const dump = resolveFlatAssignments(REAL_CHANNEL_DUMP);
+    for (const [name, policy] of Object.entries(POLICIES)) {
+      const refused: string[] = [];
+      const bypass: string[] = [];
+      for (const ch of ["1", "2", "5"]) {
+        for (const [address, prefix] of [
+          [`/ch/${ch}`, []],
+          ["/ch", [ch]],
+          ["/", ["ch", ch]],
+        ] as [string, string[]][]) {
+          for (const width of [2, 3, 5]) {
+            for (let i = 0; i + width <= dump.length; i += 1) {
+              const window = dump.slice(i, i + width);
+              const text = buildBulkSetString(Object.fromEntries(window.map((a) => [[...prefix, ...a.path].join("."), a.value])));
+              const ok = window.every((a) => plainOk(policy, `/ch/${ch}/${a.path.join("/")}`));
+              const v = verdict(policy, address, text);
+              if (ok && v !== "ok") refused.push(`${address} ${text} -> ${v}`);
+              if (!ok && v === "ok") bypass.push(`${address} ${text}`);
+            }
+          }
+        }
+      }
+      expect(refused.slice(0, 5), `${name}: ${refused.length} refused`).to.deep.equal([]);
+      expect(bypass.slice(0, 5), `${name}: ${bypass.length} let through`).to.deep.equal([]);
+    }
+  });
+
+  it("takes every strip to have the same top-level leaves, and every bus, main and matrix inserts: a bulk-set of them judges nothing else", () => {
+    const unsure: string[] = [];
+    for (const kind of STRIP_KINDS) {
+      for (const leaf of STRIP_TOP) {
+        const request = classifyOscRequest("/", [{ type: "s", value: `${kind}.1.${leaf}=1,${leaf}=1` }]);
+        if (request.kind !== "write" || request.unresolved || (request.alsoJudged ?? []).length > 0) unsure.push(`${kind}.1.${leaf}`);
+      }
+    }
+    for (const kind of ["aux", "bus", "main", "mtx"]) {
+      for (const text of [`${kind}.1.preins.ins=FX1,on=1`, `${kind}.1.postins.w=1,mode=X,ins=FX1,on=1`]) {
+        const request = classifyOscRequest("/", [{ type: "s", value: `${text},..fdr=0` }]);
+        if (request.kind !== "write" || request.unresolved || (request.alsoJudged ?? []).length > 0) unsure.push(text);
+      }
+    }
+    expect(unsure).to.deep.equal([]);
+    // Not on a strip that is no strip, nor a leaf no strip has.
+    expect(classifyOscRequest("/", [{ type: "s", value: "mgrp.1.tags=1,tags=1" }])).to.not.deep.include({ alsoJudged: [] });
+    expect(classifyOscRequest("/", [{ type: "s", value: "bus.1.zz=1,zz=1" }])).to.not.deep.include({ alsoJudged: [] });
+  });
+
+  it("cannot place a pop past the node it was sent to from any context the console may be in", () => {
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "send.1.lvl=0,..fdr=0" }])).to.deep.include({ unresolved: false });
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "send.1.zz=0,..fdr=0" }])).to.deep.include({ unresolved: true });
+  });
+
+  it("knows every leaf of the real channel dump", () => {
+    const shapes = new Set(resolveFlatAssignments(REAL_CHANNEL_DUMP).map(({ path }) => path.map((s) => (/^\d+$/.test(s) ? "#" : /^MX\d+$/.test(s) ? "MX#" : s)).join("/")));
+    expect([...DUMP_LEAVES].sort()).to.deep.equal([...shapes].sort());
+  });
+
+  it("judges a key's spelling as sent, whatever was sent before: a path judged sure from one node is not from another", () => {
+    const policy = POLICIES["safe ch 5"] as ClientPolicy;
+    // `lvl` sent to /ch/5/Send/2 first: the same path as `Send.2.lvl` sent to /ch/5, spelt otherwise.
+    verdict(policy, "/ch/5/Send/2", "lvl=0");
+    expect(verdict(policy, "/ch/5", "Send.2.lvl=0,fdr=-90")).to.not.equal("ok");
+    expect(verdict(POLICIES["safe ch 1, aux 1, bus 1"] as ClientPolicy, "/ch/2/Send/2", "lvl=0")).to.equal("ok");
+    expect(verdict(POLICIES["safe ch 1, aux 1, bus 1"] as ClientPolicy, "/ch/2", "Send.2.lvl=0,fdr=-90")).to.equal("ok");
+    const unsure = classifyOscRequest("/ch/2", [{ type: "s", value: "Send.2.lvl=0,fdr=-90" }]);
+    expect(unsure.kind === "write" ? unsure.alsoJudged : null).to.deep.equal(["/ch/2/fdr", "/ch/2/Send/fdr"]);
+  });
+
+  it("refuses a bulk-set the console may read from more than 8 contexts, or that may write more than 256 nodes besides its own", () => {
+    const unresolved = (address: string, text: string) => classifyOscRequest(address, [{ type: "s", value: text }]).kind === "write" && (classifyOscRequest(address, [{ type: "s", value: text }]) as { unresolved: boolean }).unresolved;
+    const unknowns = (n: number) => Array.from({ length: n }, (_, i) => `z${i}=1`).join(",");
+    // 5 contexts (/, /ch, /ch/1, /ch/1/in, /ch/1/in/set), each unknown key judged from 4 besides its own.
+    expect(unresolved("/", `ch.1.in.set.zz=0,${unknowns(64)}`)).to.equal(false);
+    expect(unresolved("/", `ch.1.in.set.zz=0,${unknowns(65)}`)).to.equal(true);
+    // Every node on the way down a context: 3 after `ch.1.zz`, 9 after `send.1.zz` too.
+    expect(unresolved("/", "ch.1.zz=0,fdr=0")).to.equal(false);
+    expect(unresolved("/", "ch.1.zz=0,send.1.zz=0")).to.equal(true);
+  });
+
+  it("refuses an encoder string with a quote in a value that is not the last (the console's escape reading is not known)", () => {
+    const text = buildBulkSetString({ name: "L'orgue", fdr: -3 });
+    expect(text).to.equal("name='L\\'orgue',fdr=-3");
+    expect(verdict(POLICIES["safe ch 5"] as ClientPolicy, "/ch/1", text)).to.equal("unresolved");
+    expect(verdict(POLICIES["safe ch 5"] as ClientPolicy, "/ch/1", buildBulkSetString({ fdr: -3, name: "L'orgue" }))).to.equal("ok");
   });
 });

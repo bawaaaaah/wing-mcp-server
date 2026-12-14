@@ -377,13 +377,22 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   `/ch/40` `*` after each: `zz.q=1,name=X`; `zz.a=1,mute=1`; `name= 'x,mute=1'` (a space before the
   quote); `name='L\'x',mute=1`. Then to `/ch`: `40.send.99.on=1,.41.send=1,mute=1` (a send that does
   not exist, then a branch written as a leaf); and to the root: `ch.40.name='a\\',tags=',.41.mute=1,x='`
-  (an escaped backslash right before a quote).
+  (an escaped backslash right before a quote). Then, to `/ch/40` with its fader at 0 dB:
+  `send.2.zz=0,lvl=0,fdr=-90` (an unknown key, a known one, then the fader); `Send.2.lvl=0,fdr=-80`;
+  `send.02.lvl=0,fdr=-70` (spellings the catalog does not use); and to `/aux/8`: `tags=#x,solosafe=1`
+  (top-level leaves the catalog lists for channels only).
 - [ ] **Expect / write down:** for each, which pairs the console applied and to which node: name X
   ______; mute set by the second ______; one name `x,mute=1` or mute set ______; name `L'x` and mute set
   ______; channel 41 muted by the `/ch` one ______ (and which channel's mute changed) ______; channel 41
-  muted by the root one ______, channel 40's name and tags ______.
-- [ ] **Then:** put channels 40 and 41 back. The bridge refuses all six while anything is restricted; if
-  the console reads them harmlessly, [bridge.md](bridge.md) A16 can say so and the rule can be relaxed.
+  muted by the root one ______, channel 40's name and tags ______; channel 40's fader after each of the
+  next three (-90 means the console kept or left its context after the unknown key, a send's level
+  moved means it descended; -80 / -70 mean it reads that spelling as `send.2`) ______ ______ ______;
+  aux 8's tags and solosafe set ______.
+- [ ] **Then:** put channels 40, 41 and aux 8 back. The bridge refuses the first six while anything is
+  restricted, and judges the next three as if the console read them either way (so it refuses them
+  while channel 40 is safe); if the console reads them harmlessly, [bridge.md](bridge.md) A16 can say so
+  and the rule can be relaxed. Should aux 8 lack `tags` or `solosafe`, the list of every strip's
+  top-level leaves in `wing-bridge-osc.ts` (STRIP_LEAVES) must lose them.
 
 ### 5.2 OSC app on B
 

@@ -266,18 +266,19 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
       // Each pair before named a real node: the console surely descended as the bridge did.
       alsoJudged: [],
     });
-    // After a pair naming no node known (`zz`), each key is also judged under every shorter context
-    // that names a real node (never logged nor read back); `/ch/send/3/lvl`, `/on`, `/ch/on` name none.
+    // After a pair naming no node known (`zz`), the console may have skipped it: each key is also
+    // judged from every context it may be in (kept, or wherever it stopped descending), for good.
     expect(paths("/", "ch.1.zz=0,send.3.lvl=-144,on=0")).to.deep.include({
       paths: ["/ch/1/zz", "/ch/1/send/3/lvl", "/ch/1/send/3/on"],
-      alsoJudged: [],
+      alsoJudged: ["/send/3/lvl", "/ch/send/3/lvl", "/send/3/on", "/on", "/send/on", "/ch/send/3/on", "/ch/on", "/ch/send/on"],
     });
-    expect(paths("/", "ch.1.zz=0,send.3.lvl=-144,on=0,main.1.fdr=0")).to.deep.include({ alsoJudged: [] });
-    expect(paths("/", "ch.1.zz=0,main.1.fdr=0")).to.deep.include({ alsoJudged: ["/main/1/fdr"] });
-    expect(paths("/ch/1", "send.3.zz=0,fdr=0")).to.deep.include({ alsoJudged: ["/ch/1/fdr"] });
-    // A channel's own leaves a dump shows and the catalog lacks count too; a strip out of range does not.
-    expect(paths("/ch/5", "send.1.zz=0,proc=1")).to.deep.include({ alsoJudged: ["/ch/5/proc"] });
-    expect(paths("/", "ch.41.zz=0,ch.99.fdr=0")).to.deep.include({ alsoJudged: [] });
+    expect(paths("/", "ch.1.zz=0,main.1.fdr=0")).to.deep.include({ alsoJudged: ["/main/1/fdr", "/ch/main/1/fdr"] });
+    expect(paths("/ch/1", "send.3.zz=0,fdr=0")).to.deep.include({ alsoJudged: ["/ch/1/fdr", "/ch/1/send/fdr"] });
+    expect(paths("/ch/5", "send.1.zz=0,proc=1")).to.deep.include({ alsoJudged: ["/ch/5/proc", "/ch/5/send/proc"] });
+    // A real node after it does not make the context sure again, nor does a misspelt one.
+    expect(paths("/ch/5", "send.2.zz=0,lvl=0,fdr=-90")).to.deep.include({ alsoJudged: ["/ch/5/lvl", "/ch/5/send/lvl", "/ch/5/fdr", "/ch/5/send/fdr"] });
+    expect(paths("/ch/5", "Send.2.lvl=0,fdr=-90")).to.deep.include({ alsoJudged: ["/ch/5/fdr", "/ch/5/Send/fdr"] });
+    expect(paths("/ch/5", "send.2.lvl=0,fdr=-90")).to.deep.include({ alsoJudged: [], unresolved: false });
     expect(paths("/", "bus.1.mute=0,send.MX2.lvl=-144")).to.deep.include({ paths: ["/bus/1/mute", "/bus/1/send/MX2/lvl"] });
     expect(paths("/bus/4", "preins.on=1,ins=FX1")).to.deep.include({ paths: ["/bus/4/preins/on", "/bus/4/preins/ins"] });
     // Through a node no catalog nor dump shows as a branch: not placeable, judged no further.

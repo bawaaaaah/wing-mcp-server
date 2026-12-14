@@ -184,8 +184,8 @@ const READ_ARGS = new Set(["*", "?", "#"]);
 
 /**
  * A bulk-set with more pairs than this is not split up: it is judged as one write nobody can place
- * (refused while anything is restricted). A whole channel's dump is about 280 pairs; 8 channels pasted
- * into one bulk-set (about 1850) are refused.
+ * (refused while anything is restricted). A whole channel's dump is about 263 pairs; 8 channels pasted
+ * into one bulk-set (about 2100) are refused.
  */
 export const MAX_BULK_PAIRS = 512;
 /** Nor is one longer than this (characters): a whole channel's dump is about 2.1 K. */
@@ -206,6 +206,31 @@ function shapeOf(segments: readonly string[]): string {
  * Conservative: a real branch missing here only makes a bulk-set through it refused while
  * something is restricted; extend it from captured dumps.
  */
+/**
+ * Every leaf of a real channel dump, below the channel (wing-channel-dump.fixture.ts; a test checks
+ * the two agree): `#` an index, `MX#` a matrix send.
+ */
+export const DUMP_LEAVES: readonly string[] = [
+  ...["srcauto", "altsrc", "inv", "trim", "bal", "dlymode", "dly", "dlyon"].map((leaf) => `in/set/${leaf}`),
+  ...["grp", "in", "altgrp", "altin"].map((leaf) => `in/conn/${leaf}`),
+  ...["lc", "lcf", "lcs", "hc", "hcf", "hcs", "tf", "mdl", "tilt"].map((leaf) => `flt/${leaf}`),
+  ...["clink", "col", "name", "icon", "led", "mute", "fdr", "pan", "wid", "solosafe", "mon", "proc", "ptap", "tapwid", "tags"],
+  ...["on", "1g", "1f", "1q", "2g", "2f", "2q", "3g", "3f", "3q"].map((leaf) => `peq/${leaf}`),
+  ...["on", "mdl", "mix", "gain", "thr", "ratio", "att", "rel", "auto"].map((leaf) => `gate/${leaf}`),
+  ...["type", "f", "q", "src", "tap"].map((leaf) => `gatesc/${leaf}`),
+  ...["on", "mdl", "mix", "lg", "lf", "lq", "leq", "1g", "1f", "1q", "2g", "2f", "2q", "3g", "3f", "3q", "4g", "4f", "4q", "hg", "hf", "hq", "heq"].map((leaf) => `eq/${leaf}`),
+  ...["on", "mdl", "mix", "gain", "in", "out", "att", "rel", "ratio"].map((leaf) => `dyn/${leaf}`),
+  ...["depth", "type", "f", "q"].map((leaf) => `dynxo/${leaf}`),
+  ...["type", "f", "q", "src", "tap"].map((leaf) => `dynsc/${leaf}`),
+  ...["on", "ins"].map((leaf) => `preins/${leaf}`),
+  ...["on", "mode", "ins", "w"].map((leaf) => `postins/${leaf}`),
+  ...["on", "lvl", "pre"].map((leaf) => `main/#/${leaf}`),
+  ...["on", "lvl", "pon", "mode", "plink", "pan"].flatMap((leaf) => [`send/#/${leaf}`, `send/MX#/${leaf}`]),
+];
+/** Strips, and the top-level leaves every one of them is taken to have (no wildcard: a name not listed is unknown). */
+const STRIP_KINDS: readonly string[] = ["ch", "aux", "bus", "main", "mtx", "dca"];
+const STRIP_LEAVES: readonly string[] = ["fdr", "mute", "pan", "wid", "name", "col", "icon", "led", "tags", "clink", "ptap", "mon", "solosafe", "proc", "tapwid", "busmono", "$solo"];
+
 /** Sections of a real channel dump the catalog lists no parameter of (see wing-channel-dump.fixture.ts). */
 const DUMP_SECTIONS: readonly string[][] = [
   ...["in/set", "in/conn", "flt", "peq", "gate", "gatesc", "eq", "dyn", "dynxo", "dynsc", "preins", "postins"].map((section) => ["ch", "1", ...section.split("/")]),
@@ -226,14 +251,63 @@ const KNOWN_BRANCHES: ReadonlySet<string> = (() => {
  * Leaves known to exist, by shape: the catalog's, and a channel dump's top-level ones it lacks (the
  * dump sections' leaves are not listed: a shorter context never lands in a section, see judgeBulk).
  */
-const KNOWN_LEAVES: ReadonlySet<string> = new Set([...CATALOG_PATHS.map(shapeOf), "ch/#/solosafe", "ch/#/proc", "ch/#/tapwid"]);
+const KNOWN_LEAVES: ReadonlySet<string> = new Set([
+  ...CATALOG_PATHS.map(shapeOf),
+  ...DUMP_LEAVES.map((leaf) => shapeOf(normalizeBridgePath(`/ch/1/${leaf}`))),
+  // Every bus, main and matrix has inserts (see DUMP_SECTIONS): their leaves as a channel's.
+  ...["aux", "bus", "main", "mtx"].flatMap((kind) => DUMP_LEAVES.filter((leaf) => /^(pre|post)ins\//.test(leaf)).map((leaf) => `${kind}/#/${leaf}`)),
+  ...STRIP_KINDS.flatMap((kind) => STRIP_LEAVES.map((leaf) => shapeOf(normalizeBridgePath(`/${kind}/1/${leaf}`)))),
+]);
 
 /**
- * Whether `path` names a real node: a known leaf, its strip's index in range. A key placed under a
- * shorter context that names none (`/ch/mute`, `/ch/send/5/on`) is no node the console could write there.
+ * Every name a known node's path is written with, exactly (case, `$`): the catalog's, a real dump's,
+ * every strip's top-level leaves. Indexes are written without a leading zero, matrix sends `MX1`..`MX8`.
  */
-function namesRealNode(path: string): boolean {
-  return KNOWN_LEAVES.has(shapeOf(normalizeBridgePath(path))) && strictAddressIssue(path) === null;
+const CANONICAL_NAMES: ReadonlySet<string> = new Set([
+  ...WING_PARAM_CATALOG.flatMap((meta) => meta.pathTemplate.split("/")),
+  ...DUMP_LEAVES.flatMap((leaf) => leaf.split("/")),
+  ...STRIP_LEAVES,
+]);
+// An index without a leading zero (its range is the strict check's), any other name as listed (`MX1`..`MX8` are).
+const canonicalSegment = (segment: string): boolean => (/^\d+$/.test(segment) ? /^[1-9]\d*$/.test(segment) : CANONICAL_NAMES.has(segment));
+
+/**
+ * Whether the console surely has the node a bulk-set key names (`segments`, below `address`, as
+ * written): a known leaf, its strip's index in range, every segment spelled as the console writes it
+ * (`Send`, `send.02`, `$send`, `send.mx1` are not: whether the console reads them as `send.2` is not known).
+ */
+function surelyThere(segments: readonly string[], path: string): boolean {
+  // The spelling is the key's own (`segments`), not the path's: `lvl` sent to `/ch/1/Send/2` is spelt right.
+  return segments.every(canonicalSegment) && rememberedVerdict(surelyThereCache, path, () => KNOWN_LEAVES.has(shapeOf(normalizeBridgePath(path))) && strictAddressIssue(path) === null);
+}
+
+/** Verdicts on paths a bulk-set names, by path as written: the same few hundred come in every dump. */
+const surelyThereCache = new Map<string, boolean>();
+const placeableCache = new Map<string, boolean>();
+const MAX_REMEMBERED_PATHS = 4096;
+
+/** `cache`'s verdict on `path`, worked out by `judge` if not there yet (all forgotten once full). */
+function rememberedVerdict(cache: Map<string, boolean>, path: string, judge: () => boolean): boolean {
+  const known = cache.get(path);
+  if (known !== undefined) return known;
+  const verdict = judge();
+  if (cache.size >= MAX_REMEMBERED_PATHS) cache.clear();
+  cache.set(path, verdict);
+  return verdict;
+}
+
+/**
+ * Whether a bulk-set key's path (`full`) can be placed: every node it descends through a known branch
+ * (never a leaf, never unknown; the node it was sent to is one, and so is every node above a known
+ * branch), and what it writes not one (a branch written as a leaf, `.5.send=1`, the console may
+ * skip), nor an index out of range.
+ */
+function keyPathPlaceable(full: string): boolean {
+  return rememberedVerdict(placeableCache, full, () => {
+    const segments = normalizeBridgePath(full);
+    for (let i = 1; i < segments.length; i += 1) if (!KNOWN_BRANCHES.has(shapeOf(segments.slice(0, i)))) return false;
+    return !KNOWN_BRANCHES.has(shapeOf(segments)) && !bulkIndexIssue(segments);
+  });
 }
 
 /** Text parameters of the catalog, by shape: a lone string with "=" written to one is its value, not a bulk-set. */
@@ -293,40 +367,59 @@ function bulkIndexIssue(segments: readonly string[]): boolean {
   return false;
 }
 
-/** Judges a bulk-set's resolved keys: their paths, those under each shorter context, and whether they can be placed. */
+/** At most this many contexts the console may be in while a bulk-set is judged (see judgeBulk): past it, unplaceable. */
+const MAX_BULK_CONTEXTS = 8;
+/** Nor more than this many nodes it may write instead (never one in a bulk-set of known nodes). */
+const MAX_ALSO_JUDGED = 256;
+
+/**
+ * Judges a bulk-set's resolved keys: their paths, those the console may write instead, and whether
+ * they can be placed. A key naming no node the console surely has (an unknown leaf, a misspelt one)
+ * may be skipped by it, its context kept or left where it stopped descending (how the console reads
+ * it is not known: bench-test 5.1b); from then on each key is also read from every context the
+ * console may be in, and the node each names there judged too.
+ */
 function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string[]; alsoJudged: string[]; placeable: boolean } {
   const base = normalizeBridgePath(address);
   let placeable = KNOWN_BRANCHES.has(shapeOf(base));
   const paths: string[] = [];
   const alsoJudged = new Set<string>();
-  // Whether the pair before named a real node: the console then surely descended to its parent, as
-  // its own dumps rely on (`in.set.trim=0,inv=0`); after one it may not have (an unknown leaf), the
-  // next pairs may land under a shorter context.
-  let contextSure = true;
+  // The contexts the console may be in (segments below `address`, as written): the one every pair
+  // before built, and those it kept skipping a key.
+  let contexts: string[][] = [[]];
   // Up to the first pair nobody can place: the request is refused whole then, the rest left unjudged.
-  for (const { key, path, value, poppedPastStart, tooDeep, own } of resolved) {
+  for (const { key, path, value, poppedPastStart, tooDeep } of resolved) {
     if (!placeable) break;
     // A key that is not a plain node path, pops past `address` or nests too deep: fail closed.
     if (poppedPastStart || tooDeep || !BULK_KEY.test(key)) placeable = false;
     // A quote that does not wrap the whole value, a stray backslash, or a separator outside quotes:
     // the console may split the text elsewhere than the bridge did, and apply pairs it never saw.
     if (!bulkValuePlaceable(value)) placeable = false;
-    // Every node the key descends through must be a known branch (never a leaf, never unknown), and
-    // what it writes not one (a branch written as a leaf, `.5.send=1`, the console may skip).
-    const lower = normalizeBridgePath(path.join("/"));
-    for (let i = 1; i < lower.length && placeable; i += 1) if (!KNOWN_BRANCHES.has(shapeOf([...base, ...lower.slice(0, i)]))) placeable = false;
-    if (KNOWN_BRANCHES.has(shapeOf([...base, ...lower])) || bulkIndexIssue([...base, ...lower])) placeable = false;
-    // As the console would read it from each shorter context the pairs before built, unless the
-    // pair before surely built this one; only where that names a real node (elsewhere there is
-    // nothing the console could write).
-    const before = path.slice(0, path.length - own);
-    for (let k = 0; k < before.length && !contextSure; k += 1) {
-      const shorter = joinNodePath(address, [...before.slice(0, k), ...path.slice(path.length - own)].join("."));
-      if (namesRealNode(shorter)) alsoJudged.add(shorter);
-    }
     const full = joinNodePath(address, path.join("."));
-    contextSure = namesRealNode(full);
+    if (!keyPathPlaceable(full)) placeable = false;
     paths.push(full);
+    const dots = key.length - key.replace(/^\.+/, "").length;
+    const own = key.slice(dots).split(".");
+    const next = new Map<string, string[]>();
+    for (const context of contexts) {
+      // Popping past `address` from a context the console may be in: where it lands is not known.
+      if (dots > context.length) {
+        placeable = false;
+        break;
+      }
+      const node = [...context.slice(0, context.length - dots), ...own];
+      const judged = joinNodePath(address, node.join("."));
+      if (judged !== full) alsoJudged.add(judged);
+      const parent = node.slice(0, -1);
+      next.set(parent.join("."), parent);
+      if (surelyThere(node, judged)) continue;
+      // Skipped: the context kept, or left wherever the console stopped descending (popped, then
+      // any node on the way down).
+      next.set(context.join("."), context);
+      for (let depth = context.length - dots; depth < parent.length; depth += 1) next.set(node.slice(0, depth).join("."), node.slice(0, depth));
+    }
+    if (next.size > MAX_BULK_CONTEXTS || alsoJudged.size > MAX_ALSO_JUDGED) placeable = false;
+    contexts = [...next.values()];
   }
   return { paths, alsoJudged: [...alsoJudged], placeable };
 }
