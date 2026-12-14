@@ -4,7 +4,16 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, peerHostFormatProblem, syncPeerHostClash, syncTurnedOff } from "./wing-config.js";
+import {
+  SYNC_STRIP_COUNTS,
+  SYNC_STRIP_KINDS,
+  WingSyncConfigSchema,
+  WingSyncStripSchema,
+  defaultSyncConfig,
+  peerHostFormatProblem,
+  syncPeerHostClash,
+  syncTurnedOff,
+} from "./wing-config.js";
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
