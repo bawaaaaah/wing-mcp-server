@@ -349,30 +349,35 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
 
     it("a raw-TCP newcomer still sniffing survives a churn of half-open connections from 8 addresses", async () => {
       await setup();
+      // Counted after the proxy's own handler: each one has been through its handshake caps.
+      let handled = 0;
+      (proxy as unknown as { server: net.Server }).server.on("connection", () => (handled += 1));
+      const raw = await newcomer();
+      await waitFor(() => handled === 1, 1000, "newcomer taken on");
       const churn: net.Socket[] = [];
-      let stop = false;
-      const churning = (async () => {
-        while (!stop) {
-          for (let host = 2; host <= 9; host += 1) {
-            for (let i = 0; i < 4; i += 1) {
-              const s = net.connect({ port: proxy.port, host: "127.0.0.1", localAddress: `127.0.0.${host}` });
-              s.on("error", () => undefined);
-              s.on("connect", () => s.write("GET "));
-              churn.push(s);
-            }
-          }
-          await new Promise((resolve) => setTimeout(resolve, 40));
-        }
-      })();
+      const halfOpen = (host: number): Promise<void> =>
+        new Promise((resolve) => {
+          const s = net.connect({ port: proxy.port, host: "127.0.0.1", localAddress: `127.0.0.${host}` });
+          s.on("error", () => undefined);
+          s.on("connect", () => {
+            s.write("GET ");
+            resolve();
+          });
+          churn.push(s);
+        });
       try {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        const raw = await newcomer();
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        // 96 half-open WebSocket handshakes from 8 addresses (12 each), opened while the newcomer is
+        // silent: past 64, each one lets an older handshake go, never the newcomer's.
+        for (let round = 0; round < 3; round += 1) {
+          const opened: Promise<void>[] = [];
+          for (let host = 2; host <= 9; host += 1) for (let i = 0; i < 4; i += 1) opened.push(halfOpen(host));
+          await Promise.all(opened);
+        }
+        await waitFor(() => handled === 1 + churn.length, 2000, "every churn connection taken on");
+        await waitFor(() => proxy.getStatus().sessions.some((s) => s.address.startsWith("127.0.0.100:")), 2000, "newcomer recognised as a raw tablet");
         expect(raw.closed, String(proxy.getStatus().lastError)).to.equal(false);
-        expect(proxy.getStatus().sessions.map((s) => s.address.replace(/:\d+$/, ""))).to.include("127.0.0.100");
+        await served(raw);
       } finally {
-        stop = true;
-        await churning;
         for (const s of churn) s.destroy();
       }
     });
