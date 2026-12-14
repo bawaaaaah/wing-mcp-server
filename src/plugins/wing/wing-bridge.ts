@@ -1202,6 +1202,18 @@ export class WingBridge {
 function bridgeWarnings(s: BridgeSettings | null): string[] {
   if (!s) return [];
   const warnings: string[] = [];
+  // An "allow" profile restricts only the devices it recognises; with nothing restricted globally,
+  // the same tablet unrecognised (an OSC app or WING Edit on it, no user agent, another model sent)
+  // or any guest writes everything, scene recall included: the profile fails open.
+  const allowProfiles = s.profiles.filter((p) => p.mode === "allow");
+  if (allowProfiles.length > 0 && s.safesMode === "blacklist" && countSafes(s.safes) === 0) {
+    warnings.push(
+      `${allowProfiles.length === 1 ? "profile" : "profiles"} ${allowProfiles.map((p) => `"${p.name}"`).join(", ")} only let their devices change what they list, ` +
+        "but nothing is safe for the other devices: a device the profile does not recognise (the same tablet through an OSC app or WING Edit, which send no model, " +
+        "or one sending another model) and any guest may change everything, scene recall included. Make the global safes a whitelist " +
+        '(bridgeSafesMode "whitelist") or mark strips safe, and key the profiles on IP and MAC.',
+    );
+  }
   for (const profile of s.profiles) {
     if ((profile.console ?? "A") === (s.defaultConsole ?? "A")) continue;
     const { ip, mac, model } = profile.match;

@@ -85,6 +85,13 @@ rights and table. Use profiles to keep honest devices apart, and the network (a 
 SSID, see below) to keep others out. Prefer profiles giving both IP and MAC for anything routed to table
 B: a model alone matches every tablet of that model, and only WING-Q sends one (see "Two consoles").
 
+**An "allow" profile restricts only the devices it recognises.** With no global safe strips (blacklist
+mode, empty list), every other device may change everything, scene recall included: a guest, but also
+the musician's own tablet through an OSC app or WING Edit (no model sent), or sending another model. The
+bridge status shows a warning in that case. Make the global list a whitelist (`bridgeSafesMode`
+"whitelist", so unrecognised devices may change only what it lists) or mark strips safe, and key the
+profiles on IP and MAC.
+
 A refused write never reaches the console. The app is sent the real value right after, so its control
 snaps back. While anything is restricted for an OSC app, its writes must name plain nodes: every address
 segment a name or index (`$` allowed in front), never a pattern (`*`, `?`, `[...]`, `{...}`), `.`, `..`,
