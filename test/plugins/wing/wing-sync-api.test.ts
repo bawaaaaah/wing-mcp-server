@@ -278,7 +278,11 @@ describe("wing sync routes", () => {
     const bad = await send("PUT", "/sync/config", syncBody({ peerHost: "  " }));
     expect(bad.status).to.equal(400);
     expect(bad.body.error).to.match(/peerHost/);
-    expect((await send("PUT", "/sync/config", syncBody({ peerOscPort: 99999 }))).status).to.equal(400);
+    for (const peerOscPort of [99999, 0, -1]) {
+      const badPort = await send("PUT", "/sync/config", syncBody({ peerOscPort }));
+      expect(badPort.status).to.equal(400);
+      expect(badPort.body.error).to.include("peerOscPort must be an integer between 1 and 65535");
+    }
     const ok = await send("PUT", "/sync/config", syncBody());
     expect(ok.status).to.equal(200);
     expect(ok.body.config.enabled).to.equal(true);
@@ -320,10 +324,10 @@ describe("wing sync routes", () => {
     const saved = rig.config().sync;
     const empty = await send("PUT", "/sync/config", {});
     expect(empty.status).to.equal(400);
-    expect(empty.body.error).to.match(/peerHost, strips: required/);
+    expect(empty.body.error).to.match(/^enabled, peerHost, peerOscPort, master, direction, scopes, syncAll, strips: required/);
     const partial = await send("PUT", "/sync/config", { enabled: true, peerHost: "10.0.0.2" });
     expect(partial.status).to.equal(400);
-    expect(partial.body.error).to.match(/^strips: required/);
+    expect(partial.body.error).to.match(/^peerOscPort, master, direction, scopes, syncAll, strips: required/);
     const noPeer: Record<string, unknown> = syncBody();
     delete noPeer.peerHost;
     expect((await send("PUT", "/sync/config", noPeer)).status).to.equal(400);
@@ -333,6 +337,27 @@ describe("wing sync routes", () => {
     expect(raw.status).to.equal(400);
     const noBody = await fetch(base + "/sync/config", { method: "PUT" });
     expect(noBody.status).to.equal(400);
+    expect(rig.config().sync).to.deep.equal(saved);
+  });
+
+  it("PUT /sync/config refuses with 400 a body missing any one global field, keeping a saved master B / both / custom scopes", async () => {
+    await start(false);
+    const full = syncBody({ master: "B", direction: "both", scopes: ["eq", "fader"], syncAll: true, strips: [] });
+    expect((await send("PUT", "/sync/config", full)).status).to.equal(200);
+    const saved = rig.config().sync;
+    expect(saved).to.include({ master: "B", direction: "both", syncAll: true });
+    for (const field of Object.keys(full)) {
+      const partial: Record<string, unknown> = { ...full };
+      delete partial[field];
+      const res = await send("PUT", "/sync/config", partial);
+      expect(res.status, field).to.equal(400);
+      expect(res.body.error, field).to.match(new RegExp(`^${field}: required`));
+      expect(rig.config().sync, field).to.deep.equal(saved);
+    }
+    // Several missing at once are all named.
+    const bare = await send("PUT", "/sync/config", { enabled: true, peerHost: "10.0.0.2", strips: [] });
+    expect(bare.status).to.equal(400);
+    expect(bare.body.error).to.match(/peerOscPort, master, direction, scopes, syncAll: required/);
     expect(rig.config().sync).to.deep.equal(saved);
   });
 

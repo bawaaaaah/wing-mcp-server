@@ -41,12 +41,12 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
   });
 
   router.put("/sync/config", express.json(), async (req: Request, res: Response) => {
-    const body: unknown = req.body;
-    const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
-    const { confirm, ...fields } = isObject ? (body as Record<string, unknown>) : {};
     await respond(
       res,
-      async () => ({ config: await saveSyncConfig(ctx, syncConfigFromBody(ctx, isObject ? fields : body), { confirm: confirm === true }) }),
+      async () => {
+        const { config, confirm } = syncConfigFromBody(ctx, req.body);
+        return { config: await saveSyncConfig(ctx, config, { confirm }) };
+      },
       { valueStatus: 400, otherStatus: 500 },
     );
   });

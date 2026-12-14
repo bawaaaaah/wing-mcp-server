@@ -161,11 +161,13 @@ export const WingSyncStripSchema = z.object({
 });
 export type WingSyncStrip = z.infer<typeof WingSyncStripSchema>;
 
+const PEER_OSC_PORT_MESSAGE = "peerOscPort must be an integer between 1 and 65535.";
+
 const WingSyncConfigObject = z.object({
   enabled: z.boolean().default(false),
   /** Console B. Console A is the top-level `host`. */
   peerHost: z.string().trim().default(""),
-  peerOscPort: z.number().int().min(1).max(65535).default(2223),
+  peerOscPort: z.number().int().min(1, PEER_OSC_PORT_MESSAGE).max(65535, PEER_OSC_PORT_MESSAGE).default(2223),
   master: z.enum(CONSOLE_IDS).default("A"),
   direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
   scopes: z.array(z.enum(SYNC_SCOPES)).default([...DEFAULT_SYNC_SCOPES]),

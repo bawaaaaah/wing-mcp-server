@@ -104,7 +104,7 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       title: "Wing: Configure two-console sync",
       description:
-        "Changes the global sync settings (only the fields given; strips are kept) and persists them. `master` is the " +
+        "Changes the global sync settings (only the fields given; strips are kept) and persists them. Passing no field at all is an error (\"Nothing to change\"), not a no-op. `master` is the " +
         `console (A = this server's, B = the peer) whose settings win. \`direction\`: ${DIRECTION_HELP} ` +
         "`scopes`: which sections follow (default eq, dyn, gate, filters; preamp/gain only if you add it). " +
         "`syncAll`: every channel and aux follows the globals. Per-strip exceptions: wing_sync_strip_set. " +

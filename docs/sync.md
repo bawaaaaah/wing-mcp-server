@@ -98,6 +98,26 @@ edited from the dashboard's Sync tab or the `wing_sync_*` tools.
 | `wing_sync_strip_set` | via `PUT .../sync/config` | per-strip override |
 | `wing_sync_now` | `POST /api/plugins/wing/sync/now` | initial sync / diff |
 
+The tools and the route do not take the same shape:
+
+- **`PUT .../sync/config` replaces the whole sync settings.** The body is a JSON object
+  (`Content-Type: application/json`; without it, or with an array or any other non-object body,
+  the answer is `400`) and must name every setting: `enabled`, `peerHost`, `peerOscPort`, `master`,
+  `direction`, `scopes`, `syncAll` and `strips`. A body missing any of them is refused with `400`
+  naming the missing fields, so a partial body can never silently reset the saved ones (for example
+  master B, `both` and custom scopes) to the defaults. The exception is a body with
+  `"enabled": false`, which is laid over the saved settings: `{ "enabled": false }` alone turns
+  sync off and keeps the peer, the scopes and the strips. `confirm: true` goes in the same body (it
+  is never stored). `peerOscPort` must be an integer from 1 to 65535.
+- **`wing_sync_configure` merges.** Only the fields given change; the strips are kept. Calling it
+  with no setting at all is an error (`Nothing to change: pass at least one of ...`), not a silent
+  no-op.
+- **`wing_sync_strip_set` merges too.** A field left out keeps its value; `b: null` goes back to
+  the same index as `a` and `enabled: null` clears the flag (the strip is synced again). Both are
+  `null`-able in the tool's JSON schema (`anyOf` integer/null, `type: ["boolean", "null"]`):
+  nothing else in this server needs a "clear" value, so there is no other convention to follow, and
+  a plain optional field could not tell "leave as is" from "clear".
+
 ### Show mode
 
 A sync setting is not a console write by itself, but from the moment it is saved live changes follow.
