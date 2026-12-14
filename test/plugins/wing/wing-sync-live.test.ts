@@ -33,7 +33,9 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 class SerialConsole implements WingSyncEndpoint {
   readonly state = new Map<string, Value>();
   readonly bulkSets: { base: string; assignments: Record<string, Value> }[] = [];
-  private readonly handle = Object.assign(new EventEmitter(), { close: () => undefined });
+  /** How many times the engine closed the subscription handle. */
+  closes = 0;
+  private readonly handle = Object.assign(new EventEmitter(), { close: () => void this.closes++ });
   private chain: Promise<unknown> = Promise.resolve();
   /** Whether a write is pushed back to the writer at all (unknown on a real WING). */
   echo = true;
@@ -1200,6 +1202,29 @@ describe("wing sync (fifth review)", () => {
     engine.stop();
   });
 
+  it("2: the master's move after the slave's pending move (itself lost to our write in flight) is a conflict at the flush: the slave's move is dropped", async () => {
+    // isConflict compares the TARGET's changedAt with the source move's tick. The master's move is
+    // not queued (our earlier write of the key to it is in flight: one conflict), so only its tick
+    // tells that the slave's pending move of the key, sent next, would land over it (a second one).
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 10 });
+    for (const c of [A, B]) c.echo = false;
+    await engine.status({ compare: true });
+    A.latency = 80;
+    B.operator("/ch/1/fdr", -5); // flushed to A: in flight for 80 ms
+    await wait(25);
+    B.operator("/ch/1/fdr", -6); // pending behind that lane
+    await wait(5);
+    A.operator("/ch/1/fdr", -7); // the target moves it after, while our write is in flight
+    await wait(600);
+    await engine.flushPending();
+    const status = await engine.status({ compare: false });
+    engine.stop();
+    expect(status.counters.conflicts, "the in-flight conflict, and the flush's").to.equal(2);
+    expect(status.needsResync).to.equal(true);
+    expect(status.resyncReason).to.equal("conflict");
+    expect(A.bulkSets.map((b) => b.assignments), "the slave's -6 was not carried over the master's move").to.deep.equal([{ fdr: -5 }]);
+  });
+
   it("6: a sync save whose config write fails keeps the stored section and its issue", async () => {
     const { WingPlugin } = await import("../../../src/plugins/wing/wing-plugin.js");
     const { EventBus } = await import("../../../src/core/event-bus.js");
@@ -1781,17 +1806,72 @@ describe("wing sync: what attach() and stop() forget (characterization)", () => 
     engine.stop();
   });
 
+  it("5: attach does not clear needsResync, same endpoint or detach", async () => {
+    const { engine, A } = setup(BOTH);
+    await engine.status({ compare: true });
+    engine.markDesynced("A");
+    engine.attach("A", A, { subscribe: true }); // the same endpoint again
+    expect(await resync(engine), "same endpoint").to.equal(true);
+    engine.attach("A", null);
+    expect(await resync(engine), "detached").to.equal(true);
+    engine.stop();
+  });
+
   it("6: attach closes the previous console's subscription", async () => {
     const { engine, A, B } = setup(BOTH);
     const B2 = new SerialConsole();
     engine.attach("B", B2, { subscribe: true });
     expect((B.subscribe() as unknown as EventEmitter).listenerCount("change")).to.equal(0);
+    expect((B.subscribe() as unknown as EventEmitter).listenerCount("renewal-gap"), "its renewal-gap listener too").to.equal(0);
+    expect(B.closes, "its handle closed once").to.equal(1);
     B.operator("/ch/1/fdr", -5);
     await wait(20);
     expect(A.bulkSets, "the old console's push").to.deep.equal([]);
     B2.operator("/ch/1/fdr", -5);
     await wait(20);
     expect(A.bulkSets.map((b) => b.assignments), "the new console's push").to.deep.equal([{ fdr: -5 }]);
+    engine.stop();
+  });
+
+  it("6b: attach leaves nothing of the previous console behind (every per-attachment field is back to a fresh state)", async () => {
+    const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
+    type Internals = { sides: Record<"A" | "B", object & { constructor: new (side: string) => object }> };
+    const sides = (engine as unknown as Internals).sides;
+    const kept = ["endpoint", "subscription", "weighTimer", "needsResync"];
+    const snapshot = (state: object): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(state)) {
+        if (kept.includes(k)) continue;
+        out[k] = v instanceof Map ? [...(v as Map<string, unknown>)].map(([key, val]) => [key, val instanceof Set ? [...(val as Set<unknown>)] : val]) : v;
+      }
+      return out;
+    };
+    const fresh = (side: "A" | "B") => snapshot(new sides[side].constructor(side));
+    await engine.status({ compare: true });
+    for (const c of [A, B]) c.latency = 2;
+    A.operator("/ch/1/eq/1g", 3); // written to B, echoed: B pushes back, lastEcho, known, writtenAt, ackedTime
+    B.operator("/ch/1/eq/1g", 4); // a move: changedAt, pushedTime
+    await wait(30);
+    for (const c of [A, B]) c.echo = false;
+    A.operator("/ch/1/fdr", -10);
+    B.operator("/ch/1/eq/1f", 1000);
+    await wait(30); // acked both ways, left unanswered: `written` holds them
+    for (const c of [A, B]) c.latency = 80;
+    A.operator("/ch/1/mute", 1); // in flight to B: `open`
+    B.operator("/ch/1/eq/2g", 2); // in flight to A
+    for (const side of ["A", "B"] as const) for (let i = 0; i < 2; i++) engine.noteHeartbeat(side, false); // down
+    A.operator("/ch/1/eq/3g", 5); // pushed, not in flight: `known` (after the misses, which forget it)
+    B.operator("/ch/1/eq/4g", 6);
+    await wait(20);
+    // What cannot be reached with a console model alone is set by hand.
+    for (const side of ["A", "B"] as const) Object.assign(sides[side], { silent: true, doubtful: true, echoProof: 7, pushesBack: true, lastEcho: { lagMs: 1, beforeAck: false } });
+    const before = { A: snapshot(sides.A), B: snapshot(sides.B) };
+    for (const side of ["A", "B"] as const)
+      for (const key of Object.keys(fresh(side)).filter((k) => k !== "side"))
+        expect(before[side][key], `${side}.${key} is set before the attach`).to.not.deep.equal(fresh(side)[key]);
+    engine.attach("A", new SerialConsole(), { subscribe: true });
+    engine.attach("B", new SerialConsole(), { subscribe: true });
+    for (const side of ["A", "B"] as const) expect(snapshot(sides[side]), side).to.deep.equal(fresh(side));
     engine.stop();
   });
 
