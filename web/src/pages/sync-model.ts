@@ -556,3 +556,110 @@ export function edgeArrow(direction: "inherit" | SyncStripDirection, master: Syn
   const aFeedsB = (effective === "toSlave") === (master === "A");
   return aFeedsB ? "→" : "←";
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// The Live switch (WingSyncTab.setLive): the state of a toggle sequence, as a pure reducer.
+// ---------------------------------------------------------------------------------------------------------
+
+/** One request of a toggle sequence: turn live sync on, or off. */
+export type LiveStep = "on" | "off";
+
+/**
+ * Where a Live toggle sequence is. Two notions of "busy" come out of it and must stay apart:
+ * the GATE (`running !== null`: a tap is queued instead of started, Save does nothing; true for the whole
+ * sequence, also while the "Turn live sync on?" dialog is open) and the DISPLAY (`liveBusy`: false then).
+ */
+export interface LiveToggleState {
+  /** The step the sequence is running; null: idle. */
+  readonly running: LiveStep | null;
+  /** An ON waits for the save in flight (the switch shows ON, busy). */
+  readonly onWaitsForSave: boolean;
+  /** An OFF is wanted: queued behind an ON request, or running. */
+  readonly offWanted: boolean;
+  /** ...and it waits for a save in flight (the line says "after the save"). */
+  readonly offAfterSave: boolean;
+  /** ON was tapped while an OFF ran: the OFF finishes, then the ON runs (and asks its usual question). */
+  readonly onQueued: boolean;
+}
+
+export const LIVE_IDLE: LiveToggleState = Object.freeze({
+  running: null,
+  onWaitsForSave: false,
+  offWanted: false,
+  offAfterSave: false,
+  onQueued: false,
+});
+
+export type LiveToggleEvent =
+  /** A tap while a sequence runs. `saving`: a save is in flight at that moment. */
+  | { readonly type: "tap"; readonly enabled: boolean; readonly saving: boolean }
+  /** The loop starts a step (the first one in the tick of the tap, before any await). */
+  | { readonly type: "step"; readonly step: LiveStep; readonly saving: boolean }
+  /** turnOn: the save it waited for is over. */
+  | { readonly type: "save-awaited" }
+  | { readonly type: "on-settled" }
+  | { readonly type: "off-settled" }
+  /** The loop's `finally`: the sequence ended, however it ended. */
+  | { readonly type: "finished" };
+
+function assertNeverLiveEvent(event: never): never {
+  throw new Error(`Unhandled live toggle event: ${JSON.stringify(event)}`);
+}
+
+/**
+ * The last tap wins and none is dropped. During an OFF: an ON queues behind it, an OFF cancels that.
+ * Otherwise (an ON request, or a save in flight): an OFF queues, an ON cancels the queued OFF.
+ * An OFF is never blocked or validated here: it only ever sets `offWanted`.
+ */
+export function reduceLiveToggle(state: LiveToggleState, event: LiveToggleEvent): LiveToggleState {
+  switch (event.type) {
+    case "tap":
+      if (state.running === "off") return { ...state, onQueued: event.enabled };
+      return { ...state, offWanted: !event.enabled, offAfterSave: event.saving };
+    case "step":
+      if (event.step === "on") return { ...state, running: "on", onWaitsForSave: event.saving ? true : state.onWaitsForSave };
+      return { ...state, running: "off", offWanted: true, offAfterSave: event.saving };
+    case "save-awaited":
+    case "on-settled":
+      return { ...state, onWaitsForSave: false };
+    case "off-settled":
+      return { ...state, running: null, onQueued: false, offWanted: false, offAfterSave: false };
+    case "finished":
+      return LIVE_IDLE;
+    default:
+      return assertNeverLiveEvent(event);
+  }
+}
+
+/**
+ * What runs next, read on the state as it is when the step settles (before the settle event is sent).
+ * A failed OFF leaves sync on, which is what the queued ON wanted anyway.
+ */
+export function queuedLiveStep(state: LiveToggleState, settled: { readonly step: "on" } | { readonly step: "off"; readonly ok: boolean }): LiveStep | null {
+  if (settled.step === "on") return state.offWanted ? "off" : null;
+  return state.onQueued && settled.ok ? "on" : null;
+}
+
+/** The display notion of busy (false while the confirmation dialog of an ON is open). `requestPending`: `live.isPending`. */
+export function liveBusy(state: LiveToggleState, requestPending: boolean): boolean {
+  return state.offWanted || state.onWaitsForSave || state.onQueued || requestPending;
+}
+
+/**
+ * What the switch shows: the operator's LAST tap, even while a save or a request is still in flight.
+ * `pendingEnabled`: what the request in flight sets, null when none.
+ */
+export function liveShownOn(state: LiveToggleState, pendingEnabled: boolean | null, savedEnabled: boolean): boolean {
+  if (state.onQueued) return true;
+  if (state.offWanted) return false;
+  if (state.onWaitsForSave) return true;
+  return pendingEnabled ?? savedEnabled;
+}
+
+/** The bar's line while the switch is working; null when it has nothing to say (the notice and the rest follow). */
+export function liveToggleLine(state: LiveToggleState, turningOn: boolean): string | null {
+  if (state.onQueued) return "Turning live sync off, then on again…";
+  if (state.offWanted) return state.offAfterSave ? "Turning live sync off after the save…" : "Turning live sync off…";
+  if (state.onWaitsForSave) return "Turning live sync on after the save…";
+  return turningOn ? "Turning live sync on…" : null;
+}
