@@ -84,8 +84,11 @@ export function emptyBridgeSafes(): BridgeSafes {
  * Which console a bridged device is served by: "A" is the top-level `host`, "B" the second console
  * of the Sync settings (`sync.peerHost`). See docs/bridge.md, "Two consoles".
  */
-export const BRIDGE_CONSOLES = ["A", "B"] as const;
-export type BridgeConsole = (typeof BRIDGE_CONSOLES)[number];
+/** The two consoles: "A" (this server's, the top-level `host`) and "B" (the Sync settings' peer). */
+export const CONSOLE_IDS = ["A", "B"] as const;
+export type ConsoleId = (typeof CONSOLE_IDS)[number];
+export const BRIDGE_CONSOLES = CONSOLE_IDS;
+export type BridgeConsole = ConsoleId;
 
 export const BridgeProfileSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "id: lowercase letters, digits and dashes"),
@@ -157,7 +160,7 @@ const WingSyncConfigObject = z.object({
   /** Console B. Console A is the top-level `host`. */
   peerHost: z.string().trim().default(""),
   peerOscPort: z.number().int().min(1).max(65535).default(2223),
-  master: z.enum(["A", "B"]).default("A"),
+  master: z.enum(CONSOLE_IDS).default("A"),
   direction: z.enum(SYNC_DIRECTIONS).default("toSlave"),
   scopes: z.array(z.enum(SYNC_SCOPES)).default([...DEFAULT_SYNC_SCOPES]),
   /** Every channel and aux (ch 1-40, aux 1-8, same index on both consoles) inherits the globals. */

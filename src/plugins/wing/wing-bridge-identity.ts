@@ -185,8 +185,8 @@ export class MacResolver {
  * other does: a default for every device. A criterion the client cannot provide (no MAC known, no
  * model sent) does not match.
  */
-export function matchProfile(profiles: readonly BridgeProfile[], identity: ClientIdentity): BridgeProfile | null {
-  let best: BridgeProfile | null = null;
+export function matchProfile<P extends Pick<BridgeProfile, "match">>(profiles: readonly P[], identity: ClientIdentity): P | null {
+  let best: P | null = null;
   let bestScore = -1;
   for (const profile of profiles) {
     const { ip, mac, model } = profile.match;

@@ -38,6 +38,7 @@ import {
 import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "./wing-native-node-map.js";
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
+import type { ConsoleId } from "./wing-config.js";
 
 const METER_CHANNEL_ID = 3;
 const KEEPALIVE_MS = 5000;
@@ -82,7 +83,7 @@ export interface NativeClientInfo {
 }
 
 /** The consoles a tablet can be served by: "A" (the server's own) and "B" (the sync peer). */
-export type NativeConsoleId = "A" | "B";
+export type NativeConsoleId = ConsoleId;
 export const NATIVE_CONSOLES: readonly NativeConsoleId[] = ["A", "B"];
 
 /** Where one console's native protocol answers. */

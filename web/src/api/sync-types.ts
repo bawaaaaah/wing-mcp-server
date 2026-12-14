@@ -7,7 +7,9 @@ export type SyncStripKind = "ch" | "aux" | "bus" | "main" | "mtx";
 export type SyncDirection = "toSlave" | "toMaster" | "both";
 export type SyncStripDirection = SyncDirection | "off";
 export type SyncEdge = "A->B" | "B->A";
-export type SyncSide = "A" | "B";
+/** The two consoles: "A" (the server's own) and "B" (the sync peer). */
+export type ConsoleId = "A" | "B";
+export type SyncSide = ConsoleId;
 
 export interface WingSyncStrip {
   kind: SyncStripKind;

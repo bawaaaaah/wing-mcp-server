@@ -6,6 +6,7 @@ import { normalizeBridgePath, type ClientPolicy } from "./wing-bridge-safes.js";
 import { joinNodePath } from "./wing-osc-client.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { splitTopLevelAssignments } from "./wing-value-codec.js";
+import type { ConsoleId } from "./wing-config.js";
 
 export type BridgeSubscriptionMode = "/*s" | "/*S";
 
@@ -32,11 +33,11 @@ export interface BridgeBlockedWrite {
   path: string;
   reason: string;
   /** The console the write was meant for; null when it was refused before being routed. */
-  console?: "A" | "B" | null;
+  console?: ConsoleId | null;
 }
 
 /** The consoles an app can be served by: "A" (the server's own) and "B" (the sync peer). */
-export type OscConsoleId = "A" | "B";
+export type OscConsoleId = ConsoleId;
 
 /** Which console serves an app, or why none may (never a fallback to the other console). */
 export type OscRoute = { console: OscConsoleId } | { refuse: string };
@@ -518,8 +519,9 @@ export class WingBridgeOsc {
   private forward(client: ClientState, raw: Buffer | null, message: { address: string; args: OscArgument[] }): void {
     // A client let go meanwhile (cap eviction, idle sweep) gets no new upstream socket from a late
     // snap-back; one with no console (being identified, refused) reaches none.
-    const endpoint = client.console ? this.endpoints[client.console] : null;
-    if (!endpoint || this.clients.get(`${client.address}:${client.port}`) !== client) {
+    const consoleId = client.console;
+    const endpoint = consoleId ? this.endpoints[consoleId] : null;
+    if (!consoleId || !endpoint || this.clients.get(`${client.address}:${client.port}`) !== client) {
       this.stats.dropped += 1;
       return;
     }
@@ -531,7 +533,7 @@ export class WingBridgeOsc {
       this.stats.dropped += 1;
       return;
     }
-    const upstream = this.upstreamFor(client, client.console as OscConsoleId, endpoint);
+    const upstream = this.upstreamFor(client, consoleId, endpoint);
     try {
       upstream.send(payload, endpoint.port, endpoint.host, (err) => {
         if (err) this.lastError = err.message;

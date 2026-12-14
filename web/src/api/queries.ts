@@ -1797,7 +1797,7 @@ export function useUpdateToolVisibility(): UseMutationResult<UpdateToolVisibilit
 export type BridgeSafeKind = "ch" | "aux" | "bus" | "main" | "mtx" | "dca";
 export type BridgeSafes = Record<BridgeSafeKind, number[]>;
 /** The console ("table") a device is served by: A is the server's own, B the Sync settings' second one. */
-export type BridgeConsole = "A" | "B";
+export type BridgeConsole = ConsoleId;
 
 export interface BridgeClient {
   transport: "osc" | "native";
@@ -1998,7 +1998,7 @@ export function useSetBridgeSafes(): UseMutationResult<BridgeStatus, Error, Brid
 // Types live in sync-types.ts (no DOM imports, so the unit tests can load them).
 
 export type * from "./sync-types.js";
-import type { WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport } from "./sync-types.js";
+import type { ConsoleId, WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport } from "./sync-types.js";
 
 const SYNC_QUERY_KEY = ["wing-sync"];
 

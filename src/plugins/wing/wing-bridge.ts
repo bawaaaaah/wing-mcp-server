@@ -1260,7 +1260,7 @@ function viewRoutesToA(view: BridgeRoutingView): boolean {
 
 /** The console `identity` reaches under `view` (the console it would be refused on counts as that one). */
 export function consoleUnder(view: BridgeRoutingView, identity: ClientIdentity): BridgeConsole {
-  return (matchProfile(view.profiles as BridgeProfile[], identity)?.console as BridgeConsole | undefined) ?? view.defaultConsole;
+  return matchProfile(view.profiles, identity)?.console ?? view.defaultConsole;
 }
 
 function matchKey(match: BridgeProfile["match"]): string {

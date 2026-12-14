@@ -10,6 +10,7 @@ import {
 import {
   SYNC_STRIP_COUNTS,
   SYNC_STRIP_KINDS,
+  type ConsoleId,
   type SyncDirection,
   type SyncScope,
   type SyncStripKind,
@@ -96,7 +97,7 @@ import { parseDumpNumber } from "./wing-value-codec.js";
  * write to a key is in flight, no write to that key is skipped.
  */
 
-export type SyncSide = "A" | "B";
+export type SyncSide = ConsoleId;
 export type SyncEdge = "A->B" | "B->A";
 export type SyncStripDirection = SyncDirection | "off";
 
