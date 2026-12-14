@@ -6,11 +6,22 @@ import { IDENTITY_CACHE_LIMIT, LruMap, MacResolver, matchProfile, normalizeMac, 
 import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
-import { POLICY_GLOBAL, POLICY_PENDING, ROUTE_IDENTIFYING, assertNever, refusedRoute, routedTo, type RouteDecision } from "./wing-bridge-route.js";
+import {
+  POLICY_GLOBAL,
+  POLICY_PENDING,
+  ROUTE_IDENTIFYING,
+  assertNever,
+  invalidRouteRefusal,
+  refusedRoute,
+  requireConfigured,
+  routedTo,
+  type RouteDecision,
+  type RoutePolicy,
+} from "./wing-bridge-route.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
-import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, unconfiguredConsoleRefusal, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
-import { errorMessage, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
+import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
+import { errorMessage, exhaustive, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
@@ -193,10 +204,10 @@ function statusProfile(route: RouteDecision): string | null | undefined {
         case "profile":
           return route.policy.id;
         default:
-          return assertNever(route.policy);
+          return assertNever(route.policy, "route policy");
       }
     default:
-      return assertNever(route);
+      return assertNever(route, "route");
   }
 }
 
@@ -615,20 +626,38 @@ export class WingBridge {
    * too while the client is being identified or is refused: its writes are refused, never let through.
    */
   policyFor(client: { address: string; userAgent?: string }, consoleId?: BridgeConsole): ClientPolicy | null {
+    // Never throws (it is read from socket handlers): anything not routed under a known policy is null.
     const route = this.decideRoute(client);
-    if (route.kind !== "routed") return null;
-    if (consoleId && route.console !== consoleId) return null;
-    const side = this.sides[route.console];
-    switch (route.policy.kind) {
+    switch (route.kind) {
+      case "identifying":
+      case "refused":
+        return null;
+      case "routed":
+        if (consoleId && route.console !== consoleId) return null;
+        return this.routedPolicy(route.console, route.policy);
+      default:
+        exhaustive(route);
+        return null;
+    }
+  }
+
+  /** The policy judging writes of a client routed to `consoleId` under `policy`; null fails closed. */
+  private routedPolicy(consoleId: BridgeConsole, policy: RoutePolicy): ClientPolicy | null {
+    // A routed decision built without a policy (plain JS, a cast) has none to read: no policy.
+    const given = policy as RoutePolicy | undefined | null;
+    const side = this.sides[consoleId];
+    switch (given?.kind) {
+      case undefined:
       case "pending":
         return null;
       case "global":
         return side.globalPolicy;
       case "profile":
         // A profile with no policy built (yet): nothing passes, never the global safes instead.
-        return side.profilePolicies.get(route.policy.id) ?? null;
+        return side.profilePolicies.get(given.id) ?? null;
       default:
-        return assertNever(route.policy);
+        exhaustive(given);
+        return null;
     }
   }
 
@@ -830,16 +859,18 @@ export class WingBridge {
 
   /** Why a native tablet not tied to a console is held: being identified, or its console is not configured. */
   private nativeRouteError(session: { address: string; userAgent: string | null }): string | null {
-    const route = this.decideRoute({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
+    const decided = this.decideRoute({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
+    // The transports' rule, from this side: a console with no endpoint refuses (A always has one here).
+    const route = requireConfigured(decided, (consoleId) => consoleId !== "B" || Boolean(this.settings?.peerHost));
     switch (route.kind) {
       case "identifying":
+      case "routed":
         return null;
       case "refused":
         return route.reason;
-      case "routed":
-        return route.console === "B" && !this.settings?.peerHost ? unconfiguredConsoleRefusal("B") : null;
       default:
-        return assertNever(route);
+        exhaustive(route);
+        return invalidRouteRefusal(route);
     }
   }
 

@@ -7,8 +7,8 @@ import { joinNodePath } from "./wing-osc-client.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { splitTopLevelAssignments } from "./wing-value-codec.js";
 import type { ConsoleId } from "./wing-config.js";
-import { requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
-import { errorMessage } from "./wing-errors.js";
+import { invalidRouteRefusal, providedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
+import { errorMessage, exhaustive } from "./wing-errors.js";
 
 export type BridgeSubscriptionMode = "/*s" | "/*S";
 
@@ -401,11 +401,9 @@ export class WingBridgeOsc {
         this.block(client, request, address, reason);
         return;
       }
-      default: {
+      default:
         // Compile-time exhaustiveness: a new request kind fails the build here.
-        const unhandled: never = request;
-        void unhandled;
-      }
+        exhaustive(request);
     }
   }
 
@@ -415,9 +413,30 @@ export class WingBridgeOsc {
    * upstream socket is closed, so nothing of the previous console reaches it any more.
    */
   private route(client: ClientState): OscConsoleId | null {
-    const asked = this.opts.routeFor?.({ address: client.address, port: client.port }) ?? routedTo("A");
+    // Without routeFor, console A; with it, only what it says: nothing it returns falls back to A.
+    const asked = this.opts.routeFor ? providedRoute(this.opts.routeFor({ address: client.address, port: client.port })) : routedTo("A");
     const route = requireConfigured(asked, (consoleId) => Boolean(this.endpoints[consoleId]));
-    const next = route.kind === "routed" ? route.console : null;
+    let next: OscConsoleId | null;
+    let refusal: string | null;
+    switch (route.kind) {
+      case "identifying":
+        next = null;
+        refusal = null;
+        break;
+      case "refused":
+        next = null;
+        refusal = route.reason;
+        break;
+      case "routed":
+        next = route.console;
+        refusal = null;
+        break;
+      default:
+        // A route of no known kind (a cast, plain JS): refused, never thrown from the socket handler.
+        exhaustive(route);
+        next = null;
+        refusal = invalidRouteRefusal(route);
+    }
     if (next !== client.console) {
       // Re-pointed, refused, or being identified (again): no console's pushes, replies or snap-back
       // reads reach it until it is routed — never the previous console's.
@@ -425,8 +444,8 @@ export class WingBridgeOsc {
       client.snapBacks.clear();
       client.console = next;
     }
-    client.routeError = route.kind === "refused" ? route.reason : null;
-    if (route.kind === "refused") this.lastError = `${client.address}:${client.port}: ${route.reason}`;
+    client.routeError = refusal;
+    if (refusal !== null) this.lastError = `${client.address}:${client.port}: ${refusal}`;
     return next;
   }
 

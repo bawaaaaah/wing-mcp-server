@@ -39,8 +39,8 @@ import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
 import type { ConsoleId } from "./wing-config.js";
-import { assertNever, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
-import { errorMessage } from "./wing-errors.js";
+import { invalidRouteRefusal, providedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
+import { errorMessage, exhaustive } from "./wing-errors.js";
 
 const METER_CHANNEL_ID = 3;
 const KEEPALIVE_MS = 5000;
@@ -1105,15 +1105,22 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
           }
           break;
         default:
-          assertNever(route);
+          // A route of no known kind (a cast, plain JS): this tablet is let go (fail closed), and the
+          // loop goes on to the next one rather than throwing out of it.
+          exhaustive(route);
+          this.noteSessionError(session, invalidRouteRefusal(route));
+          session.close();
       }
     }
   }
 
   /** The tablet's route; one to a console with no address is refused, never sent to the other console. */
   private routeOf(session: NativeSession): TransportRoute {
-    const route = this.opts.safety.routeFor?.(session.client) ?? routedTo("A");
-    return requireConfigured(route, (consoleId) => this.lanes[consoleId].endpointKey() !== null);
+    // Without routeFor, console A; with it, only what it says: nothing it returns falls back to A.
+    const { safety } = this.opts;
+    const route = safety.routeFor ? providedRoute(safety.routeFor(session.client)) : routedTo("A");
+    // A console with no lane (a cast, plain JS) is not configured either: refused, not a TypeError.
+    return requireConfigured(route, (consoleId) => (this.lanes[consoleId] as ConsoleLane | undefined)?.endpointKey() != null);
   }
 
   private accept(link: TabletLink): void {
@@ -1166,7 +1173,12 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       case "routed":
         break;
       default:
-        assertNever(route);
+        // A route of no known kind (a cast, plain JS): let go (fail closed), never thrown from the
+        // accept or retry-timer handler.
+        exhaustive(route);
+        this.noteSessionError(session, invalidRouteRefusal(route));
+        session.close();
+        return;
     }
     const lane = this.lanes[route.console];
     // Its console moved while its lane was idle: the old map says nothing about the new one.
