@@ -214,6 +214,10 @@ textarea:focus-visible {
   opacity: 0.8;
 }
 
+.button--primary:disabled[data-pending] {
+  opacity: 0.7;
+}
+
 /* Destructive confirm: the error hue, dark enough for white text in light mode (6.3:1), with dark
    ink on the lighter red in dark mode (6.1:1). */
 .button--danger {
@@ -2065,8 +2069,19 @@ label.json-schema-form__field--checkbox {
 }
 
 .scene-list__item {
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
   background: var(--bg-card);
+}
+
+/* Name and details first, then the target field and its buttons: on a phone they wrap under the name. */
+.scene-list__item > .scene-list__label {
+  flex: 1 1 12rem;
+}
+
+.scene-list__item > input {
+  flex: 1 1 9rem;
+  min-width: 0;
 }
 
 .scene-list__item--current {
@@ -4183,13 +4198,16 @@ label.json-schema-form__field--checkbox {
     --range-thumb: 28px;
   }
 
-  button,
-  select,
-  .safe-chip,
-  .stat__link,
-  .layout__nav-link,
-  input:not([type="checkbox"], [type="radio"], [type="range"]) {
-    min-height: 2.75rem;
+  /* 44px exactly (2.75rem is 41px at a 15px root), at zero specificity like the page-wide rule below. */
+  :where(
+      button,
+      select,
+      .safe-chip,
+      .stat__link,
+      .layout__nav-link,
+      input:not([type="checkbox"], [type="radio"], [type="range"])
+    ) {
+    min-height: 44px;
   }
 
   .stat__link,
@@ -4206,7 +4224,7 @@ label.json-schema-form__field--checkbox {
 
   label:has(> input[type="checkbox"]),
   label:has(> input[type="radio"]) {
-    min-height: 2.75rem;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
@@ -4215,7 +4233,7 @@ label.json-schema-form__field--checkbox {
   input[type="range"] {
     -webkit-appearance: none;
     appearance: none;
-    height: 2.75rem;
+    height: 44px;
     margin: 0;
     background: transparent;
     touch-action: none;
@@ -4943,11 +4961,16 @@ label.json-schema-form__field--checkbox {
 }
 
 /* A disabled Save is a ghost: dashed outline, no fill, faded (never the look of a live secondary button). */
-.sync-actions .button--primary[aria-disabled="true"]:not(.sync-switch) {
+.sync-actions .button--primary[aria-disabled="true"]:not(.sync-switch, [data-pending]) {
   border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--text-muted);
   opacity: 0.8;
+}
+
+/* Busy, not unavailable ("Saving…"): the primary keeps its fill, only dimmer. */
+.sync-actions .button--primary[aria-disabled="true"][data-pending] {
+  opacity: 0.7;
 }
 
 .sync-dialog .button--danger[aria-disabled="true"],
@@ -5321,6 +5344,11 @@ html {
     margin: 0;
   }
 
+  /* The empty summary line gives way to a failure: it would only squeeze the message beside the buttons. */
+  .card.sync-actions:has(.sync-bar__alert > p) .sync-bar__line:not(.sync-bar__alert) {
+    display: none;
+  }
+
   /* A failure may need 2-3 lines: the bar may then take a third of the screen and scroll inside. */
   .card.sync-actions:has(.sync-bar__alert > p) {
     max-height: 34dvh;
@@ -5648,6 +5676,7 @@ html {
 /* Deliberately smaller than a touch target: a grid of swatches / icons, a hidden file input. */
 .color-picker__swatch,
 .icon-picker__option,
+.context-menu__swatch,
 .auto-eq__file input {
   min-height: 0;
 }

@@ -740,6 +740,12 @@ export class McpGatewayServer {
         next();
         return;
       }
+      // A path with a file extension (/favicon.ico, /robots.txt, /apple-touch-icon.png) is a file that
+      // does not exist, not a dashboard route: answer 404 instead of serving index.html as HTML.
+      if (path.extname(req.path) !== "") {
+        res.status(404).type("text/plain").send("Not found");
+        return;
+      }
       res.sendFile(path.join(dashboardDistPath, "index.html"));
     });
   }
