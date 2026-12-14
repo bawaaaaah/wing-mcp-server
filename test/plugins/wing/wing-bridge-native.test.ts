@@ -278,6 +278,8 @@ describe("WingNativeProxy (tablets multiplexed onto one console connection)", ()
     // The console connection it opened is still usable by the next tablet.
     safety.broken = false;
     const b = await tablet();
+    // While anything is safe, writes wait for the node map (slow under load: never assumed ready).
+    await waitFor(() => proxy.getStatus().map.state === "ready", 3000, "node map ready");
     b.send(encodeNodeId(mock.idOf("ch/3/fdr")), encodeFloat(-30));
     await waitFor(() => mock.get("ch/3/fdr") === -30, 2000, "the next tablet is served");
   });
