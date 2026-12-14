@@ -58,16 +58,16 @@ export interface WingSyncPausedKey {
   until: string;
 }
 
-/** Why console B may have drifted (what "Needs resync" is about). Absent on older servers. */
+/** Why console B may have drifted (what "Needs resync" is about). */
 export type WingSyncResyncReason = "not-compared" | "peer-outage" | "write-failed" | "conflict" | "paused-key" | "console-replaced";
 
 export interface WingSyncStatus {
   enabled: boolean;
   master: SyncSide;
-  /** Console B may have drifted (it was unreachable while A changed). The peer's own flag is the older place for it. */
-  needsResync?: boolean;
-  /** Why a resync is needed; null when none. Absent on older servers (the hint then falls back to generic copy). */
-  resyncReason?: WingSyncResyncReason | null;
+  /** Console B may have drifted (it was unreachable while A changed). */
+  needsResync: boolean;
+  /** Why a resync is needed; null when none. */
+  resyncReason: WingSyncResyncReason | null;
   peer: {
     host: string;
     port: number;
@@ -75,19 +75,31 @@ export interface WingSyncStatus {
     lastActivityAt: string | null;
     error: string | null;
     /** Console B was unreachable while A changed: it may have drifted; run Compare, then Sync now. */
-    needsResync?: boolean;
+    needsResync: boolean;
   };
   consoleAttached: boolean;
   peerAttached: boolean;
-  counters: Record<string, number>;
+  counters: WingSyncCounters;
   lastError: WingSyncLastError | null;
-  /** Why the stored sync settings were repaired and turned off at boot. Sticky until sync is saved. Absent on older servers. */
-  configIssue?: string | null;
-  /** Keys the loop breaker paused (not synced either way until `until`). Absent on older servers. */
-  pausedKeys?: WingSyncPausedKey[];
-  /** Per console, how it answers sync's writes (not shown yet; for the first hardware test). Absent on older servers. */
-  consoles?: Record<SyncSide, WingSyncConsoleEcho>;
+  /** Why the stored sync settings were repaired and turned off at boot. Sticky until sync is saved. */
+  configIssue: string | null;
+  /** Keys the loop breaker paused (not synced either way until `until`). */
+  pausedKeys: WingSyncPausedKey[];
+  /** Per console, how it answers sync's writes (not shown yet; for the first hardware test). */
+  consoles: Record<SyncSide, WingSyncConsoleEcho>;
   strips: WingSyncStripStatus[];
+}
+
+/** Live sync's counters since it last started; mirrors WingSyncCounters in wing-sync.ts. */
+export interface WingSyncCounters {
+  changesSeen: number;
+  writes: number;
+  keysWritten: number;
+  echoesIgnored: number;
+  skippedMatching: number;
+  dropped: number;
+  conflicts: number;
+  errors: number;
 }
 
 export interface WingSyncConsoleEcho {

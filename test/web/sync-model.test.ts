@@ -433,11 +433,13 @@ describe("Sync tab model: effectiveStrips matches the server", () => {
   it("agrees with listSyncedStrips on random configs (strips, b, edges and scopes)", () => {
     let seed = 12345;
     const rand = (n: number) => {
-      // mulberry32
+      // mulberry32: a seeded generator whose low bits are not periodic, unlike a plain LCG.
+      /* eslint-disable no-bitwise */
       seed = (seed + 0x6d2b79f5) | 0;
       let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
       t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
       return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+      /* eslint-enable no-bitwise */
     };
     const pick = <T>(values: readonly T[]): T => values[rand(values.length)] as T;
     const kinds = ["ch", "aux", "bus", "main", "mtx"] as const;
