@@ -907,6 +907,8 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
   for (const showMode of [false, true]) {
     it(`P6 show mode ${showMode ? "on" : "off"}: a panic OFF whose write fails twice: refused, saying so; sync stays off in force (console B let go), the status says why; the next save of any setting saves it`, async () => {
       await withPlugin({ showMode, sync: SYNC_ON }, async ({ plugin, ctx, before, expectSaved, failNextWrite, stored }) => {
+        const peerClient = (): unknown => (plugin as unknown as { peerClient: unknown }).peerClient;
+        expect(peerClient(), "console B's client open while sync is on").to.not.equal(null);
         const disk = stored();
         failNextWrite(new Error("disk full"), 2);
         const refused = await thrownBy(showMode ? routeOffConfirmed(ctx) : routeOff(ctx));
@@ -914,6 +916,9 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
         expect((refused as Error).message).to.equal(OFF_NOT_SAVED);
         const off = await ctx.sync.status();
         expect([off.enabled, off.peerAttached, off.peer.state, off.offNotSaved], "off, console B let go").to.deep.equal([false, false, "disabled", "disk full"]);
+        // As after an OFF that was saved: nothing else uses console B (no device routed to it), so its
+        // client is closed, not left open until the next save.
+        expect(peerClient(), "console B's client closed").to.equal(null);
         expect(plugin.getConfig(), "in force: off").to.deep.equal({ ...before, sync: SYNC_ON_OFF });
         expect(stored(), "nothing written").to.equal(disk);
         await ctx.updateConfig({ bridgeName: "x" });
