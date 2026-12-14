@@ -14,8 +14,10 @@
 // at the same time as an OFF or as another save (same tick, or while the first is being saved) each
 // change what they changed, over the settings in force: a sync save or a whole plugin config made
 // before an OFF never turns sync back on (P1, P4b, show mode off too), a strip excluded while sync was
-// off does not cancel a confirmed ON (P2), two strip or settings edits both stay. Each test checks
-// the whole config saved, on disk and in force.
+// off does not cancel a confirmed ON (P2), two strip or settings edits both stay, and the OFF as
+// asked for (`{ "enabled": false }` alone, wing_sync_configure with enabled: false) turns off an ON
+// that lands first, from any path, show mode on or off (P5). Each test checks the whole config saved,
+// on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
@@ -25,7 +27,10 @@
 // (sync left on), and with confirm: true it moved console B; a sync save was the whole section as
 // its caller read it: P1 turned sync back on, P2 turned it off, the second edit undid the first; a
 // confirmed change passed when its reasons were among those confirmed: R9-R12 were saved; and the
-// plugin config route saved its body as sent, over whatever had landed meanwhile (P4b).
+// plugin config route saved its body as sent, over whatever had landed meanwhile (P4b). Before the
+// OFF as asked for was carried into the queue, an OFF was told from an edit by the settings in force
+// when it arrived: one sent while an ON was queued or being saved was an edit, saved over the ON, and
+// answered with sync on (P5).
 
 import { expect } from "chai";
 import dgram from "node:dgram";
@@ -77,12 +82,15 @@ interface Rig {
   reads: () => number;
   /** Holds the next save's write until `release()`: that save is in the queue, not in force yet. */
   holdNextWrite: () => { started: Promise<void>; release: () => void };
+  /** Makes the next save's write fail with `err`: nothing written, that save rejected. */
+  failNextWrite: (err: Error) => void;
 }
 
 /** A real plugin with no console A (host unset, nothing to connect to), its bridge on loopback. */
 async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
   let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...stored };
   let hold: { started: () => void; released: Promise<void> } | null = null;
+  let failure: Error | null = null;
   const set = async (config: unknown): Promise<void> => {
     const held = hold;
     hold = null;
@@ -90,12 +98,18 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
       held.started();
       await held.released;
     }
+    const failing = failure;
+    failure = null;
+    if (failing) throw failing;
     disk = config;
   };
   const plugin = new WingPlugin({ get: () => disk, set }, new EventBus());
   // Console B (10.0.0.2) answers nothing here: sync on only warns about it.
   const [warn, error] = [console.warn, console.error];
   console.warn = console.error = () => undefined;
+  // Every write held by the test, released before the plugin stops (stop() waits for the queue): a
+  // test failing while it holds one fails with its own message, not a timeout.
+  const releases: (() => void)[] = [];
   await plugin.start();
   try {
     let reads = 0;
@@ -121,10 +135,15 @@ async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => P
       const begun = new Promise<void>((resolve) => (started = resolve));
       const released = new Promise<void>((resolve) => (release = resolve));
       hold = { started, released };
+      releases.push(release);
       return { started: begun, release };
     };
-    await body({ plugin, ctx, before, expectSaved, sources: { bridgeRouting: () => ctx.bridge.routingGate() }, reads: () => reads, holdNextWrite });
+    const failNextWrite = (err: Error): void => {
+      failure = err;
+    };
+    await body({ plugin, ctx, before, expectSaved, sources: { bridgeRouting: () => ctx.bridge.routingGate() }, reads: () => reads, holdNextWrite, failNextWrite });
   } finally {
+    for (const release of releases) release();
     await plugin.stop();
     console.warn = warn;
     console.error = error;
@@ -566,4 +585,68 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
       expectSaved({ sync: { ...SYNC_ON, master: "B", direction: "both" } });
     });
   });
+
+  // The panic OFF, carried into the queue: PUT /sync/config with { "enabled": false } alone (the Sync
+  // tab's OFF button sends it with confirm: true) and wing_sync_configure with enabled: false turn off
+  // the settings in force when their turn comes, whatever they arrived over: an ON landing first
+  // included, from any path. Never refused, nothing else saved, never answered with sync on.
+  const routeOffConfirmed: SyncSave = (ctx) => {
+    const { config, confirm } = syncConfigFromBody(ctx, { enabled: false, confirm: true });
+    return saveSyncConfig(ctx, config, { confirm });
+  };
+  const PANIC_OFFS: { what: string; off: SyncSave }[] = [
+    { what: "PUT /sync/config { enabled: false }", off: routeOff },
+    { what: "the Sync tab's OFF (PUT /sync/config { enabled: false, confirm: true })", off: routeOffConfirmed },
+    { what: "wing_sync_configure { enabled: false }", off: toolOff },
+  ];
+  const SYNC_ON_OFF = { ...SYNC_ON, enabled: false };
+  for (const { what, off } of PANIC_OFFS) {
+    for (const showMode of [false, true]) {
+      for (const busy of [false, true]) {
+        it(`P5 show mode ${showMode ? "on" : "off"}: a confirmed sync ON, then ${what} ${busy ? "while the ON is being saved" : "in the same tick"}: the OFF lands over the ON, sync off`, async () => {
+          await withPlugin({ showMode, sync: SYNC_ON_OFF }, async ({ ctx, expectSaved, holdNextWrite }) => {
+            const write = busy ? holdNextWrite() : null;
+            const on = configureSync(ctx, { enabled: true, confirm: true });
+            await write?.started;
+            expect(ctx.getConfig().sync, "the ON is not in force yet").to.deep.equal(SYNC_ON_OFF);
+            const turningOff = off(ctx);
+            write?.release();
+            expect(await on).to.deep.equal(SYNC_ON);
+            expect(await turningOff, "resolves with the settings saved, off").to.deep.equal(SYNC_ON_OFF);
+            expectSaved({ sync: SYNC_ON_OFF });
+          });
+        });
+      }
+    }
+
+    for (const busy of [false, true]) {
+      it(`P5 show mode off: the plugin config turning sync on, then ${what} ${busy ? "while it is being saved" : "in the same tick"}: the OFF lands over it, sync off`, async () => {
+        await withPlugin({ showMode: false, sync: SYNC_ON_OFF }, async ({ plugin, ctx, before, expectSaved, holdNextWrite }) => {
+          const write = busy ? holdNextWrite() : null;
+          const put = plugin.setConfig({ ...before, sync: SYNC_ON });
+          await write?.started;
+          const turningOff = off(ctx);
+          write?.release();
+          await put;
+          expect(await turningOff, "resolves with the settings saved, off").to.deep.equal(SYNC_ON_OFF);
+          expectSaved({ sync: SYNC_ON_OFF });
+        });
+      });
+    }
+  }
+
+  for (const busy of [false, true]) {
+    it(`P5 show mode on: a panic OFF, then another ${busy ? "while the first is being saved" : "in the same tick"}: both answer sync off, nothing else saved`, async () => {
+      await withPlugin({ showMode: true, sync: SYNC_ON }, async ({ ctx, expectSaved, holdNextWrite }) => {
+        const write = busy ? holdNextWrite() : null;
+        const first = routeOffConfirmed(ctx);
+        await write?.started;
+        const second = toolOff(ctx);
+        write?.release();
+        expect(await first).to.deep.equal(SYNC_ON_OFF);
+        expect(await second).to.deep.equal(SYNC_ON_OFF);
+        expectSaved({ sync: SYNC_ON_OFF });
+      });
+    });
+  }
 });

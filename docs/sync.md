@@ -114,17 +114,20 @@ The tools and the route do not take the same shape:
   the answer is `400`) and must name every setting: `enabled`, `peerHost`, `peerOscPort`, `master`,
   `direction`, `scopes`, `syncAll` and `strips`. A body missing any of them is refused with `400`
   naming the missing fields, so a partial body can never silently reset the saved ones (for example
-  master B, `both` and custom scopes) to the defaults. The exception is a body with
-  `"enabled": false`, which is laid over the saved settings. While sync is on, it turns sync off:
-  the saved settings are turned off as they are, the peer, the scopes and the strips kept, and
-  nothing else of the body is saved (`{ "enabled": false }` alone is enough; the answer is the
-  settings saved). While sync is off, it is an edit of the settings, saved and checked like any
-  other. `confirm: true` goes in the same body (it is never stored). `peerOscPort` must be an
-  integer from 1 to 65535.
+  master B, `both` and custom scopes) to the defaults. The exceptions turn sync off.
+  `{ "enabled": false }` alone (`confirm` aside) is the OFF whatever the state when it arrives: the
+  settings in force when it applies are turned off as they are, the peer, the scopes and the
+  strips kept, an ON saved after it was sent included (the answer is the settings saved, off). Any
+  other body with `"enabled": false` is laid over the saved settings: while sync is on it turns it
+  off the same way, nothing else of the body saved; while sync is off it is an edit of the
+  settings, saved and checked like any other (see [Show mode](#show-mode) for why).
+  `confirm: true` goes in the same body (it is never stored). `peerOscPort` must be an integer
+  from 1 to 65535.
 - **`wing_sync_configure` merges.** Only the fields given change; the strips are kept. Calling it
   with no setting at all is an error (`Nothing to change: pass at least one of ...`), not a silent
-  no-op. While sync is on, `enabled: false` turns it off as above: the other fields of that call
-  are not saved.
+  no-op. `enabled: false` is the OFF whatever the state when it is sent, like
+  `{ "enabled": false }` above: the other fields of that call are not saved (the answer names
+  them; leave `enabled` out to change settings while sync stays off).
 - **`wing_sync_strip_set` merges too.** A field left out keeps its value; `b: null` goes back to
   the same index as `a` and `enabled: null` clears the flag (the strip is synced again). Both are
   `null`-able in the tool's JSON schema (`anyOf` integer/null, `type: ["boolean", "null"]`):
@@ -135,7 +138,8 @@ The tools and the route do not take the same shape:
   `PUT .../sync/config` and `wing_sync_configure` change the fields that differ from the settings
   in force when they arrived (a field sent as it was changes nothing, so a copy made before an OFF
   does not turn sync back on), `wing_sync_strip_set` changes its one strip (another strip saved
-  meanwhile is kept), and turning sync off turns off whatever is in force then.
+  meanwhile is kept), and turning sync off turns off whatever is in force then (an ON saved after
+  the OFF was sent included).
 
 ### Show mode
 
@@ -165,13 +169,18 @@ again. A save that changed nothing they read (the box map, the safes, a name) do
 
 Turning sync off is never refused, in show mode or not, confirmed or not: it turns off the sync
 settings in force when it applies (saved after it was sent included), everything else kept, and
-`PUT .../sync/config` answers the settings saved. Nothing else an OFF carries is saved: the Sync tab's
-OFF button sends its own copy of the settings, which may predate a change saved elsewhere, and saving
-that copy would move console B back where it was, under the devices routed to it. With sync already
-off, `enabled: false` turns nothing off: the body is an edit of the settings, checked and saved like
-any other. Known limit: the OFF button sends its copy with `confirm: true`, so pressed on a page that
-still shows sync on after another client turned it off and changed the settings, it saves that copy
-back, confirmed (a bare `{ "enabled": false }` from the button would not).
+`PUT .../sync/config` answers the settings saved, off. Nothing else an OFF carries is saved: a copy of
+the settings sent with it may predate a change saved elsewhere, and saving that copy would move
+console B back where it was, under the devices routed to it. `{ "enabled": false }` alone and
+`wing_sync_configure` with `enabled: false` are an OFF whatever the state when they arrive: an ON
+saved meanwhile (another client, a tool, the plugin config) is turned off too. The whole settings
+with `enabled: false` are an OFF only while sync is on as they arrive. With sync already off they
+are an edit of the settings, checked and saved like any other: they cannot be told from the Sync
+tab's Save on a page that read the settings while sync was off, `enabled: false` sent as it was,
+which must not cancel an ON confirmed and saved meanwhile. Known limit: the OFF button sends its copy
+with `confirm: true`, so pressed on a page that still shows sync on after another client turned it
+off and changed the settings, it saves that copy back, confirmed (a bare `{ "enabled": false }` from
+the button would not).
 
 ### The generic plugin config route
 

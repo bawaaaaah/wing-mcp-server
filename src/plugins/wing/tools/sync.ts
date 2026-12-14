@@ -106,7 +106,8 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
       title: "Wing: Configure two-console sync",
       description:
         "Changes the global sync settings (only the fields given; strips are kept) and persists them. Passing no field at all is an error (\"Nothing to change\"), not a no-op. " +
-        "While sync is on, `enabled: false` turns the saved settings off as they are (never refused; the other fields of that call are not saved). `master` is the " +
+        "`enabled: false` turns sync off, whatever it was when sent: the settings in force when the call applies are turned off as they are (never refused). " +
+        "The other fields of that call are not saved: to change a setting and keep sync off, leave `enabled` out. `master` is the " +
         `console (A = this server's, B = the peer) whose settings win. \`direction\`: ${DIRECTION_HELP} ` +
         "`scopes`: which sections follow (default eq, dyn, gate, filters; preamp/gain only if you add it). " +
         "`syncAll`: every channel and aux follows the globals. Per-strip exceptions: wing_sync_strip_set. " +
@@ -120,7 +121,11 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
     (input) =>
       wrapWingTool(async () => {
         const config = await configureSync(ctx, input);
-        return { content: [textResult(describeConfig(config))], structuredContent: { config } };
+        // enabled: false saves nothing else: say so, rather than let a field given with it look saved.
+        const notSaved =
+          input.enabled === false ? Object.entries(input).filter(([key, value]) => value !== undefined && key !== "enabled" && key !== "confirm").map(([key]) => key) : [];
+        const note = notSaved.length > 0 ? `\nNot saved (enabled: false only turns sync off): ${notSaved.join(", ")}. Send them without enabled to change them.` : "";
+        return { content: [textResult(describeConfig(config) + note)], structuredContent: { config } };
       }),
   );
 

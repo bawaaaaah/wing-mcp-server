@@ -59,18 +59,21 @@ const SYNC_CONFIG_REQUIRED_FIELDS: readonly string[] = Object.keys(WingSyncConfi
 
 /**
  * What PUT /sync/config saves for a request body, and whether it carries `confirm: true` (taken out
- * of the settings; anything but `true` is false). A body with `enabled: false` is laid over the saved
- * settings, so a bare `{ "enabled": false }` keeps the peer and the strips (and while sync is on,
- * saveSyncConfig only turns them off: see turnsSyncOff). Any other body replaces the whole settings
- * and must name every one (`SYNC_CONFIG_REQUIRED_FIELDS`): a missing one would silently fall back to
- * its schema default and overwrite the saved value (master B / both / custom scopes back to A /
- * toSlave / defaults). A body that is not a JSON object is refused (WingValueError).
+ * of the settings; anything but `true` is false). `{ "enabled": false }` alone (the Sync tab's OFF
+ * button) is the OFF as asked for: `{ enabled: false }`, which saveSyncConfig turns into an OFF of the
+ * settings in force when it applies, whatever they were when it arrived (see isOffAsAsked). Any other
+ * body with `enabled: false` is laid over the saved settings (while sync is on, saveSyncConfig only
+ * turns them off: see turnsSyncOff). Any other body replaces the whole settings and must name every
+ * one (`SYNC_CONFIG_REQUIRED_FIELDS`): a missing one would silently fall back to its schema default
+ * and overwrite the saved value (master B / both / custom scopes back to A / toSlave / defaults). A
+ * body that is not a JSON object is refused (WingValueError).
  */
 export function syncConfigFromBody(ctx: WingPluginContext, body: unknown): { config: unknown; confirm: boolean } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new WingValueError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
   const { confirm, ...fields } = body as Record<string, unknown>;
+  if (isOffAsAsked(fields)) return { config: { enabled: false }, confirm: confirm === true };
   if (fields.enabled === false) return { config: { ...(readSyncConfig(ctx) ?? defaultSyncConfig()), ...fields }, confirm: confirm === true };
   const missing = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => !Object.hasOwn(fields, key));
   if (missing.length > 0) {
@@ -82,11 +85,24 @@ export function syncConfigFromBody(ctx: WingPluginContext, body: unknown): { con
 }
 
 /**
- * Whether saving `candidate` turns sync off: it says `enabled: false` while the settings in force are
- * on (the panic OFF: the Sync tab's switch, `{ "enabled": false }`, wing_sync_configure with enabled
- * false). Whatever else it carries (the settings as the sender last saw them, say) is not saved: see
- * saveSyncOff. While sync is already off, `enabled: false` is no request to turn it off but an edit of
- * the settings, saved and checked like any other.
+ * Whether `candidate` is `{ enabled: false }` and nothing else: the OFF as asked for (PUT
+ * /sync/config's `{ "enabled": false }`, the Sync tab's OFF button, wing_sync_configure with enabled
+ * false), whatever the settings when it arrives. It is an OFF when its turn in the plugin's queue
+ * comes, an ON landing first included (saveSyncOff): no copy of the settings carries it as they were.
+ */
+function isOffAsAsked(candidate: unknown): boolean {
+  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) return false;
+  const keys = Object.keys(candidate);
+  return keys.length === 1 && keys[0] === "enabled" && (candidate as Record<string, unknown>).enabled === false;
+}
+
+/**
+ * Whether saving `candidate`, settings that say `enabled: false` among the others (the whole
+ * settings, or a body laid over the saved ones), turns sync off: the settings in force are on when it
+ * arrives. Whatever else it carries (the settings as the sender last saw them, say) is not saved: see
+ * saveSyncOff. While sync is already off, such settings are no request to turn it off but an edit,
+ * saved and checked like any other: they may be a copy read while sync was off, `enabled: false` sent
+ * as it was (the Sync tab's Save), which must not cancel an ON that lands first, confirmed or not.
  */
 function turnsSyncOff(ctx: WingPluginContext, candidate: unknown): boolean {
   const off = typeof candidate === "object" && candidate !== null && (candidate as Record<string, unknown>).enabled === false;
@@ -97,7 +113,7 @@ function turnsSyncOff(ctx: WingPluginContext, candidate: unknown): boolean {
  * Turns sync off: the sync settings in force when this save's turn in the plugin's queue comes,
  * turned off, everything else in them kept as it is then (the peer, the strips). Never refused, show
  * mode or not, confirmed or not: sync off carries nothing between the consoles and console B stays
- * where it is, so no gate finds anything. Resolves with the sync settings saved.
+ * where it is, so no gate finds anything. Resolves with the sync settings saved, off.
  */
 async function saveSyncOff(ctx: WingPluginContext): Promise<WingSyncConfig> {
   const off = (config: WingConfig): WingSyncConfig => ({ ...(config.sync ?? defaultSyncConfig()), enabled: false });
@@ -151,12 +167,13 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
  * Validates and persists a whole sync config: what it changes from the settings of the moment (each
  * field that differs) is laid over the settings in force when it applies, see saveSyncEdit. A field
  * sent as it was changes nothing, so a stale copy does not undo a save that lands first (enabled:
- * true sent back as it was does not turn sync back on behind an OFF). A candidate that turns sync
- * off (see turnsSyncOff) is never refused: the settings in force when it applies are turned off,
- * nothing else of it saved (saveSyncOff). Resolves with the sync settings saved.
+ * true sent back as it was does not turn sync back on behind an OFF). `{ enabled: false }` alone
+ * (isOffAsAsked), or settings with `enabled: false` while sync is on (turnsSyncOff), are an OFF,
+ * never refused: the settings in force when it applies are turned off, nothing else of the candidate
+ * saved (saveSyncOff). Resolves with the sync settings saved.
  */
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
-  if (turnsSyncOff(ctx, candidate)) return saveSyncOff(ctx);
+  if (isOffAsAsked(candidate) || turnsSyncOff(ctx, candidate)) return saveSyncOff(ctx);
   const base = readSyncConfig(ctx) ?? defaultSyncConfig();
   const next = validateSyncConfig(ctx, candidate);
   const changed = Object.fromEntries(Object.entries(next).filter(([key, value]) => !isDeepStrictEqual(value, base[key as keyof WingSyncConfig])));
@@ -230,6 +247,9 @@ export async function configureSync(ctx: WingPluginContext, input: SyncConfigure
     const names = Object.keys(SYNC_CONFIGURE_SHAPE).filter((k) => k !== "confirm");
     throw new WingValueError(`Nothing to change: pass at least one of ${names.join(", ")}.`);
   }
+  // enabled: false is the OFF, whatever the settings when it arrives: those in force when it applies
+  // turned off, nothing else saved (the other fields given are not: see the tool's description).
+  if (changes.enabled === false) return saveSyncConfig(ctx, { enabled: false });
   // The fields given that differ from the saved settings, laid over those in force when it applies.
   return saveSyncConfig(ctx, { ...(readSyncConfig(ctx) ?? defaultSyncConfig()), ...changes }, { confirm });
 }

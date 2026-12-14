@@ -116,6 +116,22 @@ describe("wing sync tools", () => {
     expect(rig.config().sync?.strips).to.deep.equal([]);
   });
 
+  it("wing_sync_configure with enabled: false turns sync off and saves nothing else, sync on or off, and says which fields it did not save", async () => {
+    const rig = makeRig();
+    const tools = captureTools(rig.ctx);
+    const call = (args: Record<string, unknown>) => tools.get("wing_sync_configure")!(args, {});
+    expect((await call({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"] })).isError).to.equal(undefined);
+    const on = rig.config().sync;
+    for (const state of ["on", "off"]) {
+      const out = await call({ enabled: false, peerHost: "10.0.0.3", syncAll: true, confirm: true });
+      expect(out.isError, state).to.equal(undefined);
+      expect(rig.config().sync, state).to.deep.equal({ ...on, enabled: false });
+      expect(out.content[0]?.text, state).to.match(/^Sync off: .*\nNot saved \(enabled: false only turns sync off\): peerHost, syncAll\. Send them without enabled to change them\.$/s);
+    }
+    const alone = await call({ enabled: false });
+    expect(alone.content[0]?.text).to.not.include("Not saved");
+  });
+
   it("wing_sync_configure with no field answers Nothing to change and saves nothing", async () => {
     const rig = makeRig();
     const tools = captureTools(rig.ctx);
