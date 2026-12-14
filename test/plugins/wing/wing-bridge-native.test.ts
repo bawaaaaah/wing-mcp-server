@@ -230,4 +230,71 @@ describe("WingNativeProxy (tablets multiplexed onto one console connection)", ()
     await waitFor(() => a.closed, 1000, "closed");
     expect(proxy.getStatus().lastError).to.match(/unknown token/);
   });
+
+  /** Channel 1 safe, with a policy lookup that throws once `broken` is set. */
+  function breakablePolicy(): NativeSafety & { broken: boolean } {
+    const inner = channelOneSafe();
+    const safety = {
+      ...inner,
+      broken: false,
+      policyFor: (...args: Parameters<NativeSafety["policyFor"]>) => {
+        if (safety.broken) throw new Error("policy store broke");
+        return inner.policyFor(...args);
+      },
+    };
+    return safety;
+  }
+
+  it("lets a routed tablet go, with the error, when its write's policy lookup throws; the others are still served", async () => {
+    const safety = breakablePolicy();
+    await setup(safety);
+    const a = await tablet();
+    const b = await tablet();
+    await waitFor(() => proxy.getStatus().map.state === "ready");
+    safety.broken = true;
+    a.send(encodeNodeId(mock.idOf("ch/2/fdr")), encodeFloat(-20));
+    await waitFor(() => a.closed, 2000, "the tablet whose write could not be judged is closed");
+    expect(proxy.getStatus().lastError).to.match(/policy store broke/);
+    expect(mock.get("ch/2/fdr")).to.not.equal(-20);
+    safety.broken = false;
+    b.send(encodeNodeId(mock.idOf("ch/2/fdr")), [TOKEN_DATA_REQUEST]);
+    await waitFor(() => b.count("end") === 1, 2000, "the other tablet is still served");
+    expect(b.closed).to.equal(false);
+    expect(proxy.getStatus().sessions).to.have.lengthOf(1);
+  });
+
+  it("lets a tablet go when the policy lookup throws while what it sent before routing is played", async () => {
+    const safety = breakablePolicy();
+    let identified = false;
+    await setup({ ...safety, routeFor: () => (identified ? { kind: "routed", console: "A" } : { kind: "identifying" }) });
+    const a = await tablet();
+    a.send(encodeNodeId(mock.idOf("ch/2/fdr")), encodeFloat(-20));
+    await sleep(50);
+    safety.broken = true;
+    identified = true;
+    await waitFor(() => a.closed, 2000, "the tablet is closed");
+    expect(proxy.getStatus().lastError).to.match(/policy store broke/);
+    expect(mock.get("ch/2/fdr")).to.not.equal(-20);
+    // The console connection it opened is still usable by the next tablet.
+    safety.broken = false;
+    const b = await tablet();
+    b.send(encodeNodeId(mock.idOf("ch/3/fdr")), encodeFloat(-30));
+    await waitFor(() => mock.get("ch/3/fdr") === -30, 2000, "the next tablet is served");
+  });
+
+  it("does not re-arm a closed tablet's idle timer when data arrives after it was closed", async () => {
+    await setup(channelOneSafe(false), {}, {});
+    const a = await tablet();
+    type Internals = { lastActiveAt: number; idleTimer: NodeJS.Timeout | null; close(): void; onData(chunk: Buffer): void };
+    const [s] = [...(proxy as unknown as { sessions: Set<Internals> }).sessions];
+    if (!s) throw new Error("no session");
+    s.close();
+    const timer = s.idleTimer;
+    const lastActiveAt = s.lastActiveAt;
+    await sleep(5);
+    s.onData(Buffer.from([0]));
+    expect(s.idleTimer).to.equal(timer);
+    expect(s.lastActiveAt).to.equal(lastActiveAt);
+    await waitFor(() => a.closed, 1000, "the tablet's link closed");
+  });
 });

@@ -762,8 +762,9 @@ class NativeSession {
   }
 
   private onData(chunk: Buffer): void {
-    this.touch();
+    // A closed tablet's late data must not re-arm its idle timer.
     if (this.closed) return;
+    this.touch();
     if (!this.lane) {
       this.unroutedBytes += chunk.length;
       if (this.unroutedBytes > MAX_UNROUTED_BYTES) {
@@ -777,17 +778,26 @@ class NativeSession {
     this.feed(chunk);
   }
 
+  /**
+   * Plays `chunk` through the proxy. Never throws (it runs in the socket's data handler, and in
+   * route()): a token that cannot be handled (a policy lookup that throws) lets this tablet go.
+   */
   private feed(chunk: Buffer): void {
-    this.demuxer.feed(chunk, (ch, byte) => {
-      if (this.closed) return;
-      if (ch === CONTROL_CHANNEL_ID) {
-        this.tokenizer.feedByte(byte, (token) => this.proxy.handleToken(this, token));
-      } else if (ch === METER_CHANNEL_ID) {
-        this.meters ??= this.proxy.createMeters(this);
-        this.meters?.feedByte(byte);
-      }
-      // Other channels are not used by the console (spec: n/u) — dropped.
-    });
+    try {
+      this.demuxer.feed(chunk, (ch, byte) => {
+        if (this.closed) return;
+        if (ch === CONTROL_CHANNEL_ID) {
+          this.tokenizer.feedByte(byte, (token) => this.proxy.handleToken(this, token));
+        } else if (ch === METER_CHANNEL_ID) {
+          this.meters ??= this.proxy.createMeters(this);
+          this.meters?.feedByte(byte);
+        }
+        // Other channels are not used by the console (spec: n/u) — dropped.
+      });
+    } catch (err) {
+      this.proxy.noteSessionError(this, `could not be handled: ${errorMessage(err)}`);
+      this.close();
+    }
   }
 
   /** Sends logical control-channel bytes to the tablet. */
@@ -1551,8 +1561,8 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     lane.add(session);
     // Opening first: what the tablet sent meanwhile (played now) waits for it, briefly (see write()).
     const opening = lane.upstream.connect();
-    session.route(lane);
-    opening.then(
+    // Handled before anything of the tablet is played: whatever route() does, never unhandled.
+    void opening.then(
       () => {
         this.emit("connected", lane.consoleId);
         void lane.ensureMap();
@@ -1567,6 +1577,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
         session.close();
       },
     );
+    session.route(lane);
   }
 
   /** @internal A tablet refused or let go for a reason the operator should see. */
