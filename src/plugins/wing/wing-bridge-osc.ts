@@ -7,7 +7,7 @@ import { crowdVictim, IDENTITY_CACHE_LIMIT, LruMap } from "./wing-bridge-identit
 import { joinNodePath } from "./wing-osc-client.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
-import { splitTopLevelAssignments } from "./wing-value-codec.js";
+import { resolveFlatAssignments, splitTopLevelAssignments } from "./wing-value-codec.js";
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
@@ -137,9 +137,11 @@ export type OscRequestKind =
 
 const READ_ARGS = new Set(["*", "?", "#"]);
 
-/** A bulk-set longer than this, or with more pairs, is not split up: it is judged as one write nobody can place. */
-export const MAX_BULK_TEXT = 4096;
-export const MAX_BULK_PAIRS = 128;
+/**
+ * A bulk-set with more pairs than this is not split up: it is judged as one write nobody can place
+ * (refused while anything is restricted). A whole channel's dump is about 280 pairs.
+ */
+export const MAX_BULK_PAIRS = 2048;
 
 /**
  * Sorts a client message into what the bridge must do with it. A bulk-set is a single string
@@ -160,22 +162,24 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
   if (isString(args[0])) {
     const text = String(args[0]?.value);
     if (READ_ARGS.has(text)) return { kind: "read" };
-    if (text.length > MAX_BULK_TEXT && text.includes("=")) return { kind: "write", paths: [address], bulk: true, unresolved: true };
     const pairs = splitTopLevelAssignments(text).filter((pair) => pair.trim().length > 0);
     // Judged as a bulk-set as soon as ANY pair assigns: the console may apply the pairs that do even
     // when others don't parse, so "ch.5.fdr=-144,x" must not pass as a plain write to `address`.
     const assignments = pairs.filter((pair) => pair.includes("="));
     if (assignments.length > MAX_BULK_PAIRS) return { kind: "write", paths: [address], bulk: true, unresolved: true };
     if (assignments.length > 0) {
-      // A pair with no "=", or a key that is not a plain node path, cannot be placed: fail closed.
-      let unplaceable = assignments.length !== pairs.length;
-      const paths = assignments.map((pair) => {
-        const key = pair.slice(0, pair.indexOf("=")).trim();
-        if (key.startsWith(".") || !BULK_KEY.test(key)) unplaceable = true;
+      // Each key as the console resolves it: from the context the keys before it built (after
+      // `ch.1.mute=0`, `send.3.lvl` is /ch/1/send/3/lvl), never joined to `address` on its own.
+      const resolved = resolveFlatAssignments(text);
+      // A pair with no "=", or a key with no segment, cannot be placed: fail closed.
+      let unplaceable = assignments.length !== pairs.length || resolved.length !== assignments.length;
+      const paths = resolved.map(({ key, path, value, poppedPastStart }) => {
+        // A key that is not a plain node path, or that pops past `address`: fail closed.
+        if (poppedPastStart || !BULK_KEY.test(key)) unplaceable = true;
         // A quote that does not wrap the whole value, a backslash, or a separator outside quotes: the
         // console may split the text elsewhere than the bridge did, and apply pairs it never saw.
-        if (!bulkValuePlaceable(pair.slice(pair.indexOf("=") + 1).trim())) unplaceable = true;
-        return joinNodePath(address, key.replace(/^\.+/, ""));
+        if (!bulkValuePlaceable(value)) unplaceable = true;
+        return joinNodePath(address, path.join("."));
       });
       return { kind: "write", paths, bulk: true, unresolved: unresolved || unplaceable };
     }
@@ -186,13 +190,14 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
 /**
  * True when a bulk-set `value` can only be read one way: no backslash (whether the console honours
  * `\'` is not known), and either one single-quoted string with no quote inside (`'a,b c;d'`) or an
- * unquoted value of printable ASCII with no space or `;` (`-90`, `MX2`): a space, a control character
- * or a `;` the console might take as a pair separator. Not `a'b`, `'ab`, `'a'b'`, `0 ch.5.fdr=-90`,
+ * unquoted value of printable ASCII with no space, `;` or `=` (`-90`, `MX2`): a space, a control
+ * character, a `;` or an `=` the console might take as a pair separator (it splits an unquoted
+ * value on `=`, see encodeBulkSetValue). Not `a'b`, `'ab`, `'a'b'`, `0 ch.5.fdr=-90`,
  * `0\u001bch.5.fdr=-90`, nor anything with a double quote.
  */
 function bulkValuePlaceable(value: string): boolean {
   if (value.includes("\\")) return false;
-  if (!value.includes("'") && !value.includes('"')) return /^[\x21-\x3a\x3c-\x7e]*$/.test(value);
+  if (!value.includes("'") && !value.includes('"')) return /^[\x21-\x3a\x3c\x3e-\x7e]*$/.test(value);
   if (value.includes('"') || value.length < 2 || !value.startsWith("'") || !value.endsWith("'")) return false;
   return !value.slice(1, -1).includes("'");
 }
@@ -218,14 +223,14 @@ const STRIP_COUNTS = new Map([
  * Why `segment` (its `$` stripped, `parent` the one before it, both lower case) is not a plain index:
  * a segment that starts with a digit or `-` must be 1 to 3 digits (`5`, `05`), not `5a`, `-5`, `0x5`,
  * `3-` or `4294967299`, which the console may read as another index than the rules did. The only
- * other forms are the catalog's: an EQ band (`eq/1g`, `eq/6q`), a dynamics band leaf (`dyn/1-thr`),
+ * other forms are the console's: an EQ band (`eq/1g`, `peq/3f`), a dynamics band leaf (`dyn/1-thr`, `gate/1-thr`),
  * and a matrix send `MX1`..`MX8` (not `MX`, `MX9` nor `MX1a`).
  */
 function indexIssue(core: string, parent: string): string | null {
   if (/^[0-9-]/.test(core)) {
     if (/^\d{1,3}$/.test(core)) return null;
-    if (parent === "eq" && /^\d{1,2}[fgq]$/.test(core)) return null;
-    if (parent === "dyn" && /^\d{1,2}-[a-z]+$/.test(core)) return null;
+    if ((parent === "eq" || parent === "peq") && /^\d{1,2}[fgq]$/.test(core)) return null;
+    if ((parent === "dyn" || parent === "gate") && /^\d{1,2}-[a-z]+$/.test(core)) return null;
     return "is not a number";
   }
   if (/^mx(?![a-z])/.test(core)) {
@@ -256,7 +261,7 @@ export function strictAddressIssue(path: string): string | null {
   return null;
 }
 
-/** A bulk-set key the bridge can place: `fdr`, `$fdr`, `ch.5.fdr`, `send.MX1.lvl` (relative `..` keys are flagged apart). */
+/** A bulk-set key the bridge can place: `fdr`, `$fdr`, `ch.5.fdr`, `send.MX1.lvl`, `.conn.grp` (a pop past the start is flagged apart). */
 const BULK_KEY = /^\.*[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/;
 
 /** True when `path` names the console's root node (`/`, `//`, `/%9000/`...). */

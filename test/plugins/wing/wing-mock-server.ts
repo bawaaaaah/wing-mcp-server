@@ -439,6 +439,10 @@ export class WingMockServer {
     // Like the real console (verified on a WING Rack, fw 3.1.1, 2026-10-28, for NODE NOT FOUND): a
     // bulk-set is applied key by key, so the keys before the one it rejects stay applied and the
     // error ack is all the client hears.
+    // Like the real console, keys are context-relative: each key's segments but the last become the
+    // context the next key starts from, and N leading dots pop N segments off it first (after
+    // `ch.1.mute=0`, `send.3.lvl` is ch/1/send/3/lvl). A pop past the base node finds no node.
+    const context: string[] = [];
     for (const assignment of assignments) {
       const eqIdx = assignment.indexOf("=");
       if (eqIdx < 0) {
@@ -447,7 +451,15 @@ export class WingMockServer {
       }
       const key = assignment.slice(0, eqIdx).trim();
       const rawValue = assignment.slice(eqIdx + 1).trim();
-      const path = prefix + key.replace(/\./g, "/");
+      const dots = /^\.*/.exec(key)?.[0].length ?? 0;
+      const segments = key.slice(dots).split(".");
+      if (dots > context.length) {
+        this.reply(ackAddress, [{ type: "s", value: "NODE NOT FOUND" }], info);
+        return;
+      }
+      context.length -= dots;
+      context.push(...segments.slice(0, -1));
+      const path = prefix + [...context, segments[segments.length - 1]].join("/");
       const node = this.nodes.get(path);
 
       if (!node) {

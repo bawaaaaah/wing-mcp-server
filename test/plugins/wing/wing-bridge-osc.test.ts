@@ -69,7 +69,8 @@ describe("classifyOscRequest", () => {
     expect(classifyOscRequest("/ch/1/name", [{ type: "s", value: "Kick" }])).to.deep.include({ kind: "write", paths: ["/ch/1/name"] });
     expect(classifyOscRequest("/ch/1", [{ type: "s", value: "fdr=0,eq.on=1,tags='#D1,#M1'" }])).to.deep.equal({
       kind: "write",
-      paths: ["/ch/1/fdr", "/ch/1/eq/on", "/ch/1/tags"],
+      // After `eq.on`, the context is `eq`: a plain `tags` is the console's /ch/1/eq/tags.
+      paths: ["/ch/1/fdr", "/ch/1/eq/on", "/ch/1/eq/tags"],
       bulk: true,
       unresolved: false,
     });
@@ -89,7 +90,7 @@ describe("classifyOscRequest", () => {
     // A key that is no plain node path cannot be placed.
     expect(classifyOscRequest("/", [{ type: "s", value: "'ch.5.fdr'=0" }])).to.deep.include({ bulk: true, unresolved: true });
     expect(classifyOscRequest("/", [{ type: "s", value: "=0" }])).to.deep.include({ bulk: true, unresolved: true });
-    expect(classifyOscRequest("/", [{ type: "s", value: "ch.5.fdr=0,bus.1.$mute=1" }])).to.deep.equal({
+    expect(classifyOscRequest("/", [{ type: "s", value: "ch.5.fdr=0,..bus.1.$mute=1" }])).to.deep.equal({
       kind: "write",
       paths: ["/ch/5/fdr", "/bus/1/$mute"],
       bulk: true,
@@ -276,6 +277,20 @@ describe("WingBridgeOsc (against the mock console)", () => {
     } finally {
       await capped.close();
     }
+  });
+
+  it("judges a bulk-set's context-relative keys where the console applies them", async () => {
+    rules = buildSafeRules({ ...emptyBridgeSafes(), bus: [1] }, () => ({ main: null, alt: null }));
+    // The console reads `send.1.lvl` after `ch.1.mute` as /ch/1/send/1/lvl: bus 1's incoming send.
+    appA.send(bridge.port, "/", [{ type: "s", value: "ch.1.mute=0,send.1.lvl=-144" }]);
+    await sleep(80);
+    expect(mock.getParam("/ch/1/send/1/lvl")).to.equal(-10);
+    expect(blocked.map((b) => b.path)).to.deep.equal(["/ch/1/mute, /ch/1/send/1/lvl"]);
+    // Nothing safe: forwarded, and applied where the bridge judged it.
+    rules = buildSafeRules(emptyBridgeSafes(), () => undefined);
+    appA.send(bridge.port, "/", [{ type: "s", value: "ch.1.mute=0,send.1.lvl=-20" }]);
+    await sleep(80);
+    expect(mock.getParam("/ch/1/send/1/lvl")).to.equal(-20);
   });
 
   it("refuses node-id writes while anything is safe", async () => {

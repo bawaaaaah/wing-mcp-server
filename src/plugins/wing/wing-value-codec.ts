@@ -272,6 +272,44 @@ export function splitTopLevelAssignments(raw: string): string[] {
  */
 export function parseFlatAssignmentString(raw: string): Record<string, string | number> {
   const result: Record<string, string | number> = {};
+
+  for (const { path, value: rawValue } of resolveFlatAssignments(raw)) {
+    let value = rawValue;
+    const quoted = value.length >= 2 && value.startsWith("'") && value.endsWith("'");
+    if (quoted) {
+      // Verified against real hardware: the console escapes a quote inside a quoted value as `\'`
+      // (`name='L\'orgue'`), and writes any other backslash through as-is.
+      value = value.slice(1, -1).replace(/\\'/g, "'");
+    }
+    // A quoted value is a string even when it looks numeric: a name of "12" must stay "12".
+    const looksNumeric = !quoted && /^-?\d+(\.\d+)?$/.test(value);
+    result[path.join(".")] = looksNumeric ? Number(value) : value;
+  }
+
+  return result;
+}
+
+/** One `key=value` pair of a flat assignment string, its key resolved (see resolveFlatAssignments). */
+export interface FlatAssignment {
+  /** The key as written, leading dots included. */
+  key: string;
+  /** Segments from the node the string belongs to: the context the pairs before built, then the key's own. */
+  path: string[];
+  /** The value as written (trimmed, quotes kept). */
+  value: string;
+  /** The key pops more segments than the pairs before it built: past the node the string belongs to. */
+  poppedPastStart: boolean;
+}
+
+/**
+ * The pairs of a flat assignment string with each key resolved the way the console reads them, in
+ * a dump and in a bulk-set alike (see parseFlatAssignmentString): N leading dots pop N segments off
+ * the context the preceding pairs built, every segment but the last becomes the new context. So
+ * after `ch.1.mute=0`, `send.3.lvl` is `ch.1.send.3.lvl`. A pair without "=" or a key with no
+ * segment is skipped, as parseFlatAssignmentString skips it.
+ */
+export function resolveFlatAssignments(raw: string): FlatAssignment[] {
+  const assignments: FlatAssignment[] = [];
   const contextStack: string[] = [];
 
   for (const pair of splitTopLevelAssignments(raw)) {
@@ -285,13 +323,7 @@ export function parseFlatAssignmentString(raw: string): Record<string, string | 
     }
 
     const rawKey = trimmedPair.slice(0, eqIdx).trim();
-    let rawValue = trimmedPair.slice(eqIdx + 1).trim();
-    const quoted = rawValue.length >= 2 && rawValue.startsWith("'") && rawValue.endsWith("'");
-    if (quoted) {
-      // Verified against real hardware: the console escapes a quote inside a quoted value as `\'`
-      // (`name='L\'orgue'`), and writes any other backslash through as-is.
-      rawValue = rawValue.slice(1, -1).replace(/\\'/g, "'");
-    }
+    const rawValue = trimmedPair.slice(eqIdx + 1).trim();
 
     let dotCount = 0;
     while (dotCount < rawKey.length && rawKey[dotCount] === ".") {
@@ -305,19 +337,17 @@ export function parseFlatAssignmentString(raw: string): Record<string, string | 
       continue;
     }
 
+    const poppedPastStart = dotCount > contextStack.length;
     if (dotCount > 0) {
       contextStack.length = Math.max(0, contextStack.length - dotCount);
     }
-    const leaf = segments[segments.length - 1];
+    const leaf = segments[segments.length - 1] as string;
     contextStack.push(...segments.slice(0, -1));
 
-    const fullPath = [...contextStack, leaf].join(".");
-    // A quoted value is a string even when it looks numeric: a name of "12" must stay "12".
-    const looksNumeric = !quoted && /^-?\d+(\.\d+)?$/.test(rawValue);
-    result[fullPath] = looksNumeric ? Number(rawValue) : rawValue;
+    assignments.push({ key: rawKey, path: [...contextStack, leaf], value: rawValue, poppedPastStart });
   }
 
-  return result;
+  return assignments;
 }
 
 /**

@@ -7,6 +7,7 @@ import { WING_PARAM_CATALOG } from "../../../src/plugins/wing/wing-param-catalog
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "../../../src/plugins/wing/wing-node-paths.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { BridgeProfileSchema, emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
+import { REAL_CHANNEL_DUMP } from "./wing-channel-dump.fixture.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const noSources = () => ({ main: null, alt: null });
@@ -103,7 +104,7 @@ describe("WingBridgeOsc strict addresses while anything is restricted", () => {
     // A last backslash escapes the closing quote: the string never closes.
     expect(bulk("ch.1.name='ab\\'")).to.deep.include({ unresolved: true });
     // Whole quoted values are placed as before.
-    expect(bulk("ch.1.name='a,b',ch.1.fdr=0")).to.deep.equal({ kind: "write", paths: ["/ch/1/name", "/ch/1/fdr"], bulk: true, unresolved: false });
+    expect(bulk("ch.1.name='a,b',fdr=0")).to.deep.equal({ kind: "write", paths: ["/ch/1/name", "/ch/1/fdr"], bulk: true, unresolved: false });
     expect(bulk("ch.1.name='a b;c'")).to.deep.include({ unresolved: false });
   });
 
@@ -208,19 +209,10 @@ describe("WingBridgeOsc strict addresses: every index, every spelling", () => {
 
   it("takes a control character in an unquoted bulk value as unplaceable", () => {
     const bulk = (text: string) => classifyOscRequest("/", [{ type: "s", value: text }]);
-    for (const text of ["ch.1.name=a\u0000b", "ch.1.fdr=-90\u007f", "ch.1.fdr=0\u001bch.5.fdr=-90", "ch.1.name=S\u00e4ng"]) {
+    for (const text of ["ch.1.name=a=b", "bus.1.fdr=0|ch.5.fdr=-90", "ch.1.name=a\u0000b", "ch.1.fdr=-90\u007f", "ch.1.fdr=0\u001bch.5.fdr=-90", "ch.1.name=S\u00e4ng"]) {
       expect(bulk(text), JSON.stringify(text)).to.deep.include({ unresolved: true });
     }
     expect(bulk("ch.1.name='S\u00e4ng'")).to.deep.include({ unresolved: false });
-  });
-
-  it("does not split a bulk-set of more than 4 KB or 128 pairs: unplaceable, judged as one write", () => {
-    const many = Array.from({ length: 200 }, (_, i) => `ch.${(i % 40) + 1}.fdr=0`).join(",");
-    expect(classifyOscRequest("/", [{ type: "s", value: many }])).to.deep.equal({ kind: "write", paths: ["/"], bulk: true, unresolved: true });
-    const long = `ch.1.name='${"x".repeat(5000)}'`;
-    expect(classifyOscRequest("/", [{ type: "s", value: long }])).to.deep.equal({ kind: "write", paths: ["/"], bulk: true, unresolved: true });
-    const fine = Array.from({ length: 128 }, (_, i) => `ch.${(i % 40) + 1}.fdr=0`).join(",");
-    expect(classifyOscRequest("/", [{ type: "s", value: fine }])).to.deep.include({ unresolved: false });
   });
 
   it("keeps a refused bulk-set's logged path list short", async () => {
@@ -241,7 +233,7 @@ describe("WingBridgeOsc strict addresses: every index, every spelling", () => {
     const app = dgram.createSocket("udp4");
     await new Promise<void>((resolve) => app.bind(0, "127.0.0.1", () => resolve()));
     try {
-      const text = Array.from({ length: 100 }, (_, i) => `ch.${(i % 40) + 1}.fdr=0`).join(",");
+      const text = ["ch.1.fdr=0", ...Array.from({ length: 99 }, (_, i) => `.${(i % 40) + 1}.fdr=0`)].join(",");
       app.send(Buffer.from(osc.writeMessage({ address: "/", args: [{ type: "s", value: text }] }, { metadata: true })), bridge.port, "127.0.0.1");
       await sleep(150);
       expect(blocked).to.have.length(1);
@@ -252,5 +244,75 @@ describe("WingBridgeOsc strict addresses: every index, every spelling", () => {
       await bridge.close();
       consoleSock.close();
     }
+  });
+});
+
+describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-relative)", () => {
+  const paths = (address: string, text: string) => classifyOscRequest(address, [{ type: "s", value: text }]);
+  function blacklist(safes: Partial<ReturnType<typeof emptyBridgeSafes>>): ClientPolicy {
+    return buildGlobalPolicy({ ...emptyBridgeSafes(), ...safes }, noSources, { protectGlobal: true, mode: "blacklist" });
+  }
+  const bulk = (text: string): OscArgument[] => [{ type: "s", value: text }];
+
+  it("resolves each key from the context the keys before it built, pops included", () => {
+    expect(paths("/", "ch.1.mute=0,send.3.lvl=-144,on=0")).to.deep.equal({
+      kind: "write",
+      paths: ["/ch/1/mute", "/ch/1/send/3/lvl", "/ch/1/send/3/on"],
+      bulk: true,
+      unresolved: false,
+    });
+    expect(paths("/", "bus.1.mute=0,send.MX2.lvl=-144")).to.deep.include({ paths: ["/bus/1/mute", "/bus/1/send/MX2/lvl"] });
+    expect(paths("/bus/4", "preins.on=1,ins=FX1")).to.deep.include({ paths: ["/bus/4/preins/on", "/bus/4/preins/ins"] });
+    expect(paths("/", "io.altsw=0,in.LCL.5.g=45")).to.deep.include({ paths: ["/io/altsw", "/io/in/LCL/5/g"] });
+    expect(paths("/ch/1", "in.set.trim=0,.conn.grp=A,..fdr=0")).to.deep.include({ paths: ["/ch/1/in/set/trim", "/ch/1/in/conn/grp", "/ch/1/fdr"], unresolved: false });
+    expect(paths("/ch/1", "eq.on=1,1g=3")).to.deep.include({ paths: ["/ch/1/eq/on", "/ch/1/eq/1g"], unresolved: false });
+  });
+
+  it("cannot place a pop past the node the bulk-set was sent to", () => {
+    expect(paths("/ch/1", "fdr=0,.mute=1")).to.deep.include({ unresolved: true });
+    expect(paths("/ch/1", "eq.on=1,..mute=1")).to.deep.include({ unresolved: true });
+    expect(paths("/ch/1", "eq.on=1,.mute=1")).to.deep.include({ paths: ["/ch/1/eq/on", "/ch/1/mute"], unresolved: false });
+  });
+
+  it("refuses a context-relative key that lands on a safe strip or an allow profile's deny", async () => {
+    const safe = blacklist({ bus: [3], mtx: [2] });
+    expect(await writesForwarded(safe, ["/"], bulk("ch.1.mute=0,send.3.lvl=-144,on=0"))).to.deep.equal([]);
+    expect(await writesForwarded(safe, ["/"], bulk("bus.1.mute=0,send.MX2.lvl=-144"))).to.deep.equal([]);
+    expect(await writesForwarded(allowBus3(), ["/bus/3"], bulk("preins.on=1,ins=FX1"))).to.deep.equal([]);
+    expect(await writesForwarded(allowBus3(), ["/bus/3"], bulk("fdr=0"))).to.deep.equal(["/bus/3"]);
+    // The compact form the console itself writes passes on a strip that is not safe.
+    expect(await writesForwarded(blacklistCh5(), ["/ch/1"], bulk("eq.on=1,1g=3"))).to.deep.equal(["/ch/1"]);
+    expect(await writesForwarded(blacklistCh5(), ["/"], bulk("ch.1.mute=0,.5.fdr=-90"))).to.deep.equal([]);
+  });
+
+  it("passes a whole real channel dump pasted onto a strip that is not safe (more than 128 pairs), refuses it onto a safe one", async () => {
+    const request = paths("/ch/1", REAL_CHANNEL_DUMP);
+    expect(request).to.deep.include({ kind: "write", bulk: true, unresolved: false });
+    const resolved = request.kind === "write" ? request.paths : [];
+    expect(resolved.length).to.be.above(128);
+    expect(resolved).to.include.members(["/ch/1/in/conn/grp", "/ch/1/peq/3f", "/ch/1/gate/thr", "/ch/1/send/MX8/pan", "/ch/1/tapwid", "/ch/1/postins/ins", "/ch/1/tags"]);
+    for (const path of resolved) expect(strictAddressIssue(path), path).to.equal(null);
+    expect(await writesForwarded(blacklistCh5(), ["/ch/1"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal(["/ch/1"]);
+    expect(await writesForwarded(blacklistCh5(), ["/ch/5"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal([]);
+  });
+
+  it("does not split a bulk-set of more than 2048 pairs: judged as one write nobody can place", () => {
+    const huge = Array.from({ length: 2049 }, () => "fdr=0").join(",");
+    expect(paths("/ch/1", huge)).to.deep.equal({ kind: "write", paths: ["/ch/1"], bulk: true, unresolved: true });
+    const fine = Array.from({ length: 2048 }, () => "fdr=0").join(",");
+    expect(paths("/ch/1", fine)).to.deep.include({ unresolved: false });
+  });
+});
+
+describe("WingBridgeOsc strict addresses: band leaves under every parent that has them", () => {
+  it("passes digit-led EQ and dynamics band leaves under eq/peq and dyn/gate, nowhere else", async () => {
+    for (const path of ["/ch/1/peq/1g", "/ch/1/peq/3f", "/ch/1/peq/2q", "/aux/1/peq/1g", "/bus/1/peq/1g", "/main/1/peq/3q", "/ch/1/gate/1-thr", "/ch/1/dyn/2-thr", "/bus/1/eq/8q"]) {
+      expect(strictAddressIssue(path), path).to.equal(null);
+    }
+    for (const path of ["/ch/1/1-thr", "/ch/1/eq/1-thr", "/ch/1/peq/1-thr", "/ch/1/flt/1-thr", "/ch/1/gate/1g", "/ch/1/dynxo/1g", "/ch/1/send/1-thr"]) {
+      expect(strictAddressIssue(path), path).to.not.equal(null);
+    }
+    expect(await writesForwarded(blacklistCh5(), ["/ch/1"], [{ type: "s", value: "peq.1g=3" }])).to.deep.equal(["/ch/1"]);
+    expect(await writesForwarded(blacklistCh5(), ["/ch/1/peq/1g", "/ch/1/gate/1-thr"])).to.deep.equal(["/ch/1/peq/1g", "/ch/1/gate/1-thr"]);
   });
 });
