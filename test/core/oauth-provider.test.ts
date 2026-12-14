@@ -275,6 +275,30 @@ describe("WingOAuthProvider", () => {
       }
     });
 
+    it("a revoked client whose tokens' write fails is forgotten too: both are in force at once, and neither comes back", async () => {
+      await provider.close();
+      provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [30] });
+      const client = await provider.clientsStore.registerClient(clientInfo("cut-off"));
+      const tokens = await grant(client);
+      const failing = failRenames(renames(1));
+      try {
+        expect(await rejection(provider.revokeClient("cut-off"))).to.be.instanceOf(Error);
+      } finally {
+        failing.restore();
+      }
+      expect(provider.clientsStore.peekClient("cut-off"), "forgotten at once").to.equal(undefined);
+      expect(await rejection(provider.verifyAccessToken(tokens.access_token)), "in force at once").to.be.instanceOf(InvalidTokenError);
+
+      await onDisk((server) => !("cut-off" in (server.oauthClients ?? {})) && server.oauthTokens?.length === 0);
+      const reloaded = await reloadedProvider();
+      try {
+        expect(reloaded.clientsStore.peekClient("cut-off")).to.equal(undefined);
+        expect(await rejection(reloaded.exchangeRefreshToken(client, tokens.refresh_token as string))).to.be.instanceOf(InvalidGrantError);
+      } finally {
+        await reloaded.close();
+      }
+    });
+
     it("close() called while the revocation's write is still in flight waits for it, and tries it again when it fails", async () => {
       await provider.close();
       provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [10_000] });

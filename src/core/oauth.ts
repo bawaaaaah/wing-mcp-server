@@ -543,11 +543,17 @@ export class WingOAuthProvider implements OAuthServerProvider {
     });
   }
 
-  /** Forgets the client and every token it holds; it has to register and be approved again. */
+  /**
+   * Forgets the client and every token it holds; it has to register and be approved again. Both at
+   * once, each written whole: one whose write fails does not keep the other from being in force (and
+   * tried again until it lands); the first failure is thrown.
+   */
   async revokeClient(clientId: string): Promise<boolean> {
     this.forgetInFlight(clientId);
-    await this.tokens.revokeClient(clientId);
-    return this.clientsStore.remove(clientId);
+    const [tokens, registration] = await Promise.allSettled([this.tokens.revokeClient(clientId), this.clientsStore.remove(clientId)]);
+    if (tokens.status === "rejected") throw tokens.reason;
+    if (registration.status === "rejected") throw registration.reason;
+    return registration.value;
   }
 
   resolvePending(requestId: string): PendingAuthorization | undefined {
