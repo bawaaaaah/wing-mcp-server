@@ -2,12 +2,11 @@
 // them through the plugin config (validated by WingSyncConfigSchema) and running an initial sync.
 // None of this touches wing-sync.ts's logic; the engine is reached only through `ctx.sync`.
 
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SYNC_STRIP_COUNTS, SYNC_STRIP_KINDS, WingSyncConfigSchema, WingSyncStripSchema, defaultSyncConfig, peerHostFormatProblem, syncPeerHostClash } from "./wing-config.js";
 import type { WingConfig, WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
-import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
+import type { WingPluginContext } from "./wing-plugin.js";
 import { clearConfigChange } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
@@ -59,12 +58,12 @@ const SYNC_CONFIG_REQUIRED_FIELDS: readonly string[] = Object.keys(WingSyncConfi
 
 /**
  * What PUT /sync/config saves for a request body, and whether it carries `confirm: true` (taken out
- * of the settings; anything but `true` is false). A body turning sync off (`enabled: false`) is laid
- * over the saved settings, so a bare `{ "enabled": false }` panic-off keeps the peer and the strips.
- * Any other body replaces the whole settings and must name every one (`SYNC_CONFIG_REQUIRED_FIELDS`):
- * a missing one would silently fall back to its schema default and overwrite the saved value (master
- * B / both / custom scopes back to A / toSlave / defaults). A body that is not a JSON object is
- * refused (WingValueError).
+ * of the settings; anything but `true` is false). A body with `enabled: false` is laid over the saved
+ * settings, so a bare `{ "enabled": false }` keeps the peer and the strips (and while sync is on,
+ * saveSyncConfig only turns them off: see turnsSyncOff). Any other body replaces the whole settings
+ * and must name every one (`SYNC_CONFIG_REQUIRED_FIELDS`): a missing one would silently fall back to
+ * its schema default and overwrite the saved value (master B / both / custom scopes back to A /
+ * toSlave / defaults). A body that is not a JSON object is refused (WingValueError).
  */
 export function syncConfigFromBody(ctx: WingPluginContext, body: unknown): { config: unknown; confirm: boolean } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
@@ -82,14 +81,44 @@ export function syncConfigFromBody(ctx: WingPluginContext, body: unknown): { con
 }
 
 /**
+ * Whether saving `candidate` turns sync off: it says `enabled: false` while the settings in force are
+ * on (the panic OFF: the Sync tab's switch, `{ "enabled": false }`, wing_sync_configure with enabled
+ * false). Whatever else it carries (the settings as the sender last saw them, say) is not saved: see
+ * saveSyncOff. While sync is already off, `enabled: false` is no request to turn it off but an edit of
+ * the settings, saved and checked like any other.
+ */
+function turnsSyncOff(ctx: WingPluginContext, candidate: unknown): boolean {
+  const off = typeof candidate === "object" && candidate !== null && (candidate as Record<string, unknown>).enabled === false;
+  return off && readSyncConfig(ctx)?.enabled === true;
+}
+
+/**
+ * Turns sync off: the sync settings in force when this save's turn in the plugin's queue comes,
+ * turned off, everything else in them kept as it is then (the peer, the strips). Never refused, show
+ * mode or not, confirmed or not: sync off carries nothing between the consoles and console B stays
+ * where it is, so no gate finds anything. Resolves with the sync settings saved.
+ */
+async function saveSyncOff(ctx: WingPluginContext): Promise<WingSyncConfig> {
+  const off = (config: WingConfig): WingSyncConfig => ({ ...(config.sync ?? defaultSyncConfig()), enabled: false });
+  const current = ctx.getConfig();
+  const clearance = clearConfigChange(
+    { previous: current, patch: { sync: off(current) } },
+    { bridgeRouting: () => ctx.bridge.routingGate() },
+    { confirm: undefined, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
+  );
+  const saved = await ctx.updateConfig((inForce) => ({ sync: off(inForce) }), { clearance });
+  return saved.sync ?? off(saved);
+}
+
+/**
  * Validates and persists a whole sync config. In show mode a change that newly carries anything
  * between the consoles (see `syncChangesNeedingConfirm`), or that moves console B while the bridge
  * routes devices to it, is refused unless `confirm` (every gate of wing-show-mode.ts, sync's first).
- * Turning sync off always works, also behind a save that lands first: if that one changed the sync
- * settings, the settings then in force are turned off, everything else kept as it is (as for an OFF
- * body that fails validation). Resolves with the sync settings saved.
+ * A candidate that turns sync off (see turnsSyncOff) is never refused: the settings in force when it
+ * applies are turned off, nothing else of it saved (saveSyncOff). Resolves with the sync settings saved.
  */
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
+  if (turnsSyncOff(ctx, candidate)) return saveSyncOff(ctx);
   const next = validateSyncConfig(ctx, candidate);
   const current = ctx.getConfig();
   const clearance = clearConfigChange(
@@ -97,11 +126,8 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
     { bridgeRouting: () => ctx.bridge.routingGate() },
     { confirm: opts.confirm, refuse: (reasons) => new WingSyncConfirmRequiredError(reasons) },
   );
-  const patch: WingConfigPatch = next.enabled
-    ? { sync: next }
-    : (inForce: WingConfig) => ({ sync: isDeepStrictEqual(inForce.sync, current.sync) ? next : { ...(inForce.sync ?? defaultSyncConfig()), enabled: false } });
   try {
-    return (await ctx.updateConfig(patch, { clearance })).sync ?? next;
+    return (await ctx.updateConfig({ sync: next }, { clearance })).sync ?? next;
   } catch (err) {
     // The whole plugin config refusing it (a rule across sections): a value error, like the bridge's.
     if (err instanceof z.ZodError) throw new WingValueError(describeSyncIssues(err));

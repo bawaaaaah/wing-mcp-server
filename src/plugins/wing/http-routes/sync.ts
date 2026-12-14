@@ -11,7 +11,8 @@
 //   `confirm` rides in the config body itself and is never persisted.
 //
 // PUT /sync/config replaces the whole settings (peerHost and strips required), except a body with
-// `enabled: false`, laid over the saved settings so a bare `{ "enabled": false }` keeps them.
+// `enabled: false`, laid over the saved settings so a bare `{ "enabled": false }` keeps them; while
+// sync is on, such a body only turns the saved settings off (never refused, nothing else saved).
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";

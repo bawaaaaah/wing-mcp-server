@@ -6,25 +6,28 @@
 // one, runs every gate again on the change it applies. What they find refuses it with the second
 // path's own error (a 403 with the reasons on its route); after confirm: true, only a reason beyond
 // what the same patch found over the config it was confirmed on (WingConfigChangedMeanwhileError,
-// M8). Turning sync off is never refused (E8). R5, R6 and R8 hand a clearance over by hand: with
+// M8). Turning sync off is never refused (E8): the sync settings in force when it applies are turned
+// off, whatever else the OFF body carries. R5, R6 and R8 hand a clearance over by hand: with
 // another patch, a second time, or with its patch changed afterwards; R7 pins that an exact
 // clearance is not evaluated again. Each test checks the whole config saved, on disk and in force.
 //
 // Before step 2 of the refactor a clearance skipped the gates whatever it met, and was never spent:
 // R1, R2, R4, R5, R6 and R8 were saved. A stale sync OFF put back the sync settings saved meanwhile
 // (E8, console B moved or a strip added: the peer moved back under the bridged devices, the strip
-// dropped).
+// dropped). Until the step 2 rework, an OFF body that differed from the settings in force was saved
+// as sent: in show mode, one that moved console B under the bridged devices refused the OFF itself
+// (sync left on), and with confirm: true it moved console B.
 
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
-import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { clearConfigChange, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError, type ConfigGateSources } from "../../../src/plugins/wing/wing-show-mode.js";
-import { saveSyncConfig, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { configureSync, saveSyncConfig, WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
@@ -264,11 +267,59 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     }
   }
 
-  it("E8 turning sync off with nothing landing first: saved as sent, its other settings too", async () => {
-    await withPlugin({ showMode: true, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
-      const off = { ...SYNC_PLUS, enabled: false };
-      expect(await saveSyncConfig(ctx, off)).to.deep.equal(off);
+  // Nothing lands first, but the OFF body is not the settings in force: the Sync tab's OFF button
+  // sends its own copy of them, which predates a change saved from elsewhere (console B moved under
+  // the devices routed to it, a strip added), and a tool may pass other fields with enabled: false.
+  // Saving that copy would move console B back under the devices (refused in show mode: the panic
+  // OFF itself refused, sync left on; or, with confirm: true, saved, console B moved by an OFF).
+  const STALE_OFFS: { what: string; given: Record<string, unknown>; body: WingSyncConfig; saved: WingSyncConfig }[] = [
+    {
+      what: "another console B, devices routed to B",
+      given: { ...SHOW_ROUTED_TO_B, sync: SYNC_ON },
+      body: { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false },
+      saved: { ...SYNC_ON, enabled: false },
+    },
+    {
+      what: "console B as it was before it moved, devices routed to B",
+      given: { ...SHOW_ROUTED_TO_B, sync: { ...SYNC_ON, peerHost: "10.0.0.3" } },
+      body: { ...SYNC_ON, enabled: false },
+      saved: { ...SYNC_ON, peerHost: "10.0.0.3", enabled: false },
+    },
+    { what: "another strip list", given: { showMode: true, sync: SYNC_ON }, body: { ...SYNC_PLUS, enabled: false }, saved: { ...SYNC_ON, enabled: false } },
+    {
+      what: "every other setting changed, show mode off",
+      given: { showMode: false, sync: SYNC_ON },
+      body: { ...SYNC_PLUS, enabled: false, peerHost: "10.0.0.3", master: "B", direction: "both", scopes: ["eq", "dyn"], syncAll: true },
+      saved: { ...SYNC_ON, enabled: false },
+    },
+  ];
+  for (const { what, given, body, saved } of STALE_OFFS) {
+    for (const confirm of [undefined, true]) {
+      it(`E8 turning sync off${confirm ? " (confirm: true)" : ""} with a body that differs from the settings in force (${what}): never refused, the settings in force turned off, nothing else of the body saved`, async () => {
+        await withPlugin(given, async ({ ctx, expectSaved }) => {
+          expect(await saveSyncConfig(ctx, body, { confirm }), "resolves with the settings saved").to.deep.equal(saved);
+          expectSaved({ sync: saved });
+        });
+      });
+    }
+  }
+
+  it("E8 wing_sync_configure turning sync off with other fields: never refused, the settings in force turned off, the other fields not saved", async () => {
+    await withPlugin({ ...SHOW_ROUTED_TO_B, sync: SYNC_ON }, async ({ ctx, expectSaved }) => {
+      const off = { ...SYNC_ON, enabled: false };
+      expect(await configureSync(ctx, { enabled: false, peerHost: "10.0.0.3", syncAll: true, confirm: true })).to.deep.equal(off);
       expectSaved({ sync: off });
+    });
+  });
+
+  it("E8 with sync already off, enabled: false is an edit of the settings, checked as one: console B moved under the devices routed to it needs confirm: true (M1)", async () => {
+    await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
+      const moved = { ...SYNC_OFF, peerHost: "10.0.0.3" };
+      const reasons = ["console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
+      expectRefused(await thrownBy(saveSyncConfig(ctx, moved)), WingSyncConfirmRequiredError, M1(reasons[0]!), reasons);
+      expectSaved({});
+      expect(await saveSyncConfig(ctx, moved, { confirm: true })).to.deep.equal(moved);
+      expectSaved({ sync: moved });
     });
   });
 });
