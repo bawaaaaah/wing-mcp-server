@@ -31,6 +31,16 @@ type Value = number | string;
 /** A console's echo lag after the ack well past a write's round trip (the sixth review's replays use 60 ms). */
 const SYNC_LATE_ECHO_MS = 60;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Resolves once `done()` holds, or after `ms` all the same (the assertions that follow then say what
+ * went wrong): what runs on the engine's timers may run late on a loaded machine.
+ */
+async function until(done: () => boolean, ms = 2000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!done() && Date.now() < end) await wait(5);
+}
+/** Resolves when `console` next applies a write (its onApply hook), the write landing there. */
+const nextApply = (target: SerialConsole): Promise<void> => new Promise((resolve) => (target.onApply = resolve));
 
 /** A console behind a serial FIFO client: one request at a time, `latency` ms each, in order. */
 class SerialConsole implements WingSyncEndpoint {
@@ -326,14 +336,19 @@ describe("wing sync (third review): echo guard, with or without an echo to the w
       for (const [level, path] of [[-45, "/ch/1/fdr"], [0, "/ch/1/fdr"], [-70, "/ch/1/fdr"], [-20, "/ch/1/send/1/lvl"]] as const) {
         const { engine, A, B } = setup(BOTH);
         B.echo = echo;
+        // After the write landed on B, not a fixed time after the move on A: on a loaded machine the
+        // debounce runs late, and a nudge made while the write is in flight is a conflict (fifth review).
+        const landed = nextApply(B);
         A.operator(path, level);
-        await wait(15);
+        await landed;
+        await wait(10); // and acked: a timer runs after the ack's promise callbacks, however late
         // A console echoing our write has used up its reaction with the echo: a nudge right after is
         // the operator's. One that does not echo was never seen to push our writes back: a push near
         // our value right after it is held (SYNC_REACTION_HOLD_MS), then carried (fifth review 1).
         const nudged = level - syncFaderStepDb(level);
         B.operator(path, nudged);
         await wait(echo ? 15 : SYNC_REACTION_HOLD_MS + 30);
+        await until(() => A.state.get(path) === nudged);
         expect(A.state.get(path), `${path} ${level} -> ${nudged}`).to.equal(nudged);
         engine.stop();
       }
@@ -994,7 +1009,12 @@ describe("wing sync (fifth review)", () => {
   const CFG = { direction: "both", scopes: ["fader", "mute", "eq", "dyn", "pan"], strips: [{ kind: "ch", a: 1 }] };
   const grid = (step: number, offset: number) => (v: Value) => Number((Math.round((Number(v) - offset) / step) * step + offset).toFixed(4));
 
-  /** A's value `v0` synced to B, then B's operator moves it to `v1` `dt` ms after the write landed. */
+  /**
+   * A's value `v0` synced to B, then B's operator moves it to `v1` `dt` ms after the write landed.
+   * Timed from the write landing on B, not from the move on A: on a loaded machine the debounce and
+   * the round trip run late, and a move made while the write is in flight is another case (a conflict,
+   * below). The move reaching A is waited for too (bounded): the hold and the carry are timers as well.
+   */
   async function nudge(echo: "none" | "before" | "after", path: string, v0: number, v1: number, dt: number, master: "A" | "B" = "A") {
     const { engine, A, B } = setup({ ...CFG, master }, { real: true, debounceMs: 10 });
     for (const c of [A, B]) {
@@ -1003,10 +1023,13 @@ describe("wing sync (fifth review)", () => {
       if (echo === "after") c.echoAfterAckMs = 3;
     }
     await engine.status({ compare: true }); // both empty: nothing differs, the flag is cleared
+    const landed = nextApply(B);
     A.operator(path, v0);
-    await wait(10 + 3 + 4 + dt);
+    await landed;
+    await wait(dt);
     B.operator(path, v1);
     await wait(SYNC_REACTION_HOLD_MS + 120);
+    await until(() => A.state.get(path) === v1);
     const status = await engine.status({ compare: false });
     engine.stop();
     return { a: A.state.get(path), b: B.state.get(path), status };
