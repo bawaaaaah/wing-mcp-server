@@ -18,6 +18,8 @@ export interface FocusElement {
   querySelector?: (selector: string) => unknown;
   hasAttribute(name: string): boolean;
   setAttribute(name: string, value: string): void;
+  removeAttribute?: (name: string) => void;
+  addEventListener?: (type: "blur", listener: () => void, options?: { once?: boolean }) => void;
   focus(options?: { preventScroll?: boolean }): void;
 }
 
@@ -102,6 +104,36 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
     else if (HOLDERS.has(node.tagName) || HOLDER_ROLES.has(node.getAttribute("role") ?? "")) holders.push(node);
   }
 
+  /**
+   * A section (a group, a form) made focusable from a script for the moment it holds the focus
+   * (tabindex -1: never in the Tab order), and named after its heading when it has no name (a
+   * screen reader then says where the focus is, not only "section"): both taken back once it loses
+   * the focus, so nothing is left on the page (a click in the section would otherwise focus it).
+   */
+  const lend = (holder: FocusElement): void => {
+    const lent: string[] = [];
+    if (!holder.hasAttribute("tabindex")) {
+      holder.setAttribute("tabindex", "-1");
+      lent.push("tabindex");
+    }
+    if (!holder.hasAttribute("aria-label") && !holder.hasAttribute("aria-labelledby")) {
+      const heading = asElement(holder.querySelector?.("h1, h2, h3, h4, h5, h6"));
+      const name = heading?.textContent?.trim() ?? "";
+      if (name !== "") {
+        holder.setAttribute("aria-label", name);
+        lent.push("aria-label");
+      }
+    }
+    if (lent.length === 0 || !holder.removeAttribute || !holder.addEventListener) return;
+    holder.addEventListener(
+      "blur",
+      () => {
+        for (const attribute of lent) holder.removeAttribute?.(attribute);
+      },
+      { once: true },
+    );
+  };
+
   return () => {
     const start = now();
     // Where this put the focus last (the control, or what holds it meanwhile), and when.
@@ -115,18 +147,26 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
     const hold = (): void => {
       const holder = holders.find((h) => h.isConnected);
       if (!holder) return;
-      // A section is not focusable by itself: from a script only (tabindex -1), not in the Tab order.
-      if (holder.tagName !== "SUMMARY" && !holder.hasAttribute("tabindex")) holder.setAttribute("tabindex", "-1");
+      if (holder.tagName !== "SUMMARY") lend(holder);
       place(holder);
     };
     const step = (): void => {
       const active = doc.activeElement;
+      // Already back on the control: a modal <dialog>'s close() gives the focus back to what had it
+      // before, the control still enabled then. Watched from there as if placed by this: what the
+      // answer started may disable it (or remove its row) a moment later, the browser then dropping the
+      // focus on <body> (Chrome), or leaving it on the disabled control (Firefox).
+      if (placed === null && active === element) {
+        placed = element;
+        placedAt = now();
+      }
       // Somewhere of someone's choosing (the caller, the operator): left there.
       if (!idle(active) && !(placed !== null && active === placed)) return;
       const control = findAgain();
       const waited = now() - start;
       if (control && !unavailable(control)) place(control);
-      // Disabled (what it started runs): held near it meanwhile.
+      // Disabled (what it started runs): held near it meanwhile; Firefox leaves the focus on a
+      // control disabled while focused, which no key then moves along from.
       else if (control) hold();
       // Gone (not drawn again meanwhile): what held it.
       else if (waited >= lookMs) {

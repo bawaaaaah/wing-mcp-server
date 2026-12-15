@@ -6,6 +6,12 @@
 // <dialog>'s showModal/close, click events (bubbling to the listeners React puts on the root), and
 // querySelector for a class name or a tag. The globals it needs (window, document,
 // requestAnimationFrame) are set while something is mounted and put back by unmount().
+//
+// Focus as a browser has it (what focus-return.ts depends on): focus() does nothing on an element
+// that cannot take it (a <section> without tabindex, a disabled button, one in a closed dialog);
+// close() gives the focus back to what had it before showModal(); a focused element removed leaves
+// the focus on <body> at once, one disabled keeps it until the next frame (Chrome's focus fixup; never
+// in Firefox: `focusFixup`); requestAnimationFrame runs at a frame (16 ms), not as a setTimeout(0).
 
 import { loadDashboard } from "./render-dashboard.js";
 
@@ -52,7 +58,15 @@ export class FakeNode {
     const at = this.childNodes.indexOf(child);
     if (at >= 0) this.childNodes.splice(at, 1);
     child.parentNode = null;
+    // The focused element removed with it: the focus fixup at the next frame (<body> at once meanwhile).
+    const doc = this.ownerDocument;
+    if (doc instanceof FakeDocument && doc.focused && child.contains(doc.focused)) doc.frameSoon();
     return child;
+  }
+  /** Whether `other` is this node or inside it. */
+  contains(other: unknown): boolean {
+    for (let node = other as FakeNode | null; node; node = node.parentNode) if (node === this) return true;
+    return false;
   }
   get firstChild(): FakeNode | null {
     return this.childNodes[0] ?? null;
@@ -126,7 +140,6 @@ export class FakeElement extends FakeNode {
   readonly namespaceURI = "http://www.w3.org/1999/xhtml";
   attributes = new Map<string, string>();
   style: Record<string, string> = {};
-  tabIndex = -1;
   scrollTop = 0;
   scrollHeight = 0;
   clientHeight = 0;
@@ -136,6 +149,8 @@ export class FakeElement extends FakeNode {
   defaultSelected = false;
   /** <dialog> */
   open = false;
+  /** <dialog>: what had the focus when it was shown (close() gives it back). */
+  private returnFocus: FakeElement | null = null;
   constructor(doc: FakeDocument, tag: string) {
     super(doc);
     this.tagName = tag.toUpperCase();
@@ -143,6 +158,8 @@ export class FakeElement extends FakeNode {
   }
   setAttribute(name: string, value: unknown): void {
     this.attributes.set(name, String(value));
+    // A focused control disabled: the focus fixup comes at the next frame.
+    if (name === "disabled") (this.ownerDocument as FakeDocument).frameSoon();
   }
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
@@ -155,6 +172,21 @@ export class FakeElement extends FakeNode {
   }
   removeAttribute(name: string): void {
     this.attributes.delete(name);
+  }
+  /** The tabindex attribute; without one, 0 for what takes the focus by itself, else -1. */
+  get tabIndex(): number {
+    const own = this.getAttribute("tabindex");
+    if (own !== null && own.trim() !== "" && Number.isFinite(Number(own))) return Math.trunc(Number(own));
+    return NATIVELY_FOCUSABLE.has(this.tagName) || (this.tagName === "A" && this.hasAttribute("href")) ? 0 : -1;
+  }
+  set tabIndex(value: number) {
+    this.setAttribute("tabindex", String(value));
+  }
+  /** Whether focus() would take: connected, enabled, not in a closed dialog, focusable by its kind or a tabindex. */
+  get focusable(): boolean {
+    if (!this.isConnected || this.disabled) return false;
+    if (this.ancestry().some((node) => node instanceof FakeElement && node.tagName === "DIALOG" && !node.open)) return false;
+    return this.hasAttribute("tabindex") || NATIVELY_FOCUSABLE.has(this.tagName) || (this.tagName === "A" && this.hasAttribute("href"));
   }
   /** An <option>'s value is its text when it has no value attribute; a <select>'s, its selected option's. */
   get value(): string {
@@ -193,26 +225,29 @@ export class FakeElement extends FakeNode {
     else this.removeAttribute("disabled");
   }
   focus(): void {
-    const doc = this.ownerDocument as FakeDocument;
-    if (!this.isConnected || this.disabled) return;
-    doc.focused = this;
+    if (!this.focusable) return;
+    (this.ownerDocument as FakeDocument).moveFocus(this);
   }
   blur(): void {
     const doc = this.ownerDocument as FakeDocument;
-    if (doc.focused === this) doc.focused = null;
-  }
-  contains(other: unknown): boolean {
-    for (let node = other as FakeNode | null; node; node = node.parentNode) if (node === this) return true;
-    return false;
+    if (doc.focused === this) doc.moveFocus(null);
   }
   closest(selector: string): FakeElement | null {
     return (this.ancestry().find((node) => node instanceof FakeElement && matches(node, selector)) as FakeElement | undefined) ?? null;
   }
   showModal(): void {
     this.open = true;
+    this.returnFocus = (this.ownerDocument as FakeDocument).focused;
   }
+  /** Closed: the focus goes back to what had it before showModal(), if it can still take it. */
   close(): void {
+    if (!this.open) return;
     this.open = false;
+    const doc = this.ownerDocument as FakeDocument;
+    const back = this.returnFocus;
+    this.returnFocus = null;
+    if (back && (doc.focused === null || this.contains(doc.focused))) back.focus();
+    doc.frameSoon();
   }
   click(): void {
     if (this.disabled) return;
@@ -236,6 +271,9 @@ export class FakeElement extends FakeNode {
   }
 }
 
+/** What takes the focus without a tabindex (an <a> with an href too). */
+const NATIVELY_FOCUSABLE = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY", "IFRAME"]);
+
 /** "*", ".class", "tag", "tag.class", '[name="value"]', or several of those separated by commas. */
 function matches(element: FakeElement, selector: string): boolean {
   return selector.split(",").some((part) => {
@@ -252,6 +290,13 @@ export class FakeDocument extends FakeNode {
   readonly documentElement: FakeElement;
   readonly body: FakeElement;
   focused: FakeElement | null = null;
+  /**
+   * When a focused element that can no longer take the focus loses it: "chrome", at the next frame
+   * (the focus fixup); "firefox", a disabled one keeps it (removed or hidden, it is lost all the same).
+   */
+  focusFixup: "chrome" | "firefox" = "chrome";
+  private frameCallbacks: (() => void)[] = [];
+  private frameTimer: ReturnType<typeof setTimeout> | null = null;
   /** What react-dom looks for to know the browser fires input events. */
   oninput = null;
   constructor() {
@@ -280,9 +325,35 @@ export class FakeDocument extends FakeNode {
     node.nodeType = 8;
     return node;
   }
-  /** The focused element; <body> once it is gone or disabled (the browsers' focus fixup). */
+  /** The focused element: <body> once it is removed; a disabled one is still it until the next frame (frame()). */
   get activeElement(): FakeElement {
-    return this.focused?.isConnected && !this.focused.disabled ? this.focused : this.body;
+    return this.focused?.isConnected ? this.focused : this.body;
+  }
+  /** The focus moved to `to` (null: <body>): the element that had it gets a blur event (not bubbling). */
+  moveFocus(to: FakeElement | null): void {
+    const from = this.focused;
+    if (from === to) return;
+    this.focused = to;
+    if (from) from.dispatchEvent({ ...fakeEvent("blur", from), bubbles: false });
+  }
+  /** requestAnimationFrame: `run` at the next frame. */
+  requestFrame(run: () => void): number {
+    this.frameCallbacks.push(run);
+    this.frameSoon();
+    return this.frameCallbacks.length;
+  }
+  /** A frame within 16 ms (one already due is not pushed back). */
+  frameSoon(): void {
+    if (this.frameTimer === null) this.frameTimer = setTimeout(() => this.frame(), 16);
+  }
+  /** A frame: the animation frame callbacks, then the focus fixup (the focused element that can no longer take the focus loses it). */
+  frame(): void {
+    this.frameTimer = null;
+    const callbacks = this.frameCallbacks;
+    this.frameCallbacks = [];
+    for (const run of callbacks) run();
+    const focused = this.focused;
+    if (focused && !focused.focusable && !(this.focusFixup === "firefox" && focused.isConnected && focused.disabled)) this.moveFocus(null);
   }
   getElementById(id: string): FakeElement | null {
     return this.body.querySelectorAll("*").find((element) => element.id === id) ?? null;
@@ -364,7 +435,7 @@ export async function mountDashboard(build: (React: ReactLike) => unknown): Prom
     HTMLElement: FakeElement,
     Node: FakeNode,
     CSS: { escape: (text: string) => text.replace(/["\\]/g, "\\$&") },
-    requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    requestAnimationFrame: (run: () => void) => doc.requestFrame(run),
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   // Loaded once the stand-ins are there: react-dom reads at load whether it runs in a browser (and

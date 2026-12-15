@@ -152,6 +152,80 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
     expect(doc.activeElement).to.equal(elsewhere);
   });
 
+  // Fable reviews and UI review of 6e471ee..c543a94, reproduced in Chrome (focus-return-chrome.test.ts):
+  // close() gives the focus back to the control, still enabled; at the frame it was on the control,
+  // nobody's "idle" focus, and nothing was watched: disabled a moment later, the focus fell to <body>.
+  it("already back on the control (the dialog's close()), disabled a moment later: the section holds the focus, not <body>", () => {
+    const { doc, section, button } = page();
+    const clock = manualTime();
+    button.focus();
+    const back = rememberFocus(button, doc, clock);
+    back();
+    expect(doc.activeElement).to.equal(button);
+    clock.advance(100);
+    button.disabled = true;
+    doc.frame();
+    expect(doc.activeElement, "Chrome's focus fixup").to.equal(doc.body);
+    clock.advance(50);
+    expect(doc.activeElement).to.equal(section);
+    button.disabled = false;
+    clock.advance(50);
+    expect(doc.activeElement).to.equal(button);
+  });
+
+  it("Firefox: the control disabled keeps the focus (no fixup): the section takes it", () => {
+    const { doc, section, button } = page();
+    doc.focusFixup = "firefox";
+    const clock = manualTime();
+    button.focus();
+    const back = rememberFocus(button, doc, clock);
+    back();
+    button.disabled = true;
+    doc.frame();
+    expect(doc.activeElement, "still the disabled control").to.equal(button);
+    clock.advance(50);
+    expect(doc.activeElement).to.equal(section);
+  });
+
+  it("back on the control, then its row removed: the section, not <body>", () => {
+    const { doc, section, row, button } = page();
+    const clock = manualTime();
+    button.focus();
+    const back = rememberFocus(button, doc, clock);
+    back();
+    clock.advance(200);
+    section.removeChild(row);
+    clock.advance(600);
+    expect(doc.activeElement).to.equal(section);
+  });
+
+  it("the section holds the focus for that moment only: focusable and named after its heading meanwhile, as it was after", () => {
+    const { doc, section, button } = page();
+    const heading = doc.createElement("h3");
+    heading.textContent = "OAuth clients";
+    section.insertBefore(heading, section.firstChild);
+    const clock = manualTime();
+    const back = rememberFocus(button, doc, clock);
+    button.disabled = true;
+    back();
+    expect(doc.activeElement).to.equal(section);
+    expect(section.getAttribute("aria-label"), "a name, not only \"section\"").to.equal("OAuth clients");
+    button.disabled = false;
+    clock.advance(100);
+    expect(doc.activeElement).to.equal(button);
+    expect(section.hasAttribute("tabindex"), "no tabindex left").to.equal(false);
+    expect(section.hasAttribute("aria-label")).to.equal(false);
+  });
+
+  it("a section that cannot take the focus by itself is not focused without its tabindex (the stand-in as a browser)", () => {
+    const { doc, section } = page();
+    section.focus();
+    expect(doc.activeElement).to.equal(doc.body);
+    section.setAttribute("tabindex", "-1");
+    section.focus();
+    expect(doc.activeElement).to.equal(section);
+  });
+
   describe("through ConfirmProvider, the control disabled once confirmed", () => {
     let mounted: Mounted | null = null;
     afterEach(async () => {
@@ -206,6 +280,57 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
       await new Promise((resolve) => setTimeout(resolve, 120));
       const active = mounted.doc.activeElement;
       expect(active === trigger, `focused: ${active.tagName} ${active.textContent}`).to.equal(true);
+    });
+  });
+
+  describe("through ConfirmProvider, the control disabled after the frame (a mutation's isPending), then its row gone", () => {
+    let mounted: Mounted | null = null;
+    afterEach(async () => {
+      await mounted?.unmount();
+      mounted = null;
+    });
+
+    it("the focus goes back to the control, then to its section: never <body>", async () => {
+      const { ConfirmProvider, useConfirm } = await loadDashboard<{ ConfirmProvider: (props: never) => unknown; useConfirm: () => (o: { title: string; confirmLabel?: string }) => Promise<boolean> }>(
+        "components/ConfirmDialog.js",
+      );
+      const React = (globalThis as unknown as { React: { useState: <T>(v: T) => [T, (v: T) => void]; createElement: (...a: unknown[]) => unknown } }).React;
+      let setState: (s: "idle" | "pending" | "gone") => void = () => undefined;
+      function Mic(): unknown {
+        const confirm = useConfirm();
+        const [state, set] = React.useState<"idle" | "pending" | "gone">("idle");
+        setState = set;
+        return React.createElement("section", null, [
+          React.createElement("h3", { key: "h" }, "Measurement mics"),
+          state === "gone"
+            ? null
+            : React.createElement(
+                "div",
+                { key: "row" },
+                React.createElement(
+                  "button",
+                  { type: "button", disabled: state === "pending", onClick: () => void confirm({ title: "Delete the mic?", confirmLabel: "Delete" }) },
+                  "Delete",
+                ),
+              ),
+        ]);
+      }
+      mounted = await mountDashboard((R) => R.createElement(ConfirmProvider, null, R.createElement(Mic, null)));
+      const trigger = mounted.byText("Delete").find((e) => e.tagName === "BUTTON" && !e.closest("dialog")) as FakeElement;
+      trigger.focus();
+      await mounted.act(() => trigger.click());
+      const yes = mounted.byText("Delete").find((e) => e.tagName === "BUTTON" && e.closest("dialog")) as FakeElement;
+      yes.focus();
+      await mounted.act(() => yes.click());
+      expect(mounted.doc.activeElement, "close() gave it back").to.equal(trigger);
+      // Past the frame the answer's re-render runs; then the mutation's pending state disables it.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await mounted.act(() => setState("pending"));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(mounted.doc.activeElement.tagName, "held by its section, not <body>").to.equal("SECTION");
+      await mounted.act(() => setState("gone"));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(mounted.doc.activeElement.tagName, "its row gone: still the section").to.equal("SECTION");
     });
   });
 
