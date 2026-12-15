@@ -6,8 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 interface DevServer {
-  devEnv(env?: Record<string, string | undefined>): Record<string, string | undefined>;
-  devCommand(args?: string[]): [string, string[]];
+  devEnv: (env?: Record<string, string | undefined>) => Record<string, string | undefined>;
+  devCommand: (args?: string[]) => [string, string[]];
 }
 
 const root = path.resolve(import.meta.dirname, "..", "..");
