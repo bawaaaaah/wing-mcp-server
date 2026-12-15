@@ -88,6 +88,8 @@ import {
   settingsToSaveOver,
 } from "./sync-actions.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
+import { signInUnconfirmed } from "../auth/draft-owner.js";
+import { SignInCheckingStatus, useSignInUnconfirmed } from "../auth/OwnerScoped.js";
 
 const EMPTY_CONFIG: WingSyncConfig = {
   enabled: false,
@@ -203,6 +205,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   /** The last OFF failed: the next ON reads the settings again first (see onBase). */
   const offFailedRef = useRef(false);
   const hasData = overview.data !== undefined;
+  // A token set in another tab is being checked: the Saves are held meanwhile (commit refuses too).
+  const checkingSignIn = useSignInUnconfirmed();
+  const checkingId = useId();
 
   const saved = overview.data?.config ?? EMPTY_CONFIG;
   // `enabled` is the Live switch's alone: the draft always says what the server says, edits or not.
@@ -352,7 +357,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   }
 
   async function commit(): Promise<void> {
-    if (problems.length > 0 || savingRef.current || liveRef.current.running !== null) return;
+    // Who a token set in another tab stands for is not known yet: nothing goes out with it (the bar
+    // says so, Save held), with a dialog to answer or without.
+    if (problems.length > 0 || savingRef.current || liveRef.current.running !== null || signInUnconfirmed()) return;
     abandonedRef.current = false;
     saveFailedRef.current = false;
     // The settings without `enabled`: the server keeps sync as it is when the Save lands (an ON or an
@@ -655,9 +662,10 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
           <button
             type="button"
             className="sync-issue__save"
-            aria-disabled={problems.length > 0 || save.isPending || liveBusy}
+            aria-disabled={problems.length > 0 || save.isPending || liveBusy || checkingSignIn}
+            aria-describedby={checkingSignIn ? checkingId : undefined}
             onClick={() => {
-              if (problems.length === 0 && !save.isPending && !liveBusy) void commit();
+              if (problems.length === 0 && !save.isPending && !liveBusy && !checkingSignIn) void commit();
             }}
           >
             {save.isPending ? "Saving…" : "Save repaired settings"}
@@ -723,6 +731,8 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
               <span className="sync-bar__text">{lineText || idleLine}</span>
             </p>
           )}
+          {/* Mounted all along (a live region): read out when the Saves are held, and named by them. */}
+          <SignInCheckingStatus id={checkingId} shown={checkingSignIn && (dirty || issue !== null) && !save.isPending} className="sync-bar__checking" />
         </div>
         <AnnouncedStatus text={alert ? "" : announce} />
         <div className="sync-actions__row">
@@ -733,9 +743,10 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             ref={saveRef}
             className="button--primary sync-actions__save"
             data-pending={save.isPending || undefined}
-            aria-disabled={!dirty || problems.length > 0 || save.isPending || liveBusy}
+            aria-disabled={!dirty || problems.length > 0 || save.isPending || liveBusy || checkingSignIn}
+            aria-describedby={checkingSignIn && dirty ? checkingId : undefined}
             onClick={() => {
-              if (dirty && problems.length === 0 && !save.isPending && !liveBusy) void commit();
+              if (dirty && problems.length === 0 && !save.isPending && !liveBusy && !checkingSignIn) void commit();
             }}
           >
             {save.isPending ? "Saving…" : "Save changes"}

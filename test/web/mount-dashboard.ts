@@ -143,12 +143,23 @@ export class FakeNode {
   }
 }
 
+/** What a style declaration does beyond its properties: custom properties (--sync-bar-h) set and removed. */
+const STYLE_METHODS = {
+  setProperty(this: Record<string, string>, name: string, value: string): void {
+    this[name] = value;
+  },
+  removeProperty(this: Record<string, string>, name: string): void {
+    delete this[name];
+  },
+};
+
 export class FakeElement extends FakeNode {
   readonly tagName: string;
   readonly nodeName: string;
   readonly namespaceURI = "http://www.w3.org/1999/xhtml";
   attributes = new Map<string, string>();
-  style: Record<string, string> = {};
+  /** Inline styles, and the custom properties set on it (style.setProperty). */
+  style: Record<string, string> & { setProperty(name: string, value: string): void; removeProperty(name: string): void } = Object.assign(Object.create(STYLE_METHODS) as object, {}) as FakeElement["style"];
   scrollTop = 0;
   scrollHeight = 0;
   clientHeight = 0;
@@ -240,6 +251,10 @@ export class FakeElement extends FakeNode {
   blur(): void {
     const doc = this.ownerDocument as FakeDocument;
     if (doc.focused === this) doc.moveFocus(null);
+  }
+  /** No layout here: every box is empty, at the origin. */
+  getBoundingClientRect(): { x: number; y: number; top: number; left: number; right: number; bottom: number; width: number; height: number } {
+    return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
   }
   closest(selector: string): FakeElement | null {
     return (this.ancestry().find((node) => node instanceof FakeElement && matches(node, selector)) as FakeElement | undefined) ?? null;
@@ -448,7 +463,7 @@ export async function mountDashboard(build: (React: ReactLike) => unknown): Prom
   await loadDashboard("auth/token-store.js");
   const React = await load<ReactLike>("react");
   const host = globalThis as Record<string, unknown>;
-  const saved = new Map(["window", "document", "HTMLIFrameElement", "HTMLElement", "Node", "CSS", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Object.getOwnPropertyDescriptor(host, key)]));
+  const saved = new Map(["window", "document", "HTMLIFrameElement", "HTMLElement", "HTMLInputElement", "Node", "CSS", "ResizeObserver", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Object.getOwnPropertyDescriptor(host, key)]));
   const doc = new FakeDocument();
   const container = doc.createElement("div");
   doc.body.appendChild(container);
@@ -457,7 +472,19 @@ export async function mountDashboard(build: (React: ReactLike) => unknown): Prom
     document: doc,
     HTMLIFrameElement: class {},
     HTMLElement: FakeElement,
+    // No input of its own kind here: an `instanceof HTMLInputElement` is told by the tag.
+    HTMLInputElement: class {
+      static [Symbol.hasInstance](value: unknown): boolean {
+        return value instanceof FakeElement && value.tagName === "INPUT";
+      }
+    },
     Node: FakeNode,
+    // No layout: a size observed never changes.
+    ResizeObserver: class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
     CSS: { escape: (text: string) => text.replace(/["\\]/g, "\\$&") },
     requestAnimationFrame: (run: () => void) => doc.requestFrame(run),
     cancelAnimationFrame: (id: number) => doc.cancelFrame(id),

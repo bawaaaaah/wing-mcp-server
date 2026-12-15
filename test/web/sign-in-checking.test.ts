@@ -9,6 +9,8 @@
 import { expect } from "chai";
 import { fakeEvent, mountDashboard, mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
+import { WingSyncConfigSchema } from "../../src/plugins/wing/wing-config.js";
+import { WingSyncEngine } from "../../src/plugins/wing/wing-sync.js";
 
 interface Owner {
   draftsSignedInAs: (principal: string | null) => void;
@@ -239,6 +241,40 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       expect(p.container.textContent).to.include("Checking the sign-in…");
       await p.click(save, 30);
       expect(p.requests.filter((r) => r.method !== "GET"), "nothing sent").to.have.length(0);
+    });
+
+    // Fable review of d110e4e..e389a7d: the Sync tab's Save went straight to the server when no line of
+    // the edit was risky (no dialog to hold it).
+    it("Sync: Save changes aria-disabled with the line, and a press sends nothing; once confirmed, it saves", async () => {
+      const { WingSyncTab } = await loadDashboard<{ WingSyncTab: Component }>("pages/WingSyncTab.js");
+      const saved = WingSyncConfigSchema.parse({ peerHost: "10.0.0.2" });
+      const engine = new WingSyncEngine();
+      engine.configure(saved);
+      const overview = { config: saved, status: await engine.status() };
+      const p = await mountPage(WingSyncTab, {}, {
+        seed: [[["wing-sync"], overview]],
+        answer: (path, init) => {
+          if (path.endsWith("/sync/config") && init.method === "PUT") return { config: { ...saved, peerHost: "10.0.0.3" } };
+          if (path.endsWith("/sync")) return overview;
+          return undefined;
+        },
+      });
+      mounted = p;
+      const host = p.container.querySelectorAll("input").find((e) => e.getAttribute("data-sync-field") === "host") as FakeElement;
+      await p.type(host, "10.0.0.3");
+      await p.act(() => anotherTabSignsIn());
+      const save = p.byText("Save changes").find((e) => e.tagName === "BUTTON") as FakeElement;
+      expect(save.getAttribute("aria-disabled")).to.equal("true");
+      expect(p.container.textContent).to.include("Checking the sign-in…");
+      await p.click(save, 30);
+      expect(p.requests.filter((r) => r.method === "PUT"), "nothing sent").to.have.length(0);
+      await p.act(async () => {
+        confirmCheck();
+        await judged;
+      });
+      expect(p.container.textContent).to.not.include("Checking the sign-in…");
+      await p.click(p.byText("Save changes").find((e) => e.tagName === "BUTTON") as FakeElement, 30);
+      expect(p.requests.filter((r) => r.method === "PUT"), "sent once confirmed").to.have.length(1);
     });
   });
 });

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useSyncExternalStore, type JSX, type ReactNode } from "react";
-import { draftOwnerGeneration, draftsDropped, dismissDraftsDropped, onDraftOwnerChange, signInUnconfirmed, type DraftsDropped } from "./draft-owner.js";
+import { draftOwnerGeneration, draftsDropped, dismissDraftsDropped, onDraftOwnerChange, SIGN_IN_CHECKING, signInUnconfirmed, type DraftsDropped } from "./draft-owner.js";
 
 /** draftOwnerGeneration, followed: changes each time the drafts change hands. */
 export function useDraftOwnerGeneration(): number {
@@ -12,6 +12,19 @@ export function useDraftOwnerGeneration(): number {
  */
 export function useSignInUnconfirmed(): boolean {
   return useSyncExternalStore(onDraftOwnerChange, signInUnconfirmed, signInUnconfirmed);
+}
+
+/**
+ * Why a Save held while the sign-in is checked does nothing (SIGN_IN_CHECKING, `shown`): a live
+ * region mounted all along (empty otherwise), so the line is read out when it appears, and the Save
+ * names it with aria-describedby (`id`) while held: pressed, it says why.
+ */
+export function SignInCheckingStatus({ id, shown, className, prefix = "" }: { id: string; shown: boolean; className?: string; prefix?: string }): JSX.Element {
+  return (
+    <span id={id} role="status" className={className ? `sign-in-checking ${className}` : "sign-in-checking"}>
+      {shown ? `${prefix}${SIGN_IN_CHECKING}` : ""}
+    </span>
+  );
 }
 
 /**
