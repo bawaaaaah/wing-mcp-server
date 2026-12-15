@@ -1797,165 +1797,22 @@ export function useUpdateToolVisibility(): UseMutationResult<UpdateToolVisibilit
 }
 
 // --- Bridge -------------------------------------------------------------------------------------
-// Tablets and OSC apps connected through the server, and the strips they may not change. Mirrors
-// BridgeStatus in src/plugins/wing/wing-bridge.ts.
+// Tablets and OSC apps connected through the server, and the strips they may not change. The payload
+// types live in bridge-types.ts (checked against the server's).
 
-export type BridgeSafeKind = "ch" | "aux" | "bus" | "main" | "mtx" | "dca";
-export type BridgeSafes = Record<BridgeSafeKind, number[]>;
-/** The console ("table") a device is served by: A is the server's own, B the Sync settings' second one. */
-export type BridgeConsole = ConsoleId;
-
-export interface BridgeClient {
-  transport: "osc" | "native";
-  address: string;
-  port: number;
-  firstSeenAt: number;
-  lastSeenAt: number;
-  messages: number;
-  writesForwarded: number;
-  writesBlocked: number;
-  subscription: "/*s" | "/*S" | null;
-  /** The console serving it; null while it is being identified or refused (`routeError` says why). */
-  console?: BridgeConsole | null;
-  routeError?: string | null;
-  /** MAC (ARP), model (WING-Q's user agent) and the matched profile id; profile undefined while identifying. */
-  identity: { mac: string | null; model: string | null; profile?: string | null };
-}
-
-/** Rights for one device; mirrors BridgeProfileSchema in src/plugins/wing/wing-config.ts. */
-export interface BridgeProfile {
-  id: string;
-  name: string;
-  match: { ip?: string; mac?: string; model?: string };
-  mode: "allow" | "safes";
-  scope: "mix" | "full";
-  /** "allow" only: whether the global safe strips still hold for this device. */
-  applyGlobal: boolean;
-  allow: BridgeSafes;
-  safes: BridgeSafes;
-  /** The console all of the device's traffic goes to (absent from a server that predates it: A). */
-  console?: BridgeConsole;
-}
-
-export interface BridgeBlockedWrite {
-  at: number;
-  transport: "osc" | "native";
-  client: string;
-  path: string;
-  reason: string;
-  console?: BridgeConsole | null;
-}
-
-type NativeLink = "connected" | "connecting" | "disconnected";
-type NativeMap = { state: "idle" | "walking" | "ready" | "error"; nodes: number; stale: boolean; lastError: string | null };
-
-/** One console's side of the bridge; mirrors BridgeConsoleStatus in src/plugins/wing/wing-bridge.ts. */
-export interface BridgeConsoleStatus {
-  configured: boolean;
-  host: string;
-  isDefault: boolean;
-  profiles: string[];
-  clients: number;
-  native: { configured: boolean; endpoint: string | null; upstream: NativeLink; sessions: number; map: NativeMap; lastError: string | null; notice: { message: string; at: number } | null } | null;
-  oscUpstreamSockets: number;
-  oscClient: "attached" | "none";
-  /** Whether the console answers the server's OSC client: unknown with no client or one opened in the last 15 s. */
-  oscReachable: "reachable" | "unreachable" | "unknown";
-  /** When it last answered (ms since the epoch); null: never yet. */
-  oscLastAnswerAt: number | null;
-  safesState: "none" | "resolving" | "ready";
-}
-
-export interface BridgeStatus {
-  enabled: boolean;
-  osc: {
-    enabled: boolean;
-    listening: boolean;
-    port: number;
-    upstreamSockets: number;
-    messagesIn: number;
-    forwarded: number;
-    blocked: number;
-    pushesSent: number;
-    dropped: number;
-    lastError: string | null;
-  } | null;
-  native: {
-    enabled: boolean;
-    available: true;
-    proxy: {
-      listening: boolean;
-      listenPort: number;
-      upstream: NativeLink;
-      sessions: { id: number; address: string; transport: "tcp" | "websocket"; since: number; requests: number; writesForwarded: number; writesBlocked: number; metering: boolean; console?: BridgeConsole | null }[];
-      map: NativeMap;
-      lastError: string | null;
-    } | null;
-    meters: {
-      perTablet: { address: string; udpPort: number | null; unknownTokens: number[]; subscriptions: { reportId: number; groups: string; words: number; live: boolean; ageMs: number }[] }[];
-      tablets: number;
-      streaming: number;
-      extraGroups: number;
-      packetsSent: number;
-      lastError: string | null;
-    };
-  };
-  discovery: {
-    enabled: boolean;
-    available: true;
-    /** The configured name; empty means the default, "<console name>-BR". */
-    name: string;
-    responder: {
-      listening: boolean;
-      port: number;
-      queries: number;
-      lastQueryFrom: string | null;
-      identity: { ip: string; name: string; model: string; serial: string; firmware: string } | null;
-      advertised: { name: string; serial: string } | null;
-      lastError: string | null;
-    } | null;
-  };
-  bindAddress: string;
-  protectGlobal: boolean;
-  safes: BridgeSafes;
-  safesMode: "blacklist" | "whitelist";
-  safesScope: "mix" | "full";
-  safeCount: number;
-  safesState: "none" | "resolving" | "ready";
-  protectedRoots: string[];
-  profiles: BridgeProfile[];
-  /** Absent from a server that predates two-console routing: everything is on A. */
-  defaultConsole?: BridgeConsole;
-  consoles?: Record<BridgeConsole, BridgeConsoleStatus>;
-  clients: BridgeClient[];
-  recentBlocks: BridgeBlockedWrite[];
-  lastError: string | null;
-  /** Configuration problems the server noticed (a profile that matches by model only, …); plain text. */
-  warnings?: string[];
-}
-
-export interface BridgeConfigureRequest {
-  enabled?: boolean;
-  osc?: boolean;
-  oscPort?: number;
-  native?: boolean;
-  nativePort?: number;
-  discovery?: boolean;
-  name?: string;
-  advertiseHost?: string;
-  serialMode?: "derived" | "real";
-  bindAddress?: string;
-  protectGlobal?: boolean;
-  safesMode?: "blacklist" | "whitelist";
-  safesScope?: "mix" | "full";
-  defaultConsole?: BridgeConsole;
-  /** Show mode: moving devices to another console answers 403 without it. */
-  confirm?: boolean;
-}
-
-export interface BridgeSafesRequest extends Partial<BridgeSafes> {
-  mode?: "replace" | "add" | "remove";
-}
+export type {
+  BridgeSafeKind,
+  BridgeSafes,
+  BridgeConsole,
+  BridgeClient,
+  BridgeProfile,
+  BridgeBlockedWrite,
+  BridgeConsoleStatus,
+  BridgeStatus,
+  BridgeConfigureRequest,
+  BridgeSafesRequest,
+} from "./bridge-types.js";
+import type { BridgeConfigureRequest, BridgeProfile, BridgeSafesRequest, BridgeStatus } from "./bridge-types.js";
 
 const BRIDGE_QUERY_KEY = ["wing-bridge"];
 
@@ -2009,7 +1866,7 @@ export function useSetBridgeSafes(): UseMutationResult<BridgeStatus, Error, Brid
 // Types live in sync-types.ts (no DOM imports, so the unit tests can load them).
 
 export type * from "./sync-types.js";
-import type { ConsoleId, WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport, WingSyncSettings } from "./sync-types.js";
+import type { WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport, WingSyncSettings } from "./sync-types.js";
 
 const SYNC_QUERY_KEY = ["wing-sync"];
 

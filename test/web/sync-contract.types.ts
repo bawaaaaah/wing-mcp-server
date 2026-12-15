@@ -1,7 +1,6 @@
 // Compile-time contract between the server's sync payloads and the dashboard's copies of
 // their types (web/src cannot import from src/). Checked by `npm run typecheck` (root tsconfig
-// includes test/**); nothing here runs. The bridge's types live in web/src/api/queries.ts, which
-// needs the DOM library the root config leaves out, so they are not checked here. A server field the dashboard's type does not accept, or a
+// includes test/**); nothing here runs. The bridge's are checked in bridge-contract.types.ts. A server field the dashboard's type does not accept, or a
 // request the dashboard builds that the server's type refuses, fails the build.
 
 import type { WingSyncConfig as ServerSyncConfig } from "../../src/plugins/wing/wing-config.js";

@@ -380,7 +380,7 @@ describe("sync status additions", () => {
   });
 
   it("pausedKeysLine is one line, with 'N more', and drops expired keys", () => {
-    expect(pausedKeysLine(undefined, now)).to.equal(null);
+    expect(pausedKeysLine([], now)).to.equal(null);
     expect(pausedKeysLine([{ strip: "ch 1", key: "eq.1g", until: until(-1) }], now)).to.equal(null);
     expect(pausedKeysLine([{ strip: "ch 1", key: "eq.1g", until: until(2500) }], now)).to.equal("Paused 3 s: ch 1 eq.1g (loop detected)");
     expect(
@@ -415,7 +415,7 @@ describe("sync status additions", () => {
     expect(a?.label).to.equal(b?.label);
     expect(a?.secs).to.equal(9);
     expect(b?.secs).to.equal(6);
-    expect(pausedKeysParts(undefined, now)).to.equal(null);
+    expect(pausedKeysParts([], now)).to.equal(null);
   });
 
   it("sameAsConfigIssue matches the issue repeated as the last error", () => {

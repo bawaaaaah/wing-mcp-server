@@ -22,22 +22,20 @@ interface TableSide {
 }
 
 interface RoutingStatus {
-  consoles?: Record<Table, TableSide>;
-  defaultConsole?: Table;
-  profiles: readonly { id?: string; name?: string; console?: Table }[];
+  consoles: Record<Table, TableSide>;
+  defaultConsole: Table;
+  profiles: readonly { id?: string; name?: string; console: Table }[];
 }
 
 /** "Console A · 192.168.1.20" — the console a device is served by, named for the operator. */
-export function tableLabel(status: { consoles?: Record<Table, TableSide> }, id: Table): string {
-  const side = status.consoles?.[id];
-  if (!side) return `Console ${id}`;
+export function tableLabel(status: { consoles: Record<Table, TableSide> }, id: Table): string {
+  const side = status.consoles[id];
   if (!side.configured) return id === "B" ? "Console B · not set — Sync tab" : "Console A · no console host";
   return `Console ${id} · ${side.host}`;
 }
 
 /** Whether two consoles are in play: console B is configured, or something is routed to it. */
 export function twoTables(status: RoutingStatus): boolean {
-  if (!status.consoles) return false;
   return status.consoles.B.configured || status.defaultConsole === "B" || status.profiles.some((p) => p.console === "B");
 }
 
@@ -79,15 +77,15 @@ export function safesText(side: { configured: boolean; safesState: string }): st
 }
 
 /** A red line for a confirmation that sends devices to a console that is not answering, else undefined. */
-export function unreachableNote(status: { consoles?: Record<Table, TableSide> }, id: Table, apps = 2): string | undefined {
+export function unreachableNote(status: { consoles: Record<Table, TableSide> }, id: Table, apps = 2): string | undefined {
   const state = consoleState(status, id);
   if (state.kind !== "unreachable" && state.kind !== "connecting") return undefined;
   return `Console ${id} is not answering now${state.detail ? ` (${state.detail})` : ""}: ${apps === 1 ? "this app" : "these apps"} will be refused until it does.`;
 }
 
 /** The neutral note under a console's state ("console moved to …: its tablets were let go"), kept apart from lastError. */
-export function consoleNotice(status: { consoles?: Record<Table, TableSide> }, id: Table): { message: string; at: number } | null {
-  const notice = status.consoles?.[id]?.native?.notice;
+export function consoleNotice(status: { consoles: Record<Table, TableSide> }, id: Table): { message: string; at: number } | null {
+  const notice = status.consoles[id].native?.notice;
   if (!notice) return null;
   const message = normalizeConsoleNames(notice.message.trim());
   return { message: message.charAt(0).toUpperCase() + message.slice(1), at: notice.at };
@@ -101,9 +99,9 @@ export type ConsoleStateKind = "unset" | "reachable" | "connecting" | "unreachab
  * the native link coming up (connecting); answering OSC with no native app on it (reachable); or
  * not known yet (idle: no native app uses it and it has not answered yet — not a fault).
  */
-export function consoleState(status: { consoles?: Record<Table, TableSide> }, id: Table): { kind: ConsoleStateKind; text: string; detail: string } {
-  const side = status.consoles?.[id];
-  if (!side || !side.configured) return { kind: "unset", text: "Not set", detail: id === "B" ? "no address (Sync tab)" : "no address" };
+export function consoleState(status: { consoles: Record<Table, TableSide> }, id: Table): { kind: ConsoleStateKind; text: string; detail: string } {
+  const side = status.consoles[id];
+  if (!side.configured) return { kind: "unset", text: "Not set", detail: id === "B" ? "no address (Sync tab)" : "no address" };
   const native = side.native;
   // A live link wins: a lastError left over from an earlier failure is history, not the state.
   if (native?.upstream === "connected") return { kind: "reachable", text: "Reachable", detail: native.map.nodes > 0 ? `${native.map.nodes} nodes mapped` : "" };
@@ -130,8 +128,8 @@ export function routingProblems(status: RoutingStatus): RoutingProblem[] {
   for (const id of ["A", "B"] as const) {
     const state = consoleState(status, id);
     if (state.kind !== "unset" && state.kind !== "unreachable") continue;
-    const profiles = status.profiles.filter((p) => (p.console ?? "A") === id).map((p) => p.name ?? p.id ?? "");
-    const isDefault = (status.defaultConsole ?? "A") === id;
+    const profiles = status.profiles.filter((p) => p.console === id).map((p) => p.name ?? p.id ?? "");
+    const isDefault = status.defaultConsole === id;
     if (profiles.length === 0 && !isDefault) continue;
     out.push({ console: id, kind: state.kind, profiles, isDefault, detail: state.detail });
   }

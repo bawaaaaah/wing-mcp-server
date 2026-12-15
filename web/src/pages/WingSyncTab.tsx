@@ -860,7 +860,7 @@ function ConnectionCard({
       ? repair.at
       : null;
   const [now, setNow] = useState(() => Date.now());
-  const pausedAny = (status.pausedKeys ?? []).length > 0;
+  const pausedAny = status.pausedKeys.length > 0;
   // A pause lasts seconds: tick while one is listed so the countdown (and its end) shows without a refetch.
   useEffect(() => {
     if (!pausedAny) return;

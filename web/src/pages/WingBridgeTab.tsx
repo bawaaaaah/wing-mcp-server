@@ -202,7 +202,7 @@ export function WingBridgeTab(): JSX.Element {
 /** A profile or the default routed to a console that is unset or not answering: those devices are refused. */
 function RoutingBanner({ status }: { status: BridgeStatus }) {
   const problems = status.enabled ? routingProblems(status) : [];
-  const warnings = status.warnings ?? [];
+  const warnings = status.warnings;
   if (problems.length === 0 && warnings.length === 0) return null;
   return (
     <>
@@ -343,7 +343,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
     );
   }
   const shown = twoTables(status);
-  const current = status.defaultConsole ?? "A";
+  const current = status.defaultConsole;
   const value = choice ?? current;
   const dirty = value !== current;
   const apps = affectedClients(status.clients, { noProfile: true });
@@ -769,7 +769,7 @@ function uniqueId(name: string, existing: readonly BridgeProfile[]): string {
 }
 
 /** A new profile matching a connected app: its MAC when known (stable), else its IP, plus its model. */
-function profileFromClient(client: BridgeClient, defaultConsole: BridgeConsole | undefined): BridgeProfile {
+function profileFromClient(client: BridgeClient, defaultConsole: BridgeConsole): BridgeProfile {
   const name = client.identity.model ?? client.address;
   const match = client.identity.mac ? { mac: client.identity.mac } : { ip: client.address };
   return {
@@ -782,7 +782,8 @@ function profileFromClient(client: BridgeClient, defaultConsole: BridgeConsole |
     allow: emptySafes(),
     safes: emptySafes(),
     // Kept on the table it is on now: a profile is a change of rights, not of console.
-    console: client.console ?? defaultConsole ?? "A",
+    // A client being identified or refused has no console (null): the default table, as it would get.
+    console: client.console ?? defaultConsole,
   };
 }
 
@@ -829,7 +830,7 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
             <tbody>
               {status.clients.map((client) => {
                 const refused = client.console === null && !!client.routeError;
-                const side = client.console ? status.consoles?.[client.console] : undefined;
+                const side = client.console ? status.consoles[client.console] : undefined;
                 return (
                   <Fragment key={`${client.address}:${client.port}`}>
                     <tr className={refused ? "client-row client-row--refused" : "client-row"}>
@@ -902,12 +903,12 @@ function DeviceProfilesCard({
   const confirm = useConfirm();
   const showMode = useShowMode();
   const tables = twoTables(status);
-  const defaultConsole = status.defaultConsole ?? "A";
+  const defaultConsole = status.defaultConsole;
 
   /** One question: what goes, how many connected apps move, and (from the server) why show mode cares. */
   async function removeProfile(profile: BridgeProfile) {
     const apps = affectedClients(status.clients, { profileId: profile.id });
-    const from = profile.console ?? "A";
+    const from = profile.console;
     const moves = from !== defaultConsole;
     const index = status.profiles.findIndex((p) => p.id === profile.id);
     const deleted = await confirmAndSend(confirm, {
@@ -959,7 +960,7 @@ function DeviceProfilesCard({
           type="button"
           ref={newRef}
           onClick={() =>
-            openDraft({ id: "", name: "", match: {}, mode: "allow", scope: "mix", applyGlobal: true, allow: emptySafes(), safes: emptySafes(), console: status.defaultConsole ?? "A" }, true)
+            openDraft({ id: "", name: "", match: {}, mode: "allow", scope: "mix", applyGlobal: true, allow: emptySafes(), safes: emptySafes(), console: status.defaultConsole }, true)
           }
         >
           New profile
@@ -987,7 +988,7 @@ function DeviceProfilesCard({
                   <td>{profile.name}</td>
                   {tables && (
                     <td>
-                      <TableBadge id={profile.console ?? "A"} title={tableLabel(status, profile.console ?? "A")} />
+                      <TableBadge id={profile.console} title={tableLabel(status, profile.console)} />
                     </td>
                   )}
                   <td className="profile-match">
@@ -1042,7 +1043,7 @@ function ProfileEditor({
   const confirm = useConfirm();
   const showMode = useShowMode();
   const errorRef = useRef<HTMLParagraphElement>(null);
-  const [profile, setProfile] = useState<BridgeProfile>(() => ({ ...initial, console: initial.console ?? "A" }));
+  const [profile, setProfile] = useState<BridgeProfile>(() => ({ ...initial }));
   // One set of strips, whichever the mode: switching mode keeps what was picked.
   const [strips, setStrips] = useState<BridgeSafes>(() => (initial.mode === "allow" ? initial.allow : initial.safes));
   const toggle = (kind: BridgeSafeKind, index: number) =>
@@ -1067,8 +1068,8 @@ function ProfileEditor({
   function submit() {
     const id = isNew ? uniqueId(profile.name, status.profiles) : profile.id;
     const next = { ...profile, id, ...(profile.mode === "allow" ? { allow: strips, safes: emptySafes() } : { safes: strips, allow: emptySafes() }) };
-    const from = initial.console ?? "A";
-    const to = profile.console ?? "A";
+    const from = initial.console;
+    const to = profile.console;
     const apps = !isNew ? affectedClients(status.clients, { profileId: initial.id }) : 0;
     const down = unreachableNote(status, to, apps);
     // A console change with devices connected is confirmed with the count, show mode or not.
@@ -1102,7 +1103,7 @@ function ProfileEditor({
     });
   }
 
-  const table = profile.console ?? "A";
+  const table = profile.console;
   const tableMissing = table === "B" && status.consoles !== undefined && !status.consoles.B.configured;
   const NOT_SAVABLE = "Can't be saved until Console B has an address (Sync tab).";
 

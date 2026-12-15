@@ -376,8 +376,8 @@ export function secondsLeft(until: string, now: number): number {
  * The compact notice for keys the loop breaker paused: one line, "Paused 3 s: ch 1 eq.1g (loop detected)",
  * then "+ N more". Expired keys are left out; null when nothing is paused.
  */
-export function pausedKeysLine(paused: readonly WingSyncPausedKey[] | undefined, now: number): string | null {
-  const live = (paused ?? []).filter((p) => secondsLeft(p.until, now) > 0);
+export function pausedKeysLine(paused: readonly WingSyncPausedKey[], now: number): string | null {
+  const live = paused.filter((p) => secondsLeft(p.until, now) > 0);
   const first = live[0];
   if (!first) return null;
   const secs = Math.max(...live.map((p) => secondsLeft(p.until, now)));
@@ -389,8 +389,8 @@ export function pausedKeysLine(paused: readonly WingSyncPausedKey[] | undefined,
  * The paused-keys notice in two parts: the text that only changes when the SET of paused keys changes
  * (what a screen reader announces) and the seconds that tick every second (shown, never announced).
  */
-export function pausedKeysParts(paused: readonly WingSyncPausedKey[] | undefined, now: number): { label: string; secs: number } | null {
-  const live = (paused ?? []).filter((p) => secondsLeft(p.until, now) > 0);
+export function pausedKeysParts(paused: readonly WingSyncPausedKey[], now: number): { label: string; secs: number } | null {
+  const live = paused.filter((p) => secondsLeft(p.until, now) > 0);
   const first = live[0];
   if (!first) return null;
   const secs = Math.max(...live.map((p) => secondsLeft(p.until, now)));

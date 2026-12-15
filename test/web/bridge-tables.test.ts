@@ -19,7 +19,7 @@ function side(host: string, oscReachable: "reachable" | "unreachable" | "unknown
   return { configured: host !== "", host, oscReachable };
 }
 
-const profile = (console?: "A" | "B") => ({ id: "p", console });
+const profile = (console: "A" | "B") => ({ id: "p", console });
 
 describe("bridge tables (two consoles)", () => {
   it("names each table with its console's host, and says when B is not set", () => {
@@ -27,17 +27,15 @@ describe("bridge tables (two consoles)", () => {
     expect(tableLabel(status, "A")).to.equal("Console A · 10.0.0.1");
     expect(tableLabel(status, "B")).to.equal("Console B · not set — Sync tab");
     expect(tableLabel({ consoles: { A: side("10.0.0.1"), B: side("10.0.0.2") } }, "B")).to.equal("Console B · 10.0.0.2");
-    // A server that predates two-console routing.
-    expect(tableLabel({}, "A")).to.equal("Console A");
+    expect(tableLabel({ consoles: { A: side(""), B: side("") } }, "A")).to.equal("Console A · no console host");
   });
 
   it("shows two tables only once B is set or something is routed to it", () => {
     const consoles = { A: side("10.0.0.1"), B: side("") };
-    expect(twoTables({ consoles, defaultConsole: "A", profiles: [profile()] })).to.equal(false);
+    expect(twoTables({ consoles, defaultConsole: "A", profiles: [profile("A")] })).to.equal(false);
     expect(twoTables({ consoles, defaultConsole: "B", profiles: [] })).to.equal(true);
     expect(twoTables({ consoles, defaultConsole: "A", profiles: [profile("B")] })).to.equal(true);
     expect(twoTables({ consoles: { ...consoles, B: side("10.0.0.2") }, defaultConsole: "A", profiles: [] })).to.equal(true);
-    expect(twoTables({ profiles: [] })).to.equal(false);
   });
 
   const native = (upstream: "connected" | "connecting" | "disconnected", extra: { sessions?: number; lastError?: string | null } = {}) => ({
