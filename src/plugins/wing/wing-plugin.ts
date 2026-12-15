@@ -370,7 +370,8 @@ export class WingPlugin implements McpPlugin {
    */
   private stopped = false;
   /**
-   * The stored sync section the schema refused at load, as stored (`raw`), and the repaired one
+   * The stored sync section the schema refused at load, as stored but turned off (`raw`, see
+   * StoredWingConfig.syncInvalid), and the repaired one
    * the plugin runs with (`repaired`). While the sync settings are not saved again, every save
    * writes `raw` back in place of `repaired`: an unrelated save must not make the repair permanent.
    */

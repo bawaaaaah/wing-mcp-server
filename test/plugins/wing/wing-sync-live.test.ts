@@ -615,7 +615,7 @@ describe("wing sync (third review): settings", () => {
       ],
     };
     const loaded = parseStoredWingConfig({ host: "10.0.0.1", sync: raw });
-    expect(loaded?.syncInvalid).to.deep.equal({ raw });
+    expect(loaded?.syncInvalid, "as stored, turned off").to.deep.equal({ raw: { ...raw, enabled: false } });
     expect(loaded?.config.sync).to.deep.include({ enabled: false, peerHost: "10.0.0.2", scopes: ["fader"] });
     expect(loaded?.config.sync?.strips).to.deep.equal([
       { kind: "ch", a: 1, direction: "inherit", scopes: "inherit" },
@@ -650,9 +650,9 @@ describe("wing sync (third review): settings", () => {
       expect((await engine.status({ compare: false })).configIssue).to.match(/no longer valid/);
       const config = plugin.getConfig() as WingConfig;
       expect(config.sync?.enabled).to.equal(false);
-      // An unrelated save: the stored sync section goes back as it was.
+      // An unrelated save: the stored sync section goes back as it was, turned off.
       await plugin.setConfig({ ...config, showMode: true });
-      expect(saved.at(-1)?.sync).to.deep.equal(rawSync);
+      expect(saved.at(-1)?.sync).to.deep.equal({ ...rawSync, enabled: false });
       expect((plugin.getConfig() as WingConfig).showMode).to.equal(true);
       engine.resetCounters();
       expect((await engine.status({ compare: false })).configIssue, "sticky").to.match(/no longer valid/);
@@ -1312,10 +1312,10 @@ describe("wing sync (fifth review)", () => {
       await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), sync: next }).catch((e: unknown) => (thrown = e));
       expect(String(thrown)).to.match(/disk full/);
       expect((await engine.status({ compare: false })).configIssue, "still stored as it was").to.match(/no longer valid/);
-      // An unrelated save after it still writes the stored section back as it was.
+      // An unrelated save after it still writes the stored section back as it was, turned off.
       fail = false;
       await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), showMode: true });
-      expect(saved.at(-1)?.sync).to.deep.equal(rawSync);
+      expect(saved.at(-1)?.sync).to.deep.equal({ ...rawSync, enabled: false });
       await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), sync: next });
       expect(saved.at(-1)?.sync).to.deep.equal(next);
       expect((await engine.status({ compare: false })).configIssue).to.equal(null);

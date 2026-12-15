@@ -45,9 +45,11 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   console A itself while the bridge routes devices to B), `peerHost` is cleared too: devices routed
   to B are then refused (fail closed) and the reason says so. The reason is shown in the sync status's `configIssue`, which stays
   (counter resets and later errors do not clear it) until the sync settings are saved again, and in
-  the log. The section as stored is kept: every save that leaves sync untouched (any other setting,
-  from the dashboard or a tool, or a plugin config body without `sync`) writes it back as it was,
-  so an unrelated save never makes the repair permanent. Saving sync settings (Sync tab,
+  the log. The section as stored is kept, turned off (`enabled: false`, every other field as
+  stored): every save that leaves sync untouched (any other setting, from the dashboard or a tool,
+  or a plugin config body without `sync`) writes it back that way, so an unrelated save never makes
+  the repair permanent, and a save that makes it valid again (console A's host changed) cannot have
+  sync come back on at the next restart toward a console nobody confirmed. Saving sync settings (Sync tab,
   `PUT .../sync/config`, `wing_sync_configure`, `wing_sync_strip_set`) replaces it and clears
   `configIssue`, even when the repaired settings are saved exactly as shown, and so does turning
   sync off with the panic switch. Through the generic plugin config route, a `sync` section that
@@ -57,8 +59,11 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   field that still parses is kept, each refused one reset to its default, a loud error logged
   (`PERSISTED CONFIG PARTLY INVALID`), and nothing written until the next save, which stores what
   was kept. Losing a couple of fields beats losing a whole rig's settings. A refused console `host`
-  goes back to `""` (not configured), never to `WING_HOST`, and sync is turned off in memory (shown
-  in `configIssue`) until a host is saved: it must not start syncing with a console nobody chose.
+  goes back to `""` (not configured), never to `WING_HOST`, and sync is turned off (shown in
+  `configIssue`: "sync was turned off; turn it back on from the Sync tab once the host is set"). The
+  off is durable: the section is written back with `enabled: false` by the next save, so setting a
+  host does not turn sync back on, at once or at the next restart; it must not start syncing with a
+  console nobody chose.
 
 ## Using it
 

@@ -1293,7 +1293,7 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
   // No flow reaches this state today: an OFF left pending needs sync on before it, saved on purpose,
   // which ends the repaired section's issue (start() also clears what is pending). Set by hand, it
   // pins that stop()'s last try writes what every save writes (storedForm), not the config in force.
-  it("P6 stop()'s last try writes what any save writes: a sync section repaired at load and left as it is goes back as it was stored", async () => {
+  it("P6 stop()'s last try writes what any save writes: a sync section repaired at load and left as it is goes back as it was stored, turned off", async () => {
     const rawSync = { enabled: true, peerHost: "10.0.0.2", scopes: [], strips: [{ kind: "ch", a: 41 }, { kind: "ch", a: 2 }] };
     await withPlugin({ showMode: false, sync: rawSync }, async ({ plugin, ctx, before, stored, writeTimes }) => {
       expect(before.sync?.enabled, "repaired at load: off").to.equal(false);
@@ -1301,7 +1301,7 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
       (plugin as unknown as { setOffNotSaved(reason: string | null): void }).setOffNotSaved("disk full");
       await plugin.stop();
       expect(writeTimes(), "stop()'s try").to.have.length(1);
-      expect(stored(), "the section as stored, the rest as in force").to.deep.equal({ ...before, sync: rawSync });
+      expect(stored(), "the section as stored (turned off), the rest as in force").to.deep.equal({ ...before, sync: { ...rawSync, enabled: false } });
       expect((await ctx.sync.status()).offNotSaved).to.equal(null);
     });
   });

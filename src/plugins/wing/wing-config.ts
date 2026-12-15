@@ -552,9 +552,11 @@ export interface StoredWingConfig {
   /** Set when the stored `sync` section had to be repaired (sync turned off) or set aside: why. */
   syncIssue: string | null;
   /**
-   * With `syncIssue`: the stored `sync` section exactly as it was. The plugin keeps it out of the
-   * loaded config and writes it back in place of the repaired one on every save that leaves sync
-   * untouched, so an unrelated save does not make the repair permanent.
+   * With `syncIssue`: the stored `sync` section as it was, turned off (`enabled: false`, every other
+   * field as stored). The plugin keeps it out of the loaded config and writes it back in place of the
+   * repaired one on every save that leaves sync untouched, so an unrelated save does not make the
+   * repair permanent; turned off, so that a save which makes it valid again (console A's host set or
+   * changed) cannot have sync come back on at the next restart toward a console nobody confirmed.
    */
   syncInvalid?: { raw: unknown };
   /**
@@ -570,7 +572,7 @@ const describeIssues = (issues: z.core.$ZodIssue[]): string => formatZodIssues(i
  * Parses a persisted config without losing more than it must. Valid: as is. Otherwise:
  * - a `sync` section the schema refuses (rules made stricter since it was saved: empty scope lists,
  *   peerHost equal to host, an index out of range...) is repaired and turned off (see
- *   `repairStoredSync`) or set aside, and `syncIssue` says so; `syncInvalid` holds it as stored;
+ *   `repairStoredSync`) or set aside, and `syncIssue` says so; `syncInvalid` holds it as stored, turned off;
  * - any other field refused is reset to its default (taken from `fallback`, built only then), every field that
  *   parses kept, and `otherIssue` says which.
  * Null only when `stored` is not an object. Saving stays strict (WingConfigSchema itself).
@@ -607,14 +609,16 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
       (hostReset ? ' The console\'s host was reset to "" (not configured), not to WING_HOST.' : "");
   }
   if (rawSync === undefined) return { config, syncIssue: null, otherIssue };
+  // The stored section kept for later saves: as stored, but off (see StoredWingConfig.syncInvalid).
+  const keptOff = isRecord(rawSync) ? { ...rawSync, enabled: false } : rawSync;
   const asIs = WingConfigSchema.safeParse({ ...config, sync: rawSync });
   if (asIs.success) {
     if (!hostReset || !asIs.data.sync?.enabled) return { config: asIs.data, syncIssue: null, otherIssue };
-    // Console A unknown: sync stays off (in memory) until a host is saved.
+    // Console A unknown: sync is turned off, durably (keptOff), until someone turns it back on.
     return {
       config: { ...asIs.data, sync: { ...asIs.data.sync, enabled: false } },
-      syncIssue: 'The saved console host was refused and reset to "" (not configured): sync was turned off until a host is saved.',
-      syncInvalid: { raw: rawSync },
+      syncIssue: 'The saved console host was refused and reset to "" (not configured): sync was turned off; turn it back on from the Sync tab once the host is set.',
+      syncInvalid: { raw: keptOff },
       otherIssue,
     };
   }
@@ -639,7 +643,7 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
       (repaired
         ? `sync ${wasOn ? "was turned off" : "stays off"} and what could not be used left out, until they are fixed and saved again.${cause}`
         : `they were set aside: sync ${wasOn ? "is" : "stays"} off.`),
-    syncInvalid: { raw: rawSync },
+    syncInvalid: { raw: keptOff },
     otherIssue,
   };
 }

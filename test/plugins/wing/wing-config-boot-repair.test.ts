@@ -53,7 +53,9 @@ describe("parseStoredWingConfig: the repaired config is valid", () => {
     expect(loaded.config.sync).to.include({ enabled: false, peerHost: "10.0.0.2" });
     expect(loaded.syncIssue).to.match(/host was refused/);
     expect(loaded.otherIssue).to.match(/not to WING_HOST/);
-    expect(loaded.syncInvalid?.raw).to.deep.equal({ enabled: true, peerHost: "10.0.0.2" });
+    // Kept as stored but off, so a later save cannot turn sync back on toward a console nobody chose.
+    expect(loaded.syncInvalid?.raw).to.deep.equal({ enabled: false, peerHost: "10.0.0.2" });
+    expect(loaded.syncIssue).to.match(/turn it back on from the Sync tab once the host is set/);
     expect(WingConfigSchema.safeParse(loaded.config).success).to.equal(true);
   });
 });
@@ -71,5 +73,31 @@ describe("WingPlugin: saves after a boot repair", () => {
     await plugin.start();
     await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), showMode: true });
     expect(store.stored().showMode).to.equal(true);
+  });
+
+  it("keeps sync off across a restart after a refused host was reset and a valid one saved", async () => {
+    const store = memoryStore({ host: "http://10.0.0.1/", oscPort: 47001, warmCacheOnConnect: false, sync: { enabled: true, peerHost: "10.0.0.2" } });
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    expect((plugin.getConfig() as WingConfig).sync?.enabled).to.equal(false);
+    await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), host: "127.0.0.1" });
+    expect(store.stored().sync?.enabled).to.equal(false);
+    await plugin.stop();
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    expect((plugin.getConfig() as WingConfig).sync).to.include({ enabled: false, peerHost: "10.0.0.2" });
+  });
+
+  it("keeps sync off across a restart after console B = A was repaired and console A's host changed", async () => {
+    const store = memoryStore({ ...bEqualsA, sync: { ...bEqualsA.sync, enabled: true } });
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    expect((plugin.getConfig() as WingConfig).sync).to.include({ enabled: false, peerHost: "" });
+    await plugin.setConfig({ ...(plugin.getConfig() as WingConfig), host: "10.0.0.7" });
+    expect(store.stored().sync?.enabled).to.equal(false);
+    await plugin.stop();
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    expect((plugin.getConfig() as WingConfig).sync?.enabled).to.equal(false);
   });
 });
