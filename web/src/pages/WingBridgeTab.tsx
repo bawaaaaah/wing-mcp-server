@@ -505,7 +505,10 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
   const configure = useConfigureBridge();
   const proxy = status.native.proxy;
   const responder = status.discovery.responder;
-  const [port, setPort] = useState(String(proxy?.listenPort ?? 2222));
+  // The field shows the configured port (also while native apps are off) until it is edited; an edit
+  // is kept across status refreshes, and dropped once applied.
+  const [editedPort, setEditedPort] = useState<string | null>(null);
+  const port = editedPort ?? String(status.native.port);
   const [name, setName] = useState(status.discovery.name);
   const defaultName = responder?.identity ? `${responder.identity.name}-BR` : "WING-BRIDGE";
 
@@ -538,14 +541,14 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
         <div className="bridge-port-group">
           <label className="json-schema-form__field">
             <span>Native port</span>
-            <input type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
+            <input type="number" min={1} max={65535} value={port} onChange={(event) => setEditedPort(event.target.value)} />
           </label>
           <button
             type="button"
-            disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === proxy?.listenPort}
+            disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.native.port}
             onClick={() => {
               const nativePort = parsePort(port);
-              if (nativePort !== undefined) configure.mutate({ nativePort });
+              if (nativePort !== undefined) configure.mutate({ nativePort }, { onSuccess: () => setEditedPort(null) });
             }}
           >
             Apply port

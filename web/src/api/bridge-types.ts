@@ -88,6 +88,8 @@ export interface BridgeStatus {
   native: {
     enabled: boolean;
     available: true;
+    /** The configured native port, also while native apps are off (`proxy` null). */
+    port: number;
     proxy: {
       listening: boolean;
       listenPort: number;

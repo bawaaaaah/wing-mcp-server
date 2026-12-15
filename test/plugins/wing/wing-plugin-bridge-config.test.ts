@@ -208,6 +208,12 @@ describe("WingPlugin bridge config", () => {
     expect(health.detail?.bridge).to.deep.include({ enabled: true, oscListening: true, safes: 1 });
   });
 
+  it("reports the configured native port while native apps are off", async () => {
+    await plugin.setConfig({ ...store.stored(), bridgeNativePort: 3222 });
+    const status = await callTool("wing_bridge_status", {});
+    expect(status.native).to.deep.include({ enabled: false, port: 3222, proxy: null });
+  });
+
   it("reads a profile saved before two-console routing as console A, and the default console as A", async () => {
     await plugin.setConfig({ ...store.stored(), bridgeProfiles: [{ id: "old", name: "Old", match: { ip: "10.0.0.9" }, mode: "safes" }] });
     expect(store.stored().bridgeProfiles[0]).to.deep.include({ console: "A" });

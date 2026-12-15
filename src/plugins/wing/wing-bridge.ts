@@ -98,7 +98,8 @@ export interface BridgeConsoleStatus {
 export interface BridgeStatus {
   enabled: boolean;
   osc: (WingBridgeOscStats & { enabled: boolean }) | null;
-  native: { enabled: boolean; available: true; proxy: NativeProxyStatus | null; meters: BridgeMeterStatus };
+  /** `port`: the configured native port (bridgeNativePort), also while the proxy is off (`proxy` null). */
+  native: { enabled: boolean; available: true; port: number; proxy: NativeProxyStatus | null; meters: BridgeMeterStatus };
   /** `name` is the configured one; empty means the default, "<console name>-BR". */
   discovery: { enabled: boolean; available: true; name: string; responder: DiscoveryResponderStatus | null };
   bindAddress: string;
@@ -1077,7 +1078,7 @@ export class WingBridge {
     return {
       enabled: s?.enabled ?? false,
       osc: this.osc ? { enabled: true, ...this.osc.getStats() } : s ? { enabled: false, ...idleOscStats(s.oscPort) } : null,
-      native: { enabled: s?.native ?? false, available: true, proxy: nativeStatus, meters: this.sides.A.meters.getStatus() },
+      native: { enabled: s?.native ?? false, available: true, port: s?.nativePort ?? 2222, proxy: nativeStatus, meters: this.sides.A.meters.getStatus() },
       discovery: { enabled: s?.discovery ?? false, available: true, name: s?.name ?? "", responder: this.discovery?.getStatus() ?? null },
       bindAddress: s?.bindAddress ?? "",
       protectGlobal: s?.protectGlobal ?? true,
