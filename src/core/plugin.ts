@@ -39,6 +39,33 @@ export interface LiveTopic {
   encode?(payload: unknown, params: unknown): unknown;
 }
 
+/**
+ * One setting set by PATCH /api/plugins/:id/config: its path from the config's root, its new value
+ * (null: back to its default), and optionally `expect`, the value the client read there (null:
+ * absent). With `expect`, the edit is refused (ConfigConflictError) if the setting is no longer that
+ * when the change is applied: it changed elsewhere since, and would otherwise be overwritten unseen.
+ */
+export interface ConfigLeafEdit {
+  path: string[];
+  value: unknown;
+  expect?: unknown;
+}
+
+/** A setting whose value is not what the client expected (ConfigLeafEdit.expect). */
+export interface ConfigConflict {
+  path: string[];
+  expected: unknown;
+  actual: unknown;
+}
+
+/** patchConfig refusing edits whose settings changed since the client read them (HTTP 409); nothing saved. */
+export class ConfigConflictError extends Error {
+  constructor(readonly conflicts: ConfigConflict[]) {
+    super(`Changed since it was read: ${conflicts.map((c) => c.path.join(".")).join(", ")}. Nothing was saved; read the config again.`);
+    this.name = "ConfigConflictError";
+  }
+}
+
 export interface McpPlugin {
   readonly id: string;
   readonly name: string;
@@ -55,6 +82,12 @@ export interface McpPlugin {
   getConfigSchema(): object;
   getConfig(): unknown;
   setConfig(config: unknown): Promise<void>;
+  /**
+   * Sets only the settings named (PATCH /api/plugins/:id/config), each over the config in force when
+   * the change is applied, every other field left as it is then. The plugin decides which settings
+   * this may edit and checks the result as setConfig does. Absent: the route answers 405.
+   */
+  patchConfig?(edits: readonly ConfigLeafEdit[]): Promise<void>;
   registerHttpRoutes?(router: Router): void;
   /**
    * Static description of this plugin's tool surface, for the dashboard's tool-visibility page

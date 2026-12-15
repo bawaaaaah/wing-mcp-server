@@ -1,0 +1,203 @@
+// WingPlugin.patchConfig (PATCH /api/plugins/wing/config, the dashboard's Config tab): only the
+// settings named, laid over the config in force when its turn in the plugin's queue comes; every other
+// field (sync, the box map, the bridge's profiles and safes) is the config's, never the client's copy.
+// Same checks and show-mode gates as the whole-config PUT (no confirm on either); `expect` refuses an
+// edit whose setting changed since the client read it (checked in the queue, where it cannot change).
+//
+// Before, the Config tab sent its whole copy over PUT: sync re-enabled by a stale draft, a box map
+// saved meanwhile put back, edits lost.
+
+import { expect } from "chai";
+import dgram from "node:dgram";
+import type { AddressInfo } from "node:net";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { ConfigConflictError } from "../../../src/core/plugin.js";
+import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { WingBridgeShowModeGateError, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
+
+const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
+const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
+
+async function freeUdpPort(): Promise<number> {
+  const socket = dgram.createSocket("udp4");
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
+  const { port } = socket.address() as AddressInfo;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
+
+interface Rig {
+  plugin: WingPlugin;
+  ctx: WingPluginContext;
+  disk: () => WingConfig;
+  writes: () => number;
+  holdNextWrite: () => { started: Promise<void>; release: () => void };
+}
+
+async function withPlugin(stored: Record<string, unknown>, body: (rig: Rig) => Promise<void>): Promise<void> {
+  let disk: unknown = { host: "", bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1", ...stored };
+  let writes = 0;
+  let hold: { started: () => void; released: Promise<void> } | null = null;
+  const set = async (config: unknown): Promise<void> => {
+    const held = hold;
+    hold = null;
+    if (held) {
+      held.started();
+      await held.released;
+    }
+    writes += 1;
+    disk = config;
+  };
+  // Console B (10.0.0.2) answers nothing here.
+  const [warn, error] = [console.warn, console.error];
+  console.warn = console.error = () => undefined;
+  const plugin = new WingPlugin({ get: () => disk, set }, new EventBus());
+  await plugin.start();
+  try {
+    const ctx = (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
+    const holdNextWrite = () => {
+      let started = (): void => undefined;
+      let release = (): void => undefined;
+      const begun = new Promise<void>((resolve) => (started = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      hold = { started, released };
+      return { started: begun, release };
+    };
+    await body({ plugin, ctx, disk: () => disk as WingConfig, writes: () => writes, holdNextWrite });
+  } finally {
+    await plugin.stop();
+    console.warn = warn;
+    console.error = error;
+  }
+}
+
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => "resolved",
+    (err: unknown) => err,
+  );
+}
+
+describe("WingPlugin.patchConfig: only the settings named, over the config in force", function () {
+  this.timeout(10000);
+
+  it("sets the settings named and nothing else", async () => {
+    await withPlugin({ showMode: false, sync: SYNC_ON, boxMap: { A: [{ range: [1, 8], device: "DL16" }] } }, async ({ plugin, disk }) => {
+      const before = structuredClone(plugin.getConfig() as WingConfig);
+      await plugin.patchConfig([{ path: ["oscMirrorPort"], value: 9000 }, { path: ["bridgeName"], value: "FOH" }]);
+      expect(disk()).to.deep.equal({ ...before, oscMirrorPort: 9000, bridgeName: "FOH" });
+      expect(plugin.getConfig()).to.deep.equal(disk());
+    });
+  });
+
+  it("sync turned off elsewhere while a Config setting was being edited: sync stays off", async () => {
+    await withPlugin({ sync: SYNC_ON }, async ({ plugin, ctx, disk, holdNextWrite }) => {
+      // The OFF holds the queue; the Config tab's save arrives meanwhile, from a page that read sync on.
+      const held = holdNextWrite();
+      const off = ctx.turnSyncOff();
+      await held.started;
+      const save = plugin.patchConfig([{ path: ["warmCacheOnConnect"], value: false, expect: true }]);
+      held.release();
+      await Promise.all([off, save]);
+      expect(disk().sync?.enabled).to.equal(false);
+      expect(disk().warmCacheOnConnect).to.equal(false);
+      // And after it, from that same stale page: still off.
+      await plugin.patchConfig([{ path: ["showMode"], value: true, expect: false }]);
+      expect(disk().sync).to.deep.equal({ ...SYNC_ON, enabled: false });
+    });
+  });
+
+  it("concurrent saves land in the order they came, each over the one before", async () => {
+    await withPlugin({}, async ({ plugin, ctx, disk, holdNextWrite }) => {
+      const held = holdNextWrite();
+      const first = plugin.patchConfig([{ path: ["bridgeName"], value: "one" }]);
+      await held.started;
+      const later = Promise.all([
+        plugin.patchConfig([{ path: ["bridgeName"], value: "two" }, { path: ["oscMirrorPort"], value: 7000 }]),
+        ctx.updateConfig({ boxMap: { B: [{ range: [1, 8], device: "SD8" }] } }),
+        plugin.patchConfig([{ path: ["oscMirrorHost"], value: "10.0.0.9" }]),
+      ]);
+      held.release();
+      await Promise.all([first, later]);
+      expect(disk()).to.include({ bridgeName: "two", oscMirrorPort: 7000, oscMirrorHost: "10.0.0.9" });
+      expect(disk().boxMap).to.deep.equal({ B: [{ range: [1, 8], device: "SD8" }] });
+    });
+  });
+
+  it("refuses an edit whose setting changed since the client read it (expect), in the queue, nothing written", async () => {
+    await withPlugin({ bridgeName: "start" }, async ({ plugin, disk, writes, holdNextWrite }) => {
+      const held = holdNextWrite();
+      const first = plugin.patchConfig([{ path: ["bridgeName"], value: "theirs" }]);
+      await held.started;
+      // Read before the first landed: it expects "start".
+      const second = rejection(plugin.patchConfig([{ path: ["bridgeName"], value: "mine", expect: "start" }, { path: ["oscMirrorPort"], value: 7 }]));
+      held.release();
+      await first;
+      const err = await second;
+      expect(err).to.be.instanceOf(ConfigConflictError);
+      expect((err as ConfigConflictError).conflicts).to.deep.equal([{ path: ["bridgeName"], expected: "start", actual: "theirs" }]);
+      expect(disk()).to.include({ bridgeName: "theirs", oscMirrorPort: 0 });
+      expect(writes()).to.equal(1);
+      // An absent optional setting reads as null.
+      await plugin.patchConfig([{ path: ["oscStrictSourcePort"], value: true, expect: null }]);
+      expect(disk().oscStrictSourcePort).to.equal(true);
+    });
+  });
+
+  it("null puts a setting back to its default", async () => {
+    await withPlugin({ oscMirrorPort: 9000, oscStrictSourcePort: true }, async ({ plugin, disk }) => {
+      await plugin.patchConfig([{ path: ["oscMirrorPort"], value: null }, { path: ["oscStrictSourcePort"], value: null }]);
+      expect(disk().oscMirrorPort).to.equal(0);
+      expect(disk()).to.not.have.property("oscStrictSourcePort");
+    });
+  });
+
+  it("edits only the Config tab's own settings: not sync, lists, maps or the server's records", async () => {
+    await withPlugin({ sync: SYNC_ON }, async ({ plugin, writes }) => {
+      const refused: [string[], unknown, RegExp][] = [
+        [["sync"], { ...SYNC_ON, enabled: false }, /Sync tab/],
+        [["sync", "enabled"], true, /Sync tab/],
+        [["bridgeProfiles"], [], /not a setting this route edits/],
+        [["boxMap"], {}, /not a setting this route edits/],
+        [["bridgeSafes", "ch"], [1], /not a setting this route edits/],
+        [["bridgeLastActiveRouting"], {}, /not a setting this route edits/],
+        [["noSuchSetting"], 1, /not a setting this route edits/],
+        [["showMode"], { on: true }, /a string, a number, a boolean or null/],
+      ];
+      for (const [path, value, message] of refused) {
+        const err = await rejection(plugin.patchConfig([{ path, value }]));
+        expect(String(err), path.join(".")).to.match(message);
+      }
+      expect(writes()).to.equal(0);
+    });
+  });
+
+  it("runs the PUT's checks: an invalid value is refused, nothing written", async () => {
+    await withPlugin({}, async ({ plugin, writes }) => {
+      expect(String(await rejection(plugin.patchConfig([{ path: ["oscPort"], value: 70000 }])))).to.match(/oscPort must be an integer between 1 and 65535/);
+      expect(String(await rejection(plugin.patchConfig([{ path: ["host"], value: "http://x/" }])))).to.match(/host/);
+      expect(writes()).to.equal(0);
+    });
+  });
+
+  it("in show mode, meets the PUT's gates (no confirm on this route either)", async () => {
+    await withPlugin({ showMode: true, host: "10.0.0.1", sync: SYNC_ON }, async ({ plugin, disk, writes }) => {
+      expect(await rejection(plugin.patchConfig([{ path: ["host"], value: "10.0.0.5" }]))).to.be.instanceOf(WingSyncShowModeGateError);
+      expect(disk().host).to.equal("10.0.0.1");
+      expect(writes()).to.equal(0);
+      // What no gate covers goes through.
+      await plugin.patchConfig([{ path: ["bridgeName"], value: "FOH" }]);
+      expect(disk().bridgeName).to.equal("FOH");
+    });
+    await withPlugin({ showMode: true, bridgeEnabled: true, sync: { ...SYNC_ON, enabled: false }, bridgeProfiles: [MON_B] }, async ({ plugin, ctx, disk, writes }) => {
+      expect(await rejection(plugin.patchConfig([{ path: ["bridgeDefaultConsole"], value: "B" }]))).to.be.instanceOf(WingBridgeShowModeGateError);
+      expect((plugin.getConfig() as WingConfig).bridgeDefaultConsole).to.equal("A");
+      expect(writes()).to.equal(0);
+      // The Bridge tab's own path, confirmed, is not affected by the route's.
+      await configureBridge(ctx, { name: "X" });
+      expect(disk().bridgeName).to.equal("X");
+    });
+  });
+});

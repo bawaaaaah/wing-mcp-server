@@ -8,7 +8,7 @@ import type { OscArgument } from "osc";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { getEnvString } from "../../core/env.js";
-import type { LiveTopic, McpPlugin, PluginHealth } from "../../core/plugin.js";
+import { ConfigConflictError, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
 import { throttleMerge } from "../../core/throttle.js";
 import type { PluginToolCatalogue } from "../../core/tool-catalogue.js";
 import { registerWingHttpRoutes } from "./http-routes/index.js";
@@ -19,7 +19,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { configLeafSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -126,6 +126,23 @@ function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, cu
     }
   }
   return fields;
+}
+
+/** The setting a PATCH edit names (see WingPlugin.patchConfig), or why it may not be edited there. */
+function leafKey(edit: ConfigLeafEdit): string {
+  const [key, ...deeper] = edit.path;
+  const name = edit.path.join(".");
+  if (key === "sync") {
+    throw new WingValueError(`${name}: change sync settings from the Sync tab (PUT /api/plugins/wing/sync/config), not the plugin config.`);
+  }
+  if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {
+    throw new WingValueError(`${name} is not a setting this route edits: it sets the config's own strings, numbers and booleans (${[...configLeafSettings()].join(", ")}).`);
+  }
+  const value = edit.value;
+  if (value !== null && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+    throw new WingValueError(`${name}: a string, a number, a boolean or null (back to the default) is expected.`);
+  }
+  return key;
 }
 
 /**
@@ -699,6 +716,35 @@ export class WingPlugin implements McpPlugin {
   async setConfig(config: unknown): Promise<void> {
     const arrivedOver = this.config;
     await this.applyConfig((current) => ({ config: bodyOverConfigInForce(config, arrivedOver, current) }));
+  }
+
+  /**
+   * Sets only the settings named (PATCH /api/plugins/wing/config: the Config tab's Save), each laid
+   * over the config in force when this save's turn in the queue comes; every other field, `sync`
+   * included, is that config's. Only the Config tab's own settings (configLeafSettings), each a
+   * string, number or boolean, or null for its default. An edit with `expect` is refused, with the
+   * whole change (ConfigConflictError, nothing saved), when its setting is no longer that value then
+   * (changed elsewhere since the client read it). The same checks and show-mode gates as setConfig
+   * (no confirm on this route either).
+   */
+  async patchConfig(edits: readonly ConfigLeafEdit[]): Promise<void> {
+    const keys = edits.map(leafKey);
+    await this.applyConfig((current) => {
+      const fields = { ...((current ?? defaultWingConfigFromEnv()) as unknown as Record<string, unknown>) };
+      const conflicts: ConfigConflict[] = [];
+      edits.forEach((edit, i) => {
+        if (edit.expect === undefined) return;
+        const actual = fields[keys[i] as string] ?? null;
+        if (!isDeepStrictEqual(actual, edit.expect)) conflicts.push({ path: edit.path, expected: edit.expect, actual });
+      });
+      if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
+      edits.forEach((edit, i) => {
+        const key = keys[i] as string;
+        if (edit.value === null) delete fields[key];
+        else fields[key] = edit.value;
+      });
+      return { config: fields };
+    });
   }
 
   /**

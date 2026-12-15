@@ -856,6 +856,25 @@ export function wingConfigJsonSchema(): object {
   return schema;
 }
 
+let leafSettings: ReadonlySet<string> | null = null;
+
+/**
+ * The settings PATCH /api/plugins/wing/config edits (the Config tab's own): the top-level fields
+ * whose value is a string, a number or a boolean. Not `sync` (the Sync tab's, with its own route and
+ * confirm), nor the lists and maps other tabs and tools own (profiles, safes, the box map...), nor the
+ * server's own record (bridgeLastActiveRouting).
+ */
+export function configLeafSettings(): ReadonlySet<string> {
+  if (leafSettings) return leafSettings;
+  const properties = (wingConfigJsonSchema() as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
+  leafSettings = new Set(
+    Object.entries(properties)
+      .filter(([, schema]) => typeof schema.type === "string" && ["string", "number", "integer", "boolean"].includes(schema.type))
+      .map(([key]) => key),
+  );
+  return leafSettings;
+}
+
 /** WING_OSC_STRICT_SOURCE_PORT: what `oscStrictSourcePort` means when a config does not set it. */
 export function envStrictSourcePort(): boolean {
   return getEnvBool("WING_OSC_STRICT_SOURCE_PORT", false);

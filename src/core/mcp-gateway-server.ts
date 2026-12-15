@@ -17,7 +17,7 @@ import { buildInstructions, createMcpServer, type CreatedMcpServer } from "./mcp
 import type { OAuthIntegration } from "./oauth.js";
 import { createOAuthIntegration } from "./oauth.js";
 import { createPasskeyRouter, PasskeyService, VITE_DEV_ORIGIN } from "./passkeys.js";
-import type { McpPlugin } from "./plugin.js";
+import { ConfigConflictError, type McpPlugin } from "./plugin.js";
 import { createRateLimit } from "./rate-limit.js";
 import { describeSecurityConfig, type SecurityConfig } from "./security-config.js";
 import type { PluginToolCatalogue } from "./tool-catalogue.js";
@@ -25,6 +25,33 @@ import { describeToolVisibility, ToolVisibilitySchema, type ToolVisibility } fro
 import { ToolVisibilityController } from "./tool-visibility-controller.js";
 import { WsHub } from "./ws-hub.js";
 import { replayThroughServer } from "./ws-rest.js";
+import { z } from "zod";
+
+/** Keys that would reach an object's prototype rather than a setting. */
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** PATCH /api/plugins/:id/config's body: a list of settings, each named once (see ConfigLeafEdit). */
+const ConfigPatchBodySchema = z
+  .object({
+    edits: z
+      .array(
+        z
+          .object({
+            path: z
+              .array(z.string().min(1).max(64).refine((key) => !UNSAFE_KEYS.has(key), "a path may not go through __proto__, constructor or prototype"))
+              .min(1)
+              .max(8),
+            value: z.unknown(),
+            expect: z.unknown().optional(),
+          })
+          .strict()
+          .refine((edit) => edit.value !== undefined, "each edit needs a value (null: back to the default)"),
+      )
+      .min(1)
+      .max(64)
+      .refine((edits) => new Set(edits.map((e) => JSON.stringify(e.path))).size === edits.length, "each setting may be named once"),
+  })
+  .strict();
 
 export interface McpGatewayServerOptions {
   port: number;
@@ -656,6 +683,41 @@ export class McpGatewayServer {
           await plugin.setConfig(req.body);
           res.status(200).json({ config: plugin.getConfig() });
         } catch (err) {
+          next(new HttpError(400, err instanceof Error ? err.message : String(err)));
+        }
+      },
+    );
+
+    // Only the settings named (the dashboard's Config tab): the plugin lays them over the config in
+    // force when the change is applied, so nothing the client did not name is sent back from its copy.
+    app.patch(
+      "/api/plugins/:id/config",
+      requireAuth,
+      express.json(),
+      async (req: Request, res: Response, next: NextFunction) => {
+        const id = getPluginIdParam(req);
+        const plugin = this.findPlugin(id);
+        if (!plugin) {
+          next(new HttpError(404, "Unknown plugin: " + id));
+          return;
+        }
+        if (!plugin.patchConfig) {
+          next(new HttpError(405, `The ${id} plugin takes whole configs only: use PUT.`));
+          return;
+        }
+        const parsed = ConfigPatchBodySchema.safeParse(req.body);
+        if (!parsed.success) {
+          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...] }: ${parsed.error.issues.map((i) => i.message).join("; ")}`));
+          return;
+        }
+        try {
+          await plugin.patchConfig(parsed.data.edits.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) })));
+          res.status(200).json({ config: plugin.getConfig() });
+        } catch (err) {
+          if (err instanceof ConfigConflictError) {
+            res.status(409).json({ error: err.message, code: "config_conflict", conflicts: err.conflicts });
+            return;
+          }
           next(new HttpError(400, err instanceof Error ? err.message : String(err)));
         }
       },

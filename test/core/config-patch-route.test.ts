@@ -1,0 +1,137 @@
+// PATCH /api/plugins/:id/config: only the settings named, each a path from the config's root and a
+// value, laid by the plugin over the config in force when its turn comes (see McpPlugin.patchConfig).
+// The route checks the shape; the plugin which settings it lets this route edit, and `expect`.
+//
+// Before, the dashboard's Config tab could only PUT a whole config, built from its own copy: whatever
+// changed elsewhere since (sync turned off, the box map, show mode) was put back as the copy had it.
+
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { expect } from "chai";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ConfigStore } from "../../src/core/config-store.js";
+import { EventBus } from "../../src/core/event-bus.js";
+import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
+import { ConfigConflictError, type ConfigLeafEdit, type McpPlugin, type PluginHealth } from "../../src/core/plugin.js";
+
+class LeafPlugin implements McpPlugin {
+  readonly name = "Leaf plugin";
+  config: Record<string, unknown> = { greeting: "hello", volume: 3 };
+  received: ConfigLeafEdit[][] = [];
+  constructor(readonly id: string) {}
+  async start(): Promise<void> {}
+  async stop(): Promise<void> {}
+  async getHealth(): Promise<PluginHealth> {
+    return { status: "HEALTHY" };
+  }
+  registerTools(_server: McpServer): void {}
+  getConfigSchema(): object {
+    return { type: "object", properties: { greeting: { type: "string" }, volume: { type: "number" } } };
+  }
+  getConfig(): unknown {
+    return this.config;
+  }
+  async setConfig(config: unknown): Promise<void> {
+    this.config = config as Record<string, unknown>;
+  }
+  async patchConfig(edits: readonly ConfigLeafEdit[]): Promise<void> {
+    this.received.push([...edits]);
+    const conflicts = edits.filter((e) => e.expect !== undefined && this.config[e.path[0] as string] !== e.expect);
+    if (conflicts.length > 0) {
+      throw new ConfigConflictError(conflicts.map((e) => ({ path: e.path, expected: e.expect, actual: this.config[e.path[0] as string] })));
+    }
+    for (const edit of edits) {
+      if (edit.path[0] === "refused") throw new Error("refused: not a setting");
+      this.config = { ...this.config, [edit.path[0] as string]: edit.value };
+    }
+  }
+}
+
+/** A plugin that only takes whole configs. */
+class WholePlugin extends LeafPlugin {
+  declare patchConfig: never;
+  constructor() {
+    super("whole");
+    Object.defineProperty(this, "patchConfig", { value: undefined });
+  }
+}
+
+describe("PATCH /api/plugins/:id/config", () => {
+  let dir: string;
+  let server: McpGatewayServer;
+  let port: number;
+  const leaf = new LeafPlugin("leaf");
+  const authToken = "patch-route-token";
+
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-patch-route-"));
+    const configStore = new ConfigStore({ filePath: path.join(dir, "config.json") });
+    await configStore.load();
+    server = new McpGatewayServer([leaf, new WholePlugin()], { port: 0, authToken, configStore, eventBus: new EventBus() });
+    await server.init();
+    port = server.port as number;
+  });
+
+  after(async () => {
+    await server.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    leaf.config = { greeting: "hello", volume: 3 };
+    leaf.received = [];
+  });
+
+  const patch = (id: string, body: unknown, token = authToken) =>
+    fetch(`http://127.0.0.1:${port}/api/plugins/${id}/config`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("hands the plugin the edits, and answers the config in force", async () => {
+    const res = await patch("leaf", { edits: [{ path: ["greeting"], value: "bonjour", expect: "hello" }] });
+    expect(res.status).to.equal(200);
+    expect(await res.json()).to.deep.equal({ config: { greeting: "bonjour", volume: 3 } });
+    expect(leaf.received).to.deep.equal([[{ path: ["greeting"], value: "bonjour", expect: "hello" }]]);
+  });
+
+  it("answers 409 with the conflicts when a setting is no longer what the client saw", async () => {
+    const res = await patch("leaf", { edits: [{ path: ["volume"], value: 5, expect: 2 }] });
+    expect(res.status).to.equal(409);
+    expect(await res.json()).to.deep.include({ code: "config_conflict", conflicts: [{ path: ["volume"], expected: 2, actual: 3 }] });
+    expect(leaf.config.volume).to.equal(3);
+  });
+
+  it("answers 400 with the plugin's refusal", async () => {
+    const res = await patch("leaf", { edits: [{ path: ["refused"], value: 1 }] });
+    expect(res.status).to.equal(400);
+    expect(((await res.json()) as { error: string }).error).to.match(/not a setting/);
+  });
+
+  it("refuses a body that is not a list of edits, without asking the plugin", async () => {
+    for (const body of [
+      {},
+      { edits: [] },
+      { greeting: "x" },
+      { edits: [{ path: [], value: 1 }] },
+      { edits: [{ path: "greeting", value: 1 }] },
+      { edits: [{ path: ["greeting"] }] },
+      { edits: [{ path: ["__proto__"], value: 1 }] },
+      { edits: [{ path: ["a", "constructor"], value: 1 }] },
+      { edits: [{ path: ["greeting"], value: 1, extra: true }] },
+      { edits: [{ path: ["greeting"], value: "a" }, { path: ["greeting"], value: "b" }] },
+    ]) {
+      const res = await patch("leaf", body);
+      expect(res.status, JSON.stringify(body)).to.equal(400);
+    }
+    expect(leaf.received).to.deep.equal([]);
+  });
+
+  it("answers 405 for a plugin that only takes whole configs, 404 for an unknown one, 401 without the token", async () => {
+    expect((await patch("whole", { edits: [{ path: ["greeting"], value: "x" }] })).status).to.equal(405);
+    expect((await patch("nope", { edits: [{ path: ["greeting"], value: "x" }] })).status).to.equal(404);
+    expect((await patch("leaf", { edits: [{ path: ["greeting"], value: "x" }] }, "wrong")).status).to.equal(401);
+  });
+});

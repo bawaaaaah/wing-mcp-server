@@ -258,17 +258,27 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 
 > **Show mode and the dashboard (current behaviour):** the dashboard's own write routes (`POST /api/plugins/wing/set`, `/bulk-set` and the other `/api/plugins/wing/...` write routes, over HTTP or over REST-over-WebSocket) do **not** go through show mode: they write without `confirm`, even while show mode is on. They are not opened as a journal batch either, so `wing_history` / `wing_undo` cannot see or revert them (they only count towards the unsaved-changes total), and only text keys (names) are read back — a fader or mute value is not verified the way `wing_set` / `wing_bulk_set` verify it. Show mode, the undo journal and full read-back verification apply to MCP tool calls.
 
-> **Saving the whole plugin config (the Config tab, `PUT /api/plugins/wing/config`):** the body is the
-> whole config. Two saves made at the same time are applied one after the other, and a field the body
-> sends as it was when it arrived is taken from the config in force when it is applied, so a save
-> that lands in between (sync turned off, show mode turned on, safes set) is kept. Fields are compared
-> as the config reads them, defaults filled in (`{}` for empty safes is as it was), and `sync` setting
-> by setting (see [sync.md](sync.md#the-generic-plugin-config-route)). Which copy a body
-> was built from is not known, though: a body built from an older copy (read before another client's
-> save) puts that save's fields back, and a body without `showMode` turns show mode off (its
-> default). The Config tab reads the config again right before saving; another client should too, or
-> use the narrower routes and tools (Sync, Bridge, `wing_*`), which change only what they name. There
-> is no revision check (`If-Match`) yet.
+> **Saving only what was edited (the Config tab, `PATCH /api/plugins/wing/config`):** the body lists the
+> settings to set, `{ "edits": [{ "path": ["showMode"], "value": true, "expect": false }, ...] }`: each a
+> path from the config's root (the Config tab's own settings only: the top-level strings, numbers and
+> booleans; not `sync`, which has its own route, nor the lists and maps other tabs and tools own), a
+> value (`null`: back to its default) and optionally `expect`, the value the client read (`null`:
+> absent). The settings are laid over the config in force when the save's turn comes, in the order
+> saves arrive; nothing else is touched. An edit whose setting is no longer its `expect` then refuses
+> the whole save with 409 (`code: "config_conflict"`, `conflicts: [{path, expected, actual}]`): it was
+> changed elsewhere since it was read. Same checks and show-mode gates as the PUT below (no `confirm`
+> on either). The answer is the config in force, as the server reads it (normalised).
+>
+> **Saving the whole plugin config (`PUT /api/plugins/wing/config`, kept for compatibility):** the body
+> is the whole config. Two saves made at the same time are applied one after the other, and a field
+> the body sends as it was when it arrived is taken from the config in force when it is applied, so a
+> save that lands in between (sync turned off, show mode turned on, safes set) is kept. Fields are
+> compared as the config reads them, defaults filled in (`{}` for empty safes is as it was), and
+> `sync` setting by setting (see [sync.md](sync.md#the-generic-plugin-config-route)). Which copy a
+> body was built from is not known, though: a body built from an older copy (read before another
+> client's save) puts that save's fields back, and a body without `showMode` turns show mode off (its
+> default). Prefer the PATCH above, or the narrower routes and tools (Sync, Bridge, `wing_*`), which
+> change only what they name.
 
 All port fields (`sync.peerOscPort` included) are validated as integers in 1–65535; enabling the
 mirror requires a host and a valid port. With the bridge on, `bridgeOscPort` and `bridgeNativePort` must
