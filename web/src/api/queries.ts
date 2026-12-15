@@ -292,10 +292,10 @@ function invalidatePluginQueries(queryClient: QueryClient, id: string): void {
  * PATCH /api/plugins/:id/config: only `edits` (each a setting's path, its value, and the value it was
  * edited from), laid by the server over the config in force. Resolves with that config as saved.
  */
-export async function patchPluginConfig(id: string, edits: readonly { path: string[]; value: unknown; expect?: unknown }[]): Promise<Record<string, unknown>> {
+export async function patchPluginConfig(id: string, edits: readonly { path: string[]; value: unknown; expect?: unknown }[], confirm = false): Promise<Record<string, unknown>> {
   const answer = await apiFetch<{ config: Record<string, unknown> }>("/api/plugins/" + id + "/config", {
     method: "PATCH",
-    body: JSON.stringify({ edits }),
+    body: JSON.stringify(confirm ? { edits, confirm: true } : { edits }),
   });
   return answer.config;
 }

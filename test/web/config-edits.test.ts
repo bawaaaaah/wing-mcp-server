@@ -14,7 +14,9 @@ import {
   configConflicts,
   configDraftAfterChange,
   configDraftSettled,
+  ConfigSaveDeclinedError,
   configSaveErrorShown,
+  patchConfirmingShowMode,
   refusedSettingValues,
   configDraftAfterSave,
   configDraftPending,
@@ -47,6 +49,7 @@ const SCHEMA = {
   },
 };
 const FIELDS = configFormFields(SCHEMA);
+const saved0 = { host: "10.0.0.1", oscPort: 2223 };
 const saved = { host: "10.0.0.1", oscPort: 2223, showMode: false, bridgeEnabled: true, sync: { enabled: true, peerHost: "10.0.0.2" }, bridgeSafes: { ch: [1] } };
 
 /** The form's value once `edits` are typed in a form mounted on `mounted`. */
@@ -169,6 +172,40 @@ describe("Config tab: a Save refused with 409", () => {
     expect(configDraftSettled(draft, saved)).to.equal(draft);
     expect(configDraftSettled({ host: { value: "10.0.0.9", base: "10.0.0.1" } }, now)).to.equal(null);
     expect(configDraftSettled(null, now)).to.equal(null);
+  });
+});
+
+describe("Config tab: Save in show mode", () => {
+  const edits: ConfigPatchEdit[] = [{ path: ["host"], value: "10.0.0.9", expect: "10.0.0.1" }];
+  const refusal = Object.assign(new Error("Show mode is on"), { status: 403, reasons: ["console A host changed"] });
+
+  // Before, PATCH answered show mode with a 400 the tab could only show: "change it from another tab".
+  it("asks with the server's reasons, then sends the same edits again with confirm: true", async () => {
+    const sent: [ConfigPatchEdit[], boolean][] = [];
+    const asked: unknown[] = [];
+    const answer = await patchConfirmingShowMode(edits, {
+      patch: async (e, confirm) => {
+        sent.push([e, confirm]);
+        if (!confirm) throw refusal;
+        return { ...saved0, host: "10.0.0.9" };
+      },
+      ask: async (question) => (asked.push(question), true),
+    });
+    expect(answer.host).to.equal("10.0.0.9");
+    expect(sent).to.deep.equal([
+      [edits, false],
+      [edits, true],
+    ]);
+    expect(asked).to.deep.equal([{ reasons: ["console A host changed"], afterConfirm: false }]);
+  });
+
+  it("a No saves nothing (the draft kept); any other error is the save's error", async () => {
+    let sends = 0;
+    const declined = await patchConfirmingShowMode(edits, { patch: async () => (sends++, Promise.reject(refusal)), ask: async () => false }).catch((err: unknown) => err);
+    expect(declined).to.be.instanceOf(ConfigSaveDeclinedError);
+    expect(sends).to.equal(1);
+    const other = Object.assign(new Error("Forbidden"), { status: 403, reasons: null });
+    expect(await patchConfirmingShowMode(edits, { patch: () => Promise.reject(other), ask: async () => true }).catch((err: unknown) => err)).to.equal(other);
   });
 });
 

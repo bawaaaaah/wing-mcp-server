@@ -59,7 +59,9 @@ import {
   configFormFields,
   configFormSchema,
   configFormValue,
+  ConfigSaveDeclinedError,
   configSaveErrorShown,
+  patchConfirmingShowMode,
   refusedSettingValues,
   resolveConfigConflicts,
   saveConfigDraft,
@@ -260,6 +262,7 @@ export interface ConfigEditsHolder {
 export function useConfigEdits(): ConfigEditsHolder {
   const draft = useSyncExternalStore(configDraftStore.subscribe, configDraftStore.get, configDraftStore.get);
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [status, setStatus] = useState<ConfigSaveStatus>({ state: "idle" });
   // Set from the click on (a ref: a second Save before the re-render is refused too).
   const saving = useRef(false);
@@ -267,12 +270,42 @@ export function useConfigEdits(): ConfigEditsHolder {
     if (saving.current) return;
     saving.current = true;
     setStatus({ state: "saving" });
-    saveConfigDraft(configDraftStore, (edits) => patchPluginConfig("wing", edits))
+    saveConfigDraft(configDraftStore, (edits) =>
+      patchConfirmingShowMode(edits, {
+        patch: (sent, confirmed) => patchPluginConfig("wing", sent, confirmed),
+        ask: ({ reasons, afterConfirm }) =>
+          confirm({
+            title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
+            message: (
+              <>
+                <p>
+                  {afterConfirm
+                    ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
+                    : "Show mode is on. Saving these settings acts on the running show:"}
+                </p>
+                {reasons.length > 0 && (
+                  <ul>
+                    {[...new Set(reasons)].map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ),
+            confirmLabel: "Confirm and save",
+            danger: true,
+          }),
+      }),
+    )
       .then(async (saved) => {
         if (saved) await storeSavedConfig(queryClient, "wing", saved);
         setStatus({ state: "saved" });
       })
       .catch(async (err: unknown) => {
+        if (err instanceof ConfigSaveDeclinedError) {
+          setStatus({ state: "idle" });
+          return;
+        }
         // Changed elsewhere since: the 409 names the settings and their values in force, which the
         // cache takes at once (the conflict note then says what and asks), the config read again too.
         const refused = err instanceof ApiError && err.status === 409 ? refusedSettingValues(err.body) : {};

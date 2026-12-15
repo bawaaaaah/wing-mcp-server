@@ -1,4 +1,5 @@
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
+import { sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "./show-mode-confirm.js";
 
 /**
  * The Config tab's draft: only the settings edited in the form, by setting, each with the value it
@@ -212,4 +213,43 @@ export async function saveConfigDraft(store: DraftStore<ConfigDraft>, send: (edi
   const saved = await send(configPatchEdits(sent));
   store.set(configDraftAfterSave(store.get(), sent, saved));
   return saved;
+}
+
+/** The operator said no to show mode's question: nothing was saved, the draft is kept. */
+export class ConfigSaveDeclinedError extends Error {
+  constructor() {
+    super("Not saved: show mode's confirmation was declined.");
+    this.name = "ConfigSaveDeclinedError";
+  }
+}
+
+/**
+ * PATCH's edits sent as the Sync and Bridge tabs send theirs (sendWithShowModeConfirm): show mode
+ * refusing them (403 with reasons), the operator is asked with the server's reasons (`ask`) and they
+ * are sent again with `confirm: true` on a yes. Resolves with the config saved; rejects with
+ * ConfigSaveDeclinedError on a no, with the error itself for anything else.
+ */
+export async function patchConfirmingShowMode(
+  edits: ConfigPatchEdit[],
+  opts: { patch: (edits: ConfigPatchEdit[], confirm: boolean) => Promise<Values>; ask: (refusal: ShowModeRefusal) => Promise<boolean> },
+): Promise<Values> {
+  let saved: Values | null = null;
+  let failure: unknown = null;
+  const outcome = await sendWithShowModeConfirm({
+    confirmed: false,
+    send: async (confirm) => {
+      try {
+        saved = await opts.patch(edits, confirm);
+      } catch (err) {
+        failure = err;
+        throw err;
+      }
+    },
+    refusalOf: showModeReasonsOf,
+    reset: () => undefined,
+    ask: opts.ask,
+  });
+  if (outcome === "saved" && saved !== null) return saved;
+  if (outcome === "declined") throw new ConfigSaveDeclinedError();
+  throw failure;
 }
