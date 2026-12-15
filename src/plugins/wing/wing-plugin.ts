@@ -137,24 +137,78 @@ function requiredSettings(): ReadonlySet<string> {
   return required;
 }
 
-/** The setting a PATCH edit names (see WingPlugin.patchConfig), or why it may not be edited there. */
-function leafKey(edit: ConfigLeafEdit): string {
+/**
+ * What a PATCH edit sets (see WingPlugin.patchConfig): one of the Config tab's settings, the Patch
+ * tab's box map (whole), or one of its presets (by name).
+ */
+type PatchTarget = { kind: "leaf"; key: string } | { kind: "boxMap" } | { kind: "boxPreset"; name: string };
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What a PATCH edit sets, or why it may not be set there. */
+function patchTarget(edit: ConfigLeafEdit): PatchTarget {
   const [key, ...deeper] = edit.path;
   const name = edit.path.join(".");
+  const value = edit.value;
   if (key === "sync") {
     throw new WingValueError(`${name}: change sync settings from the Sync tab (PUT /api/plugins/wing/sync/config), not the plugin config.`);
   }
-  if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {
-    throw new WingValueError(`${name} is not a setting this route edits: it sets the config's own strings, numbers and booleans (${[...configLeafSettings()].join(", ")}).`);
+  if (key === "boxMap" && deeper.length === 0) {
+    if (value !== null && !isPlainObject(value)) throw new WingValueError(`${name}: a box map (an object by console group) or null (none) is expected.`);
+    return { kind: "boxMap" };
   }
-  const value = edit.value;
+  if (key === "boxPresets" && deeper.length === 1) {
+    if (value !== null && !isPlainObject(value)) throw new WingValueError(`${name}: a box map (an object by console group) or null (delete the preset) is expected.`);
+    return { kind: "boxPreset", name: deeper[0] as string };
+  }
+  if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {
+    throw new WingValueError(
+      `${name} is not a setting this route edits: it sets the config's own strings, numbers and booleans (${[...configLeafSettings()].join(", ")}), boxMap and boxPresets.<name>.`,
+    );
+  }
   if (value !== null && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
     throw new WingValueError(`${name}: a string, a number, a boolean or null (back to the default) is expected.`);
   }
   // null is the schema's default: a setting the schema requires (host) has none to go back to.
   if (value === null && requiredSettings().has(key)) throw new WingValueError(`${name} has no default: give it a value.`);
-  return key;
+  return { kind: "leaf", key };
 }
+
+/** A box map as compared for `expect`: its groups normalised (as saved), absent as null. */
+function boxMapForCompare(map: unknown): unknown {
+  return isPlainObject(map) ? normalizeBoxMap(map as WingConfig["boxMap"]) : null;
+}
+
+/** What `target` holds in `fields` (null: absent), and whether `a` and `b` are the same value of it. */
+function targetValue(fields: Record<string, unknown>, target: PatchTarget): unknown {
+  if (target.kind === "leaf") return fields[target.key] ?? null;
+  if (target.kind === "boxMap") return fields.boxMap ?? null;
+  const presets = fields.boxPresets;
+  return isPlainObject(presets) && Object.hasOwn(presets, target.name) ? presets[target.name] : null;
+}
+function sameTargetValue(target: PatchTarget, a: unknown, b: unknown): boolean {
+  if (target.kind === "leaf") return sameSettingValue(a, b);
+  // An absent box map is an empty one; an absent preset is none (null).
+  const map = (value: unknown) => (target.kind === "boxMap" ? boxMapForCompare(value ?? {}) : boxMapForCompare(value));
+  return JSON.stringify(map(a)) === JSON.stringify(map(b));
+}
+
+/** `fields` with `value` set at `target` (null: back to its default; a preset deleted). */
+function setTarget(fields: Record<string, unknown>, target: PatchTarget, value: unknown): void {
+  if (target.kind === "leaf" || target.kind === "boxMap") {
+    const key = target.kind === "leaf" ? target.key : "boxMap";
+    if (value === null) delete fields[key];
+    else fields[key] = value;
+    return;
+  }
+  const presets: Record<string, unknown> = { ...(isPlainObject(fields.boxPresets) ? fields.boxPresets : {}) };
+  if (value === null) delete presets[target.name];
+  else presets[target.name] = value;
+  fields.boxPresets = presets;
+}
+
+/** The config field a target lives in (what the show-mode gates are handed). */
+const targetField = (target: PatchTarget): string => (target.kind === "leaf" ? target.key : target.kind === "boxMap" ? "boxMap" : "boxPresets");
 
 /**
  * The seam handed to the tools/resources/HTTP-routes layer (owned by another
@@ -753,8 +807,10 @@ export class WingPlugin implements McpPlugin {
   /**
    * Sets only the settings named (PATCH /api/plugins/wing/config: the Config tab's Save), each laid
    * over the config in force when this save's turn in the queue comes; every other field, `sync`
-   * included, is that config's. Only the Config tab's own settings (configLeafSettings), each a
-   * string, number or boolean, or null for its schema default (`host` has none). An edit with `expect`
+   * included, is that config's. The Config tab's own settings (configLeafSettings), each a string,
+   * number or boolean, or null for its schema default (`host` has none); and the Patch tab's (Save
+   * boxes, Save as preset, Delete): `boxMap` whole and `boxPresets.<name>` one preset (null deletes
+   * it), compared with their groups normalised. An edit with `expect`
    * is refused, with the whole change (ConfigConflictError, nothing saved), when its setting is no
    * longer that value then (changed elsewhere since the client read it), unless it already holds the
    * value asked for; values compared as JSON carries them (sameSettingValue). The same checks as
@@ -764,27 +820,24 @@ export class WingPlugin implements McpPlugin {
    */
   async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean } = {}): Promise<void> {
     try {
-      const keys = edits.map(leafKey);
+      const targets = edits.map(patchTarget);
       await this.applyConfig((current) => {
         const base = current ?? defaultWingConfigFromEnv();
         const fields = { ...(base as unknown as Record<string, unknown>) };
         const conflicts: ConfigConflict[] = [];
         edits.forEach((edit, i) => {
           if (edit.expect === undefined) return;
-          const actual = fields[keys[i] as string] ?? null;
+          const target = targets[i] as PatchTarget;
+          const actual = targetValue(fields, target);
           // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
-          if (sameSettingValue(actual, edit.expect) || sameSettingValue(actual, edit.value)) return;
+          if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, edit.value)) return;
           conflicts.push({ path: edit.path, expected: edit.expect, actual });
         });
         if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
-        edits.forEach((edit, i) => {
-          const key = keys[i] as string;
-          if (edit.value === null) delete fields[key];
-          else fields[key] = edit.value;
-        });
+        edits.forEach((edit, i) => setTarget(fields, targets[i] as PatchTarget, edit.value));
         // The settings as they will be saved (defaults filled in): what the gates compare.
         const parsed = parseWingConfig(fields) as unknown as Record<string, unknown>;
-        const patch = Object.fromEntries(keys.map((key) => [key, parsed[key]])) as Partial<WingConfig>;
+        const patch = Object.fromEntries(targets.map(targetField).map((key) => [key, parsed[key]])) as Partial<WingConfig>;
         const clearance = clearConfigChange(
           { previous: base, patch },
           { bridgeRouting: () => this.bridge.routingGate() },
@@ -863,7 +916,7 @@ export class WingPlugin implements McpPlugin {
         same(map, previous?.boxPresets?.[name] ? normalizeBoxMap(previous.boxPresets[name]) : undefined) ? [] : validateBoxMap(map).map((p) => `Preset "${name}": ${p}`),
       ),
     ];
-    if (problems.length > 0) throw new Error(problems.join(" "));
+    if (problems.length > 0) throw new WingValueError(problems.join(" "));
     // The routing the bridge last ran with is the server's record (show-mode gate across restarts).
     const lastActiveRouting = lastActiveRoutingFor(previous, parsed);
     if (lastActiveRouting) parsed.bridgeLastActiveRouting = lastActiveRouting;

@@ -258,10 +258,11 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 
 > **Show mode and the dashboard (current behaviour):** the dashboard's own write routes (`POST /api/plugins/wing/set`, `/bulk-set` and the other `/api/plugins/wing/...` write routes, over HTTP or over REST-over-WebSocket) do **not** go through show mode: they write without `confirm`, even while show mode is on. They are not opened as a journal batch either, so `wing_history` / `wing_undo` cannot see or revert them (they only count towards the unsaved-changes total), and only text keys (names) are read back — a fader or mute value is not verified the way `wing_set` / `wing_bulk_set` verify it. Show mode, the undo journal and full read-back verification apply to MCP tool calls.
 
-> **Saving only what was edited (the Config tab, `PATCH /api/plugins/wing/config`):** the body lists the
+> **Saving only what was edited (the Config and Patch tabs, `PATCH /api/plugins/wing/config`):** the body lists the
 > settings to set, `{ "edits": [{ "path": ["showMode"], "value": true, "expect": false }, ...] }`: each a
-> path from the config's root (the Config tab's own settings only: the top-level strings, numbers and
-> booleans; not `sync`, which has its own route, nor the lists and maps other tabs and tools own), a
+> path from the config's root (the Config tab's own settings: the top-level strings, numbers and
+> booleans; the Patch tab's `["boxMap"]`, whole, and `["boxPresets", "<name>"]`, one preset, `null`
+> deleting it; not `sync`, which has its own route, nor the lists and maps other tabs and tools own), a
 > value (`null`: back to the schema's default, as listed in the table above — not the environment
 > variable that seeded the first config; `host` has none and refuses `null`) and optionally
 > `expect`, the value the client read (`null`: absent). The settings are laid over the config in force

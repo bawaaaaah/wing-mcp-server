@@ -165,6 +165,63 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  // The Patch tab read the config and PUT it back whole with its boxes over it: a setting changed
+  // between that read and the save (show mode turned on, sync off) was put back as read.
+  describe("the Patch tab's box map and presets", () => {
+    const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
+    const OTHER = { B: [{ range: [1, 8], device: "SD8" }] };
+
+    it("saves the box map alone, over the config in force: show mode turned on meanwhile stays on", async () => {
+      await withPlugin({ showMode: false, boxMap: MAP }, async ({ plugin, disk }) => {
+        await plugin.patchConfig([{ path: ["showMode"], value: true, expect: false }]);
+        // From a page that read show mode off.
+        await plugin.patchConfig([{ path: ["boxMap"], value: OTHER, expect: MAP }]);
+        expect(disk().showMode).to.equal(true);
+        expect(disk().boxMap).to.deep.equal(OTHER);
+      });
+    });
+
+    it("refuses a box map changed elsewhere since the rows were loaded (409), nothing saved", async () => {
+      await withPlugin({ boxMap: MAP }, async ({ plugin, disk }) => {
+        await plugin.patchConfig([{ path: ["boxMap"], value: OTHER }]);
+        const err = await rejection(plugin.patchConfig([{ path: ["boxMap"], value: { C: [{ range: [1, 8], device: "SD8" }] }, expect: MAP }]));
+        expect(err).to.be.instanceOf(ConfigConflictError);
+        expect((err as ConfigConflictError).conflicts).to.deep.equal([{ path: ["boxMap"], expected: MAP, actual: OTHER }]);
+        expect(disk().boxMap).to.deep.equal(OTHER);
+      });
+    });
+
+    it("saves and deletes one preset by name, the others and the rest of the config as they are", async () => {
+      await withPlugin({ showMode: true, boxPresets: { Club: MAP } }, async ({ plugin, disk }) => {
+        await plugin.patchConfig([{ path: ["boxPresets", "Hall"], value: OTHER, expect: null }]);
+        expect(disk().boxPresets).to.deep.equal({ Club: MAP, Hall: OTHER });
+        // Saved elsewhere since this page read it absent: a conflict, not an overwrite.
+        const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", "Hall"], value: MAP, expect: null }]));
+        expect(err).to.be.instanceOf(ConfigConflictError);
+        await plugin.patchConfig([{ path: ["boxPresets", "Club"], value: null, expect: MAP }]);
+        expect(disk().boxPresets).to.deep.equal({ Hall: OTHER });
+        expect(disk().showMode).to.equal(true);
+      });
+    });
+
+    it("checks a box map as the PUT does: an unsound one is a 400, not a 500", async () => {
+      await withPlugin({}, async ({ plugin, writes }) => {
+        const bad = await rejection(plugin.patchConfig([{ path: ["boxMap"], value: { A: [{ range: [40, 60], device: "DL16" }] } }]));
+        expect((bad as ConfigPatchError).status).to.equal(400);
+        for (const [path, value] of [
+          [["boxMap"], "x"],
+          [["boxMap"], [1]],
+          [["boxPresets", "x", "y"], {}],
+          [["boxPresets"], {}],
+          [["boxMap", "A"], []],
+        ] as [string[], unknown][]) {
+          expect((await rejection(plugin.patchConfig([{ path, value }])) as ConfigPatchError).status, path.join(".")).to.equal(400);
+        }
+        expect(writes()).to.equal(0);
+      });
+    });
+  });
+
   it("null puts a setting back to its default", async () => {
     await withPlugin({ oscMirrorPort: 9000, oscStrictSourcePort: true }, async ({ plugin, disk }) => {
       await plugin.patchConfig([{ path: ["oscMirrorPort"], value: null }, { path: ["oscStrictSourcePort"], value: null }]);
@@ -179,7 +236,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         [["sync"], { ...SYNC_ON, enabled: false }, /Sync tab/],
         [["sync", "enabled"], true, /Sync tab/],
         [["bridgeProfiles"], [], /not a setting this route edits/],
-        [["boxMap"], {}, /not a setting this route edits/],
+        [["boxMap", "A"], [], /not a setting this route edits/],
         [["bridgeSafes", "ch"], [1], /not a setting this route edits/],
         [["bridgeLastActiveRouting"], {}, /not a setting this route edits/],
         [["noSuchSetting"], 1, /not a setting this route edits/],
