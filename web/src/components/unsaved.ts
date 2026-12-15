@@ -53,10 +53,16 @@ export function useUnsavedWarning(dirty: boolean, what: string): void {
   useEffect(() => {
     if (!dirty) return;
     const unmark = markUnsaved(what);
-    window.addEventListener("beforeunload", warnBeforeUnload);
+    page.addEventListener?.("beforeunload", warnBeforeUnload);
     return () => {
       unmark();
-      window.removeEventListener("beforeunload", warnBeforeUnload);
+      page.removeEventListener?.("beforeunload", warnBeforeUnload);
     };
   }, [dirty, what]);
 }
+
+// Typed without the DOM library: the server's tests import this file under Node, which has no window.
+const page = globalThis as unknown as {
+  addEventListener?: (type: "beforeunload", listener: typeof warnBeforeUnload) => void;
+  removeEventListener?: (type: "beforeunload", listener: typeof warnBeforeUnload) => void;
+};

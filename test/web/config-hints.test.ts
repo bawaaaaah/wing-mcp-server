@@ -1,7 +1,8 @@
 // The Config tab's help texts: none says a feature that ships is "not available" or "not used yet".
 
 import { expect } from "chai";
-import type { JsonSchemaFieldHints } from "../../web/src/components/JsonSchemaForm.js";
+
+type JsonSchemaFieldHints = Record<string, { label?: string; help?: string } | undefined>;
 import { loadDashboard } from "./render-dashboard.js";
 
 describe("Config tab hints", () => {
