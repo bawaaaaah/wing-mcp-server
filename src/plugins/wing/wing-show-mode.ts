@@ -116,6 +116,11 @@ export class WingSyncShowModeGateError extends WingShowModeGateError {
  */
 export interface BridgeRoutingView {
   host: string;
+  /**
+   * Console A's OSC port. Optional: a record saved before it was kept (config.bridgeLastActiveRouting
+   * written by an older server) has none, and then the port is not compared, only the host.
+   */
+  oscPort?: number | undefined;
   defaultConsole: BridgeConsole;
   profiles: Pick<BridgeProfile, "id" | "name" | "match" | "console">[];
   peerHost: string;
@@ -124,6 +129,7 @@ export interface BridgeRoutingView {
 
 const BridgeRoutingViewSchema = z.object({
   host: z.string(),
+  oscPort: z.number().optional(),
   defaultConsole: z.enum(BRIDGE_CONSOLES),
   profiles: z.array(
     z.object({
@@ -161,6 +167,7 @@ export function lastActiveRoutingFor(previous: WingConfig | null | undefined, ne
 export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
   return {
     host: config.host.trim().toLowerCase(),
+    oscPort: config.oscPort,
     defaultConsole: config.bridgeDefaultConsole,
     profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
     peerHost: config.sync?.peerHost.trim().toLowerCase() ?? "",
@@ -196,7 +203,8 @@ export interface BridgeRoutingGateOptions {
  * - with a device routed to console B before or after, any change to what decides routing — the
  *   default console, a profile's console, criteria (IP, MAC, model) or place in the list, a profile
  *   added or removed (a more specific one takes devices from another);
- * - console A's address while devices are routed to it, console B's while devices are routed to it;
+ * - console A's address (host, or OSC port when both views know it) while devices are routed to it,
+ *   console B's while devices are routed to it;
  * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`).
  * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
  * bridge off is never gated, and with every device on console A before and after, profile edits move
@@ -235,8 +243,12 @@ export function bridgeRoutingChangesNeedingConfirm(
     const order = (v: BridgeRoutingView) => v.profiles.filter((p) => was.has(p.id) && now.has(p.id)).map((p) => p.id).join("\u0000");
     if (order(before) !== order(after)) reasons.push("profiles reordered: a tie between equally specific profiles may now go the other way");
   }
-  if (before.host && before.host !== after.host && viewRoutesToA(before) && viewRoutesToA(after)) {
-    reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
+  if (before.host && viewRoutesToA(before) && viewRoutesToA(after)) {
+    if (before.host !== after.host) reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
+    // A port missing on either side (a record saved by an older server) is not compared.
+    else if (before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
+      reasons.push(`console A moved (${before.host}:${before.oscPort} -> ${after.host}:${after.oscPort}) while devices are routed to it`);
+    }
   }
   const peer = (v: BridgeRoutingView) => `${v.peerHost}:${v.peerOscPort}`;
   // No host for B before: the devices already routed to B were turned away (fail closed), and setting

@@ -1538,6 +1538,7 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
 function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
   return {
     host: s.consoleHost.trim().toLowerCase(),
+    oscPort: s.consoleOscPort,
     defaultConsole: s.defaultConsole ?? "A",
     profiles: s.profiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
     peerHost: (s.peerHost ?? "").trim().toLowerCase(),

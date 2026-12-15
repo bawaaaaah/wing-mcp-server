@@ -5,7 +5,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { bridgeSettingsFromConfig, configureBridge, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
-import { lastActiveRoutingFor, routingViewOfConfig, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
+import { bridgeRoutingChangesNeedingConfirm, lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
@@ -249,5 +249,59 @@ describe("lastActiveRoutingFor", () => {
     } finally {
       await bridge.close();
     }
+  });
+});
+
+describe("bridge routing gate: console A's OSC port", () => {
+  const config = (patch: Record<string, unknown>): WingConfig => WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, ...patch });
+
+  it("console A moving to another OSC port on the same host while devices are routed to it is a reason", () => {
+    expect(bridgeRoutingChangesNeedingConfirm(config({}), config({ oscPort: 2224 }))).to.deep.equal([
+      "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while devices are routed to it",
+    ]);
+    expect(bridgeRoutingChangesNeedingConfirm(config({}), config({}))).to.deep.equal([]);
+    // Nobody on A before or after: nobody moved.
+    const allOnB = { bridgeDefaultConsole: "B", sync: { peerHost: "10.0.0.2" } };
+    expect(bridgeRoutingChangesNeedingConfirm(config(allOnB), config({ ...allOnB, oscPort: 2224 }))).to.deep.equal([]);
+  });
+
+  it("the routing record carries console A's OSC port, as the bridge's own does", async () => {
+    const on = config({ oscPort: 2300 });
+    expect(routingViewOfConfig(on).oscPort).to.equal(2300);
+    expect(lastActiveRoutingFor(null, on)).to.deep.include({ oscPort: 2300 });
+    expect(parseRoutingView(lastActiveRoutingFor(null, on))?.oscPort).to.equal(2300);
+    const bridge = new WingBridge(new WingStateCache());
+    try {
+      await bridge.configure({ ...bridgeSettingsFromConfig(on), enabled: true, osc: false, native: false, oscPort: 0, bindAddress: "127.0.0.1" });
+      await bridge.configure({ ...bridgeSettingsFromConfig(on), enabled: false });
+      expect(bridge.routingGate().lastActive).to.deep.equal(routingViewOfConfig(on));
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  it("turning the bridge on with console A's OSC port changed while it was off is a reason", () => {
+    const ran = config({});
+    const off = { ...config({ bridgeEnabled: false, oscPort: 2224 }), bridgeLastActiveRouting: lastActiveRoutingFor(null, ran) };
+    expect(bridgeRoutingChangesNeedingConfirm(off, config({ oscPort: 2224 }), { lastActive: parseRoutingView(off.bridgeLastActiveRouting) })).to.deep.equal([
+      "bridge turned on with a routing other than the one it last ran with",
+      "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while devices are routed to it",
+    ]);
+  });
+
+  it("a record saved before the port was kept (no oscPort) still parses, and its port is not compared", () => {
+    const old = { host: "10.0.0.1", defaultConsole: "A", profiles: [], peerHost: "", peerOscPort: 2223 };
+    const view = parseRoutingView(old);
+    expect(view).to.not.equal(null);
+    expect(view?.oscPort).to.equal(undefined);
+    const off = { ...config({ bridgeEnabled: false, oscPort: 2224 }), bridgeLastActiveRouting: old };
+    expect(bridgeRoutingChangesNeedingConfirm(off, config({ oscPort: 2224 }), { lastActive: view })).to.deep.equal([]);
+    // Its host still is.
+    expect(bridgeRoutingChangesNeedingConfirm(off, config({ host: "10.0.0.9" }), { lastActive: view })).to.deep.equal([
+      "bridge turned on with a routing other than the one it last ran with",
+      "console A moved (10.0.0.1 -> 10.0.0.9) while devices are routed to it",
+    ]);
+    // A port that is not a number is not a record.
+    expect(parseRoutingView({ ...old, oscPort: "2223" })).to.equal(null);
   });
 });
