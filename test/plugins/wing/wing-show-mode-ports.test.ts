@@ -57,6 +57,9 @@ const OSC_A_SYNC = "console A OSC port changed (2223 -> 2224)";
 const OSC_A_BRIDGE = "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while devices are routed to it";
 const NATIVE_A = "console A moved (10.0.0.1 native port 2222 -> 2300) while devices are routed to it";
 const NATIVE_B = "console B moved (10.0.0.2 native port 2222 -> 2300) while devices are routed to it";
+/** The native bridge turned back on at a port other than the one it last ran with (nativePort undefined before). */
+const NATIVE_A_ON = "console A moved (10.0.0.1 native port 2222 -> 2300: native bridge turned back on at another port) while devices are routed to it";
+const NATIVE_B_ON = "console B moved (10.0.0.2 native port 2222 -> 2300: native bridge turned back on at another port) while devices are routed to it";
 
 /** Expected, per live state: [oscPort 2223 -> 2224, meterTcpPort 2222 -> 2300]. */
 const EXPECTED: Record<string, [ReturnType<typeof outcome>, ReturnType<typeof outcome>]> = {
@@ -109,9 +112,9 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       });
     }
     const MATRIX: { name: string; over: Partial<WingConfig>; on: ReturnType<typeof outcome> }[] = [
-      { name: "devices on A", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true }, on: { gate: "bridge", reasons: [NATIVE_A] } },
-      { name: "devices on B only", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeDefaultConsole: "B" }, on: { gate: "bridge", reasons: [NATIVE_B] } },
-      { name: "devices on A and B", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeProfiles: [MON_B] }, on: { gate: "bridge", reasons: [NATIVE_A, NATIVE_B] } },
+      { name: "devices on A", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true }, on: { gate: "bridge", reasons: [NATIVE_A_ON] } },
+      { name: "devices on B only", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeDefaultConsole: "B" }, on: { gate: "bridge", reasons: [NATIVE_B_ON] } },
+      { name: "devices on A and B", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeProfiles: [MON_B] }, on: { gate: "bridge", reasons: [NATIVE_A_ON, NATIVE_B_ON] } },
     ];
     for (const { name, over, on } of MATRIX) {
       it(`${name}: native back on at another port needs confirm; at the same port it does not`, () => {
@@ -133,6 +136,12 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     expect(new WingBridgeShowModeGateError([NATIVE_A, NATIVE_B]).message).to.equal(
       `Show mode is on and the consoles' native port is changing while bridged tablets are routed to them (${NATIVE_A}; ${NATIVE_B}). ` +
         "Turn show mode off or the bridge off to change it, then turn it back on.",
+    );
+    // The native bridge turned back on at a moved port: turning the bridge off and on would be refused
+    // again (a routing other than the one it last ran with), so the advice is the Bridge tab's confirm.
+    expect(new WingBridgeShowModeGateError([NATIVE_A_ON, NATIVE_B_ON]).message).to.equal(
+      `Show mode is on and the native bridge is being turned back on at another port than the one bridged tablets last used (${NATIVE_A_ON}; ${NATIVE_B_ON}). ` +
+        "Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
     );
     // Console A's address moving as well: console A's own text.
     expect(new WingBridgeShowModeGateError([OSC_A_BRIDGE, NATIVE_B]).message).to.match(/^Show mode is on and console A's address is changing/);

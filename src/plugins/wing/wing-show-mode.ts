@@ -223,6 +223,17 @@ function nativePortMoved(before: BridgeRoutingView, after: BridgeRoutingView): b
   return was !== undefined && after.nativePort !== undefined && was !== after.nativePort;
 }
 
+/**
+ * "2222 -> 2300", and when the native bridge was off before (its port read from the record), that it
+ * is being turned back on: the advice then differs (see WingBridgeShowModeGateError).
+ */
+function nativePortChange(before: BridgeRoutingView, after: BridgeRoutingView): string {
+  const change = `${before.nativePort ?? before.lastNativePort} -> ${after.nativePort}`;
+  return before.nativePort === undefined ? `${change}: ${NATIVE_BACK_ON}` : change;
+}
+
+const NATIVE_BACK_ON = "native bridge turned back on at another port";
+
 function matchKey(match: BridgeProfile["match"]): string {
   return JSON.stringify([match.ip ?? "", match.mac ? (normalizeMac(match.mac) ?? match.mac) : "", (match.model ?? "").toLowerCase()]);
 }
@@ -293,7 +304,7 @@ export function bridgeRoutingChangesNeedingConfirm(
       reasons.push(`console A moved (${before.host}:${before.oscPort} -> ${after.host}:${after.oscPort}) while devices are routed to it`);
     }
     if (before.host === after.host && nativePortMoved(before, after)) {
-      reasons.push(`console A moved (${before.host} native port ${before.nativePort ?? before.lastNativePort} -> ${after.nativePort}) while devices are routed to it`);
+      reasons.push(`console A moved (${before.host} native port ${nativePortChange(before, after)}) while devices are routed to it`);
     }
   }
   const peer = (v: BridgeRoutingView) => `${v.peerHost}:${v.peerOscPort}`;
@@ -303,7 +314,7 @@ export function bridgeRoutingChangesNeedingConfirm(
   if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after)) {
     reasons.push(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`);
   } else if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && nativePortMoved(before, after)) {
-    reasons.push(`console B moved (${before.peerHost} native port ${before.nativePort ?? before.lastNativePort} -> ${after.nativePort}) while devices are routed to it`);
+    reasons.push(`console B moved (${before.peerHost} native port ${nativePortChange(before, after)}) while devices are routed to it`);
   }
   if (reasons.length === 0) return [];
   if (turnedOn) reasons.unshift("bridge turned on with a routing other than the one it last ran with");
@@ -313,7 +324,9 @@ export function bridgeRoutingChangesNeedingConfirm(
 }
 
 /** A "console A/B moved" reason that is the native port only (bridgeRoutingChangesNeedingConfirm). */
-const NATIVE_PORT_MOVE = /^console [AB] moved \(\S+ native port \d+ -> \d+\)/;
+const NATIVE_PORT_MOVE = /^console [AB] moved \(\S+ native port \d+ -> \d+(?:: [^)]*)?\)/;
+/** One of them where the native bridge was off before: it is being turned back on at another port. */
+const isNativeBackOn = (reason: string): boolean => NATIVE_PORT_MOVE.test(reason) && reason.includes(`: ${NATIVE_BACK_ON})`);
 
 /**
  * The generic plugin config route refusing, in show mode, a change that moves bridged devices to
@@ -329,7 +342,12 @@ export class WingBridgeShowModeGateError extends WingShowModeGateError {
         ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
           `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). ` +
             "Turn show mode off or the bridge off to move console A, then turn it back on."
-        : reasons.some((r) => NATIVE_PORT_MOVE.test(r)) && !turnedOn
+        : reasons.some(isNativeBackOn) && !turnedOn && !reasons.some((r) => NATIVE_PORT_MOVE.test(r) && !isNativeBackOn(r))
+          ? // The native bridge back on at another port: turning the bridge off and on would be refused
+            // again (another routing than it last ran with), so the way is the Bridge tab's confirm.
+            `Show mode is on and the native bridge is being turned back on at another port than the one bridged tablets last used (${shown}). ` +
+            "Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config."
+          : reasons.some((r) => NATIVE_PORT_MOVE.test(r)) && !turnedOn
           ? // Nor the consoles' native port (meterTcpPort): the same dead end.
             `Show mode is on and the consoles' native port is changing while bridged tablets are routed to them (${shown}). ` +
             "Turn show mode off or the bridge off to change it, then turn it back on."

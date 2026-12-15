@@ -588,7 +588,17 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
             type="checkbox"
             checked={status.native.enabled}
             disabled={configure.isPending}
-            onChange={(event) => configure.mutate({ native: event.target.checked })}
+            onChange={(event) => {
+              // Turned back on at another port than tablets last used, show mode asks (the server's
+              // reasons, then confirm: true), as for any routing change.
+              const native = event.target.checked;
+              void confirmAndSend(confirm, {
+                showMode,
+                apps: status.clients.length,
+                send: (confirmed) => configure.mutateAsync({ native, ...(confirmed ? { confirm: true } : {}) }),
+                reset: configure.reset,
+              });
+            }}
           />
           <span>Serve native apps</span>
         </label>
