@@ -217,6 +217,30 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
     expect(section.hasAttribute("aria-label")).to.equal(false);
   });
 
+  it("the window loses the focus (Alt-Tab) while the section holds it: its tabindex and name stay, the focus is still on it", () => {
+    const { doc, section, button } = page();
+    const heading = doc.createElement("h3");
+    heading.textContent = "OAuth clients";
+    section.insertBefore(heading, section.firstChild);
+    const clock = manualTime();
+    const back = rememberFocus(button, doc, clock);
+    button.disabled = true;
+    back();
+    expect(doc.activeElement).to.equal(section);
+    doc.windowBlur();
+    expect(section.getAttribute("tabindex"), "still focusable").to.equal("-1");
+    expect(section.getAttribute("aria-label")).to.equal("OAuth clients");
+    doc.frame();
+    expect(doc.activeElement, "not dropped on <body>").to.equal(section);
+    doc.windowBlur();
+    // Back in the window, then the focus really leaves it: taken back then.
+    button.disabled = false;
+    clock.advance(100);
+    expect(doc.activeElement).to.equal(button);
+    expect(section.hasAttribute("tabindex"), "no tabindex left").to.equal(false);
+    expect(section.hasAttribute("aria-label")).to.equal(false);
+  });
+
   it("a section that cannot take the focus by itself is not focused without its tabindex (the stand-in as a browser)", () => {
     const { doc, section } = page();
     section.focus();

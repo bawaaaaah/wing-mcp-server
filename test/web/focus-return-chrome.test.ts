@@ -148,6 +148,22 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
     expect(await page.evaluate<boolean>("document.getElementById('mics').hasAttribute('aria-label')")).to.equal(false);
   });
 
+  it("the window loses the focus while the section holds it (Alt-Tab): the section keeps its tabindex, the focus stays on it", async () => {
+    const page = await confirmDelete();
+    await page.waitForTimeout(550);
+    expect(await active(page)).to.equal("mics");
+    // What the browser fires when the window (the tab) loses the focus: a blur on the focused element,
+    // which stays the document's activeElement.
+    await page.evaluate<void>("document.getElementById('mics').dispatchEvent(new FocusEvent('blur'))");
+    expect(await active(page), "still the activeElement").to.equal("mics");
+    expect(await page.evaluate<boolean>("document.getElementById('mics').hasAttribute('tabindex')"), "still focusable").to.equal(true);
+    // A few frames: Chrome's focus fixup would drop a section no longer focusable on <body>.
+    await page.waitForTimeout(100);
+    expect(await active(page), "not dropped on <body>").to.equal("mics");
+    await page.focus("#delete-b");
+    expect(await page.evaluate<boolean>("document.getElementById('mics').hasAttribute('tabindex')"), "taken back once the focus really left").to.equal(false);
+  });
+
   it("Cancel: the focus is back on the control", async () => {
     const page = await (browser as BrowserLike).newPage();
     await page.setContent(harness(script));

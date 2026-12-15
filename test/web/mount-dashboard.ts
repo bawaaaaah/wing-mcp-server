@@ -38,7 +38,7 @@ export class FakeNode {
   parentNode: FakeNode | null = null;
   nodeType = 1;
   nodeValue: string | null = null;
-  private readonly listeners = new Map<string, { fn: Listener; capture: boolean }[]>();
+  private readonly listeners = new Map<string, { fn: Listener; capture: boolean; once: boolean }[]>();
   constructor(public ownerDocument: FakeDocument | null) {}
 
   appendChild<T extends FakeNode>(child: T): T {
@@ -105,10 +105,13 @@ export class FakeNode {
   set data(value: string | null) {
     this.nodeValue = value;
   }
-  addEventListener(type: string, fn: Listener, options?: boolean | { capture?: boolean }): void {
+  addEventListener(type: string, fn: Listener, options?: boolean | { capture?: boolean; once?: boolean }): void {
     const capture = typeof options === "boolean" ? options : options?.capture === true;
+    const once = typeof options === "object" && options.once === true;
     const list = this.listeners.get(type) ?? [];
-    list.push({ fn, capture });
+    // The same listener for the same phase is added once, as the platform does.
+    if (list.some((entry) => entry.fn === fn && entry.capture === capture)) return;
+    list.push({ fn, capture, once });
     this.listeners.set(type, list);
   }
   removeEventListener(type: string, fn: Listener): void {
@@ -126,7 +129,13 @@ export class FakeNode {
     ] as const) {
       for (const node of nodes) {
         event.currentTarget = node;
-        for (const entry of node.listeners.get(event.type) ?? []) if (entry.capture === phase) entry.fn(event);
+        // The listeners as they were when the event reached this node (one added meanwhile waits for
+        // the next event, one removed meanwhile is not run); a `once` one removed before it runs.
+        for (const entry of [...(node.listeners.get(event.type) ?? [])]) {
+          if (entry.capture !== phase || !(node.listeners.get(event.type) ?? []).includes(entry)) continue;
+          if (entry.once) node.listeners.set(event.type, (node.listeners.get(event.type) ?? []).filter((other) => other !== entry));
+          entry.fn(event);
+        }
         if (event.propagationStopped) return !event.defaultPrevented;
       }
     }
@@ -335,6 +344,15 @@ export class FakeDocument extends FakeNode {
     if (from === to) return;
     this.focused = to;
     if (from) from.dispatchEvent({ ...fakeEvent("blur", from), bubbles: false });
+  }
+  /**
+   * The window (the tab) lost the focus: Alt-Tab, another tab. The focused element gets a blur event
+   * as the browser fires it, yet stays the document's activeElement (it has the focus again once the
+   * window has).
+   */
+  windowBlur(): void {
+    const focused = this.focused;
+    if (focused?.isConnected) focused.dispatchEvent({ ...fakeEvent("blur", focused), bubbles: false });
   }
   /** requestAnimationFrame: `run` at the next frame. */
   requestFrame(run: () => void): number {

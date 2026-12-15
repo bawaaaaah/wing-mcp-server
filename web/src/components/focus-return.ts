@@ -125,13 +125,18 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
       }
     }
     if (lent.length === 0 || !holder.removeAttribute || !holder.addEventListener) return;
-    holder.addEventListener(
-      "blur",
-      () => {
-        for (const attribute of lent) holder.removeAttribute?.(attribute);
-      },
-      { once: true },
-    );
+    const retake = (): void => {
+      // The window (the tab) lost the focus, not the section: Alt-Tab, another tab, a click in the
+      // browser's own bar fire a blur too, the section still the document's activeElement. Taken back
+      // then, it could no longer hold the focus (Chrome drops it on <body> on the way back): kept
+      // until the focus really leaves it.
+      if (doc.activeElement === holder) {
+        holder.addEventListener?.("blur", retake, { once: true });
+        return;
+      }
+      for (const attribute of lent) holder.removeAttribute?.(attribute);
+    };
+    holder.addEventListener("blur", retake, { once: true });
   };
 
   return () => {
