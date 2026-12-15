@@ -9,11 +9,19 @@ const pending = new Map<symbol, string>();
 /** Set once the operator chose to leave in the app's own dialog: the browser's prompt is not shown again. */
 let leaveConfirmed = false;
 
-/** Registers `what` ("Sync settings") as unsaved until the returned function is called. */
+/**
+ * Registers `what` ("Sync settings") as unsaved until the returned function is called. One
+ * beforeunload listener for all holders: installed when the first registers, removed when the last
+ * leaves (the same listener added by each holder would be one for the browser, and the first holder
+ * cleaning up would remove it while another still has edits).
+ */
 export function markUnsaved(what: string): () => void {
   const id = Symbol(what);
+  if (pending.size === 0) page.addEventListener?.("beforeunload", warnBeforeUnload);
   pending.set(id, what);
-  return () => void pending.delete(id);
+  return () => {
+    if (pending.delete(id) && pending.size === 0) page.removeEventListener?.("beforeunload", warnBeforeUnload);
+  };
 }
 
 /** What is unsaved now, each once. */
@@ -36,6 +44,7 @@ export function leavingConfirmed(): boolean {
 
 /** For tests: back to nothing unsaved, nothing confirmed. */
 export function resetUnsaved(): void {
+  if (pending.size > 0) page.removeEventListener?.("beforeunload", warnBeforeUnload);
   pending.clear();
   leaveConfirmed = false;
 }
@@ -52,12 +61,7 @@ export function warnBeforeUnload(event: { preventDefault(): void }): void {
 export function useUnsavedWarning(dirty: boolean, what: string): void {
   useEffect(() => {
     if (!dirty) return;
-    const unmark = markUnsaved(what);
-    page.addEventListener?.("beforeunload", warnBeforeUnload);
-    return () => {
-      unmark();
-      page.removeEventListener?.("beforeunload", warnBeforeUnload);
-    };
+    return markUnsaved(what);
   }, [dirty, what]);
 }
 

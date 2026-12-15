@@ -29,4 +29,26 @@ describe("unsaved edits", () => {
     warnBeforeUnload(event);
     expect(prevented, "not asked twice").to.equal(1);
   });
+
+  it("the browser's prompt stays while another holder still has edits (Sync and Config dirty, Config saved)", () => {
+    const page = globalThis as unknown as Record<string, unknown>;
+    const listeners = new Set<unknown>();
+    const before = { add: page.addEventListener, remove: page.removeEventListener };
+    page.addEventListener = (type: string, listener: unknown) => void (type === "beforeunload" && listeners.add(listener));
+    page.removeEventListener = (type: string, listener: unknown) => void (type === "beforeunload" && listeners.delete(listener));
+    try {
+      const sync = markUnsaved("Sync settings");
+      const config = markUnsaved("Config settings");
+      expect(listeners.size).to.equal(1);
+      config();
+      expect(listeners.size, "Sync is still unsaved").to.equal(1);
+      config();
+      expect(listeners.size, "a second call of the same release does nothing").to.equal(1);
+      sync();
+      expect(listeners.size, "nothing unsaved").to.equal(0);
+    } finally {
+      page.addEventListener = before.add;
+      page.removeEventListener = before.remove;
+    }
+  });
 });
