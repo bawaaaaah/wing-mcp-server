@@ -286,7 +286,11 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 All port fields (`sync.peerOscPort` included) are validated as integers in 1–65535; enabling the
 mirror requires a host and a valid port. With the bridge on, `bridgeOscPort` and `bridgeNativePort` must
 differ when both listeners are on. With the bridge on and the console on this machine (`localhost`, any address of 127/8, `0.0.0.0`, this machine's own address or host name, e.g.
-fake-wing), the bridge may not take the console's own ports: use 3223 (and 3222) instead.
+fake-wing), the bridge may not take the console's own ports, compared as each side binds them: the
+OSC bridge (UDP `bridgeOscPort`) against the console's UDP `oscPort` and `discoveryPort`; the native
+bridge (TCP `bridgeNativePort`) against its TCP `meterTcpPort`, and, with `bridgeDiscovery` on too (the
+WING? responder: UDP on `bridgeNativePort`), against its UDP ports; discovery without the native bridge
+listens on nothing. Use 3223 (and 3222) instead.
 
 Safes are only enforced if the apps cannot reach the console directly. Put the console on its own
 network or VLAN, give the server a second interface and set `bridgeBindAddress` to the tablet

@@ -835,11 +835,15 @@ function refineBridge(
   }
   const consoleIsLocal = isThisMachine(config.host);
   if (!consoleIsLocal) return;
-  const consolePorts = new Set([config.oscPort, config.discoveryPort, config.meterTcpPort]);
-  if (config.bridgeOsc && consolePorts.has(config.bridgeOscPort)) {
+  // As the bridge binds them (see syncPeerBridgeClash for console B): the OSC bridge is UDP on
+  // bridgeOscPort; the native bridge TCP on bridgeNativePort, its WING? responder UDP there (native and
+  // discovery both on; discovery alone listens on nothing). The console: UDP OSC and discovery, TCP native.
+  const consoleUdp = new Set([config.oscPort, config.discoveryPort]);
+  const nativeTaken = (config.bridgeNative && config.meterTcpPort === config.bridgeNativePort) || (config.bridgeNative && config.bridgeDiscovery && consoleUdp.has(config.bridgeNativePort));
+  if (config.bridgeOsc && consoleUdp.has(config.bridgeOscPort)) {
     issue("bridgeOscPort", `The console runs on this machine and already uses port ${config.bridgeOscPort}: pick another bridge OSC port (e.g. 3223).`);
   }
-  if ((config.bridgeNative || config.bridgeDiscovery) && consolePorts.has(config.bridgeNativePort)) {
+  if (nativeTaken) {
     issue("bridgeNativePort", `The console runs on this machine and already uses port ${config.bridgeNativePort}: pick another bridge native port (e.g. 3222).`);
   }
 }

@@ -274,6 +274,26 @@ describe("WingConfigSchema", () => {
       expect(WingConfigSchema.parse({ host: "192.168.1.10", bridgeEnabled: true }).bridgeOscPort).to.equal(2223);
     });
 
+    // Compared as the bridge binds them (as for console B, syncPeerBridgeClash): the native bridge is
+    // TCP on bridgeNativePort, its WING? responder UDP there (native and discovery both on: discovery
+    // alone listens on nothing), the OSC bridge UDP on bridgeOscPort. Before, discovery alone, or a TCP
+    // port against the console's UDP ones, was refused: a working setup could not be saved.
+    it("checks a console on this machine against the ports the bridge really binds, by protocol", () => {
+      const local = { host: "127.0.0.1", bridgeEnabled: true, bridgeOscPort: 3223, oscPort: 2223, discoveryPort: 2222, meterTcpPort: 2224 };
+      const fields = (over: Record<string, unknown>) => WingConfigSchema.safeParse({ ...local, ...over }).error?.issues.map((i) => i.path[0]) ?? [];
+      // Discovery without the native bridge: nothing listens on the native port.
+      expect(fields({ bridgeDiscovery: true, bridgeNativePort: 2222 })).to.deep.equal([]);
+      // Native alone: TCP, against the console's TCP port only.
+      expect(fields({ bridgeNative: true, bridgeNativePort: 2222 })).to.deep.equal([]);
+      expect(fields({ bridgeNative: true, bridgeNativePort: 2224 })).to.deep.equal(["bridgeNativePort"]);
+      // Native with discovery: UDP too, against the console's UDP ports.
+      expect(fields({ bridgeNative: true, bridgeDiscovery: true, bridgeNativePort: 2222 })).to.deep.equal(["bridgeNativePort"]);
+      expect(fields({ bridgeNative: true, bridgeDiscovery: true, bridgeNativePort: 2223 })).to.deep.equal(["bridgeNativePort"]);
+      // The OSC bridge: UDP, against the console's UDP ports only.
+      expect(fields({ bridgeOscPort: 2224 })).to.deep.equal([]);
+      expect(fields({ bridgeOscPort: 2222 })).to.deep.equal(["bridgeOscPort"]);
+    });
+
     it("rejects the same port for OSC and native, and an out-of-range port", () => {
       expect(() =>
         WingConfigSchema.parse({ host: "192.168.1.10", bridgeEnabled: true, bridgeNative: true, bridgeOscPort: 3000, bridgeNativePort: 3000 }),
