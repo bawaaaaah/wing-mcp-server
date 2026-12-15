@@ -20,7 +20,7 @@ import { configureBridge, setBridgeProfiles, setBridgeSafes } from "../../../src
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { routingViewOfConfig, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
-import { saveSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
+import { configureSync, putSyncConfig, saveSyncConfig, setSyncStrip } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = { ...SYNC_ON, enabled: false, strips: [] };
@@ -158,6 +158,28 @@ describe("wing plugin config saves: each is laid over the config in force when i
       console.warn = warn;
       console.error = error;
     }
+  });
+
+  it("the wing_sync_* tools: two strips set, the globals changed and a Sync tab Save made in the same tick: every one kept", async () => {
+    const withoutEnabled: Partial<typeof SYNC_OFF> = { ...SYNC_OFF };
+    delete withoutEnabled.enabled;
+    await withPlugin({ sync: SYNC_OFF }, async ({ ctx, plugin, holdNextWrite }) => {
+      const held = holdNextWrite();
+      const first = setSyncStrip(ctx, { kind: "ch", a: 3, direction: "both" });
+      await held.started;
+      // Made while the first save holds the queue: each built over the settings of that moment.
+      const others = Promise.all([
+        setSyncStrip(ctx, { kind: "aux", a: 2 }),
+        configureSync(ctx, { syncAll: true }),
+        // The Sync tab's Save: the whole settings without `enabled`.
+        putSyncConfig(ctx, { ...withoutEnabled, master: "B" }),
+      ]);
+      held.release();
+      await Promise.all([first, others]);
+      const sync = (plugin.getConfig() as WingConfig).sync;
+      expect(sync?.strips.map((s) => `${s.kind}${s.a}`)).to.have.members(["ch3", "aux2"]);
+      expect(sync).to.include({ syncAll: true, master: "B", enabled: false });
+    });
   });
 
   it("the box map saved, then a bridge rename made before it landed: both saved", async () => {
