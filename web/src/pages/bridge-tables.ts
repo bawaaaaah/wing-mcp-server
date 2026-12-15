@@ -187,12 +187,22 @@ export function routingProblemText(p: RoutingProblem): string {
     : `${endSentence(`Console ${p.console} is not reachable${detail}`)} Routed to it: ${what}. Those devices cannot connect until it answers.`;
 }
 
+/**
+ * /no .*host/i without its backtracking (quadratic over a long run of "no "): a "no " before a later
+ * "host". `text` has its whitespace collapsed (no line break for `.` to stop at).
+ */
+function saysNoHost(text: string): boolean {
+  const lower = text.toLowerCase();
+  const no = lower.indexOf("no ");
+  return no !== -1 && lower.lastIndexOf("host") >= no + 3;
+}
+
 /** The raw refusal ("routed to console B, which is not configured (no sync peer host)") in a few words. */
 export function shortRouteError(raw: string): string {
   const error = raw.replace(/\s+/g, " ").trim();
   const id = /console ([AB])\b/i.exec(error)?.[1]?.toUpperCase();
   if (/MAC address unknown/i.test(error)) return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
-  if (/not configured|no .*host/i.test(error)) return `Refused: Console ${id ?? "B"} has no address`;
+  if (/not configured/i.test(error) || saysNoHost(error)) return `Refused: Console ${id ?? "B"} has no address`;
   // "routed to console B, handshake failed": drop the prefix only when what is left stands alone (not empty,
   // not a clause that continues the prefix: "which did not answer", "and ...").
   const rest = error.replace(/^routed to console [AB]\b[,:;]? ?/i, "");

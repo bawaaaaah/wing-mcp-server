@@ -156,4 +156,20 @@ describe("bridge tables (two consoles)", () => {
     expect(unreachableNote(down, "A")).to.equal(undefined);
     expect(unreachableNote(down, "B", 1)).to.equal("Console B is not answering now (ETIMEDOUT): this app will be refused until it does.");
   });
+  it("reads a long refusal or detail in linear time (no backtracking over repeated words)", () => {
+    const n = 50_000;
+    const time = (f: () => unknown): number => {
+      const start = performance.now();
+      f();
+      return performance.now() - start;
+    };
+    for (const text of ["no ".repeat(n), "no " + "x ".repeat(n) + "host", "(".repeat(n), "(a." + "a.".repeat(n), " (".repeat(n), "console ".repeat(n)]) {
+      expect(time(() => shortRouteError(text)), `shortRouteError ${text.slice(0, 12)}`).to.be.below(250);
+      expect(time(() => cleanDetail(text, 300)), `cleanDetail ${text.slice(0, 12)}`).to.be.below(250);
+    }
+    // The same answers as before on the short ones.
+    expect(shortRouteError("no " + "x ".repeat(10) + "host")).to.equal("Refused: Console B has no address");
+    expect(shortRouteError("routed to console A: no peer host")).to.equal("Refused: Console A has no address");
+    expect(shortRouteError("host unreachable, no route")).to.equal("Refused: host unreachable, no route");
+  });
 });
