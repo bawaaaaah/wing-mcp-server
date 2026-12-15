@@ -985,12 +985,19 @@ export class WingPlugin implements McpPlugin {
     this.syncEngine.attach("B", peer, { subscribe: true });
     // The subscription only pushes on a change, so an idle peer would look silent: the same cheap
     // read as console A's heartbeat keeps its last-activity time meaningful in the sync status.
+    // A read still in flight when sync lets go of B (detachSyncPeer) or B's client is replaced
+    // (disconnectPeer) answers for a peer sync no longer watches: it must not count for the next one.
+    const current = (): boolean => this.peerClient === peer && this.peerSyncAttached;
     this.peerHeartbeatTimer = setInterval(() => {
       peer.get(OSC_HEARTBEAT_PATH).then(
-        () => this.syncEngine.noteHeartbeat("B", true),
+        () => {
+          if (current()) this.syncEngine.noteHeartbeat("B", true);
+        },
         // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
         // requests (one per strip at most), so a full one means B is not keeping up.
-        (err: unknown) => this.syncEngine.noteHeartbeat("B", false, err instanceof Error ? err.message : String(err)),
+        (err: unknown) => {
+          if (current()) this.syncEngine.noteHeartbeat("B", false, errorMessage(err));
+        },
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
     this.peerHeartbeatTimer.unref?.();
@@ -1234,14 +1241,19 @@ export class WingPlugin implements McpPlugin {
 
     this.heartbeatTimer = setInterval(() => {
       client.get(OSC_HEARTBEAT_PATH).then(
-        () => this.onHeartbeat(true),
+        () => {
+          // A read that outlived its client (a reconnect, stop()) says nothing about the console now.
+          if (this.client === client) this.onHeartbeat(true);
+        },
         // Not logged: a failed heartbeat simply means lastActivityAt won't advance, which
         // getHealth() already surfaces as ERROR — no need to also spam the log every cycle.
         (err: unknown) => {
           // A full queue says this server is busy, not that the console went away: counting it as
           // a failure would make the next success drop the whole state cache for nothing.
           if (err instanceof WingQueueOverflowError) return;
-          this.onHeartbeat(false);
+          // Closing the client rejects the read in flight: that is not the console going away, and
+          // would make the new client's first success drop the cache.
+          if (this.client === client) this.onHeartbeat(false);
         },
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
