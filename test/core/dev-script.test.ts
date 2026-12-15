@@ -164,6 +164,111 @@ describe("npm run dev", () => {
   });
 });
 
+interface DevLauncher {
+  devParts: (args: string[], env: Record<string, string | undefined>, detached: boolean) => { name: string; env: Record<string, string | undefined> }[];
+  devExitCode: (server: number, web: number) => number;
+  startDev: (opts: {
+    parts: { name: string; command: string; args: string[]; env: Record<string, string | undefined> }[];
+    spawn: (command: string, args: string[], options: object) => LauncherChild;
+    detached: boolean;
+    input?: NodeJS.ReadableStream & { isTTY?: boolean };
+    exit: (code: number) => void;
+    notice?: (text: string) => void;
+    on: (event: string, handler: (...args: unknown[]) => void) => void;
+  }) => unknown;
+}
+
+type LauncherChild = import("node:events").EventEmitter & {
+  pid: number | undefined;
+  exitCode: number | null;
+  signalCode: string | null;
+  stdin: import("node:stream").PassThrough | null;
+  killed: string[];
+  kill: (signal: string) => boolean;
+};
+
+// Fable review of e919178..5d5afe7: scripts/dev.mjs.
+describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
+  const loadDev = async () => (await import(pathToFileURL(path.join(root, "scripts", "dev.mjs")).href)) as DevLauncher;
+
+  async function launch(spawnFails: string[] = [], input?: NodeJS.ReadableStream & { isTTY?: boolean }) {
+    const { startDev } = await loadDev();
+    const { EventEmitter } = await import("node:events");
+    const { PassThrough } = await import("node:stream");
+    const children: Record<string, LauncherChild> = {};
+    const exits: number[] = [];
+    const parts = ["server", "web"].map((name) => ({ name, command: name, args: [], env: {} }));
+    startDev({
+      parts,
+      detached: true,
+      input,
+      exit: (code) => void exits.push(code),
+      notice: () => undefined,
+      on: () => undefined,
+      spawn: (command) => {
+        const child = Object.assign(new EventEmitter(), {
+          pid: spawnFails.includes(command) ? undefined : 1000 + Object.keys(children).length,
+          exitCode: null as number | null,
+          signalCode: null as string | null,
+          stdin: new PassThrough(),
+          killed: [] as string[],
+          kill: (signal: string) => {
+            child.killed.push(signal);
+            return true;
+          },
+        });
+        children[command] = child;
+        if (spawnFails.includes(command)) setImmediate(() => child.emit("error", new Error("spawn EAGAIN")));
+        return child;
+      },
+    });
+    return { children, exits };
+  }
+
+  it("a half that could not start is done with 1 and stops the other; the exit code says it", async () => {
+    const { children, exits } = await launch(["web"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(children.server?.killed, "the server is stopped").to.deep.equal(["SIGTERM"]);
+    expect(exits, "not before the server is done").to.deep.equal([]);
+    children.server?.emit("exit", 0, null);
+    expect(exits).to.deep.equal([1]);
+  });
+
+  it("exits with the server's code when it failed, else the dashboard's", async () => {
+    const { devExitCode } = await loadDev();
+    expect(devExitCode(0, 0)).to.equal(0);
+    expect(devExitCode(3, 0)).to.equal(3);
+    expect(devExitCode(0, 1)).to.equal(1);
+    expect(devExitCode(130, 1)).to.equal(130);
+    const { children, exits } = await launch();
+    children.web?.emit("exit", 1, null);
+    children.server?.emit("exit", 0, null);
+    expect(exits).to.deep.equal([1]);
+  });
+
+  it("Ctrl+D at the terminal does not end the server's stdin (its wrapper would stop it)", async () => {
+    const { PassThrough } = await import("node:stream");
+    const terminal = Object.assign(new PassThrough(), { isTTY: true });
+    const { children } = await launch([], terminal);
+    const server = children.server as LauncherChild;
+    let ended = false;
+    server.stdin?.on("finish", () => (ended = true));
+    const got: string[] = [];
+    server.stdin?.on("data", (chunk: Buffer) => got.push(String(chunk)));
+    terminal.write("rs\n");
+    terminal.end();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(got.join("")).to.equal("rs\n");
+    expect(ended).to.equal(false);
+  });
+
+  it("tells the wrappers their stdin is its pipe only when it is (not on Windows, where it is the terminal)", async () => {
+    const { devParts } = await loadDev();
+    for (const part of devParts([], { PATH: "/bin" }, true)) expect(part.env.DEV_STDIN_IS_PARENT, part.name).to.equal("1");
+    for (const part of devParts([], { PATH: "/bin", DEV_STDIN_IS_PARENT: "1" }, false)) expect(part.env, part.name).to.not.have.property("DEV_STDIN_IS_PARENT");
+  });
+});
+
 // Fable review: under `npm run dev`, concurrently -k killed the tree (tree-kill) on top of the
 // terminal's Ctrl+C: the server got SIGINT, SIGINT, SIGTERM and tsx force-killed it before its
 // graceful stop finished; a SIGKILLed wrapper left the server running. Real processes here: dev.mjs,
@@ -181,10 +286,27 @@ describe("npm run dev: stopping, with real processes", function () {
     event: string;
   }
   let dir: string;
+  // Every process a test started (dev.mjs's group, and the stand-ins it logged): a failed test must not
+  // leave them running into the next ones.
+  let groups: number[] = [];
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "dev-stop-"));
+    groups = [];
   });
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => {
+    const log = path.join(dir, "events.jsonl");
+    const pids = [...groups, ...events(log).flatMap((e) => (e.event === "start" ? [e.pid, e.ppid] : []))];
+    for (const pid of pids) {
+      for (const target of [-pid, pid]) {
+        try {
+          process.kill(target, "SIGKILL");
+        } catch {
+          // gone already
+        }
+      }
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
   const events = (log: string): Event[] => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Event) : []);
   const until = async (check: () => boolean, ms: number): Promise<boolean> => {
@@ -216,6 +338,7 @@ describe("npm run dev: stopping, with real processes", function () {
     const npm = process.env.npm_execpath;
     const [command, args] = viaNpm && npm ? [process.execPath, [npm, "run", "--silent", "dev"]] : [process.execPath, [dev]];
     const child = spawn(command, args, { cwd: root, env, detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    if (child.pid !== undefined) groups.push(child.pid);
     const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
     expect(await until(() => events(log).filter((e) => e.event === "start").length === 2, 10000), "both children started").to.equal(true);
     return { child, log, exited };

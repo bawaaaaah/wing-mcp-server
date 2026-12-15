@@ -11,8 +11,11 @@
 // wrapper SIGKILLs the child's whole group only after KILL_GRACE_MS, a backstop for a tsx that hangs.
 //
 // Orphans: started by scripts/dev.mjs (DEV_STDIN_IS_PARENT=1, stdin a pipe from it), the end of that
-// pipe means dev.mjs is gone (even SIGKILLed): the child is stopped as for SIGTERM. Whenever this
-// wrapper exits, the child's group is SIGKILLed if anything of it is still running.
+// pipe means dev.mjs is gone (even SIGKILLed): the child is stopped as for SIGTERM. When this wrapper
+// exits by itself (its child ended, an error, a relayed stop), the child's group is SIGKILLed if
+// anything of it is still running. Not when the wrapper itself is SIGKILLed: no code runs then, and
+// the child, in a group of its own, keeps running (an orphan to stop by hand: `kill -- -<its pid>`).
+// dev.mjs never does that; only someone killing the wrapper's own pid with SIGKILL does.
 //
 // Windows: no process groups (detached opens a new console), so the child stays on the terminal,
 // which signals it itself; the stdin-pipe orphan check works only when stdin is a pipe there too.

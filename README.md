@@ -157,6 +157,11 @@ npm run dev              # server + dashboard, with hot reload
 One Ctrl+C stops both and lets the server finish saving its state (a few seconds at most); a second one
 is not needed (scripts/dev.mjs).
 
+On Windows there are no process groups: the terminal's Ctrl+C reaches the server and the dashboard
+directly, and ending the launcher's own process (Task Manager, `taskkill` without `/T`) leaves them
+running; stop them with Ctrl+C, or `taskkill /T` on the launcher. These paths are not covered by the
+tests, which run on Linux and macOS.
+
 No console at hand? `npm run fake-wing` starts a simulated one on this machine: a named, coloured
 40-channel show with EQ, gate and dynamics, scenes, a USB player, and live meters and RTA that follow
 the faders and mutes you move. Run it next to `npm run dev` with `WING_HOST=127.0.0.1`. Typing
