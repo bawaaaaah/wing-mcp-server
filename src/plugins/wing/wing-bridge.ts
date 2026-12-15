@@ -473,6 +473,9 @@ export class WingBridge {
     if (
       !previous ||
       peerMoved ||
+      // Turned on: what was read while it was off (or never read: a console back meanwhile, no retry
+      // running while off) is read again.
+      (next.enabled && !previous.enabled) ||
       JSON.stringify(previous.safes) !== JSON.stringify(next.safes) ||
       previous.protectGlobal !== next.protectGlobal ||
       previous.safesMode !== next.safesMode ||
@@ -539,17 +542,29 @@ export class WingBridge {
     if (side.client === client) return;
     side.client?.off("push", this.onPush);
     side.client = client;
-    side.clientSince = Date.now();
-    // Whatever was still being read from the previous client must not land now, nor its retry fire.
-    side.resolveGeneration += 1;
-    this.clearSourcesRetry(side);
-    // A new client starts afresh: the backoff earned by the previous one says nothing about it.
-    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+    this.forgetConsoleState(side);
     client?.on("push", this.onPush);
     if (client) {
       void this.resolveSources("A");
       void this.resolveInserts("A");
     }
+  }
+
+  /**
+   * A side's client changed (gone, or another console behind it): what was read from the previous one
+   * must not land now, nor its retry fire, and its patches and FX slots say nothing about the new one
+   * (all of /io/in protected, no FX writable, until they are read from it).
+   */
+  private forgetConsoleState(side: ConsoleSide): void {
+    side.clientSince = Date.now();
+    side.resolveGeneration += 1;
+    side.insertGeneration += 1;
+    this.clearSourcesRetry(side);
+    // A new client starts afresh: the backoff earned by the previous one says nothing about it.
+    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+    side.sources.clear();
+    side.inserts.clear();
+    this.rebuildRules();
   }
 
   /**
@@ -567,13 +582,8 @@ export class WingBridge {
       this.peerSubscription = null;
     }
     side.client = client;
-    side.clientSince = Date.now();
-    // Whatever was still being read from the previous client must not land now.
-    side.resolveGeneration += 1;
-    side.insertGeneration += 1;
-    this.clearSourcesRetry(side);
-    // A new client starts afresh: the backoff earned by the previous one says nothing about it.
-    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+    // Nothing known of B any more: its input patches are unknown (all of /io/in protected).
+    this.forgetConsoleState(side);
     if (client) {
       client.on("push", this.onPeerPush);
       try {
@@ -584,11 +594,6 @@ export class WingBridge {
       }
       void this.resolveSources("B");
       void this.resolveInserts("B");
-    } else {
-      // Nothing known of B any more: its input patches are unknown (all of /io/in protected).
-      side.sources.clear();
-      side.inserts.clear();
-      this.rebuildRules();
     }
   }
 
@@ -1231,11 +1236,13 @@ export class WingBridge {
       // Read live: a list changed in the config applies to the next connection, no restart.
       allowedOrigins: () => this.settings?.allowedOrigins ?? [],
     });
-    // Console B's native link just opened: it answers, so patches it did not give earlier may come now.
+    // A console's native link just opened: it answers, so patches it did not give earlier may come now.
     native.on("connected", (consoleId) => {
-      if (consoleId === "B" && !this.sides.B.rules.sourcesReady) {
-        this.clearSourcesRetry(this.sides.B);
-        void this.resolveSources("B");
+      if (!isConsoleId(consoleId)) return;
+      const side = this.sides[consoleId];
+      if (!side.rules.sourcesReady) {
+        this.clearSourcesRetry(side);
+        void this.resolveSources(consoleId);
       }
     });
     native.on("blocked", (entry) =>

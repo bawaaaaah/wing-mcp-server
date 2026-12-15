@@ -475,6 +475,53 @@ while True:
       }
     });
 
+    it("reads them when the bridge is turned on, after A came back while it was off", async () => {
+      let up = false;
+      const bridge = new WingBridge(new WingStateCache());
+      try {
+        await bridge.configure(settings(false));
+        bridge.attachClient(
+          fakeClient(async (path) => {
+            if (!up) throw new Error("timeout");
+            return leaf(path);
+          }),
+        );
+        await sleep(30);
+        expect(bridge.getStatus().consoles.A.safesState).to.equal("resolving");
+        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        up = true;
+        await bridge.configure(settings(true));
+        await waitFor(() => bridge.getStatus().consoles.A.safesState === "ready", 1000, "A's patches read on enable");
+      } finally {
+        await bridge.close();
+      }
+    });
+
+    it("forgets the previous console's patches when A's client is replaced or goes", async () => {
+      const bridge = new WingBridge(new WingStateCache());
+      try {
+        await bridge.configure(settings());
+        bridge.attachClient(fakeClient(async (path) => leaf(path)));
+        await waitFor(() => bridge.getStatus().consoles.A.safesState === "ready", 1000, "first console read");
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        bridge.attachClient(
+          fakeClient(async (path) => {
+            await gate;
+            return leaf(path);
+          }),
+        );
+        // The new console is still being read: nothing of the old one stands for it.
+        expect(bridge.getStatus().consoles.A.safesState).to.equal("resolving");
+        release();
+        await waitFor(() => bridge.getStatus().consoles.A.safesState === "ready", 1000, "new console read");
+        bridge.attachClient(null);
+        expect(bridge.getStatus().consoles.A.safesState).to.equal("resolving");
+      } finally {
+        await bridge.close();
+      }
+    });
+
     it("stops retrying when A's client goes, when the bridge is turned off, and at close; a new client starts from the shortest delay", async () => {
       const failing = fakeClient(async () => {
         throw new Error("timeout");
@@ -492,9 +539,8 @@ while True:
         await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled again");
         await bridge.configure(settings(false));
         expect(sideA(bridge).sourcesRetry).to.equal(null);
+        // Turned back on: A's patches are read again (and retried) without a new client.
         await bridge.configure(settings(true));
-        bridge.attachClient(null);
-        bridge.attachClient(failing);
         await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled a third time");
         await bridge.close();
         expect(sideA(bridge).sourcesRetry).to.equal(null);
