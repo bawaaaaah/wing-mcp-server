@@ -19,7 +19,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { defaultWingConfigFromEnv, effectiveStrictSourcePort, parseStoredWingConfig, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -724,6 +724,9 @@ export class WingPlugin implements McpPlugin {
     const previous = this.config;
     const { config, patch, panicOff } = build(previous);
     const parsed = parseWingConfig(config);
+    // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.
+    const hostFormat = hostFormatProblem(parsed.host, "host");
+    if (hostFormat && parsed.host !== previous?.host) throw new WingValueError(hostFormat);
     const syncSaved = patch !== undefined && "sync" in patch;
     const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
     if (!hasSync && !syncSaved) {

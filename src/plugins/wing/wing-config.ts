@@ -214,12 +214,20 @@ function hostDanger(host: string, field: string, portField: string): string | nu
  * kept as it is and reported as a warning, since a resolver may still know it.
  */
 export function peerHostFormatProblem(host: string): string | null {
+  return hostFormatProblem(host, "peerHost");
+}
+
+/**
+ * peerHostFormatProblem for any host field, named `field`: console A's `host` gets the same check
+ * (its OSC socket is udp4 as B's is), refused when new, kept when stored.
+ */
+export function hostFormatProblem(host: string, field: string): string | null {
   if (host === "") return null;
-  if (net.isIPv6(host)) return `peerHost "${host}" is an IPv6 address: the OSC sockets are IPv4 only, so use the console's IPv4 address or a hostname.`;
+  if (net.isIPv6(host)) return `${field} "${host}" is an IPv6 address: the OSC sockets are IPv4 only, so use the console's IPv4 address or a hostname.`;
   if (net.isIP(host)) return null;
   const name = host.endsWith(".") ? host.slice(0, -1) : host;
   const bad = (): string =>
-    `peerHost "${host.slice(0, 80)}" is not a valid hostname or IP address (letters, digits, '-' and '_' in labels of at most 63 characters, separated by single dots).`;
+    `${field} "${host.slice(0, 80)}" is not a valid hostname or IP address (letters, digits, '-' and '_' in labels of at most 63 characters, separated by single dots).`;
   const labels = name.split(".");
   if (name.length === 0 || !labels.every((label) => PEER_HOST_LABEL.test(label))) return bad();
   // A name whose last label is a number (or 0x...) is read as an IPv4 address by a resolver
@@ -287,7 +295,10 @@ function legacyIPv4(name: string): string | null {
   const parts = name.split(".");
   if (parts.length > 4) return null;
   const values: number[] = [];
-  for (const part of parts) {
+  for (const raw of parts) {
+    // Leading zeros mean nothing to inet_aton ("0000000000000177" is octal 177, "0x0000007f" is 0x7f):
+    // dropped first, so the length limit below reads the digits that count.
+    const part = /^0x/i.test(raw) ? raw.replace(/^(0x)0+(?=[0-9a-f])/i, "$1") : raw.replace(/^0+(?=[0-7])/, "0");
     // At most 12 characters: any valid part fits (0x + 8 hex digits, 12 octal digits), and parseInt stays exact.
     if (part.length > 12) return null;
     let value: number;
@@ -326,15 +337,16 @@ function canonicalHost(host: string): string {
     name = `${Math.floor(hi / 256)}.${hi % 256}.${Math.floor(lo / 256)}.${lo % 256}`;
   }
   name = legacyIPv4(name) ?? name;
-  return LOCAL_HOSTS.has(name) ? LOOPBACK : name;
+  // Every address of 127/8 reaches this machine, as do the unspecified ones (0.0.0.0, ::).
+  return LOCAL_HOSTS.has(name) || /^127\.\d+\.\d+\.\d+$/.test(name) ? LOOPBACK : name;
 }
 
 /**
  * Sync enabled towards console A itself (peerHost:peerOscPort = host:oscPort): every write would be
  * pushed back as an operator move of the "other" console. Hosts are compared as canonicalHost reads
  * them: trimmed, case-insensitively, ignoring a trailing dot, an IPv6 or legacy IPv4 spelling
- * ("127.1", "0x7f.1", "::ffff:7f00:1") as its address, and the loopback aliases (localhost,
- * 127.0.0.1, ::1) as one host; the ports must match too, so two simulators on one machine
+ * ("127.1", "0x7f.1", "::ffff:7f00:1", leading zeros ignored) as its address, and every spelling
+ * of this machine (localhost, all of 127/8, ::1, and the unspecified 0.0.0.0 and ::) as one host; the ports must match too, so two simulators on one machine
  * (127.0.0.1:2223 and localhost:2224) are two consoles. Null when fine. `inUse` (the bridge routing
  * devices to console B) checks a peer that sync itself does not use (sync off).
  */
@@ -360,7 +372,7 @@ export function syncTurnedOff(config: WingConfig): WingSyncConfig {
   return { ...(config.sync ?? defaultSyncConfig()), enabled: false };
 }
 
-const LOCAL_HOSTS = new Set(["localhost", "localhost.localdomain", "127.0.0.1", "::1", "0.0.0.0"]);
+const LOCAL_HOSTS = new Set(["localhost", "localhost.localdomain", "127.0.0.1", "::1", "0.0.0.0", "::"]);
 
 export const WingConfigSchema = z
   .object({
@@ -751,12 +763,13 @@ function logEnvProblemOnce(key: string, message: string): void {
 
 /**
  * WING_HOST as the config takes it: normalised like the `host` field, or "" (logged once) when it
- * could never be a console's address (a scheme, a path, host:port...). Never throws: a bad variable must not stop the server from booting on a valid
+ * could never be a console's address (a scheme, a path, host:port...) or is malformed as a new
+ * value would be refused (hostFormatProblem: IPv6, "a..b", "127.1"). Never throws: a bad variable must not stop the server from booting on a valid
  * stored config, nor from booting at all (the Config tab is where the host is then set).
  */
 export function envWingHost(): string {
   const host = normalizePeerHost(getEnvString("WING_HOST", ""));
-  const problem = hostDanger(host, "WING_HOST", "WING_OSC_PORT");
+  const problem = hostDanger(host, "WING_HOST", "WING_OSC_PORT") ?? hostFormatProblem(host, "WING_HOST");
   if (!problem) return host;
   logEnvProblemOnce(`host:${host}`, `[wing-config] WING_HOST ignored (treated as not set): ${problem}`);
   return "";

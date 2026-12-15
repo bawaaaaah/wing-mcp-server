@@ -55,7 +55,11 @@ describe("WingSyncConfigSchema", () => {
     ] as const) {
       expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
     }
-    expect(syncPeerHostClash("127.0.0.1", on("127.0.0.2"), 2223)).to.equal(null);
+    // All of 127/8 is this machine, as are the unspecified addresses.
+    for (const [host, peer] of [["127.0.0.1", "127.0.0.2"], ["127.5.6.7", "localhost"], ["::", "127.0.0.1"], ["0.0.0.0", "::1"], ["127.1", "127.255.255.254"]] as const) {
+      expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
+    }
+    expect(syncPeerHostClash("128.0.0.1", on("127.0.0.1"), 2223)).to.equal(null);
     expect(syncPeerHostClash("::1", on("::2"), 2223)).to.equal(null);
     expect(syncPeerHostClash("[::1]", on("[::2]"), 2223)).to.equal(null);
     expect(syncPeerHostClash("10.0.0.1", on("10.0.0.2"), 2223)).to.equal(null);
@@ -81,12 +85,14 @@ describe("WingSyncConfigSchema", () => {
       ["127.1", "127.0.0.1"], ["0x7f.1", "localhost"], ["0x7f000001", "127.0.0.1"], ["017700000001", "localhost"], ["0177.0.0.1", "127.0.0.1"],
       ["10.5", "10.0.0.5"], ["10.0.5", "10.0.0.5"], ["0xa.0.0.5", "10.0.0.5"], ["167772165", "10.0.0.5"], ["10.0.0.5", "::ffff:10.0.0.5"],
       ["0:0:0:0:0:ffff:7f00:1", "127.1"], ["0:0:0:0:0:ffff:10.0.0.5", "10.5"], ["127.1.", "localhost"], ["0X7F.1", "127.0.0.1"],
+      // Leading zeros mean nothing to inet_aton, however many there are.
+      ["0000000000000177.0.0.1", "127.0.0.1"], ["0x000000007f000001", "localhost"], ["0000000000012.0.0.5", "10.0.0.5"], ["0x0000000a.0.0.5", "10.0.0.5"],
     ] as const) {
       expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
       expect(syncPeerHostClash(peer, on(host), 2223), `${peer} vs ${host}`).to.match(/must differ/);
     }
     // Another address, or not an address at all: two consoles.
-    for (const [host, peer] of [["127.0.0.2", "127.1"], ["10.6", "10.0.0.5"], ["08.1", "8.0.0.1"], ["1.2.3.4.5", "1.2.3.4"], ["256.1", "1.0.0.1"], ["0x7f.example", "127.0.0.1"]] as const) {
+    for (const [host, peer] of [["10.0.0.2", "10.1"], ["10.6", "10.0.0.5"], ["08.1", "8.0.0.1"], ["1.2.3.4.5", "1.2.3.4"], ["256.1", "1.0.0.1"], ["0x7f.example", "127.0.0.1"]] as const) {
       expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.equal(null);
     }
   });
@@ -98,7 +104,8 @@ describe("WingSyncConfigSchema", () => {
     expect(refused.success).to.equal(false);
     if (!refused.success) expect(refused.error.issues.map((i) => i.message)).to.deep.equal([syncPeerHostClash("127.0.0.1", { enabled: true, peerHost: "127.1", peerOscPort: 2223 }, 2223)]);
     expect(parse("localhost").success).to.equal(false);
-    expect(parse("127.0.0.2").success).to.equal(true);
+    expect(parse("127.0.0.2").success, "127/8 is this machine").to.equal(false);
+    expect(parse("10.0.0.2").success).to.equal(true);
     // Nothing routed to B, or the bridge off: console B is not used, nothing to refuse.
     expect(parse("127.1", { bridgeDefaultConsole: "A" }).success).to.equal(true);
     expect(parse("127.1", { bridgeEnabled: false }).success).to.equal(true);
