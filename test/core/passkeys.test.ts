@@ -17,16 +17,32 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 const authToken = "passkey-test-token";
 const publicOrigin = "https://wing.example.com";
 
-/** Makes the renames (the last step of each config write) numbered `failing`, from now on, fail. */
-function failRenames(...failing: number[]): { restore: () => void } {
+/** The config file the test at hand writes (set by each beforeEach): only renames onto it are stubbed. */
+let renameTarget = "";
+
+/**
+ * Replaces the rename that ends each write of the test's own config file (renameTarget) with `stub`,
+ * given its number among those renames and the real rename. Any other rename (a write still on its
+ * way from an earlier test of the suite, another store's file) goes through untouched and is not
+ * counted: under load, one landing meanwhile neither fails nor shifts the test's own numbering.
+ */
+function onConfigRename(stub: (n: number, rename: () => Promise<void>) => Promise<void>): { restore: () => void } {
   const rename = fs.promises.rename;
   let calls = 0;
   fs.promises.rename = async (from, to) => {
+    if (path.resolve(String(to)) !== path.resolve(renameTarget)) return rename(from, to);
     calls += 1;
-    if (failing.includes(calls)) throw new Error("disk full");
-    return rename(from, to);
+    return stub(calls, () => rename(from, to));
   };
   return { restore: () => (fs.promises.rename = rename) };
+}
+
+/** Makes the renames (the last step of each config write) numbered `failing`, from now on, fail. */
+function failRenames(...failing: number[]): { restore: () => void } {
+  return onConfigRename(async (n, rename) => {
+    if (failing.includes(n)) throw new Error("disk full");
+    return rename();
+  });
 }
 
 /** Silences console.error (the logged write failures) until the returned function is called. */
@@ -108,6 +124,7 @@ describe("Passkey authentication", () => {
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-passkey-test-"));
     configPath = path.join(dir, "config.json");
+    renameTarget = configPath;
     server = await startServer();
     baseUrl = "http://127.0.0.1:" + (server.port as number);
     localOrigin = "http://localhost:" + (server.port as number);
@@ -355,18 +372,15 @@ describe("Passkey authentication", () => {
     const authenticator = new SoftAuthenticator();
     expect((await register(authenticator)).status).to.equal(201);
     const options = await loginOptions();
-    const rename = fs.promises.rename;
     let saving = (): void => undefined;
     const loginSaving = new Promise<void>((resolve) => (saving = resolve));
-    let renames = 0;
-    fs.promises.rename = async (from, to) => {
-      renames += 1;
-      if (renames === 1) {
+    const slow = onConfigRename(async (n, rename) => {
+      if (n === 1) {
         saving();
         await sleep(300);
       }
-      return rename(from, to);
-    };
+      return rename();
+    });
     try {
       const verifying = call("/api/auth/passkeys/login/verify", { origin: localOrigin, body: { response: authenticator.get(options, localOrigin) } });
       await loginSaving; // the assertion is verified: its counter's write is on its way
@@ -376,7 +390,7 @@ describe("Passkey authentication", () => {
       expect(refused.status).to.equal(400);
       expect(((await refused.json()) as { error: string }).error).to.match(/removed/);
     } finally {
-      fs.promises.rename = rename;
+      slow.restore();
     }
     const state = (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { credentials: unknown[]; sessions: unknown[] } } }).server.passkeys;
     expect(state).to.deep.equal({ credentials: [], sessions: [] });
@@ -508,6 +522,7 @@ describe("PasskeyService: a write that fails", () => {
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-passkey-revocation-"));
     configPath = path.join(dir, "config.json");
+    renameTarget = configPath;
     store = new ConfigStore({ filePath: configPath });
     await store.load();
     await store.setPasskeyState({ credentials: [PASSKEY], sessions: [] });
@@ -584,35 +599,41 @@ describe("PasskeyService: a write that fails", () => {
   const sessionsOnDisk = (): unknown[] =>
     (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { sessions: unknown[] } } }).server.passkeys.sessions;
 
-  /** The next config write fails after `delayMs`, on its way meanwhile; restore() puts fs back. */
-  function failNextWriteSlowly(delayMs = 100): { restore: () => void } {
-    const rename = fs.promises.rename;
-    let renames = 0;
-    fs.promises.rename = async (from, to) => {
-      renames += 1;
-      if (renames === 1) {
-        await sleep(delayMs);
+  /**
+   * The next config write stays on its way until fail() is called, then fails; restore() puts fs back.
+   * Released by the test once what happens "meanwhile" has started, not after a delay: under load a
+   * fixed delay could end before it (or the test's own step) did.
+   */
+  function failNextWriteWhenTold(): { restore: () => void; fail: () => void } {
+    let fail = (): void => undefined;
+    const told = new Promise<void>((resolve) => (fail = resolve));
+    const stub = onConfigRename(async (n, rename) => {
+      if (n === 1) {
+        await told;
         throw new Error("disk full");
       }
-      return rename(from, to);
-    };
-    return { restore: () => (fs.promises.rename = rename) };
+      return rename();
+    });
+    return { restore: stub.restore, fail };
   }
 
   /**
-   * Starts registering a new passkey with `passkeys` (which listens on 4321) whose write fails after
-   * 100 ms; resolves once it is registered in memory, its write on its way.
+   * Starts registering a new passkey with `passkeys` (which listens on 4321) whose write fails once
+   * fail() is called; resolves once it is registered in memory, its write on its way.
    */
-  async function registeringFailingSlowly(passkeys: PasskeyService): Promise<{ id: string; registering: Promise<unknown>; restore: () => void }> {
+  async function registeringFailingWhenTold(
+    passkeys: PasskeyService,
+  ): Promise<{ id: string; registering: Promise<unknown>; restore: () => void; fail: () => void }> {
     const origin = "http://localhost:4321";
     const rp = passkeys.resolveRelyingParty(origin);
     if (!rp) throw new Error("no relying party for " + origin);
     const authenticator = new SoftAuthenticator();
     const response = authenticator.create(await passkeys.registrationOptions(rp), origin);
-    const failing = failNextWriteSlowly();
+    const failing = failNextWriteWhenTold();
     const registering = passkeys.register(rp, response, "New phone").catch((e: unknown) => e);
-    for (let i = 0; i < 100 && !passkeys.list().some((listed) => listed.id === authenticator.id); i++) await sleep(5);
-    return { id: authenticator.id, registering, restore: failing.restore };
+    // Its write cannot fail before fail(): it stays registered until then, however slow the machine.
+    while (!passkeys.list().some((listed) => listed.id === authenticator.id)) await sleep(5);
+    return { id: authenticator.id, registering, restore: failing.restore, fail: failing.fail };
   }
 
   it("a session whose write fails is taken back: the retries do not save it", async () => {
@@ -646,24 +667,16 @@ describe("PasskeyService: a write that fails", () => {
   it("...but not one signed out while its write was on its way", async () => {
     await withSessions(100);
     const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
-    const rename = fs.promises.rename;
-    let renames = 0;
-    fs.promises.rename = async (from, to) => {
-      renames += 1;
-      if (renames === 1) {
-        await sleep(100);
-        throw new Error("disk full");
-      }
-      return rename(from, to);
-    };
+    const failing = failNextWriteWhenTold();
     try {
       const creating = passkeys.createSession(PASSKEY.id).catch((e: unknown) => e);
-      await sleep(20);
       // Already pushed out in memory: nothing to remove, but its holder signed out.
-      expect(await passkeys.revokeSession("session-0")).to.equal(false);
+      const revoking = passkeys.revokeSession("session-0");
+      failing.fail();
+      expect(await revoking).to.equal(false);
       expect(await creating).to.be.instanceOf(Error);
     } finally {
-      fs.promises.rename = rename;
+      failing.restore();
     }
     expect(passkeys.isValidSession("session-0")).to.equal(false);
     await passkeys.close();
@@ -680,12 +693,13 @@ describe("PasskeyService: a write that fails", () => {
     }));
     await store.setPasskeyState({ credentials: [PASSKEY, OTHER], sessions });
     const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [30] });
-    const failing = failNextWriteSlowly();
+    const failing = failNextWriteWhenTold();
     try {
       const creating = passkeys.createSession(PASSKEY.id).catch((e: unknown) => e);
-      await sleep(20);
       // session-0, the oldest, already pushed out in memory, was opened with the passkey removed now.
-      expect(await passkeys.remove(OTHER.id)).to.equal(true);
+      const removing = passkeys.remove(OTHER.id);
+      failing.fail();
+      expect(await removing).to.equal(true);
       expect(await creating).to.be.instanceOf(Error);
     } finally {
       failing.restore();
@@ -700,14 +714,13 @@ describe("PasskeyService: a write that fails", () => {
   it("sessions at the cap whose writes all fail: every one is taken back, and none puts back another that was", async () => {
     await withSessions(100);
     const passkeys = new PasskeyService(store, new URL(publicOrigin), { saveRetryDelaysMs: [10_000] });
-    const rename = fs.promises.rename;
-    fs.promises.rename = () => Promise.reject(new Error("disk full"));
+    const failing = onConfigRename(() => Promise.reject(new Error("disk full")));
     let results: PromiseSettledResult<unknown>[];
     try {
       // The hundred and first pushes out the first of them, whose own write fails too.
       results = await Promise.allSettled(Array.from({ length: 101 }, () => passkeys.createSession(PASSKEY.id)));
     } finally {
-      fs.promises.rename = rename;
+      failing.restore();
     }
     expect(results.filter((result) => result.status === "rejected")).to.have.lengthOf(101);
     await passkeys.close();
@@ -736,11 +749,13 @@ describe("PasskeyService: a write that fails", () => {
 
   it("a passkey whose registration's write fails is taken back with the sessions opened with it meanwhile", async () => {
     const passkeys = new PasskeyService(store, new URL(publicOrigin), { listeningPort: 4321, saveRetryDelaysMs: [10_000] });
-    const { id, registering, restore } = await registeringFailingSlowly(passkeys);
+    const { id, registering, restore, fail } = await registeringFailingWhenTold(passkeys);
     let token: string;
     try {
       // Registered in memory, its write on its way: a session opened with it now...
-      ({ token } = await passkeys.createSession(id));
+      const creating = passkeys.createSession(id);
+      fail();
+      ({ token } = await creating);
       expect(await registering).to.be.instanceOf(Error);
     } finally {
       restore();
@@ -754,9 +769,11 @@ describe("PasskeyService: a write that fails", () => {
   it("a passkey removed while its registration's write was on its way: taking it back takes nothing else", async () => {
     const passkeys = new PasskeyService(store, new URL(publicOrigin), { listeningPort: 4321, saveRetryDelaysMs: [10_000] });
     const { token } = await passkeys.createSession(PASSKEY.id);
-    const { id, registering, restore } = await registeringFailingSlowly(passkeys);
+    const { id, registering, restore, fail } = await registeringFailingWhenTold(passkeys);
     try {
-      expect(await passkeys.remove(id)).to.equal(true);
+      const removing = passkeys.remove(id);
+      fail();
+      expect(await removing).to.equal(true);
       expect(await registering).to.be.instanceOf(Error);
     } finally {
       restore();
