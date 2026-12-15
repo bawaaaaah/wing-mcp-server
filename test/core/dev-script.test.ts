@@ -13,6 +13,22 @@ interface DevServer {
   isMainModule: (moduleUrl: string, argv1: string | undefined) => boolean;
   exitCode: (code: number | null, signal: NodeJS.Signals | null) => number;
   RELAYED_SIGNALS: readonly string[];
+  SIGINT_GRACE_MS: number;
+  sigintHandler: (
+    child: FakeChild,
+    opts: { stdinIsTTY: boolean; graceMs?: number; schedule?: (run: () => void, ms: number) => void },
+  ) => () => void;
+}
+
+interface FakeChild {
+  exitCode: number | null;
+  signalCode: string | null;
+  kill: (signal: string) => boolean;
+}
+
+function fakeChild(): FakeChild & { killed: string[] } {
+  const killed: string[] = [];
+  return { exitCode: null, signalCode: null, killed, kill: (signal) => (killed.push(signal), true) };
 }
 
 const root = path.resolve(import.meta.dirname, "..", "..");
@@ -53,12 +69,43 @@ describe("npm run dev", () => {
     }
   });
 
-  it("relays SIGTERM only (the terminal's Ctrl+C reaches tsx itself, once) and exits 128+n when tsx dies of a signal", async () => {
+  it("relays SIGTERM always (SIGINT: see below) and exits 128+n when tsx dies of a signal", async () => {
     const { RELAYED_SIGNALS, exitCode } = await load();
     expect([...RELAYED_SIGNALS]).to.deep.equal(["SIGTERM"]);
     expect(exitCode(0, null)).to.equal(0);
     expect(exitCode(3, null)).to.equal(3);
     expect(exitCode(null, "SIGTERM")).to.equal(128 + os.constants.signals.SIGTERM);
     expect(exitCode(null, "SIGINT")).to.equal(130);
+  });
+
+  // Before, SIGINT was never relayed: when the wrapper alone got it (no terminal: concurrently, an IDE,
+  // `kill -INT <pid>`), tsx kept running, and the wrapper with it.
+  it("relays SIGINT at once when stdin is not a terminal (the terminal's group did not get it)", async () => {
+    const { sigintHandler } = await load();
+    const child = fakeChild();
+    const timers: number[] = [];
+    sigintHandler(child, { stdinIsTTY: false, schedule: (_run, ms) => void timers.push(ms) })();
+    expect(child.killed).to.deep.equal(["SIGINT"]);
+    expect(timers).to.deep.equal([]);
+  });
+
+  it("from a terminal, relays SIGINT only if tsx is still running after a grace period", async () => {
+    const { sigintHandler, SIGINT_GRACE_MS } = await load();
+    expect(SIGINT_GRACE_MS).to.be.within(300, 1000);
+    const pending: (() => void)[] = [];
+    const schedule = (run: () => void, ms: number): void => {
+      expect(ms).to.equal(SIGINT_GRACE_MS);
+      pending.push(run);
+    };
+    const stuck = fakeChild();
+    sigintHandler(stuck, { stdinIsTTY: true, schedule })();
+    expect(stuck.killed, "tsx got Ctrl+C itself: not twice at once").to.deep.equal([]);
+    pending.shift()?.();
+    expect(stuck.killed).to.deep.equal(["SIGINT"]);
+    const gone = fakeChild();
+    sigintHandler(gone, { stdinIsTTY: true, schedule })();
+    gone.exitCode = 130;
+    pending.shift()?.();
+    expect(gone.killed).to.deep.equal([]);
   });
 });
