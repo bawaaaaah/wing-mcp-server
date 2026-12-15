@@ -1,9 +1,10 @@
 // `npm run dev`'s server half: `tsx watch src/index.ts` with NODE_ENV=development, on every platform
 // (a `NODE_ENV=development tsx ...` prefix is POSIX shell only: cmd.exe and PowerShell refuse it).
 // Extra arguments are passed on to tsx watch. Exits with tsx's code (128+n when it dies of signal n).
-// Ctrl+C in the terminal reaches tsx directly (same process group), so SIGINT is relayed only when tsx
-// is still running a moment later, or at once when stdin is not a terminal (concurrently, an IDE,
-// `kill -INT` on this wrapper: tsx got nothing). SIGTERM (concurrently -k) is relayed.
+// tsx runs in its own process group (POSIX), so the terminal's Ctrl+C reaches this wrapper only, which
+// relays the first stop signal (SIGINT, SIGTERM from concurrently -k, SIGHUP) to tsx exactly once:
+// tsx force-kills the server on a second signal, which would skip its graceful stop (saveOffAtStop,
+// bridge.close). Later signals are ignored; tsx's group is SIGKILLed only after KILL_GRACE_MS.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -35,27 +36,54 @@ export function isMainModule(moduleUrl, argv1) {
   }
 }
 
-/** Signals always passed on to tsx. Not SIGINT: the terminal sends Ctrl+C to tsx itself (see sigintHandler). */
-export const RELAYED_SIGNALS = Object.freeze(["SIGTERM"]);
+/** The signals that stop the server, and the one tsx is sent for each (tsx handles SIGINT and SIGTERM only). */
+export const STOP_SIGNALS = Object.freeze({ SIGINT: "SIGINT", SIGTERM: "SIGTERM", SIGHUP: "SIGTERM" });
 
-/** How long tsx is given to stop on the terminal's own Ctrl+C before SIGINT is relayed to it. */
-export const SIGINT_GRACE_MS = 500;
+/** How long tsx (and the server's own shutdown) is given after the relayed signal before its group is SIGKILLed. */
+export const KILL_GRACE_MS = 10_000;
 
 /**
- * This wrapper's SIGINT handler for `child` (tsx). With stdin a terminal, Ctrl+C reached tsx too
- * (same process group): it is relayed only if tsx is still running SIGINT_GRACE_MS later (it did not
- * get it, or ignored it once), so tsx does not see it twice at once. Without a terminal the signal
- * was this wrapper's alone: relayed at once.
+ * How tsx is spawned on `platform`. POSIX: in its own process group (detached), so the terminal's
+ * Ctrl+C does not reach it besides the relay; its stdin is then a pipe fed from this wrapper's (a
+ * background group reading the terminal would be stopped by SIGTTIN; tsx reruns on Return).
+ * Windows: detached would open a new console; tsx stays on the terminal, which signals it itself.
  */
-export function sigintHandler(child, { stdinIsTTY, graceMs = SIGINT_GRACE_MS, schedule = (run, ms) => setTimeout(run, ms).unref() }) {
+export function spawnOptions(platform = process.platform) {
+  const detached = platform !== "win32";
+  return { detached, stdio: [detached ? "pipe" : "inherit", "inherit", "inherit"] };
+}
+
+/**
+ * This wrapper's handler for the STOP_SIGNALS, for `child` (tsx). The first one is relayed to tsx
+ * (unless tsx got it from the terminal itself: `childGotTerminalSignals`), and `forceKill` is armed
+ * for KILL_GRACE_MS later if tsx is still running then. Later signals are not relayed: tsx would
+ * SIGKILL the server at once; `notice` tells the operator to wait.
+ */
+export function stopHandler(
+  child,
+  {
+    childGotTerminalSignals,
+    graceMs = KILL_GRACE_MS,
+    schedule = (run, ms) => setTimeout(run, ms).unref(),
+    forceKill = () => child.kill("SIGKILL"),
+    notice = (text) => console.error(text),
+  },
+) {
   const running = () => child.exitCode === null && child.signalCode === null;
-  return () => {
-    if (!stdinIsTTY) {
-      if (running()) child.kill("SIGINT");
+  let stopping = false;
+  let noticed = false;
+  return (signal) => {
+    if (stopping) {
+      if (noticed) return;
+      noticed = true;
+      notice(`dev-server: the server is stopping; it is forced to stop ${Math.round(graceMs / 1000)} s after the first signal.`);
       return;
     }
+    stopping = true;
+    if (!running()) return;
+    if (!childGotTerminalSignals) child.kill(STOP_SIGNALS[signal] ?? "SIGTERM");
     schedule(() => {
-      if (running()) child.kill("SIGINT");
+      if (running()) forceKill();
     }, graceMs);
   };
 }
@@ -69,11 +97,25 @@ export function exitCode(code, signal) {
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   const [command, args] = devCommand();
-  const child = spawn(command, args, { stdio: "inherit", env: devEnv() });
-  for (const signal of RELAYED_SIGNALS) process.on(signal, () => child.kill(signal));
-  // Ctrl+C: tsx got it too and stops; this wrapper waits for it rather than dying first, and passes
-  // it on if tsx did not get it (see sigintHandler).
-  process.on("SIGINT", sigintHandler(child, { stdinIsTTY: process.stdin.isTTY === true }));
+  const options = spawnOptions();
+  const child = spawn(command, args, { ...options, env: devEnv() });
+  if (child.stdin) {
+    process.stdin.pipe(child.stdin);
+    child.stdin.on("error", () => {}); // tsx gone: its stdin closed under the pipe
+  }
+  const stop = stopHandler(child, {
+    childGotTerminalSignals: !options.detached && process.stdin.isTTY === true,
+    // The whole group: the server tsx runs, not tsx alone.
+    forceKill: () => {
+      try {
+        if (options.detached && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    },
+  });
+  for (const signal of Object.keys(STOP_SIGNALS)) process.on(signal, stop);
   child.on("error", (err) => {
     console.error(`dev-server: could not start tsx: ${err.message}`);
     process.exit(1);

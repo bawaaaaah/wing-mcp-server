@@ -12,12 +12,19 @@ interface DevServer {
   devCommand: (args?: string[]) => [string, string[]];
   isMainModule: (moduleUrl: string, argv1: string | undefined) => boolean;
   exitCode: (code: number | null, signal: NodeJS.Signals | null) => number;
-  RELAYED_SIGNALS: readonly string[];
-  SIGINT_GRACE_MS: number;
-  sigintHandler: (
+  STOP_SIGNALS: Readonly<Record<string, string>>;
+  KILL_GRACE_MS: number;
+  spawnOptions: (platform: NodeJS.Platform) => { detached: boolean; stdio: unknown[] };
+  stopHandler: (
     child: FakeChild,
-    opts: { stdinIsTTY: boolean; graceMs?: number; schedule?: (run: () => void, ms: number) => void },
-  ) => () => void;
+    opts: {
+      childGotTerminalSignals: boolean;
+      graceMs?: number;
+      schedule?: (run: () => void, ms: number) => void;
+      forceKill?: () => void;
+      notice?: (text: string) => void;
+    },
+  ) => (signal: string) => void;
 }
 
 interface FakeChild {
@@ -26,9 +33,25 @@ interface FakeChild {
   kill: (signal: string) => boolean;
 }
 
-function fakeChild(): FakeChild & { killed: string[] } {
+/**
+ * A stand-in for tsx watch: the first SIGINT/SIGTERM starts a graceful stop of the server; a second
+ * one while it is stopping makes tsx SIGKILL the server ("Previous process hasn't exited yet. Force
+ * killing..."), which skips the server's own shutdown (saveOffAtStop, bridge.close).
+ */
+function fakeChild(): FakeChild & { killed: string[]; forced: boolean } {
   const killed: string[] = [];
-  return { exitCode: null, signalCode: null, killed, kill: (signal) => (killed.push(signal), true) };
+  const child = {
+    exitCode: null as number | null,
+    signalCode: null as string | null,
+    killed,
+    forced: false,
+    kill: (signal: string) => {
+      killed.push(signal);
+      if (killed.length > 1) child.forced = true;
+      return true;
+    },
+  };
+  return child;
 }
 
 const root = path.resolve(import.meta.dirname, "..", "..");
@@ -69,43 +92,71 @@ describe("npm run dev", () => {
     }
   });
 
-  it("relays SIGTERM always (SIGINT: see below) and exits 128+n when tsx dies of a signal", async () => {
-    const { RELAYED_SIGNALS, exitCode } = await load();
-    expect([...RELAYED_SIGNALS]).to.deep.equal(["SIGTERM"]);
+  it("exits 128+n when tsx dies of a signal", async () => {
+    const { exitCode } = await load();
     expect(exitCode(0, null)).to.equal(0);
     expect(exitCode(3, null)).to.equal(3);
     expect(exitCode(null, "SIGTERM")).to.equal(128 + os.constants.signals.SIGTERM);
     expect(exitCode(null, "SIGINT")).to.equal(130);
   });
 
-  // Before, SIGINT was never relayed: when the wrapper alone got it (no terminal: concurrently, an IDE,
-  // `kill -INT <pid>`), tsx kept running, and the wrapper with it.
-  it("relays SIGINT at once when stdin is not a terminal (the terminal's group did not get it)", async () => {
-    const { sigintHandler } = await load();
-    const child = fakeChild();
-    const timers: number[] = [];
-    sigintHandler(child, { stdinIsTTY: false, schedule: (_run, ms) => void timers.push(ms) })();
-    expect(child.killed).to.deep.equal(["SIGINT"]);
-    expect(timers).to.deep.equal([]);
+  // Before, the terminal's Ctrl+C reached tsx (same process group) and the wrapper relayed it 500 ms
+  // later when tsx was still running: a server still saving its state got a second SIGINT, and tsx
+  // then SIGKILLed it. tsx now runs in its own process group: only the wrapper's relay reaches it.
+  it("runs tsx in its own process group (not on Windows), stdin passed through a pipe", async () => {
+    const { spawnOptions } = await load();
+    expect(spawnOptions("linux")).to.deep.equal({ detached: true, stdio: ["pipe", "inherit", "inherit"] });
+    expect(spawnOptions("darwin").detached).to.equal(true);
+    // detached on Windows opens a new console; stdin stays the terminal there.
+    expect(spawnOptions("win32")).to.deep.equal({ detached: false, stdio: ["inherit", "inherit", "inherit"] });
   });
 
-  it("from a terminal, relays SIGINT only if tsx is still running after a grace period", async () => {
-    const { sigintHandler, SIGINT_GRACE_MS } = await load();
-    expect(SIGINT_GRACE_MS).to.be.within(300, 1000);
-    const pending: (() => void)[] = [];
-    const schedule = (run: () => void, ms: number): void => {
-      expect(ms).to.equal(SIGINT_GRACE_MS);
-      pending.push(run);
-    };
-    const stuck = fakeChild();
-    sigintHandler(stuck, { stdinIsTTY: true, schedule })();
-    expect(stuck.killed, "tsx got Ctrl+C itself: not twice at once").to.deep.equal([]);
-    pending.shift()?.();
-    expect(stuck.killed).to.deep.equal(["SIGINT"]);
+  it("relays the first SIGINT/SIGTERM once: a second Ctrl+C does not make tsx force-kill the server", async () => {
+    const { stopHandler, KILL_GRACE_MS } = await load();
+    const pending: [() => void, number][] = [];
+    const notices: string[] = [];
+    let forceKills = 0;
+    const child = fakeChild();
+    const stop = stopHandler(child, {
+      childGotTerminalSignals: false,
+      schedule: (run, ms) => void pending.push([run, ms]),
+      forceKill: () => void forceKills++,
+      notice: (text) => void notices.push(text),
+    });
+    stop("SIGINT");
+    expect(child.killed).to.deep.equal(["SIGINT"]);
+    stop("SIGINT");
+    stop("SIGTERM");
+    expect(child.forced, "the server is given its graceful stop").to.equal(false);
+    expect(child.killed).to.deep.equal(["SIGINT"]);
+    expect(notices).to.have.length(1);
+    expect(notices[0]).to.match(/stopping/i);
+    // Escalation only after a long grace, and only when tsx is still there.
+    expect(pending).to.have.length(1);
+    expect(KILL_GRACE_MS).to.be.at.least(10_000);
+    expect(pending[0]?.[1]).to.equal(KILL_GRACE_MS);
+    pending[0]?.[0]();
+    expect(forceKills).to.equal(1);
     const gone = fakeChild();
-    sigintHandler(gone, { stdinIsTTY: true, schedule })();
-    gone.exitCode = 130;
-    pending.shift()?.();
-    expect(gone.killed).to.deep.equal([]);
+    const stopGone = stopHandler(gone, { childGotTerminalSignals: false, schedule: (run) => void pending.push([run, 0]), forceKill: () => void forceKills++ });
+    stopGone("SIGTERM");
+    expect(gone.killed).to.deep.equal(["SIGTERM"]);
+    gone.exitCode = 0;
+    pending[1]?.[0]();
+    expect(forceKills, "tsx had stopped: nothing to force").to.equal(1);
+  });
+
+  it("relays STOP_SIGNALS as tsx understands them (SIGHUP as SIGTERM)", async () => {
+    const { STOP_SIGNALS } = await load();
+    expect({ ...STOP_SIGNALS }).to.deep.equal({ SIGINT: "SIGINT", SIGTERM: "SIGTERM", SIGHUP: "SIGTERM" });
+  });
+
+  it("does not relay a signal tsx got from the terminal itself (Windows), the escalation still armed", async () => {
+    const { stopHandler, KILL_GRACE_MS } = await load();
+    const pending: number[] = [];
+    const child = fakeChild();
+    stopHandler(child, { childGotTerminalSignals: true, schedule: (_run, ms) => void pending.push(ms), forceKill: () => undefined })("SIGINT");
+    expect(child.killed).to.deep.equal([]);
+    expect(pending).to.deep.equal([KILL_GRACE_MS]);
   });
 });
