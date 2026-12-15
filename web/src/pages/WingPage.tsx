@@ -264,8 +264,8 @@ export function useConfigEdits(): ConfigEditsHolder {
     saving.current = true;
     setStatus({ state: "saving" });
     saveConfigDraft(configDraftStore, (edits) => patchPluginConfig("wing", edits))
-      .then((saved) => {
-        if (saved) storeSavedConfig(queryClient, "wing", saved);
+      .then(async (saved) => {
+        if (saved) await storeSavedConfig(queryClient, "wing", saved);
         setStatus({ state: "saved" });
       })
       .catch((err: unknown) => {

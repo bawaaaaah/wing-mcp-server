@@ -303,9 +303,11 @@ export async function patchPluginConfig(id: string, edits: readonly { path: stri
 /**
  * The cache after a config save the server answered with `config` (normalised, as in force): the
  * config query holds it at once (no refetch, which could answer from before the save or fail), and
- * the plugin's other queries are refetched.
+ * the plugin's other queries are refetched. A read of the config still under way is cancelled first:
+ * sent before the save, it would answer with the config as it was and land over this one.
  */
-export function storeSavedConfig(queryClient: QueryClient, id: string, config: unknown): void {
+export async function storeSavedConfig(queryClient: QueryClient, id: string, config: unknown): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: ["plugin-config", id] });
   if (queryClient.getQueryData(["plugin-config", id]) === undefined) void queryClient.invalidateQueries({ queryKey: ["plugin-config", id] });
   else queryClient.setQueryData<PluginConfig>(["plugin-config", id], (old) => (old ? { ...old, config } : old));
   invalidatePluginQueries(queryClient, id);
