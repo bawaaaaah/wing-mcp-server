@@ -485,7 +485,11 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     focusNext.current = null;
     const el = target === "save" ? saveRef.current : target === "note" ? noteRef.current : errorRef.current;
     if (!el) return;
-    el.scrollIntoView?.({ block: target === "note" ? "center" : "nearest" });
+    // A 400: the message (in the bar, always on screen) takes the focus, and the first setting it
+    // refused is scrolled to the middle of the page, often far above the bar on a phone.
+    const refusedField = target === "error" ? document.getElementById(formId)?.querySelector<HTMLElement>('[aria-invalid="true"]') : null;
+    if (refusedField) refusedField.scrollIntoView?.({ block: "center" });
+    else el.scrollIntoView?.({ block: target === "note" ? "center" : "nearest" });
     el.focus({ preventScroll: true });
   });
   // A Save that failed: what it says is shown, and the focus taken there (a conflict's note is above

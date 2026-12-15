@@ -174,6 +174,23 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     expect(p.container.textContent).to.include("Must be between 1 and 65535");
   });
 
+  // UI review of c543a94..d110e4e: on a phone the refused field stayed off-screen, far above the bar
+  // whose message took the focus.
+  it("a 400: the message takes the focus, the first field refused is scrolled to the middle of the page", async () => {
+    page = await mountPage(WingConfigTab, { held: held({ state: "saving", reconnects: false }) }, {
+      seed: [[["plugin-config", "wing"], { config: { host: "bad host", meterUdpPort: 70000 }, schema }]],
+      answer: () => new Promise(() => undefined),
+    });
+    const p = page;
+    const scrolled: { field: string; options: unknown }[] = [];
+    for (const key of ["host", "meterUdpPort"]) {
+      Object.assign(input(p, key), { scrollIntoView: (options: unknown) => void scrolled.push({ field: key, options }) });
+    }
+    await p.setProps({ held: held({ state: "error", conflict: false, httpStatus: 400, message: "meterUdpPort: meterUdpPort must be between 1 and 65535" }) });
+    expect(scrolled).to.deep.equal([{ field: "meterUdpPort", options: { block: "center" } }]);
+    expect(p.doc.activeElement.textContent, "the message focused").to.include("Not saved: Meter UDP port");
+  });
+
   // An error that names no setting of the form stayed whatever was edited.
   it("an error naming no setting goes at the next edit; the settings' own stay", async () => {
     const p = await refused("the config file is not writable; host: not a host name");
