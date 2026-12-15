@@ -16,11 +16,13 @@ import {
   configDraftSettled,
   ConfigSaveDeclinedError,
   configSaveErrorShown,
+  configSaveInFlight,
   patchConfirmingShowMode,
   refusedSettingValues,
   configDraftAfterSave,
   configDraftPending,
   configFormFields,
+  configFormOutOfStep,
   configFormSchema,
   configFormValue,
   configPatchEdits,
@@ -126,6 +128,23 @@ describe("Config tab: the draft", () => {
       { path: ["host"], value: "10.0.0.9", expect: "10.0.0.1" },
       { path: ["showMode"], value: true, expect: false },
     ]);
+  });
+});
+
+describe("Config tab: when the form mounts again", () => {
+  // Before, every new config (a save read back, a refetch) mounted the form again: the field being
+  // typed in lost its focus and cursor, even when nothing it shows had changed.
+  it("only when a setting it shows, not being edited, differs from the config in force", () => {
+    const draft: ConfigDraft = { host: { value: "10.0.0.9", base: "10.0.0.1" } };
+    const shown = configFormValue(saved, draft);
+    // Changed only where the draft edits it (a conflict the note shows), or to what is shown: nothing.
+    expect(configFormOutOfStep(shown, { ...saved, host: "10.0.0.5" }, draft, FIELDS)).to.equal(false);
+    expect(configFormOutOfStep(shown, { ...saved }, draft, FIELDS)).to.equal(false);
+    expect(configFormOutOfStep({ ...saved, host: "10.0.0.9" }, { ...saved, host: "10.0.0.9" }, null, FIELDS), "a save read back").to.equal(false);
+    // A setting not edited here changed elsewhere: the form must show it.
+    expect(configFormOutOfStep(shown, { ...saved, showMode: true }, draft, FIELDS)).to.equal(true);
+    // Saved as normalised by the server: shown as saved.
+    expect(configFormOutOfStep({ ...saved, host: " 10.0.0.9 " }, { ...saved, host: "10.0.0.9" }, null, FIELDS)).to.equal(true);
   });
 });
 
@@ -294,6 +313,24 @@ describe("Config tab: Save", () => {
       host: { value: "10.0.0.10", base: "10.0.0.9" },
       oscPort: { value: 3000, base: 2223 },
     });
+  });
+
+  // Before, typing a setting back to its old value while its save was under way dropped it from the
+  // draft (back to its base: no edit); the save then landed the value sent, the form remounted on it,
+  // and what was typed last was lost without a word.
+  it("a setting typed back to its old value while its save is under way stays an edit", async () => {
+    const store = createDraftStore<ConfigDraft>("Config settings");
+    store.set({ host: { value: "10.0.0.9", base: "10.0.0.1" } });
+    let finish = (_config: Record<string, unknown>): void => undefined;
+    const saving = saveConfigDraft(store, () => new Promise((resolve) => (finish = resolve)));
+    expect(configSaveInFlight(store)).to.deep.equal({ host: { value: "10.0.0.9", base: "10.0.0.1" } });
+    store.set(configDraftAfterChange(store.get(), saved, typed(saved, { host: "10.0.0.1" }), FIELDS, configSaveInFlight(store)));
+    finish({ ...saved, host: "10.0.0.9" });
+    await saving;
+    expect(store.get()).to.deep.equal({ host: { value: "10.0.0.1", base: "10.0.0.9" } });
+    expect(configSaveInFlight(store)).to.equal(null);
+    // No save under way: back to its base is no edit.
+    expect(configDraftAfterChange({ host: { value: "10.0.0.9", base: "10.0.0.1" } }, saved, typed(saved, { host: "10.0.0.1" }), FIELDS, null)).to.equal(null);
   });
 
   it("the saved value normalised by the server clears its edit", () => {

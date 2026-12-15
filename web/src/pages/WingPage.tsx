@@ -57,10 +57,12 @@ import {
   configDraftSettled,
   configDraftStore,
   configFormFields,
+  configFormOutOfStep,
   configFormSchema,
   configFormValue,
   ConfigSaveDeclinedError,
   configSaveErrorShown,
+  configSaveInFlight,
   patchConfirmingShowMode,
   refusedSettingValues,
   resolveConfigConflicts,
@@ -354,14 +356,31 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
 
   // JsonSchemaForm initializes its state once from `value`, on mount: `mounted` is that value, what a
   // setting the form still reads unchanged is compared with. The form mounts again (a new key) when the
-  // config changes (a save, here or elsewhere, read back), on the config as it is with the draft over
-  // it, so a setting not edited here always shows what is in force; and when the draft is changed from
-  // outside the form (a discovered console picked, a conflict settled).
+  // config changes (a save, here or elsewhere, read back) where it shows a setting not edited here
+  // otherwise than in force (configFormOutOfStep: not otherwise, which would lose the focus and cursor
+  // of the field being typed in), on the config as it is with the draft over it; and when the draft is
+  // changed from outside the form (a discovered console picked, a conflict settled). `formShows`: what the
+  // form shows now (its last change, else what it mounted with).
   const [mounted, setMounted] = useState(() => ({ key: 0, current, value: configFormValue(current, draft) }));
-  if (mounted.current !== current) setMounted({ key: mounted.key + 1, current, value: configFormValue(current, configDraftStore.get()) });
+  const formShows = useRef<Record<string, unknown> | null>(null);
+  if (mounted.current !== current) {
+    const outOfStep = configFormOutOfStep(formShows.current ?? mounted.value, current, configDraftStore.get(), fields);
+    if (outOfStep) formShows.current = null;
+    setMounted(outOfStep ? { key: mounted.key + 1, current, value: configFormValue(current, configDraftStore.get()) } : { ...mounted, current });
+  }
   function setDraftAndRemount(next: ConfigDraft | null): void {
     configDraftStore.set(next);
+    formShows.current = null;
     setMounted((prev) => ({ key: prev.key + 1, current, value: configFormValue(current, next) }));
+  }
+  /** The form reads `value`: the draft follows; a setting typed back out of the draft shows what is in force. */
+  function formChanged(value: Record<string, unknown>): void {
+    const next = configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields, configSaveInFlight(configDraftStore));
+    if (configFormOutOfStep(value, current, next, fields)) setDraftAndRemount(next);
+    else {
+      formShows.current = value;
+      configDraftStore.set(next);
+    }
   }
   // An edit the config in force now holds (the same value set elsewhere, a save whose answer was
   // lost) is done: out of the draft. On a new config only, not on each keystroke.
@@ -440,9 +459,9 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
         edited={edited}
         submitDisabled={isSaving || !held.dirty || conflicts.length > 0}
         submitLabel={isSaving ? "Saving…" : "Save"}
-        onChange={(value) => configDraftStore.set(configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields))}
+        onChange={formChanged}
         onSubmit={(value) => {
-          configDraftStore.set(configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields));
+          formChanged(value);
           held.save();
         }}
       />

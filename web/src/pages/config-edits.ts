@@ -82,10 +82,12 @@ export function configFormSchema<S>(schema: S): S {
  * state starts from it): a setting the form still reads as it was given, and not in the draft, is not
  * edited by the form, whatever the config holds now. A new edit's base is what the form was given (what
  * the operator saw); an edit already held keeps its own. Back to its base, a setting leaves the draft;
- * none left: null. Every setting of `fields` named by either value or the draft is read, so one the
- * form dropped (a number cleared) counts too.
+ * none left: null. Except while its save is under way (`inFlight`: the draft being sent, see
+ * configSaveInFlight) with another value: typed back, it is still an edit, over what that save lands.
+ * Every setting of `fields` named by either value or the draft is read, so one the form dropped (a
+ * number cleared) counts too.
  */
-export function configDraftAfterChange(prev: ConfigDraft | null, mounted: Values, value: Values, fields: readonly string[]): ConfigDraft | null {
+export function configDraftAfterChange(prev: ConfigDraft | null, mounted: Values, value: Values, fields: readonly string[], inFlight: ConfigDraft | null = null): ConfigDraft | null {
   const own = new Set(fields);
   const keys = new Set([...Object.keys(value), ...Object.keys(mounted), ...Object.keys(prev ?? {})].filter((key) => own.has(key)));
   const next: Record<string, ConfigLeafDraft> = {};
@@ -94,7 +96,8 @@ export function configDraftAfterChange(prev: ConfigDraft | null, mounted: Values
     const now = value[key];
     if (!held && same(now, mounted[key])) continue;
     const base = held ? held.base : mounted[key];
-    if (same(now, base)) continue;
+    const sending = inFlight !== null && Object.hasOwn(inFlight, key) ? inFlight[key] : undefined;
+    if (same(now, base) && !(sending && !same(now, sending.value))) continue;
     next[key] = { value: now, base };
   }
   return Object.keys(next).length === 0 ? null : next;
@@ -105,6 +108,16 @@ export function configFormValue(current: Values, draft: ConfigDraft | null): Rec
   const shown: Record<string, unknown> = { ...current };
   for (const [key, leaf] of Object.entries(draft ?? {})) shown[key] = leaf.value;
   return shown;
+}
+
+/**
+ * Whether the form, showing `shown`, is out of step with `current` (the config in force): a setting it
+ * shows that is not in the draft and differs from what is in force. Only then does it need to mount
+ * again on the config (which loses the focus and the cursor of the field being typed in); a config
+ * that changed only where the draft has edits, or to what the form shows already, needs nothing.
+ */
+export function configFormOutOfStep(shown: Values, current: Values, draft: ConfigDraft | null, fields: readonly string[]): boolean {
+  return fields.some((key) => !(draft !== null && Object.hasOwn(draft, key)) && !same(shown[key], current[key]));
 }
 
 /** Whether the draft holds an edit. */
@@ -210,9 +223,21 @@ export function configDraftAfterSave(now: ConfigDraft | null, sent: ConfigDraft,
 export async function saveConfigDraft(store: DraftStore<ConfigDraft>, send: (edits: ConfigPatchEdit[]) => Promise<Values>): Promise<Values | null> {
   const sent = store.get();
   if (!sent) return null;
-  const saved = await send(configPatchEdits(sent));
-  store.set(configDraftAfterSave(store.get(), sent, saved));
-  return saved;
+  savesInFlight.set(store, sent);
+  try {
+    const saved = await send(configPatchEdits(sent));
+    store.set(configDraftAfterSave(store.get(), sent, saved));
+    return saved;
+  } finally {
+    if (savesInFlight.get(store) === sent) savesInFlight.delete(store);
+  }
+}
+
+const savesInFlight = new WeakMap<DraftStore<ConfigDraft>, ConfigDraft>();
+
+/** The draft `store`'s save is sending now (null: none under way): see configDraftAfterChange. */
+export function configSaveInFlight(store: DraftStore<ConfigDraft>): ConfigDraft | null {
+  return savesInFlight.get(store) ?? null;
 }
 
 /** The operator said no to show mode's question: nothing was saved, the draft is kept. */
