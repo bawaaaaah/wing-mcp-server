@@ -44,9 +44,9 @@ describe("stylesheet rules (UI review)", () => {
     expect(block).to.match(/\.sync-bar__line:not\(\.sync-bar__alert\) \.sync-bar__text \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   });
 
-  it("gives the phone consoles table's first column one width in every row", () => {
+  it("gives the phone consoles table's first column one width in every row (a minimum it can grow past)", () => {
     const block = mediaBlock("max-width: 600px", ".bridge-tables tr");
-    expect(block).to.match(/\.bridge-tables tr \{[^}]*grid-template-columns: \d+(\.\d+)?rem minmax\(0, 1fr\) auto;/);
+    expect(block).to.match(/\.bridge-tables tr \{[^}]*grid-template-columns: minmax\(\d+(\.\d+)?rem, max-content\) minmax\(0, 1fr\) auto;/);
   });
 
   it("lets a bridge port or name field shrink beside its button, and a config group within a phone", () => {
@@ -69,5 +69,10 @@ describe("stylesheet rules (UI review)", () => {
   it("keeps a phone strip row's remove button beside the mapping", () => {
     const block = mediaBlock("max-width: 600px", ".sync-row__remove");
     expect(block).to.match(/\.sync-row__main > \.sync-map\s*\{\s*flex:\s*1 1 0;/);
+  });
+
+  it("does not stretch a bridge port field across a desktop row", () => {
+    const block = mediaBlock("min-width: 601px", ".bridge-port-group");
+    expect(block).to.match(/\.bridge-port-group > label\s*\{[^}]*max-width:\s*\d+(\.\d+)?rem;/);
   });
 });

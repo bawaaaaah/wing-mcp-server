@@ -5592,8 +5592,9 @@ html {
   .bridge-tables tr {
     display: grid;
     /* One width for the first column in every row (each row is its own grid): console A's "A default"
-       and console B's lone badge, their addresses and statuses aligned. */
-    grid-template-columns: 4.75rem minmax(0, 1fr) auto;
+       and console B's lone badge, their addresses and statuses aligned. A minimum, not a fixed width: a
+       larger font or a longer badge grows it rather than overflowing into the address. */
+    grid-template-columns: minmax(4.75rem, max-content) minmax(0, 1fr) auto;
     column-gap: 0.75rem;
     row-gap: 0.15rem;
     padding: 0.5rem 0;
@@ -5889,6 +5890,14 @@ html {
 .bridge-port-group > label input {
   min-width: 0;
   width: 100%;
+}
+
+/* Past a phone: a port or a 16-character name needs no more than this, and a field stretched across a
+   desktop card reads as a text area and puts its Apply button far from it. */
+@media (min-width: 601px) {
+  .bridge-port-group > label {
+    max-width: 14rem;
+  }
 }
 
 .safe-chip {
