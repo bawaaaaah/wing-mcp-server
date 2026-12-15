@@ -143,13 +143,49 @@ export const MAX_PRESET_NAME_LENGTH = 60;
 /**
  * Why `name` cannot name a new preset, or null: blank, whitespace around it ("A" and " A " would be
  * two presets that read the same; trim() takes tabs and no-break spaces too), or too long. A name
- * stored before the rule is kept, and can be deleted.
+ * stored before the rule is kept, and can be deleted (presetNameRefusal).
  */
 export function presetNameProblem(name: string): string | null {
   if (name.trim() === "") return "a preset's name may not be blank.";
   if (name !== name.trim()) return `a preset's name may not start or end with whitespace ("${name.trim()}", not "${name}").`;
   if (name.length > MAX_PRESET_NAME_LENGTH) return `a preset's name is at most ${MAX_PRESET_NAME_LENGTH} characters (this one has ${name.length}).`;
   return null;
+}
+
+/**
+ * The one rule for a preset's name, whichever route saves it (PATCH's boxPresets.<name>, the
+ * whole-config PUT, any other save: the same function in each): why the preset `name` holding `map`
+ * may not be saved over the presets `stored` (the config in force), the presets saved with it being
+ * `names`; null when it may.
+ *
+ * - __proto__ never: the presets are an object, whose prototype it would name (a JSON body's own
+ *   "__proto__" key, which the schema's parse would drop without a word, included).
+ * - Kept as it is stored (the same name, the same boxes once normalised): never refused, whatever
+ *   its name, so a name stored before the rule (" Old ", blank, over 60 characters) never blocks the
+ *   rest of a save. Deleting one is never refused either (not checked: it is not saved).
+ * - New, or replaced (other boxes): its name must pass presetNameProblem, so a preset stored under a
+ *   name the rule refuses cannot be replaced under it (saved under a proper name, the old one
+ *   deleted); and it may not read as another preset saved with it (the same once trimmed: "A" next to
+ *   a stored " A ").
+ */
+function presetNameRefusal(name: string, map: unknown, stored: Readonly<Record<string, unknown>> | undefined, names: readonly string[]): string | null {
+  if (name === "__proto__") return "a preset may not be named __proto__.";
+  const storedKey = stored !== undefined && Object.hasOwn(stored, name) ? boxMapKey(stored[name], "none") : null;
+  if (storedKey !== null && storedKey === boxMapKey(map, "none")) return null;
+  const problem = presetNameProblem(name);
+  if (problem !== null) return problem;
+  const twin = names.find((other) => other !== name && other.trim() === name);
+  return twin === undefined ? null : `a preset's name may not read as another's: "${name}" and "${twin}" (delete or rename that one first).`;
+}
+
+/** presetNameRefusal for each preset of `presets` (as sent or as it will be saved) over `stored`: the refusals, "boxPresets: ..." each. */
+function presetNamesRefused(presets: unknown, stored: Readonly<Record<string, unknown>> | undefined): string[] {
+  if (!isPlainObject(presets)) return [];
+  const names = Object.keys(presets);
+  return names.flatMap((name) => {
+    const refusal = presetNameRefusal(name, presets[name], stored, names);
+    return refusal === null ? [] : [`boxPresets: ${refusal}`];
+  });
 }
 
 /** At most this many presets: one more is refused (a preset replaced, or deleted, is not one more). */
@@ -193,12 +229,9 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
     const preset = deeper[0] as string;
     // Stored in a plain object (the config, then its JSON): __proto__ would be its prototype, not a preset.
     if (preset === "__proto__") throw new WingValueError("boxPresets: a preset may not be named __proto__.");
-    // A new or replaced preset only: one stored before these checks (a name " " included, which the
-    // stored schema allows) can still be deleted by its name.
-    if (value !== null) {
-      const problem = presetNameProblem(preset);
-      if (problem !== null) throw new WingValueError(`boxPresets: ${problem}`);
-    }
+    // Its name is checked over the presets in force (presetNameRefusal, in patchConfig's build): one
+    // stored before the rule (a name " " included, which the stored schema allows) can still be
+    // deleted, or saved as it is, by its name.
     return { kind: "boxPreset", name: preset, value: value === null ? null : boxMapValue(value, name) };
   }
   if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {
@@ -870,7 +903,14 @@ export class WingPlugin implements McpPlugin {
    */
   async setConfig(config: unknown): Promise<void> {
     const arrivedOver = this.config;
-    await this.applyConfig((current) => ({ config: bodyOverConfigInForce(config, arrivedOver, current) }));
+    await this.applyConfig((current) => {
+      // The presets' names as sent, by the rule the PATCH follows (presetNameRefusal): read in the
+      // body itself, where a "__proto__" key is still there (the schema's parse drops it without a
+      // word) and before that parse refuses a long name as an "Invalid key in record".
+      const refused = isPlainObject(config) ? presetNamesRefused(config.boxPresets, current?.boxPresets) : [];
+      if (refused.length > 0) throw new WingValueError(refused.join(" "));
+      return { config: bodyOverConfigInForce(config, arrivedOver, current) };
+    });
   }
 
   /**
@@ -909,8 +949,19 @@ export class WingPlugin implements McpPlugin {
         });
         if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
         const presetsBefore = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets) : [];
+        const storedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : undefined;
         const sizeBefore = jsonBytes(fields);
         edits.forEach((edit, i) => setTarget(fields, targets[i] as PatchTarget, edit.value));
+        // The presets saved here, by the rule every route follows (presetNameRefusal): before the
+        // schema's parse, whose "Invalid key in record" would say it otherwise.
+        const savedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : {};
+        const names = Object.keys(savedPresets);
+        const refused = targets.flatMap((target) => {
+          if (target.kind !== "boxPreset" || target.value === null) return [];
+          const refusal = presetNameRefusal(target.name, target.value, storedPresets, names);
+          return refusal === null ? [] : [`boxPresets: ${refusal}`];
+        });
+        if (refused.length > 0) throw new WingValueError(refused.join(" "));
         const presetsAfter = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets).length : 0;
         if (presetsAfter > MAX_BOX_PRESETS && presetsAfter > presetsBefore.length) {
           throw new WingValueError(`At most ${MAX_BOX_PRESETS} presets can be saved: delete one first.`);
@@ -994,14 +1045,11 @@ export class WingPlugin implements McpPlugin {
     // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
     // client that re-sends it in another order is not taken for a change).
     const same = (a: unknown, b: unknown): boolean => stableStringify(a ?? {}) === stableStringify(b ?? {});
-    // A preset's name follows the same rule whichever route saves it (presetNameProblem): a new name
-    // only, so a config holding a name stored before the rule is still saved as it is.
-    const storedPresets = previous?.boxPresets ?? {};
+    // A preset's name follows the same rule whichever route saves it (presetNameRefusal): a preset
+    // kept as it is stored passes whatever its name, so a config holding a name stored before the
+    // rule is still saved as it is.
     const problems = [
-      ...Object.keys(parsed.boxPresets ?? {}).flatMap((name) => {
-        const problem = Object.hasOwn(storedPresets, name) ? null : presetNameProblem(name);
-        return problem === null ? [] : [`boxPresets: ${problem}`];
-      }),
+      ...presetNamesRefused(parsed.boxPresets, previous?.boxPresets),
       ...(same(parsed.boxMap, previous?.boxMap ? normalizeBoxMap(previous.boxMap) : undefined) ? [] : validateBoxMap(parsed.boxMap)),
       ...Object.entries(parsed.boxPresets ?? {}).flatMap(([name, map]) =>
         same(map, previous?.boxPresets?.[name] ? normalizeBoxMap(previous.boxPresets[name]) : undefined) ? [] : validateBoxMap(map).map((p) => `Preset "${name}": ${p}`),

@@ -401,6 +401,51 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         expect(Object.keys(disk().boxPresets ?? {})).to.have.members([" Old ", "New"]);
       });
     });
+
+    // Fable review of 6e471ee..c543a94: the PUT dropped a "__proto__" preset without a word (the
+    // schema's parse) and said "Invalid key in record" for a long name; a stored " Old " was replaced
+    // by the PUT, refused by the PATCH; "A" could be saved next to a stored " A ".
+    const OTHER = { B: [{ range: [1, 16], device: "DL16" }] };
+    it("the PUT refuses a __proto__ preset by name, and a long name as the PATCH says it", async () => {
+      await withPlugin({}, async ({ plugin, disk, writes }) => {
+        const body = JSON.parse(`{"boxPresets":{"__proto__":${JSON.stringify(MAP)},"Keep":${JSON.stringify(MAP)}}}`) as Record<string, unknown>;
+        let err = await rejection(plugin.setConfig({ ...disk(), ...body }));
+        expect((err as Error).message).to.match(/boxPresets: a preset may not be named __proto__/);
+        err = await rejection(plugin.setConfig({ ...disk(), boxPresets: { ["x".repeat(61)]: MAP } }));
+        expect((err as Error).message).to.match(/boxPresets: a preset's name is at most 60 characters \(this one has 61\)/);
+        expect((err as Error).message).to.not.match(/Invalid key/);
+        expect(writes()).to.equal(0);
+      });
+    });
+
+    it("a preset stored under a name the rule refuses: kept or deleted by either route, replaced by neither", async () => {
+      await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk, writes }) => {
+        const patched = await rejection(plugin.patchConfig([{ path: ["boxPresets", " Old "], value: OTHER, expect: MAP }]));
+        expect((patched as Error).message).to.match(/may not start or end with whitespace/);
+        const put = await rejection(plugin.setConfig({ ...disk(), boxPresets: { " Old ": OTHER } }));
+        expect((put as Error).message).to.match(/may not start or end with whitespace/);
+        expect(writes()).to.equal(0);
+        // Kept as it is, by either route: the rest of the save goes through.
+        await plugin.setConfig({ ...disk(), oscPort: 2224, boxPresets: { " Old ": MAP } });
+        await plugin.patchConfig([{ path: ["boxPresets", " Old "], value: MAP, expect: MAP }]);
+        expect(disk().oscPort).to.equal(2224);
+        await plugin.patchConfig([{ path: ["boxPresets", " Old "], value: null, expect: MAP }]);
+        expect(disk()).to.not.have.property("boxPresets");
+      });
+    });
+
+    it("a new name that reads as a stored one's (\"A\" next to \" A \") is refused by either route; renamed, it is saved", async () => {
+      await withPlugin({ boxPresets: { " A ": MAP } }, async ({ plugin, disk }) => {
+        const patched = await rejection(plugin.patchConfig([{ path: ["boxPresets", "A"], value: OTHER, expect: null }]));
+        expect((patched as ConfigPatchError).status).to.equal(400);
+        expect((patched as Error).message).to.match(/may not read as another's: "A" and " A "/);
+        const put = await rejection(plugin.setConfig({ ...disk(), boxPresets: { " A ": MAP, A: OTHER } }));
+        expect((put as Error).message).to.match(/may not read as another's: "A" and " A "/);
+        // " A " given up for "A": nothing reads the same any more.
+        await plugin.setConfig({ ...disk(), boxPresets: { A: MAP } });
+        expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["A"]);
+      });
+    });
   });
 
   // A reset (null) whose answer was lost, sent again: the setting holds its default, what was asked.

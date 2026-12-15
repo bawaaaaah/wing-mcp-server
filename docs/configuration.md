@@ -273,7 +273,10 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > conflict (a reset to `null` sent again finds the default). Values are compared as JSON carries
 > them (`-0` is `0`); box maps as the schema reads them, whatever order a box's keys come in. A box
 > map or preset sent is checked as the box-map tools check one (a device name of 60 characters at
-> most, 64 boxes a group; a group or preset named `__proto__`, or a blank preset name, is refused);
+> most, 64 boxes a group; a group or preset named `__proto__` is refused). A preset's name, by this
+> route or the PUT alike: a new or replaced preset needs a name of 1 to 60 characters with no
+> whitespace around it, not the same once trimmed as another preset's (`"A"` next to `" A "`); a
+> preset stored under a name from before that rule is kept as it is, or deleted, never replaced;
 > an `expect` that is no box map is a conflict. At most 64 presets, and a save that would grow the
 > config past 90 KB is refused with 413 (the PUT below takes 100 KB at most). Deleting the last
 > preset removes `boxPresets`. Same checks as the PUT below; in
