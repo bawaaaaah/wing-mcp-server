@@ -583,7 +583,7 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
         add(context);
         add(start);
         add(root);
-        for (let depth = landing.segments.length; depth < node.length - 1; depth += 1) reach({ segments: node.slice(0, depth), fixed: Math.min(landing.fixed, depth) });
+        for (let depth = landing.segments.length; depth < node.length - 1; depth += 1) reach({ segments: node.slice(0, depth), fixed: landing.fixed });
       }
     }
     if (next.size > MAX_BULK_CONTEXTS || alsoJudged.size > MAX_ALSO_JUDGED) placeable = false;

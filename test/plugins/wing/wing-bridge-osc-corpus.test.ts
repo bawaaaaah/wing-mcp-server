@@ -280,6 +280,8 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       ["whitelist ch 1-2, bus 1", "/ch/2", "zz=0,main.1.fdr=-90"],
       ["allow ch 1, bus 1 (full)", "/ch/1", "zz=0,main.1.fdr=-90"],
       ["allow ch 1, bus 1 (full)", "/ch/1", "dyn.thr=0,ch.2.fdr=-90"],
+      // A key popping past the root from the root is not sure to be read from it: the root may stay.
+      ["safe main 1", "/", "ch.2.zz=0,..ch.3.fdr=0,main.1.fdr=-90"],
       // A pop past the node sent to, from the root reset, lands on the root.
       ["safe ch 1, aux 1, bus 1", "/aux", "2.fdr=0,.1.fdr=0"],
       ["safe ch 1, aux 1, bus 1", "/", "aux.2.mute=1,..aux.1.mute=1"],
@@ -444,10 +446,10 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     expect(isSurelyThere("/ch/1/dyn/mdl", "76LA")).to.equal(true);
     expect(isSurelyThere("/ch/1/dyn/mdl", "NOPE")).to.equal(false);
     // A value it may refuse: not a number, out of range, not a listed name, not an integer.
-    for (const [path, value] of [["/ch/2/send/3/lvl", "x"], ["/ch/2/send/2/lvl", "abc"], ["/ch/1/fdr", "11"], ["/ch/1/fdr", "1e3"], ["/ch/1/mute", "2"], ["/ch/1/eq/on", "on"], ["/ch/1/col", "1.5"], ["/ch/1/in/set/dlymode", "X"], ["/ch/1/proc", "1"], ["/ch/1/in/conn/grp", "ZZ"]] as const) {
+    for (const [path, value] of [["/ch/2/send/3/lvl", "x"], ["/ch/2/send/2/lvl", "abc"], ["/ch/1/fdr", "11"], ["/ch/1/fdr", "1e3"], ["/ch/1/mute", "2"], ["/ch/1/eq/on", "on"], ["/ch/1/col", "1.5"], ["/ch/1/in/set/dlymode", "X"], ["/ch/1/proc", "1"], ["/ch/1/in/conn/grp", "ZZ"], ["/ch/1/peq/1g", "x"], ["/ch/1/in/set/dly", "1e3"], ["/ch/1/dynsc/src", "X"], ["/ch/1/gatesc/tap", "OUT"]] as const) {
       expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
     }
-    for (const [path, value] of [["/ch/2/send/3/lvl", "-oo"], ["/ch/1/fdr", "-144"], ["/ch/1/fdr", "10"], ["/ch/1/mute", "1"], ["/ch/1/name", "'a b'"], ["/ch/1/in/conn/grp", "A"], ["/ch/1/peq/1f", "1k50"]] as const) {
+    for (const [path, value] of [["/ch/2/send/3/lvl", "-oo"], ["/ch/1/fdr", "-144"], ["/ch/1/fdr", "10"], ["/ch/1/mute", "1"], ["/ch/1/name", "'a b'"], ["/ch/1/in/conn/grp", "A"], ["/ch/1/peq/1f", "1k50"], ["/ch/1/dynsc/src", "SELF"]] as const) {
       expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
     }
     // No such strip.
