@@ -30,7 +30,7 @@ export const UNSAVED_MARK = " \u2022";
 export const UNSAVED_SPOKEN = ", unsaved changes";
 
 /**
- * WING_TABS as the strip shows them: each tab in `unsaved` (holding a draft not saved: Sync, Config)
+ * WING_TABS as the strip shows them: each tab in `unsaved` (holding a draft not saved: Sync, Config, Patch)
  * marked "Sync •", with an accessible name that says it in words ("Sync, unsaved changes").
  */
 export function wingTabsShown(unsaved: ReadonlySet<WingTabId>): readonly (readonly [WingTabId, string, string?])[] {

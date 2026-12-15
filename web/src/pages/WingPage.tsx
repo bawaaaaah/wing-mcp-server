@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLiveStatus, useRta, useStripMeters } from "../api/useLive.js";
 import {
@@ -46,6 +46,7 @@ import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
+import { discardPatchDraft, patchDraftPending, subscribePatchDraft } from "./patch-draft.js";
 import { configDraftAfterChange, configDraftPending, configFormValue, type ConfigDraft } from "./config-edits.js";
 
 type Tab = WingTabId;
@@ -149,12 +150,18 @@ export function WingPage(): JSX.Element {
   // Held here, not in the tab: unsaved Sync and Config edits survive a look at another tab.
   const syncEdits = useSyncEdits();
   const configEdits = useConfigEdits();
+  // The Patch tab's draft lives outside the tab (patch-draft.ts): marked, guarded and registered here,
+  // the tab shown or not, and dropped with the page as the others are.
+  const patchDirty = useSyncExternalStore(subscribePatchDraft, patchDraftPending, patchDraftPending);
+  useUnsavedWarning(patchDirty, "Patch");
+  useEffect(() => discardPatchDraft, []);
   const unsaved = useMemo(() => {
     const tabs = new Set<WingTabId>();
     if (syncEdits.dirty === true) tabs.add("sync");
     if (configEdits.dirty) tabs.add("config");
+    if (patchDirty) tabs.add("patch");
     return tabs;
-  }, [syncEdits.dirty, configEdits.dirty]);
+  }, [syncEdits.dirty, configEdits.dirty, patchDirty]);
   const unsavedNames = [...unsaved].map((id) => WING_TAB_LABELS[id]).join(" and ");
   // A top tab change starts that tab fresh: the mixer's section and the selected strip belong to the
   // tab they were picked in, so they leave the URL with it.

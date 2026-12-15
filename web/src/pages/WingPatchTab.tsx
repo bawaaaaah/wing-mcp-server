@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
-import { useUnsavedWarning } from "../components/unsaved.js";
+import { patchDraft, setPatchDraft } from "./patch-draft.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { useLinkStatus, usePluginConfig, useUpdateConfig, type PluginConfig } from "../api/queries.js";
 
@@ -84,8 +84,6 @@ const CONSOLE_TYPES = [
 
 /** Saves are queued behind each other. */
 let saveChain: Promise<void> = Promise.resolve();
-/** Edits not yet saved: kept when the tab is left and come back. */
-let unsavedRows: BoxRow[] | null = null;
 
 /** The group limits tidyRow reads (module-level helper, set when the catalogue arrives). */
 let activeLimits: Record<string, number> = DEFAULT_GROUP_LIMIT;
@@ -331,7 +329,7 @@ export function WingPatchTab(): JSX.Element {
   const config = usePluginConfig("wing");
   const saveBoxes = useUpdateConfig("wing");
   const savePreset = useUpdateConfig("wing");
-  const [rows, setRows] = useState<BoxRow[] | null>(() => unsavedRows);
+  const [rows, setRows] = useState<BoxRow[] | null>(() => patchDraft<BoxRow[]>());
   const [render, setRender] = useState<"visual" | "table">("visual");
   const [naming, setNaming] = useState<"io" | "channel" | "full">("channel");
   const [lang, setLang] = useState<"fr" | "en">("fr");
@@ -390,9 +388,10 @@ export function WingPatchTab(): JSX.Element {
   const current = rows === null ? null : toWire(models, rows);
   const dirty = current !== null && (stable(current) !== stable(baseline) || orderOf(current) !== orderOf(baseline));
 
-  // Leaving the tab does not lose what was being edited.
+  // Leaving the tab does not lose what was being edited; the Wing page marks the tab and asks before
+  // the page is left while it is pending (patch-draft.ts).
   useEffect(() => {
-    unsavedRows = dirty ? rows : null;
+    setPatchDraft(dirty ? rows : null);
   }, [dirty, rows]);
 
   useEffect(() => {
@@ -428,8 +427,6 @@ export function WingPatchTab(): JSX.Element {
       setRows(nestedOrder(rows.map((r) => tidyRow(models, r, true))));
     }
   }, [models, rows, tidied]);
-
-  useUnsavedWarning(dirty, "Patch");
 
   if (config.isError) return <p className="error">Could not read the configuration: {(config.error as Error).message}</p>;
   if (config.isLoading || rows === null) return <p role="status">Loading patch...</p>;
