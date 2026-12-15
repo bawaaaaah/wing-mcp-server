@@ -255,7 +255,8 @@ landed first) says so.
 - while show mode is on (before or after the save), a `sync` section that would need `confirm` on
   the sync route (above) is refused with `400` and a message pointing to `PUT .../sync/config`:
   this route has no `confirm`. Narrowing still works here;
-- changing console A's `host` while sync is on is a show-mode reason too (`console A host changed`):
+- changing console A's `host` or `oscPort` while sync is on is a show-mode reason too (`console A host
+  changed`, `console A OSC port changed (2223 -> 2224)`):
   refused here in show mode; turn sync off (or show mode off) first. Outside show mode the change
   is applied and `needsResync` set on both sides;
 - turning sync off here is a save like any other, not the panic OFF: sync stops when it lands,

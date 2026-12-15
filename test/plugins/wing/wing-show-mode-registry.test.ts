@@ -397,3 +397,20 @@ describe("show mode gate registry", () => {
     expect(generic.map((err) => err.name)).to.deep.equal(["WingSyncShowModeGateError", "WingBridgeShowModeGateError"]);
   });
 });
+
+describe("show mode: console A replaced under sync", () => {
+  const syncGate = CONFIG_GATES.find((gate) => gate.id === "sync")!;
+  const reasons = (next: Partial<WingConfig>): string[] => syncGate.reasons({ previous: config({ sync: SYNC_ON }), next: config({ sync: SYNC_ON, ...next }) }, untouchable);
+
+  it("counts a change of console A's OSC port, as it reads it, like a change of its host", () => {
+    expect(reasons({ oscPort: 2224 })).to.deep.equal(["console A OSC port changed (2223 -> 2224)"]);
+    expect(reasons({ host: "10.0.0.9" })).to.deep.equal(["console A host changed"]);
+    expect(reasons({ host: "10.0.0.9", oscPort: 2224 })).to.deep.equal(["console A host changed"]);
+    expect(reasons({ host: " 10.0.0.1 " })).to.deep.equal([]);
+  });
+
+  it("refuses a port-only change on the generic route with the turn-sync-off advice", () => {
+    const err = new WingSyncShowModeGateError(reasons({ oscPort: 2224 }));
+    expect(err.message).to.match(/Turn sync off .* before changing console A's address\.$/);
+  });
+});

@@ -30,26 +30,42 @@ import { listSyncedStrips } from "./wing-sync.js";
 
 const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}`;
 
+/** Console A's address, as the gates compare it (and read it: ConfigGate.inputs). */
+interface ConsoleAAddress {
+  host: string;
+  oscPort: number;
+}
+const consoleAAddress = (config: ConsoleAAddress): ConsoleAAddress => ({ host: config.host.trim().toLowerCase(), oscPort: config.oscPort });
+
+const CONSOLE_A_HOST_CHANGED = "console A host changed";
+const changesConsoleA = (reason: string): boolean => reason === CONSOLE_A_HOST_CHANGED || reason.startsWith("console A OSC port changed");
+
 /**
  * What going from `previous` to `next` would newly carry between the consoles, live: sync turned
  * on, master, global direction or peer console (host or port) changed while on, a strip that starts
  * syncing (or maps to another strip of B), a strip gaining an edge or any scope (processing and
  * cosmetic ones too: a scope gained on a running strip rewrites that section of the other console
- * at the next move), or, with `hosts`, console A replaced (its host changed) while sync stays on.
+ * at the next move), or, with `consoleA`, console A replaced (its host or OSC port changed) while sync
+ * stays on.
  * Empty when the change only narrows sync (or leaves it off). In show mode each of these needs
  * `confirm: true`.
  */
 export function syncChangesNeedingConfirm(
   previous: WingSyncConfig | null | undefined,
   next: WingSyncConfig,
-  hosts?: { before: string; after: string },
+  consoleA?: { before: ConsoleAAddress; after: ConsoleAAddress },
 ): string[] {
   if (!next.enabled) return [];
   const before = previous ?? defaultSyncConfig();
   const reasons: string[] = [];
   if (!before.enabled) reasons.push("turns sync on");
   else {
-    if (hosts && hosts.before.trim().toLowerCase() !== hosts.after.trim().toLowerCase()) reasons.push("console A host changed");
+    if (consoleA) {
+      const was = consoleAAddress(consoleA.before);
+      const now = consoleAAddress(consoleA.after);
+      if (was.host !== now.host) reasons.push(CONSOLE_A_HOST_CHANGED);
+      else if (was.oscPort !== now.oscPort) reasons.push(`console A OSC port changed (${was.oscPort} -> ${now.oscPort})`);
+    }
     if (before.master !== next.master) reasons.push(`master ${before.master} -> ${next.master}`);
     if (before.direction !== next.direction) reasons.push(`direction ${before.direction} -> ${next.direction}`);
     if (peerAddress(before) !== peerAddress(next)) {
@@ -79,11 +95,11 @@ export function syncChangesNeedingConfirm(
 export class WingSyncShowModeGateError extends WingShowModeGateError {
   constructor(reasons: string[]) {
     const shown = shownReasons(reasons);
-    const hostOnly = reasons.every((r) => r === "console A host changed");
+    const addressOnly = reasons.every(changesConsoleA);
     super(
       `Show mode is on and this config change makes one console follow the other live (${shown}). ` +
-        (hostOnly
-          ? "Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host."
+        (addressOnly
+          ? "Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's address."
           : "Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config."),
       reasons,
     );
@@ -223,6 +239,9 @@ export function bridgeRoutingChangesNeedingConfirm(
     reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
   }
   const peer = (v: BridgeRoutingView) => `${v.peerHost}:${v.peerOscPort}`;
+  // No host for B before: the devices already routed to B were turned away (fail closed), and setting
+  // one lets them reach B, which is what routing them there asked for (confirmed then, in show mode).
+  // Nobody is moved off a console they were on, so it asks for nothing here.
   if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after)) {
     reasons.push(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`);
   }
@@ -285,17 +304,14 @@ export interface ConfigGate {
   refusal(reasons: string[]): WingShowModeGateError;
 }
 
-/** Console A's address, as the gates compare it. */
-const consoleA = (config: WingConfig): { host: string; oscPort: number } => ({ host: config.host.trim().toLowerCase(), oscPort: config.oscPort });
-
 const SYNC_GATE: ConfigGate = Object.freeze({
   id: "sync",
-  inputs: (config: WingConfig): unknown => ({ consoleA: consoleA(config), sync: config.sync ?? null }),
+  inputs: (config: WingConfig): unknown => ({ consoleA: consoleAAddress(config), sync: config.sync ?? null }),
   reasons({ previous, next }: ConfigChange): string[] {
     if (!next.sync) return [];
-    // Console A replaced while sync stays on: neither console is known to match the other any more.
-    const hostChanged = previous !== null && previous.host.trim().toLowerCase() !== next.host.trim().toLowerCase();
-    return syncChangesNeedingConfirm(previous?.sync, next.sync, hostChanged && previous ? { before: previous.host, after: next.host } : undefined);
+    // Console A replaced (its host or OSC port, both of which this gate reads) while sync stays on:
+    // neither console is known to match the other any more.
+    return syncChangesNeedingConfirm(previous?.sync, next.sync, previous ? { before: previous, after: next } : undefined);
   },
   refusal: (reasons: string[]): WingShowModeGateError => new WingSyncShowModeGateError(reasons),
 });
@@ -303,7 +319,7 @@ const SYNC_GATE: ConfigGate = Object.freeze({
 const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
   id: "bridge-routing",
   inputs: (config: WingConfig): unknown => ({
-    consoleA: consoleA(config),
+    consoleA: consoleAAddress(config),
     bridgeEnabled: config.bridgeEnabled,
     routing: routingViewOfConfig(config),
     // While it is off, turning it on is compared with the routing it last ran with.
@@ -391,7 +407,13 @@ function reasonsOf(change: ConfigChange, sources: ConfigGateSources): string[] {
   return CONFIG_GATES.flatMap((gate) => gate.reasons(change, sources));
 }
 
-/** `patch` laid over `previous`, as the gates see it. */
+/**
+ * `patch` laid over `previous`, as the gates see it. Not parsed: the plugin's save gates the parsed
+ * config, but also keeps or drops `sync` by rules of its own (saveInQueue), so a parse here would not
+ * provably be the config the plugin gates either; and sameForTheGates compares the same unparsed
+ * merges, so a clearance and its later check read alike. The patches the confirmable paths send are
+ * parsed already (a sync section), so the two agree in practice.
+ */
 function changeOf({ previous, patch }: ConfigPatchChange): ConfigChange {
   return { previous, next: { ...previous, ...patch } };
 }

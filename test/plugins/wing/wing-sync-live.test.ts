@@ -999,9 +999,11 @@ describe("wing sync (fourth review): plugin config", () => {
 
   it("8: console A's host changing while sync is on is a show-mode reason", () => {
     const sync = syncConfig({ scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
-    expect(syncChangesNeedingConfirm(sync, sync, { before: "10.0.0.1", after: "10.0.0.9" })).to.deep.equal(["console A host changed"]);
-    expect(syncChangesNeedingConfirm(sync, sync, { before: "10.0.0.1", after: " 10.0.0.1 " })).to.deep.equal([]);
-    expect(syncChangesNeedingConfirm({ ...sync, enabled: false }, { ...sync, enabled: false }, { before: "a", after: "b" })).to.deep.equal([]);
+    const at = (host: string, oscPort = 2223) => ({ host, oscPort });
+    expect(syncChangesNeedingConfirm(sync, sync, { before: at("10.0.0.1"), after: at("10.0.0.9") })).to.deep.equal(["console A host changed"]);
+    expect(syncChangesNeedingConfirm(sync, sync, { before: at("10.0.0.1"), after: at(" 10.0.0.1 ") })).to.deep.equal([]);
+    expect(syncChangesNeedingConfirm(sync, sync, { before: at("10.0.0.1"), after: at("10.0.0.1", 2224) })).to.deep.equal(["console A OSC port changed (2223 -> 2224)"]);
+    expect(syncChangesNeedingConfirm({ ...sync, enabled: false }, { ...sync, enabled: false }, { before: at("a"), after: at("b") })).to.deep.equal([]);
   });
 });
 

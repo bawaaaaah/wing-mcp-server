@@ -94,7 +94,7 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
   M1b: (shown) =>
     `Show mode is on and this sync change makes one console follow the other live (${shown}). With enabled: false, confirm: true only confirms turning sync off, and sync is off: confirm with the operator, then send the settings again without enabled, with confirm: true (as the Sync tab's Save does), or reload the Sync tab.`,
   M2a: (shown) =>
-    `Show mode is on and this config change makes one console follow the other live (${shown}). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host.`,
+    `Show mode is on and this config change makes one console follow the other live (${shown}). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's address.`,
   M2b: (shown) =>
     `Show mode is on and this config change makes one console follow the other live (${shown}). Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config.`,
   M3: (shown) =>
@@ -153,7 +153,7 @@ describe("show-mode matrix: the messages, byte for byte", () => {
       make: (r) => new WingSyncShowModeGateError(r),
       one: ["console A host changed"],
       oneText:
-        "Show mode is on and this config change makes one console follow the other live (console A host changed). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's host.",
+        "Show mode is on and this config change makes one console follow the other live (console A host changed). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's address.",
       sevenText: "",
       className: "WingSyncShowModeGateError",
       confirmable: false,
