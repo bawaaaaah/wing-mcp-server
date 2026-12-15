@@ -34,6 +34,12 @@ const profile = (o: Partial<BridgeProfile> & { id: string }): BridgeProfile => B
 
 const emptyPolicy = { profile: null, empty: true, refusalFor: () => null, allowsUnmapped: true, walkPatterns: () => [] } as unknown as ClientPolicy;
 
+/** The identity clock (performance.now, monotonic): tests let time pass on it as on Date.now. */
+const realPerf = performance.now.bind(performance);
+const restorePerf = (): void => {
+  delete (performance as { now?: unknown }).now;
+};
+
 describe("Bridge routing hardening (review of per-profile console routing)", () => {
   describe("show-mode gate", () => {
     const cfg = (o: Partial<WingConfig> & Record<string, unknown> = {}): WingConfig =>
@@ -91,6 +97,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
     const realNow = Date.now;
     afterEach(() => {
       Date.now = realNow;
+      restorePerf();
     });
 
     const settings = (profiles: BridgeProfile[]): BridgeSettings => ({
@@ -132,6 +139,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       expect(bridge.policyFor({ address: "10.0.0.21" })).to.equal(null);
       const t0 = realNow();
       Date.now = () => t0 + 6000;
+      performance.now = () => realPerf() + 6000;
       const route = bridge.decideRoute({ address: "10.0.0.21" });
       expect(route.kind).to.equal("refused");
       expect(route).to.have.property("reason").that.matches(/MAC address unknown/);
@@ -148,11 +156,83 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
       const t0 = realNow();
       Date.now = () => t0 + 61_000;
+      performance.now = () => realPerf() + 61_000;
       answer = "? (10.0.0.21) at <incomplete> on eth0";
       bridge.decideRoute({ address: "10.0.0.21" });
       await sleep(5);
       expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
       expect(bridge.policyFor({ address: "10.0.0.21" }, "B")).to.not.equal(null);
+      await bridge.close();
+    });
+
+    it("holds a device whose MAC aged from when it aged, then refuses it once ARP answers none 5 s on", async () => {
+      let answer = "? (10.0.0.21) at aa:bb:cc:00:00:01 [ether] on eth0";
+      const bridge = bridgeWith(() => answer);
+      await bridge.configure(settings(macOnB));
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
+      // The tablet leaves; its MAC ages 5 minutes after ARP last found it.
+      answer = "? (10.0.0.21) at <incomplete> on eth0";
+      const t0 = realNow();
+      Date.now = () => t0 + 6 * 60_000;
+      performance.now = () => realPerf() + 6 * 60_000;
+      expect(bridge.decideRoute({ address: "10.0.0.21" }).kind).to.equal("identifying");
+      await sleep(5);
+      expect(bridge.decideRoute({ address: "10.0.0.21" }).kind, "held 5 s from when it aged").to.equal("identifying");
+      Date.now = () => t0 + 6 * 60_000 + 6000;
+      performance.now = () => realPerf() + 6 * 60_000 + 6000;
+      const route = bridge.decideRoute({ address: "10.0.0.21" });
+      expect(route.kind).to.equal("refused");
+      await bridge.close();
+    });
+
+    it("ages a found MAC as far as the wall clock ran ahead of the monotonic one (a suspend): ARP asked again", async () => {
+      let asked = 0;
+      const bridge = bridgeWith(() => {
+        asked++;
+        return "? (10.0.0.21) at aa:bb:cc:00:00:01 [ether] on eth0";
+      });
+      await bridge.configure(settings(macOnB));
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(asked).to.equal(1);
+      const t0 = realNow();
+      Date.now = () => t0 + 61_000;
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(asked).to.equal(2);
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
+      await bridge.close();
+    });
+
+    it("a wall clock set back an hour keeps no profile's MAC on an IP another device took: 10 minutes on (monotonic), looked up again and not that profile's", async () => {
+      let answer = "? (10.0.0.21) at aa:bb:cc:00:00:01 [ether] on eth0";
+      let asked = 0;
+      const bridge = bridgeWith(() => {
+        asked++;
+        return answer;
+      });
+      await bridge.configure(settings(macOnB));
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
+      expect(asked).to.equal(1);
+      // DHCP gives the address to another device; the wall clock is set back an hour meanwhile.
+      answer = "? (10.0.0.21) at de:ad:be:ef:00:21 [ether] on eth0";
+      const t0 = realNow();
+      Date.now = () => t0 - 3_600_000;
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(asked, "a minute has not passed on the monotonic clock").to.equal(1);
+      performance.now = () => realPerf() + 10 * 60_000;
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(asked).to.equal(2);
+      const route = bridge.decideRoute({ address: "10.0.0.21" });
+      expect(route).to.not.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
+      expect(bridge.policyFor({ address: "10.0.0.21" }, "B")).to.equal(null);
+      expect(bridge.isKnownDevice({ address: "10.0.0.21" })).to.equal(false);
       await bridge.close();
     });
 

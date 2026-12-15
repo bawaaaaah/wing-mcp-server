@@ -364,13 +364,31 @@ export class GroupedLruMap<K, V> {
   }
 }
 
+/** The monotonic clock (performance.now()): what paces table reads and counts the budget for new addresses. */
+const monotonic = (): number => performance.now();
+let ageClockAt = 0;
+let ageClockMonotonic = monotonic();
+let ageClockWall = Date.now();
 /**
- * The resolver's clock: monotonic (performance.now()), so a wall clock stepped back (NTP) never makes
- * a MAC, a snapshot or a "none found" seen before look young, nor one stepped ahead stale.
+ * The clock every identity age is on (the resolver's, WingBridge's): it runs as the monotonic clock
+ * does, so a wall clock stepped back (NTP) never makes a MAC, a snapshot, a "none found" or a pin
+ * seen before look young; and as the wall clock does where that one ran over a second further (a
+ * suspend, which performance.now() does not count; a step ahead), so an age is never less than
+ * either clock says: a device found before a suspend is looked up again, not kept pinned to an
+ * address DHCP may have given away. It never runs back. "Never" is Number.NEGATIVE_INFINITY on it.
  */
-const clock = (): number => performance.now();
+export function clock(): number {
+  const now = monotonic();
+  const wall = Date.now();
+  const ran = now - ageClockMonotonic;
+  const wallRan = wall - ageClockWall;
+  ageClockAt += Math.max(0, wallRan > ran + 1000 ? wallRan : ran);
+  ageClockMonotonic = now;
+  ageClockWall = wall;
+  return ageClockAt;
+}
 
-/** Whether `at` (a clock() time) is no more than `ms` ago; never when it is ahead. */
+/** Whether `at` is no more than `ms` before `now` (clock()'s, or the monotonic clock's for both); never when it is ahead. */
 function within(at: number, ms: number, now = clock()): boolean {
   const age = now - at;
   return age >= 0 && age < ms;
@@ -389,11 +407,13 @@ export class MacResolver {
   private readonly inFlight = new Map<string, Promise<string | null>>();
   /** ARP lookups made (not answered from the cache), and how many of them found a MAC. */
   readonly stats = { lookups: 0, found: 0 };
-  /** When tryLookup last started lookups of addresses the cache did not hold (the last second's). */
+  /** When tryLookup last started lookups of addresses the cache did not hold (the last second's, monotonic). */
   private newAddressLookups: number[] = [];
   /** Addresses tryHeldLookup has waiting for the next table read, and when the last read started. */
   private readonly heldWaiting = new Map<string, { answer: Promise<string | null>; settle: (mac: string | null) => void }>();
-  /** On the monotonic clock, as every time here is (see clock). */
+  /** The addresses the table read running is for, and their answers: asked again meanwhile, they wait for it. */
+  private readonly beingRead = new Map<string, Promise<string | null>>();
+  /** On the monotonic clock, as the budget for new addresses (every age is on clock()). */
   private lastReadAt = Number.NEGATIVE_INFINITY;
   /** The MACs the last table read found, and when it answered (see TABLE_SNAPSHOT_MS). */
   private snapshot: { macs: ReadonlyMap<string, string | null>; at: number } | null = null;
@@ -443,7 +463,7 @@ export class MacResolver {
     if (running) return running;
     if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
     if (!cached && !reserved) {
-      const now = clock();
+      const now = monotonic();
       this.newAddressLookups = this.newAddressLookups.filter((at) => within(at, 1000, now));
       if (this.newAddressLookups.length >= NEW_ADDRESS_LOOKUPS_PER_SECOND) return null;
       this.newAddressLookups.push(now);
@@ -465,7 +485,7 @@ export class MacResolver {
   tryHeldLookup(ip: string): Promise<string | null> | null {
     const cached = this.cache.get(ip);
     if (cached && fresh(cached)) return Promise.resolve(cached.mac);
-    const running = this.inFlight.get(ip) ?? this.heldWaiting.get(ip)?.answer;
+    const running = this.inFlight.get(ip) ?? this.heldWaiting.get(ip)?.answer ?? this.beingRead.get(ip);
     if (running) return running;
     const seen = this.snapshot && within(this.snapshot.at, TABLE_SNAPSHOT_MS) ? this.snapshot.macs.get(ip) : null;
     if (seen) {
@@ -495,7 +515,7 @@ export class MacResolver {
   private readTableSoon(): void {
     if (this.readingTable || this.tableTimer || this.heldWaiting.size === 0) return;
     // Paced on the monotonic clock: a wall clock stepped back would hold every newcomer for as long.
-    const wait = this.lastReadAt + TABLE_READ_INTERVAL_MS - clock();
+    const wait = this.lastReadAt + TABLE_READ_INTERVAL_MS - monotonic();
     if (wait > 0) {
       this.tableTimer = setTimeout(() => {
         this.tableTimer = null;
@@ -504,10 +524,11 @@ export class MacResolver {
       this.tableTimer.unref?.();
       return;
     }
-    this.lastReadAt = clock();
+    this.lastReadAt = monotonic();
     this.readingTable = true;
     const waiting = [...this.heldWaiting.entries()];
     this.heldWaiting.clear();
+    for (const [ip, { answer }] of waiting) this.beingRead.set(ip, answer);
     let giveUp: NodeJS.Timeout | undefined;
     const timedOut = new Promise<ReadonlyMap<string, string | null>>((resolve) => {
       giveUp = setTimeout(() => resolve(new Map()), TABLE_READ_TIMEOUT_MS);
@@ -546,6 +567,7 @@ export class MacResolver {
       })
       .finally(() => {
         clearTimeout(giveUp);
+        this.beingRead.clear();
         this.readingTable = false;
         this.readTableSoon();
       });

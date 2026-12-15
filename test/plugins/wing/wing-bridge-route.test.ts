@@ -92,6 +92,12 @@ function policyName(bridge: WingBridge, policy: ClientPolicy | null): string {
   return "unknown";
 }
 
+/** The identity clock (performance.now, monotonic): tests let time pass on it as on Date.now. */
+const realPerf = performance.now.bind(performance);
+const restorePerf = (): void => {
+  delete (performance as { now?: unknown }).now;
+};
+
 describe("Bridge route decision (characterization)", () => {
   const realNow = Date.now;
   let bridge: WingBridge;
@@ -105,6 +111,7 @@ describe("Bridge route decision (characterization)", () => {
 
   afterEach(async () => {
     Date.now = realNow;
+    restorePerf();
     Object.assign(bridge as unknown as Record<string, unknown>, { osc: null, native: null });
     await bridge.close();
   });
@@ -239,6 +246,7 @@ describe("Bridge route decision (characterization)", () => {
     await sleep(5);
     const t0 = realNow();
     Date.now = () => t0 + 6000;
+    performance.now = () => realPerf() + 6000;
     expect(observe()).to.deep.equal({
       route: refusedRoute(MAC_UNKNOWN),
       policy: "none",
@@ -248,6 +256,28 @@ describe("Bridge route decision (characterization)", () => {
       nativeProfile: null,
       nativeRouteError: MAC_UNKNOWN,
     });
+  });
+
+  it("S5: a wall clock set back does not stretch the hold: refused once it ran out on the monotonic clock", async () => {
+    await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { mac: MAC }, console: "B" })] }));
+    connectFakes();
+    bridge.decideRoute(CLIENT);
+    await sleep(5);
+    const t0 = realNow();
+    Date.now = () => t0 - 3_600_000;
+    expect(observe().route).to.deep.equal(ROUTE_IDENTIFYING);
+    performance.now = () => realPerf() + 6000;
+    expect(observe().route).to.deep.equal(refusedRoute(MAC_UNKNOWN));
+  });
+
+  it("S5: a wall clock run ahead of the monotonic one (a suspend) ends the hold as far: refused", async () => {
+    await bridge.configure(settings({ profiles: [profile({ id: "mon", match: { mac: MAC }, console: "B" })] }));
+    connectFakes();
+    bridge.decideRoute(CLIENT);
+    await sleep(5);
+    const t0 = realNow();
+    Date.now = () => t0 + 6000;
+    expect(observe().route).to.deep.equal(refusedRoute(MAC_UNKNOWN));
   });
 
   it("S6: a profile matches: its console and its policy, none on the other console", async () => {

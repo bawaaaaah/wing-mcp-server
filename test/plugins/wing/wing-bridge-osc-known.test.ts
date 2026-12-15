@@ -18,6 +18,12 @@ const ARP_APP = `? (${APP}) at aa:bb:cc:00:00:50 [ether] on eth0`;
  * A profiled OSC app arriving while every OSC slot is held, one client per (forged) address: through a
  * real WingBridge, so whether the app is "known" comes from its profile and the ARP table, not a stub.
  */
+/** The identity clock (performance.now, monotonic): tests let time pass on it as on Date.now. */
+const realPerf = performance.now.bind(performance);
+const restorePerf = (): void => {
+  delete (performance as { now?: unknown }).now;
+};
+
 describe("WingBridge OSC caps: a profiled app is known on its first arrival", function () {
   this.timeout(30_000);
   let native: WingNativeMock;
@@ -182,12 +188,14 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       console_.setParam("/ch/1/fdr", 0);
       // Six minutes on, nothing having looked it up meanwhile: a burst of writes its profile refuses.
       Date.now = () => realNow() + 6 * 60_000 + 1000;
+      performance.now = () => realPerf() + 6 * 60_000 + 1000;
       for (let i = 0; i < 5; i += 1) app.send(msg("/ch/1/fdr", [{ type: "f", value: -20 - i }]), port, "127.0.0.1");
       await sleep(300);
       expect(console_.getParam("/ch/1/fdr")).to.equal(0);
       expect(await allowed(-3)).to.equal(true);
     } finally {
       Date.now = realNow;
+      restorePerf();
     }
   });
 

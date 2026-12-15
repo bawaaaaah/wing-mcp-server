@@ -2,7 +2,7 @@ import type { OscArgument } from "osc";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, countSafes, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
-import { GroupedLruMap, IDENTITIES_PER_ADDRESS, IDENTITY_CACHE_LIMIT, MAC_CACHE_MS, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
+import { GroupedLruMap, IDENTITIES_PER_ADDRESS, IDENTITY_CACHE_LIMIT, MAC_CACHE_MS, clock, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
@@ -169,14 +169,15 @@ const MAX_RECENT_BLOCKS = 50;
 /**
  * One client's identity as known: `since` is when it was first seen (the hold counts from there),
  * `macFoundAt` when ARP last found its MAC (a MAC kept from an earlier answer lasts PROFILE_MAC_TTL_MS
- * from then, see liveIdentity).
+ * from then, see liveIdentity). Its times are on the identity clock (see clock).
  */
 interface IdentityEntry {
   identity: ClientIdentity | null;
+  /** NEVER: not answered yet. */
   at: number;
   looking: boolean;
   since: number;
-  /** 0: never. */
+  /** NEVER: never. */
   macFoundAt: number;
   /** The MAC it was answered until that aged out (see identify), while it is looked up again. */
   lostMac?: string;
@@ -306,10 +307,12 @@ const IDENTITY_REFRESH_MS = 60_000;
  * long a client's MAC is kept once ARP no longer finds it there (see liveIdentity).
  */
 const PROFILE_MAC_TTL_MS = 5 * 60_000;
+/** "Never" on the identity clock (its 0 is the process's start, not long ago). */
+const NEVER = Number.NEGATIVE_INFINITY;
 
 /** A MAC kept from an earlier answer that ARP has not found there for PROFILE_MAC_TTL_MS. */
 function macAged(entry: IdentityEntry | undefined): boolean {
-  return entry?.identity?.mac != null && Date.now() - entry.macFoundAt > PROFILE_MAC_TTL_MS;
+  return entry?.identity?.mac != null && clock() - entry.macFoundAt > PROFILE_MAC_TTL_MS;
 }
 
 /**
@@ -673,8 +676,8 @@ export class WingBridge {
     const identity = this.identify(client);
     if (!identity && !routed) return routedTo(fallback, POLICY_PENDING);
     if (!identity || (routed && identity.mac === null && this.needsMac())) {
-      const since = this.identities.get(identityKey(client))?.since ?? Date.now();
-      if (Date.now() - since < IDENTIFY_HOLD_MS) return ROUTE_IDENTIFYING;
+      const since = this.identities.get(identityKey(client))?.since ?? clock();
+      if (clock() - since < IDENTIFY_HOLD_MS) return ROUTE_IDENTIFYING;
       if (identity === null) {
         return refusedRoute(
           "MAC address not looked up yet (too many ARP lookups waiting: a crowd of new addresses) while a profile keyed on MAC decides its console: " +
@@ -760,7 +763,7 @@ export class WingBridge {
     // from now and looked up at once; until ARP answers it is answered nothing (a profile keyed on
     // MAC: identifying), never "no MAC" (judged by the global safes, or refused for good).
     if (entry && macAged(entry)) {
-      entry = { identity: null, at: 0, looking: entry.looking, since: Date.now(), macFoundAt: 0, lostMac: entry.identity?.mac ?? undefined };
+      entry = { identity: null, at: NEVER, looking: entry.looking, since: clock(), macFoundAt: NEVER, lostMac: entry.identity?.mac ?? undefined };
       this.identities.set(key, entry);
     }
     const needsMac = this.needsMac();
@@ -769,31 +772,31 @@ export class WingBridge {
     // What this call answers if it knows nothing of its own: what ARP found at the address lately
     // (within its cache's minute: the device found then is likely the one still there).
     const fallback = this.lastFoundIdentity(client.address, model, MAC_CACHE_MS);
-    const due = (!entry || Date.now() - entry.at > refreshMs) && !entry?.looking;
+    const due = (!entry || clock() - entry.at > refreshMs) && !entry?.looking;
     const lookup = due ? this.macResolver.tryLookup(client.address, lane === "reserved" || this.profileIps().has(client.address)) : null;
     // Refused (the resolver's caps): first seen now all the same, so the hold counts from here.
-    if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: 0, looking: false, since: Date.now(), macFoundAt: 0 });
+    if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: NEVER, looking: false, since: clock(), macFoundAt: NEVER });
     if (lookup !== null) {
-      const since = entry?.since ?? Date.now();
-      this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? 0, looking: true, since, macFoundAt: entry?.macFoundAt ?? 0, lostMac: entry?.lostMac });
+      const since = entry?.since ?? clock();
+      this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? NEVER, looking: true, since, macFoundAt: entry?.macFoundAt ?? NEVER, lostMac: entry?.lostMac });
       void lookup.then((found) => {
         const current = this.identities.get(key);
         const previous = liveIdentity(current);
         const mac = found ?? previous?.mac ?? null;
-        const macFoundAt = found !== null ? Date.now() : (current?.macFoundAt ?? 0);
+        const macFoundAt = found !== null ? clock() : (current?.macFoundAt ?? NEVER);
         // The MAC ARP no longer finds there: kept while it answers none (each answer renews the
         // warning below), also one that aged while this lookup ran.
         const lostMac = found !== null ? undefined : (current?.lostMac ?? (macAged(current) ? (current?.identity?.mac ?? undefined) : undefined));
-        this.identities.set(key, { identity: { ip: client.address, mac, model }, at: Date.now(), looking: false, since, macFoundAt, lostMac });
+        this.identities.set(key, { identity: { ip: client.address, mac, model }, at: clock(), looking: false, since, macFoundAt, lostMac });
         // Seen there only when ARP found it now (not a MAC kept from an earlier answer): only the MAC
         // found stays pinned to that IP (another one found there: DHCP gave it to another device).
         if (found !== null) {
           for (const [pinned, pin] of this.profileMacAt) if (pin.ip === client.address) this.profileMacAt.delete(pinned);
-          if (this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: Date.now() });
+          if (this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: clock() });
           for (const [lost, seen] of this.lostProfileMacs) if (lost === found || seen.ip === client.address) this.lostProfileMacs.delete(lost);
         } else if (lostMac && this.profileMacs().has(lostMac)) {
           // A profile's MAC ARP no longer finds there: what is at that IP is served as unknown, said in the status.
-          this.lostProfileMacs.set(lostMac, { ip: client.address, at: Date.now() });
+          this.lostProfileMacs.set(lostMac, { ip: client.address, at: clock() });
         }
         // What identify() answered meanwhile: being identified while a profile needs the MAC, else no MAC.
         const answered = previous ?? fallback ?? (needsMac ? null : { mac: null, model });
@@ -854,7 +857,7 @@ export class WingBridge {
     ];
     // The longest unanswered first (never answered, or refused by the lookup caps, first of all): the
     // caps let a few lookups run at once, and every client gets its turn, not the first few listed.
-    const lastAnswered = (client: { address: string; userAgent?: string }) => this.identities.get(identityKey(client))?.at ?? 0;
+    const lastAnswered = (client: { address: string; userAgent?: string }) => this.identities.get(identityKey(client))?.at ?? NEVER;
     const order = clients.map((client) => ({ client, at: lastAnswered(client) })).sort((a, b) => a.at - b.at);
     // identify() asks ARP again once the last answer is older than MAC_RETRY_MS (a minute for a MAC
     // known: a device still connected, idle maybe, keeps its profile's MAC pinned there while ARP
@@ -870,7 +873,7 @@ export class WingBridge {
     if (!this.needsMac()) return [];
     const lost: string[] = [];
     for (const [mac, seen] of this.lostProfileMacs) {
-      if (Date.now() - seen.at > PROFILE_MAC_TTL_MS) {
+      if (clock() - seen.at > PROFILE_MAC_TTL_MS) {
         this.lostProfileMacs.delete(mac);
         continue;
       }
@@ -903,7 +906,7 @@ export class WingBridge {
     const identities = [cached ?? { ip: client.address, mac: null, model }];
     // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
     for (const [mac, seen] of this.profileMacAt) {
-      if (Date.now() - seen.at > PROFILE_MAC_TTL_MS) this.profileMacAt.delete(mac);
+      if (clock() - seen.at > PROFILE_MAC_TTL_MS) this.profileMacAt.delete(mac);
       else if (seen.ip === client.address) identities.push({ ip: client.address, mac, model });
     }
     return identities.some((identity) => naming.some((profile) => matchProfile([profile], identity) !== null));
