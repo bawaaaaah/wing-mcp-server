@@ -165,10 +165,15 @@ by the parameter catalog or a captured dump (only a channel's so far): nothing i
 kind for another, so an aux's `fdr`, a DCA's `pan` or a bus's inserts are not sure, nor a channel's
 `busmono`. Model: a processing slot holding a `mdl` (`dyn`, `gate`, `eq`, `flt`) has the leaves of the
 model loaded in it (a 76LA in `dyn` has `in`/`out` and no `thr`, a DEQ2 `1-thr`, an LA-2A no `gain`),
-so only its `on` and `mdl` are sure, whatever the catalog or a dump lists. Value: a number in the
-catalog's range (`-oo` for a level, `1k50` as the console writes it), an integer where it wants one, a
-listed name (an enum's, a dynamics model of the 32, an I/O group, a value a captured dump holds), free
-text for `name` and `tags` only; anything else may be refused by the console (`send.3.lvl=x`). It must
+so only its `on` and `mdl` are sure, whatever the catalog or a dump lists. Value: a number written as
+the console writes one (a minus but no plus, no leading zero, not `-0`, at most 6 digits on either side
+of the point: not `+5`, `007` or 50 zeros), in the catalog's range, `-oo` (lower case) for a level
+only and the `k` form (`1k50`) for a frequency only; an integer in range where it wants one (none
+without a range); for a dump's leaves the catalog lacks, `0`/`1` for a switch (`solosafe`, `inv`,
+`peq.on`, an insert's `on`), an input 1..64, the trim -18..18, a PEQ band as an EQ band, a frequency
+20..20000, any other a number as above; a listed name (an enum's, a dynamics model of the 32, an I/O
+group, a value a captured dump holds); text that is not empty for `name` and `tags` only. Anything
+else may be refused by the console (`send.3.lvl=x`, `solosafe=9`). It must
 also have its index in range, and every segment of its key spelt as the console writes it (not
 `Send`, `send.02`, `$send` nor `send.mx1`: whether the console reads those as `send.2` is not known).
 After any other pair (`ch.1.zz=0`, `dca.2.pan=0`, `ch.1.dyn.thr=0`, `send.3.lvl=x`), the console may
@@ -176,7 +181,9 @@ have skipped it and kept its context, gone back to the node the bulk-set was sen
 or stopped wherever it was descending. From then on, for the rest of the bulk-set, every key is also
 read from each context the console may be in, and the node it names there is judged too, unless the
 console has no such node at all (a root name `GET /` does not list, `/lg`; a strip index out of range
-or no index, `/ch/lg`): `ch.1.zz=0,main.1.fdr=-90` sent to the root is judged as `/main/1/fdr` too, so
+or no index, `/ch/lg`), read as the safes read a path (`$`, case and an index's leading zeros do not
+count: `/$CH/05` is `/ch/5`, so `zz=0,$main.1.fdr=-90` sent to `/ch/2` is judged as `/main/1/fdr`
+too, and `2.send.1.lvl=0,.zz=0,5.fdr=-90` sent to `/$ch` as `/$ch/5/fdr`): `ch.1.zz=0,main.1.fdr=-90` sent to the root is judged as `/main/1/fdr` too, so
 is `zz=0,main.1.fdr=-90` sent to `/ch/2` (from the root), `send.2.zz=0,lvl=0,fdr=-90` sent to `/ch/5`
 as `/ch/5/fdr`, the known `lvl` between them notwithstanding, `2.send.1.lvl=0,.zz=0,5.fdr=-90` sent to
 `/ch` as `/ch/5/fdr` (read from `/ch` again), and `main.2.eq.on=1,...ch.1.dyn.thr=0,..1.fdr=-144` sent
@@ -190,13 +197,20 @@ descending (`in.set.trim=0,inv=0`), and judging other contexts there refused ord
 (`ch.1.fdr=1,mute=1` at `/ch` whenever a bus was safe). How the console reads a key it has no node for
 is not verified (bench-test 5.1b); this judging covers both readings above. A lone `a=b` (no comma, not starting with a
 dot) written to a text parameter (`/bus/1/name`) is that parameter's value, judged as a plain write. A bulk-set (one `s` or `S` string with `key=value` pairs)
-longer than 16 KB, with more than 512 pairs or keys nested more than 8 below its node, or a message
-with more than one argument where one of them assigns (`"fdr=-90"`), is not split up and judged as a
-write nobody can place (it costs the server no more than reading it once); below that, a bulk-set is
-judged pair by pair. A whole strip pasted (a channel's dump is about 263 pairs, 2.1 KB) is refused while
+longer than 16 KB, with more than 512 pairs or keys nested more than 8 below its node, sent to an address longer than 256
+characters, or a message with more than one argument where one of them assigns (`"fdr=-90"`), is not
+split up and judged as a write nobody can place (none of its pairs is judged); below that, a bulk-set is
+judged pair by pair, up to its first key naming a path longer than 256 characters or holding a segment
+longer than 24 (`$` x 13 000 + `send`; the longest real path, `/ch/40/send/MX8/plink`, is 21), which
+cannot be placed either. Verdicts on paths are remembered (4096 at most, then all forgotten), never on
+a longer one. An address with a trailing or doubled slash (`/ch/2/`, `/ch//2`) is the node it names. A whole strip pasted (a channel's dump is about 263 pairs, 2.1 KB) is refused while
 anything is restricted: its `dyn`, `gate`, `eq` and `flt` leaves follow their models, so after them the
 console may be in more contexts than can be judged (and from some, a later `.5.on` lands on another
-channel); send it in a few bulk-sets of one section each, or write it with nothing restricted. Judging stops at the first pair nobody can place
+channel); send it in a few bulk-sets of one section each, or write it with nothing restricted. A
+section cut from a dump starts with a key popping out of the section before it (`..gate.on=1`), which
+pops past the node sent to and cannot be placed: drop the leading dots of each section's first key
+(`gate.on=1,mdl=...` sent to `/ch/1`), or send the section to its own node with its keys bare
+(`on=1,mdl=...` sent to `/ch/1/gate`). Judging stops at the first pair nobody can place
 (the whole write is refused then), and text the bridge cannot split as the encoder writes it is
 refused before any pair is judged. Such writes are refused; a refused bulk-set logs its first 8 paths and how
 many more, and reads back at most 16. Refusals are listed in the Bridge tab and in `wing_bridge_status`.

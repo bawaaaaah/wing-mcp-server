@@ -393,6 +393,10 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   would show while anything is restricted: `/aux/1 "fdr=0,in.set.trim=3"`, `/bus/1 "dly.on=1"`,
   `/main/1 "dly.on=1,dly=3"`, `/fx/1 "mdl=HALL,fxmix=50"`, `/cfg "solo.mute=1"`,
   `/io/in/LCL/1 "name='x',g=20"`, `/mutegrp/1 "mute=1"`.
+- [ ] **Do (values):** on a scratch bus, main and matrix, set `dyn.mdl` (and on the bus `gate.mdl`, if
+  it has one) to a few of the 32 models the repo lists for a channel (`wing-plugin-catalog.ts`), reading
+  the slot back each time; and on channel 40, `col=18`, `icon=999`, `in.set.bal=` its extremes, `dly=`
+  a large value, `tapwid=` 0 and 150, reading each back (does the console take, clamp or refuse it?).
 - [ ] **Expect / write down:** for each, which pairs the console applied and to which node: name X
   ______; mute set by the second ______; one name `x,mute=1` or mute set ______; name `L'x` and mute set
   ______; channel 41 muted by the `/ch` one ______ (and which channel's mute changed) ______; channel 41
@@ -404,13 +408,17 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   value left the context where it was) ______, send 2 changed ______; after `zz=0,ch.40.fdr=-45` (-45:
   back at the root) ______; after `dyn.thr` on a 76LA (-40: the key was skipped, the console still at
   `/ch/40`; unchanged: it went into `dyn`) ______; aux 7 muted ______; dumps captured (aux, bus, main, mtx, dca, fx, input,
-  mute group, cfg) ______.
+  mute group, cfg) ______; models the bus / main / matrix `dyn` (and `gate`) took, of those tried
+  ______; `col=18`, `icon=999` taken on this firmware (the catalog's 1..18 and 0..999 may be narrower
+  on some) ______; `bal`, `dly`, `tapwid` extremes taken / clamped / refused ______.
 - [ ] **Then:** put channels 39, 40, 41 and auxes 7, 8 back. The bridge refuses the first six while anything is
   restricted, and judges the next four as if the console read them either way (so it refuses them
   while channel 40 is safe); if the console reads them harmlessly, [bridge.md](bridge.md) A16 can say so
   and the rule can be relaxed. Each captured dump can be added as a fixture next to the channel's, its
   leaves then listed for its kind in `wing-bridge-osc.ts` (KNOWN_LEAVES, KNOWN_BRANCHES) with a test
-  that the two agree, as DUMP_LEAVES is for the channel.
+  that the two agree, as DUMP_LEAVES is for the channel. If a bus, main or matrix slot does not take
+  every one of the 32 models, or `col`/`icon` are narrower, the bridge's value rules (VALUE_RULES)
+  must say so per kind; the ranges found for `bal`, `dly` and `tapwid` can replace "any number".
 
 ### 5.2 OSC app on B
 

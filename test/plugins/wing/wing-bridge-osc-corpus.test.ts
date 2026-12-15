@@ -1,9 +1,10 @@
 import { expect } from "chai";
-import { classifyOscRequest, DUMP_LEAVES, isSurelyThere, MAX_REMEMBERED_PATHS, rememberedPathCount, strictAddressIssue } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { readFileSync } from "node:fs";
+import { classifyOscRequest, DUMP_LEAVES, isSurelyThere, MAX_REMEMBERED_PATHS, nodeSurelyAbsent, rememberedPathCount, strictAddressIssue } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { BridgeProfileSchema, emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 import { findParamMeta, pathToTemplate, WING_PARAM_CATALOG, type WingParamMeta } from "../../../src/plugins/wing/wing-param-catalog.js";
-import { buildBulkSetString, clampAndValidate, parseDumpNumber, resolveFlatAssignments } from "../../../src/plugins/wing/wing-value-codec.js";
+import { buildBulkSetString, clampAndValidate, resolveFlatAssignments } from "../../../src/plugins/wing/wing-value-codec.js";
 import { REAL_CHANNEL_DUMP } from "./wing-channel-dump.fixture.js";
 
 const noSources = () => ({ main: null, alt: null });
@@ -124,7 +125,7 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
  * kept, reset to the node the bulk-set was sent to or to the root, or left where it stopped descending.
  * Which nodes exist is this test's own list, from evidence only (the catalog's parameters and a real
  * channel dump, each strip with the leaves shown for its own kind, only the strips the console has),
- * spelled exactly (case, no leading zero, no `$` the catalog lacks). A processing slot's leaves other
+ * spelled exactly (case, no leading zero, no `$` the catalog lacks); spelt otherwise (`$ch`, `CH`, `01`), it may be that node or none. A processing slot's leaves other
  * than `on` and `mdl` follow the model loaded in it: there or not, and the leaves some models have
  * that the catalog lacks (a 76LA's `in`/`out`, a DEQ2's `1-thr`, ...) too. Every node it might write,
  * under any choice, must pass the policy whenever the bridge forwards the bulk-set.
@@ -168,16 +169,55 @@ const MODEL_BRANCHES: ReadonlySet<string> = new Set(
   [...SURE_NODES, ...MAYBE_NODES].flatMap((node) => node.split("/").map((_, i, parts) => parts.slice(0, i).join("/"))),
 );
 
-/** Whether the console surely takes `value` for `node` (it may refuse any other): the codec's own check, or the dump's value. */
+/**
+ * A node as a console lenient about spelling may read it (any case, leading `$`s and an index's
+ * leading zeros dropped): one that names a node it has this way only may be that node, or none.
+ */
+const looseCache = new Map<string, string>();
+function loose(node: string): string {
+  let spelt = looseCache.get(node);
+  if (spelt === undefined) {
+    spelt = node
+      .split("/")
+      .map((segment) => {
+        const bare = segment.toLowerCase().replace(/^\$+/, "");
+        const mx = /^mx(\d+)$/.exec(bare);
+        return /^\d+$/.test(bare) ? String(Number(bare)) : mx ? `mx${Number(mx[1])}` : bare;
+      })
+      .join("/");
+    looseCache.set(node, spelt);
+  }
+  return spelt;
+}
+const LOOSE_NODES: ReadonlySet<string> = new Set([...SURE_NODES, ...MAYBE_NODES].map(loose));
+const LOOSE_BRANCHES: ReadonlySet<string> = new Set([...MODEL_BRANCHES].map(loose));
+
+/** A number as the console writes one: what `String(Number(raw))` gives back (`-3.5`; not `+5`, `007`, `-0`, `1.0`, `1k0`). */
+const writtenNumber = (raw: string): boolean => raw !== "" && String(Number(raw)) === raw;
+
+/**
+ * Whether the console surely takes `value` for `node` (it may refuse any other): the dump's own value;
+ * for a leaf the catalog lists, its codec check on a number written as the console writes one (`-oo`
+ * on a level); for a dump-only one, 0 or 1 on a switch, an input 1..64 (io-patch.md), a frequency
+ * 20..20000, any other a number written as the console writes one.
+ */
 function takes(node: string, value: string): boolean {
   const meta = findParamMeta(pathToTemplate(`/${node}`));
-  const own = DUMP_VALUES.get(node.split("/").slice(2).join("/"));
+  const leaf = node.split("/").slice(2).join("/");
+  const own = DUMP_VALUES.get(leaf);
   if (own === value) return true;
-  if (meta === undefined) return parseDumpNumber(own ?? "") !== null && parseDumpNumber(value) !== null;
-  if (meta.type === "string") return ["name", "tags"].includes(node.split("/").at(-1) as string);
+  if (meta === undefined) {
+    if (own === undefined || !writtenNumber(value)) return false;
+    if (/(^|\/)(on|inv|dlyon|altsrc|solosafe)$/.test(leaf)) return value === "0" || value === "1";
+    if (/^in\/conn\/(alt)?in$/.test(leaf)) return Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 64;
+    if (/(^|\/)\d?f$/.test(leaf)) return Number(value) >= 20 && Number(value) <= 20_000;
+    return true;
+  }
+  if (meta.type === "string") return ["name", "tags"].includes(node.split("/").at(-1) as string) && value !== "" && value !== "''";
+  if (meta.type !== "enum" && !writtenNumber(value) && !(value === "-oo" && meta.min === -144)) return false;
   try {
     const taken = clampAndValidate(meta, value);
-    return typeof taken === "string" ? taken === value : taken === parseDumpNumber(value);
+    return typeof taken === "string" ? taken === value : taken === (value === "-oo" ? -144 : Number(value));
   } catch {
     return false;
   }
@@ -186,7 +226,7 @@ function takes(node: string, value: string): boolean {
 /** "yes": the console has `node` and takes `value`; "maybe": it may or not; "no": it has no such node. */
 function nodeTruth(node: string, value: string): "yes" | "maybe" | "no" {
   if (SURE_NODES.has(node)) return takes(node, value) ? "yes" : "maybe";
-  return MAYBE_NODES.has(node) ? "maybe" : "no";
+  return MAYBE_NODES.has(node) || LOOSE_NODES.has(loose(node)) ? "maybe" : "no";
 }
 
 function modelWrites(address: string, text: string): Set<string> {
@@ -220,7 +260,7 @@ function modelWrites(address: string, text: string): Set<string> {
       walk(i + 1, base, true);
       walk(i + 1, [], base.length === 0);
       for (let depth = landing.at.length; depth < node.length; depth += 1) {
-        if (MODEL_BRANCHES.has(node.slice(0, depth).join("/"))) walk(i + 1, node.slice(0, depth), landing.belowStart);
+        if (LOOSE_BRANCHES.has(loose(node.slice(0, depth).join("/")))) walk(i + 1, node.slice(0, depth), landing.belowStart);
       }
     }
   };
@@ -280,7 +320,7 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       ["whitelist ch 1-2, bus 1", "/ch/2", "zz=0,main.1.fdr=-90"],
       ["allow ch 1, bus 1 (full)", "/ch/1", "zz=0,main.1.fdr=-90"],
       ["allow ch 1, bus 1 (full)", "/ch/1", "dyn.thr=0,ch.2.fdr=-90"],
-      // A key popping past the root from the root is not sure to be read from it: the root may stay.
+      // After a key popping past the root (`..ch.3.fdr` from the root reset), still from the root.
       ["safe main 1", "/", "ch.2.zz=0,..ch.3.fdr=0,main.1.fdr=-90"],
       // A pop past the node sent to, from the root reset, lands on the root.
       ["safe ch 1, aux 1, bus 1", "/aux", "2.fdr=0,.1.fdr=0"],
@@ -507,6 +547,131 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     expect(unresolved("/ch/1", "in.set.zz=0,.conn.zz=0,..send.1.zz=0")).to.equal(true);
   });
 
+
+  it("knows the console's root namespaces and index ranges as the protocol reference lists them, whatever their spelling", () => {
+    const readme = readFileSync(new URL("../../../docs/wing-protocol/05-node-tree/README.md", import.meta.url), "utf8");
+    const list = /A bare `GET \/` returns this list of top-level branch nodes:\s*\n\s*\n([\s\S]*?)\n\s*\n/.exec(readme)?.[1] ?? "";
+    const roots = [...list.matchAll(/`([^`]+)`/g)].map((m) => m[1] as string);
+    expect(roots).to.have.length(17);
+    const ranges = [...readme.matchAll(/^\| `([a-z]+)` \|[^|]*indexed `1\.\.(\d+)`/gm)].map((m) => [m[1] as string, Number(m[2])] as const);
+    expect(ranges.map(([name]) => name)).to.deep.equal(["ch", "aux", "bus", "main", "mtx", "dca", "mgrp", "fx"]);
+    for (const root of roots) {
+      for (const spelt of [root, root.toUpperCase(), `$${root.replace(/^\$/, "")}`, root.replace(/^\$/, "")]) expect(nodeSurelyAbsent(`/${spelt}`), spelt).to.equal(false);
+    }
+    for (const junk of ["/lg", "/fdr", "/send", "/$lg", "/chx"]) expect(nodeSurelyAbsent(junk), junk).to.equal(true);
+    for (const [name, count] of ranges) {
+      for (const index of ["1", String(count), `0${count}`, `$${count}`]) expect(nodeSurelyAbsent(`/${name}/${index}/x`), `${name}/${index}`).to.equal(false);
+      for (const index of ["0", "00", String(count + 1), "x", "1x"]) expect(nodeSurelyAbsent(`/${name}/${index}/x`), `${name}/${index}`).to.equal(true);
+      expect(nodeSurelyAbsent(`/$${name}/${count + 1}`), `$${name}/${count + 1}`).to.equal(true);
+    }
+  });
+
+  it("is never sure of a text parameter of the catalog other than a name or tags, nor of an empty name", () => {
+    const sure = WING_PARAM_CATALOG.filter((meta) => meta.type === "string" && !meta.readOnly)
+      .map((meta) => meta.pathTemplate.replace(/\{n\}/g, "1"))
+      .filter((path) => ["x", "'a b'", "ENV"].some((value) => isSurelyThere(path, value)));
+    expect(sure.every((path) => /\/(name|tags)$/.test(path)), sure.join(" ")).to.equal(true);
+    expect(sure).to.include.members(["/ch/1/name", "/ch/1/tags"]);
+    for (const value of ["", "''"]) {
+      expect(isSurelyThere("/ch/1/name", value), `name=${value}`).to.equal(false);
+      expect(isSurelyThere("/ch/1/tags", value), `tags=${value}`).to.equal(false);
+    }
+  });
+
+  it("takes a dump-only leaf's value only as the console writes that kind: a flag 0/1, an index, a plain number, a frequency", () => {
+    const no: [string, string][] = [
+      ["/ch/1/in/set/inv", "7"], ["/ch/1/in/set/inv", "-oo"], ["/ch/1/in/set/inv", "1.0"], ["/ch/1/solosafe", "9"], ["/ch/1/peq/on", "5"],
+      ["/ch/1/peq/1f", "-5"], ["/ch/1/peq/1f", "0"], ["/ch/1/in/conn/in", "-1"], ["/ch/1/in/conn/in", "0"], ["/ch/1/in/conn/in", "65"], ["/ch/1/in/conn/in", "99999999999"], ["/ch/1/in/conn/in", "1.5"],
+      ["/ch/1/in/set/trim", "1k50"], ["/ch/1/in/set/trim", "-oo"], ["/ch/1/in/set/trim", "+5"], ["/ch/1/in/set/trim", "007"], ["/ch/1/in/set/trim", "-0"],
+      ["/ch/1/fdr", "+5"], ["/ch/1/fdr", "007"], ["/ch/1/fdr", "-0"], ["/ch/1/fdr", "-OO"], ["/ch/1/fdr", "1k0"], ["/ch/1/fdr", "0".repeat(50)],
+      ["/ch/1/fdr", `0.${"0".repeat(50)}`], ["/ch/1/fdr", " 5"], ["/ch/1/mute", "01"], ["/ch/1/col", "+1"], ["/ch/1/send/2/lvl", "-Oo"],
+      ["/ch/1/in/set/dly", "-oo"], ["/ch/1/tapwid", "-oo"], ["/ch/1/pan", "-oo"], ["/ch/1/in/set/trim", "19"], ["/ch/1/in/set/trim", "-18.5"],
+      // An integer the catalog gives no range for.
+      ["/$ctl/lib/$actidx", "1"], ["/$ctl/lib/$activeid", "0"],
+    ];
+    for (const [path, value] of no) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
+    const yes: [string, string][] = [
+      ["/ch/1/in/set/inv", "1"], ["/ch/1/in/set/inv", "0"], ["/ch/1/solosafe", "1"], ["/ch/1/peq/1f", "1k50"], ["/ch/1/peq/1f", "100"], ["/ch/1/peq/3f", "10k0"],
+      ["/ch/1/in/conn/in", "1"], ["/ch/1/in/conn/in", "64"], ["/ch/1/in/set/trim", "-3.5"], ["/ch/1/in/set/dly", "0.1"], ["/ch/1/fdr", "-oo"], ["/ch/1/fdr", "-3.5"],
+      ["/ch/1/fdr", "0"], ["/ch/1/send/2/lvl", "-oo"], ["/ch/1/mute", "1"],
+      ["/ch/1/in/set/trim", "18"], ["/ch/1/in/set/trim", "-18"], ["/ch/1/in/set/dly", "500"], ["/$ctl/lib/$actionidx", "16384"],
+    ];
+    for (const [path, value] of yes) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
+  });
+
+  it("judges an address and keys spelt with `$`, a leading zero or another case as the node the policy reads", () => {
+    for (const [policy, address, text] of [
+      ["safe ch 5", "/$ch", "2.send.1.lvl=0,.zz=0,5.fdr=-90"],
+      ["safe ch 5", "/CH", "2.send.1.lvl=0,.zz=0,5.fdr=-90"],
+      ["safe bus 3", "/$bus", "2.main.1.on=0,.zz=0,3.fdr=-90"],
+      ["safe main 1", "/ch/2", "zz=0,$main.1.fdr=-90"],
+      ["safe main 1", "/ch/2", "zz=0,main.$1.fdr=-90"],
+      ["safe main 1", "/ch/2", "zz=0,main.01.fdr=-90"],
+      ["safe main 1", "/ch/2", "zz=0,$$main.1.fdr=-90"],
+      // The second review's: through a `$`-spelt address or key, or a value the console may refuse.
+      ["safe ch 5", "/$ch", "1.send.zz=0,5.fdr=-144"],
+      ["safe ch 5", "/ch", "1.send.zz=0,$5.fdr=-144"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.zz=0,$main.1.fdr=0"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.solosafe=99999,main.1.fdr=0"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.send.1.lvl=+0k001,main.1.fdr=0"],
+    ] as const) {
+      expect(verdict(POLICIES[policy] as ClientPolicy, address, text), `${policy}: ${address} ${text}`).to.not.equal("ok");
+      // The corpus model, spelling-blind as the console may be, reaches it too.
+      expect([...modelWrites(address, text)].some((node) => !plainOk(POLICIES[policy] as ClientPolicy, node)), `model: ${address} ${text}`).to.equal(true);
+    }
+    // The address's own spelling is not the keys': sent to `/CH/2`, `send.1.lvl` is as sure as sent to `/ch/2`.
+    for (const address of ["/CH/2", "/$ch/02"]) {
+      expect(classifyOscRequest(address, [{ type: "s", value: "send.1.lvl=0,fdr=0" }]), address).to.deep.include({ unresolved: false, alsoJudged: [] });
+    }
+  });
+
+  it("does not judge a bulk-set to an address over 256 characters, a key path over 256 nor a key segment over 24, and remembers none", function () {
+    this.timeout(20_000);
+    const unknowns = Array.from({ length: 250 }, (_, i) => `z${i}=1`).join(",");
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i += 1) {
+      const remembered = rememberedPathCount();
+      const request = classifyOscRequest(`/${"a".repeat(40_000)}${i}`, [{ type: "s", value: unknowns }]);
+      expect(request).to.deep.include({ kind: "write", bulk: true, unresolved: true });
+      expect(rememberedPathCount(), "nothing remembered").to.be.at.most(remembered);
+    }
+    expect(performance.now() - t0, "20 datagrams").to.be.below(250);
+    expect(classifyOscRequest(`/ch/1/${"0".repeat(251)}`, [{ type: "s", value: "fdr=0,mute=0" }])).to.deep.include({ unresolved: true });
+    const before = rememberedPathCount();
+    const deep = classifyOscRequest("/ch/1", [{ type: "s", value: `send.1.${"z".repeat(300)}=0,fdr=0` }]);
+    expect(deep).to.deep.include({ unresolved: true });
+    // Known nodes, spelt long (leading zeros): not judged either, nor a text parameter's value.
+    const zeros = `/ch/${"0".repeat(230)}1`;
+    expect(zeros.length).to.be.below(256);
+    expect(classifyOscRequest(zeros, [{ type: "s", value: `send.${"0".repeat(23)}1.lvl=0,fdr=0` }]), "key path over 256").to.deep.include({ unresolved: true });
+    expect(classifyOscRequest(`/ch/${"0".repeat(300)}1/name`, [{ type: "s", value: "a=b" }]), "address over 256").to.deep.include({ bulk: true, unresolved: true });
+    expect(isSurelyThere(`/ch/1/${"send/1/".repeat(40)}lvl`, "0")).to.equal(false);
+    expect(rememberedPathCount()).to.be.at.most(before);
+    // A key segment over 24 characters, however short the path it names (`$`s and zeros are dropped).
+    const t1 = performance.now();
+    for (const [address, text] of [
+      ["/", `${"$".repeat(13_400)}send.1.zz=0${",a=0".repeat(511)}`],
+      ["/ch", `${"0".repeat(13_000)}1.send.1.zz=0${",a=0".repeat(511)}`],
+      ["/ch/1", `send.${"0".repeat(24)}1.lvl=0,fdr=0`],
+    ] as const) {
+      expect(classifyOscRequest(address, [{ type: "s", value: text }]), text.slice(0, 40)).to.deep.include({ kind: "write", unresolved: true });
+    }
+    expect(performance.now() - t1, "3 datagrams").to.be.below(100);
+    // Ordinary ones are judged as before.
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: `send.${"0".repeat(23)}1.lvl=0,fdr=0` }])).to.deep.include({ unresolved: false });
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "fdr=0,mute=0" }])).to.deep.include({ unresolved: false, alsoJudged: [] });
+  });
+
+  it("reads an address with a trailing or doubled slash as the node it names: a long bulk-set to /ch/2/ is placed", () => {
+    const pairs = Array.from({ length: 300 }, (_, i) => (i % 2 === 0 ? "fdr=0" : "mute=0")).join(",");
+    for (const address of ["/ch/2/", "/ch//2", "//ch/2"]) {
+      const request = classifyOscRequest(address, [{ type: "s", value: pairs }]);
+      expect(request, address).to.deep.include({ kind: "write", unresolved: false, alsoJudged: [] });
+      expect(request.kind === "write" ? request.paths[0] : null).to.equal("/ch/2/fdr");
+    }
+    const unsure = classifyOscRequest("/ch/2/", [{ type: "s", value: "zz=0,fdr=0" }]);
+    expect(unsure.kind === "write" ? unsure.alsoJudged : null).to.deep.equal([]);
+  });
 
   it("forgets the verdicts it remembers once they reach the cap, and judges the same after", () => {
     const before = verdict(POLICIES["safe ch 5"] as ClientPolicy, "/ch", "2.zz=0,5.fdr=-90");

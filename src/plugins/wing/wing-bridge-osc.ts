@@ -7,7 +7,7 @@ import { crowdVictim, IDENTITY_CACHE_LIMIT, LruMap, TABLE_READ_INTERVAL_MS, TABL
 import { joinNodePath } from "./wing-osc-client.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
-import { parseDumpNumber, resolveFlatAssignments, splitTopLevelAssignments, type FlatAssignment } from "./wing-value-codec.js";
+import { resolveFlatAssignments, splitTopLevelAssignments, type FlatAssignment } from "./wing-value-codec.js";
 import { WING_PARAM_CATALOG, type WingParamMeta } from "./wing-param-catalog.js";
 import { DELAY_MODES } from "./wing-delay.js";
 import { SOURCE_GROUPS } from "./wing-identity.js";
@@ -290,23 +290,50 @@ const CANONICAL_NAMES: ReadonlySet<string> = new Set([...WING_PARAM_CATALOG.flat
 // An index without a leading zero (its range is the strict check's), any other name as listed (`MX1`..`MX8` are).
 const canonicalSegment = (segment: string): boolean => (/^\d+$/.test(segment) ? /^[1-9]\d*$/.test(segment) : CANONICAL_NAMES.has(segment));
 
-const withinRange = (n: number | null, meta: Pick<WingParamMeta, "min" | "max">): boolean => n !== null && (meta.min === undefined || n >= meta.min) && (meta.max === undefined || n <= meta.max);
+/**
+ * How a value is written for each kind of number, as the console writes it: a switch `0`/`1`; an index
+ * (a whole number); a plain number (a minus, no plus, no leading zero, no `-0`, at most 6 digits
+ * before and after the point: not `+5`, `007`, `-0`, ` 5`, 50 zeros); a level also `-oo` (lower case,
+ * its floor); a frequency also in the `k` form (`1k50`, `10k0`). Any other the console may refuse.
+ */
+type NumberKind = "flag" | "index" | "plain" | "level" | "frequency";
+const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/;
+const K_FREQUENCY = /^([1-9]\d{0,2})k(\d{1,3})$/;
+function numberAs(raw: string, kind: NumberKind): number | null {
+  if (kind === "flag") return raw === "0" || raw === "1" ? Number(raw) : null;
+  if (kind === "index") return /^(?:0|[1-9]\d{0,5})$/.test(raw) ? Number(raw) : null;
+  if (kind === "level" && raw === "-oo") return -144;
+  const k = kind === "frequency" ? K_FREQUENCY.exec(raw) : null;
+  if (k) return Number(`${k[1]}.${k[2]}`) * 1000;
+  return PLAIN_NUMBER.test(raw) && !/^-0(?:\.0*)?$/.test(raw) ? Number(raw) : null;
+}
+/** A number of that kind, within `min`..`max` where known. */
+const numberRule =
+  (kind: NumberKind, min?: number, max?: number): ((raw: string) => boolean) =>
+  (raw) => {
+    const n = numberAs(raw, kind);
+    return n !== null && (min === undefined || n >= min) && (max === undefined || n <= max);
+  };
 const DYNAMICS_MODEL_IDS: ReadonlySet<string> = new Set(WING_DYNAMICS_MODELS.map((model) => model.id));
-/** Free text: any value is one (its quoting is bulkValuePlaceable's). */
+/** Free text: any value is one but an empty one (its quoting is bulkValuePlaceable's). */
 const TEXT_LEAVES: ReadonlySet<string> = new Set(["name", "tags"]);
 
-/** What the console takes for a catalog parameter: a number in range, an integer, a listed name, free text for a name. */
+/**
+ * What the console takes for a catalog parameter: a number of its kind in range (a level its `-oo`,
+ * a frequency its `k` form), an integer in range (none without a range: `$actidx`), a listed name,
+ * free text for a name.
+ */
 function catalogValueRule(meta: WingParamMeta): (raw: string) => boolean {
   switch (meta.type) {
     case "float":
-      return (raw) => withinRange(parseDumpNumber(raw), meta);
+      return numberRule(meta.unit === "Hz" ? "frequency" : meta.min === -144 ? "level" : "plain", meta.min, meta.max);
     case "int":
-      return (raw) => /^[-+]?\d+$/.test(raw) && withinRange(Number(raw), meta);
+      return meta.min === undefined || meta.max === undefined ? () => false : numberRule("index", meta.min, meta.max);
     case "enum":
       return (raw) => (meta.enumValues ?? []).includes(raw);
     case "string": {
       const [section, leaf] = meta.pathTemplate.split("/").slice(-2);
-      if (TEXT_LEAVES.has(leaf ?? "")) return () => true;
+      if (TEXT_LEAVES.has(leaf ?? "")) return (raw) => raw !== "" && raw !== "''";
       // A gate or dyn slot's model: one of the 32 the console enumerates (wing-plugin-catalog.ts).
       if (leaf === "mdl" && (section === "gate" || section === "dyn")) return (raw) => DYNAMICS_MODEL_IDS.has(raw);
       // An envelope mode and the like: only the console knows which it takes.
@@ -337,18 +364,24 @@ const DUMP_TEXT_VALUES: ReadonlyMap<string, readonly string[]> = new Map<string,
   ["dynxo/type", ["OFF"]],
   ["flt/mdl", ["TILT"]],
 ]);
-/** Dump leaves whose value is a number (the rest are names: DUMP_TEXT_VALUES, or none the bridge can check). */
-const DUMP_NUMBER_LEAVES: ReadonlySet<string> = new Set([
-  ...["altsrc", "inv", "trim", "bal", "dly", "dlyon", "srcauto"].map((leaf) => `in/set/${leaf}`),
-  "in/conn/in",
-  "in/conn/altin",
-  ...["clink", "col", "icon", "led", "mute", "fdr", "pan", "wid", "solosafe", "tapwid"],
-  ...DUMP_LEAVES.filter((leaf) => /^peq\//.test(leaf)),
-  ...["depth", "f", "q"].map((leaf) => `dynxo/${leaf}`),
-  ...["gatesc", "dynsc"].flatMap((section) => ["f", "q"].map((leaf) => `${section}/${leaf}`)),
-  ...["on"].flatMap((leaf) => [`preins/${leaf}`, `postins/${leaf}`]),
-  "postins/w",
-  ...DUMP_LEAVES.filter((leaf) => /^(main|send)\//.test(leaf) && !leaf.endsWith("/mode")),
+/**
+ * Dump leaves the catalog does not list whose value is a number, by kind (the rest are names:
+ * DUMP_TEXT_VALUES, or none the bridge can check), with the range where the repo knows it: the
+ * input index 1..64 (docs/wing-protocol/05-node-tree/io-patch.md), the trim -18..18
+ * (wing-autogain.ts), a PEQ band as an EQ band's. Leaves the catalog lists take its rule instead.
+ */
+const DUMP_NUMBER_RULES: ReadonlyMap<string, (raw: string) => boolean> = new Map<string, (raw: string) => boolean>([
+  ...["in/set/altsrc", "in/set/inv", "in/set/dlyon", "solosafe", "peq/on", "preins/on", "postins/on"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("flag")]),
+  ...["in/conn/in", "in/conn/altin"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("index", 1, 64)]),
+  ["in/set/trim", numberRule("plain", -18, 18)],
+  ...["1", "2", "3"].flatMap((band): [string, (raw: string) => boolean][] => [
+    [`peq/${band}g`, numberRule("plain", -15, 15)],
+    [`peq/${band}f`, numberRule("frequency", 20, 20_000)],
+    [`peq/${band}q`, numberRule("plain", 0.44, 10)],
+  ]),
+  ...["gatesc/f", "dynsc/f", "dynxo/f"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("frequency", 20, 20_000)]),
+  // No range known (bench-test 5.1b): a number as the console writes one.
+  ...["in/set/bal", "in/set/dly", "tapwid", "postins/w", "dynxo/depth", "dynxo/q", "gatesc/q", "dynsc/q"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("plain")]),
 ]);
 
 /**
@@ -360,7 +393,7 @@ const VALUE_RULES: ReadonlyMap<string, (raw: string) => boolean> = (() => {
   for (const leaf of DUMP_LEAVES) {
     const shape = shapeOf(normalizeBridgePath(`/ch/1/${leaf}`));
     const names = DUMP_TEXT_VALUES.get(leaf);
-    rules.set(shape, names ? (raw) => names.includes(raw) : DUMP_NUMBER_LEAVES.has(leaf) ? (raw) => parseDumpNumber(raw) !== null : () => false);
+    rules.set(shape, names ? (raw) => names.includes(raw) : (DUMP_NUMBER_RULES.get(leaf) ?? (() => false)));
   }
   // The catalog's own, where it lists the parameter (its range, its names).
   for (const meta of WING_PARAM_CATALOG) rules.set(shapeOf(normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1"))), catalogValueRule(meta));
@@ -387,6 +420,8 @@ export function isSurelyThere(path: string, value: string): boolean {
 
 /** The value rule of the leaf `path` names when the console surely has it, else null (remembered by path). */
 function rememberedRule(path: string): ((raw: string) => boolean) | null {
+  // No longer path is judged (judgeBulk refuses one first), nor remembered.
+  if (path.length > MAX_JUDGED_PATH) return null;
   const known = surelyThereCache.get(path);
   if (known !== undefined) return known;
   const shape = shapeOf(normalizeBridgePath(path));
@@ -400,14 +435,22 @@ function rememberedRule(path: string): ((raw: string) => boolean) | null {
 const surelyThereCache = new Map<string, ((raw: string) => boolean) | null>();
 const placeableCache = new Map<string, boolean>();
 export const MAX_REMEMBERED_PATHS = 4096;
+/**
+ * A bulk-set sent to a longer address, or naming a longer path (characters), is not judged: one
+ * write nobody can place (the longest real path, `/ch/40/send/MX8/plink`, is 21). Nor is one whose
+ * key has a longer segment (`$` x 13 000 + `send`), whose judging costs time on every key after it.
+ */
+export const MAX_JUDGED_PATH = 256;
+export const MAX_KEY_SEGMENT = 24;
 
 /** How many verdicts on paths are remembered now (tests: the caches stay bounded). */
 export function rememberedPathCount(): number {
   return surelyThereCache.size + placeableCache.size;
 }
 
-/** `cache`'s verdict on `path`, worked out by `judge` if not there yet (all forgotten once full). */
+/** `cache`'s verdict on `path`, worked out by `judge` if not there yet (all forgotten once full); false past MAX_JUDGED_PATH, never remembered. */
 function rememberedVerdict(cache: Map<string, boolean>, path: string, judge: () => boolean): boolean {
+  if (path.length > MAX_JUDGED_PATH) return false;
   const known = cache.get(path);
   if (known !== undefined) return known;
   const verdict = judge();
@@ -496,10 +539,11 @@ const MAX_ALSO_JUDGED = 256;
  * The console's root namespaces, as a bare `GET /` answers them
  * (docs/wing-protocol/05-node-tree/README.md, "Root namespaces").
  */
-const ROOT_NODES: ReadonlySet<string> = new Set([
-  "$stat", "cfg", "$syscfg", "io", "ch", "aux", "bus", "main", "mtx", "dca", "mgrp", "fx", "cards", "play", "rec",
-  "$ctl", "$globals",
-]);
+const ROOT_NODES: ReadonlySet<string> = new Set(
+  ["$stat", "cfg", "$syscfg", "io", "ch", "aux", "bus", "main", "mtx", "dca", "mgrp", "fx", "cards", "play", "rec", "$ctl", "$globals"].map(
+    (name) => normalizeBridgePath(name)[0] as string,
+  ),
+);
 /** Indexed namespaces besides the strips (STRIP_COUNTS): mute groups 1..8, effects 1..16 (same page). */
 const OTHER_INDEXED = new Map([
   ["mgrp", 8],
@@ -509,15 +553,21 @@ const OTHER_INDEXED = new Map([
 /**
  * Whether the console surely has no node at `segments`: a root name the console does not list
  * (`/lg`), or an indexed namespace's child other than an index in range (`/ch/lg`, `/bus/0`): writing
- * there does nothing, so it is not judged (the key is still taken as skipped).
+ * there does nothing, so it is not judged (the key is still taken as skipped). Read as the policy
+ * reads a path (normalizeBridgePath: `/$CH/05` is `/ch/5`), so the two never disagree on a spelling.
  */
 function surelyAbsent(segments: readonly string[]): boolean {
-  const [kind, index] = segments.map((segment) => segment.toLowerCase());
+  const [kind, index] = normalizeBridgePath(segments.slice(0, 2).join("/"));
   if (kind !== undefined && !ROOT_NODES.has(kind)) return true;
   const count = kind === undefined ? undefined : (STRIP_COUNTS.get(kind) ?? OTHER_INDEXED.get(kind));
   if (count === undefined || index === undefined) return false;
-  // `01` may be read as 1: only a name that is no number at all, or a number out of range.
+  // Only a name that is no number at all, or a number out of range.
   return !/^\d+$/.test(index) || Number(index) < 1 || Number(index) > count;
+}
+
+/** surelyAbsent on a path (tests). */
+export function nodeSurelyAbsent(path: string): boolean {
+  return surelyAbsent(path.split("/").filter(Boolean));
 }
 
 /** A context the console may be in: the node's segments from the root, the first `fixed` of them the address's as sent. */
@@ -538,6 +588,8 @@ interface BulkContext {
  */
 function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string[]; alsoJudged: string[]; placeable: boolean } {
   const sent = address.split("/").filter(Boolean);
+  // The node sent to, as the console reads it: `/ch/2/`, `/ch//2` and `//ch/2` are `/ch/2`.
+  const base = `/${sent.join("/")}`;
   let placeable = KNOWN_BRANCHES.has(shapeOf(normalizeBridgePath(address)));
   const paths: string[] = [];
   const alsoJudged = new Set<string>();
@@ -553,7 +605,13 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
     // A quote that does not wrap the whole value, a stray backslash, or a separator outside quotes:
     // the console may split the text elsewhere than the bridge did, and apply pairs it never saw.
     if (!bulkValuePlaceable(value)) placeable = false;
-    const full = joinNodePath(address, path.join("."));
+    const full = joinNodePath(base, path.join("."));
+    // Too long to judge cheaply (MAX_JUDGED_PATH, MAX_KEY_SEGMENT): fail closed, the rest left unjudged.
+    if (full.length > MAX_JUDGED_PATH || key.split(".").some((segment) => segment.length > MAX_KEY_SEGMENT)) {
+      paths.push(full);
+      placeable = false;
+      break;
+    }
     if (!keyPathPlaceable(full)) placeable = false;
     paths.push(full);
     const dots = key.length - key.replace(/^\.+/, "").length;
@@ -577,6 +635,9 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
           if (!surelyAbsent(stand.segments)) add(stand);
         };
         reach({ segments: node.slice(0, -1), fixed: landing.fixed });
+        // Never sure past the root (`kept < 0`). A fail-safe no request reaches: a context popped past
+        // the root always has the node sent to beside it, whose landing is never sure and adds the
+        // same contexts (no difference in 1.2 M random bulk-sets).
         if (kept >= 0 && landing === landings[0] && surelyThere(node.slice(landing.fixed), judged, value)) continue;
         // Skipped: the context kept, reset to the node sent to or to the root, or left wherever the
         // console stopped descending (popped, then any node on the way down).
@@ -612,6 +673,8 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
     const text = String(args[0]?.value);
     if (READ_ARGS.has(text)) return { kind: "read" };
     if (text.includes("=")) {
+      // Sent to an address too long to judge cheaply (MAX_JUDGED_PATH): one write nobody can place.
+      if (address.length > MAX_JUDGED_PATH) return { kind: "write", paths: [address], bulk: true, unresolved: true };
       // A lone "a=b" written to a text parameter (a name) is its value: as a bulk-set it could only
       // reach a child of that leaf, which has none.
       // Not one whose key starts with "." (`..5.fdr=-90`): read as a bulk-set, that pops elsewhere.

@@ -294,6 +294,20 @@ describe("WingBridgeOsc (against the mock console)", () => {
     expect(mock.getParam("/ch/1/send/1/lvl")).to.equal(-20);
   });
 
+  it("refuses a pivot through a `$`-spelt address or key onto a safe strip", async () => {
+    rules = buildSafeRules({ ...emptyBridgeSafes(), ch: [5] }, () => ({ main: null, alt: null }));
+    const before = mock.getParam("/ch/5/fdr");
+    const sent: [string, string][] = [
+      ["/$ch", "1.send.zz=0,5.fdr=-144"],
+      ["/ch", "1.send.zz=0,$5.fdr=-144"],
+      ["/$ch", "2.send.1.lvl=0,.zz=0,5.fdr=-90"],
+    ];
+    for (const [address, text] of sent) appA.send(bridge.port, address, [{ type: "s", value: text }]);
+    await sleep(120);
+    expect(mock.getParam("/ch/5/fdr")).to.equal(before);
+    expect(blocked, blocked.map((b) => b.path).join(" | ")).to.have.length(sent.length);
+  });
+
   it("refuses node-id writes while anything is safe", async () => {
     rules = buildSafeRules({ ...emptyBridgeSafes(), dca: [1] }, () => ({ main: null, alt: null }));
     appA.send(bridge.port, "/#12345678", [{ type: "f", value: 0 }]);
