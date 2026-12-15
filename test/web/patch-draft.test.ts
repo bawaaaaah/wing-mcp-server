@@ -11,7 +11,22 @@
 import { expect } from "chai";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved, unsavedEdits } from "../../web/src/components/unsaved.js";
-import { boxMapEdits, clearSavedPatchDraft, discardWingDrafts, patchDraftStore, patchMapConflict, patchRowsAtMount, presetEdits } from "../../web/src/pages/patch-draft.js";
+import {
+  boxMapEdits,
+  boxSaveRefusal,
+  clearSavedPatchDraft,
+  discardWingDrafts,
+  ownPreset,
+  patchDraftHeld,
+  patchDraftStore,
+  patchMapConflict,
+  patchRowsAtMount,
+  patchRowsFollow,
+  PRESET_NAME_MAX,
+  presetEdits,
+  presetNameChecked,
+} from "../../web/src/pages/patch-draft.js";
+import { withoutBox } from "../../web/src/pages/patch-rows.js";
 import { configDraftStore } from "../../web/src/pages/config-edits.js";
 import { UNSAVED_MARK, wingTabsShown } from "../../web/src/pages/wing-tabs.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
@@ -200,5 +215,122 @@ describe("Patch draft: resumed with the map its rows came from", () => {
     expect(source).to.match(/patchRowsAtMount\(patchDraftStore\.get\(\), stable\)/);
     expect(source).to.match(/Keep my edits/).and.match(/Use the new values/);
     expect(source, "no window.confirm: the app's ConfirmDialog").to.not.match(/window\.confirm/);
+  });
+});
+
+// Fable review of e919178..5d5afe7: a resumed draft whose only edit was an output mode read as
+// untouched until the catalogue arrived (fetched on each mount): the rows were replaced by a map saved
+// elsewhere meanwhile, and the draft dropped, with no conflict note.
+describe("Patch draft: nothing reloaded or dropped before the catalogue is read", () => {
+  const draft = { rows: [row(1)], base: { A: [] } };
+
+  it("rows resumed from a draft are kept while the catalogue is not read, followed once it is", () => {
+    const at = { rowsLoaded: true, dirty: false, sourceKey: "old", savedKey: "new" };
+    expect(patchRowsFollow({ ...at, catalogueReady: false })).to.equal("keep");
+    expect(patchRowsFollow({ ...at, catalogueReady: true })).to.equal("load");
+    // Edited (once the catalogue tells): kept, the conflict note asks.
+    expect(patchRowsFollow({ ...at, dirty: true, catalogueReady: true })).to.equal("keep");
+    // No rows yet: loaded at once; rows without a source: the saved map adopted.
+    expect(patchRowsFollow({ ...at, rowsLoaded: false, catalogueReady: false })).to.equal("load");
+    expect(patchRowsFollow({ ...at, sourceKey: null, catalogueReady: false })).to.equal("adopt");
+    expect(patchRowsFollow({ ...at, sourceKey: "new", catalogueReady: true })).to.equal("keep");
+  });
+
+  it("the draft held is not dropped while the catalogue is not read (or failed)", () => {
+    expect(patchDraftHeld(false, draft.rows, draft.base, false, draft)).to.equal(draft);
+    expect(patchDraftHeld(false, draft.rows, draft.base, true, draft)).to.equal(null);
+    const edited = [row(2)];
+    expect(patchDraftHeld(true, edited, draft.base, false, draft)).to.deep.equal({ rows: edited, base: draft.base });
+    expect(patchDraftHeld(true, draft.rows, draft.base, true, draft), "the same draft, not a new one").to.equal(draft);
+    expect(patchDraftHeld(false, null, undefined, false, null)).to.equal(null);
+  });
+});
+
+// Fable review: Save boxes refused (409) with a map in the answer that compares as the rows' own (a
+// stored map the server cannot read as boxes is refused as changed whatever is sent): no conflict note
+// appeared, the focus went to it, and nothing was said.
+describe("Patch tab: a refused Save boxes is always said", () => {
+  const key = (map: unknown) => JSON.stringify(map);
+  const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
+  const BROKEN = { A: "not boxes" };
+
+  it("by the conflict note when the map in force differs from the rows' source, else by a note of its own", () => {
+    expect(boxSaveRefusal({ boxMap: MAP }, true, key(BROKEN), key)).to.equal("conflict-note");
+    expect(boxSaveRefusal({ boxMap: BROKEN }, true, key(BROKEN), key)).to.equal("fallback");
+    expect(boxSaveRefusal({}, true, key(MAP), key)).to.equal("fallback");
+  });
+
+  it("end to end: a stored map the server cannot read, sent back as expected, is a 409 the note would not show", async () => {
+    const { WingPlugin } = await import("../../src/plugins/wing/wing-plugin.js");
+    const { EventBus } = await import("../../src/core/event-bus.js");
+    const { ConfigConflictError } = await import("../../src/core/plugin.js");
+    const plugin = new WingPlugin({ get: () => ({ host: "", bridgeBindAddress: "127.0.0.1" }), set: async () => undefined }, new EventBus());
+    const [warn, error] = [console.warn, console.error];
+    console.warn = console.error = () => undefined;
+    await plugin.start();
+    try {
+      // What the server holds, as it would answer it in the 409 (the stored map, unread as boxes).
+      const internals = plugin as unknown as { config: Record<string, unknown> };
+      internals.config = { ...internals.config, boxMap: BROKEN };
+      const err = await plugin.patchConfig(boxMapEdits(MAP, BROKEN)).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).to.be.instanceOf(ConfigConflictError);
+      const refused = Object.fromEntries((err as InstanceType<typeof ConfigConflictError>).conflicts.map((c) => [c.path.join("."), c.actual]));
+      expect(boxSaveRefusal(refused, true, key(BROKEN), key)).to.equal("fallback");
+    } finally {
+      await plugin.stop();
+      console.warn = warn;
+      console.error = error;
+    }
+  });
+});
+
+// Fable review: presets were looked up with presets[name]: "toString" or "constructor" found
+// Object.prototype's, asked "Replace?" for a preset that does not exist and sent a function as `expect`.
+describe("Patch tab: presets by name", () => {
+  const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
+
+  it("finds a preset of its own only", () => {
+    const presets: Record<string, unknown> = { Hall: MAP };
+    for (const name of ["toString", "constructor", "hasOwnProperty", "__proto__", "valueOf"]) expect(ownPreset(presets, name), name).to.equal(undefined);
+    expect(ownPreset(presets, "Hall")).to.equal(MAP);
+    expect(ownPreset({ toString: MAP } as Record<string, unknown>, "toString")).to.equal(MAP);
+    // What Save as preset sends for a new "toString": expect none, not a function.
+    expect(presetEdits("toString", MAP, ownPreset(presets, "toString"))).to.deep.equal([{ path: ["boxPresets", "toString"], value: MAP, expect: null }]);
+  });
+
+  // "A" and " A " were two presets; 61 to 64 characters got the server's "Invalid key in record".
+  it("a name is saved trimmed, and one over 60 characters is refused in plain words", () => {
+    expect(presetNameChecked("  Hall  ")).to.deep.equal({ name: "Hall" });
+    expect(presetNameChecked("   ")).to.deep.equal({ problem: "Give the setup a name first." });
+    expect(presetNameChecked(` ${"x".repeat(60)} `)).to.deep.equal({ name: "x".repeat(60) });
+    expect(presetNameChecked("x".repeat(61))).to.deep.equal({ problem: "A preset's name is at most 60 characters (this one has 61)." });
+    expect(PRESET_NAME_MAX).to.equal(60);
+  });
+});
+
+// Fable review: Remove (and Save as preset) used the rows of the click after their dialog was
+// answered: an edit made meanwhile (ranges tidied once the catalogue came, the saved map reloaded) was
+// lost, or a row already gone removed again.
+describe("Patch tab: removing a box from the rows as they are now", () => {
+  const box = (id: number, device: string, via = "") => ({ ...row(id), device, via });
+
+  it("works on the rows given, keeps what changed meanwhile, unplugs what hung under it", () => {
+    const hub = box(1, "HUB4");
+    const dl = box(2, "DL8", "HUB4");
+    const other = box(3, "SD8");
+    // Opened on [hub, dl, other]; meanwhile `other` was edited.
+    const now = [hub, dl, { ...other, first: 9, last: 16 }];
+    const done = withoutBox(now, hub.id);
+    expect(done?.next.map((r) => [r.device, r.via, r.first])).to.deep.equal([
+      ["DL8", "", 1],
+      ["SD8", "", 9],
+    ]);
+    expect(done?.removed.device).to.equal("HUB4");
+    expect(done?.index).to.equal(0);
+    // Already gone meanwhile: nothing removed.
+    expect(withoutBox([dl, other], hub.id)).to.equal(null);
   });
 });

@@ -74,3 +74,55 @@ export function boxMapEdits(map: unknown, base: unknown): PatchTabEdit[] {
 export function presetEdits(name: string, map: unknown, shown: unknown): PatchTabEdit[] {
   return [{ path: ["boxPresets", name], value: map, expect: shown ?? null }];
 }
+
+/**
+ * What the Patch tab's rows do when the saved map (`savedKey`) or the catalogue changes: "load" them
+ * from the saved map (none yet; or untouched while the map they came from was replaced elsewhere),
+ * "adopt" the saved map as their source (rows from a draft, no source known), else "keep". Rows
+ * resumed from a draft are not replaced before the catalogue is read (`catalogueReady`, or it failed):
+ * until then an edit only it tells apart (an output mode) does not make them dirty, and the draft
+ * would be lost without the conflict note.
+ */
+export function patchRowsFollow(s: { rowsLoaded: boolean; dirty: boolean; sourceKey: string | null; savedKey: string; catalogueReady: boolean }): "load" | "adopt" | "keep" {
+  if (!s.rowsLoaded) return "load";
+  if (s.sourceKey === null) return "adopt";
+  if (!s.dirty && s.catalogueReady && s.sourceKey !== s.savedKey) return "load";
+  return "keep";
+}
+
+/**
+ * What the draft store holds once the tab rendered: its rows and their base while they differ from the
+ * map they came from; none once they do not, but only once the catalogue is read (see patchRowsFollow):
+ * before, the draft held (`held`) stays.
+ */
+export function patchDraftHeld(dirty: boolean, rows: BoxRow[] | null, base: unknown, catalogueReady: boolean, held: PatchDraft | null): PatchDraft | null {
+  if (dirty && rows !== null) return held !== null && held.rows === rows && held.base === base ? held : { rows, base };
+  return catalogueReady ? null : held;
+}
+
+/**
+ * How a 409 on "Save boxes" is said: by the conflict note (the map in force, from the answer, differs
+ * from the one the rows came from, `sourceKey`), else by a note of its own ("fallback"): no map in the
+ * answer, or one that compares as the rows' own (a stored map the server cannot read as boxes is
+ * refused as changed whatever is sent). Never silently.
+ */
+export function boxSaveRefusal(refused: Record<string, unknown>, dirty: boolean, sourceKey: string | null, stableKey: (map: unknown) => string): "conflict-note" | "fallback" {
+  if (!Object.hasOwn(refused, "boxMap")) return "fallback";
+  return patchMapConflict(dirty, sourceKey, stableKey(refused.boxMap ?? {})) ? "conflict-note" : "fallback";
+}
+
+/** A preset by name, its own only: "toString" or "constructor" is no preset of an object's prototype. */
+export function ownPreset<T>(presets: Record<string, T>, name: string): T | undefined {
+  return Object.hasOwn(presets, name) ? presets[name] : undefined;
+}
+
+/** A preset's name, at most (the server's bound). */
+export const PRESET_NAME_MAX = 60;
+
+/** The name a preset is saved under (typed, spaces around it dropped), or why it cannot be. */
+export function presetNameChecked(typed: string): { name: string } | { problem: string } {
+  const name = typed.trim();
+  if (!name) return { problem: "Give the setup a name first." };
+  if (name.length > PRESET_NAME_MAX) return { problem: `A preset's name is at most ${PRESET_NAME_MAX} characters (this one has ${name.length}).` };
+  return { name };
+}
