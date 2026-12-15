@@ -92,12 +92,17 @@ function getPluginIdParam(req: Request): string {
   return Array.isArray(id) ? id[0] : id;
 }
 
-/** MCP_PASSKEY_ORIGINS: comma-separated further origins allowed to run a passkey ceremony. */
-function passkeyOriginsFromEnv(): string[] {
-  return (process.env.MCP_PASSKEY_ORIGINS ?? "")
+/**
+ * The origins allowed to run a passkey ceremony besides the server's own: the Vite dev server
+ * outside production only (NODE_ENV=production, as the Docker image sets, leaves it out: a page on
+ * that port is not this dashboard there), then MCP_PASSKEY_ORIGINS, comma-separated.
+ */
+export function passkeyExtraOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const listed = (env.MCP_PASSKEY_ORIGINS ?? "")
     .split(",")
     .map((origin) => origin.trim())
     .filter((origin) => origin !== "");
+  return env.NODE_ENV === "production" ? listed : [VITE_DEV_ORIGIN, ...listed];
 }
 
 // The main HTTP/MCP gateway: hosts the Streamable HTTP MCP transport, the
@@ -131,9 +136,9 @@ export class McpGatewayServer {
     this.publicUrl = opts.publicUrl ?? new URL("http://localhost:" + opts.port);
     this.passkeys = new PasskeyService(opts.configStore, this.publicUrl, {
       listeningPort: opts.port,
-      // Explicit, never derived from a request: the Vite dev server, plus whatever the operator lists
-      // (e.g. a Docker host port that differs from PORT).
-      extraOrigins: [VITE_DEV_ORIGIN, ...passkeyOriginsFromEnv()],
+      // Explicit, never derived from a request: the Vite dev server outside production, plus whatever
+      // the operator lists (e.g. a Docker host port that differs from PORT).
+      extraOrigins: passkeyExtraOrigins(),
     });
     this.auth = createAuthMiddleware(opts.authToken, {
       isValidSessionToken: (candidate) => this.passkeys.isValidSession(candidate),
@@ -171,9 +176,10 @@ export class McpGatewayServer {
     const app = express();
 
     // Nothing this server serves has any business being embedded in someone else's page, and one
-    // page in particular must never be: /oauth/approve grants a client access with a single click
-    // (or one passkey touch), shows only the client's self-chosen name, and hands back the master
-    // auth token. Framed and overlaid, that is a one-click account takeover. Applied app-wide
+    // page in particular must never be: /oauth/approve gives an MCP client tokens of its own after
+    // one passkey touch (or the auth token typed in). Framed and overlaid by a page that hides the
+    // client's name and redirect target, that touch approves a client the user never meant to
+    // connect. The dashboard's own pages hold the auth token or a session. Applied app-wide
     // rather than on that route alone because the exception would be the surprising part, and
     // because the OAuth router mounts on this same app.
     app.use((_req, res, next) => {

@@ -9,8 +9,8 @@ import path from "node:path";
 import { z } from "zod";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
-import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
-import { PasskeyService } from "../../src/core/passkeys.js";
+import { McpGatewayServer, passkeyExtraOrigins } from "../../src/core/mcp-gateway-server.js";
+import { PasskeyService, VITE_DEV_ORIGIN } from "../../src/core/passkeys.js";
 import type { McpPlugin, PluginHealth } from "../../src/core/plugin.js";
 
 class FakePlugin implements McpPlugin {
@@ -231,5 +231,22 @@ describe("McpGatewayServer.stop()", () => {
     expect(pluginStops).to.equal(1);
     await server.waitUntilStop();
     expect(logged.flat().map(String).join(" ")).to.include("disk gone");
+  });
+});
+
+describe("passkeyExtraOrigins", () => {
+  it("allows the Vite dev server outside production only", () => {
+    expect(passkeyExtraOrigins({})).to.deep.equal([VITE_DEV_ORIGIN]);
+    expect(passkeyExtraOrigins({ NODE_ENV: "development" })).to.deep.equal([VITE_DEV_ORIGIN]);
+    expect(passkeyExtraOrigins({ NODE_ENV: "production" })).to.deep.equal([]);
+  });
+
+  it("adds MCP_PASSKEY_ORIGINS in every mode, trimmed, empty entries dropped", () => {
+    const listed = " https://wing.example , ,http://localhost:8080";
+    expect(passkeyExtraOrigins({ NODE_ENV: "production", MCP_PASSKEY_ORIGINS: listed })).to.deep.equal([
+      "https://wing.example",
+      "http://localhost:8080",
+    ]);
+    expect(passkeyExtraOrigins({ MCP_PASSKEY_ORIGINS: listed })).to.deep.equal([VITE_DEV_ORIGIN, "https://wing.example", "http://localhost:8080"]);
   });
 });

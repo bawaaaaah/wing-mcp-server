@@ -145,6 +145,7 @@ for every user on the machine. Use `MCP_AUTH_TOKEN` in the environment or an env
 | `MCP_CONFIG_PATH` | `./data/config.json` | Where server state is persisted (token, public URL, console settings, passkeys). |
 | `MCP_DASHBOARD_DIST` | *(auto)* | Where the compiled dashboard lives. Leave unset — it is found relative to the installed package. |
 | `PUBLIC_URL` | `http://localhost:$PORT` | Externally-reachable base URL. Also the OAuth issuer. Persisted on first use. |
+| `MCP_PASSKEY_ORIGINS` | *(empty)* | Comma-separated further origins allowed to register or use a passkey (e.g. a remapped Docker port). The Vite dev server (`http://localhost:5173`) is allowed too, unless `NODE_ENV` is `production`. |
 | `MCP_HTTP_ENABLED` | `true` | Serve the dashboard, the REST API and `/mcp`. Re-read on every boot, like the hardening variables — never persisted. |
 | `MCP_STDIO_ENABLED` | `false` | Also serve MCP over stdin/stdout, for a client that spawns this process itself. Re-read on every boot. |
 | `WING_HOST` | *(empty)* | Console IP or hostname. |
