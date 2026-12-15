@@ -1,4 +1,5 @@
 import net from "node:net";
+import os from "node:os";
 import { domainToASCII } from "node:url";
 import { z } from "zod";
 import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
@@ -342,13 +343,55 @@ function canonicalHost(host: string): string {
     name = `${Math.floor(hi / 256)}.${hi % 256}.${Math.floor(lo / 256)}.${lo % 256}`;
   }
   name = legacyIPv4(name) ?? name;
-  return LOCAL_HOSTS.has(name) ? LOOPBACK : name;
+  return LOCAL_HOSTS.has(name) || name.endsWith(".localhost") ? LOOPBACK : name;
 }
 
-/** `host` reaches this machine: canonicalHost's LOOPBACK or any address of 127/8 (each octet 0..255). */
+/** What "this machine" is besides loopback: its interface addresses and host name. */
+export interface MachineIdentity {
+  addresses(): readonly string[];
+  hostname(): string;
+}
+
+/** Read from the OS at each check (an address may come and go): no DNS lookup. */
+const OS_MACHINE: MachineIdentity = {
+  addresses: () =>
+    Object.values(os.networkInterfaces())
+      .flatMap((list) => list ?? [])
+      .map((i) => i.address),
+  hostname: () => os.hostname(),
+};
+
+let machine: MachineIdentity = OS_MACHINE;
+
+/** Replaces how this machine is known (tests); null: back to the OS's own. */
+export function setMachineIdentity(identity: MachineIdentity | null): void {
+  machine = identity ?? OS_MACHINE;
+}
+
+/** This machine's own names, canonical: its addresses (an IPv6 zone dropped) and its host name, full and short. */
+function machineNames(): Set<string> {
+  const names = new Set<string>();
+  for (const address of machine.addresses()) names.add(canonicalHost(address.replace(/%.*$/, "")));
+  const hostname = machine.hostname().trim();
+  if (hostname) {
+    const full = canonicalHost(hostname);
+    names.add(full);
+    const short = full.split(".")[0];
+    if (short && !net.isIP(full)) names.add(short);
+  }
+  return names;
+}
+
+/**
+ * `host` reaches this machine: canonicalHost's LOOPBACK (localhost, *.localhost, ::1, the unspecified
+ * addresses...), any address of 127/8 (each octet 0..255), one of this machine's interface addresses,
+ * or its host name (full or short). By name only, never resolved: a name that merely resolves to this
+ * machine (an /etc/hosts alias, a DNS record) is not recognised.
+ */
 function isThisMachine(host: string): boolean {
   const name = canonicalHost(host);
-  return name === LOOPBACK || (net.isIPv4(name) && name.startsWith("127."));
+  if (name === LOOPBACK || (net.isIPv4(name) && name.startsWith("127."))) return true;
+  return name !== "" && machineNames().has(name);
 }
 
 /**
@@ -356,7 +399,9 @@ function isThisMachine(host: string): boolean {
  * pushed back as an operator move of the "other" console. Hosts are compared as canonicalHost reads
  * them: trimmed, case-insensitively, ignoring a trailing dot, an IPv6 or legacy IPv4 spelling
  * ("127.1", "0x7f.1", "::ffff:7f00:1", leading zeros ignored) as its address; every address of this
- * machine (all of 127/8, localhost, ::1, and the unspecified 0.0.0.0 and ::) is one host. Two
+ * machine (all of 127/8, localhost and its aliases, *.localhost, ::1, the unspecified 0.0.0.0 and ::,
+ * this machine's interface addresses and host name: isThisMachine) is one host. A name that only
+ * resolves to this machine is not known as such: nothing is resolved here. Two
  * sockets on 127.0.0.1:p and 127.0.0.2:p can coexist (Linux), but a simulator or relay bound to the
  * wildcard answers on both: refused (fail closed). The ports must match too, so two simulators on
  * one machine (127.0.0.1:2223 and localhost:2224) are two consoles. Null when fine. `inUse` (the
@@ -433,7 +478,18 @@ export function syncTurnedOff(config: WingConfig): WingSyncConfig {
   return { ...(config.sync ?? defaultSyncConfig()), enabled: false };
 }
 
-const LOCAL_HOSTS = new Set(["localhost", "localhost.localdomain", "127.0.0.1", "::1", "0.0.0.0", "::"]);
+const LOCAL_HOSTS = new Set([
+  "localhost",
+  "localhost.localdomain",
+  "localhost6",
+  "localhost6.localdomain6",
+  "ip6-localhost",
+  "ip6-loopback",
+  "127.0.0.1",
+  "::1",
+  "0.0.0.0",
+  "::",
+]);
 
 export const WingConfigSchema = z
   .object({
