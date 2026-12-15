@@ -442,9 +442,16 @@ export function WingPatchTab(): JSX.Element {
    */
   async function saveEdits(mutation: typeof saveBoxes, edits: PatchTabEdit[]): Promise<Record<string, unknown>> {
     // Who a token set in another tab stands for is not known yet: nothing goes out with it.
-    if (signInUnconfirmed()) throw new Error(`Not saved: ${SIGN_IN_CHECKING} Try again in a moment.`);
-    // One save at a time (box map and presets share the same file): a second waits for the first.
-    const run = saveChain.then(() => mutation.mutateAsync(edits));
+    const refuseWhileChecking = (): void => {
+      if (signInUnconfirmed()) throw new Error(`Not saved: ${SIGN_IN_CHECKING} Try again in a moment.`);
+    };
+    refuseWhileChecking();
+    // One save at a time (box map and presets share the same file): a second waits for the first. It
+    // goes out when its turn comes, with the token set then: asked again at that moment.
+    const run = saveChain.then(() => {
+      refuseWhileChecking();
+      return mutation.mutateAsync(edits);
+    });
     saveChain = run.then(
       () => undefined,
       () => undefined,

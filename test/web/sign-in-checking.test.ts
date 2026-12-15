@@ -239,6 +239,49 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       expect(p.container.textContent).to.include("Not saved: Checking the sign-in… Try again in a moment.");
     });
 
+    // Fable review of d110e4e..e389a7d: signInUnconfirmed() was read when the save was asked, but a
+    // save queued behind another (saveChain) went out later, with whatever token was set by then.
+    it("Patch: a save queued behind another is refused when its turn comes while the sign-in is checked", async () => {
+      const { WingPatchTab } = await loadDashboard<{ WingPatchTab: Component }>("pages/WingPatchTab.js");
+      const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+      // The tab mounted again (another tab looked at, then back) while its first save is on its way:
+      // the saves are queued page-wide (saveChain), so the new mount's waits behind it.
+      function Tab({ visit }: { visit: number }): unknown {
+        return React.createElement(WingPatchTab, { key: visit });
+      }
+      const never = new Promise<unknown>(() => undefined);
+      let answerFirst: (value: unknown) => void = () => undefined;
+      const p = await mountPage(Tab, { visit: 1 }, {
+        seed: [[["plugin-config", "wing"], { config: { boxMap: { A: [{ range: [1, 8], device: "DL16" }] }, boxPresets: {} } }]],
+        answer: (path, init) => {
+          if (path.endsWith("/io/boxmap/models")) return { models: [] };
+          if (path.endsWith("/link-status")) return never;
+          if (path.endsWith("/config") && init.method === "PATCH") return new Promise((resolve) => (answerFirst = resolve));
+          return undefined;
+        },
+      });
+      mounted = p;
+      await p.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      const name = p.byLabel("Name of DL16") as FakeElement;
+      await p.type(name, "Stage left");
+      await p.leave(name);
+      await p.click(p.byText("Save boxes").find((e) => e.tagName === "BUTTON") as FakeElement, 30);
+      await p.setProps({ visit: 2 });
+      await p.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      const again = p.byLabel("Name of Stage left") as FakeElement;
+      await p.type(again, "Stage right");
+      await p.leave(again);
+      await p.click(p.byText("Save boxes").find((e) => e.tagName === "BUTTON") as FakeElement, 30);
+      expect(p.requests.filter((r) => r.method === "PATCH"), "the first sent, the second queued").to.have.length(1);
+      await p.act(() => anotherTabSignsIn());
+      await p.act(async () => {
+        answerFirst({ config: { boxMap: { A: [{ range: [1, 8], device: "Stage left" }] }, boxPresets: {} } });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      expect(p.requests.filter((r) => r.method === "PATCH"), "the queued one not sent").to.have.length(1);
+      expect(p.container.textContent).to.include("Not saved: Checking the sign-in… Try again in a moment.");
+    });
+
     it("Tools: Save aria-disabled with the line, and a press sends nothing", async () => {
       const { ToolsPage } = await loadDashboard<{ ToolsPage: Component }>("pages/ToolsPage.js");
       const catalogue = {
