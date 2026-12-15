@@ -472,8 +472,14 @@ function TablesSection({ status }: { status: BridgeStatus }) {
                           <small className={state.kind === "unreachable" ? "error" : undefined}>{state.detail}</small>
                         </>
                       )}
+                      {state.also && (
+                        <>
+                          {" "}
+                          <small className="error">· {state.also}</small>
+                        </>
+                      )}
                       {/* The space outside the small: these are inline-blocks, whose own leading space is dropped. */}
-                      {state.kind === "unreachable" && side.oscLastAnswerAt !== null && (
+                      {(state.kind === "unreachable" || state.also) && side.oscLastAnswerAt !== null && (
                         <>
                           {" "}
                           <small>· last OSC answer {time(side.oscLastAnswerAt)}</small>

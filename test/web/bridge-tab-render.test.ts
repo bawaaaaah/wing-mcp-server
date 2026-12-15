@@ -49,4 +49,25 @@ describe("Bridge tab at rest", () => {
     const text = html.replace(/<[^>]+>/g, "");
     expect(text).to.match(/no answer to OSC · last OSC answer /);
   });
+  it("says both faults when console B's native link fails and it does not answer OSC either", async () => {
+    const html = await render(
+      serverStatus((s) => ({
+        ...s,
+        enabled: true,
+        consoles: {
+          ...s.consoles,
+          B: {
+            ...s.consoles.B,
+            configured: true,
+            host: "10.0.0.2",
+            oscReachable: "unreachable",
+            oscLastAnswerAt: null,
+            native: { configured: true, endpoint: "10.0.0.2:2222", upstream: "connecting", sessions: 1, map: { nodes: 0 } as never, lastError: "connect ECONNREFUSED", notice: null },
+          },
+        },
+      })),
+    );
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).to.match(/Unreachable connect ECONNREFUSED · no answer to OSC either/);
+  });
 });

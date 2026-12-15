@@ -96,20 +96,40 @@ export function consoleNotice(status: { consoles: Record<Table, TableSide> }, id
 
 export type ConsoleStateKind = "unset" | "reachable" | "connecting" | "unreachable" | "idle";
 
+export interface ConsoleState {
+  kind: ConsoleStateKind;
+  text: string;
+  detail: string;
+  /**
+   * The other fault, when two are known: the native link's state is the primary one (a failing link
+   * refuses the tablets routed there; OSC apps are never refused for a console that does not answer),
+   * and the server's OSC client getting no answer is said here. Absent with one fault or none.
+   */
+  also?: string;
+}
+
 /**
  * Where a console stands, from what the status exposes: no address; its native link up
  * (reachable); not answering the server's OSC client, or its native link failing (unreachable);
  * the native link coming up (connecting); answering OSC with no native app on it (reachable); or
- * not known yet (idle: no native app uses it and it has not answered yet — not a fault).
+ * not known yet (idle: no native app uses it and it has not answered yet — not a fault). With the
+ * native link's state known and no answer to OSC, both are said (`also`).
  */
-export function consoleState(status: { consoles: Record<Table, TableSide> }, id: Table): { kind: ConsoleStateKind; text: string; detail: string } {
+export function consoleState(status: { consoles: Record<Table, TableSide> }, id: Table): ConsoleState {
   const side = status.consoles[id];
   if (!side.configured) return { kind: "unset", text: "Not set", detail: id === "B" ? "no address (Sync tab)" : "no address" };
   const native = side.native;
+  const oscDown = side.oscReachable === "unreachable";
   // A live link wins: a lastError left over from an earlier failure is history, not the state.
-  if (native?.upstream === "connected") return { kind: "reachable", text: "Reachable", detail: native.map.nodes > 0 ? `${native.map.nodes} nodes mapped` : "" };
-  if (native?.lastError) return { kind: "unreachable", text: "Unreachable", detail: cleanDetail(native.lastError) };
-  if (side.oscReachable === "unreachable") return { kind: "unreachable", text: "Unreachable", detail: "no answer to OSC" };
+  if (native?.upstream === "connected") {
+    const up: ConsoleState = { kind: "reachable", text: "Reachable", detail: native.map.nodes > 0 ? `${native.map.nodes} nodes mapped` : "" };
+    return oscDown ? { ...up, also: "no answer to OSC" } : up;
+  }
+  if (native?.lastError) {
+    const down: ConsoleState = { kind: "unreachable", text: "Unreachable", detail: cleanDetail(native.lastError) };
+    return oscDown ? { ...down, also: "no answer to OSC either" } : down;
+  }
+  if (oscDown) return { kind: "unreachable", text: "Unreachable", detail: "no answer to OSC" };
   if (native?.upstream === "connecting") return { kind: "connecting", text: "Connecting…", detail: "" };
   const noApp = native && native.sessions > 0 ? "" : "no native app connected";
   if (side.oscReachable === "reachable") return { kind: "reachable", text: "Reachable", detail: noApp };

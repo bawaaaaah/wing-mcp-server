@@ -76,6 +76,32 @@ describe("bridge tables (two consoles)", () => {
     expect(unreachableNote(mk("unreachable"), "B", 1)).to.equal("Console B is not answering now (no answer to OSC): this app will be refused until it does.");
   });
 
+  it("shows both faults when the native link fails and OSC does not answer: the native one first (it refuses the tablets)", () => {
+    const mk = (oscReachable: "reachable" | "unreachable" | "unknown", extra: Record<string, unknown> = {}) =>
+      ({ consoles: { A: side("10.0.0.1", "reachable"), B: { ...side("10.0.0.2", oscReachable), ...extra } } }) as never;
+    // Native link failing and no OSC answer: both said, the native error as the state's detail.
+    expect(consoleState(mk("unreachable", { native: native("connecting", { lastError: "ECONNREFUSED" }) }), "B")).to.deep.equal({
+      kind: "unreachable",
+      text: "Unreachable",
+      detail: "ECONNREFUSED",
+      also: "no answer to OSC either",
+    });
+    // Native link up, OSC silent: reachable for the tablets, the OSC fault still said.
+    expect(consoleState(mk("unreachable", { native: native("connected") }), "B")).to.deep.equal({
+      kind: "reachable",
+      text: "Reachable",
+      detail: "12 nodes mapped",
+      also: "no answer to OSC",
+    });
+    // One fault only: nothing else said.
+    expect(consoleState(mk("reachable", { native: native("connecting", { lastError: "ECONNREFUSED" }) }), "B")).to.not.have.property("also");
+    expect(consoleState(mk("unknown", { native: native("connected") }), "B")).to.not.have.property("also");
+    expect(consoleState(mk("unreachable"), "B")).to.not.have.property("also");
+    // The routing banner keeps reading the primary state.
+    const routed = { ...(mk("unreachable", { native: native("connected") }) as object), defaultConsole: "B" as const, profiles: [] };
+    expect(routingProblems(routed as never)).to.deep.equal([]);
+  });
+
   it("flags a profile or the default routed to a console that is unset or down", () => {
     const status = {
       consoles: { A: { ...side("10.0.0.1"), native: native("connected") }, B: side("") },
