@@ -545,7 +545,7 @@ while True:
       }) as BridgeSettings;
 
     const fakeClient = (get: (path: string) => Promise<unknown>) =>
-      Object.assign(new EventEmitter(), { get, subscribe: () => Object.assign(new EventEmitter(), { close() {} }) }) as never;
+      Object.assign(new EventEmitter(), { get, getLastActivityAt: () => null, subscribe: () => Object.assign(new EventEmitter(), { close() {} }) }) as never;
 
     const leaf = (path: string) => ({ kind: "leaf", value: path.endsWith("/grp") ? "A" : path.endsWith("altgrp") ? "OFF" : 7 });
 
