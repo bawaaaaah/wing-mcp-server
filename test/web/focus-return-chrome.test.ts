@@ -8,30 +8,11 @@
 // rememberFocus stopped there. The control was disabled a moment later (what the answer started), then
 // its row removed: the focus fell to <body> (a mic's Delete, an OAuth client's Revoke).
 //
-// Skipped when no Chromium can be started (none installed for this Playwright). Another build can be
-// named with PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH.
+// Skipped, saying why, when no Chromium can be started (chrome.ts: Playwright's own build, then
+// PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, then one under /opt/pw-browsers); REQUIRE_CHROME=1 fails instead.
 
 import { expect } from "chai";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const load = <T>(...segments: string[]): Promise<T> => import(segments.join("/")) as Promise<T>;
-
-interface PageLike {
-  setContent(html: string): Promise<void>;
-  focus(selector: string): Promise<void>;
-  keyboard: { press(key: string): Promise<void> };
-  waitForTimeout(ms: number): Promise<void>;
-  evaluate<T>(fn: string): Promise<T>;
-}
-interface BrowserLike {
-  newPage(): Promise<PageLike>;
-  close(): Promise<void>;
-}
-interface Launcher {
-  launch(options?: { executablePath?: string }): Promise<BrowserLike>;
-}
+import { bundle, chromeOrSkip, type BrowserLike, type PageLike } from "./chrome.js";
 
 /** The harness: a section of rows, each with a Delete that asks first, as the dashboard's cards do. */
 function harness(script: string): string {
@@ -68,7 +49,7 @@ function harness(script: string): string {
     // What the answer starts: the control disabled a moment later (a mutation's isPending, rendered
     // after the frame), then its row gone once the server answered.
     setTimeout(() => { button.disabled = true; }, 60);
-    setTimeout(() => { button.closest(".row").remove(); }, 300);
+    setTimeout(() => { button.closest(".row").remove(); }, 700);
   }
   document.getElementById("cancel").addEventListener("click", () => settle(false));
   document.getElementById("yes").addEventListener("click", () => settle(true));
@@ -80,46 +61,26 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
   this.timeout(60_000);
   let browser: BrowserLike | null = null;
   let script = "";
+  const pages: PageLike[] = [];
 
   before(async function () {
-    let chromium: Launcher;
-    try {
-      ({ chromium } = await load<{ chromium: Launcher }>("playwright"));
-    } catch {
-      this.skip();
-      return;
-    }
-    try {
-      browser = await chromium.launch();
-    } catch {
-      const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-      try {
-        browser = executablePath ? await chromium.launch({ executablePath }) : null;
-      } catch {
-        browser = null;
-      }
-    }
-    if (!browser) {
-      this.skip();
-      return;
-    }
-    const esbuild = await load<{ build(options: object): Promise<{ outputFiles: { text: string }[] }> }>("esbuild");
-    const built = await esbuild.build({
-      entryPoints: [path.join(here, "..", "..", "web", "src", "components", "focus-return.ts")],
-      bundle: true,
-      format: "iife",
-      globalName: "FocusReturn",
-      write: false,
-      target: "es2022",
-    });
-    script = (built.outputFiles[0]?.text ?? "").replaceAll("</script", "<\\/script");
+    browser = await chromeOrSkip(this);
+    script = await bundle({ entry: "components/focus-return.ts", globalName: "FocusReturn" });
+  });
+  afterEach(async () => {
+    for (const page of pages.splice(0)) await page.close();
   });
   after(async () => {
     await browser?.close();
   });
 
-  async function confirmDelete(): Promise<PageLike> {
+  async function newPage(): Promise<PageLike> {
     const page = await (browser as BrowserLike).newPage();
+    pages.push(page);
+    return page;
+  }
+  async function confirmDelete(): Promise<PageLike> {
+    const page = await newPage();
     await page.setContent(harness(script));
     await page.focus("#delete-a");
     await page.keyboard.press("Enter");
@@ -132,16 +93,16 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
 
   it("confirm, then the control disabled, then its row removed: the focus is held by the section, never <body>", async () => {
     const page = await confirmDelete();
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(300);
     expect(await active(page), "the control disabled: held by its section").to.equal("mics");
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(800);
     expect(await active(page), "its row gone: still the section").to.equal("mics");
     expect(await page.evaluate<string | null>("document.getElementById('mics').getAttribute('aria-label')"), "named for a screen reader").to.equal("Measurement mics");
   });
 
   it("the section is focusable for that moment only: its tabindex goes once the focus leaves it", async () => {
     const page = await confirmDelete();
-    await page.waitForTimeout(550);
+    await page.waitForTimeout(1100);
     expect(await active(page)).to.equal("mics");
     await page.focus("#delete-b");
     expect(await page.evaluate<boolean>("document.getElementById('mics').hasAttribute('tabindex')")).to.equal(false);
@@ -150,7 +111,7 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
 
   it("the window loses the focus while the section holds it (Alt-Tab): the section keeps its tabindex, the focus stays on it", async () => {
     const page = await confirmDelete();
-    await page.waitForTimeout(550);
+    await page.waitForTimeout(1100);
     expect(await active(page)).to.equal("mics");
     // What the browser fires when the window (the tab) loses the focus: a blur on the focused element,
     // which stays the document's activeElement.
@@ -165,7 +126,7 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
   });
 
   it("Cancel: the focus is back on the control", async () => {
-    const page = await (browser as BrowserLike).newPage();
+    const page = await newPage();
     await page.setContent(harness(script));
     await page.focus("#delete-a");
     await page.keyboard.press("Enter");

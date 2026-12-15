@@ -145,11 +145,8 @@ describe("another operator signs in: what the one before left", () => {
 
   it("every page is in it: the Wing page, and the app's routes (the Tools page's choices, a passkey's name)", async () => {
     const { OwnerScoped } = await loadDashboard<{ OwnerScoped: Component }>("auth/OwnerScoped.js");
-    // Once, by the app's routes: the Wing page is not keyed a second time (its own OwnerScoped was
-    // redundant, review of 6e471ee..c543a94).
-    const fs = await import("node:fs");
-    const wingPage = fs.readFileSync(new URL("../../web/src/pages/WingPage.tsx", import.meta.url), "utf8");
-    expect(wingPage).to.not.match(/<OwnerScoped>/);
+    // Once, by the app's routes, around every page (the Wing page's own OwnerScoped was redundant,
+    // review of 6e471ee..c543a94: what the tree holds is checked here, not the source's text).
     const { App } = await loadDashboard<{ App: () => unknown }>("App.js");
     const { Routes } = (await import(["react-router-dom"].join(""))) as { Routes: unknown };
     // App's tree: TokenGate > Layout > OwnerScoped > Routes.
@@ -283,6 +280,28 @@ describe("another operator signs in: what the one before left", () => {
       });
       expect(verified).to.equal(1);
       expect(mounted.container.textContent).to.equal("the app");
+    });
+
+    // Was a regex over TokenGate.tsx's source (draft-owner.test.ts): now what the mounted gate does.
+    it("signed in, another tab's token: the gate has the server check it, then the drafts are judged (another operator's dropped)", async () => {
+      const tokens = await loadDashboard<{ clearToken: () => void; setToken: (token: string, principal?: string | null) => void }>("auth/token-store.js");
+      tokens.setToken("alice-token");
+      owner.resetDraftOwner();
+      const { TokenGate } = await loadDashboard<{ TokenGate: Component }>("auth/TokenGate.js");
+      mounted = await mountDashboard((React) => React.createElement(TokenGate, null, "the app"));
+      await mounted.act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(mounted.container.textContent).to.equal("the app");
+      expect(verified, "at load").to.equal(1);
+      const patch = drafts.createDraftStore<{ n: number }>("Patch");
+      patch.set({ n: 1 });
+      await mounted.act(async () => {
+        tokens.setToken("bob-token");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(verified, "the new token checked").to.equal(2);
+      expect(patch.get(), "Alice's draft dropped once Bob's token is confirmed").to.equal(null);
+      expect(owner.draftsDropped()?.what).to.deep.equal(["Patch"]);
+      expect(mounted.container.textContent, "the page kept").to.equal("the app");
     });
 
     it("what the gate does on a token change (gateOnTokenChange)", async () => {

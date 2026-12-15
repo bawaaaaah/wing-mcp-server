@@ -211,9 +211,6 @@ describe("drafts and who signed in", () => {
   // with "No unsaved changes"). The pages now mount again for each owner: proved by mounting them
   // (OwnerScoped) in owner-change.test.ts.
 
-  it("the gate listens for it (TokenGate wires draftsFollowToken to onTokenChange)", async () => {
-    const fs = await import("node:fs");
-    const gate = fs.readFileSync(new URL("../../web/src/auth/TokenGate.tsx", import.meta.url), "utf8");
-    expect(gate).to.match(/onTokenChange\(\(token\) => \{[\s\S]*?draftsFollowToken\(token, \(\) => apiFetch\("\/api\/auth\/verify"\)\)/);
-  });
+  // The gate listens for it (TokenGate wires draftsFollowToken to onTokenChange): proved by mounting
+  // the gate, owner-change.test.ts ("a tab left on the sign-in form").
 });
