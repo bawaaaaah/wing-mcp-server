@@ -60,9 +60,10 @@ const load = async () => (await import(pathToFileURL(script).href)) as DevServer
 
 
 describe("npm run dev", () => {
-  it("sets NODE_ENV through a node wrapper, not a shell prefix", () => {
+  it("sets NODE_ENV through a node wrapper, not a shell prefix; no concurrently (it killed the tree on top of Ctrl+C)", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
-    expect(pkg.scripts.dev).to.include("node scripts/dev-server.mjs");
+    expect(pkg.scripts.dev).to.equal("node scripts/dev.mjs");
+    expect(fs.readFileSync(path.join(root, "scripts", "dev.mjs"), "utf8")).to.include("dev-server.mjs");
     expect(pkg.scripts.dev).to.not.match(/\b[A-Z_]+=\S/);
   });
 
@@ -131,6 +132,8 @@ describe("npm run dev", () => {
     expect(child.killed).to.deep.equal(["SIGINT"]);
     expect(notices).to.have.length(1);
     expect(notices[0]).to.match(/stopping/i);
+    // tsx's own force-kill comes first (5 s): the notice says so, not only this wrapper's backstop.
+    expect(notices[0]).to.match(/tsx forces it to stop 5 s after/);
     // Escalation only after a long grace, and only when tsx is still there.
     expect(pending).to.have.length(1);
     expect(KILL_GRACE_MS).to.be.at.least(10_000);
@@ -146,9 +149,9 @@ describe("npm run dev", () => {
     expect(forceKills, "tsx had stopped: nothing to force").to.equal(1);
   });
 
-  it("relays STOP_SIGNALS as tsx understands them (SIGHUP as SIGTERM)", async () => {
+  it("relays STOP_SIGNALS as tsx understands them (SIGHUP and SIGQUIT as SIGTERM)", async () => {
     const { STOP_SIGNALS } = await load();
-    expect({ ...STOP_SIGNALS }).to.deep.equal({ SIGINT: "SIGINT", SIGTERM: "SIGTERM", SIGHUP: "SIGTERM" });
+    expect({ ...STOP_SIGNALS }).to.deep.equal({ SIGINT: "SIGINT", SIGTERM: "SIGTERM", SIGHUP: "SIGTERM", SIGQUIT: "SIGTERM" });
   });
 
   it("does not relay a signal tsx got from the terminal itself (Windows), the escalation still armed", async () => {
@@ -158,5 +161,110 @@ describe("npm run dev", () => {
     stopHandler(child, { childGotTerminalSignals: true, schedule: (_run, ms) => void pending.push(ms), forceKill: () => undefined })("SIGINT");
     expect(child.killed).to.deep.equal([]);
     expect(pending).to.deep.equal([KILL_GRACE_MS]);
+  });
+});
+
+// Fable review: under `npm run dev`, concurrently -k killed the tree (tree-kill) on top of the
+// terminal's Ctrl+C: the server got SIGINT, SIGINT, SIGTERM and tsx force-killed it before its
+// graceful stop finished; a SIGKILLed wrapper left the server running. Real processes here: dev.mjs,
+// its two wrappers, and a stand-in for each child that logs its signals and takes 1.5 s to stop.
+describe("npm run dev: stopping, with real processes", function () {
+  this.timeout(30000);
+  if (process.platform === "win32") return;
+
+  const dev = path.join(root, "scripts", "dev.mjs");
+  const fake = path.join(root, "test", "core", "fixtures", "dev-fake-child.mjs");
+  interface Event {
+    name: string;
+    pid: number;
+    ppid: number;
+    event: string;
+  }
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "dev-stop-"));
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const events = (log: string): Event[] => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Event) : []);
+  const until = async (check: () => boolean, ms: number): Promise<boolean> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (check()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return check();
+  };
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  async function start(viaNpm = false): Promise<{ child: import("node:child_process").ChildProcess; log: string; exited: Promise<number | null> }> {
+    const { spawn } = await import("node:child_process");
+    const log = path.join(dir, "events.jsonl");
+    const env = {
+      ...process.env,
+      DEV_SERVER_COMMAND: JSON.stringify([process.execPath, fake, "server", log]),
+      DEV_WEB_COMMAND: JSON.stringify([process.execPath, fake, "web", log]),
+    };
+    // Its own group, as a terminal's foreground job: a signal to the group is the terminal's Ctrl+C.
+    const npm = process.env.npm_execpath;
+    const [command, args] = viaNpm && npm ? [process.execPath, [npm, "run", "--silent", "dev"]] : [process.execPath, [dev]];
+    const child = spawn(command, args, { cwd: root, env, detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    expect(await until(() => events(log).filter((e) => e.event === "start").length === 2, 10000), "both children started").to.equal(true);
+    return { child, log, exited };
+  }
+
+  function stoppedOnce(log: string): void {
+    for (const name of ["server", "web"]) {
+      const mine = events(log).filter((e) => e.name === name);
+      expect(mine.filter((e) => e.event.startsWith("signal")), `${name}: one signal`).to.have.length(1);
+      expect(mine.map((e) => e.event), `${name}: graceful stop finished`).to.include("stopped");
+    }
+  }
+
+  it("Ctrl+C (SIGINT to the group), twice: each child gets one signal and finishes its graceful stop", async () => {
+    const { child, log, exited } = await start();
+    process.kill(-(child.pid as number), "SIGINT");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    process.kill(-(child.pid as number), "SIGINT");
+    expect(await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve("timeout"), 10000))])).to.equal(0);
+    stoppedOnce(log);
+    expect(events(log).find((e) => e.name === "server" && e.event.startsWith("signal"))?.event).to.equal("signal SIGINT");
+  });
+
+  // npm forwards the terminal's SIGINT to dev.mjs too: dev.mjs gets it twice, relays it once.
+  it("through npm run dev (when the suite runs under npm): Ctrl+C still one signal each, graceful stop finished", async function () {
+    if (!process.env.npm_execpath) this.skip();
+    const { child, log, exited } = await start(true);
+    process.kill(-(child.pid as number), "SIGINT");
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10000))]);
+    expect(await until(() => events(log).filter((e) => e.event === "stopped").length === 2, 5000)).to.equal(true);
+    stoppedOnce(log);
+  });
+
+  it("SIGINT, or SIGQUIT, to the wrapper alone: the same graceful stop", async () => {
+    for (const signal of ["SIGINT", "SIGQUIT"] as const) {
+      const { child, log, exited } = await start();
+      child.kill(signal);
+      expect(await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve("timeout"), 10000))]), signal).to.equal(0);
+      stoppedOnce(log);
+      fs.rmSync(log);
+    }
+  });
+
+  it("the wrapper SIGKILLed: its children stop gracefully, nothing is left running", async () => {
+    const { child, log } = await start();
+    const started = events(log).filter((e) => e.event === "start");
+    child.kill("SIGKILL");
+    const pids = [...started.map((e) => e.pid), ...started.map((e) => e.ppid)];
+    expect(await until(() => pids.every((pid) => !alive(pid)), 10000), "no orphan").to.equal(true);
+    stoppedOnce(log);
   });
 });
