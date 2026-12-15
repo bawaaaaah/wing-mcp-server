@@ -27,7 +27,7 @@ import { WsHub } from "./ws-hub.js";
 import { replayThroughServer } from "./ws-rest.js";
 import { z } from "zod";
 
-/** Keys that would reach an object's prototype rather than a setting. */
+/** Setting names that would reach an object's prototype rather than a setting. */
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 /** PATCH /api/plugins/:id/config's body: a list of settings, each named once (see ConfigLeafEdit). */
@@ -37,10 +37,13 @@ const ConfigPatchBodySchema = z
       .array(
         z
           .object({
+            // Only the first segment names a field of the config object itself; deeper ones (a
+            // preset's name) are keys the plugin keeps where they cannot reach a prototype.
             path: z
-              .array(z.string().min(1).max(64).refine((key) => !UNSAFE_KEYS.has(key), "a path may not go through __proto__, constructor or prototype"))
+              .array(z.string().min(1).max(64))
               .min(1)
-              .max(8),
+              .max(8)
+              .refine((path) => !UNSAFE_KEYS.has(path[0] as string), "a setting may not be named __proto__, constructor or prototype"),
             value: z.unknown().optional(),
             expect: z.unknown().optional(),
           })

@@ -42,6 +42,7 @@ class LeafPlugin implements McpPlugin {
     const first = edits[0]?.path[0];
     if (first === "gated" && opts.confirm !== true) throw new ConfigPatchError("Show mode is on: send it again with confirm: true.", 403, { reasons: ["it moves things"] });
     if (first === "stopping") throw new ConfigPatchError("The plugin is stopping.", 503);
+    if (first === "huge") throw new ConfigPatchError("The config would grow too large.", 413);
     const conflicts = edits.filter((e) => e.expect !== undefined && this.config[e.path[0] as string] !== e.expect);
     if (conflicts.length > 0) {
       throw new ConfigConflictError(conflicts.map((e) => ({ path: e.path, expected: e.expect, actual: this.config[e.path[0] as string] })));
@@ -143,7 +144,8 @@ describe("PATCH /api/plugins/:id/config", () => {
       { edits: [{ path: "greeting", value: 1 }] },
       { edits: [{ path: ["greeting"] }] },
       { edits: [{ path: ["__proto__"], value: 1 }] },
-      { edits: [{ path: ["a", "constructor"], value: 1 }] },
+      { edits: [{ path: ["constructor"], value: 1 }] },
+      { edits: [{ path: ["prototype", "x"], value: 1 }] },
       { edits: [{ path: ["greeting"], value: 1, extra: true }] },
       { edits: [{ path: ["greeting"], value: "a" }, { path: ["greeting"], value: "b" }] },
     ]) {
@@ -151,6 +153,19 @@ describe("PATCH /api/plugins/:id/config", () => {
       expect(res.status, JSON.stringify(body)).to.equal(400);
     }
     expect(leaf.received).to.deep.equal([]);
+  });
+
+  // Only the setting's own name is filtered: a preset may be called "constructor" (the plugin keeps
+  // its presets without a prototype and refuses __proto__ itself).
+  it("hands the plugin a deeper segment named like a prototype key", async () => {
+    const res = await patch("leaf", { edits: [{ path: ["boxPresets", "constructor"], value: 1 }] });
+    expect(res.status).to.equal(200);
+    expect(leaf.received).to.deep.equal([[{ path: ["boxPresets", "constructor"], value: 1 }]]);
+  });
+
+  it("answers the plugin's 413 as it is", async () => {
+    const res = await patch("leaf", { edits: [{ path: ["huge"], value: 1 }] });
+    expect(res.status).to.equal(413);
   });
 
   it("answers 405 for a plugin that only takes whole configs, 404 for an unknown one, 401 without the token", async () => {
