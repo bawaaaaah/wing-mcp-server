@@ -24,3 +24,25 @@ export function discardWingDrafts(): void {
   patchDraftStore.discard();
   configDraftStore.discard();
 }
+
+/** One setting a Patch tab save sends (PATCH /api/plugins/wing/config, see ConfigLeafEdit on the server). */
+export interface PatchTabEdit {
+  path: string[];
+  value: unknown;
+  expect: unknown;
+}
+
+/**
+ * "Save boxes": the box map alone, `expect` the map the rows were loaded from (`base`, null: none).
+ * The server lays it over the config in force, so a setting changed since the page read the config
+ * (show mode, sync) is never put back from the page's copy; the map itself changed elsewhere since
+ * the rows were loaded is refused (409) rather than overwritten.
+ */
+export function boxMapEdits(map: unknown, base: unknown): PatchTabEdit[] {
+  return [{ path: ["boxMap"], value: map, expect: base ?? null }];
+}
+
+/** "Save as preset" (`map`) or "Delete" (null): that preset alone, `expect` it as the page shows it (null: none). */
+export function presetEdits(name: string, map: unknown, shown: unknown): PatchTabEdit[] {
+  return [{ path: ["boxPresets", name], value: map, expect: shown ?? null }];
+}

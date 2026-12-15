@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
-import { clearSavedPatchDraft, patchDraftStore } from "./patch-draft.js";
+import { boxMapEdits, clearSavedPatchDraft, patchDraftStore, presetEdits, type PatchTabEdit } from "./patch-draft.js";
 import type { BoxRow, WireBox } from "./patch-rows.js";
+import { ApiError } from "../api/api-error.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
-import { useLinkStatus, usePluginConfig, useUpdateConfig, type PluginConfig } from "../api/queries.js";
+import { useLinkStatus, usePatchConfig, usePluginConfig } from "../api/queries.js";
 
 type WireMap = Record<string, WireBox[]>;
 
@@ -47,6 +48,9 @@ const CONSOLE_TYPES = [
 
 /** Saves are queued behind each other. */
 let saveChain: Promise<void> = Promise.resolve();
+
+/** A save refused because what it expected was changed elsewhere meanwhile (409). */
+const isConflict = (e: unknown): boolean => e instanceof ApiError && e.status === 409;
 
 /** The group limits tidyRow reads (module-level helper, set when the catalogue arrives). */
 let activeLimits: Record<string, number> = DEFAULT_GROUP_LIMIT;
@@ -290,8 +294,10 @@ function moveBlock(rows: BoxRow[], r: BoxRow, target: BoxRow, before: boolean): 
 /** Patch sheet: the stage-box map that labels the patch, and the PDF generator. */
 export function WingPatchTab(): JSX.Element {
   const config = usePluginConfig("wing");
-  const saveBoxes = useUpdateConfig("wing");
-  const savePreset = useUpdateConfig("wing");
+  const saveBoxes = usePatchConfig("wing");
+  const savePreset = usePatchConfig("wing");
+  // The saved map the rows were loaded from: what "Save boxes" expects the server still holds.
+  const rowsBase = useRef<WireMap | undefined>(undefined);
   const [rows, setRows] = useState<BoxRow[] | null>(() => patchDraftStore.get());
   const [render, setRender] = useState<"visual" | "table">("visual");
   const [naming, setNaming] = useState<"io" | "channel" | "full">("channel");
@@ -378,10 +384,12 @@ export function WingPatchTab(): JSX.Element {
     if (!config.data) return;
     if (rows === null || (!dirty && loadedKey.current !== null && loadedKey.current !== savedKey)) {
       loadedKey.current = savedKey;
+      rowsBase.current = saved;
       setRows(nestedOrder(fromWire(saved)));
       setTidied(false);
     } else if (loadedKey.current === null) {
       loadedKey.current = savedKey;
+      rowsBase.current = saved;
     }
   }, [config.data, savedKey, rows, dirty, saved]);
 
@@ -400,20 +408,21 @@ export function WingPatchTab(): JSX.Element {
   const presetNames = Object.keys(presets).sort();
 
   /**
-   * The config PUT replaces the whole file: read it again just before, and put back only the keys this
-   * tab owns, so a change made elsewhere since the page opened is not undone.
+   * Saves only what this tab owns (the box map, or one preset: boxMapEdits, presetEdits), each with
+   * the value the page had for it as `expect`: the server lays it over the config in force, so a
+   * setting changed elsewhere since the page read the config (show mode, sync) is never put back, and
+   * the map or preset itself changed elsewhere meanwhile is refused (409) rather than overwritten.
+   * Resolves with the config saved.
    */
-  async function saveKeys(mutation: typeof saveBoxes, extra: (fresh: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+  async function saveEdits(mutation: typeof saveBoxes, edits: PatchTabEdit[]): Promise<Record<string, unknown>> {
     // One save at a time (box map and presets share the same file): a second waits for the first.
-    const run = saveChain.then(async () => {
-      const fresh = await apiFetch<PluginConfig>("/api/plugins/wing/config");
-      const onDisk = fresh.config as Record<string, unknown>;
-      await mutation.mutateAsync({ ...onDisk, ...extra(onDisk) });
-    });
-    saveChain = run.catch(() => undefined);
-    await run;
+    const run = saveChain.then(() => mutation.mutateAsync(edits));
+    saveChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
-  const freshPresets = (c: Record<string, unknown>): Record<string, WireMap> => (c.boxPresets as Record<string, WireMap> | undefined) ?? {};
 
   const confirmReplace = (): boolean => !dirty || window.confirm("Replace the boxes you changed and have not saved?");
 
@@ -603,6 +612,7 @@ export function WingPatchTab(): JSX.Element {
   const discard = (): void => {
     if (!window.confirm("Discard the changes you have not saved?")) return;
     pendingFocus.current = "add";
+    rowsBase.current = saved;
     setRows(nestedOrder(fromWire(saved).map((r) => tidyRow(models, r, true))));
     setDetected(null);
     setBoxesNote(null);
@@ -611,15 +621,26 @@ export function WingPatchTab(): JSX.Element {
   const saveAll = (): void => {
     setBoxesNote(null);
     const savedRows = rows;
-    saveKeys(saveBoxes, () => ({ boxMap: toWire(models, savedRows) }))
-      .then(() => {
+    saveEdits(saveBoxes, boxMapEdits(toWire(models, savedRows ?? []), rowsBase.current))
+      .then((inForce) => {
+        // The rows now stand on what was saved, also when edited again during the save.
+        rowsBase.current = inForce.boxMap as WireMap | undefined;
         // Not left to the effect above: this tab may be gone by now (another tab picked after Save).
         clearSavedPatchDraft(savedRows);
         setBoxesNote({ text: "Saved." });
         setDetected(null);
         pendingFocus.current = "add";
       })
-      .catch((e: unknown) => setBoxesNote({ text: e instanceof Error ? e.message : String(e), bad: true }));
+      .catch((e: unknown) =>
+        setBoxesNote({
+          text: isConflict(e)
+            ? "Not saved: the box map was changed elsewhere (another tab, a tool) since these boxes were loaded. Discard to load it, then make your changes again."
+            : e instanceof Error
+              ? e.message
+              : String(e),
+          bad: true,
+        }),
+      );
   };
   const saveBlockedBy = invalid
     ? `Fix the ${problems.length === 1 ? "problem" : `${problems.length} problems`} shown on the boxes and below first.`
@@ -1084,13 +1105,15 @@ export function WingPatchTab(): JSX.Element {
               onClick={() => {
                 if (!window.confirm(`Delete the preset "${picked}"? This cannot be undone.`)) return;
                 const name = picked;
-                saveKeys(savePreset, (c) => ({ boxPresets: Object.fromEntries(Object.entries(freshPresets(c)).filter(([n]) => n !== name)) }))
+                saveEdits(savePreset, presetEdits(name, null, presets[name]))
                   .then(() => {
                     setPresetNote({ text: `Deleted "${name}".` });
                     setPicked("");
                     pendingFocus.current = "preset-select";
                   })
-                  .catch((e: unknown) => setPresetNote({ text: `Could not delete "${name}": ${e instanceof Error ? e.message : String(e)}`, bad: true }));
+                  .catch((e: unknown) =>
+                    setPresetNote({ text: `Could not delete "${name}": ${isConflict(e) ? "it was changed elsewhere meanwhile; check it and try again." : e instanceof Error ? e.message : String(e)}`, bad: true }),
+                  );
               }}
             >
               Delete
@@ -1112,12 +1135,14 @@ export function WingPatchTab(): JSX.Element {
                   return;
                 }
                 if (presets[name] && !window.confirm(`A preset called "${name}" exists. Replace it?`)) return;
-                saveKeys(savePreset, (c) => ({ boxPresets: { ...freshPresets(c), [name]: toWire(models, rows) } }))
+                saveEdits(savePreset, presetEdits(name, toWire(models, rows), presets[name]))
                   .then(() => {
                     setPicked(name);
                     setPresetNote({ text: `Saved the ${rows.length} boxes as "${name}".` });
                   })
-                  .catch((e: unknown) => setPresetNote({ text: `Could not save "${name}": ${e instanceof Error ? e.message : String(e)}`, bad: true }));
+                  .catch((e: unknown) =>
+                    setPresetNote({ text: `Could not save "${name}": ${isConflict(e) ? "a preset of that name was saved or changed elsewhere meanwhile; check it and try again." : e instanceof Error ? e.message : String(e)}`, bad: true }),
+                  );
               }}
             >
               {savePreset.isPending ? "Saving..." : "Save as preset"}

@@ -11,7 +11,7 @@
 import { expect } from "chai";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved, unsavedEdits } from "../../web/src/components/unsaved.js";
-import { clearSavedPatchDraft, discardWingDrafts, patchDraftStore } from "../../web/src/pages/patch-draft.js";
+import { boxMapEdits, clearSavedPatchDraft, discardWingDrafts, patchDraftStore, presetEdits } from "../../web/src/pages/patch-draft.js";
 import { configDraftStore } from "../../web/src/pages/config-edits.js";
 import { UNSAVED_MARK, wingTabsShown } from "../../web/src/pages/wing-tabs.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
@@ -85,6 +85,52 @@ describe("Patch draft held for the Wing page", () => {
       expect(html).to.match(/aria-label="Patch, unsaved changes"[^>]*>Patch •</);
     } finally {
       draft.patchDraftStore.set(null);
+    }
+  });
+});
+
+// Before, the Patch tab read the config and PUT it back whole with its boxes over it: show mode
+// turned on (or sync off) between that read and the save was put back as read.
+describe("Patch tab: what a save sends", () => {
+  const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
+  const OTHER = { B: [{ range: [1, 8], device: "SD8" }] };
+
+  it("the box map alone, expecting the map the rows came from", () => {
+    expect(boxMapEdits(OTHER, MAP)).to.deep.equal([{ path: ["boxMap"], value: OTHER, expect: MAP }]);
+    expect(boxMapEdits(OTHER, undefined)).to.deep.equal([{ path: ["boxMap"], value: OTHER, expect: null }]);
+  });
+
+  it("one preset by name, saved or deleted", () => {
+    expect(presetEdits("Hall", MAP, undefined)).to.deep.equal([{ path: ["boxPresets", "Hall"], value: MAP, expect: null }]);
+    expect(presetEdits("Hall", null, MAP)).to.deep.equal([{ path: ["boxPresets", "Hall"], value: null, expect: MAP }]);
+  });
+
+  it("does not read the config and PUT it whole any more", async () => {
+    const fs = await import("node:fs");
+    const source = fs.readFileSync(new URL("../../web/src/pages/WingPatchTab.tsx", import.meta.url), "utf8");
+    expect(source).to.not.match(/useUpdateConfig|apiFetch<PluginConfig>/);
+    expect(source).to.match(/boxMapEdits\(/).and.match(/presetEdits\(/);
+  });
+
+  // End to end on the server: a stale Patch save after show mode was turned on.
+  it("leaves show mode on when a page that read it off saves its boxes", async () => {
+    const { WingPlugin } = await import("../../src/plugins/wing/wing-plugin.js");
+    const { EventBus } = await import("../../src/core/event-bus.js");
+    let disk: Record<string, unknown> = { host: "", showMode: false, boxMap: MAP, bridgeBindAddress: "127.0.0.1" };
+    const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config as Record<string, unknown>) }, new EventBus());
+    const [warn, error] = [console.warn, console.error];
+    console.warn = console.error = () => undefined;
+    await plugin.start();
+    try {
+      const pageRead = structuredClone(plugin.getConfig() as Record<string, unknown>);
+      await plugin.patchConfig([{ path: ["showMode"], value: true, expect: false }]);
+      await plugin.patchConfig(boxMapEdits(OTHER, pageRead.boxMap));
+      expect(disk.showMode).to.equal(true);
+      expect(disk.boxMap).to.deep.equal(OTHER);
+    } finally {
+      await plugin.stop();
+      console.warn = warn;
+      console.error = error;
     }
   });
 });

@@ -301,6 +301,18 @@ export async function patchPluginConfig(id: string, edits: readonly { path: stri
 }
 
 /**
+ * Saves only the settings named (PATCH, see patchPluginConfig), the server laying them over the
+ * config in force; resolves with the config saved, which the cache then holds (storeSavedConfig).
+ */
+export function usePatchConfig(id: string): UseMutationResult<Record<string, unknown>, Error, readonly { path: string[]; value: unknown; expect?: unknown }[], unknown> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (edits: readonly { path: string[]; value: unknown; expect?: unknown }[]) => patchPluginConfig(id, edits),
+    onSuccess: (config) => storeSavedConfig(queryClient, id, config),
+  });
+}
+
+/**
  * The cache after a config save the server answered with `config` (normalised, as in force): the
  * config query holds it at once (no refetch, which could answer from before the save or fail), and
  * the plugin's other queries are refetched. A read of the config still under way is cancelled first:
