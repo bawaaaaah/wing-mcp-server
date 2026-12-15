@@ -904,12 +904,16 @@ export class WingPlugin implements McpPlugin {
   async setConfig(config: unknown): Promise<void> {
     const arrivedOver = this.config;
     await this.applyConfig((current) => {
-      // The presets' names as sent, by the rule the PATCH follows (presetNameRefusal): read in the
-      // body itself, where a "__proto__" key is still there (the schema's parse drops it without a
-      // word) and before that parse refuses a long name as an "Invalid key in record".
-      const refused = isPlainObject(config) ? presetNamesRefused(config.boxPresets, current?.boxPresets) : [];
+      // The body as it will be saved: laid over the config in force first, so presets sent as they
+      // were when it arrived are the ones in force now (a legacy " Old " deleted meanwhile is not
+      // sent again as a new name, refused). Its presets' names then checked by the rule the PATCH
+      // follows (presetNameRefusal), still in the body's own object where it sends them: a
+      // "__proto__" key is still there (the schema's parse drops it without a word), and the check
+      // comes before that parse refuses a long name as an "Invalid key in record".
+      const merged = bodyOverConfigInForce(config, arrivedOver, current);
+      const refused = isPlainObject(merged) ? presetNamesRefused(merged.boxPresets, current?.boxPresets) : [];
       if (refused.length > 0) throw new WingValueError(refused.join(" "));
-      return { config: bodyOverConfigInForce(config, arrivedOver, current) };
+      return { config: merged };
     });
   }
 

@@ -434,6 +434,38 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
+    // Fable review of c543a94..d110e4e: the PUT checked the names as sent against the config in force
+    // before laying the body over it: a legacy " Old " sent unchanged (the body read before) while a
+    // save in the queue deleted it was refused as a new name (400), though the PUT would keep the
+    // deletion.
+    it("PUT: a legacy name sent unchanged while a save in the queue deletes it is not refused; the deletion stays", async () => {
+      await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk, holdNextWrite }) => {
+        const held = holdNextWrite();
+        const deleted = plugin.patchConfig([{ path: ["boxPresets", " Old "], value: null, expect: MAP }]);
+        await held.started;
+        const put = rejection(plugin.setConfig({ ...disk(), oscPort: 2224 }));
+        held.release();
+        await deleted;
+        expect(await put).to.equal("resolved");
+        expect(disk().oscPort).to.equal(2224);
+        expect(disk(), "the deletion kept").to.not.have.property("boxPresets");
+      });
+    });
+
+    it("PUT: a legacy name sent unchanged while a save in the queue sets the presets without it: kept as the queue left them", async () => {
+      await withPlugin({ boxPresets: { " Old ": MAP, Other: MAP } }, async ({ plugin, ctx, disk, holdNextWrite }) => {
+        const held = holdNextWrite();
+        const changed = ctx.updateConfig({ boxPresets: { Other: { A: [{ range: [1, 8], device: "DL16" }] } } });
+        await held.started;
+        const put = rejection(plugin.setConfig({ ...disk(), oscPort: 2225 }));
+        held.release();
+        await changed;
+        expect(await put).to.equal("resolved");
+        expect(disk().oscPort).to.equal(2225);
+        expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["Other"]);
+      });
+    });
+
     it("a new name that reads as a stored one's (\"A\" next to \" A \") is refused by either route; renamed, it is saved", async () => {
       await withPlugin({ boxPresets: { " A ": MAP } }, async ({ plugin, disk }) => {
         const patched = await rejection(plugin.patchConfig([{ path: ["boxPresets", "A"], value: OTHER, expect: null }]));
