@@ -359,7 +359,8 @@ export function useConfigEdits(): ConfigEditsHolder {
   return { draft, dirty: configDraftPending(draft), status, save, dismiss: () => setStatus({ state: "idle" }) };
 }
 
-function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
+/** The Config tab: the form over the config in force, and the console links (exported for the tests). */
+export function WingConfigTab({ held }: { held: ConfigEditsHolder }): JSX.Element | null {
   const configQuery = usePluginConfig("wing");
 
   if (configQuery.isLoading) return <p>Loading config...</p>;
@@ -397,8 +398,12 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   // form shows now (its last change, else what it mounted with).
   const [mounted, setMounted] = useState<ConfigFormMount>(() => ({ key: 0, current, value: configFormValue(current, draft) }));
   const formShows = useRef<Record<string, unknown> | null>(null);
-  // The settings edited since the last Save was refused (400): their errors are no longer shown.
+  // The settings corrected since the last Save was refused (400): their value differs from the one
+  // refused (`refusedForm`, the form then), so their errors are no longer shown; typed back to it, they
+  // show again. `editedSince`: any edit since, which takes out the errors that name no setting.
   const [corrected, setCorrected] = useState<ReadonlySet<string>>(() => new Set());
+  const [editedSince, setEditedSince] = useState(false);
+  const refusedForm = useRef<Record<string, unknown> | null>(null);
   if (mounted.current !== current) {
     const next = configFormOnNewConfig(mounted, current, formShows.current, configDraftStore.get(), fields);
     if (next.key !== mounted.key) formShows.current = null;
@@ -415,9 +420,12 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     // settings' stay until they are corrected too; once none is left, the refusal is over. Any other
     // error (a 502, no answer) no longer describes the form.
     if (status.state === "error" && !status.conflict) {
-      const nowCorrected = new Set([...corrected, ...configFieldsChanged(formShows.current ?? mounted.value, value, fields)]);
-      if (configSaveFieldProblems(status, conflicts.length, fields, label, nowCorrected) === null) held.dismiss();
-      else setCorrected(nowCorrected);
+      const nowCorrected = new Set(configFieldsChanged(refusedForm.current ?? mounted.value, value, fields));
+      if (configSaveFieldProblems(status, conflicts.length, fields, label, nowCorrected, true) === null) held.dismiss();
+      else {
+        setCorrected(nowCorrected);
+        setEditedSince(true);
+      }
     }
     const next = configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields, configSaveInFlight(configDraftStore));
     if (configFormOutOfStep(value, current, next, fields)) setDraftAndRemount(next);
@@ -469,6 +477,8 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   if (lastStatus !== status) {
     setLastStatus(status);
     setCorrected(new Set());
+    setEditedSince(false);
+    refusedForm.current = status.state === "error" ? (formShows.current ?? mounted.value) : null;
     if (status.state === "error") focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
   }
   // The sticky bar covers the bottom of the page: tell the browser how much, so a focused control
@@ -493,7 +503,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const isSaving = status.state === "saving";
   const blocked = isSaving || !held.dirty || conflicts.length > 0;
   // A 400: by setting, under its field, and in the bar in the form's own words (labels, not keys).
-  const problems = configSaveFieldProblems(status, conflicts.length, fields, label, corrected);
+  const problems = configSaveFieldProblems(status, conflicts.length, fields, label, corrected, editedSince);
   const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
   const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";

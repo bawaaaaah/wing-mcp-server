@@ -136,10 +136,13 @@ describe("Config tab (UI review)", () => {
 
   // U7: on a phone the sticky bar took 138px with a 409 ("Not saved: changed elsewhere meanwhile." then
   // the link on a line of its own).
-  it("on a phone, the bar says a conflict in one short line", () => {
+  it("on a phone, the bar says a conflict in one short line", async () => {
     expect(mediaBlock("max-width: 600px", ".config-actions__long")).to.match(/\.config-actions__long \{\s*display: none;/);
-    const page = fs.readFileSync(new URL("../../web/src/pages/WingPage.tsx", import.meta.url), "utf8");
-    expect(page).to.include('Not saved<span className="config-actions__long">: changed elsewhere meanwhile</span>.');
+    // The bar as drawn for a 409 whose conflict the note lists (host edited from "a", "b" in force now).
+    const { WingConfigTab } = await loadDashboard<{ WingConfigTab: unknown }>("pages/WingPage.js");
+    const held = { draft: { host: { value: "c", base: "a" } }, dirty: true, status: { state: "error", conflict: true, httpStatus: 409, message: "changed elsewhere" }, save: () => undefined, dismiss: () => undefined };
+    const html = await renderDashboard(WingConfigTab, { held }, [[["plugin-config", "wing"], { config: { host: "b" }, schema: { type: "object", properties: { host: { type: "string" } } } }]]);
+    expect(html).to.match(/Not saved<span class="config-actions__long">: changed elsewhere meanwhile<\/span>\./);
   });
 });
 

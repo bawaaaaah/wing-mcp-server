@@ -257,21 +257,30 @@ export function configSaveFieldProblems(
   fields: readonly string[],
   labelOf: (key: string) => string,
   corrected: ReadonlySet<string> = new Set(),
+  editedSince = corrected.size > 0,
 ): { text: string; byField: Record<string, string> } | null {
   if (status.state !== "error" || status.conflict || status.httpStatus !== 400 || !configSaveErrorShown(status, listed)) return null;
-  // The settings edited since (`corrected`) are out: the others' errors stay, under their fields too.
+  // The settings corrected since (`corrected`: their value differs from the one refused) are out: the
+  // others' errors stay, under their fields too. A part that names no setting of the form describes
+  // the form as it was: out at the next edit (`editedSince`), whatever was edited.
+  const own = new Set(fields);
   const left = status.message
     .split(/;\s+/)
     .filter((part) => {
       const key = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:/.exec(part.trim())?.[1];
-      return key === undefined || !corrected.has(key);
+      if (key === undefined || !own.has(key)) return !editedSince;
+      return !corrected.has(key);
     })
     .join("; ");
   if (left.trim() === "") return null;
   return configSaveProblems(left, fields, labelOf);
 }
 
-/** The settings whose value differs between two values of the form (`before`, `after`). */
+/**
+ * The settings whose value differs between two values of the form (`before`, `after`). With `before`
+ * the form as the Save was refused, these are the settings corrected since: one typed back to the value
+ * refused is not, and its error shows again.
+ */
 export function configFieldsChanged(before: Values, after: Values, fields: readonly string[]): string[] {
   return fields.filter((key) => !same(before[key], after[key]));
 }
