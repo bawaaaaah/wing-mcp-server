@@ -79,11 +79,43 @@ export function safesText(side: { configured: boolean; safesState: string }): st
   return side.safesState;
 }
 
-/** A red line for a confirmation that sends devices to a console that is not answering, else undefined. */
+/**
+ * A red line for a confirmation that sends devices to a console that is not answering, else undefined.
+ * Only a failing native link refuses (the tablets on it); a console silent on OSC refuses nobody: OSC
+ * apps are let in and get no answer until it answers.
+ */
 export function unreachableNote(status: { consoles: Record<Table, TableSide> }, id: Table, apps = 2): string | undefined {
   const state = consoleState(status, id);
   if (state.kind !== "unreachable" && state.kind !== "connecting") return undefined;
-  return `Console ${id} is not answering now${state.detail ? ` (${state.detail})` : ""}: ${apps === 1 ? "this app" : "these apps"} will be refused until it does.`;
+  const which = apps === 1 ? "this app" : "these apps";
+  const detail = state.detail ? ` (${state.detail})` : "";
+  return state.refuses === false
+    ? `Console ${id} is not answering now${detail}: ${which} get${apps === 1 ? "s" : ""} no answer from it until it does (${apps === 1 ? "it is" : "they are"} not refused).`
+    : `Console ${id} is not answering now${detail}: native apps (WING-Q) will be refused until it does.`;
+}
+
+/**
+ * A native link's error in the operator's words: without the "cannot reach console X:" its own line
+ * already says, and the system codes translated ("connect ECONNREFUSED 10.0.0.2:2222" -> "refused the
+ * connection (10.0.0.2:2222)").
+ */
+export function nativeErrorText(raw: string): string {
+  const text = raw.replace(/\s+/g, " ").trim().replace(/^cannot reach console [AB]\b:? ?/i, "");
+  const codes: [RegExp, string][] = [
+    [/^(?:connect )?ECONNREFUSED\b ?/, "refused the connection"],
+    [/^(?:connect )?ETIMEDOUT\b ?/, "did not answer (timed out)"],
+    [/^(?:connect )?EHOSTUNREACH\b ?/, "cannot be reached (no route to it)"],
+    [/^(?:connect )?ENETUNREACH\b ?/, "cannot be reached (network unreachable)"],
+    [/^(?:read )?ECONNRESET\b ?/, "closed the connection"],
+    [/^(?:getaddrinfo )?ENOTFOUND\b ?/, "address not found"],
+  ];
+  for (const [code, words] of codes) {
+    const match = code.exec(text);
+    if (!match) continue;
+    const rest = text.slice(match[0].length).trim();
+    return rest ? `${words} (${rest})` : words;
+  }
+  return text;
 }
 
 /** The neutral note under a console's state ("console moved to …: its tablets were let go"), kept apart from lastError. */
@@ -106,6 +138,14 @@ export interface ConsoleState {
    * and the server's OSC client getting no answer is said here. Absent with one fault or none.
    */
   also?: string;
+  /**
+   * Whether devices routed there are refused: only a failing native link refuses (its tablets). False
+   * when the only fault is no answer to the server's OSC client: OSC apps are never refused for that.
+   * Absent when the console is not unreachable.
+   */
+  refuses?: boolean;
+  /** Past, not a fault now: a native attempt that failed while the console answers OSC and no tablet is on it. */
+  note?: string;
 }
 
 /**
@@ -126,10 +166,15 @@ export function consoleState(status: { consoles: Record<Table, TableSide> }, id:
     return oscDown ? { ...up, also: "no answer to OSC" } : up;
   }
   if (native?.lastError) {
-    const down: ConsoleState = { kind: "unreachable", text: "Unreachable", detail: cleanDetail(native.lastError) };
+    const failed = cleanDetail(nativeErrorText(native.lastError));
+    // History, not the state: no tablet on it, the link not retrying, and the console answers OSC.
+    if (native.sessions === 0 && native.upstream === "disconnected" && side.oscReachable === "reachable") {
+      return { kind: "reachable", text: "Reachable", detail: "no native app connected", note: `last native attempt failed: ${failed}` };
+    }
+    const down: ConsoleState = { kind: "unreachable", text: "Unreachable", detail: failed, refuses: true };
     return oscDown ? { ...down, also: "no answer to OSC either" } : down;
   }
-  if (oscDown) return { kind: "unreachable", text: "Unreachable", detail: "no answer to OSC" };
+  if (oscDown) return { kind: "unreachable", text: "Unreachable", detail: "no answer to OSC", refuses: false };
   if (native?.upstream === "connecting") return { kind: "connecting", text: "Connecting…", detail: "" };
   const noApp = native && native.sessions > 0 ? "" : "no native app connected";
   if (side.oscReachable === "reachable") return { kind: "reachable", text: "Reachable", detail: noApp };
@@ -143,6 +188,8 @@ export interface RoutingProblem {
   profiles: string[];
   isDefault: boolean;
   detail: string;
+  /** Unreachable: whether its native apps are refused (a failing native link), or it is only silent on OSC (ConsoleState.refuses). */
+  refuses?: boolean;
 }
 
 /** Consoles that are unset or unreachable while the default or some profile is routed to them. */
@@ -154,7 +201,7 @@ export function routingProblems(status: RoutingStatus): RoutingProblem[] {
     const profiles = status.profiles.filter((p) => p.console === id).map((p) => p.name ?? p.id ?? "");
     const isDefault = status.defaultConsole === id;
     if (profiles.length === 0 && !isDefault) continue;
-    out.push({ console: id, kind: state.kind, profiles, isDefault, detail: state.detail });
+    out.push({ console: id, kind: state.kind, profiles, isDefault, detail: state.detail, ...(state.refuses === undefined ? {} : { refuses: state.refuses }) });
   }
   return out;
 }
@@ -182,9 +229,10 @@ export function routingProblemText(p: RoutingProblem): string {
   if (p.isDefault) parts.push("every device no profile matches");
   const what = parts.join(", and ");
   const detail = p.detail ? `: ${cleanDetail(p.detail, 80)}` : "";
-  return p.kind === "unset"
-    ? `Console ${p.console} has no address. Routed to it: ${what}. Those devices are refused.`
-    : `${endSentence(`Console ${p.console} is not reachable${detail}`)} Routed to it: ${what}. Those devices cannot connect until it answers.`;
+  if (p.kind === "unset") return `Console ${p.console} has no address. Routed to it: ${what}. Those devices are refused.`;
+  return p.refuses === false
+    ? `${endSentence(`Console ${p.console} is not answering OSC${detail === ": no answer to OSC" ? "" : detail}`)} Routed to it: ${what}. Apps on OSC are let in but get no answer until it does.`
+    : `${endSentence(`Console ${p.console} is not reachable${detail}`)} Routed to it: ${what}. Native apps (WING-Q) routed there cannot connect until it answers.`;
 }
 
 /**
@@ -220,4 +268,44 @@ export function affectedClients(
 
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** A bridge change that drops connected apps: the bridge turned off, or a listener moved to another port. */
+export type DisconnectingChange = { kind: "off" } | { kind: "oscPort" | "nativePort"; from: number; to: number };
+
+/**
+ * The question asked before `change` when an app it drops is connected or show mode is on (null:
+ * nothing to ask). `clients`: the connected apps, by transport. Turning the bridge off drops them all;
+ * moving the OSC port, the OSC apps (they must be pointed at the new one); the native port, the native ones.
+ */
+export function disconnectQuestion(
+  change: DisconnectingChange,
+  clients: readonly { transport: "osc" | "native" }[],
+  showMode: boolean,
+): { title: string; lines: string[]; confirmLabel: string } | null {
+  const dropped = change.kind === "off" ? clients.length : clients.filter((c) => c.transport === (change.kind === "oscPort" ? "osc" : "native")).length;
+  if (dropped === 0 && !showMode) return null;
+  const apps = plural(dropped, change.kind === "off" ? "connected app" : change.kind === "oscPort" ? "connected OSC app" : "connected native app");
+  const note = showMode ? ["Show mode is on."] : [];
+  if (change.kind === "off") {
+    return {
+      title: "Turn the bridge off?",
+      lines: [
+        dropped === 0 ? "No app is connected through it now." : `${apps} will be disconnected, and cannot reach the console through this server until the bridge is back on.`,
+        ...note,
+      ],
+      confirmLabel: "Turn off",
+    };
+  }
+  const which = change.kind === "oscPort" ? "OSC" : "native";
+  return {
+    title: `Move the bridge's ${which} port to ${change.to}?`,
+    lines: [
+      dropped === 0
+        ? `No ${which} app is connected now; apps must then use port ${change.to}.`
+        : `${apps} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`,
+      ...note,
+    ],
+    confirmLabel: "Move port",
+  };
 }

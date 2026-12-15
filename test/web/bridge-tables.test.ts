@@ -3,6 +3,7 @@ import {
   affectedClients,
   cleanDetail,
   consoleState,
+  disconnectQuestion,
   friendlyError,
   safesText,
   unreachableNote,
@@ -50,7 +51,7 @@ describe("bridge tables (two consoles)", () => {
     expect(consoleState(mk({ configured: false, host: "" }), "B").kind).to.equal("unset");
     expect(consoleState(mk({}), "A")).to.include({ kind: "reachable", text: "Reachable" });
     expect(consoleState(mk({ native: native("connecting") }), "B").kind).to.equal("connecting");
-    expect(consoleState(mk({ native: native("connecting", { lastError: "ETIMEDOUT" }) }), "B")).to.include({ kind: "unreachable", detail: "ETIMEDOUT" });
+    expect(consoleState(mk({ native: native("connecting", { lastError: "ETIMEDOUT" }) }), "B")).to.include({ kind: "unreachable", detail: "did not answer (timed out)" });
     // A connected link wins over a stale lastError.
     expect(consoleState(mk({ native: native("connected", { lastError: "ETIMEDOUT" }) }), "B")).to.include({ kind: "reachable", text: "Reachable" });
     const idle = consoleState(mk({ native: native("disconnected") }), "B");
@@ -61,7 +62,7 @@ describe("bridge tables (two consoles)", () => {
   it("states a console with no native app by whether it answers the server's OSC client", () => {
     const mk = (oscReachable: "reachable" | "unreachable" | "unknown", extra: Record<string, unknown> = {}) =>
       ({ consoles: { A: side("10.0.0.1", "reachable"), B: { ...side("10.0.0.2", oscReachable), ...extra } } }) as never;
-    expect(consoleState(mk("unreachable"), "B")).to.deep.equal({ kind: "unreachable", text: "Unreachable", detail: "no answer to OSC" });
+    expect(consoleState(mk("unreachable"), "B")).to.deep.equal({ kind: "unreachable", text: "Unreachable", detail: "no answer to OSC", refuses: false });
     expect(consoleState(mk("unreachable", { native: native("disconnected") }), "B").kind).to.equal("unreachable");
     expect(consoleState(mk("reachable"), "B")).to.deep.equal({ kind: "reachable", text: "Reachable", detail: "no native app connected" });
     expect(consoleState(mk("unknown"), "B").kind).to.equal("idle");
@@ -69,11 +70,12 @@ describe("bridge tables (two consoles)", () => {
     expect(consoleState(mk("unreachable", { native: native("connected") }), "B").kind).to.equal("reachable");
     // The routing banner and the confirmations read the same state.
     const routed = { ...(mk("unreachable") as object), defaultConsole: "B" as const, profiles: [] };
-    expect(routingProblems(routed as never)).to.deep.equal([{ console: "B", kind: "unreachable", profiles: [], isDefault: true, detail: "no answer to OSC" }]);
+    expect(routingProblems(routed as never)).to.deep.equal([{ console: "B", kind: "unreachable", profiles: [], isDefault: true, detail: "no answer to OSC", refuses: false }]);
+    // Silent on OSC only: nobody is refused for that (OSC apps are let in), so the page does not say so.
     expect(routingProblemText(routingProblems(routed as never)[0]!)).to.equal(
-      "Console B is not reachable: no answer to OSC. Routed to it: every device no profile matches. Those devices cannot connect until it answers.",
+      "Console B is not answering OSC. Routed to it: every device no profile matches. Apps on OSC are let in but get no answer until it does.",
     );
-    expect(unreachableNote(mk("unreachable"), "B", 1)).to.equal("Console B is not answering now (no answer to OSC): this app will be refused until it does.");
+    expect(unreachableNote(mk("unreachable"), "B", 1)).to.equal("Console B is not answering now (no answer to OSC): this app gets no answer from it until it does (it is not refused).");
   });
 
   it("shows both faults when the native link fails and OSC does not answer: the native one first (it refuses the tablets)", () => {
@@ -83,8 +85,9 @@ describe("bridge tables (two consoles)", () => {
     expect(consoleState(mk("unreachable", { native: native("connecting", { lastError: "ECONNREFUSED" }) }), "B")).to.deep.equal({
       kind: "unreachable",
       text: "Unreachable",
-      detail: "ECONNREFUSED",
+      detail: "refused the connection",
       also: "no answer to OSC either",
+      refuses: true,
     });
     // Native link up, OSC silent: reachable for the tablets, the OSC fault still said.
     expect(consoleState(mk("unreachable", { native: native("connected") }), "B")).to.deep.equal({
@@ -100,6 +103,39 @@ describe("bridge tables (two consoles)", () => {
     // The routing banner keeps reading the primary state.
     const routed = { ...(mk("unreachable", { native: native("connected") }) as object), defaultConsole: "B" as const, profiles: [] };
     expect(routingProblems(routed as never)).to.deep.equal([]);
+  });
+
+  it("does not keep a console unreachable on a stale native error once OSC answers and no tablet is on it", () => {
+    const mk = (oscReachable: "reachable" | "unreachable" | "unknown", n: ReturnType<typeof native>) =>
+      ({ consoles: { A: side("10.0.0.1", "reachable"), B: { ...side("10.0.0.2", oscReachable), native: n } }, defaultConsole: "B", profiles: [] }) as never;
+    const stale = native("disconnected", { lastError: "cannot reach console B: connect ECONNREFUSED 10.0.0.2:2222" });
+    expect(consoleState(mk("reachable", stale), "B")).to.deep.equal({
+      kind: "reachable",
+      text: "Reachable",
+      detail: "no native app connected",
+      note: "last native attempt failed: refused the connection (10.0.0.2:2222)",
+    });
+    expect(routingProblems(mk("reachable", stale))).to.deep.equal([]);
+    // Still a fault while a tablet waits on it, while the link retries, or with OSC silent or unknown.
+    expect(consoleState(mk("reachable", { ...stale, sessions: 1 }), "B").kind).to.equal("unreachable");
+    expect(consoleState(mk("reachable", { ...stale, upstream: "connecting" }), "B").kind).to.equal("unreachable");
+    expect(consoleState(mk("unknown", stale), "B").kind).to.equal("unreachable");
+    // The banner names the cause once, in words: no "cannot reach Console B:" after "Console B is not reachable".
+    const [problem] = routingProblems(mk("unknown", stale));
+    expect(routingProblemText(problem!)).to.equal(
+      "Console B is not reachable: refused the connection (10.0.0.2:2222). Routed to it: every device no profile matches. Native apps (WING-Q) routed there cannot connect until it answers.",
+    );
+  });
+
+  it("asks before dropping connected apps (bridge off, a port moved), or always in show mode", () => {
+    const clients = [{ transport: "osc" as const }, { transport: "osc" as const }, { transport: "native" as const }];
+    expect(disconnectQuestion({ kind: "off" }, [], false)).to.equal(null);
+    expect(disconnectQuestion({ kind: "off" }, clients, false)?.lines[0]).to.match(/^3 connected apps will be disconnected/);
+    expect(disconnectQuestion({ kind: "off" }, [], true)?.lines).to.deep.equal(["No app is connected through it now.", "Show mode is on."]);
+    expect(disconnectQuestion({ kind: "oscPort", from: 2223, to: 3223 }, clients, false)?.lines[0]).to.match(/^2 connected OSC apps will be disconnected.*port 3223 \(now 2223\)/);
+    expect(disconnectQuestion({ kind: "nativePort", from: 2222, to: 3222 }, clients, false)?.lines[0]).to.match(/^1 connected native app will be disconnected/);
+    expect(disconnectQuestion({ kind: "nativePort", from: 2222, to: 3222 }, [{ transport: "osc" }], false)).to.equal(null);
+    expect(disconnectQuestion({ kind: "oscPort", from: 2223, to: 3223 }, [], true)?.title).to.equal("Move the bridge's OSC port to 3223?");
   });
 
   it("flags a profile or the default routed to a console that is unset or down", () => {
@@ -152,9 +188,8 @@ describe("bridge tables (two consoles)", () => {
     expect(safesText({ configured: true, safesState: "none" })).to.equal("no safes");
     expect(safesText({ configured: true, safesState: "resolving" })).to.equal("reading patch, retrying…");
     const down = { consoles: { A: { ...side("10.0.0.1"), native: native("connected") }, B: { ...side("10.0.0.2"), native: native("disconnected", { lastError: "ETIMEDOUT" }) } } } as never;
-    expect(unreachableNote(down, "B")).to.equal("Console B is not answering now (ETIMEDOUT): these apps will be refused until it does.");
+    expect(unreachableNote(down, "B")).to.equal("Console B is not answering now (did not answer (timed out)): native apps (WING-Q) will be refused until it does.");
     expect(unreachableNote(down, "A")).to.equal(undefined);
-    expect(unreachableNote(down, "B", 1)).to.equal("Console B is not answering now (ETIMEDOUT): this app will be refused until it does.");
   });
   it("reads a long refusal or detail in linear time (no backtracking over repeated words)", () => {
     const n = 50_000;

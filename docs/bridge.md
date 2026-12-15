@@ -503,7 +503,13 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   client is open: sync on or a device routed to B): `reachable` (it answered within 15 s),
   `unreachable` (nothing for 15 s although the client is open), `unknown` (no client, or one opened
   since); `oscLastAnswerAt` is when it last answered (milliseconds since the epoch, null: never). The
-  Bridge tab's Consoles table and its routing banner use it. The top-level `warnings`
+  Bridge tab's Consoles table and its routing banner use it. A console silent on OSC refuses nobody: OSC
+  apps routed there are let in and get no answer until it answers (the banner says so); only a failing
+  native link refuses (the native apps on it). A native `lastError` left from an earlier attempt, with
+  no tablet on the link, the link not retrying and the console answering OSC, is shown as a past
+  attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
+  turning the bridge off or applying a new OSC or native port asks first while an app it would drop is
+  connected or show mode is on (the server does not gate these: turning the bridge off is the way out). The top-level `warnings`
   (an array of strings, empty when all is well) flags setups that work but
   may not do what was meant: a profile sending devices to the non-default table on their model only
   (WING-Q sends its model, OSC apps and WING Edit do not, so on the same tablet WING-Q goes to that table

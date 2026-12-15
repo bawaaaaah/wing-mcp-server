@@ -46,8 +46,10 @@ describe("Bridge tab at rest", () => {
         consoles: { ...s.consoles, B: { ...s.consoles.B, configured: true, host: "10.0.0.2", oscReachable: "unreachable", oscLastAnswerAt: Date.UTC(2026, 0, 1, 12) } },
       })),
     );
-    const text = html.replace(/<[^>]+>/g, "");
-    expect(text).to.match(/no answer to OSC · last OSC answer /);
+    // Separate pieces; the "·" between them is drawn by CSS at the end of the first, never at a line start.
+    expect(html).to.match(/<small class="console-state__extra error">no answer to OSC<\/small> <small class="console-state__extra">last OSC answer [^<]+<\/small>/);
+    const cells = [...html.matchAll(/<td[^>]*class="bridge-tables__status"[^>]*>(.*?)<\/td>/g)].map((m) => (m[1] ?? "").replace(/<[^>]+>/g, ""));
+    expect(cells.join("\n")).to.include("last OSC answer").and.not.include("·");
   });
   it("says both faults when console B's native link fails and it does not answer OSC either", async () => {
     const html = await render(
@@ -67,7 +69,6 @@ describe("Bridge tab at rest", () => {
         },
       })),
     );
-    const text = html.replace(/<[^>]+>/g, "");
-    expect(text).to.match(/Unreachable connect ECONNREFUSED · no answer to OSC either/);
+    expect(html).to.match(/>Unreachable<\/span> <small class="console-state__extra error">refused the connection<\/small> <small class="console-state__extra error">no answer to OSC either<\/small>/);
   });
 });

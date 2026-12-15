@@ -5491,6 +5491,17 @@ html {
   max-width: 100%;
 }
 
+/* The separator ends the piece before the next one: a wrapped line starts with text, never a lone "·". */
+.bridge-tables__status .console-state__extra:has(+ .console-state__extra)::after {
+  content: " ·";
+  color: var(--text-muted);
+}
+
+/* "A default" stays one unit: the word never drops under the pill. */
+.bridge-tables td:first-child {
+  white-space: nowrap;
+}
+
 .profile-flag {
   color: var(--warning-text);
   font-weight: 600;

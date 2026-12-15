@@ -33,6 +33,9 @@ import {
   tidyWarning,
   twoTables,
   consoleNotice,
+  disconnectQuestion,
+  type ConsoleState,
+  type DisconnectingChange,
 } from "./bridge-tables.js";
 import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
 
@@ -148,6 +151,45 @@ async function confirmAndSend(
 }
 
 /**
+ * Turning the bridge off or moving a listener's port drops the apps on it: asked first while one is
+ * connected or show mode is on (disconnectQuestion), then sent as any confirmed change. Resolves
+ * whether it was saved. The server does not gate these (turning the bridge off is never gated: it is
+ * the way out), so the question lives here.
+ */
+function sendDisconnecting(
+  confirm: AskConfirm,
+  status: BridgeStatus,
+  showMode: boolean,
+  change: DisconnectingChange,
+  send: (confirmed: boolean) => Promise<unknown>,
+  reset: () => void,
+): Promise<boolean> {
+  const question = disconnectQuestion(change, status.clients, showMode);
+  return confirmAndSend(confirm, {
+    ...(question
+      ? {
+          ask: {
+            title: question.title,
+            message: (
+              <>
+                {question.lines.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </>
+            ),
+            confirmLabel: question.confirmLabel,
+            danger: true,
+          },
+        }
+      : {}),
+    showMode,
+    apps: status.clients.length,
+    send,
+    reset,
+  });
+}
+
+/**
  * Tablets and OSC apps connect to the server instead of the console. Strips marked safe here cannot
  * be changed from them (the dashboard and MCP tools are not restricted). Every change is saved in
  * the plugin config, like the Config tab.
@@ -200,7 +242,7 @@ export function WingBridgeTab(): JSX.Element {
   );
 }
 
-/** A profile or the default routed to a console that is unset or not answering: those devices are refused. */
+/** A profile or the default routed to a console that is unset or not answering (refused, or for OSC apps unanswered). */
 function RoutingBanner({ status }: { status: BridgeStatus }) {
   const problems = status.enabled ? routingProblems(status) : [];
   const warnings = status.warnings;
@@ -233,6 +275,7 @@ function RoutingBanner({ status }: { status: BridgeStatus }) {
 function BridgeStatusCard({ status }: { status: BridgeStatus }) {
   const configure = useConfigureBridge();
   const confirm = useConfirm();
+  const showMode = useShowMode();
   const [port, setPort] = useState(String(status.osc?.port ?? 2223));
   const listening = status.osc?.listening ?? false;
   const pill = !status.enabled ? "" : listening ? " status-pill--ok" : " status-pill--error";
@@ -259,14 +302,15 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           disabled={configure.isPending}
           onClick={() => {
             const enabled = !status.enabled;
+            const send = (confirmed: boolean) => configure.mutateAsync({ enabled, ...(confirmed ? { confirm: true } : {}) });
+            // Off: the connected apps are dropped, asked first (sendDisconnecting).
+            if (!enabled) {
+              void sendDisconnecting(confirm, status, showMode, { kind: "off" }, send, configure.reset);
+              return;
+            }
             // Turning it on can move devices (another routing than the one it last ran with): in show mode the
             // server asks, and only its 403 does (nothing is asked up front), so it goes through show mode's question.
-            void confirmAndSend(confirm, {
-              showMode: false,
-              apps: status.clients.length,
-              send: (confirmed) => configure.mutateAsync({ enabled, ...(confirmed ? { confirm: true } : {}) }),
-              reset: configure.reset,
-            });
+            void confirmAndSend(confirm, { showMode: false, apps: status.clients.length, send, reset: configure.reset });
           }}
         >
           {status.enabled ? "Turn bridge off" : "Turn bridge on"}
@@ -281,7 +325,11 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
             disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.osc?.port}
             onClick={() => {
               const oscPort = parsePort(port);
-              if (oscPort !== undefined) configure.mutate({ oscPort });
+              if (oscPort === undefined) return;
+              const send = (confirmed: boolean) => configure.mutateAsync({ oscPort, ...(confirmed ? { confirm: true } : {}) });
+              // Only a listening bridge has apps to drop.
+              if (!status.enabled) configure.mutate({ oscPort });
+              else void sendDisconnecting(confirm, status, showMode, { kind: "oscPort", from: status.osc?.port ?? 2223, to: oscPort }, send, configure.reset);
             }}
           >
             Apply port
@@ -333,7 +381,6 @@ function TablesSection({ status }: { status: BridgeStatus }) {
   // The picked console waits here until "Apply": a stray tap or arrow key never moves devices.
   const [choice, setChoice] = useState<BridgeConsole | null>(null);
   const selectRef = useRef<HTMLSelectElement>(null);
-  if (!status.consoles) return null;
   const consoles = status.consoles;
   if (!status.enabled) {
     return (
@@ -461,30 +508,23 @@ function TablesSection({ status }: { status: BridgeStatus }) {
                   <tr key={id} role="row">
                     <td role="cell">
                       <TableBadge id={id} />
-                      {side.isDefault && <small> default</small>}
+                      {side.isDefault && (
+                        <>
+                          {" "}
+                          <small className="bridge-tables__default">default</small>
+                        </>
+                      )}
                     </td>
                     <td role="cell" className="bridge-tables__host" data-label="Address">{side.configured ? side.host : "—"}</td>
                     <td role="cell" className="bridge-tables__status" data-label="Status">
                       <span className={`console-state console-state--${state.kind}`}>{state.text}</span>
-                      {state.detail && (
-                        <>
+                      {/* Each piece an inline-block; the "·" ends the piece before it (CSS), so a wrapped line never starts with one. */}
+                      {statusExtras(state, side.oscLastAnswerAt).map((extra) => (
+                        <Fragment key={extra.text}>
                           {" "}
-                          <small className={state.kind === "unreachable" ? "error" : undefined}>{state.detail}</small>
-                        </>
-                      )}
-                      {state.also && (
-                        <>
-                          {" "}
-                          <small className="error">· {state.also}</small>
-                        </>
-                      )}
-                      {/* The space outside the small: these are inline-blocks, whose own leading space is dropped. */}
-                      {(state.kind === "unreachable" || state.also) && side.oscLastAnswerAt !== null && (
-                        <>
-                          {" "}
-                          <small>· last OSC answer {time(side.oscLastAnswerAt)}</small>
-                        </>
-                      )}
+                          <small className={extra.error ? "console-state__extra error" : "console-state__extra"}>{extra.text}</small>
+                        </Fragment>
+                      ))}
                       {notice && (
                         <small className="console-notice">
                           {time(notice.at)} · {notice.message}
@@ -504,6 +544,16 @@ function TablesSection({ status }: { status: BridgeStatus }) {
   );
 }
 
+/** The small pieces after a console's state, in order: its detail, the other fault, the last OSC answer, a past failure. */
+function statusExtras(state: ConsoleState, oscLastAnswerAt: number | null): { text: string; error: boolean }[] {
+  const extras: { text: string; error: boolean }[] = [];
+  if (state.detail) extras.push({ text: state.detail, error: state.kind === "unreachable" });
+  if (state.also) extras.push({ text: state.also, error: true });
+  if ((state.kind === "unreachable" || state.also) && oscLastAnswerAt !== null) extras.push({ text: `last OSC answer ${time(oscLastAnswerAt)}`, error: false });
+  if (state.note) extras.push({ text: state.note, error: false });
+  return extras;
+}
+
 const MAP_STATE_TEXT: Record<string, string> = {
   idle: "not needed yet",
   walking: "mapping the safe strips… native writes wait until it is done",
@@ -514,6 +564,8 @@ const MAP_STATE_TEXT: Record<string, string> = {
 /** WING-Q / Co-Pilot / WING Edit: one console connection for all of them, and WING? discovery. */
 function NativeAppsSection({ status }: { status: BridgeStatus }) {
   const configure = useConfigureBridge();
+  const confirm = useConfirm();
+  const showMode = useShowMode();
   const proxy = status.native.proxy;
   const responder = status.discovery.responder;
   // The field shows the configured port (also while native apps are off) until it is edited; an edit
@@ -559,7 +611,15 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
             disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.native.port}
             onClick={() => {
               const nativePort = parsePort(port);
-              if (nativePort !== undefined) configure.mutate({ nativePort }, { onSuccess: () => setEditedPort(null) });
+              if (nativePort === undefined) return;
+              if (!status.enabled || !status.native.enabled) {
+                configure.mutate({ nativePort }, { onSuccess: () => setEditedPort(null) });
+                return;
+              }
+              const send = (confirmed: boolean) => configure.mutateAsync({ nativePort, ...(confirmed ? { confirm: true } : {}) });
+              void sendDisconnecting(confirm, status, showMode, { kind: "nativePort", from: status.native.port, to: nativePort }, send, configure.reset).then((saved) => {
+                if (saved) setEditedPort(null);
+              });
             }}
           >
             Apply port
@@ -1121,7 +1181,7 @@ function ProfileEditor({
   }
 
   const table = profile.console;
-  const tableMissing = table === "B" && status.consoles !== undefined && !status.consoles.B.configured;
+  const tableMissing = table === "B" && !status.consoles.B.configured;
   const NOT_SAVABLE = "Can't be saved until Console B has an address (Sync tab).";
 
   return (
@@ -1150,28 +1210,24 @@ function ProfileEditor({
         that model. All empty, it applies to every device no other profile matches. When several match, the one with the
         most fields filled wins.
       </p>
-      {status.consoles && (
-        <div className="mixer-fade-actions">
-          <label className="json-schema-form__field bridge-select">
-            <span>Console</span>
-            <select value={table} onChange={(e) => set({ console: e.target.value as BridgeConsole })}>
-              <option value="A">{tableLabel(status, "A")}</option>
-              <option value="B" disabled={!status.consoles.B.configured && table !== "B"}>
-                {tableLabel(status, "B")}
-              </option>
-            </select>
-          </label>
-        </div>
-      )}
-      {status.consoles && (
-        <p className={tableMissing ? "error" : "card-hint"} role={tableMissing ? "alert" : undefined}>
-          {tableMissing
-            ? NOT_SAVABLE
-            : table === "B"
-              ? "Everything this device sends and sees goes to Console B only, its rights included. The strip names below are Console A's: Console B's inputs may differ."
-              : "Everything this device sends and sees goes to this console only, its rights included."}
-        </p>
-      )}
+      <div className="mixer-fade-actions">
+        <label className="json-schema-form__field bridge-select">
+          <span>Console</span>
+          <select value={table} onChange={(e) => set({ console: e.target.value as BridgeConsole })}>
+            <option value="A">{tableLabel(status, "A")}</option>
+            <option value="B" disabled={!status.consoles.B.configured && table !== "B"}>
+              {tableLabel(status, "B")}
+            </option>
+          </select>
+        </label>
+      </div>
+      <p className={tableMissing ? "error" : "card-hint"} role={tableMissing ? "alert" : undefined}>
+        {tableMissing
+          ? NOT_SAVABLE
+          : table === "B"
+            ? "Everything this device sends and sees goes to Console B only, its rights included. The strip names below are Console A's: Console B's inputs may differ."
+            : "Everything this device sends and sees goes to this console only, its rights included."}
+      </p>
       <div className="mixer-fade-actions">
         <label className="json-schema-form__field">
           <span>Rights</span>
