@@ -224,6 +224,30 @@ describe("another operator signs in: what the one before left", () => {
       expect(mounted.doc.activeElement.id, "nothing dropped: the page").to.equal("main");
     });
 
+    // UI review of c543a94..d110e4e: a change that dropped nothing sent the focus to the notice left
+    // from the change before, as if it told of this one.
+    it("a change that drops nothing: the notice not read yet stays, as it was, and the focus goes to the page", async () => {
+      const { DraftsDroppedNotice, OwnerScoped } = await loadDashboard<{ DraftsDroppedNotice: Component; OwnerScoped: Component }>("auth/OwnerScoped.js");
+      mounted = await mountDashboard((React) =>
+        React.createElement(
+          "main",
+          { id: "main", tabIndex: -1 },
+          React.createElement(DraftsDroppedNotice, null),
+          React.createElement(OwnerScoped, null, React.createElement("button", { type: "button" }, "Save")),
+        ),
+      );
+      drafts.createDraftStore<{ n: number }>("Patch").set({ n: 1 });
+      await mounted.act(() => owner.draftsSignedInAs("passkey:bob"));
+      await mounted.act(() => mounted?.doc.frame());
+      const told = owner.draftsDropped();
+      mounted.byText("Save")[0]?.focus();
+      await mounted.act(() => owner.draftsSignedInAs("passkey:carol"));
+      await mounted.act(() => mounted?.doc.frame());
+      expect(owner.draftsDropped(), "the notice as it was").to.deep.equal(told);
+      expect(mounted.container.textContent).to.include("Another operator signed in");
+      expect(mounted.doc.activeElement.id, "the page, not the old notice").to.equal("main");
+    });
+
     it("says nothing when nothing was unsaved, nor for the same operator", async () => {
       owner.draftsSignedInAs("passkey:bob");
       expect(owner.draftsDropped()).to.equal(null);

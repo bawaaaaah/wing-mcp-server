@@ -55,7 +55,8 @@ function dropDrafts(why: DraftsDropped["why"]): void {
   const what = unsavedEdits();
   discardAllDrafts();
   generation += 1;
-  // Nothing dropped this time: a notice not read yet (the change before's) stays until dismissed.
+  // Nothing dropped this time: a notice not read yet stays until dismissed, as it was (its generation
+  // and why are those of the change it tells of: OwnerScoped does not take the focus to it for this one).
   if (what.length > 0) dropped = { generation, what, why };
   notify();
 }
