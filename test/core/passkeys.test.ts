@@ -207,8 +207,22 @@ describe("Passkey authentication", () => {
     expect((await register(noUv)).status).to.equal(400);
   });
 
-  it("only accepts its own localhost port (and the Vite dev server), never localhost on any port", async () => {
+  it("only accepts its own localhost port (and the Vite dev server in development), never localhost on any port", async () => {
     const authenticator = new SoftAuthenticator();
+    // Not in development (NODE_ENV unset, as npm start and the macOS app run): the dev server is refused.
+    expect(
+      (await call("/api/auth/passkeys/register/options", { method: "POST", token: authToken, origin: VITE_DEV_ORIGIN })).status,
+    ).to.equal(400);
+    const saved = process.env.NODE_ENV;
+    process.env.NODE_ENV = "development";
+    try {
+      await server.stop();
+      server = await startServer();
+      baseUrl = "http://127.0.0.1:" + (server.port as number);
+    } finally {
+      if (saved === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = saved;
+    }
     const otherPort = "http://localhost:" + (((server.port as number) % 60000) + 1);
     expect(
       (await call("/api/auth/passkeys/register/options", { method: "POST", token: authToken, origin: otherPort })).status,

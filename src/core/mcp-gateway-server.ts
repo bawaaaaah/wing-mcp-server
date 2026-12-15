@@ -94,15 +94,16 @@ function getPluginIdParam(req: Request): string {
 
 /**
  * The origins allowed to run a passkey ceremony besides the server's own: the Vite dev server
- * outside production only (NODE_ENV=production, as the Docker image sets, leaves it out: a page on
- * that port is not this dashboard there), then MCP_PASSKEY_ORIGINS, comma-separated.
+ * only when NODE_ENV is "development" (as `npm run dev` sets it; anywhere else a page on that port
+ * is not this dashboard, and the dashboard is served from the server's own origin: `npm start`, the
+ * Docker image, the macOS app), then MCP_PASSKEY_ORIGINS, comma-separated.
  */
 export function passkeyExtraOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
   const listed = (env.MCP_PASSKEY_ORIGINS ?? "")
     .split(",")
     .map((origin) => origin.trim())
     .filter((origin) => origin !== "");
-  return env.NODE_ENV === "production" ? listed : [VITE_DEV_ORIGIN, ...listed];
+  return env.NODE_ENV === "development" ? [VITE_DEV_ORIGIN, ...listed] : listed;
 }
 
 // The main HTTP/MCP gateway: hosts the Streamable HTTP MCP transport, the

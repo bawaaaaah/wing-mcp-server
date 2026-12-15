@@ -57,7 +57,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,web \"tsx watch src/index.ts\" \"npm:dev -w web\"",
+    "dev": "concurrently -k -n server,web \"NODE_ENV=development tsx watch src/index.ts\" \"npm:dev -w web\"",
     "build": "tsc -p tsconfig.build.json && npm run build -w web",
     "start": "node dist/index.js",
     "test": "mocha --import=tsx --require test/setup/no-unhandled-errors.ts 'test/**/*.test.ts' --recursive --timeout 20000",

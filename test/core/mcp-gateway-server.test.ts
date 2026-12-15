@@ -235,10 +235,17 @@ describe("McpGatewayServer.stop()", () => {
 });
 
 describe("passkeyExtraOrigins", () => {
-  it("allows the Vite dev server outside production only", () => {
-    expect(passkeyExtraOrigins({})).to.deep.equal([VITE_DEV_ORIGIN]);
+  it("allows the Vite dev server in development only (NODE_ENV unset, as npm start and the macOS app run, is not)", () => {
+    expect(passkeyExtraOrigins({})).to.deep.equal([]);
+    expect(passkeyExtraOrigins({ NODE_ENV: "test" })).to.deep.equal([]);
     expect(passkeyExtraOrigins({ NODE_ENV: "development" })).to.deep.equal([VITE_DEV_ORIGIN]);
     expect(passkeyExtraOrigins({ NODE_ENV: "production" })).to.deep.equal([]);
+  });
+
+  it("npm run dev starts the server with NODE_ENV=development", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const pkg = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
+    expect(pkg.scripts.dev).to.match(/NODE_ENV=development tsx watch src\/index\.ts/);
   });
 
   it("adds MCP_PASSKEY_ORIGINS in every mode, trimmed, empty entries dropped", () => {
@@ -247,6 +254,7 @@ describe("passkeyExtraOrigins", () => {
       "https://wing.example",
       "http://localhost:8080",
     ]);
-    expect(passkeyExtraOrigins({ MCP_PASSKEY_ORIGINS: listed })).to.deep.equal([VITE_DEV_ORIGIN, "https://wing.example", "http://localhost:8080"]);
+    expect(passkeyExtraOrigins({ NODE_ENV: "development", MCP_PASSKEY_ORIGINS: listed })).to.deep.equal([VITE_DEV_ORIGIN, "https://wing.example", "http://localhost:8080"]);
+    expect(passkeyExtraOrigins({ MCP_PASSKEY_ORIGINS: listed })).to.deep.equal(["https://wing.example", "http://localhost:8080"]);
   });
 });

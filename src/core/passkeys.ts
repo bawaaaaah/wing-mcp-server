@@ -76,8 +76,8 @@ export interface RelyingParty {
 
 /**
  * The Vite dev server (`npm run dev`), which proxies /api to this server from its own origin. Allowed
- * only when NODE_ENV is not "production" (see passkeyExtraOrigins in mcp-gateway-server.ts); in
- * production, list it in MCP_PASSKEY_ORIGINS if it is really wanted.
+ * only when NODE_ENV is "development", as `npm run dev` sets it (see passkeyExtraOrigins in
+ * mcp-gateway-server.ts); otherwise, list it in MCP_PASSKEY_ORIGINS if it is really wanted.
  */
 export const VITE_DEV_ORIGIN = "http://localhost:5173";
 
