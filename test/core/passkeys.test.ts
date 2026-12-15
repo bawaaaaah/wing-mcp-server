@@ -368,6 +368,24 @@ describe("Passkey authentication", () => {
     expect(state).to.deep.equal({ credentials: [], sessions: [] });
   });
 
+  it("lets a verified login in when saving its counter and last use fails, and saves them once the disk is back", async () => {
+    const authenticator = new SoftAuthenticator();
+    expect((await register(authenticator)).status).to.equal(201);
+    const loud = quietErrors();
+    const failing = failRenames(1);
+    let token: string;
+    try {
+      token = await login(authenticator);
+    } finally {
+      failing.restore();
+      loud();
+    }
+    expect((await call("/api/auth/verify", { token })).status).to.equal(200);
+    // The background retry (or the session's own write, which landed) carries the counter to disk.
+    const saved = (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { credentials: { lastUsedAt?: string }[] } } }).server.passkeys;
+    expect(saved.credentials[0]?.lastUsedAt).to.be.a("string");
+  });
+
   it("takes back a passkey whose registration's write fails: the same passkey can be registered again", async () => {
     const authenticator = new SoftAuthenticator();
     const loud = quietErrors();

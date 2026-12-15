@@ -325,6 +325,11 @@ burst of grants at once can go over for a moment).
 A passkey session is valid only while its passkey is registered: removing the passkey closes it, and
 a sign-in whose passkey is removed while the sign-in is being saved is refused.
 
+A sign-in's own bookkeeping (the passkey's signature counter and last use) is neither: if its write
+fails, the sign-in still goes on (logged on stderr) and the write is tried again in the background as
+above. The session it opens is an addition: with the disk still failing then, the sign-in fails there.
+A passkey approval of an OAuth client opens no session, so it goes through.
+
 ### How the file is written
 
 Each write goes to a temp file next to the config, `config.json.tmp-<16 hex digits>` (created

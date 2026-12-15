@@ -382,7 +382,15 @@ export class PasskeyService {
 
     passkey.counter = verification.authenticationInfo.newCounter;
     passkey.lastUsedAt = new Date().toISOString();
-    await this.persist();
+    // Bookkeeping, not a grant: the assertion is verified, so a disk that cannot be written does not
+    // lock the operator out. The counter is in force in memory at once, and the writer keeps trying
+    // to save it in the background (WholeStateWriter.save); a restart before one lands reads the
+    // previous counter, which only lowers the clone check's bar back to that login's.
+    try {
+      await this.persist();
+    } catch (err) {
+      console.error(`[passkeys] login allowed, but its counter and last use were not saved (tried again in the background): ${err instanceof Error ? err.message : String(err)}`);
+    }
     return summarize(passkey);
   }
 
