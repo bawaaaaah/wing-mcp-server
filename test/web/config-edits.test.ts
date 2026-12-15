@@ -22,6 +22,7 @@ import {
   configDraftAfterSave,
   configDraftPending,
   configFormFields,
+  configFormOnNewConfig,
   configFormOutOfStep,
   configFormSchema,
   configFormValue,
@@ -145,6 +146,54 @@ describe("Config tab: when the form mounts again", () => {
     expect(configFormOutOfStep(shown, { ...saved, showMode: true }, draft, FIELDS)).to.equal(true);
     // Saved as normalised by the server: shown as saved.
     expect(configFormOutOfStep({ ...saved, host: " 10.0.0.9 " }, { ...saved, host: "10.0.0.9" }, null, FIELDS)).to.equal(true);
+  });
+});
+
+// Opus UI review W1: a config read back that did not mount the form again left the value it was
+// mounted with as it was; a setting saved since then came back into the draft, with a stale base, as
+// soon as another field changed, and a later Save put it back over a value changed elsewhere.
+describe("Config tab: saved, then another field edited", () => {
+  const WARM_SCHEMA = { type: "object", properties: { warmCacheOnConnect: { type: "boolean" }, bridgeSafesScope: { type: "string", enum: ["mix", "full"] } } };
+  const fields = configFormFields(WARM_SCHEMA);
+
+  /** Save the warm box ticked off, then change the safes scope: what the draft holds then. */
+  function afterSaveThenOtherEdit() {
+    const start = { warmCacheOnConnect: true, bridgeSafesScope: "mix" };
+    let mounted = { key: 0, current: start, value: configFormValue(start, null) };
+    const shown1 = typed(mounted.value, { warmCacheOnConnect: false });
+    const draft = configDraftAfterChange(null, mounted.value, shown1, fields);
+    expect(draft).to.deep.equal({ warmCacheOnConnect: { value: false, base: true } });
+    // Saved; the answer read back: the draft is empty, the form shows what is in force.
+    const afterSave = { ...start, warmCacheOnConnect: false };
+    mounted = configFormOnNewConfig(mounted, afterSave, shown1, null, fields);
+    expect(mounted.key, "nothing to show again: not mounted again (focus kept)").to.equal(0);
+    const shown2 = typed(shown1, { bridgeSafesScope: "full" });
+    return { mounted, draft: configDraftAfterChange(null, mounted.value, shown2, fields) };
+  }
+
+  it("the draft holds only the other field", () => {
+    expect(afterSaveThenOtherEdit().draft).to.deep.equal({ bridgeSafesScope: { value: "full", base: "mix" } });
+  });
+
+  it("end to end on the server: the warm setting changed elsewhere since is not put back", async () => {
+    const { WingPlugin } = await import("../../src/plugins/wing/wing-plugin.js");
+    const { EventBus } = await import("../../src/core/event-bus.js");
+    let disk: Record<string, unknown> = { host: "", warmCacheOnConnect: false, bridgeSafesScope: "mix", bridgeBindAddress: "127.0.0.1" };
+    const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config as Record<string, unknown>) }, new EventBus());
+    const [warn, error] = [console.warn, console.error];
+    console.warn = console.error = () => undefined;
+    await plugin.start();
+    try {
+      const { draft } = afterSaveThenOtherEdit();
+      // Elsewhere (another tab, a tool): warm back on.
+      await plugin.patchConfig([{ path: ["warmCacheOnConnect"], value: true }]);
+      await plugin.patchConfig(configPatchEdits(draft as ConfigDraft));
+      expect(disk).to.include({ warmCacheOnConnect: true, bridgeSafesScope: "full" });
+    } finally {
+      await plugin.stop();
+      console.warn = warn;
+      console.error = error;
+    }
   });
 });
 

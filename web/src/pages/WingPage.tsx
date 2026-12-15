@@ -57,7 +57,9 @@ import {
   configDraftSettled,
   configDraftStore,
   configFormFields,
+  configFormOnNewConfig,
   configFormOutOfStep,
+  type ConfigFormMount,
   configFormSchema,
   configFormValue,
   ConfigSaveDeclinedError,
@@ -361,12 +363,12 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   // of the field being typed in), on the config as it is with the draft over it; and when the draft is
   // changed from outside the form (a discovered console picked, a conflict settled). `formShows`: what the
   // form shows now (its last change, else what it mounted with).
-  const [mounted, setMounted] = useState(() => ({ key: 0, current, value: configFormValue(current, draft) }));
+  const [mounted, setMounted] = useState<ConfigFormMount>(() => ({ key: 0, current, value: configFormValue(current, draft) }));
   const formShows = useRef<Record<string, unknown> | null>(null);
   if (mounted.current !== current) {
-    const outOfStep = configFormOutOfStep(formShows.current ?? mounted.value, current, configDraftStore.get(), fields);
-    if (outOfStep) formShows.current = null;
-    setMounted(outOfStep ? { key: mounted.key + 1, current, value: configFormValue(current, configDraftStore.get()) } : { ...mounted, current });
+    const next = configFormOnNewConfig(mounted, current, formShows.current, configDraftStore.get(), fields);
+    if (next.key !== mounted.key) formShows.current = null;
+    setMounted(next);
   }
   function setDraftAndRemount(next: ConfigDraft | null): void {
     configDraftStore.set(next);

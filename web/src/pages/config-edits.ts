@@ -120,6 +120,27 @@ export function configFormOutOfStep(shown: Values, current: Values, draft: Confi
   return fields.some((key) => !(draft !== null && Object.hasOwn(draft, key)) && !same(shown[key], current[key]));
 }
 
+/** What the Config form was mounted with (see WingConfigForm): its key, the config then, and the value it was given. */
+export interface ConfigFormMount {
+  key: number;
+  current: Values;
+  value: Values;
+}
+
+/**
+ * The form's mount once the config in force is `current` (a save read back, a change elsewhere):
+ * mounted again on it (a new key) when the form, showing `shown`, is out of step with it
+ * (configFormOutOfStep); else the same mount, its `value` brought up to the config as it is with the
+ * draft over it, without mounting again (the focus and cursor kept). `value` is what a setting the
+ * form reads unchanged is compared with: left as it was mounted, a setting saved since read as an
+ * edit back to its old value the next time any field changed, with a stale base (a later Save then
+ * put it back over a value changed elsewhere, no conflict).
+ */
+export function configFormOnNewConfig(mounted: ConfigFormMount, current: Values, shown: Values | null, draft: ConfigDraft | null, fields: readonly string[]): ConfigFormMount {
+  const outOfStep = configFormOutOfStep(shown ?? mounted.value, current, draft, fields);
+  return { key: outOfStep ? mounted.key + 1 : mounted.key, current, value: configFormValue(current, draft) };
+}
+
 /** Whether the draft holds an edit. */
 export function configDraftPending(draft: ConfigDraft | null): boolean {
   return draft !== null && Object.keys(draft).length > 0;
