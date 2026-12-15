@@ -271,7 +271,7 @@ replaced and counted dropped. A write held for an app that was served meanwhile 
 stale: it is dropped, not replayed over the newer value (its subscription and reads are replayed).
 Two new apps of one device replayed together at a full house take one place between them where every
 address holds as many apps: the second makes room from its own device (the cap's rule above), so the
-first is let go; the device's apps get in together only where another address holds more. An address whose lookup has not answered within 2.5 s (more than an ARP lookup takes) is
+first is let go; the device's apps get in together only where another address holds more. An address whose lookup has not answered within 3 s (more than a table read or an ARP lookup takes) is
 released and its datagrams are dropped. An IP a profile names counts as known at once when that
 profile names no MAC. When it also names a MAC, the IP counts as known only once ARP finds that MAC
 there, so a forger at an absent device's IP is not taken for it (the address is held and looked up
