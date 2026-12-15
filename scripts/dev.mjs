@@ -42,10 +42,12 @@ export function devParts(args = process.argv.slice(2), env = process.env, detach
 /**
  * The codes of a half that died of a stop signal this script relays (SIGINT: 130, SIGTERM: 143; SIGHUP
  * and SIGQUIT are relayed as SIGTERM) or that a terminal sends a process itself (SIGHUP: 129, SIGQUIT:
- * 131). Any other code of 128 or more is no stop: SIGKILL (137: the wrapper's backstop, or the system
- * out of memory), SIGSEGV (139), SIGABRT (134).
+ * 131). On Windows, a console process stopped by Ctrl+C or Ctrl+Break ends with
+ * STATUS_CONTROL_C_EXIT (0xC000013A: 3221225786); not tried on Windows, read from its documentation.
+ * Any other code of 128 or more is no stop: SIGKILL (137: the wrapper's backstop, or the system out of
+ * memory), SIGSEGV (139), SIGABRT (134).
  */
-export const STOP_EXIT_CODES = Object.freeze(new Set([129, 130, 131, 143]));
+export const STOP_EXIT_CODES = Object.freeze(new Set([129, 130, 131, 143, 0xc000013a]));
 
 /**
  * This script's exit code once both halves are done (each `{ code, afterStop }`): the server's when it

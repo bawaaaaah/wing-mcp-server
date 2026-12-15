@@ -255,6 +255,10 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
     expect(devExitCode(stopped(0), stopped(130))).to.equal(0);
     expect(devExitCode({ code: 1, afterStop: false }, stopped(143)), "the server failed first").to.equal(1);
     expect(devExitCode(stopped(1), stopped(130)), "the server failed while stopping").to.equal(1);
+    // Windows: a console process stopped by Ctrl+C exits with STATUS_CONTROL_C_EXIT.
+    expect(devExitCode(stopped(0), stopped(3221225786)), "Windows' Ctrl+C").to.equal(0);
+    expect(devExitCode(stopped(3221225786), stopped(0))).to.equal(0);
+    expect(devExitCode({ code: 3221225786, afterStop: false }, stopped(0)), "not after a stop: a failure").to.equal(3221225786);
     const ctrlC = await launch();
     const stopAll = ctrlC.stopAll as (signal: string) => void;
     stopAll("SIGINT");
