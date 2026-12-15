@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { Link, Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { TokenGate } from "./auth/TokenGate.js";
 import { Layout } from "./components/Layout.js";
 import { ConnectGuidePage } from "./pages/ConnectGuidePage.js";
@@ -8,10 +8,11 @@ import { ToolsPage } from "./pages/ToolsPage.js";
 import { WingPage } from "./pages/WingPage.js";
 import { wingTabRedirect } from "./pages/wing-tabs.js";
 
-/** /wing/sync is the tab written as a path: send it to the query form the page reads. */
-function WingTabRedirect(): JSX.Element {
+/** /wing/sync is the tab written as a path: send it to the query form the page reads, the rest of the query kept. */
+export function WingTabRedirect(): JSX.Element {
   const { tab } = useParams();
-  return <Navigate to={wingTabRedirect(tab)} replace />;
+  const { search } = useLocation();
+  return <Navigate to={wingTabRedirect(tab, search)} replace />;
 }
 
 function NotFound(): JSX.Element {

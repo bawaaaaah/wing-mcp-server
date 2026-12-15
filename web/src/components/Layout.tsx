@@ -13,6 +13,12 @@ const PAGE_TITLES: Record<string, string> = {
   "/connect": "Connect",
 };
 
+/** The browser tab's title for a path: /wing/ is the Wing page as /wing is. */
+export function pageTitle(pathname: string): string {
+  const page = PAGE_TITLES[pathname.replace(/\/+$/u, "") || "/"];
+  return page ? `${page} · Wing MCP` : "Wing MCP";
+}
+
 /**
  * On a page change (not a tab or section change inside one, which only moves the query string):
  * names the page in the browser tab, goes back to the top, and puts focus on the content so a
@@ -23,8 +29,7 @@ function useRouteAnnouncement() {
   const mainRef = useRef<HTMLElement>(null);
   const first = useRef(true);
   useEffect(() => {
-    const page = PAGE_TITLES[pathname];
-    document.title = page ? `${page} · Wing MCP` : "Wing MCP";
+    document.title = pageTitle(pathname);
     if (first.current) {
       first.current = false;
       return;

@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type JSX } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLiveStatus, useRta, useStripMeters } from "../api/useLive.js";
 import {
@@ -31,7 +31,6 @@ import {
   type WingStripType,
 } from "../api/queries.js";
 import { writeOutcome } from "../api/optimistic-writes.js";
-import { useUrlChoice } from "../api/useUrlChoice.js";
 import { TabList, tabPanelProps } from "../components/TabList.js";
 import { useConfirm, useConfirmSceneRecall } from "../components/ConfirmDialog.js";
 import { JsonSchemaForm, type JsonSchemaFieldHints } from "../components/JsonSchemaForm.js";
@@ -44,25 +43,9 @@ import { useSyncEdits, WingSyncTab } from "./WingSyncTab.js";
 import { WingIdentityTab } from "./WingIdentityTab.js";
 import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
-import { WING_TAB_IDS, type WingTabId } from "./wing-tabs.js";
+import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TABS, wingTabFromAddress, type WingTabId } from "./wing-tabs.js";
 
 type Tab = WingTabId;
-
-const TABS: [Tab, string][] = [
-  ["mixer", "Mixer"],
-  ["identity", "Identity"],
-  ["config", "Config"],
-  ["meters", "Meters"],
-  ["autoeq", "Auto EQ"],
-  ["scenes", "Scenes"],
-  ["media", "Media"],
-  ["presets", "Presets"],
-  ["bridge", "Bridge"],
-  ["sync", "Sync"],
-  ["patch", "Patch"],
-];
-const TAB_IDS: readonly Tab[] = WING_TAB_IDS;
-
 /** Labels and help for the wing config form — the schema itself carries only field names. */
 const CONFIG_HINTS: JsonSchemaFieldHints = {
   host: { label: "Console IP address", help: "The WING's address on the network. Use Discover above to find it." },
@@ -140,8 +123,14 @@ function extractDb(values: Record<string, number | null>): number {
 }
 
 export function WingPage(): JSX.Element {
-  const [tab] = useUrlChoice<Tab>("tab", TAB_IDS, "mixer");
-  const [, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = wingTabFromAddress(params.get("tab")) ?? DEFAULT_WING_TAB;
+  // The address as the page writes it: ?tab=Sync becomes ?tab=sync, a tab that is no tab leaves it.
+  const search = params.toString();
+  useEffect(() => {
+    const canonical = canonicalWingSearch(search);
+    if (canonical !== (search === "" ? "" : `?${search}`)) setParams(new URLSearchParams(canonical), { replace: true });
+  }, [search, setParams]);
   // Held here, not in the tab: unsaved Sync edits survive a look at another tab.
   const syncEdits = useSyncEdits();
   // A top tab change starts that tab fresh: the mixer's section and the selected strip belong to the
@@ -150,7 +139,7 @@ export function WingPage(): JSX.Element {
     setParams(
       (prev) => {
         const updated = new URLSearchParams(prev);
-        if (next === "mixer") updated.delete("tab");
+        if (next === DEFAULT_WING_TAB) updated.delete("tab");
         else updated.set("tab", next);
         updated.delete("section");
         updated.delete("strip");
@@ -169,7 +158,7 @@ export function WingPage(): JSX.Element {
         </div>
       </div>
       <ConsoleOfflineBanner />
-      <TabList tabs={TABS} value={tab} onChange={setTab} label="Wing sections" idBase="wing" />
+      <TabList tabs={WING_TABS} value={tab} onChange={setTab} label="Wing sections" idBase="wing" />
 
       <div {...tabPanelProps("wing", tab)}>
       {tab === "mixer" && <WingMixerTab />}
