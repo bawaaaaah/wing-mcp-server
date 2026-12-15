@@ -166,7 +166,7 @@ describe("npm run dev", () => {
 
 interface DevLauncher {
   devParts: (args: string[], env: Record<string, string | undefined>, detached: boolean) => { name: string; env: Record<string, string | undefined> }[];
-  devExitCode: (server: number, web: number) => number;
+  devExitCode: (server: { code: number; afterStop: boolean }, web: { code: number; afterStop: boolean }) => number;
   startDev: (opts: {
     parts: { name: string; command: string; args: string[]; env: Record<string, string | undefined> }[];
     spawn: (command: string, args: string[], options: object) => LauncherChild;
@@ -198,7 +198,7 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
     const children: Record<string, LauncherChild> = {};
     const exits: number[] = [];
     const parts = ["server", "web"].map((name) => ({ name, command: name, args: [], env: {} }));
-    startDev({
+    const started = startDev({
       parts,
       detached: true,
       input,
@@ -222,7 +222,7 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
         return child;
       },
     });
-    return { children, exits };
+    return { children, exits, stopAll: (started as { stopAll: unknown }).stopAll };
   }
 
   it("a half that could not start is done with 1 and stops the other; the exit code says it", async () => {
@@ -236,14 +236,35 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
 
   it("exits with the server's code when it failed, else the dashboard's", async () => {
     const { devExitCode } = await loadDev();
-    expect(devExitCode(0, 0)).to.equal(0);
-    expect(devExitCode(3, 0)).to.equal(3);
-    expect(devExitCode(0, 1)).to.equal(1);
-    expect(devExitCode(130, 1)).to.equal(130);
+    const own = (code: number) => ({ code, afterStop: false });
+    expect(devExitCode(own(0), own(0))).to.equal(0);
+    expect(devExitCode(own(3), own(0))).to.equal(3);
+    expect(devExitCode(own(0), own(1))).to.equal(1);
+    expect(devExitCode(own(130), own(1))).to.equal(130);
     const { children, exits } = await launch();
     children.web?.emit("exit", 1, null);
     children.server?.emit("exit", 0, null);
     expect(exits).to.deep.equal([1]);
+  });
+
+  // Fable review of 5d5afe7..6e471ee: Vite dies of the relayed SIGINT/SIGTERM (130/143): a normal
+  // stop made `npm run dev` exit 130.
+  it("a half killed by the stop that was asked for is not a failure: Ctrl+C exits 0", async () => {
+    const { devExitCode } = await loadDev();
+    const stopped = (code: number) => ({ code, afterStop: true });
+    expect(devExitCode(stopped(0), stopped(130))).to.equal(0);
+    expect(devExitCode({ code: 1, afterStop: false }, stopped(143)), "the server failed first").to.equal(1);
+    expect(devExitCode(stopped(1), stopped(130)), "the server failed while stopping").to.equal(1);
+    const ctrlC = await launch();
+    const stopAll = ctrlC.stopAll as (signal: string) => void;
+    stopAll("SIGINT");
+    ctrlC.children.web?.emit("exit", null, "SIGINT");
+    ctrlC.children.server?.emit("exit", 0, null);
+    expect(ctrlC.exits).to.deep.equal([0]);
+    const webDied = await launch();
+    webDied.children.web?.emit("exit", 143, null);
+    webDied.children.server?.emit("exit", 143, null);
+    expect(webDied.exits, "the dashboard ended on its own first").to.deep.equal([143]);
   });
 
   it("Ctrl+D at the terminal does not end the server's stdin (its wrapper would stop it)", async () => {
@@ -332,7 +353,8 @@ describe("npm run dev: stopping, with real processes", function () {
     const env = {
       ...process.env,
       DEV_SERVER_COMMAND: JSON.stringify([process.execPath, fake, "server", log]),
-      DEV_WEB_COMMAND: JSON.stringify([process.execPath, fake, "web", log]),
+      // Vite dies of the stop signal it is relayed (130/143), as the real one does.
+      DEV_WEB_COMMAND: JSON.stringify([process.execPath, fake, "web", log, "by-signal"]),
     };
     // Its own group, as a terminal's foreground job: a signal to the group is the terminal's Ctrl+C.
     const npm = process.env.npm_execpath;

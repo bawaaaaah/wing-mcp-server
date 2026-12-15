@@ -5,7 +5,7 @@
 //
 // Each wrapper runs in its own process group (POSIX), so the terminal's Ctrl+C reaches this script
 // only, which relays the first stop signal to each wrapper exactly once (later ones are ignored),
-// waits for both to finish and exits with the server's code when it failed, else the dashboard's. One
+// waits for both to finish and exits with the server's code when it failed, else the dashboard's (a half killed by the stop asked for, Vite dying of SIGINT, is not a failure). One
 // of them exiting (or failing to start) stops the other (as concurrently -k did). The wrappers' stdin
 // is a pipe from this script: if it is killed (SIGKILL included), the pipe closes and each wrapper
 // stops its child as for SIGTERM: nothing is left behind.
@@ -39,9 +39,15 @@ export function devParts(args = process.argv.slice(2), env = process.env, detach
   return [part("server", args, env.DEV_SERVER_COMMAND), part("web", ["--web"], env.DEV_WEB_COMMAND)];
 }
 
-/** This script's exit code once both halves are done: the server's when it failed, else the dashboard's. */
+/**
+ * This script's exit code once both halves are done (each `{ code, afterStop }`): the server's when it
+ * failed, else the dashboard's. A half that ended after a stop was asked for (Ctrl+C, or the other half
+ * gone) counts only when it failed on its own: a code of 128 or more there is the relayed stop signal
+ * (Vite dies of SIGINT: 130, of SIGTERM: 143), the normal end of `npm run dev`, not a failure.
+ */
 export function devExitCode(server, web) {
-  return server || web || 0;
+  const counted = (half) => (!half || (half.afterStop && half.code >= 128) ? 0 : half.code);
+  return counted(server) || counted(web) || 0;
 }
 
 /**
@@ -64,7 +70,7 @@ export function startDev({
     // Output straight to the terminal (colours kept); stdin a pipe from here (see above).
     const child = spawnChild(part.command, part.args, { detached, env: part.env, stdio: [detached ? "pipe" : "inherit", "inherit", "inherit"] });
     child.stdin?.on("error", () => {});
-    return { ...part, child, done: null };
+    return { ...part, child, done: null, afterStop: false };
   });
   // The terminal's input goes to the server (tsx reruns on Return); the dashboard's pipe stays open
   // (its end would tell it this script is gone). Not ended with the terminal's input (Ctrl+D): the
@@ -97,11 +103,12 @@ export function startDev({
   const finish = (part, code) => {
     if (part.done !== null) return;
     part.done = code;
+    part.afterStop = stopping;
     // One gone, the other is stopped (concurrently -k).
     if (!stopping) stopAll("SIGTERM");
     if (!exited && parts.every((p) => p.done !== null)) {
       exited = true;
-      exit(devExitCode(parts[0].done, parts[1]?.done ?? 0));
+      exit(devExitCode(...parts.map((p) => ({ code: p.done, afterStop: p.afterStop }))));
     }
   };
   for (const signal of Object.keys(STOP_SIGNALS)) on(signal, stopAll);
