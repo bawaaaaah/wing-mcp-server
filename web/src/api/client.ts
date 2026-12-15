@@ -54,7 +54,7 @@ async function tryOverLiveConnection(path: string, opts: RequestInit): Promise<L
 function failure(status: number, body: unknown, fallback = ""): ApiError {
   if (status === 401) clearToken();
   const message = errorMessage(body) || fallback;
-  return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, errorReasons(body), errorCode(body));
+  return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, errorReasons(body), errorCode(body), body ?? null);
 }
 
 function handleResponse<T>(status: number, body: unknown): T {

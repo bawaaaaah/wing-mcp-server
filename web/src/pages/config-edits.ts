@@ -111,22 +111,66 @@ export function configDraftPending(draft: ConfigDraft | null): boolean {
   return draft !== null && Object.keys(draft).length > 0;
 }
 
-/** The edited settings whose value in `current` is no longer their base: changed elsewhere since. */
+/**
+ * The edited settings whose value in `current` is no longer their base: changed elsewhere since. Not
+ * one `current` holds as edited: nothing of anyone's to overwrite (see configDraftSettled).
+ */
 export function configConflicts(draft: ConfigDraft | null, current: Values): ConfigConflict[] {
   return Object.entries(draft ?? {})
-    .filter(([key, leaf]) => !same(current[key], leaf.base))
+    .filter(([key, leaf]) => !same(current[key], leaf.base) && !same(current[key], leaf.value))
     .map(([key, leaf]) => ({ key, base: leaf.base ?? null, current: current[key] ?? null, mine: leaf.value ?? null }));
 }
 
 /**
+ * The draft without the edits `current` already holds (a save whose answer was lost, the same value
+ * set elsewhere): the very draft when there is none, null when nothing is left.
+ */
+export function configDraftSettled(draft: ConfigDraft | null, current: Values): ConfigDraft | null {
+  if (draft === null) return null;
+  const left = Object.entries(draft).filter(([key, leaf]) => !same(current[key], leaf.value));
+  if (left.length === Object.keys(draft).length) return draft;
+  return left.length === 0 ? null : Object.fromEntries(left);
+}
+
+/**
+ * The values in force a 409 from PATCH names (its body's `conflicts`, each with the setting's `actual`
+ * value), by setting: what the conflict note shows, without waiting for the config to be read again.
+ * Empty when the body lists none the Config tab edits (one path, one setting).
+ */
+export function refusedSettingValues(body: unknown): Record<string, unknown> {
+  const conflicts = typeof body === "object" && body !== null ? (body as { conflicts?: unknown }).conflicts : undefined;
+  if (!Array.isArray(conflicts)) return {};
+  const values: Record<string, unknown> = {};
+  for (const conflict of conflicts as unknown[]) {
+    if (typeof conflict !== "object" || conflict === null) continue;
+    const { path, actual } = conflict as { path?: unknown; actual?: unknown };
+    if (!Array.isArray(path) || path.length !== 1 || typeof path[0] !== "string") continue;
+    values[path[0]] = actual ?? null;
+  }
+  return values;
+}
+
+/** How the Config tab's last Save went (`conflict`: refused with 409, the settings it names known). */
+export type ConfigSaveStatus = { state: "idle" } | { state: "saving" } | { state: "saved" } | { state: "error"; message: string; conflict: boolean };
+
+/**
+ * Whether the Save's error is shown under the form: always, unless it is a conflict the note above
+ * the form lists (`listed` conflicts): a 409 nothing can be listed for is never silent.
+ */
+export function configSaveErrorShown(status: ConfigSaveStatus, listed: number): boolean {
+  return status.state === "error" && !(status.conflict && listed > 0);
+}
+
+/**
  * The conflicts settled: "mine" keeps each edit over what the config holds now (its base moves on to
- * it: an edit equal to it is no edit), "theirs" drops it. The other edits are kept.
+ * it), "theirs" drops it; an edit the config already holds is dropped either way. The other edits are kept.
  */
 export function resolveConfigConflicts(draft: ConfigDraft | null, current: Values, choice: "mine" | "theirs"): ConfigDraft | null {
-  const next: Record<string, ConfigLeafDraft> = { ...draft };
-  for (const { key } of configConflicts(draft, current)) {
+  const settled = configDraftSettled(draft, current);
+  const next: Record<string, ConfigLeafDraft> = { ...settled };
+  for (const { key } of configConflicts(settled, current)) {
     const leaf = next[key] as ConfigLeafDraft;
-    if (choice === "theirs" || same(leaf.value, current[key])) delete next[key];
+    if (choice === "theirs") delete next[key];
     else next[key] = { value: leaf.value, base: current[key] };
   }
   return Object.keys(next).length === 0 ? null : next;

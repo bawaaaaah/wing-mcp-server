@@ -13,13 +13,16 @@ export class ApiError extends Error {
    * OFF is in force but could not be saved); null when the body carried none.
    */
   readonly code: string | null;
+  /** The response's body, parsed (null: none, or not JSON): a 409's `conflicts`, for one. */
+  readonly body: unknown;
 
-  constructor(message: string, status: number, reasons: readonly string[] | null = null, code: string | null = null) {
+  constructor(message: string, status: number, reasons: readonly string[] | null = null, code: string | null = null, body: unknown = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.reasons = reasons;
     this.code = code;
+    this.body = body;
   }
 }
 

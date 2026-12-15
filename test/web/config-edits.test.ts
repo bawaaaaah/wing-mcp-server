@@ -13,6 +13,9 @@ import { resetUnsaved } from "../../web/src/components/unsaved.js";
 import {
   configConflicts,
   configDraftAfterChange,
+  configDraftSettled,
+  configSaveErrorShown,
+  refusedSettingValues,
   configDraftAfterSave,
   configDraftPending,
   configFormFields,
@@ -121,8 +124,10 @@ describe("Config tab: a setting changed elsewhere since it was edited", () => {
 
   it("is a conflict, shown rather than overwritten", () => {
     expect(configConflicts(draft, saved)).to.deep.equal([]);
-    expect(configConflicts(draft, now)).to.deep.equal([
-      { key: "showMode", base: false, current: true, mine: true },
+    // showMode: on elsewhere too, as edited here: nothing to overwrite, no conflict (configDraftSettled).
+    expect(configConflicts(draft, now)).to.deep.equal([{ key: "host", base: "10.0.0.1", current: "10.0.0.5", mine: "10.0.0.9" }]);
+    expect(configConflicts(draft, { ...now, showMode: null })).to.deep.equal([
+      { key: "showMode", base: false, current: null, mine: true },
       { key: "host", base: "10.0.0.1", current: "10.0.0.5", mine: "10.0.0.9" },
     ]);
   });
@@ -132,6 +137,38 @@ describe("Config tab: a setting changed elsewhere since it was edited", () => {
     expect(resolveConfigConflicts(draft, now, "mine")).to.deep.equal({ host: { value: "10.0.0.9", base: "10.0.0.5" } });
     expect(resolveConfigConflicts(draft, now, "theirs")).to.equal(null);
     expect(resolveConfigConflicts({ ...draft, oscPort: { value: 3000, base: 2223 } }, now, "theirs")).to.deep.equal({ oscPort: { value: 3000, base: 2223 } });
+  });
+});
+
+describe("Config tab: a Save refused with 409", () => {
+  // Before, the note was built only from a refetch of the config, and the error was hidden whenever
+  // a 409 came in: until the refetch answered (or forever, when it answered nothing to list), Save
+  // said nothing at all.
+  it("reads the values in force from the 409's own conflicts (no refetch needed)", () => {
+    const body = { error: "Changed since it was read: host.", code: "config_conflict", conflicts: [{ path: ["host"], expected: "10.0.0.1", actual: "10.0.0.5" }, { path: ["showMode"], expected: false, actual: null }] };
+    expect(refusedSettingValues(body)).to.deep.equal({ host: "10.0.0.5", showMode: null });
+    const draft: ConfigDraft = { host: { value: "10.0.0.9", base: "10.0.0.1" } };
+    expect(configConflicts(draft, { ...saved, ...refusedSettingValues(body) })).to.deep.equal([{ key: "host", base: "10.0.0.1", current: "10.0.0.5", mine: "10.0.0.9" }]);
+    // Nothing usable: nothing to list.
+    for (const odd of [null, "x", {}, { conflicts: "x" }, { conflicts: [{ path: ["sync", "enabled"], actual: 1 }, { path: [] }, 3] }]) expect(refusedSettingValues(odd)).to.deep.equal({});
+  });
+
+  it("shows the error whenever no conflict is listed", () => {
+    const conflict = { state: "error" as const, message: "Not saved", conflict: true };
+    expect(configSaveErrorShown(conflict, 1)).to.equal(false);
+    expect(configSaveErrorShown(conflict, 0)).to.equal(true);
+    expect(configSaveErrorShown({ ...conflict, conflict: false }, 1)).to.equal(true);
+    expect(configSaveErrorShown({ state: "saved" }, 0)).to.equal(false);
+  });
+
+  it("an edit the config now holds is settled: no conflict, out of the draft", () => {
+    const draft: ConfigDraft = { host: { value: "10.0.0.9", base: "10.0.0.1" }, showMode: { value: true, base: false } };
+    const now = { ...saved, host: "10.0.0.9", showMode: false };
+    expect(configConflicts(draft, now)).to.deep.equal([]);
+    expect(configDraftSettled(draft, now)).to.deep.equal({ showMode: { value: true, base: false } });
+    expect(configDraftSettled(draft, saved)).to.equal(draft);
+    expect(configDraftSettled({ host: { value: "10.0.0.9", base: "10.0.0.1" } }, now)).to.equal(null);
+    expect(configDraftSettled(null, now)).to.equal(null);
   });
 });
 

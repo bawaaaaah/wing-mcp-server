@@ -313,6 +313,18 @@ export async function storeSavedConfig(queryClient: QueryClient, id: string, con
   invalidatePluginQueries(queryClient, id);
 }
 
+/**
+ * The cache after a config save refused with 409: the settings the answer named hold the values in
+ * force it gave (`values`, see refusedSettingValues), at once, so the conflict note can say what
+ * changed without waiting for a read; the config is then read again for the rest. A read under way
+ * is cancelled first (it could answer from before).
+ */
+export async function storeRefusedConfigValues(queryClient: QueryClient, id: string, values: Readonly<Record<string, unknown>>): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: ["plugin-config", id] });
+  queryClient.setQueryData<PluginConfig>(["plugin-config", id], (old) => (old ? { ...old, config: { ...(old.config as Record<string, unknown>), ...values } } : old));
+  void queryClient.invalidateQueries({ queryKey: ["plugin-config", id] });
+}
+
 // These two queries depend on the WING console actually being reachable over the network.
 // The default retry behavior (3 attempts with exponential backoff, up to ~30s) combined with a
 // short refetchInterval means a genuinely unreachable console spends most of its time hidden

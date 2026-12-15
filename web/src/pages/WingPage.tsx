@@ -22,6 +22,7 @@ import {
   useSetRtaSource,
   useStepScene,
   patchPluginConfig,
+  storeRefusedConfigValues,
   storeSavedConfig,
   useWingDiscover,
   useWingPresets,
@@ -53,13 +54,17 @@ import {
   configConflicts,
   configDraftAfterChange,
   configDraftPending,
+  configDraftSettled,
   configDraftStore,
   configFormFields,
   configFormSchema,
   configFormValue,
+  configSaveErrorShown,
+  refusedSettingValues,
   resolveConfigConflicts,
   saveConfigDraft,
   type ConfigDraft,
+  type ConfigSaveStatus,
 } from "./config-edits.js";
 
 type Tab = WingTabId;
@@ -230,9 +235,6 @@ export function WingPage(): JSX.Element {
   );
 }
 
-/** How the Config tab's last Save went. */
-type ConfigSaveStatus = { state: "idle" } | { state: "saving" } | { state: "saved" } | { state: "error"; message: string; conflict: boolean };
-
 /** The Config tab's edits not saved yet and its Save, held by the Wing page (see useConfigEdits). */
 export interface ConfigEditsHolder {
   /** The edited settings and their bases (null: nothing edited since it was saved or opened). */
@@ -242,6 +244,8 @@ export interface ConfigEditsHolder {
   status: ConfigSaveStatus;
   /** Saves the draft (PATCH, its settings alone); a second call while one runs does nothing. */
   save: () => void;
+  /** Forgets how the last Save went (a conflict settled: its error said to look at the note). */
+  dismiss: () => void;
 }
 
 /**
@@ -268,21 +272,27 @@ export function useConfigEdits(): ConfigEditsHolder {
         if (saved) await storeSavedConfig(queryClient, "wing", saved);
         setStatus({ state: "saved" });
       })
-      .catch((err: unknown) => {
-        const conflict = err instanceof ApiError && err.status === 409;
-        // Changed elsewhere since: read it again, the conflict note then says what and asks.
-        if (conflict) void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
+      .catch(async (err: unknown) => {
+        // Changed elsewhere since: the 409 names the settings and their values in force, which the
+        // cache takes at once (the conflict note then says what and asks), the config read again too.
+        const refused = err instanceof ApiError && err.status === 409 ? refusedSettingValues(err.body) : {};
+        const conflict = Object.keys(refused).length > 0;
+        if (conflict) await storeRefusedConfigValues(queryClient, "wing", refused);
         setStatus({
           state: "error",
           conflict,
-          message: conflict ? "Not saved: a setting you edited was changed elsewhere meanwhile (see the note above the form)." : err instanceof Error ? err.message : String(err),
+          message: conflict
+            ? "Not saved: a setting you edited was changed elsewhere meanwhile. The form shows what is in force now: check it and save again."
+            : err instanceof Error
+              ? err.message
+              : String(err),
         });
       })
       .finally(() => {
         saving.current = false;
       });
   }
-  return { draft, dirty: configDraftPending(draft), status, save };
+  return { draft, dirty: configDraftPending(draft), status, save, dismiss: () => setStatus({ state: "idle" }) };
 }
 
 function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
@@ -319,6 +329,17 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   function setDraftAndRemount(next: ConfigDraft | null): void {
     configDraftStore.set(next);
     setMounted((prev) => ({ key: prev.key + 1, current, value: configFormValue(current, next) }));
+  }
+  // An edit the config in force now holds (the same value set elsewhere, a save whose answer was
+  // lost) is done: out of the draft. On a new config only, not on each keystroke.
+  useEffect(() => {
+    const now = configDraftStore.get();
+    const settled = configDraftSettled(now, current);
+    if (settled !== now) configDraftStore.set(settled);
+  }, [current]);
+  function settleConflicts(choice: "mine" | "theirs"): void {
+    setDraftAndRemount(resolveConfigConflicts(configDraftStore.get(), current, choice));
+    held.dismiss();
   }
 
   const conflicts = configConflicts(draft, current);
@@ -368,10 +389,10 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
             ))}
           </ul>
           <div className="config-conflict__actions">
-            <button type="button" onClick={() => setDraftAndRemount(resolveConfigConflicts(configDraftStore.get(), current, "mine"))}>
+            <button type="button" onClick={() => settleConflicts("mine")}>
               Keep my edits
             </button>
-            <button type="button" onClick={() => setDraftAndRemount(resolveConfigConflicts(configDraftStore.get(), current, "theirs"))}>
+            <button type="button" onClick={() => settleConflicts("theirs")}>
               Use the new values
             </button>
           </div>
@@ -393,7 +414,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
         }}
       />
       {status.state === "saving" && <p>Saving...</p>}
-      {status.state === "error" && !(status.conflict && conflicts.length === 0) && <p className="error">{status.message}</p>}
+      {status.state === "error" && configSaveErrorShown(status, conflicts.length) && <p className="error">{status.message}</p>}
       {status.state === "saved" && !held.dirty && <p className="success">Saved.</p>}
 
       <LinkStatusCard />
