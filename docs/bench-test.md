@@ -430,6 +430,30 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   context, on every strip kind, the name rule (nameRule: printable ASCII within the catalog's 16, 8 on
   a DCA or a mute group) can take longer ones; `tags` stays unsure until its form is known.
 
+### 5.1c Assumptions the code makes and no console has confirmed yet
+
+Each is coded to fail safe; the answers decide whether a default can change.
+
+- [ ] **Do (source port):** on the server, `sudo tcpdump -ni any udp and host <A>` while the dashboard's
+  Mixer tab loads (requests and replies) and while you move a fader on A's surface (pushes). Again with
+  `host <B>` during 5.2, the OSC app reading B and B's surface moving.
+- [ ] **Write down:** source port of A's replies ______ and pushes ______; of B's replies ______ and pushes
+  ______. If every one is the OSC port (2223), `oscStrictSourcePort` can be turned on (Config tab: "Only
+  accept replies from the OSC port"); if any is not, it must stay off.
+- [ ] **Do (WING-Q Origin on iOS):** on the server, `sudo tcpdump -A -ni any tcp port 2222 | grep -i origin`
+  while WING-Q on an iPad or iPhone connects to the bridge (5.3); same with WING-Q on Android.
+- [ ] **Write down:** iOS `Origin` ______ (none, `http://localhost`, an app scheme...); Android ______. If
+  the bridge refused it, the Bridge tab's refusals show it too; listing it in `bridgeAllowedOrigins`
+  lets it in, and the built-in list can take it.
+- [ ] **Do (index leniency):** bridge off, scratch channel 40 unmuted each time, send `mute 1` from an OSC
+  tool straight to the console as `/CH/40/mute`, `/ch/040/mute`, `/ch//40/mute` and `/ch/40/$mute`,
+  reading `/ch/40/mute` back after each.
+- [ ] **Write down:** which of the four muted channel 40 ______. The bridge treats them all as `/ch/40/mute`
+  (normalizeBridgePath, the safe side); any the console refuses could be refused by the bridge too.
+- [ ] **`\'` in a bulk-set:** answered by 5.1b (`name='L\'x',mute=1`): copy that line's answer here
+  ______. Until then a bulk-set with a backslash passes only when it splits the same either way
+  ([bridge.md](bridge.md), A16).
+
 ### 5.2 OSC app on B
 
 - [ ] **Do:** give the OSC app's device a profile on `console: "B"`. Move a fader in the app, then on B's
@@ -587,6 +611,8 @@ echo d (optional): pushed anyway (yes/no/not tested):
 [bridge]
 5.0  warnings / lastError:
 5.1  OSC app on A ok (yes/no):   5.2 OSC app on B: A moved / app saw A (must be no/no):
+5.1c source port A replies / pushes, B replies / pushes:  WING-Q Origin iOS / Android:
+     index forms the console took (/CH, 040, //, $mute):  \' honoured (from 5.1b):
 5.3  WING-Q on A / on B ok (yes/no), meters follow own table (yes/no):
 5.4  sockets per WING-Q instance:  left open after leaving:  after reopening:
 5.5  WING Edit on A / on B ok (yes/no):  warnings with model-only profile:

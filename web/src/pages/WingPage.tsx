@@ -67,6 +67,10 @@ const TAB_IDS: readonly Tab[] = WING_TAB_IDS;
 const CONFIG_HINTS: JsonSchemaFieldHints = {
   host: { label: "Console IP address", help: "The WING's address on the network. Use Discover above to find it." },
   oscPort: { label: "OSC port", help: "UDP control port. 2223 on every WING." },
+  oscStrictSourcePort: {
+    label: "Only accept replies from the OSC port",
+    help: "Ignores UDP from the console's address unless it comes from its OSC port. Off: not yet confirmed that a WING always answers from it. Changing it reconnects.",
+  },
   discoveryPort: { label: "Discovery port", help: "UDP port the WING? broadcast goes to." },
   meterTcpPort: { label: "Meter TCP port", help: "Port the metering subscription is opened on." },
   meterUdpPort: {

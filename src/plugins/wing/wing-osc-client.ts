@@ -23,8 +23,10 @@ export interface WingOscClientOptions {
   discoveryPort?: number;
   /**
    * Also require the datagram's source port to be `port` (the console's OSC port), not only its
-   * address. Default: the `WING_OSC_STRICT_SOURCE_PORT` environment variable, else off. The plugin
-   * passes the `oscStrictSourcePort` setting.
+   * address. The plugin passes the `oscStrictSourcePort` setting. Left undefined (a config saved
+   * before that setting existed, or a client built outside the plugin), the
+   * `WING_OSC_STRICT_SOURCE_PORT` environment variable decides, else off: the same default that
+   * setting is seeded with on a first boot.
    */
   strictSourcePort?: boolean;
   requestTimeoutMs?: number;

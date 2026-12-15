@@ -890,6 +890,7 @@ export class WingPlugin implements McpPlugin {
     return (
       previous.host !== next.host ||
       previous.oscPort !== next.oscPort ||
+      previous.oscStrictSourcePort !== next.oscStrictSourcePort ||
       previous.discoveryPort !== next.discoveryPort ||
       previous.meterTcpPort !== next.meterTcpPort ||
       previous.meterUdpPort !== next.meterUdpPort
@@ -942,7 +943,8 @@ export class WingPlugin implements McpPlugin {
     this.syncEngine.configure(sync);
     const syncOn = !!(sync?.enabled && sync.peerHost);
     const forBridge = bridgeNeedsPeer(config);
-    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}` : "";
+    // The source-port check is part of the key: turning it on or off reopens B's client, as it does A's.
+    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}:${String(config.oscStrictSourcePort)}` : "";
     if (wanted !== this.peerKey) {
       await this.disconnectPeer();
       if (!wanted || !sync) {
@@ -950,7 +952,12 @@ export class WingPlugin implements McpPlugin {
         return;
       }
       this.peerKey = wanted;
-      const created = new WingOscClient({ host: sync.peerHost, port: sync.peerOscPort, subscriptionMode: "/*s" });
+      const created = new WingOscClient({
+        host: sync.peerHost,
+        port: sync.peerOscPort,
+        strictSourcePort: config.oscStrictSourcePort,
+        subscriptionMode: "/*s",
+      });
       this.peerClient = created;
       if (syncOn) this.syncEngine.setPeerState("connecting");
       try {
@@ -1174,6 +1181,7 @@ export class WingPlugin implements McpPlugin {
     const client = new WingOscClient({
       host: config.host,
       port: config.oscPort,
+      strictSourcePort: config.oscStrictSourcePort,
       discoveryPort: config.discoveryPort,
       // "/*s", not the compact "/*S": verified against real hardware that a compact push of an
       // integer carries its offset from the parameter's minimum (a color set to 5 pushes 4), which
@@ -1344,7 +1352,11 @@ export class WingPlugin implements McpPlugin {
       // calls against this unconnected pair will simply time out with a
       // clear WingTimeoutError until a real host is set via setConfig().
       const fallbackConfig = this.config ?? defaultWingConfigFromEnv();
-      this.client ??= new WingOscClient({ host: fallbackConfig.host, port: fallbackConfig.oscPort });
+      this.client ??= new WingOscClient({
+        host: fallbackConfig.host,
+        port: fallbackConfig.oscPort,
+        strictSourcePort: fallbackConfig.oscStrictSourcePort,
+      });
       this.meterClient ??= new WingMeterClient({ host: fallbackConfig.host, tcpPort: fallbackConfig.meterTcpPort });
     }
     return { client: this.client, meterClient: this.meterClient };
