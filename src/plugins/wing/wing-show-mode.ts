@@ -174,8 +174,9 @@ export function lastActiveRoutingFor(previous: WingConfig | null | undefined, ne
   if (!view) return undefined;
   // The native bridge off: the port it last ran with is carried over, save after save.
   const lastNativePort = view.nativePort === undefined && previous ? recordedNativePort(previous) : undefined;
-  const { lastNativePort: _stale, ...rest } = view;
-  return lastNativePort === undefined ? { ...rest } : { ...rest, lastNativePort };
+  const rest: Record<string, unknown> = { ...view };
+  delete rest.lastNativePort;
+  return lastNativePort === undefined ? rest : { ...rest, lastNativePort };
 }
 
 /**
