@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type JSX, type SetStateAction } from "react";
 import {
   useLatestSyncConfig,
   useSaveWingSyncConfig,
@@ -120,22 +120,40 @@ function plainError(error: Error | null | undefined): { text: string; raw: strin
   return friendlyError(error?.message ?? "");
 }
 
-/**
- * Keeps a second WING (console B) in step with this server's console (A): global settings, a table of
- * strip mappings and overrides, a compare, and a "sync now" that previews its dry run first.
- * Built for a tablet held in portrait or landscape: every control is 44px tall and rows wrap.
- */
-export function WingSyncTab(): JSX.Element {
-  const overview = useWingSync();
-  const confirm = useConfirm();
-  const latestConfig = useLatestSyncConfig();
-  const [edits, setEdits] = useState<WingSyncConfig | null>(null);
+/** The unsaved edits of the Sync settings, and the server's settings they started from. */
+export interface SyncEditsHolder {
+  edits: WingSyncConfig | null;
+  setEdits: Dispatch<SetStateAction<WingSyncConfig | null>>;
   /**
    * The server's settings the edits started from (set at the first edit, re-based by each Save the edits
    * outlive, cleared by Discard): a setting still as it was then is sent as the server's latest (see
    * settingsToSaveOver, editsFromAfterSave).
    */
+  editsFrom: WingSyncConfig | null;
+  setEditsFrom: Dispatch<SetStateAction<WingSyncConfig | null>>;
+}
+
+/**
+ * Holds the Sync tab's unsaved edits. The Wing page holds them (and hands them to the tab), so they
+ * survive a switch to another tab and back; the tab holds its own when rendered alone.
+ */
+export function useSyncEdits(): SyncEditsHolder {
+  const [edits, setEdits] = useState<WingSyncConfig | null>(null);
   const [editsFrom, setEditsFrom] = useState<WingSyncConfig | null>(null);
+  return { edits, setEdits, editsFrom, setEditsFrom };
+}
+
+/**
+ * Keeps a second WING (console B) in step with this server's console (A): global settings, a table of
+ * strip mappings and overrides, a compare, and a "sync now" that previews its dry run first.
+ * Built for a tablet held in portrait or landscape: every control is 44px tall and rows wrap.
+ */
+export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Element {
+  const overview = useWingSync();
+  const confirm = useConfirm();
+  const latestConfig = useLatestSyncConfig();
+  const own = useSyncEdits();
+  const { edits, setEdits, editsFrom, setEditsFrom } = held ?? own;
   const [selectedRaw, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [preview, setPreview] = useState<SyncPreviewRequest | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

@@ -40,7 +40,7 @@ import { RtaSpectrum } from "../components/RtaSpectrum.js";
 import { ConsoleOfflineBanner } from "../components/ConsoleOffline.js";
 import { WingAutoEqTab } from "./WingAutoEqTab.js";
 import { WingBridgeTab } from "./WingBridgeTab.js";
-import { WingSyncTab } from "./WingSyncTab.js";
+import { useSyncEdits, WingSyncTab } from "./WingSyncTab.js";
 import { WingIdentityTab } from "./WingIdentityTab.js";
 import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
@@ -142,6 +142,8 @@ function extractDb(values: Record<string, number | null>): number {
 export function WingPage(): JSX.Element {
   const [tab] = useUrlChoice<Tab>("tab", TAB_IDS, "mixer");
   const [, setParams] = useSearchParams();
+  // Held here, not in the tab: unsaved Sync edits survive a look at another tab.
+  const syncEdits = useSyncEdits();
   // A top tab change starts that tab fresh: the mixer's section and the selected strip belong to the
   // tab they were picked in, so they leave the URL with it.
   function setTab(next: Tab): void {
@@ -179,7 +181,7 @@ export function WingPage(): JSX.Element {
       {tab === "media" && <WingMediaTab />}
       {tab === "presets" && <WingPresetsTab />}
       {tab === "bridge" && <WingBridgeTab />}
-      {tab === "sync" && <WingSyncTab />}
+      {tab === "sync" && <WingSyncTab held={syncEdits} />}
       {tab === "patch" && <WingPatchTab />}
       </div>
     </div>
