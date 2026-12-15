@@ -491,7 +491,7 @@ export class WingBridge {
     else {
       // Off since the process started: the routing it last ran with is the one saved (a restart).
       this.lastActiveRouting ??= next.lastActiveRouting ?? null;
-      for (const side of Object.values(this.sides)) this.clearSourcesRetry(side);
+      for (const side of Object.values(this.sides)) this.cancelSourcesRetry(side);
     }
     this.updateMacRecheck();
     const route = routingKey(next);
@@ -1133,7 +1133,7 @@ export class WingBridge {
     // A patch read still running (or a retry due) must not land, nor schedule another, once closed.
     for (const side of Object.values(this.sides)) {
       side.resolveGeneration += 1;
-      this.clearSourcesRetry(side);
+      this.cancelSourcesRetry(side);
     }
     this.oscKey = "";
     this.nativeKeyInUse = "";
@@ -1401,7 +1401,10 @@ export class WingBridge {
     side.sourcesRetryMs = Math.min(delay * 2, SOURCES_RETRY_MAX_MS);
     side.sourcesRetry = setTimeout(() => {
       side.sourcesRetry = null;
-      if (!this.settings?.enabled) return;
+      if (!this.settings?.enabled) {
+        side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+        return;
+      }
       void this.resolveSources(side.id);
     }, delay);
     side.sourcesRetry.unref?.();
@@ -1410,6 +1413,15 @@ export class WingBridge {
   private clearSourcesRetry(side: ConsoleSide): void {
     if (side.sourcesRetry) clearTimeout(side.sourcesRetry);
     side.sourcesRetry = null;
+  }
+
+  /**
+   * The retries given up (the bridge turned off, or closed): the backoff they earned goes too, so
+   * turned back on they start again from the shortest delay.
+   */
+  private cancelSourcesRetry(side: ConsoleSide): void {
+    this.clearSourcesRetry(side);
+    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
   }
 
   private async readSources(side: ConsoleSide, kind: "ch" | "aux", index: number): Promise<StripSources | undefined> {

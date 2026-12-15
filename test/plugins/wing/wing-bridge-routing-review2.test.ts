@@ -404,8 +404,11 @@ while True:
         await on.configure(settings(true));
         on.attachPeerClient(failing(count));
         await waitFor(() => sideB(on).sourcesRetry !== null, 1000, "retry scheduled");
+        expect(sideB(on).sourcesRetryMs, "backing off").to.be.above(1000);
         await on.configure(settings(false));
         expect(sideB(on).sourcesRetry).to.equal(null);
+        // Turned back on later, its retries start from the shortest delay, not where they were.
+        expect(sideB(on).sourcesRetryMs).to.equal(1000);
       } finally {
         await on.close();
       }
