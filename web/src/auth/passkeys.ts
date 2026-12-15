@@ -8,6 +8,7 @@ import {
 import { ApiError, apiFetch } from "../api/client.js";
 import type { PasskeySummary } from "../api/queries.js";
 import { clearToken } from "./token-store.js";
+import { oneAtATime, SIGN_OUT_TIMEOUT_MS, withinTime } from "./sign-out.js";
 
 /** WebAuthn only runs in a secure context (HTTPS, or localhost), and never on a bare IP address —
  * which can't be a WebAuthn RP ID even where the browser deems it secure (127.0.0.1). */
@@ -51,15 +52,16 @@ export async function registerPasskey(name: string): Promise<PasskeySummary> {
   });
 }
 
-export async function signOut(): Promise<void> {
-  try {
-    await apiFetch("/api/auth/logout", { method: "POST" });
-  } catch {
-    // Already invalid or unreachable — dropping the local copy is all that's left to do anyway.
-  }
+/**
+ * Revokes the token on the server, drops it here and goes to the start page. The server's answer is
+ * awaited SIGN_OUT_TIMEOUT_MS at most: an invalid token or an unreachable server leaves dropping the
+ * local copy as all there is to do. One at a time: a double click does not sign out twice.
+ */
+export const signOut = oneAtATime(async () => {
+  await withinTime((signal) => apiFetch("/api/auth/logout", { method: "POST", signal }), SIGN_OUT_TIMEOUT_MS);
   clearToken();
   window.location.assign("/");
-}
+});
 
 export function describePasskeyError(err: unknown): string {
   if (err instanceof ApiError) return err.message;

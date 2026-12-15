@@ -1,4 +1,4 @@
-import { useEffect, useRef, type JSX, type ReactNode } from "react";
+import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { Link, NavigationType, useLocation, useNavigationType } from "react-router-dom";
 import { usePlugins, useShowMode } from "../api/queries.js";
 import { useLiveControlConnection, useLiveStatus } from "../api/useLive.js";
@@ -151,24 +151,34 @@ function ShowModeBadge(): JSX.Element | null {
  */
 function SignOutButton(): JSX.Element {
   const confirm = useConfirm();
+  // Set from the click on (a ref: a second click before the re-render is refused too), until the page goes.
+  const busy = useRef(false);
+  const [signingOut, setSigningOut] = useState(false);
   async function onSignOut(): Promise<void> {
-    const unsaved = unsavedEdits();
-    if (unsaved.length > 0) {
-      const leave = await confirm({
-        title: "Sign out with unsaved changes?",
-        message: <p>{`Not saved: ${unsaved.join(", ")}. Signing out loses them. Stay to save them first.`}</p>,
-        ...LEAVE_DIALOG_LABELS,
-        confirmLabel: "Sign out",
-        danger: true,
-      });
-      if (!leave) return;
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const unsaved = unsavedEdits();
+      if (unsaved.length > 0) {
+        const leave = await confirm({
+          title: "Sign out with unsaved changes?",
+          message: <p>{`Not saved: ${unsaved.join(", ")}. Signing out loses them. Stay to save them first.`}</p>,
+          ...LEAVE_DIALOG_LABELS,
+          confirmLabel: "Sign out",
+          danger: true,
+        });
+        if (!leave) return;
+      }
+      setSigningOut(true);
+      confirmLeaving();
+      await signOut();
+    } finally {
+      busy.current = false;
     }
-    confirmLeaving();
-    await signOut();
   }
   return (
-    <button type="button" className="layout__sign-out" onClick={() => void onSignOut()}>
-      Sign out
+    <button type="button" className="layout__sign-out" onClick={() => void onSignOut()} disabled={signingOut} aria-busy={signingOut}>
+      {signingOut ? "Signing out…" : "Sign out"}
     </button>
   );
 }
