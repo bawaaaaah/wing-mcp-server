@@ -366,26 +366,42 @@ export class GroupedLruMap<K, V> {
 
 /** The monotonic clock (performance.now()): what paces table reads and counts the budget for new addresses. */
 const monotonic = (): number => performance.now();
-let ageClockAt = 0;
+/** Monotonic time clock() has counted, its last monotonic and the wall clock's first reading, the wall clock's lead counted and its lowest since (see clock). */
+let ageClockRan = 0;
 let ageClockMonotonic = monotonic();
-let ageClockWall = Date.now();
+const ageClockWallStart = Date.now();
+let ageClockLeadBase = 0;
+let ageClockLeadCounted = 0;
 /**
- * The clock every identity age is on (the resolver's, WingBridge's): it runs as the monotonic clock
- * does, so a wall clock stepped back (NTP) never makes a MAC, a snapshot, a "none found" or a pin
- * seen before look young; and as the wall clock does where that one ran over a second further (a
- * suspend, which performance.now() does not count; a step ahead), so an age is never less than
- * either clock says: a device found before a suspend is looked up again, not kept pinned to an
- * address DHCP may have given away. It never runs back. "Never" is Number.NEGATIVE_INFINITY on it.
+ * The clock every identity age is on (the resolver's, WingBridge's): the monotonic clock's time, plus
+ * how far the wall clock ran ahead of it, counted once that lead grew over a second past its lowest
+ * (a suspend, which performance.now() does not count; a step ahead). So a wall clock set back (NTP)
+ * never makes a MAC, a snapshot, a "none found" or a pin seen before look young, and an age is never
+ * less than the monotonic clock's, nor more than a second less than the wall clock's while that one
+ * is not set back: a device found before a suspend is looked up again, not kept pinned to an address
+ * DHCP may have given away. It never runs back, and a reading that is not a number (NaN) is skipped.
+ * Corners: a suspend while the wall clock is set back counts only what is left of the lead (a 10-minute
+ * suspend and a 1-hour step back: none of it, as with the monotonic clock alone); a step back then
+ * forward again (-1 h, +1 h) counts the hour it did not pass (a phantom hour: ages longer, a MAC looked
+ * up again sooner). "Never" is Number.NEGATIVE_INFINITY on it.
  */
 export function clock(): number {
   const now = monotonic();
+  if (Number.isFinite(now)) {
+    if (now > ageClockMonotonic) ageClockRan += now - ageClockMonotonic;
+    ageClockMonotonic = now;
+  }
   const wall = Date.now();
-  const ran = now - ageClockMonotonic;
-  const wallRan = wall - ageClockWall;
-  ageClockAt += Math.max(0, wallRan > ran + 1000 ? wallRan : ran);
-  ageClockMonotonic = now;
-  ageClockWall = wall;
-  return ageClockAt;
+  if (Number.isFinite(wall)) {
+    // How far the wall clock ran ahead of the monotonic one since the start.
+    const lead = wall - ageClockWallStart - ageClockRan;
+    if (lead < ageClockLeadBase) ageClockLeadBase = lead;
+    else if (lead - ageClockLeadBase > 1000) {
+      ageClockLeadCounted += lead - ageClockLeadBase;
+      ageClockLeadBase = lead;
+    }
+  }
+  return ageClockRan + ageClockLeadCounted;
 }
 
 /** Whether `at` is no more than `ms` before `now` (clock()'s, or the monotonic clock's for both); never when it is ahead. */
@@ -538,31 +554,45 @@ export class MacResolver {
     const read = Promise.resolve().then(() => this.table(waiting.map(([ip]) => ip)));
     void Promise.race([read, timedOut])
       .catch(() => new Map<string, string | null>())
-      // A reader answering anything but a Map (a plain JS one, a bug) answers none.
-      .then((answer) => (answer instanceof Map ? answer : new Map<string, string | null>()))
+      // Its answer copied into a Map of its own, MACs only: a reader answering anything but a Map
+      // (a plain JS one, a bug), or one that throws when read (a Map subclass), answers none.
+      .then((answer) => {
+        const macs = new Map<string, string | null>();
+        try {
+          if (answer instanceof Map) for (const [ip, mac] of answer as Map<unknown, unknown>) if (typeof ip === "string") macs.set(ip, typeof mac === "string" ? mac : null);
+        } catch {
+          macs.clear();
+        }
+        return macs;
+      })
       .then((macs) => {
         this.snapshot = { macs, at: clock() };
-        for (const [ip, { settle }] of waiting) {
-          const mac = macs.get(ip) ?? null;
-          this.stats.lookups += 1;
-          if (mac) {
+        try {
+          for (const [ip, { settle }] of waiting) {
+            const mac = macs.get(ip) ?? null;
+            this.stats.lookups += 1;
+            if (mac) {
+              this.stats.found += 1;
+              this.found(ip, mac);
+            } else {
+              this.heldNone.set(ip, clock());
+            }
+            settle(mac);
+          }
+          // Newcomers that came while it ran and that it found a MAC for: answered now, not after a read
+          // of their own (a slow read after another could outlast their hold, see HOLD_TIMEOUT_MS).
+          for (const [ip, { settle }] of this.heldWaiting) {
+            const mac = macs.get(ip);
+            if (!mac) continue;
+            this.heldWaiting.delete(ip);
+            this.stats.lookups += 1;
             this.stats.found += 1;
             this.found(ip, mac);
-          } else {
-            this.heldNone.set(ip, clock());
+            settle(mac);
           }
-          settle(mac);
-        }
-        // Newcomers that came while it ran and that it found a MAC for: answered now, not after a read
-        // of their own (a slow read after another could outlast their hold, see HOLD_TIMEOUT_MS).
-        for (const [ip, { settle }] of this.heldWaiting) {
-          const mac = macs.get(ip);
-          if (!mac) continue;
-          this.heldWaiting.delete(ip);
-          this.stats.lookups += 1;
-          this.stats.found += 1;
-          this.found(ip, mac);
-          settle(mac);
+        } finally {
+          // Every address the read was for is answered, whatever failed above (none: nothing found).
+          for (const [, { settle }] of waiting) settle(null);
         }
       })
       .finally(() => {

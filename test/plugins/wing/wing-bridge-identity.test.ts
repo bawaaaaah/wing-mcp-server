@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import {
-  clock,
   arpCommand,
+  clock,
   crowdVictim,
   GroupedLruMap,
   IDENTITIES_PER_ADDRESS,
@@ -337,7 +337,7 @@ describe("wing-bridge-identity", () => {
     }
   });
 
-  it("clock: runs as the monotonic clock does while the wall clock keeps pace in whole milliseconds, never back, and as far as the wall clock ran over a second further", () => {
+  it("clock: runs as the monotonic clock does while the wall clock keeps pace in whole milliseconds, never back, skipping a reading that is not a number, and as far as the wall clock ran over a second ahead of it", () => {
     wallClockOnly = true;
     const realNow = Date.now;
     const coupled = performance.now.bind(performance);
@@ -368,7 +368,8 @@ describe("wing-bridge-identity", () => {
       const asleep = clock();
       wall += 600_000;
       expect(clock() - asleep).to.equal(600_000);
-      // Up to a second more on the wall clock: the monotonic clock's; past it, the wall clock's.
+      // Up to a second more on the wall clock: the monotonic clock's; past it, the wall clock's, the
+      // lead counted from its lowest (both steps).
       const close = clock();
       wall += 1100;
       mono += 100;
@@ -376,7 +377,56 @@ describe("wing-bridge-identity", () => {
       const past = clock();
       wall += 1102;
       mono += 101;
-      expect(clock() - past).to.be.closeTo(1102, 1e-6);
+      expect(clock() - past).to.be.closeTo(101 + 2001, 1e-6);
+      // A lead of exactly a second is not counted; a millisecond more is.
+      const edge = clock();
+      wall += 1000;
+      expect(clock() - edge).to.equal(0);
+      wall -= 1000;
+      clock();
+      wall += 1001;
+      expect(clock() - edge).to.equal(1001);
+      // A wall reading that is not finite is skipped: no infinite lead.
+      const infinite = clock();
+      const finite = wall;
+      wall = Number.POSITIVE_INFINITY;
+      expect(clock()).to.equal(infinite);
+      wall = finite + 10;
+      mono += 10;
+      expect(clock() - infinite).to.be.closeTo(10, 1e-6);
+      // Two wall-only steps of 600 ms: the first within the second's slack, the two past it together.
+      const steps = clock();
+      wall += 600;
+      expect(clock() - steps).to.equal(0);
+      wall += 600;
+      expect(clock() - steps).to.equal(1200);
+      // A reading that is not a number is skipped: the clock neither freezes nor jumps.
+      const odd = clock();
+      mono = Number.NaN;
+      wall = Number.NaN;
+      expect(clock()).to.equal(odd);
+      mono = 5_000_000;
+      wall = 7_000_000;
+      clock();
+      const resumed = clock();
+      mono += 300;
+      wall += 300;
+      expect(clock() - resumed).to.be.closeTo(300, 1e-6);
+      mono = Number.NaN;
+      wall += 250;
+      expect(clock() - resumed, "the wall clock alone, within its slack").to.be.closeTo(300, 1e-6);
+      mono = 5_000_550;
+      expect(clock() - resumed, "the monotonic clock back: what it ran meanwhile").to.be.closeTo(550, 1e-6);
+      // Corners: a 10-minute suspend while the wall clock is set back an hour counts none of it; set
+      // back an hour and forward again counts that hour (ages longer, never shorter than the monotonic clock's).
+      const corner = clock();
+      wall += 600_000 - 3_600_000;
+      expect(clock() - corner).to.be.closeTo(0, 1e-6);
+      const phantom = clock();
+      wall -= 3_600_000;
+      clock();
+      wall += 3_600_000;
+      expect(clock() - phantom).to.be.closeTo(3_600_000, 1e-6);
     } finally {
       Date.now = realNow;
       performance.now = coupled;
@@ -499,6 +549,29 @@ describe("wing-bridge-identity", () => {
     expect(await Promise.race([resolver.tryHeldLookup("10.9.0.1"), sleep(1000).then(() => "never settled")])).to.equal(null);
     bad = false;
     expect(await resolver.tryHeldLookup("10.9.0.2")).to.equal("aa:bb:cc:00:09:01");
+  });
+
+  it("MacResolver: a table reader answering a Map that throws when read, or holds no MAC text, answers none and settles every waiter; reads go on", async function () {
+    this.timeout(10_000);
+    class Throwing extends Map<string, string | null> {
+      override get(): string | null {
+        throw new Error("get");
+      }
+      override *[Symbol.iterator](): MapIterator<[string, string | null]> {
+        yield ["10.9.1.1", "aa:bb:cc:00:09:11"];
+        throw new Error("iterate");
+      }
+    }
+    let mode: "throw" | "odd" | "ok" = "throw";
+    const resolver = new MacResolver(async () => "", undefined, (async (ips: readonly string[]) =>
+      mode === "throw" ? new Throwing() : mode === "odd" ? new Map<unknown, unknown>([[ips[0], 42], [7, "aa:bb:cc:00:09:12"]]) : new Map(ips.map((ip) => [ip, "aa:bb:cc:00:09:13"]))) as unknown as ArpTableLookup);
+    const settled = (answer: Promise<string | null> | null) => Promise.race([answer, sleep(1000).then(() => "never settled")]);
+    expect(await settled(resolver.tryHeldLookup("10.9.1.1"))).to.equal(null);
+    expect(resolver.lastFound("10.9.1.1", 60_000), "nothing kept from a read that threw").to.equal(null);
+    mode = "odd";
+    expect(await settled(resolver.tryHeldLookup("10.9.1.2"))).to.equal(null);
+    mode = "ok";
+    expect(await settled(resolver.tryHeldLookup("10.9.1.3"))).to.equal("aa:bb:cc:00:09:13");
   });
 
   it("MacResolver: a MAC the last table read found is kept when it answers a newcomer, even one it answered none just before", async () => {
@@ -1045,6 +1118,66 @@ describe("wing-bridge-identity", () => {
       }
     });
   }
+
+  describe("WingBridge on a clock of its own (identity ages only, whatever the wall or monotonic clock reads)", () => {
+    let now = 10;
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+    const setup = async (arp: () => string) => {
+      now = 10;
+      const bridge = new WingBridge(new WingStateCache(), () => now);
+      const internals = bridge as unknown as {
+        macResolver: MacResolver;
+        identities: LruMap<string, unknown>;
+        identify(client: { address: string; userAgent?: string }): unknown;
+        macWarnings(): string[];
+      };
+      internals.macResolver = new MacResolver(async () => arp());
+      await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("foh", { mac: "AA:BB:CC:DD:EE:FF" })] })));
+      return { bridge, internals };
+    };
+
+    it("a client never answered (the lookup caps refused it) is looked up again at once, the clock just started", async () => {
+      const { bridge, internals } = await setup(() => "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0");
+      const resolver = internals.macResolver;
+      const tryLookup = resolver.tryLookup.bind(resolver);
+      let asked = 0;
+      resolver.tryLookup = (ip, reserved) => (asked++ === 0 ? null : tryLookup(ip, reserved));
+      internals.identify({ address: "10.0.0.6" });
+      expect(asked).to.equal(1);
+      now = 20;
+      internals.identify({ address: "10.0.0.6" });
+      expect(asked, "due at once: never answered").to.equal(2);
+      await tick();
+      expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
+      await bridge.close();
+    });
+
+    it("a profile's MAC pinned to an IP lasts 5 minutes on that clock", async () => {
+      const { bridge, internals } = await setup(() => "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0");
+      internals.identify({ address: "10.0.0.6" });
+      await tick();
+      // Nothing else holds it: another user agent there, a resolver that never found it.
+      internals.macResolver = new MacResolver(async () => "");
+      const other = { address: "10.0.0.6", userAgent: "other" };
+      now = 10 + 5 * 60_000;
+      expect(bridge.isKnownDevice(other), "pinned").to.equal(true);
+      now = 10 + 5 * 60_000 + 1;
+      expect(bridge.isKnownDevice(other), "5 minutes on").to.equal(false);
+      await bridge.close();
+    });
+
+    it("a profile's MAC lost at an IP is warned of for 5 minutes on that clock", async () => {
+      const { bridge, internals } = await setup(() => "");
+      internals.identities.set("10.0.0.6|", { identity: { ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null }, at: now, looking: false, since: now, macFoundAt: now - 6 * 60_000 });
+      internals.identify({ address: "10.0.0.6" });
+      await tick();
+      now = 10 + 5 * 60_000;
+      expect(internals.macWarnings().join("\n")).to.match(/"foh"'s MAC aa:bb:cc:dd:ee:ff .* at 10\.0\.0\.6 /);
+      now = 10 + 5 * 60_000 + 1;
+      expect(internals.macWarnings().join("\n")).to.not.match(/aa:bb:cc:dd:ee:ff/);
+      await bridge.close();
+    });
+  });
 
   it("WingBridge warns of a profile's MAC no longer in the ARP table where a client was known by it, until ARP finds it or for 5 minutes", async () => {
     const bridge = new WingBridge(new WingStateCache());

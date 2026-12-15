@@ -734,6 +734,22 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
       });
     }
 
+    it("held as identifying while the wall clock is set back an hour: let go in time all the same (the identity clock)", async () => {
+      route = ROUTE_IDENTIFYING;
+      const t = await tablet();
+      await sleep(30);
+      const realNow = Date.now;
+      const t0 = realNow();
+      Date.now = () => t0 - 3_600_000;
+      try {
+        await sleep(600);
+        expect(t.closed, "let go").to.equal(true);
+        expect(proxy.blocked[0]).to.deep.include({ session: true, console: null, reason: "could not be identified in time" });
+      } finally {
+        Date.now = realNow;
+      }
+    });
+
     for (const [label, value, expected] of MALFORMED) {
       it(`routeFor returning ${label}: let go at once; no console is opened, the write reaches none`, async () => {
         route = value;

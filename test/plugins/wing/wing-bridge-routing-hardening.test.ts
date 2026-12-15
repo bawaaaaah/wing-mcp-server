@@ -206,6 +206,32 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       await bridge.close();
     });
 
+    it("a wall clock set back an hour does not delay the minute's refresh: 2 minutes on (monotonic), another device's MAC at the IP is found", async () => {
+      let answer = "? (10.0.0.21) at aa:bb:cc:00:00:01 [ether] on eth0";
+      let asked = 0;
+      const bridge = bridgeWith(() => {
+        asked++;
+        return answer;
+      });
+      await bridge.configure(settings(macOnB));
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
+      answer = "? (10.0.0.21) at de:ad:be:ef:00:21 [ether] on eth0";
+      const t0 = realNow();
+      Date.now = () => t0 - 3_600_000;
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(asked, "within the minute (monotonic): not looked up again").to.equal(1);
+      performance.now = () => realPerf() + 2 * 60_000;
+      bridge.decideRoute({ address: "10.0.0.21" });
+      await sleep(5);
+      expect(asked).to.equal(2);
+      expect(bridge.decideRoute({ address: "10.0.0.21" })).to.not.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
+      expect(bridge.policyFor({ address: "10.0.0.21" }, "B")).to.equal(null);
+      await bridge.close();
+    });
+
     it("a wall clock set back an hour keeps no profile's MAC on an IP another device took: 10 minutes on (monotonic), looked up again and not that profile's", async () => {
       let answer = "? (10.0.0.21) at aa:bb:cc:00:00:01 [ether] on eth0";
       let asked = 0;

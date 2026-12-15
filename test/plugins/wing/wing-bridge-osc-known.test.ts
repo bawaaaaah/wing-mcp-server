@@ -200,7 +200,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
   });
 
   for (const pps of [50, 200, 2000, 5000]) {
-    it(`a MAC-only profiled app at a full house under ${pps} forged datagrams a second: admitted within about half a second, the table read every 200 ms at most, one at a time`, async function () {
+    it(`a MAC-only profiled app at a full house under ${pps} forged datagrams a second: admitted by one of the next two table reads, read every 200 ms at most, one at a time`, async function () {
       this.timeout(30_000);
       const port = await boot([profile({ mac: "aa:bb:cc:00:00:50" })]);
       await fillWithForged(port);
@@ -208,12 +208,16 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       let reading = 0;
       let most = 0;
       let asked = 0;
+      // Which read (1st, 2nd, ...) first had the app's address.
+      let appRead = -1;
       // One read of the neighbour table answers every address waiting; per-address lookups are not used for them.
       (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(
         async (ip) => (ip === APP ? ARP_APP : ""),
         undefined,
         async (ips) => {
-          reads.push(Date.now());
+          // Monotonic: the pacing is the resolver's, on that clock.
+          reads.push(performance.now());
+          if (appRead < 0 && ips.includes(APP)) appRead = reads.length;
           asked += ips.length;
           reading += 1;
           most = Math.max(most, reading);
@@ -237,10 +241,11 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       try {
         await sleep(600);
         const app = await udp(APP);
-        const started = Date.now();
-        // Writes every 120 ms until one is applied.
+        const readsBefore = reads.length;
+        // Writes every 120 ms until one is applied: by the read after its first datagram, or the one after
+        // that if a read had just started without it, however many forged newcomers wait.
         expect(await writesUntilApplied(app, port, 20)).to.be.at.most(10);
-        expect(Date.now() - started).to.be.below(700);
+        expect(appRead - readsBefore, "the read that had it: the next, or the one after a read just started").to.be.within(1, 2);
       } finally {
         flooding = false;
         await flood;

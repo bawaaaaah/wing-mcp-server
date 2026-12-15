@@ -86,10 +86,14 @@ on MAC routes to B), and the status warns that profile's MAC is no longer in the
 for as long as ARP keeps answering none there and 5 minutes after (a lookup that started before the
 MAC aged and answers none after warns too). Another MAC answering at that IP replaces it at once, as when DHCP
 hands the IP to another device (and a profile's MAC pinned there, see below, is unpinned). These ages
-(and the 5 s hold) run on a clock that counts what the monotonic clock counts, so a wall clock set back
-(NTP) keeps no MAC or pin young, and what the wall clock ran further (a suspend, which the monotonic
+(and the 5 s hold, and a native tablet's wait to be identified) run on a clock that counts what the
+monotonic clock counts, so a wall clock set back (NTP) keeps no MAC or pin young, plus how far the wall
+clock ran ahead of it, once that lead is over a second past its lowest (a suspend, which the monotonic
 clock does not count; a step ahead): a MAC found before a laptop slept is looked up again, not kept
-pinned to an IP DHCP may have handed on. Lookups are paced and budgeted on the monotonic clock alone. Identities are cached per
+pinned to an IP DHCP may have handed on. Two corners: a suspend while the wall clock is set back
+counts only what is left of the lead (a 10-minute sleep and a 1-hour step back: none of it, as with the
+monotonic clock alone), and a step back then forward again (-1 h, +1 h) counts an hour that did not
+pass (a MAC looked up again sooner). Lookups are paced and budgeted on the monotonic clock alone. Identities are cached per
 IP and user agent: 8 user agents per IP and 256 IPs at most, so many user agents from one IP push out
 only that IP's own entries. A client whose entry was pushed out (or a new one at a known IP) is routed by
 the MAC the ARP table showed at its IP in the last minute, if any, while it is looked up again; one

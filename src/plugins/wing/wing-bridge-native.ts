@@ -38,7 +38,7 @@ import {
 import { NativeNodeMap, NativePosition, nativeWriteVerdict, walkNodeMap } from "./wing-native-node-map.js";
 import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
-import { crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js";
+import { clock, crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js";
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, providedRouteForBound, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
@@ -1452,7 +1452,8 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     const session = new NativeSession(this.nextSessionId++, link, this, this.timing.sessionIdleMs);
     this.sessions.add(session);
     this.emit("session", session.address);
-    this.routeSession(session, Date.now());
+    // On the identity clock (see clock): a wall clock set back does not stretch the wait.
+    this.routeSession(session, clock());
   }
 
   /** Tablets tied to a console (open ones). */
@@ -1532,7 +1533,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     const route = this.routeOf(session);
     switch (route.kind) {
       case "identifying": {
-        if (Date.now() - since > this.timing.identifyTimeoutMs) {
+        if (clock() - since > this.timing.identifyTimeoutMs) {
           this.noteSessionError(session, "could not be identified in time");
           session.close();
           return;
