@@ -4,7 +4,8 @@ import { onDraftOwnerChange, ownerGuard } from "../auth/draft-owner.js";
  * The question ConfirmProvider shows, held outside React: one at a time (a new one answers the one
  * before no), each answered once. A question belongs to the operator who was signed in when it was
  * asked: once another one signs in (draft-owner.ts) it is answered no, and a yes given after that is a
- * no too. ConfirmProvider sits above the pages, so a dialog a page opened for Alice ("Replace the
+ * no too; so is a yes given while a token set in another tab waits for the server's answer (who it
+ * stands for not known yet: ownerGuard). ConfirmProvider sits above the pages, so a dialog a page opened for Alice ("Replace the
  * preset?", show mode's question, "Remove the box?") would otherwise stay open after Bob signed in and
  * carry out Alice's edits with Bob's token.
  */
