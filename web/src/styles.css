@@ -288,6 +288,11 @@ textarea:focus-visible {
   white-space: pre-wrap;
 }
 
+/* Why a yes is not taken while a sign-in is checked: a live region kept mounted, no room taken while empty. */
+.confirm-dialog__checking:empty {
+  margin: 0;
+}
+
 .confirm-dialog__message {
   flex: 0 1 auto;
   min-height: 0;

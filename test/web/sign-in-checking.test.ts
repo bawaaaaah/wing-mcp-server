@@ -140,14 +140,43 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       await m.click(yes);
       expect(answered, "not answered").to.equal("pending");
       expect(m.container.querySelector("dialog")?.open, "still asked").to.equal(true);
-      expect(m.doc.activeElement.textContent, "the line read out").to.equal(line);
+      const said = m.doc.activeElement;
+      expect(said.textContent, "the line read out").to.equal(line);
+      expect(said.getAttribute("role")).to.equal("status");
       await m.act(async () => {
         confirmCheck();
         await judged;
       });
       expect(m.byText(line)).to.have.length(0);
+      // Fable review of d110e4e..e389a7d: the line unmounted with the focus in it (to <body>), and
+      // nothing said a yes works again. It stays mounted (empty), and the yes takes the focus.
+      expect(said.isConnected, "the live region kept").to.equal(true);
+      expect(m.doc.activeElement, "the yes, which can be answered now").to.equal(m.byText("Replace")[0]);
+      expect((m.byText("Replace")[0] as FakeElement).getAttribute("aria-disabled")).to.equal(null);
       await m.click(m.byText("Replace")[0] as FakeElement);
       expect(answered).to.equal(true);
+    });
+
+    it("a check that ends while the focus is elsewhere in the dialog leaves it there", async () => {
+      const { ConfirmProvider, useConfirm } = await loadDashboard<{ ConfirmProvider: Component; useConfirm: () => (o: { title: string; confirmLabel?: string }) => Promise<boolean> }>(
+        "components/ConfirmDialog.js",
+      );
+      let ask: ((o: { title: string; confirmLabel?: string }) => Promise<boolean>) | null = null;
+      function Asker(): null {
+        ask = useConfirm();
+        return null;
+      }
+      mounted = await mountDashboard((React) => React.createElement(ConfirmProvider, null, React.createElement(Asker, null)));
+      const m = mounted;
+      await m.act(() => void (ask as unknown as (o: object) => Promise<boolean>)({ title: "Replace the preset?", confirmLabel: "Replace" }));
+      await m.act(() => anotherTabSignsIn());
+      const cancel = m.byText("Cancel")[0] as FakeElement;
+      expect(m.doc.activeElement, "Cancel, as the dialog starts").to.equal(cancel);
+      await m.act(async () => {
+        confirmCheck();
+        await judged;
+      });
+      expect(m.doc.activeElement, "no yes pressed: Enter still does not confirm").to.equal(cancel);
     });
 
     it("the same for a LeaveGuard's Leave (the same dialog): another operator's token then answers it Stay", async () => {

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
 import { createQuestions } from "./confirm-questions.js";
 import { onDraftOwnerChange, signInUnconfirmed } from "../auth/draft-owner.js";
 import { rememberFocus } from "./focus-return.js";
@@ -36,6 +36,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
   const checkingRef = useRef<HTMLParagraphElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<(() => void) | null>(null);
   const titleId = useId();
   const messageId = useId();
@@ -81,6 +82,16 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
     cancelRef.current?.focus({ preventScroll: true });
   }, [pending]);
 
+  // The check is over (the same operator: the dialog stays) while the line that said why a yes was not
+  // taken has the focus (a yes was pressed meanwhile): the yes can be answered now, and takes the focus
+  // (read out as such), before the line's text goes. The line itself stays mounted, empty: had it
+  // gone with the focus in it, the focus would fall to <body> and nothing would say a yes works again.
+  useLayoutEffect(() => {
+    if (checking) return;
+    const line = checkingRef.current;
+    if (line !== null && line.ownerDocument.activeElement === line) confirmRef.current?.focus({ preventScroll: true });
+  }, [checking]);
+
   function settle(ok: boolean): void {
     if (!pending) return;
     if (questions.answer(ok) === "checking") {
@@ -124,11 +135,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
                 {pending.message}
               </div>
             )}
-            {checking && (
-              <p className="confirm-dialog__checking" role="status" tabIndex={-1} ref={checkingRef}>
-                Checking who is signed in — try again in a moment.
-              </p>
-            )}
+            {/* A live region mounted with the question (empty while nothing is checked): read out when
+                the check starts, and never unmounted with the focus in it. */}
+            <p className="confirm-dialog__checking" role="status" tabIndex={-1} ref={checkingRef}>
+              {checking ? "Checking who is signed in — try again in a moment." : ""}
+            </p>
             <div className="confirm-dialog__actions">
               <button type="button" ref={cancelRef} onClick={() => settle(false)}>
                 {pending.cancelLabel ?? "Cancel"}
@@ -136,6 +147,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
               {/* aria-disabled, not disabled: a press says why (the line above), and keeps the focus. */}
               <button
                 type="button"
+                ref={confirmRef}
                 className={pending.danger ? "button--danger" : "button--primary"}
                 aria-disabled={checking || undefined}
                 onClick={() => settle(true)}
