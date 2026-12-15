@@ -5,10 +5,11 @@
 // Before, any new sign-in got them back, whoever it was.
 
 import { expect } from "chai";
-import { draftsFollowToken, draftsSignedInAs, resetDraftOwner } from "../../web/src/auth/draft-owner.js";
+import { draftOwnerGeneration, draftsFollowToken, draftsSignedInAs, onDraftOwnerChange, resetDraftOwner } from "../../web/src/auth/draft-owner.js";
 import { clearToken, getPrincipal, setToken } from "../../web/src/auth/token-store.js";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved } from "../../web/src/components/unsaved.js";
+import { loadDashboard } from "./render-dashboard.js";
 
 describe("drafts and who signed in", () => {
   afterEach(() => {
@@ -77,6 +78,64 @@ describe("drafts and who signed in", () => {
     setToken("bob-token");
     await draftsFollowToken("bob-token", () => Promise.resolve());
     expect(store.get()).to.equal(null);
+  });
+
+  // Fable review of e919178..5d5afe7: another tab stores the token, then who it stands for; this tab
+  // heard of the token first and read the principal then (the previous operator's passkey), found it
+  // changed after the check, and judged nothing: Bob kept Alice's drafts.
+  it("judges who is signed in once the check is done, not when the token was heard of", async () => {
+    const store = createDraftStore<{ n: number }>("Things");
+    setToken("session-1", "passkey:alice");
+    draftsSignedInAs(getPrincipal());
+    store.set({ n: 1 });
+    // The token is in, who it stands for not yet (the other tab's second write).
+    setToken("session-2", "passkey:alice");
+    await draftsFollowToken("session-2", async () => {
+      setToken("session-2", "passkey:bob");
+    });
+    expect(store.get()).to.equal(null);
+    // A token changed again during the check: left to that change's own judgement.
+    store.set({ n: 2 });
+    await draftsFollowToken("session-2", async () => {
+      setToken("session-3", "passkey:carol");
+    });
+    expect(store.get()).to.deep.equal({ n: 2 });
+  });
+
+  it("tells the pages when the drafts change hands, not on the same operator's sign-in", () => {
+    const seen: number[] = [];
+    const off = onDraftOwnerChange(() => seen.push(draftOwnerGeneration()));
+    try {
+      const start = draftOwnerGeneration();
+      draftsSignedInAs("token:alice-token");
+      draftsSignedInAs("token:alice-token");
+      expect(seen, "first sign-in, then the same operator").to.deep.equal([]);
+      draftsSignedInAs("passkey:bob");
+      expect(seen).to.deep.equal([start + 1]);
+    } finally {
+      off();
+    }
+  });
+
+  // Fable review: the drafts were emptied, but the Wing page's tabs kept their own copies (the Patch
+  // tab's rows, read once at mount, Save still active; the Config form showing the abandoned values
+  // with "No unsaved changes"). The page is now a new mount for each owner.
+  it("the Wing page mounts again (a new key) when the drafts change hands, not otherwise", async () => {
+    const owner = await loadDashboard<{ draftsSignedInAs: (p: string | null) => void; resetDraftOwner: () => void }>("auth/draft-owner.js");
+    const page = await loadDashboard<{ ownedWingPage: () => { key: string | null; type: unknown } }>("pages/WingPage.js");
+    owner.resetDraftOwner();
+    try {
+      owner.draftsSignedInAs("token:alice-token");
+      const before = page.ownedWingPage();
+      owner.draftsSignedInAs("token:alice-token");
+      expect(page.ownedWingPage().key).to.equal(before.key);
+      owner.draftsSignedInAs("passkey:bob");
+      const after = page.ownedWingPage();
+      expect(after.type).to.equal(before.type);
+      expect(after.key).to.not.equal(before.key);
+    } finally {
+      owner.resetDraftOwner();
+    }
   });
 
   it("the gate listens for it (TokenGate wires draftsFollowToken to onTokenChange)", async () => {

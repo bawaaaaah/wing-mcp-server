@@ -190,7 +190,12 @@ export function refusedSettingValues(body: unknown): Record<string, unknown> {
  * How the Config tab's last Save went (`conflict`: refused with 409, the settings it names known;
  * `reconnects`: the save changes how the console is reached, which the server applies before it answers).
  */
-export type ConfigSaveStatus = { state: "idle" } | { state: "saving"; reconnects: boolean } | { state: "saved" } | { state: "error"; message: string; conflict: boolean };
+/** A Save's state. An error's `httpStatus`: the server's answer (absent: no answer, a network error). */
+export type ConfigSaveStatus =
+  | { state: "idle" }
+  | { state: "saving"; reconnects: boolean }
+  | { state: "saved" }
+  | { state: "error"; message: string; conflict: boolean; httpStatus?: number };
 
 /**
  * The settings whose change makes the server reconnect to the console before it answers the save
@@ -239,6 +244,21 @@ export function configSaveProblems(message: string, fields: readonly string[], l
     return `${labelOf(key)}: ${said}`;
   });
   return { text: parts.join(" "), byField };
+}
+
+/**
+ * The Save's error by setting (configSaveProblems), for a 400 only: the server's refusal of a value.
+ * A 502, a 500 or a network error is said as it is, even when it starts with a word that names a
+ * setting. null: nothing to put under the fields (no error, a conflict, or not a 400).
+ */
+export function configSaveFieldProblems(
+  status: ConfigSaveStatus,
+  listed: number,
+  fields: readonly string[],
+  labelOf: (key: string) => string,
+): { text: string; byField: Record<string, string> } | null {
+  if (status.state !== "error" || status.conflict || status.httpStatus !== 400 || !configSaveErrorShown(status, listed)) return null;
+  return configSaveProblems(status.message, fields, labelOf);
 }
 
 /**

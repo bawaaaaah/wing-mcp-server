@@ -27,6 +27,7 @@ import {
   configFormOutOfStep,
   configFormSchema,
   configSaveProblems,
+  configSaveFieldProblems,
   configSaveReconnects,
   configShowModeReasons,
   configFormValue,
@@ -423,6 +424,16 @@ describe("Config tab: what the bar and the show-mode question say", () => {
       byField: { host: "Not a host name" },
     });
     expect(configSaveProblems("The change could not be saved.", FIELDS, label).byField).to.deep.equal({});
+  });
+
+  // Fable review of e919178..5d5afe7: every error was rewritten by setting, a 502 or a network error
+  // starting with "host:" too, shown under the field as if the value were refused.
+  it("puts only a 400 under the fields: a 502, a 500 or a network error is said as it is", () => {
+    const error = (httpStatus: number | undefined) => ({ state: "error" as const, message: "host: the console did not answer", conflict: false, ...(httpStatus === undefined ? {} : { httpStatus }) });
+    expect(configSaveFieldProblems(error(400), 0, FIELDS, label)).to.deep.equal({ text: "Console IP address: The console did not answer", byField: { host: "The console did not answer" } });
+    for (const httpStatus of [502, 500, 503, 403, undefined]) expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
+    expect(configSaveFieldProblems({ ...error(409), conflict: true }, 1, FIELDS, label)).to.equal(null);
+    expect(configSaveFieldProblems({ state: "saved" }, 0, FIELDS, label)).to.equal(null);
   });
 
   it("counts the edits, and says when a save reconnects to the console", () => {

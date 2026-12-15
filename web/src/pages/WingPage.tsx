@@ -50,6 +50,7 @@ import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 import { discardWingDrafts, patchDraftStore } from "./patch-draft.js";
+import { draftOwnerGeneration, onDraftOwnerChange } from "../auth/draft-owner.js";
 import {
   configConflicts,
   configDraftAfterChange,
@@ -66,7 +67,7 @@ import {
   configEditedSummary,
   configSaveErrorShown,
   configSaveInFlight,
-  configSaveProblems,
+  configSaveFieldProblems,
   configSaveReconnects,
   configShowModeReasons,
   patchConfirmingShowMode,
@@ -172,7 +173,23 @@ function extractDb(values: Record<string, number | null>): number {
   return -144;
 }
 
+/**
+ * The Wing page. Mounted again whenever the drafts change hands (draft-owner.ts: another operator's
+ * token set in another browser tab while this one stays open): its tabs hold edits of their own in
+ * React state (the Patch tab's rows, the Config form, the Sync edits), which would otherwise keep
+ * showing, and offer to save, the previous operator's edits under the new token.
+ */
 export function WingPage(): JSX.Element {
+  const generation = useSyncExternalStore(onDraftOwnerChange, draftOwnerGeneration, draftOwnerGeneration);
+  return ownedWingPage(generation);
+}
+
+/** The page's content for drafts owned since `generation` (draftOwnerGeneration): a new one is a new mount. */
+export function ownedWingPage(generation: number = draftOwnerGeneration()): JSX.Element {
+  return <WingPageContent key={generation} />;
+}
+
+function WingPageContent(): JSX.Element {
   const [params, setParams] = useSearchParams();
   const tab: Tab = wingTabFromAddress(params.get("tab")) ?? DEFAULT_WING_TAB;
   // The address as the page writes it: ?tab=Sync becomes ?tab=sync, a tab that is no tab leaves it.
@@ -328,6 +345,7 @@ export function useConfigEdits(): ConfigEditsHolder {
         setStatus({
           state: "error",
           conflict,
+          ...(err instanceof ApiError ? { httpStatus: err.status } : {}),
           message: conflict
             ? "Not saved: a setting you edited was changed elsewhere meanwhile."
             : err instanceof Error
@@ -467,7 +485,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const isSaving = status.state === "saving";
   const blocked = isSaving || !held.dirty || conflicts.length > 0;
   // A 400: by setting, under its field, and in the bar in the form's own words (labels, not keys).
-  const problems = status.state === "error" && configSaveErrorShown(status, conflicts.length) && !status.conflict ? configSaveProblems(status.message, fields, label) : null;
+  const problems = configSaveFieldProblems(status, conflicts.length, fields, label);
   const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
   const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
