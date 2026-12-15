@@ -93,6 +93,13 @@ export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, firs
   };
 }
 
+/** "the 3 boxes", "these 3 boxes"; one: "the box", "this box"; none: "no box". */
+export function boxCount(n: number, determiner: "the" | "these"): string {
+  if (n === 0) return "no box";
+  if (n === 1) return determiner === "these" ? "this box" : "the box";
+  return `${determiner} ${n} boxes`;
+}
+
 /**
  * The note under a box's row after its first port was moved (movedFirstPort), once the row `id` is
  * changed by `change`: it stays for a change of the name, and for the first-port change that made it

@@ -18,7 +18,7 @@ import {
 } from "./patch-draft.js";
 import { refusedSettingValues } from "./config-edits.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
-import { boxNameProblems, movedFirstPort, nestedOrder, portNoteAfter, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
+import { boxCount, boxNameProblems, movedFirstPort, nestedOrder, portNoteAfter, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
 import { ApiError } from "../api/api-error.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { storeRefusedConfigValues, useLinkStatus, usePatchConfig, usePluginConfig } from "../api/queries.js";
@@ -328,8 +328,9 @@ export function WingPatchTab(): JSX.Element {
   const [modelsError, setModelsError] = useState(false);
   const [catalogueRead, setCatalogueRead] = useState(false);
   const [tidied, setTidied] = useState(false);
-  // The rows and presets of the last render: what a click reads once a dialog it opened is answered.
-  const latest = useRef<{ rows: BoxRow[] | null; presets: Record<string, WireMap> }>({ rows: atMount.rows, presets: {} });
+  // The rows of the last render: what a click reads once a dialog it opened is answered. (A preset's
+  // `expect` is read before the dialog instead: what the operator saw when answering.)
+  const latest = useRef<{ rows: BoxRow[] | null }>({ rows: atMount.rows });
   // The console's own ports page: on the sheet unless switched off (remembered in this browser).
   const [consolePage, setConsolePage] = useState<boolean>(() => {
     try {
@@ -425,7 +426,7 @@ export function WingPatchTab(): JSX.Element {
 
   const presets = (config.data?.config as { boxPresets?: Record<string, WireMap> } | undefined)?.boxPresets ?? {};
   const presetNames = Object.keys(presets).sort();
-  latest.current = { rows, presets };
+  latest.current = { rows };
 
   /**
    * Saves only what this tab owns (the box map, or one preset: boxMapEdits, presetEdits), each with
@@ -1227,8 +1228,11 @@ export function WingPatchTab(): JSX.Element {
               disabled={!picked || savePreset.isPending || saveBoxes.isPending}
               onClick={() => void (async () => {
                 const name = picked;
+                // The preset as the operator saw it when asking: changed elsewhere during the question,
+                // the delete is refused (409) rather than deleting what they have not seen.
+                const seen = ownPreset(presets, name);
                 if (!(await confirm({ title: `Delete the preset “${name}”?`, message: <p>This cannot be undone.</p>, confirmLabel: "Delete", danger: true }))) return;
-                saveEdits(savePreset, presetEdits(name, null, ownPreset(latest.current.presets, name)))
+                saveEdits(savePreset, presetEdits(name, null, seen))
                   .then(() => {
                     setPresetNote({ text: `Deleted "${name}".` });
                     setPicked("");
@@ -1258,14 +1262,17 @@ export function WingPatchTab(): JSX.Element {
                   setPresetNote({ text: "Fix the boxes first: see the problems listed above.", bad: true });
                   return;
                 }
-                if (ownPreset(presets, name) && !(await confirm({ title: `Replace the preset “${name}”?`, message: <p>A preset of that name exists: it is replaced by these {rows.length} boxes.</p>, confirmLabel: "Replace", danger: true }))) return;
-                // The rows and presets as they are once the dialog is answered (the boxes saved are those shown then).
+                // The preset replaced as the operator saw it when asked (none: a new one): one saved or
+                // changed elsewhere during the question is refused (409), not overwritten unseen.
+                const seen = ownPreset(presets, name);
+                if (seen && !(await confirm({ title: `Replace the preset “${name}”?`, message: <p>A preset of that name exists: it is replaced by {boxCount(rows.length, "these")}.</p>, confirmLabel: "Replace", danger: true }))) return;
+                // The rows as they are once the dialog is answered (the boxes saved are those shown then).
                 const rowsNow = latest.current.rows ?? [];
-                saveEdits(savePreset, presetEdits(name, toWire(models, rowsNow), ownPreset(latest.current.presets, name)))
+                saveEdits(savePreset, presetEdits(name, toWire(models, rowsNow), seen))
                   .then(() => {
                     setPicked(name);
                     setPresetName(name);
-                    setPresetNote({ text: `Saved the ${rowsNow.length} boxes as "${name}".` });
+                    setPresetNote({ text: `Saved ${boxCount(rowsNow.length, "the")} as "${name}".` });
                   })
                   .catch((e: unknown) =>
                     setPresetNote({ text: `Could not save "${name}": ${isConflict(e) ? "a preset of that name was saved or changed elsewhere meanwhile; check it and try again." : e instanceof Error ? e.message : String(e)}`, bad: true }),

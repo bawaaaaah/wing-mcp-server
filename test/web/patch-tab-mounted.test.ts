@@ -30,7 +30,9 @@ describe("Patch tab, mounted", function () {
   this.timeout(10000);
   let WingPatchTab: unknown;
   let drafts: PatchDraftModule;
-  let page: (Mounted & { requests: { path: string; method: string; body: unknown }[] }) | null = null;
+  let page:
+    | (Mounted & { requests: { path: string; method: string; body: unknown }[]; client: { setQueryData: (key: readonly unknown[], data: unknown) => void } })
+    | null = null;
   const savedMap = { A: [{ range: [1, 8], device: "DL16" }] };
   const config = (boxMap: unknown = savedMap, boxPresets: unknown = {}) => ({ config: { boxMap, boxPresets } });
   const never = new Promise<unknown>(() => undefined);
@@ -144,5 +146,44 @@ describe("Patch tab, mounted", function () {
     await p.type(field(p, "Name of box 2"), "Stage left");
     expect(p.container.textContent).to.not.include("A box has no name");
     expect(button(p, "Save boxes").disabled).to.equal(false);
+  });
+
+  // Fable review of 5d5afe7..6e471ee: a preset's `expect` was read once the dialog was answered, so a
+  // preset changed elsewhere during the question was deleted or replaced without a 409.
+  describe("a preset deleted or replaced: expected as the operator saw it when asked", () => {
+    const sunday = { A: [{ range: [1, 8], device: "DL16" }] };
+    const changedElsewhere = { A: [{ range: [1, 16], device: "DL32" }] };
+    const sent = (p: { requests: { path: string; method: string; body: unknown }[] }) =>
+      p.requests.filter((r) => r.method === "PATCH").map((r) => (r.body as { edits: { path: string[]; value: unknown; expect: unknown }[] }).edits);
+
+    // The preset changes elsewhere (another tab, a tool) while the question is open, and the page hears of it.
+    const elsewhere = async (p: Mounted) => {
+      await p.act(async () => {
+        page?.client.setQueryData(["plugin-config", "wing"], config(savedMap, { Sunday: changedElsewhere }));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    };
+
+    it("Delete", async () => {
+      const p = await open({ boxPresets: { Sunday: sunday }, patch: () => ({ config: config(savedMap, {}).config }) });
+      await p.type(field(p, "Saved presets"), "Sunday");
+      await p.click(button(p, "Delete"));
+      await elsewhere(p);
+      await p.click(p.byText("Delete").find((e) => e.closest("dialog")) as never, 30);
+      expect(sent(p)).to.deep.equal([[{ path: ["boxPresets", "Sunday"], value: null, expect: sunday }]]);
+    });
+
+    it("Save as preset over one of the same name, and the note says how many boxes", async () => {
+      const p = await open({ boxPresets: { Sunday: sunday }, patch: () => ({ config: config(savedMap, {}).config }) });
+      await p.type(field(p, "Preset name"), "Sunday");
+      await p.click(button(p, "Save as preset"));
+      expect(p.container.textContent, "one box: this box").to.include("it is replaced by this box.");
+      await elsewhere(p);
+      await p.click(p.byText("Replace").find((e) => e.closest("dialog")) as never, 30);
+      const edits = sent(p);
+      expect(edits).to.have.length(1);
+      expect(edits[0]?.[0]?.expect).to.deep.equal(sunday);
+      expect(p.container.textContent).to.include('Saved the box as "Sunday".');
+    });
   });
 });
