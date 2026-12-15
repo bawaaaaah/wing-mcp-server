@@ -75,6 +75,37 @@ describe("WingSyncConfigSchema", () => {
     expect(syncPeerHostClash("h\u00f4te.lan", on("xn--hte-kna.lan"), 2223)).to.match(/must differ/);
   });
 
+  it("reads the legacy IPv4 spellings a resolver accepts (127.1, 0x7f.1, 0x7f000001, octal) as the address they are", () => {
+    const on = (peerHost: string, peerOscPort = 2223) => WingSyncConfigSchema.parse({ enabled: true, peerHost, peerOscPort });
+    for (const [host, peer] of [
+      ["127.1", "127.0.0.1"], ["0x7f.1", "localhost"], ["0x7f000001", "127.0.0.1"], ["017700000001", "localhost"], ["0177.0.0.1", "127.0.0.1"],
+      ["10.5", "10.0.0.5"], ["10.0.5", "10.0.0.5"], ["0xa.0.0.5", "10.0.0.5"], ["167772165", "10.0.0.5"], ["10.0.0.5", "::ffff:10.0.0.5"],
+      ["0:0:0:0:0:ffff:7f00:1", "127.1"], ["0:0:0:0:0:ffff:10.0.0.5", "10.5"], ["127.1.", "localhost"], ["0X7F.1", "127.0.0.1"],
+    ] as const) {
+      expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
+      expect(syncPeerHostClash(peer, on(host), 2223), `${peer} vs ${host}`).to.match(/must differ/);
+    }
+    // Another address, or not an address at all: two consoles.
+    for (const [host, peer] of [["127.0.0.2", "127.1"], ["10.6", "10.0.0.5"], ["08.1", "8.0.0.1"], ["1.2.3.4.5", "1.2.3.4"], ["256.1", "1.0.0.1"], ["0x7f.example", "127.0.0.1"]] as const) {
+      expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.equal(null);
+    }
+  });
+
+  it("refuses console B being console A for the bridge too (devices routed to B), aliases included, sync on or off", () => {
+    const parse = (peerHost: string, over: Record<string, unknown> = {}) =>
+      WingConfigSchema.safeParse({ host: "127.0.0.1", bridgeEnabled: true, bridgeOscPort: 3223, bridgeDefaultConsole: "B", sync: { enabled: false, peerHost }, ...over });
+    const refused = parse("127.1");
+    expect(refused.success).to.equal(false);
+    if (!refused.success) expect(refused.error.issues.map((i) => i.message)).to.deep.equal([syncPeerHostClash("127.0.0.1", { enabled: true, peerHost: "127.1", peerOscPort: 2223 }, 2223)]);
+    expect(parse("localhost").success).to.equal(false);
+    expect(parse("127.0.0.2").success).to.equal(true);
+    // Nothing routed to B, or the bridge off: console B is not used, nothing to refuse.
+    expect(parse("127.1", { bridgeDefaultConsole: "A" }).success).to.equal(true);
+    expect(parse("127.1", { bridgeEnabled: false }).success).to.equal(true);
+    // Two simulators on one machine: another OSC port.
+    expect(parse("localhost", { sync: { enabled: false, peerHost: "localhost", peerOscPort: 2224 } }).success).to.equal(true);
+  });
+
   it("bounds peerOscPort to 1..65535, and a stored out-of-range port is repaired to the default", () => {
     for (const port of [0, 65536, 1.5]) expect(WingSyncConfigSchema.safeParse({ peerOscPort: port }).success, String(port)).to.equal(false);
     expect(WingSyncConfigSchema.parse({ peerOscPort: 65535 }).peerOscPort).to.equal(65535);
@@ -83,6 +114,27 @@ describe("WingSyncConfigSchema", () => {
 });
 
 describe("WingConfigSchema", () => {
+  it("normalises the console host as peerHost is (trimmed, no brackets, no trailing dot on an address) and refuses what cannot be a host", () => {
+    expect(WingConfigSchema.parse({ host: " 10.0.0.1 " }).host).to.equal("10.0.0.1");
+    expect(WingConfigSchema.parse({ host: "[::1]" }).host).to.equal("::1");
+    expect(WingConfigSchema.parse({ host: "10.0.0.1." }).host).to.equal("10.0.0.1");
+    expect(WingConfigSchema.parse({ host: "wing.local" }).host).to.equal("wing.local");
+    expect(WingConfigSchema.parse({ host: "" }).host).to.equal("");
+    for (const bad of ["http://10.0.0.1", "10.0.0.1/24", "a b", "u@h", "h\nx", "x".repeat(254)]) {
+      const result = WingConfigSchema.safeParse({ host: bad });
+      expect(result.success, JSON.stringify(bad)).to.equal(false);
+      if (!result.success) expect(result.error.issues[0]?.path, bad).to.deep.equal(["host"]);
+    }
+    const withPort = WingConfigSchema.safeParse({ host: "10.0.0.1:2223" });
+    expect(withPort.success).to.equal(false);
+    if (!withPort.success) expect(withPort.error.issues[0]?.message).to.match(/^host .*oscPort/);
+  });
+
+  it("a console on this machine spelt 127.1 still keeps the bridge off its ports", () => {
+    expect(WingConfigSchema.safeParse({ host: "127.1", bridgeEnabled: true, bridgeOscPort: 2223 }).success).to.equal(false);
+    expect(WingConfigSchema.safeParse({ host: "::ffff:127.0.0.1", bridgeEnabled: true, bridgeOscPort: 2223 }).success).to.equal(false);
+  });
+
   it("defaults the OSC mirror to disabled with an empty target", () => {
     const parsed = WingConfigSchema.parse({ host: "192.168.1.10" });
     expect(parsed.oscMirrorEnabled).to.equal(false);

@@ -193,13 +193,18 @@ export function normalizePeerHost(raw: string): string {
  * or more than 253 characters. Refused everywhere, a stored one included (it is repaired away).
  */
 export function peerHostDanger(host: string): string | null {
+  return hostDanger(host, "peerHost", "peerOscPort");
+}
+
+/** peerHostDanger for any host field, named `field`, whose OSC port is `portField`. */
+function hostDanger(host: string, field: string, portField: string): string | null {
   if (host === "") return null;
-  if (host.length > PEER_HOST_MAX_LENGTH) return `peerHost is longer than ${PEER_HOST_MAX_LENGTH} characters.`;
+  if (host.length > PEER_HOST_MAX_LENGTH) return `${field} is longer than ${PEER_HOST_MAX_LENGTH} characters.`;
   // Anything outside printable ASCII (after normalisation) is not part of a host: spaces, C0/C1
   // controls, bidi marks, surrogates.
-  if (/[^\x21-\x7e]/.test(host)) return "peerHost must not contain spaces, control or non-ASCII characters.";
-  if (/[/\\@?#%]/.test(host)) return "peerHost must be a bare hostname or IP address: no scheme, path, credentials or query.";
-  if (host.includes(":") && !net.isIP(host)) return "peerHost must be a bare hostname or IP address: give the OSC port in peerOscPort, not as host:port.";
+  if (/[^\x21-\x7e]/.test(host)) return `${field} must not contain spaces, control or non-ASCII characters.`;
+  if (/[/\\@?#%]/.test(host)) return `${field} must be a bare hostname or IP address: no scheme, path, credentials or query.`;
+  if (host.includes(":") && !net.isIP(host)) return `${field} must be a bare hostname or IP address: give the OSC port in ${portField}, not as host:port.`;
   return null;
 }
 
@@ -273,10 +278,36 @@ export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 const LOOPBACK = "<this machine>";
 
 /**
+ * The dotted quad a resolver reads `name` as when it is one of the legacy IPv4 spellings inet_aton
+ * takes (what getaddrinfo, so Node's sockets, accept): one to four parts, each decimal, octal (a
+ * leading 0) or hex (0x), the last one filling the bytes left ("127.1", "0x7f.1", "0x7f000001",
+ * "0177.0.0.1"). Null when it is not one (a name, or a part out of range: "256.1", "08.1").
+ */
+function legacyIPv4(name: string): string | null {
+  const parts = name.split(".");
+  if (parts.length > 4) return null;
+  const values: number[] = [];
+  for (const part of parts) {
+    // At most 12 characters: any valid part fits (0x + 8 hex digits, 12 octal digits), and parseInt stays exact.
+    if (part.length > 12) return null;
+    let value: number;
+    if (/^0x[0-9a-f]+$/i.test(part)) value = parseInt(part.slice(2), 16);
+    else if (/^0[0-7]*$/.test(part)) value = parseInt(part, 8);
+    else if (/^[1-9][0-9]*$/.test(part)) value = parseInt(part, 10);
+    else return null;
+    values.push(value);
+  }
+  const last = values.pop() as number;
+  if (values.some((v) => v > 255) || last >= 256 ** (4 - values.length)) return null;
+  const address = values.reduce((sum, v, i) => sum + v * 256 ** (3 - i), 0) + last;
+  return [24, 16, 8, 0].map((shift) => Math.floor(address / 2 ** shift) % 256).join(".");
+}
+
+/**
  * Normalised like peerHost (trimmed, punycode, no brackets), lower-cased, no trailing dot, an IPv6
  * address in its one compressed form, "::ffff:a.b.c.d" (as URL spells it, ::ffff:7f00:1, too) as
- * "a.b.c.d", and every spelling of this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1" and
- * "localhost.localdomain" included) as one.
+ * "a.b.c.d", a legacy IPv4 spelling ("127.1", "0x7f.1") as its dotted quad, and every spelling of
+ * this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1" and "localhost.localdomain" included) as one.
  */
 function canonicalHost(host: string): string {
   let name = normalizePeerHost(host).toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
@@ -294,22 +325,26 @@ function canonicalHost(host: string): string {
     const lo = parseInt(mapped[2] as string, 16);
     name = `${Math.floor(hi / 256)}.${hi % 256}.${Math.floor(lo / 256)}.${lo % 256}`;
   }
+  name = legacyIPv4(name) ?? name;
   return LOCAL_HOSTS.has(name) ? LOOPBACK : name;
 }
 
 /**
  * Sync enabled towards console A itself (peerHost:peerOscPort = host:oscPort): every write would be
- * pushed back as an operator move of the "other" console. Hosts are compared trimmed,
- * case-insensitively, ignoring a trailing dot and with the loopback aliases (localhost, 127.0.0.1,
- * ::1) as one host; the ports must match too, so two simulators on one machine (127.0.0.1:2223 and
- * localhost:2224) are two consoles. Null when fine.
+ * pushed back as an operator move of the "other" console. Hosts are compared as canonicalHost reads
+ * them: trimmed, case-insensitively, ignoring a trailing dot, an IPv6 or legacy IPv4 spelling
+ * ("127.1", "0x7f.1", "::ffff:7f00:1") as its address, and the loopback aliases (localhost,
+ * 127.0.0.1, ::1) as one host; the ports must match too, so two simulators on one machine
+ * (127.0.0.1:2223 and localhost:2224) are two consoles. Null when fine. `inUse` (the bridge routing
+ * devices to console B) checks a peer that sync itself does not use (sync off).
  */
 export function syncPeerHostClash(
   host: string,
   sync: Pick<WingSyncConfig, "enabled" | "peerHost" | "peerOscPort"> | undefined,
   oscPort: number,
+  inUse = false,
 ): string | null {
-  if (!sync?.enabled) return null;
+  if (!sync || !(sync.enabled || inUse)) return null;
   const peer = canonicalHost(sync.peerHost);
   if (!peer || peer !== canonicalHost(host) || sync.peerOscPort !== oscPort) return null;
   return "The second console's host and OSC port (peerHost, peerOscPort) must differ from this server's console (host, oscPort).";
@@ -332,7 +367,14 @@ export const WingConfigSchema = z
     // Empty string means "not configured yet" — the plugin must boot successfully either way
     // (the whole point of the dashboard's Config tab is to let the user set this *after* the
     // server is already running), and simply skip connecting until a real host is set.
-    host: z.string(),
+    // Console A, normalised and refused like sync.peerHost (console B): see normalizePeerHost, peerHostDanger.
+    host: z
+      .string()
+      .transform(normalizePeerHost)
+      .superRefine((host, ctx) => {
+        const danger = hostDanger(host, "host", "oscPort");
+        if (danger) ctx.addIssue({ code: "custom", message: danger });
+      }),
     oscPort: z.number().int().default(2223),
     /**
      * Drop OSC datagrams that do not come from the console's OSC port (oscPort), not only from its
@@ -416,7 +458,9 @@ export const WingConfigSchema = z
       }
     }
     if (config.bridgeEnabled) refineBridge(config, ctx);
-    const clash = syncPeerHostClash(config.host, config.sync, config.oscPort);
+    // Console B is sync's peer, and the bridge's console B as well: devices routed there would reach A.
+    const bridgeUsesB = config.bridgeEnabled && (config.bridgeDefaultConsole === "B" || config.bridgeProfiles.some((p) => p.console === "B"));
+    const clash = syncPeerHostClash(config.host, config.sync, config.oscPort, bridgeUsesB);
     if (clash) ctx.addIssue({ code: "custom", path: ["sync", "peerHost"], message: clash });
     const ids = new Set<string>();
     for (const [i, profile] of config.bridgeProfiles.entries()) {
@@ -572,7 +616,7 @@ function refineBridge(
   if (config.bridgeOsc && config.bridgeNative && config.bridgeOscPort === config.bridgeNativePort) {
     issue("bridgeNativePort", "The bridge's OSC and native ports must differ.");
   }
-  const consoleIsLocal = LOCAL_HOSTS.has(config.host.trim().toLowerCase());
+  const consoleIsLocal = canonicalHost(config.host) === LOOPBACK;
   if (!consoleIsLocal) return;
   const consolePorts = new Set([config.oscPort, config.discoveryPort, config.meterTcpPort]);
   if (config.bridgeOsc && consolePorts.has(config.bridgeOscPort)) {
