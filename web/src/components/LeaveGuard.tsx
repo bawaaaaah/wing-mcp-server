@@ -12,6 +12,8 @@ interface LeaveGuardProps {
   when: boolean;
   title: string;
   message: ReactNode;
+  /** The operator answered Leave: called before the navigation goes on (drop what would be lost). */
+  onLeave?: () => void;
 }
 
 /**
@@ -33,12 +35,12 @@ export function LeaveGuard(props: LeaveGuardProps): JSX.Element | null {
   return useContext(DataRouterPresent) ? <Blocker {...props} /> : null;
 }
 
-function Blocker({ when, title, message }: LeaveGuardProps): null {
+function Blocker({ when, title, message, onLeave }: LeaveGuardProps): null {
   const blocker = useBlocker(({ currentLocation, nextLocation }) => when && leavesPage(currentLocation, nextLocation));
   const confirm = useConfirm();
-  const latest = useRef({ blocker, confirm, title, message });
+  const latest = useRef({ blocker, confirm, title, message, onLeave });
   useEffect(() => {
-    latest.current = { blocker, confirm, title, message };
+    latest.current = { blocker, confirm, title, message, onLeave };
   });
   useEffect(() => {
     if (blocker.state !== "blocked") return;
@@ -48,7 +50,10 @@ function Blocker({ when, title, message }: LeaveGuardProps): null {
       if (!current) return;
       const pending = latest.current.blocker;
       if (pending.state !== "blocked") return;
-      if (leave) pending.proceed();
+      if (leave) {
+        latest.current.onLeave?.();
+        pending.proceed();
+      }
       else pending.reset();
     });
     return () => {

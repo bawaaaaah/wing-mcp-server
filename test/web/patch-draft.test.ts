@@ -1,40 +1,87 @@
-// The Patch tab's draft, held outside the tab: the Wing page marks the tab and asks before leaving
-// while one is pending, the tab shown or not.
+// The Patch tab's draft (and the Config tab's), held outside the tab and the page in a typed draft
+// store: the Wing page marks the tab and asks before leaving while one is pending, the tab shown or
+// not; the draft stays registered as unsaved while the page is not mounted (the sign-in form took its
+// place: session expired, a 401, a sign-out in another tab) and is there again after a new sign-in.
+// Dropped only when the operator leaves the page in its dialog, or signs out.
+//
+// Before, the page dropped the Patch draft whenever it unmounted (a session expiry lost it), the
+// draft was untyped (patchDraft<T>() cast whatever was held), and a tab switch right after "Save
+// boxes" left "Patch •" behind (only the tab's effect, unmounted by then, would clear it).
 
 import { expect } from "chai";
-import { discardPatchDraft, patchDraft, patchDraftPending, setPatchDraft, subscribePatchDraft } from "../../web/src/pages/patch-draft.js";
+import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
+import { resetUnsaved, unsavedEdits } from "../../web/src/components/unsaved.js";
+import { clearSavedPatchDraft, discardWingDrafts, patchDraftStore } from "../../web/src/pages/patch-draft.js";
 import { UNSAVED_MARK, wingTabsShown } from "../../web/src/pages/wing-tabs.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
-describe("Patch draft held for the Wing page", () => {
-  afterEach(() => discardPatchDraft());
+const row = (id: number) => ({ id, group: "A", first: 1, last: 8, device: "DL16", model: "", via: "", feedFirst: 1, feedLast: 8, feedGroup: "", feedTouched: false, outOffset: 0 as const, splitter: false, inPdf: true });
 
-  it("is pending while the tab leaves rows that differ from the saved map, and tells the page", () => {
+describe("draft stores", () => {
+  afterEach(() => {
+    discardAllDrafts();
+    resetUnsaved();
+  });
+
+  it("are registered as unsaved while they hold edits, no component mounted", () => {
+    const store = createDraftStore<{ n: number }>("Things");
     let told = 0;
-    const unsubscribe = subscribePatchDraft(() => void (told += 1));
+    const unsubscribe = store.subscribe(() => void (told += 1));
     try {
-      expect(patchDraftPending()).to.equal(false);
-      setPatchDraft([{ id: "a" }]);
-      expect(patchDraftPending()).to.equal(true);
-      expect(patchDraft<{ id: string }[]>()).to.deep.equal([{ id: "a" }]);
-      setPatchDraft([{ id: "b" }]);
-      expect(told, "told when it starts, not on every edit").to.equal(1);
-      discardPatchDraft();
-      expect(patchDraftPending()).to.equal(false);
-      expect(told).to.equal(2);
+      expect(store.pending()).to.equal(false);
+      store.set({ n: 1 });
+      expect(store.get()).to.deep.equal({ n: 1 });
+      expect(unsavedEdits()).to.deep.equal(["Things"]);
+      store.set({ n: 2 });
+      expect(unsavedEdits(), "registered once").to.deep.equal(["Things"]);
+      store.set(null);
+      expect(unsavedEdits()).to.deep.equal([]);
+      expect(told).to.equal(3);
     } finally {
       unsubscribe();
     }
   });
 
+  it("are all dropped by discardAllDrafts (Sign out), and the Wing page's by discardWingDrafts (Leave)", () => {
+    patchDraftStore.set([row(1)]);
+    expect(unsavedEdits()).to.have.members(["Patch"]);
+    discardWingDrafts();
+    expect(patchDraftStore.get()).to.equal(null);
+    expect(unsavedEdits()).to.deep.equal([]);
+    patchDraftStore.set([row(2)]);
+    discardAllDrafts();
+    expect(patchDraftStore.pending()).to.equal(false);
+  });
+});
+
+describe("Patch draft held for the Wing page", () => {
+  afterEach(() => {
+    discardAllDrafts();
+    resetUnsaved();
+  });
+
+  it("after Save boxes, is cleared at once when it is still what was saved; edits made meanwhile are kept", () => {
+    const savedRows = [row(1)];
+    patchDraftStore.set(savedRows);
+    clearSavedPatchDraft(savedRows);
+    expect(patchDraftStore.get(), "the tab may be gone already: no stale Patch •").to.equal(null);
+    const typedMeanwhile = [row(1), row(2)];
+    patchDraftStore.set(typedMeanwhile);
+    clearSavedPatchDraft(savedRows);
+    expect(patchDraftStore.get()).to.equal(typedMeanwhile);
+  });
+
   it("marks the Patch tab in the strip of the Wing page, on another tab too", async () => {
     expect(wingTabsShown(new Set(["patch"])).find(([id]) => id === "patch")).to.deep.equal(["patch", `Patch${UNSAVED_MARK}`, "Patch, unsaved changes"]);
     // Through the dashboard's own module instance (the page's), not this test's.
-    const draft = await loadDashboard<{ setPatchDraft: (rows: unknown) => void }>("pages/patch-draft.js");
-    draft.setPatchDraft([{ id: "a" }]);
-    const { WingPage } = await loadDashboard<{ WingPage: unknown }>("pages/WingPage.js");
-    const html = await renderDashboard(WingPage, {}, [], "/wing?tab=sync");
-    expect(html).to.match(/aria-label="Patch, unsaved changes"[^>]*>Patch •</);
-    draft.setPatchDraft(null);
+    const draft = await loadDashboard<{ patchDraftStore: { set: (rows: unknown) => void } }>("pages/patch-draft.js");
+    draft.patchDraftStore.set([row(1)]);
+    try {
+      const { WingPage } = await loadDashboard<{ WingPage: unknown }>("pages/WingPage.js");
+      const html = await renderDashboard(WingPage, {}, [], "/wing?tab=sync");
+      expect(html).to.match(/aria-label="Patch, unsaved changes"[^>]*>Patch •</);
+    } finally {
+      draft.patchDraftStore.set(null);
+    }
   });
 });

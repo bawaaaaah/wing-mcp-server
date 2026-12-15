@@ -46,7 +46,7 @@ import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
-import { discardPatchDraft, patchDraftPending, subscribePatchDraft } from "./patch-draft.js";
+import { discardWingDrafts, patchDraftStore } from "./patch-draft.js";
 import { configDraftAfterChange, configDraftPending, configFormValue, type ConfigDraft } from "./config-edits.js";
 
 type Tab = WingTabId;
@@ -150,11 +150,10 @@ export function WingPage(): JSX.Element {
   // Held here, not in the tab: unsaved Sync and Config edits survive a look at another tab.
   const syncEdits = useSyncEdits();
   const configEdits = useConfigEdits();
-  // The Patch tab's draft lives outside the tab (patch-draft.ts): marked, guarded and registered here,
-  // the tab shown or not, and dropped with the page as the others are.
-  const patchDirty = useSyncExternalStore(subscribePatchDraft, patchDraftPending, patchDraftPending);
-  useUnsavedWarning(patchDirty, "Patch");
-  useEffect(() => discardPatchDraft, []);
+  // The Patch tab's draft lives outside the tab and the page (patch-draft.ts): marked and guarded
+  // here, the tab shown or not; registered as unsaved by its store, the page mounted or not (an
+  // expired session keeps it). Dropped only when the operator leaves the page (onLeave) or signs out.
+  const patchDirty = useSyncExternalStore(patchDraftStore.subscribe, patchDraftStore.pending, patchDraftStore.pending);
   const unsaved = useMemo(() => {
     const tabs = new Set<WingTabId>();
     if (syncEdits.dirty === true) tabs.add("sync");
@@ -190,6 +189,7 @@ export function WingPage(): JSX.Element {
       <ConsoleOfflineBanner />
       <LeaveGuard
         when={unsaved.size > 0}
+        onLeave={discardWingDrafts}
         title={`Leave with unsaved ${unsavedNames} settings?`}
         message={
           <p>

@@ -9,6 +9,7 @@ import { ApiError, apiFetch } from "../api/client.js";
 import type { PasskeySummary } from "../api/queries.js";
 import { clearToken } from "./token-store.js";
 import { oneAtATime, SIGN_OUT_TIMEOUT_MS, withinTime } from "./sign-out.js";
+import { discardAllDrafts } from "../components/draft-store.js";
 
 /** WebAuthn only runs in a secure context (HTTPS, or localhost), and never on a bare IP address —
  * which can't be a WebAuthn RP ID even where the browser deems it secure (127.0.0.1). */
@@ -59,6 +60,9 @@ export async function registerPasskey(name: string): Promise<PasskeySummary> {
  */
 export const signOut = oneAtATime(async () => {
   await withinTime((signal) => apiFetch("/api/auth/logout", { method: "POST", signal }), SIGN_OUT_TIMEOUT_MS);
+  // Signing out on purpose drops the drafts (the operator was asked about them); a session that only
+  // expired, or a sign-out in another tab, keeps them for the next sign-in.
+  discardAllDrafts();
   clearToken();
   window.location.assign("/");
 });

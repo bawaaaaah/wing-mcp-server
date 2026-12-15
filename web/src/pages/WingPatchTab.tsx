@@ -1,45 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
-import { patchDraft, setPatchDraft } from "./patch-draft.js";
+import { clearSavedPatchDraft, patchDraftStore } from "./patch-draft.js";
+import type { BoxRow, WireBox } from "./patch-rows.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { useLinkStatus, usePluginConfig, useUpdateConfig, type PluginConfig } from "../api/queries.js";
-
-interface BoxRow {
-  /** Stable key of the row: its position changes when rows are moved. */
-  id: number;
-  group: string;
-  first: number;
-  last: number;
-  device: string;
-  model: string;
-  /** The box this one is plugged into: a hub (DL8 on a HUB4) or the host of a personal mixer (P16-M). */
-  via: string;
-  feedFirst: number;
-  feedLast: number;
-  /** Group the played ports are on; empty = the host's own. */
-  feedGroup: string;
-  /** The feed was set or changed here: otherwise a mixer keeps the server's default for its host. */
-  feedTouched: boolean;
-  /** DL16 / S16 modes: the XLR outputs follow AES50 ch 1-8 (0), 9-16 (8) or 17-24 (16); splitter = the Ultranet carries the box's own inputs. */
-  outOffset: 0 | 8 | 16;
-  splitter: boolean;
-  /** On the patch sheet (false = kept in the map, but no page for it). */
-  inPdf: boolean;
-  /** The box as it was saved: fields this editor does not show (localPorts...) are kept as they were. */
-  orig?: WireBox;
-}
-
-interface WireBox {
-  range: [number, number];
-  device: string;
-  model?: string;
-  localPorts?: [number, number];
-  via?: string;
-  hub?: string;
-  outOffset?: 0 | 8 | 16;
-  splitter?: boolean;
-  pdf?: boolean;
-  feed?: { group?: string; range: [number, number] };
-}
 
 type WireMap = Record<string, WireBox[]>;
 
@@ -329,7 +292,7 @@ export function WingPatchTab(): JSX.Element {
   const config = usePluginConfig("wing");
   const saveBoxes = useUpdateConfig("wing");
   const savePreset = useUpdateConfig("wing");
-  const [rows, setRows] = useState<BoxRow[] | null>(() => patchDraft<BoxRow[]>());
+  const [rows, setRows] = useState<BoxRow[] | null>(() => patchDraftStore.get());
   const [render, setRender] = useState<"visual" | "table">("visual");
   const [naming, setNaming] = useState<"io" | "channel" | "full">("channel");
   const [lang, setLang] = useState<"fr" | "en">("fr");
@@ -389,10 +352,12 @@ export function WingPatchTab(): JSX.Element {
   const dirty = current !== null && (stable(current) !== stable(baseline) || orderOf(current) !== orderOf(baseline));
 
   // Leaving the tab does not lose what was being edited; the Wing page marks the tab and asks before
-  // the page is left while it is pending (patch-draft.ts).
+  // the page is left while it is pending (patch-draft.ts). Again when the saved map changes: a save
+  // clears the draft at once (clearSavedPatchDraft), and rows still differing from what was saved are
+  // held again.
   useEffect(() => {
-    setPatchDraft(dirty ? rows : null);
-  }, [dirty, rows]);
+    patchDraftStore.set(dirty ? rows : null);
+  }, [dirty, rows, savedKey]);
 
   useEffect(() => {
     apiFetch<{ models: ModelInfo[]; groupLimits?: Record<string, number> }>("/api/plugins/wing/io/boxmap/models")
@@ -645,8 +610,11 @@ export function WingPatchTab(): JSX.Element {
 
   const saveAll = (): void => {
     setBoxesNote(null);
-    saveKeys(saveBoxes, () => ({ boxMap: toWire(models, rows) }))
+    const savedRows = rows;
+    saveKeys(saveBoxes, () => ({ boxMap: toWire(models, savedRows) }))
       .then(() => {
+        // Not left to the effect above: this tab may be gone by now (another tab picked after Save).
+        clearSavedPatchDraft(savedRows);
         setBoxesNote({ text: "Saved." });
         setDetected(null);
         pendingFocus.current = "add";
