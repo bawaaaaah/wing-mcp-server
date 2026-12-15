@@ -386,6 +386,24 @@ describe("Passkey authentication", () => {
     expect(saved.credentials[0]?.lastUsedAt).to.be.a("string");
   });
 
+  it("refuses a verified login whose session cannot be saved (the disk stays down), saying why", async () => {
+    const authenticator = new SoftAuthenticator();
+    expect((await register(authenticator)).status).to.equal(201);
+    const loud = quietErrors();
+    const failing = failRenames(...Array.from({ length: 50 }, (_, i) => i + 1));
+    let res: Response;
+    try {
+      const options = await loginOptions();
+      res = await call("/api/auth/passkeys/login/verify", { origin: localOrigin, body: { response: authenticator.get(options, localOrigin) } });
+    } finally {
+      failing.restore();
+      loud();
+    }
+    expect(res.status).to.equal(500);
+    const { error } = (await res.json()) as { error: string };
+    expect(error).to.match(/could not save the sign-in/).and.match(/not signed in/);
+  });
+
   it("takes back a passkey whose registration's write fails: the same passkey can be registered again", async () => {
     const authenticator = new SoftAuthenticator();
     const loud = quietErrors();

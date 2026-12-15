@@ -322,6 +322,11 @@ starts the flow again. A passkey taken back takes with it any session opened wit
 grant still being written neither counts toward the client's ten nor is pushed out to make room (a
 burst of grants at once can go over for a moment).
 
+A passkey sign-in writes twice: the passkey's counter and last use, then the session. Only the first
+may fail without refusing the sign-in (it is kept in memory and saved again in the background). The
+session must be saved: while the file cannot be written, a sign-in is refused (HTTP 500, with a
+message saying the passkey was verified but the sign-in could not be saved).
+
 A passkey session is valid only while its passkey is registered: removing the passkey closes it, and
 a sign-in whose passkey is removed while the sign-in is being saved is refused.
 

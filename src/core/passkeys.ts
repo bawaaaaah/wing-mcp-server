@@ -382,10 +382,12 @@ export class PasskeyService {
 
     passkey.counter = verification.authenticationInfo.newCounter;
     passkey.lastUsedAt = new Date().toISOString();
-    // Bookkeeping, not a grant: the assertion is verified, so a disk that cannot be written does not
-    // lock the operator out. The counter is in force in memory at once, and the writer keeps trying
-    // to save it in the background (WholeStateWriter.save); a restart before one lands reads the
-    // previous counter, which only lowers the clone check's bar back to that login's.
+    // Bookkeeping, not a grant: only this write (the counter and last use) may fail without refusing
+    // the login. The counter is in force in memory at once, and the writer keeps trying to save it in
+    // the background (WholeStateWriter.save); a restart before one lands reads the previous counter,
+    // which only lowers the clone check's bar back to that login's. The session the login then opens
+    // must be saved (createSession): a disk that stays unwritable still refuses the login, with a
+    // message that says why (see the login/verify route).
     try {
       await this.persist();
     } catch (err) {
@@ -573,7 +575,20 @@ export function createPasskeyRouter(passkeys: PasskeyService, auth: AuthMiddlewa
     handle(async (req, res) => {
       const rp = requireRelyingParty(passkeys, req);
       const passkey = await passkeys.authenticate(rp, bodyField(req.body, "response"));
-      res.status(200).json(await passkeys.createSession(passkey.id));
+      let session: { token: string; expiresAt: string };
+      try {
+        session = await passkeys.createSession(passkey.id);
+      } catch (err) {
+        if (err instanceof PasskeyError) throw err;
+        // Refused, not let in on a session a restart would forget: same status, but a reason the
+        // operator can act on rather than a bare "Internal Server Error".
+        console.error("[passkeys] login refused: its session could not be saved:", err);
+        throw new HttpError(
+          500,
+          "Your passkey was verified, but the server could not save the sign-in (its config file could not be written), so you are not signed in. Try again; if it keeps failing, check the server's disk.",
+        );
+      }
+      res.status(200).json(session);
     }),
   );
 
