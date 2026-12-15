@@ -132,7 +132,7 @@ describe("Sync tab model", () => {
     expect(syncBadge(row, undefined, true).text).to.equal("New");
     expect(syncBadge(row, stat({}), true).text).to.equal("");
     expect(syncBadge(row, stat({ inSync: 10, outOfSync: 0 }), true)).to.deep.equal({ tone: "ok", text: "In sync" });
-    expect(syncBadge(row, stat({ inSync: 8, outOfSync: 2 }), true)).to.deep.equal({ tone: "warn", text: "2 differ" });
+    expect(syncBadge(row, stat({ inSync: 8, outOfSync: 2 }), true)).to.deep.equal({ tone: "warn", text: "2 values differ" });
     expect(syncBadge(row, stat({ error: "timeout" }), true).tone).to.equal("error");
   });
 
@@ -232,12 +232,30 @@ describe("Sync tab model", () => {
     };
     const lines = masterFlipLines(base, { ...base, master: "B" });
     expect(lines[0]).to.equal("Console B becomes master (it was A).");
-    expect(lines[1]).to.equal("Now: A → B: 2 strips, B → A: 2 strips. After saving: A → B: 2 strips, B → A: 2 strips.");
+    // each strip counted once: "both" is not counted under each way
+    expect(lines[1]).to.equal("Strips per direction stay the same: A → B: 1 strip, B → A: 1 strip, A ⇄ B: 1 strip.");
     // inherit (toSlave): A→B becomes B→A, toMaster: B→A becomes A→B; "both" and "off" do not reverse
     expect(lines[2]).to.equal("Reverses direction (2 strips): Channel 1, Aux 1.");
     expect(masterFlipLines(base, base)).to.deep.equal([]);
     // the confirm lists it
     expect(riskySyncChanges(base, { ...base, master: "B" })).to.deep.equal(lines);
+  });
+
+  it("names the strips a default direction change moves, each counted once", () => {
+    const base: WingSyncConfig = {
+      ...CONFIG,
+      strips: [
+        { kind: "ch", a: 1, direction: "inherit", scopes: "inherit" },
+        { kind: "ch", a: 3, b: 5, direction: "both", scopes: "inherit" },
+      ],
+    };
+    expect(riskySyncChanges(base, { ...base, direction: "both" })).to.deep.equal([
+      "Default direction changes from A → B to A ⇄ B: 1 strip follows it (Channel 1). After saving: A ⇄ B: 2 strips.",
+    ]);
+    const own: WingSyncConfig = { ...base, strips: [{ kind: "ch", a: 3, b: 5, direction: "both", scopes: "inherit" }] };
+    expect(riskySyncChanges(own, { ...own, direction: "toMaster" })).to.deep.equal([
+      "Default direction changes from A → B to B → A: no strip follows it (each strip has its own direction).",
+    ]);
   });
 
   it("counts implicit Sync all strips in a master flip and caps the list of names", () => {
@@ -296,9 +314,9 @@ describe("Sync tab model", () => {
   it("sums a compare up in one line", () => {
     const st = (o: Partial<WingSyncStripStatus>): WingSyncStripStatus => ({ kind: "ch", a: 1, b: 1, direction: "toSlave", edges: ["A->B"], scopes: ["eq"], origin: "strip", ...o });
     expect(compareHeadline([st({ inSync: 5, outOfSync: 0 })])).to.equal("everything in sync");
-    expect(compareHeadline([st({ inSync: 5, outOfSync: 1 })])).to.equal("1 differs");
+    expect(compareHeadline([st({ inSync: 5, outOfSync: 1 })])).to.equal("1 value differs");
     expect(compareHeadline([st({ inSync: 5, outOfSync: 3 }), st({ a: 2, inSync: 1, outOfSync: 1 }), st({ a: 3, error: "x" })])).to.equal(
-      "1 not read · 4 differ",
+      "1 not read · 4 values differ",
     );
   });
 
@@ -431,8 +449,8 @@ describe("sync status additions", () => {
   });
 
   it("differPhrase agrees with the count", () => {
-    expect(differPhrase(1)).to.equal("1 differs");
-    expect(differPhrase(4)).to.equal("4 differ");
+    expect(differPhrase(1)).to.equal("1 value differs");
+    expect(differPhrase(4)).to.equal("4 values differ");
     expect(differPhrase(1, "strip")).to.equal("1 strip differs");
     expect(differPhrase(2, "value")).to.equal("2 values differ");
   });

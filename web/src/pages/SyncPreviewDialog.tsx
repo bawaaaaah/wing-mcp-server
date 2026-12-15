@@ -6,7 +6,7 @@ import {
   type WingSyncReport,
   type WingSyncStripReport,
 } from "../api/queries.js";
-import { formatDiffValue, friendlyError, humaniseSyncText, reportSummary, stripLabel } from "./sync-model.js";
+import { differPhrase, formatDiffValue, friendlyError, humaniseSyncText, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
   /** Only these strips (index on A); every synced strip when absent. */
@@ -251,7 +251,7 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
                 </span>
                 <span className="sync-diff__edge">{strip.edge ? humaniseSyncText(strip.edge) : "—"}</span>
                 <span className={strip.error || strip.status === "ERROR" ? "sync-diff__count error" : "sync-diff__count"}>
-                  {strip.error ? "error" : strip.changed.length === 0 ? "identical" : `${strip.changed.length} ${applied ? "written" : "differ"}`}
+                  {strip.error ? "error" : strip.changed.length === 0 ? "identical" : applied ? `${strip.changed.length} written` : differPhrase(strip.changed.length)}
                 </span>
               </summary>
               {strip.error && <p className="error">{friendlyError(strip.error).text}</p>}

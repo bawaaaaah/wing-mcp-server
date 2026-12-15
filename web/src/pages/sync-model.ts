@@ -143,6 +143,8 @@ export interface EffectiveStrip {
   scopes: SyncScope[];
   /** Listed in the table (false: an implicit channel or aux of "Sync all"). */
   listed: boolean;
+  /** Follows the default direction (an "inherit" row, or an implicit "Sync all" strip). */
+  inherits: boolean;
 }
 
 /**
@@ -163,6 +165,7 @@ export function effectiveStrips(config: WingSyncConfig): EffectiveStrip[] {
       edges: edgesFor(s.direction, config.master, config.direction),
       scopes: s.scopes === "inherit" ? [...config.scopes] : [...s.scopes],
       listed: true,
+      inherits: s.direction === "inherit",
     });
   }
   if (config.syncAll) {
@@ -170,7 +173,7 @@ export function effectiveStrips(config: WingSyncConfig): EffectiveStrip[] {
     for (const kind of ["ch", "aux"] as const) {
       for (let a = 1; a <= STRIP_COUNTS[kind]; a++) {
         if (listedKeys.has(stripKey(kind, a)) || usedB.has(stripKey(kind, a))) continue;
-        out.push({ key: stripKey(kind, a), kind, a, b: a, edges: edgesFor("inherit", config.master, config.direction), scopes: [...config.scopes], listed: false });
+        out.push({ key: stripKey(kind, a), kind, a, b: a, edges: edgesFor("inherit", config.master, config.direction), scopes: [...config.scopes], listed: false, inherits: true });
       }
     }
   }
@@ -184,13 +187,17 @@ export function activeStripCount(config: WingSyncConfig): number {
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** "A → B: 12 strips, B → A: 3 strips" (a strip that goes both ways counts under each edge). */
+/**
+ * "A → B: 12 strips, A ⇄ B: 1 strip": each strip counted once, under the way it goes (a strip that
+ * goes both ways is under A ⇄ B only, so the counts add up to the number of strips).
+ */
 export function edgeCounts(strips: readonly EffectiveStrip[]): string {
-  const parts: string[] = [];
-  for (const edge of ["A->B", "B->A"] as const) {
-    const n = strips.filter((s) => s.edges.includes(edge)).length;
-    if (n > 0) parts.push(`${edgeText(edge)}: ${plural(n, "strip")}`);
-  }
+  const groups: [string, number][] = [
+    ["A → B", strips.filter((s) => s.edges.length === 1 && s.edges[0] === "A->B").length],
+    ["B → A", strips.filter((s) => s.edges.length === 1 && s.edges[0] === "B->A").length],
+    ["A ⇄ B", strips.filter((s) => s.edges.length === 2).length],
+  ];
+  const parts = groups.filter(([, n]) => n > 0).map(([label, n]) => `${label}: ${plural(n, "strip")}`);
   return parts.length > 0 ? parts.join(", ") : "nothing";
 }
 
@@ -211,7 +218,9 @@ export function masterFlipLines(saved: WingSyncConfig, next: WingSyncConfig): st
   const before = effectiveStrips(saved);
   const after = effectiveStrips(next);
   const lines = [`Console ${next.master} becomes master (it was ${saved.master}).`];
-  lines.push(`Now: ${edgeCounts(before)}. After saving: ${edgeCounts(after)}.`);
+  const now = edgeCounts(before);
+  const then = edgeCounts(after);
+  lines.push(now === then ? `Strips per direction stay the same: ${now}.` : `Now: ${now}. After saving: ${then}.`);
   const was = new Map(before.map((s) => [s.key, s]));
   const reversed = after.filter((s) => {
     const old = was.get(s.key);
@@ -221,6 +230,18 @@ export function masterFlipLines(saved: WingSyncConfig, next: WingSyncConfig): st
     lines.push(`Reverses direction (${plural(reversed.length, "strip")}): ${nameList(reversed.map((s) => stripLabel(s.kind, s.a)))}.`);
   }
   return lines;
+}
+
+/**
+ * A change of the default direction moves only the strips that follow it (an "inherit" row or a
+ * "Sync all" strip); a row with its own direction keeps it. Names them, then the counts after saving.
+ */
+function defaultDirectionLine(saved: WingSyncConfig, next: WingSyncConfig, after: readonly EffectiveStrip[]): string {
+  const change = `Default direction changes from ${directionArrow(saved.direction, saved.master)} to ${directionArrow(next.direction, next.master)}`;
+  const followers = after.filter((s) => s.inherits);
+  if (followers.length === 0) return `${change}: no strip follows it (each strip has its own direction).`;
+  const follow = followers.length === 1 ? "1 strip follows it" : `${followers.length} strips follow it`;
+  return `${change}: ${follow} (${nameList(followers.map((s) => stripLabel(s.kind, s.a)))}). After saving: ${edgeCounts(after)}.`;
 }
 
 /** Audible keys: what a listener hears change on the other console. */
@@ -251,7 +272,7 @@ export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): s
     lines.push(...masterFlipLines(saved, next));
     if (saved.direction !== next.direction) {
       lines.push(
-        `Default direction changes from ${directionArrow(saved.direction, saved.master)} to ${directionArrow(next.direction, next.master)}: ${strips} may follow it (${edgeCounts(after)}).`,
+        defaultDirectionLine(saved, next, after),
       );
     }
     if (saved.syncAll !== next.syncAll) {
@@ -546,10 +567,9 @@ export function compareTotals(strips: readonly WingSyncStripStatus[]): { inSync:
   return { inSync, outOfSync, compared };
 }
 
-/** "1 differs" / "4 differ", optionally with a noun: "1 strip differs", "3 values differ". */
-export function differPhrase(count: number, noun?: string): string {
-  const subject = noun ? `${count} ${noun}${count === 1 ? "" : "s"}` : String(count);
-  return `${subject} ${count === 1 ? "differs" : "differ"}`;
+/** "1 value differs" / "4 values differ"; another noun for other things: "1 strip differs". */
+export function differPhrase(count: number, noun = "value"): string {
+  return `${plural(count, noun)} ${count === 1 ? "differs" : "differ"}`;
 }
 
 /**
