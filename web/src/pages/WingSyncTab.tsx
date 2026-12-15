@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type JSX, type SetStateAction } from "react";
 import {
+  useCachedWingSync,
   useLatestSyncConfig,
   useSaveWingSyncConfig,
   useShowMode,
@@ -79,6 +80,7 @@ import {
   onOutcomeNotice,
   riskShowModeNote,
   sameSettings,
+  syncDraftPending,
   saveOutcome,
   saveRisks,
   sendSyncOff,
@@ -135,16 +137,28 @@ export interface SyncEditsHolder {
    */
   editsFrom: WingSyncConfig | null;
   setEditsFrom: Dispatch<SetStateAction<WingSyncConfig | null>>;
+  /** The edits differ from the saved settings (syncDraftPending): the page marks the tab, and asks before it is left. */
+  dirty?: boolean;
 }
 
 /**
  * Holds the Sync tab's unsaved edits. The Wing page holds them (and hands them to the tab), so they
- * survive a switch to another tab and back; the tab holds its own when rendered alone.
+ * survive a switch to another tab and back; the tab holds its own when rendered alone. While they
+ * differ from the saved settings, leaving the page (reload, close, address bar) asks first, whichever
+ * tab is shown.
  */
 export function useSyncEdits(): SyncEditsHolder {
   const [edits, setEdits] = useState<WingSyncConfig | null>(null);
   const [editsFrom, setEditsFrom] = useState<WingSyncConfig | null>(null);
-  return { edits, setEdits, editsFrom, setEditsFrom };
+  const saved = useCachedWingSync()?.config;
+  const dirty = syncDraftPending(edits, saved, editsFrom);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent): void => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  return { edits, setEdits, editsFrom, setEditsFrom, dirty };
 }
 
 /**
@@ -204,13 +218,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     editsRef.current = edits;
   }, [edits]);
 
-  // Leaving the page (reload, close, address bar) with unsaved edits asks first.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent): void => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  // Leaving the page with unsaved edits asks first: useSyncEdits, where the edits are held.
 
   // Compare badges expire: a minute later they no longer say anything reliable about the consoles.
   useEffect(() => {

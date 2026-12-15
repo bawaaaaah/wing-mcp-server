@@ -1878,6 +1878,19 @@ export function useWingSync(): UseQueryResult<WingSyncOverview> {
   });
 }
 
+/**
+ * The sync overview the query cache holds, kept up to date as the cache changes, without fetching or
+ * polling it (the Sync tab does that): for the Wing page, which only needs to know whether a draft
+ * differs from the saved settings.
+ */
+export function useCachedWingSync(): WingSyncOverview | undefined {
+  return useQuery({
+    queryKey: SYNC_QUERY_KEY,
+    queryFn: () => apiFetch<WingSyncOverview>("/api/plugins/wing/sync"),
+    enabled: false,
+  }).data;
+}
+
 /** The config the query cache holds right now (not the one of the last render): what a queued save must build on. */
 export function useLatestSyncConfig(): () => WingSyncConfig | null {
   const queryClient = useQueryClient();

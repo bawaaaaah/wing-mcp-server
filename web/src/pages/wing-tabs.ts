@@ -23,6 +23,14 @@ export const WING_TAB_IDS = Object.keys(WING_TAB_LABELS) as readonly WingTabId[]
 /** [id, label] pairs for the tab strip. */
 export const WING_TABS: readonly [WingTabId, string][] = WING_TAB_IDS.map((id) => [id, WING_TAB_LABELS[id]]);
 
+/** The mark a tab's label carries while it holds unsaved edits ("Sync •"). */
+export const UNSAVED_MARK = " \u2022";
+
+/** WING_TABS as the strip shows them: the Sync tab marked while it holds a draft not saved. */
+export function wingTabsShown(syncDraftPending: boolean): readonly [WingTabId, string][] {
+  return syncDraftPending ? WING_TABS.map(([id, label]) => [id, id === "sync" ? `${label}${UNSAVED_MARK}` : label]) : WING_TABS;
+}
+
 /** The tab shown when the address names none. */
 export const DEFAULT_WING_TAB: WingTabId = "mixer";
 

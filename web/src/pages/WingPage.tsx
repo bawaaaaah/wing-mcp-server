@@ -43,7 +43,8 @@ import { useSyncEdits, WingSyncTab } from "./WingSyncTab.js";
 import { WingIdentityTab } from "./WingIdentityTab.js";
 import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
-import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TABS, wingTabFromAddress, type WingTabId } from "./wing-tabs.js";
+import { canonicalWingSearch, DEFAULT_WING_TAB, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
+import { LeaveGuard } from "../components/LeaveGuard.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -158,7 +159,12 @@ export function WingPage(): JSX.Element {
         </div>
       </div>
       <ConsoleOfflineBanner />
-      <TabList tabs={WING_TABS} value={tab} onChange={setTab} label="Wing sections" idBase="wing" />
+      <LeaveGuard
+        when={syncEdits.dirty === true}
+        title="Leave with unsaved Sync settings?"
+        message={<p>The changes made on the Sync tab are not saved: leaving the Wing page loses them. Stay to save them first.</p>}
+      />
+      <TabList tabs={wingTabsShown(syncEdits.dirty === true)} value={tab} onChange={setTab} label="Wing sections" idBase="wing" />
 
       <div {...tabPanelProps("wing", tab)}>
       {tab === "mixer" && <WingMixerTab />}

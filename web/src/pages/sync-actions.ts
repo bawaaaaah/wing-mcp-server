@@ -22,6 +22,16 @@ export function sameSettings(a: WingSyncConfig | WingSyncSettings, b: WingSyncCo
   return canonical({ ...a, enabled: undefined }) === canonical({ ...b, enabled: undefined });
 }
 
+/**
+ * Whether the Sync tab holds a draft the server does not: edits that differ from the saved settings
+ * (`saved`, or, not known yet, the settings the edits started from). `enabled` aside, as everywhere.
+ */
+export function syncDraftPending(edits: WingSyncConfig | null, saved: WingSyncConfig | null | undefined, editsFrom: WingSyncConfig | null): boolean {
+  if (edits === null) return false;
+  const base = saved ?? editsFrom;
+  return base === null || !sameSettings(edits, base);
+}
+
 type SettingKey = Exclude<keyof WingSyncConfig, "enabled">;
 
 /** The settings a Save carries, as the tab names them, in the order it shows them. */
