@@ -124,7 +124,7 @@ describe("bridge tables (two consoles)", () => {
     expect(cleanDetail("connect ETIMEDOUT host:2222 (no answer for 30 seconds at all, really, truly)", 50)).to.equal("connect ETIMEDOUT host:2222…");
     expect(safesText({ configured: false, safesState: "none" })).to.equal("—");
     expect(safesText({ configured: true, safesState: "none" })).to.equal("no safes");
-    expect(safesText({ configured: true, safesState: "resolving" })).to.equal("reading patch…");
+    expect(safesText({ configured: true, safesState: "resolving" })).to.equal("reading patch, retrying…");
     const down = { consoles: { A: { ...side("10.0.0.1"), native: native("connected") }, B: { ...side("10.0.0.2"), native: native("disconnected", { lastError: "ETIMEDOUT" }) } } } as never;
     expect(unreachableNote(down, "B")).to.equal("Console B is not answering now (ETIMEDOUT): these apps will be refused until it does.");
     expect(unreachableNote(down, "A")).to.equal(undefined);

@@ -695,7 +695,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
   const whitelist = status.safesMode === "whitelist";
   const stateText =
     status.safesState === "resolving"
-      ? "Reading the safe channels' input patch… every input is locked until then."
+      ? "Reading the safe channels' input patch, retrying until the console answers… every input is locked until then."
       : whitelist
         ? `${status.safeCount} allowed`
         : `${status.safeCount} safe`;

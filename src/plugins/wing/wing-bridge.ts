@@ -194,7 +194,7 @@ interface IdentityEntry {
 }
 /** A push on one of these, for a safe strip, means its input patch changed: resolve it again. */
 const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
-/** Backoff for reading console B's safe strips' input patches again while some are unknown. */
+/** Backoff for reading a console's safe strips' input patches again while some are unknown. */
 const SOURCES_RETRY_MIN_MS = 1000;
 const SOURCES_RETRY_MAX_MS = 30_000;
 /** How long console B's meter connection stays open after its last tablet stops metering. */
@@ -280,7 +280,7 @@ interface ConsoleSide {
   profilePolicies: Map<string, ClientPolicy>;
   meters: WingBridgeMeters;
   ioSizesReading: Promise<void> | null;
-  /** Reading the safe strips' input patches again after some could not be read (console B not answering yet). */
+  /** Reading the safe strips' input patches again after some could not be read (the console not answering yet). */
   sourcesRetry: NodeJS.Timeout | null;
   sourcesRetryMs: number;
 }
@@ -540,6 +540,11 @@ export class WingBridge {
     side.client?.off("push", this.onPush);
     side.client = client;
     side.clientSince = Date.now();
+    // Whatever was still being read from the previous client must not land now, nor its retry fire.
+    side.resolveGeneration += 1;
+    this.clearSourcesRetry(side);
+    // A new client starts afresh: the backoff earned by the previous one says nothing about it.
+    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
     client?.on("push", this.onPush);
     if (client) {
       void this.resolveSources("A");
@@ -1371,10 +1376,12 @@ export class WingBridge {
     side.sources.clear();
     for (const [key, value] of resolved) side.sources.set(key, value);
     this.rebuildRules();
-    // Console B booted after the server, or is not answering yet: its whole /io/in stays refused
-    // until every patch is known, so ask again (backing off) rather than wait for a re-patch.
-    // Only while the bridge is on: off (or closed), nothing would use what the retries read.
-    if (side.id === "B" && resolved.size < wanted.length && this.usesB() && side.client && this.settings?.enabled) this.scheduleSourcesRetry(side);
+    // The console booted after the server, or did not answer a read (a timeout): its whole /io/in
+    // stays refused until every patch is known, so ask again (backing off) rather than wait for a
+    // re-patch. Console A as console B. Only while the bridge is on and the console's client is
+    // there: off (or closed, or the client gone), nothing would use what the retries read.
+    const inUse = side.id === "A" || this.usesB();
+    if (resolved.size < wanted.length && inUse && side.client && this.settings?.enabled) this.scheduleSourcesRetry(side);
     else {
       this.clearSourcesRetry(side);
       side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;

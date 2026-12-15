@@ -440,4 +440,69 @@ while True:
       }
     });
   });
+  describe("console A's input patches", () => {
+    const fakeClient = (get: (path: string) => Promise<unknown>) =>
+      Object.assign(new EventEmitter(), { get, getLastActivityAt: () => null, subscribe: () => Object.assign(new EventEmitter(), { close() {} }) }) as never;
+    const leaf = (path: string) => ({ kind: "leaf", value: path.endsWith("/grp") ? "A" : path.endsWith("altgrp") ? "OFF" : 7 });
+    const settings = (enabled = true) => bridgeSettings({ enabled, peerHost: "", safes: { ...emptyBridgeSafes(), ch: [1] } });
+    type Side = { sourcesRetry: NodeJS.Timeout | null; sourcesRetryMs: number; resolveGeneration: number };
+    const sideA = (bridge: WingBridge) => (bridge as unknown as { sides: Record<"A" | "B", Side> }).sides.A;
+
+    it("reads them again, backing off, until A answers (a patch read timed out)", async function () {
+      this.timeout(5000);
+      let up = false;
+      let gets = 0;
+      const bridge = new WingBridge(new WingStateCache());
+      await bridge.configure(settings());
+      bridge.attachClient(
+        fakeClient(async (path) => {
+          gets += 1;
+          if (!up) throw new Error("timeout");
+          return leaf(path);
+        }),
+      );
+      try {
+        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled");
+        expect(bridge.getStatus().consoles.A.safesState).to.equal("resolving");
+        up = true;
+        const before = gets;
+        await waitFor(() => bridge.getStatus().consoles.A.safesState === "ready", 1500, "A's patches read again");
+        expect(gets).to.be.above(before);
+        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        expect(sideA(bridge).sourcesRetryMs).to.equal(1000);
+      } finally {
+        await bridge.close();
+      }
+    });
+
+    it("stops retrying when A's client goes, when the bridge is turned off, and at close; a new client starts from the shortest delay", async () => {
+      const failing = fakeClient(async () => {
+        throw new Error("timeout");
+      });
+      const bridge = new WingBridge(new WingStateCache());
+      try {
+        await bridge.configure(settings());
+        bridge.attachClient(failing);
+        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled");
+        expect(sideA(bridge).sourcesRetryMs).to.be.above(1000);
+        bridge.attachClient(null);
+        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        expect(sideA(bridge).sourcesRetryMs).to.equal(1000);
+        bridge.attachClient(failing);
+        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled again");
+        await bridge.configure(settings(false));
+        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        await bridge.configure(settings(true));
+        bridge.attachClient(null);
+        bridge.attachClient(failing);
+        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled a third time");
+        await bridge.close();
+        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        await sleep(20);
+        expect(sideA(bridge).sourcesRetry).to.equal(null);
+      } finally {
+        await bridge.close();
+      }
+    });
+  });
 });

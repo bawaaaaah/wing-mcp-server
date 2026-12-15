@@ -568,7 +568,8 @@ safe sequence with blanks to fill in and a decision table, are in the printable 
    different subnets, or run the server in Docker NAT): tablet 2 is held about 5 s, then refused with
    "MAC address unknown" — it never shows table A.
 7. Power B off, start the server, make a channel safe, then power B on: within 30 s B's safes state goes
-   from "resolving" to "ready" in the Bridge tab (at once when a native app connects to B).
+   from "resolving" to "ready" in the Bridge tab (at once when a native app connects to B). Console A
+   is read again the same way when a patch read timed out.
 8. Open 17 raw connections from one laptop (`nc <server> 2222` seventeen times): the first, idlest one
    is closed, the seventeenth is served, the tablets keep working. Also count how many sockets WING-Q
    opens per app instance (`ss -tn sport = :2222` on the server, one tablet connected, then after

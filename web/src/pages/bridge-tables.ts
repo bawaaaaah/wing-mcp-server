@@ -68,11 +68,14 @@ export function friendlyError(err: unknown): string {
   return cleanDetail(message, 300);
 }
 
-/** Safes column of the consoles table: "—" when the console is not set, "no safes" for the raw "none". */
+/**
+ * Safes column of the consoles table: "—" when the console is not set, "no safes" for the raw "none".
+ * "resolving" says the server keeps asking (backing off up to 30 s) until the console answers.
+ */
 export function safesText(side: { configured: boolean; safesState: string }): string {
   if (!side.configured) return "—";
   if (side.safesState === "none") return "no safes";
-  if (side.safesState === "resolving") return "reading patch…";
+  if (side.safesState === "resolving") return "reading patch, retrying…";
   return side.safesState;
 }
 
