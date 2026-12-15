@@ -28,6 +28,20 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const profile = (id: string, match: BridgeProfile["match"]): BridgeProfile => BridgeProfileSchema.parse({ id, name: id, match, mode: "allow" });
 
 describe("wing-bridge-identity", () => {
+  // Most tests let time pass by stepping Date.now: the resolver's clock (performance.now, monotonic)
+  // passes as much then (to the 10 ms, as the steps are). A test of a wall clock stepped (NTP) sets
+  // `wallClockOnly`: the monotonic clock goes on as it is.
+  const realDateNow = Date.now;
+  const realPerfNow = performance.now.bind(performance);
+  let wallClockOnly = false;
+  beforeEach(() => {
+    wallClockOnly = false;
+    performance.now = () => realPerfNow() + (wallClockOnly || Date.now === realDateNow ? 0 : Math.round((Date.now() - realDateNow()) / 10) * 10);
+  });
+  afterEach(() => {
+    delete (performance as { now?: unknown }).now;
+  });
+
   it("reads the model WING-Q's WebView sends", () => {
     // Captured from WING-Q on a Galaxy Tab S8.
     const ua =
@@ -90,25 +104,34 @@ describe("wing-bridge-identity", () => {
     expect(await failing.lookup("10.0.0.3")).to.equal(null);
   });
 
+  /** Steps performance.now() (the resolver's clock) by `offset()` ms until the returned restore is called. */
+  const stepClock = (offset: () => number): (() => void) => {
+    const real = performance.now.bind(performance);
+    performance.now = () => real() + offset();
+    return () => {
+      delete (performance as { now?: unknown }).now;
+    };
+  };
+
   it("MacResolver.lastFound: the MAC last found at an address, kept when a later lookup finds none, within an age", async () => {
     let answer = "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0";
     const resolver = new MacResolver(async () => answer);
     expect(resolver.lastFound("10.0.0.6", 60_000)).to.equal(null);
     await resolver.lookup("10.0.0.6");
     expect(resolver.lastFound("10.0.0.6", 60_000)).to.equal("aa:bb:cc:dd:ee:ff");
-    const realNow = Date.now;
-    Date.now = () => realNow() + 120_000;
+    let offset = 120_000;
+    const restore = stepClock(() => offset);
     try {
       answer = "";
       expect(await resolver.lookup("10.0.0.6")).to.equal(null);
       expect(resolver.lastFound("10.0.0.6", 60_000)).to.equal(null);
       expect(resolver.lastFound("10.0.0.6", 180_000)).to.equal("aa:bb:cc:dd:ee:ff");
       answer = "? (10.0.0.6) at 11:22:33:44:55:66 [ether] on eth0";
-      Date.now = () => realNow() + 240_000;
+      offset = 240_000;
       await resolver.lookup("10.0.0.6");
       expect(resolver.lastFound("10.0.0.6", 0)).to.equal("11:22:33:44:55:66");
     } finally {
-      Date.now = realNow;
+      restore();
     }
   });
 
@@ -277,46 +300,120 @@ describe("wing-bridge-identity", () => {
     expect(reads).to.have.length(5);
   });
 
-  it("MacResolver: a clock stepped back neither stalls the next table read nor answers from an older read or cache", async () => {
+  it("MacResolver: a wall clock stepped back neither stalls the next table read nor keeps a MAC found or a read past its time", async () => {
+    wallClockOnly = true;
     let table = new Map<string, string>([["10.8.0.5", "aa:bb:cc:00:08:05"]]);
     let arp = "? (10.8.0.6) at aa:bb:cc:00:08:06 [ether] on eth0";
     const resolver = new MacResolver(async () => arp, undefined, async (ips) => new Map<string, string | null>([...ips.map((ip): [string, null] => [ip, null]), ...table]));
     const realNow = Date.now;
     let skew = 0;
-    Date.now = () => realNow() + skew;
+    let elapsed = 0;
+    // The wall clock passes as the monotonic one does, `skew` stepped.
+    Date.now = () => realNow() + elapsed + skew;
+    const restore = stepClock(() => elapsed);
     try {
       expect(await resolver.tryHeldLookup("10.8.0.1")).to.equal(null);
       expect(await resolver.tryHeldLookup("10.8.0.5")).to.equal("aa:bb:cc:00:08:05");
       expect(await resolver.lookup("10.8.0.6")).to.equal("aa:bb:cc:00:08:06");
-      // An NTP step an hour back; the addresses are other devices' now.
-      skew = -3_600_000;
+      // 50 s on, an NTP step 40 s back; the addresses are other devices' a few seconds later.
+      elapsed = 50_000;
+      skew = -40_000;
       table = new Map([["10.8.0.5", "de:ad:be:ef:08:05"]]);
       arp = "? (10.8.0.6) at de:ad:be:ef:08:06 [ether] on eth0";
       const t0 = performance.now();
-      expect(await resolver.tryHeldLookup("10.8.0.5")).to.equal("de:ad:be:ef:08:05");
       expect(await resolver.tryHeldLookup("10.8.0.9")).to.equal(null);
+      expect(await resolver.tryHeldLookup("10.8.0.10")).to.equal(null);
       expect(performance.now() - t0, "two reads, paced as ever").to.be.below(2 * TABLE_READ_INTERVAL_MS + 200);
+      // A minute after they were found, as the clock that does not step counts it: looked up again.
+      elapsed = 61_000;
+      expect(await resolver.tryHeldLookup("10.8.0.5")).to.equal("de:ad:be:ef:08:05");
       expect(await resolver.lookup("10.8.0.6")).to.equal("de:ad:be:ef:08:06");
-      // What was found an hour "ahead" is no MAC found lately.
-      expect(resolver.lastFound("10.8.0.1", 60_000)).to.equal(null);
+      expect(resolver.lastFound("10.8.0.6", 60_000)).to.equal("de:ad:be:ef:08:06");
+    } finally {
+      Date.now = realNow;
+      restore();
+    }
+  });
+
+  it("MacResolver: a wall clock stepped either way neither frees nor holds the budget for new addresses: it is a second on the monotonic clock", async () => {
+    wallClockOnly = true;
+    const resolver = new MacResolver(async () => "");
+    const realNow = Date.now;
+    let skew = 0;
+    let step = 0;
+    Date.now = () => realNow() + skew;
+    const restore = stepClock(() => step);
+    try {
+      for (let i = 0; i < 10; i += 1) await resolver.tryLookup(`10.8.1.${i}`);
+      expect(resolver.tryLookup("10.8.1.100"), "the second's budget spent").to.equal(null);
+      skew = 3_600_000;
+      expect(resolver.tryLookup("10.8.1.101"), "an hour ahead on the wall: still spent").to.equal(null);
+      skew = -3_600_000;
+      expect(resolver.tryLookup("10.8.1.102"), "an hour back on the wall: still spent").to.equal(null);
+      step = 1001;
+      expect(resolver.tryLookup("10.8.1.103"), "a second on: free again").to.not.equal(null);
+    } finally {
+      Date.now = realNow;
+      restore();
+    }
+  });
+
+  it("MacResolver: a wall clock stepped ahead does not age a MAC found, a table read or a \"none found\" (the monotonic clock does)", async () => {
+    wallClockOnly = true;
+    let table = new Map<string, string>([["10.8.2.5", "aa:bb:cc:00:08:25"]]);
+    let reads = 0;
+    let arp = "? (10.8.2.6) at aa:bb:cc:00:08:26 [ether] on eth0";
+    let arps = 0;
+    const resolver = new MacResolver(
+      async () => {
+        arps += 1;
+        return arp;
+      },
+      undefined,
+      async (ips) => {
+        reads += 1;
+        return new Map<string, string | null>([...ips.map((ip): [string, null] => [ip, null]), ...table]);
+      },
+    );
+    expect(await resolver.lookup("10.8.2.6")).to.equal("aa:bb:cc:00:08:26");
+    expect(await resolver.tryHeldLookup("10.8.2.5")).to.equal("aa:bb:cc:00:08:25");
+    expect(reads).to.equal(1);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 3_600_000;
+    try {
+      arp = "";
+      table = new Map();
+      // Still a minute's MAC, still the read that found it: neither looked up again.
+      expect(await resolver.lookup("10.8.2.6")).to.equal("aa:bb:cc:00:08:26");
+      expect(arps).to.equal(1);
+      expect(resolver.lastFound("10.8.2.6", 60_000)).to.equal("aa:bb:cc:00:08:26");
+      expect(await resolver.tryHeldLookup("10.8.2.5")).to.equal("aa:bb:cc:00:08:25");
+      expect(reads).to.equal(1);
     } finally {
       Date.now = realNow;
     }
   });
 
-  it("MacResolver: a clock stepped back does not use up the budget for new addresses until it catches up", async () => {
-    const resolver = new MacResolver(async () => "");
-    const realNow = Date.now;
-    let skew = 0;
-    Date.now = () => realNow() + skew;
-    try {
-      for (let i = 0; i < 10; i += 1) await resolver.tryLookup(`10.8.1.${i}`);
-      expect(resolver.tryLookup("10.8.1.100"), "the second's budget spent").to.equal(null);
-      skew = -3_600_000;
-      expect(resolver.tryLookup("10.8.1.101"), "an hour back: not still spent").to.not.equal(null);
-    } finally {
-      Date.now = realNow;
-    }
+  it("MacResolver: a newcomer coming while a slow table read runs is answered when that read ends if it found its MAC, not after a read of its own", async function () {
+    this.timeout(10_000);
+    const reads: (readonly string[])[] = [];
+    const resolver = new MacResolver(async () => "", undefined, async (ips) => {
+      reads.push(ips);
+      await sleep(1700);
+      return new Map<string, string | null>([...ips.map((ip): [string, null] => [ip, null]), ["10.8.3.2", "aa:bb:cc:00:08:32"]]);
+    });
+    const first = resolver.tryHeldLookup("10.8.3.1");
+    await sleep(100);
+    const t0 = performance.now();
+    const late = resolver.tryHeldLookup("10.8.3.2");
+    const absent = resolver.tryHeldLookup("10.8.3.3");
+    expect(await late).to.equal("aa:bb:cc:00:08:32");
+    expect(performance.now() - t0, "answered by the read running").to.be.below(1700);
+    expect(await first).to.equal(null);
+    // One the read found nothing for waits for a read of its own.
+    expect(await absent).to.equal(null);
+    expect(reads).to.deep.equal([["10.8.3.1"], ["10.8.3.3"]]);
+    expect(resolver.stats).to.deep.equal({ lookups: 3, found: 1 });
   });
 
   it("MacResolver: a table reader answering no Map answers none, raises nothing, and reads go on", async () => {

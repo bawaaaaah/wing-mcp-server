@@ -365,10 +365,13 @@ export class GroupedLruMap<K, V> {
 }
 
 /**
- * Whether `at` (a Date.now() time) is no more than `ms` ago. Never when it is ahead: a clock stepped
- * back (NTP) makes what was seen before look young for as long as it stepped, so it is taken as old.
+ * The resolver's clock: monotonic (performance.now()), so a wall clock stepped back (NTP) never makes
+ * a MAC, a snapshot or a "none found" seen before look young, nor one stepped ahead stale.
  */
-function within(at: number, ms: number, now = Date.now()): boolean {
+const clock = (): number => performance.now();
+
+/** Whether `at` (a clock() time) is no more than `ms` ago; never when it is ahead. */
+function within(at: number, ms: number, now = clock()): boolean {
   const age = now - at;
   return age >= 0 && age < ms;
 }
@@ -390,7 +393,7 @@ export class MacResolver {
   private newAddressLookups: number[] = [];
   /** Addresses tryHeldLookup has waiting for the next table read, and when the last read started. */
   private readonly heldWaiting = new Map<string, { answer: Promise<string | null>; settle: (mac: string | null) => void }>();
-  /** On the monotonic clock (performance.now()), as the pacing is. */
+  /** On the monotonic clock, as every time here is (see clock). */
   private lastReadAt = Number.NEGATIVE_INFINITY;
   /** The MACs the last table read found, and when it answered (see TABLE_SNAPSHOT_MS). */
   private snapshot: { macs: ReadonlyMap<string, string | null>; at: number } | null = null;
@@ -440,7 +443,7 @@ export class MacResolver {
     if (running) return running;
     if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
     if (!cached && !reserved) {
-      const now = Date.now();
+      const now = clock();
       this.newAddressLookups = this.newAddressLookups.filter((at) => within(at, 1000, now));
       if (this.newAddressLookups.length >= NEW_ADDRESS_LOOKUPS_PER_SECOND) return null;
       this.newAddressLookups.push(now);
@@ -481,7 +484,7 @@ export class MacResolver {
 
   /** A MAC a table read found at `ip`: kept in the shared cache. */
   private found(ip: string, mac: string): void {
-    const at = Date.now();
+    const at = clock();
     this.cache.set(ip, { mac, at, found: { mac, at } });
   }
 
@@ -492,7 +495,7 @@ export class MacResolver {
   private readTableSoon(): void {
     if (this.readingTable || this.tableTimer || this.heldWaiting.size === 0) return;
     // Paced on the monotonic clock: a wall clock stepped back would hold every newcomer for as long.
-    const wait = this.lastReadAt + TABLE_READ_INTERVAL_MS - performance.now();
+    const wait = this.lastReadAt + TABLE_READ_INTERVAL_MS - clock();
     if (wait > 0) {
       this.tableTimer = setTimeout(() => {
         this.tableTimer = null;
@@ -501,7 +504,7 @@ export class MacResolver {
       this.tableTimer.unref?.();
       return;
     }
-    this.lastReadAt = performance.now();
+    this.lastReadAt = clock();
     this.readingTable = true;
     const waiting = [...this.heldWaiting.entries()];
     this.heldWaiting.clear();
@@ -517,7 +520,7 @@ export class MacResolver {
       // A reader answering anything but a Map (a plain JS one, a bug) answers none.
       .then((answer) => (answer instanceof Map ? answer : new Map<string, string | null>()))
       .then((macs) => {
-        this.snapshot = { macs, at: Date.now() };
+        this.snapshot = { macs, at: clock() };
         for (const [ip, { settle }] of waiting) {
           const mac = macs.get(ip) ?? null;
           this.stats.lookups += 1;
@@ -525,8 +528,19 @@ export class MacResolver {
             this.stats.found += 1;
             this.found(ip, mac);
           } else {
-            this.heldNone.set(ip, Date.now());
+            this.heldNone.set(ip, clock());
           }
+          settle(mac);
+        }
+        // Newcomers that came while it ran and that it found a MAC for: answered now, not after a read
+        // of their own (a slow read after another could outlast their hold, see HOLD_TIMEOUT_MS).
+        for (const [ip, { settle }] of this.heldWaiting) {
+          const mac = macs.get(ip);
+          if (!mac) continue;
+          this.heldWaiting.delete(ip);
+          this.stats.lookups += 1;
+          this.stats.found += 1;
+          this.found(ip, mac);
           settle(mac);
         }
       })
@@ -550,7 +564,7 @@ export class MacResolver {
       } catch {
         mac = null;
       }
-      const at = Date.now();
+      const at = clock();
       this.cache.set(ip, { mac, at, found: mac ? { mac, at } : (this.cache.peek(ip)?.found ?? null) });
       this.stats.lookups += 1;
       if (mac) this.stats.found += 1;

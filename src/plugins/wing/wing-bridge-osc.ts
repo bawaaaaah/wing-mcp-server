@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { normalizeBridgePath, type ClientPolicy } from "./wing-bridge-safes.js";
-import { crowdVictim, IDENTITY_CACHE_LIMIT, LruMap, TABLE_READ_INTERVAL_MS, TABLE_READ_TIMEOUT_MS } from "./wing-bridge-identity.js";
+import { crowdVictim, IDENTITY_CACHE_LIMIT, LruMap, TABLE_READ_TIMEOUT_MS } from "./wing-bridge-identity.js";
 import { joinNodePath } from "./wing-osc-client.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
@@ -126,7 +126,7 @@ export interface WingBridgeOscOptions {
    * At the global cap, for a newcomer not known (yet): starts identifying its address (a profile may
    * name its MAC, which only an ARP lookup tells) and resolves once that is done; null when there is
    * nothing to wait for. Its datagrams are then handled again, once, in order: admitted if it turned
-   * out known. Settle within HOLD_TIMEOUT_MS (more than a table read or an ARP lookup takes), or they are dropped.
+   * out known. Settle within HOLD_TIMEOUT_MS (more than two table reads in a row or an ARP lookup take), or they are dropped.
    */
   identify?: (client: { address: string }) => Promise<void> | null;
 }
@@ -144,11 +144,12 @@ const MAX_AWAITING_IDENTITY = 16;
 /** Per held address, the first datagram (an app's subscription, often) and the latest ones after it. */
 const MAX_HELD_DATAGRAMS = 3;
 /**
- * An address not identified within this is released, its held datagrams dropped: longer than a
- * table read may take (started up to TABLE_READ_INTERVAL_MS after the one before, given up after
- * TABLE_READ_TIMEOUT_MS) or an ARP lookup (2 s).
+ * An address not identified within this is released, its held datagrams dropped: longer than two
+ * table reads may take one after the other (one is given up after TABLE_READ_TIMEOUT_MS; a newcomer
+ * coming just after one started, the table it read lacking it, waits for the next, started at the
+ * earliest TABLE_READ_INTERVAL_MS after) or an ARP lookup (2 s).
  */
-const HOLD_TIMEOUT_MS = TABLE_READ_INTERVAL_MS + TABLE_READ_TIMEOUT_MS + 300;
+export const HOLD_TIMEOUT_MS = 2 * TABLE_READ_TIMEOUT_MS + 300;
 
 interface HeldDatagram {
   buf: Buffer;

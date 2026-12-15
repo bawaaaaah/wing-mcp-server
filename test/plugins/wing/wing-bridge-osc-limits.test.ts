@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { TABLE_READ_INTERVAL_MS, TABLE_READ_TIMEOUT_MS } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import { WingBridgeOsc, type WingBridgeOscOptions } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { HOLD_TIMEOUT_MS, WingBridgeOsc, type WingBridgeOscOptions } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
 import { policyFromRules, buildSafeRules } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
@@ -629,7 +629,7 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     });
 
     it("a hold released at its timeout is never replayed by its late answer, nor does that answer take a later hold's datagrams", async function () {
-      this.timeout(10_000);
+      this.timeout(20_000);
       let known = false;
       let answer = (): void => {};
       // The same lookup still running when the address is held again: both holds wait on it.
@@ -639,7 +639,7 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       const got = consoleGot();
       const newcomer = await app("127.0.0.100");
       newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: -10 }]), b.port, "127.0.0.1");
-      await sleep(3100);
+      await sleep(HOLD_TIMEOUT_MS + 100);
       expect(b.getStats().dropped).to.equal(1);
       newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: -5 }]), b.port, "127.0.0.1");
       await sleep(50);
@@ -648,12 +648,12 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       await sleep(50);
       expect(got).to.deep.equal(["/ch/1/fdr -5"]);
       // The second hold's own timer was cleared when it was replayed.
-      await sleep(3100);
+      await sleep(HOLD_TIMEOUT_MS + 100);
       expect(b.getStats().dropped).to.equal(1);
     });
 
-    it("waits for identifying as long as a table read paced 200 ms behind another may take before it is given up (2.7 s)", async function () {
-      this.timeout(10_000);
+    it("waits for identifying as long as two table reads one after the other may take before each is given up (5 s)", async function () {
+      this.timeout(20_000);
       let known = false;
       const b = await start({
         maxClients: 4,
@@ -663,21 +663,24 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
             setTimeout(() => {
               known = true;
               resolve();
-            }, TABLE_READ_INTERVAL_MS + TABLE_READ_TIMEOUT_MS + 50),
+            }, 2 * TABLE_READ_TIMEOUT_MS),
           ),
       });
+      expect(HOLD_TIMEOUT_MS).to.be.above(2 * TABLE_READ_TIMEOUT_MS + TABLE_READ_INTERVAL_MS / 2);
       for (let i = 0; i < 4; i += 1) (await app("127.0.0.2")).sock.send(msg("/*s"), b.port, "127.0.0.1");
       await sleep(40);
       const got = consoleGot();
       const newcomer = await app("127.0.0.100");
       newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: 7 }]), b.port, "127.0.0.1");
-      await sleep(TABLE_READ_INTERVAL_MS + TABLE_READ_TIMEOUT_MS + 150);
+      // However late the timers fire on a loaded machine: replayed once identified, never dropped first.
+      await sleep(2 * TABLE_READ_TIMEOUT_MS);
+      for (let waited = 0; got.length === 0 && waited < 3000; waited += 50) await sleep(50);
       expect(b.getStats().dropped).to.equal(0);
       expect(got).to.deep.equal(["/ch/1/fdr 7"]);
     });
 
-    it("released after 3 s should identifying it never end: counted dropped, the address free to be held again", async function () {
-      this.timeout(10_000);
+    it("released after 5.3 s should identifying it never end: counted dropped, the address free to be held again", async function () {
+      this.timeout(20_000);
       const calls: string[] = [];
       const b = await start({
         maxClients: 4,
@@ -690,18 +693,18 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       const newcomer = await app("127.0.0.100");
       newcomer.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
       newcomer.sock.send(msg("/ch/1/mute"), b.port, "127.0.0.1");
-      await sleep(2800);
+      await sleep(HOLD_TIMEOUT_MS - 200);
       expect(b.getStats().dropped).to.equal(0);
       await sleep(400);
       expect(b.getStats().dropped).to.equal(2);
-      expect(b.getStats().lastError).to.match(/127\.0\.0\.100 not identified within 3 s/);
+      expect(b.getStats().lastError).to.include(`127.0.0.100 not identified within ${HOLD_TIMEOUT_MS / 1000} s`);
       newcomer.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
       await sleep(30);
       expect(calls).to.deep.equal(["127.0.0.100", "127.0.0.100"]);
     });
 
-    it("a hold's timeout ends once identified: a later hold of the address gets its own 3 s", async function () {
-      this.timeout(10_000);
+    it("a hold's timeout ends once identified: a later hold of the address gets its own 5.3 s", async function () {
+      this.timeout(20_000);
       let identifications = 0;
       const b = await start({
         maxClients: 4,
@@ -717,8 +720,8 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       await sleep(1000);
       expect(b.getStats().dropped).to.equal(1);
       newcomer.sock.send(msg("/ch/1/mute"), b.port, "127.0.0.1");
-      await sleep(2300);
-      // 3.3 s after the first hold, 2.3 s into the second: still held.
+      await sleep(HOLD_TIMEOUT_MS - 700);
+      // 300 ms past the first hold's timeout, 700 ms short of the second's: still held.
       expect(identifications).to.equal(2);
       expect(b.getStats().dropped).to.equal(1);
       await sleep(1000);
