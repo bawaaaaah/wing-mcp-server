@@ -89,7 +89,7 @@ export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, firs
   return {
     first: start,
     last: start + length - 1,
-    note: `${length} channels from port ${asked} would go past port ${limit}, the last of ${r.group}: the box starts at ${start} (${r.group} ${start}-${start + length - 1}).`,
+    note: `${length} channel${length === 1 ? "" : "s"} from port ${asked} would go past port ${limit}, the last of ${r.group}: the box starts at ${start} (${r.group} ${start}-${start + length - 1}).`,
   };
 }
 
@@ -100,16 +100,28 @@ export function boxCount(n: number, determiner: "the" | "these"): string {
   return `${determiner} ${n} boxes`;
 }
 
+/** The fields of a row that decide its range (its channels, port group, model, the box it is plugged into). */
+export const KEYS_THAT_RESIZE = ["model", "group", "first", "last", "via"] as const satisfies readonly (keyof BoxRow)[];
+
+/**
+ * Whether `change` to a row decides its range again (the row is then tidied to its model's size, and
+ * the note of a first port moved goes): one of KEYS_THAT_RESIZE, or a rename that changes what the box
+ * is (`modelChanged`: with no model typed, its name decides it). The one rule for both.
+ */
+export function changeResizes(change: Partial<BoxRow>, modelChanged = false): boolean {
+  return KEYS_THAT_RESIZE.some((key) => key in change) || ("device" in change && modelChanged);
+}
+
 /**
  * The note under a box's row after its first port was moved (movedFirstPort), once the row `id` is
- * changed by `change`: it stays for a change of the name, and for the first-port change that made it
- * (`fromFirstPort`); any other change of what decides the range (its channels, port group, model, the
- * box it is plugged into) makes it stale: gone. A change to another row leaves it.
+ * changed by `change`: it stays for a change of the name that leaves the box what it is, and for the
+ * first-port change that made it (`fromFirstPort`); any change that decides the range again
+ * (changeResizes: a rename that makes it another model included, `modelChanged`) makes it stale: gone.
+ * A change to another row leaves it.
  */
-export function portNoteAfter<N extends { id: number }>(note: N | null, id: number, change: Partial<BoxRow>, fromFirstPort = false): N | null {
+export function portNoteAfter<N extends { id: number }>(note: N | null, id: number, change: Partial<BoxRow>, fromFirstPort = false, modelChanged = false): N | null {
   if (note === null || note.id !== id || fromFirstPort) return note;
-  const resizing: (keyof BoxRow)[] = ["first", "last", "group", "model", "via"];
-  return resizing.some((key) => key in change) ? null : note;
+  return changeResizes(change, modelChanged) ? null : note;
 }
 
 /**

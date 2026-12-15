@@ -2,7 +2,7 @@
 // seeded and the server's answers stubbed: what the operator does, and what the draft store holds.
 
 import { expect } from "chai";
-import { mountPage, type Mounted } from "./mount-dashboard.js";
+import { fakeEvent, mountPage, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
 
 interface PatchDraftModule {
@@ -135,6 +135,45 @@ describe("Patch tab, mounted", function () {
     await p.type(field(p, "Name of DL16"), "Stage left");
     await p.leave(field(p, "Name of DL16"));
     expect(p.container.textContent).to.match(/8 channels from port 45 would go past port 48/);
+  });
+
+  // Fable review of 6e471ee..c543a94: a rename that made the box another model (its name decides it,
+  // no model typed) tidied its range to that model, but the note told of the range before.
+  it("a rename that makes it another model: the range is decided again, the note goes", async () => {
+    const models = {
+      models: [
+        { id: "dl16", label: "Midas DL16", kind: "stagebox", size: 16, match: { source: "\\bDL16\\b", flags: "i" } },
+        { id: "dl8", label: "Midas DL8", kind: "stagebox", size: 8, match: { source: "\\bDL8\\b", flags: "i" } },
+      ],
+    };
+    const p = await open({ models: () => models, boxMap: { A: [{ range: [1, 16], device: "DL16" }] } });
+    await p.type(field(p, "First port of DL16"), "45");
+    await p.leave(field(p, "First port of DL16"));
+    const note = /16 channels from port 45 would go past port 48/;
+    expect(p.container.textContent).to.match(note);
+    await p.type(field(p, "Name of DL16"), "DL8 left");
+    await p.leave(field(p, "Name of DL16"));
+    expect(field(p, "Number of channels of DL8 left").value, "a DL8 now").to.equal("8");
+    expect(p.container.textContent).to.not.match(note);
+  });
+
+  // UI review: Enter in the preset's name field did nothing; "Give the setup a name first." stayed
+  // while a name was typed.
+  it("the preset's name: Enter saves, and what was said of an empty name goes as one is typed", async () => {
+    const p = await open({ patch: () => ({ config: config(savedMap, {}).config }) });
+    await p.click(button(p, "Save as preset"));
+    expect(p.container.textContent).to.include("Give the setup a name first.");
+    const name = field(p, "Preset name");
+    await p.type(name, "S");
+    expect(p.container.textContent).to.not.include("Give the setup a name first.");
+    await p.type(name, "Sunday");
+    await p.act(async () => {
+      name.dispatchEvent(Object.assign(fakeEvent("keydown", name), { key: "Enter" }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    const patches = p.requests.filter((r) => r.method === "PATCH");
+    expect(patches, "saved").to.have.length(1);
+    expect((patches[0]?.body as { edits: { path: string[] }[] }).edits[0]?.path).to.deep.equal(["boxPresets", "Sunday"]);
   });
 
   // U3 (UI review at 5d5afe7), wired: the name being typed is what the checks read.

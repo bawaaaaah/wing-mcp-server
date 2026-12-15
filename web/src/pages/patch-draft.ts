@@ -173,33 +173,40 @@ function listBoxes(map: unknown): ListedBox[] {
 /**
  * The boxes of `from` paired with those of `to`: the same box is the one of the same name in the same
  * group (two groups may hold a box of the same name: not the same box), else, renamed, the one on the
- * same ports of that group. What is left of `from` is gone, of `to` new.
+ * same ports of that group, else, moved to another group, the one of the same name there when that
+ * name is left once on each side (the same name twice is two boxes, neither followed). What is left
+ * of `from` is gone, of `to` new.
  */
 function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, ListedBox][]; gone: ListedBox[]; added: ListedBox[] } {
   const left = new Set(to);
   const pairs: [ListedBox, ListedBox][] = [];
-  const unmatched: ListedBox[] = [];
-  const take = (box: ListedBox, same: (other: ListedBox) => boolean): ListedBox | undefined => {
-    const found = [...left].find((other) => other.group === box.group && same(other));
-    if (found) left.delete(found);
-    return found;
+  let unmatched: ListedBox[] = [...from];
+  const pass = (same: (box: ListedBox, other: ListedBox) => boolean): void => {
+    const still: ListedBox[] = [];
+    for (const box of unmatched) {
+      const found = [...left].find((other) => same(box, other));
+      if (found) {
+        left.delete(found);
+        pairs.push([box, found]);
+      } else still.push(box);
+    }
+    unmatched = still;
   };
-  for (const box of from) {
-    const found = take(box, (other) => other.name === box.name);
-    if (found) pairs.push([box, found]);
-    else unmatched.push(box);
-  }
-  const gone: ListedBox[] = [];
-  for (const box of unmatched) {
-    const found = take(box, (other) => other.range === box.range);
-    if (found) pairs.push([box, found]);
-    else gone.push(box);
-  }
-  return { pairs, gone, added: [...left] };
+  pass((box, other) => other.group === box.group && other.name === box.name);
+  pass((box, other) => other.group === box.group && other.range === box.range);
+  const once = (boxes: Iterable<ListedBox>, name: string): boolean => [...boxes].filter((b) => b.name === name).length === 1;
+  pass((box, other) => box.name !== "" && other.name === box.name && once(unmatched, box.name) && once(left, box.name));
+  return { pairs, gone: unmatched, added: [...left] };
 }
 
 /** How a box is named in the note: "DL16", or "(unnamed box)". */
 const named = (box: ListedBox): string => box.name || "(unnamed box)";
+
+/** What the rows have for `box` (`own`, paired with it), as the note says it: renamed in the rows, their name first. */
+const yoursSaid = (box: ListedBox, own: ListedBox | undefined): string => {
+  if (!own) return "not in your boxes";
+  return own.name === box.name ? own.said : `“${named(own)}”, ${own.said}`;
+};
 
 /**
  * What the Patch tab's conflict note lists, as the Config tab's does ("now X (it was Y); yours: Z"):
@@ -215,8 +222,7 @@ export function boxMapChanges(base: unknown, now: unknown, mine: unknown, max = 
   // The rows came from `base`: a box of theirs is the one paired with it there.
   const fromBase = pairBoxes(was, yours);
   const fromNow = pairBoxes(is, yours);
-  const yoursOf = (box: ListedBox, side: "base" | "now"): string =>
-    ((side === "base" ? fromBase : fromNow).pairs.find(([own]) => own === box)?.[1].said ?? "not in your boxes");
+  const yoursOf = (box: ListedBox, side: "base" | "now"): string => yoursSaid(box, (side === "base" ? fromBase : fromNow).pairs.find(([own]) => own === box)?.[1]);
   const { pairs, gone, added } = pairBoxes(was, is);
   const lines: string[] = [];
   for (const [before, after] of pairs) {

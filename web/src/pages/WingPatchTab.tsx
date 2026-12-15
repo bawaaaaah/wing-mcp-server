@@ -18,7 +18,7 @@ import {
 } from "./patch-draft.js";
 import { refusedSettingValues } from "./config-edits.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
-import { boxCount, boxNameProblems, movedFirstPort, nestedOrder, portNoteAfter, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
+import { boxCount, boxNameProblems, changeResizes, movedFirstPort, nestedOrder, portNoteAfter, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
 import { ApiError } from "../api/api-error.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { storeRefusedConfigValues, useLinkStatus, usePatchConfig, usePluginConfig } from "../api/queries.js";
@@ -315,7 +315,8 @@ export function WingPatchTab(): JSX.Element {
   const [detectError, setDetectError] = useState<string | undefined>();
   const [presetName, setPresetName] = useState("");
   const [picked, setPicked] = useState("");
-  const [presetNote, setPresetNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  // `ofName`: the note says the name typed cannot be used ("Give the setup a name first."): it goes as the name is typed.
+  const [presetNote, setPresetNote] = useState<{ text: string; bad?: boolean; ofName?: boolean } | null>(null);
   const [boxesNote, setBoxesNote] = useState<{ text: string; bad?: boolean } | null>(null);
   // A first port moved where the box's channels could not fit: what was done instead, under its row.
   // The name being typed in a box's field (committed when the field is left): what the name checks read.
@@ -500,15 +501,15 @@ export function WingPatchTab(): JSX.Element {
   const limitOf = (group: string): number => groupLimits[group] ?? 999;
   /** LCL = the console's own local ports; CRD / MOD = an expansion card (WING-LIVE / Dante and others). */
   const GROUPS = Object.keys(groupLimits);
-  const KEYS_THAT_RESIZE = ["model", "group", "first", "last", "via"] as const;
   /** Applies a change to row `i`; the range is tidied only when a field that decides it changed (not on every letter of the name). */
   const patch = (i: number, change: Partial<BoxRow>, fromFirstPort = false): void => {
     const old = rows[i] as BoxRow;
-    // The note a first port moved left under this row is stale once its range is decided otherwise.
-    setPortNote((note) => portNoteAfter(note, old.id, change, fromFirstPort));
     const changed = { ...old, ...change };
     // A name alone can decide the model (no model typed): re-tidy when the rename changes what the box is.
-    const resizes = KEYS_THAT_RESIZE.some((k) => k in change) || ("device" in change && specOfRow(models, changed)?.id !== specOfRow(models, old)?.id);
+    const modelChanged = specOfRow(models, changed)?.id !== specOfRow(models, old)?.id;
+    const resizes = changeResizes(change, modelChanged);
+    // The note a first port moved left under this row is stale once its range is decided otherwise.
+    setPortNote((note) => portNoteAfter(note, old.id, change, fromFirstPort, modelChanged));
     const next = rows.map((r, j) => {
       if (j === i) return resizes ? tidyRow(models, changed) : changed;
       // Renaming a box keeps the boxes plugged into it linked to it.
@@ -521,6 +522,36 @@ export function WingPatchTab(): JSX.Element {
     }
     setRows("via" in change || "device" in change ? nestedOrder(next) : next);
   };
+
+  /** "Save as preset" (its button, or Enter in the name field): the rows under the name typed, asking first to replace one of that name. */
+  const saveAsPreset = (): void =>
+    void (async () => {
+      const named = presetNameChecked(presetName);
+      if ("problem" in named) {
+        setPresetNote({ text: named.problem, bad: true, ofName: true });
+        return;
+      }
+      const { name } = named;
+      if (invalid) {
+        setPresetNote({ text: "Fix the boxes first: see the problems listed above.", bad: true });
+        return;
+      }
+      // The preset replaced as the operator saw it when asked (none: a new one): one saved or
+      // changed elsewhere during the question is refused (409), not overwritten unseen.
+      const seen = ownPreset(presets, name);
+      if (seen && !(await confirm({ title: `Replace the preset “${name}”?`, message: <p>A preset of that name exists: it is replaced by {boxCount(rows.length, "these")}.</p>, confirmLabel: "Replace", danger: true }))) return;
+      // The rows as they are once the dialog is answered (the boxes saved are those shown then).
+      const rowsNow = latest.current.rows ?? [];
+      saveEdits(savePreset, presetEdits(name, toWire(models, rowsNow), seen))
+        .then(() => {
+          setPicked(name);
+          setPresetName(name);
+          setPresetNote({ text: `Saved ${boxCount(rowsNow.length, "the")} as "${name}".` });
+        })
+        .catch((e: unknown) =>
+          setPresetNote({ text: `Could not save "${name}": ${isConflict(e) ? "a preset of that name was saved or changed elsewhere meanwhile; check it and try again." : e instanceof Error ? e.message : String(e)}`, bad: true }),
+        );
+    })();
 
   /** Removes a box; what hung under it goes back to the console ports (after asking). */
   const removeRow = async (i: number): Promise<void> => {
@@ -1247,38 +1278,24 @@ export function WingPatchTab(): JSX.Element {
             </button>
           </div>
           <div className="patch-presets__row">
-            <input placeholder="Name this setup" value={presetName} onChange={(e) => setPresetName(e.target.value)} maxLength={PRESET_NAME_MAX} aria-label="Preset name" />
-            <button
-              type="button"
-              disabled={savePreset.isPending || saveBoxes.isPending}
-              onClick={() => void (async () => {
-                const named = presetNameChecked(presetName);
-                if ("problem" in named) {
-                  setPresetNote({ text: named.problem, bad: true });
-                  return;
-                }
-                const { name } = named;
-                if (invalid) {
-                  setPresetNote({ text: "Fix the boxes first: see the problems listed above.", bad: true });
-                  return;
-                }
-                // The preset replaced as the operator saw it when asked (none: a new one): one saved or
-                // changed elsewhere during the question is refused (409), not overwritten unseen.
-                const seen = ownPreset(presets, name);
-                if (seen && !(await confirm({ title: `Replace the preset “${name}”?`, message: <p>A preset of that name exists: it is replaced by {boxCount(rows.length, "these")}.</p>, confirmLabel: "Replace", danger: true }))) return;
-                // The rows as they are once the dialog is answered (the boxes saved are those shown then).
-                const rowsNow = latest.current.rows ?? [];
-                saveEdits(savePreset, presetEdits(name, toWire(models, rowsNow), seen))
-                  .then(() => {
-                    setPicked(name);
-                    setPresetName(name);
-                    setPresetNote({ text: `Saved ${boxCount(rowsNow.length, "the")} as "${name}".` });
-                  })
-                  .catch((e: unknown) =>
-                    setPresetNote({ text: `Could not save "${name}": ${isConflict(e) ? "a preset of that name was saved or changed elsewhere meanwhile; check it and try again." : e instanceof Error ? e.message : String(e)}`, bad: true }),
-                  );
-              })()}
-            >
+            <input
+              placeholder="Name this setup"
+              value={presetName}
+              onChange={(e) => {
+                setPresetName(e.target.value);
+                // What was said of the name before (none, too long) no longer describes it.
+                setPresetNote((note) => (note?.ofName ? null : note));
+              }}
+              onKeyDown={(e) => {
+                // Enter saves, as in a form (not while a character is being composed).
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                if (!savePreset.isPending && !saveBoxes.isPending) saveAsPreset();
+              }}
+              maxLength={PRESET_NAME_MAX}
+              aria-label="Preset name"
+            />
+            <button type="button" disabled={savePreset.isPending || saveBoxes.isPending} onClick={saveAsPreset}>
               {savePreset.isPending ? "Saving..." : "Save as preset"}
             </button>
           </div>

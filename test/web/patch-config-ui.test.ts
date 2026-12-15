@@ -70,8 +70,29 @@ describe("Patch tab (UI review)", () => {
     expect(boxMapChanges(sd8, renamed, sd8).lines).to.deep.equal(["SD8, renamed “Stage left”: now A 9-16 (it was A 9-16); yours: A 9-16"]);
     // Renamed in your rows too: still found, by its ports.
     expect(boxMapChanges(sd8, { A: [{ range: [9, 16], device: "SD8", model: "Behringer SD8" }] }, { A: [{ range: [9, 16], device: "Mine" }] }).lines).to.deep.equal([
-      "SD8: now A 9-16, Behringer SD8 (it was A 9-16); yours: A 9-16",
+      "SD8: now A 9-16, Behringer SD8 (it was A 9-16); yours: “Mine”, A 9-16",
     ]);
+  });
+
+  // Fable review of 6e471ee..c543a94: a box was followed within its group only. Moved to another group
+  // in your rows while changed elsewhere, it read "not in your boxes"; moved elsewhere, it read as one
+  // box removed and another new. And "yours" did not say a box renamed in your rows.
+  it("follows a box moved to another group by its name, and says a rename in your rows", () => {
+    const base = { A: [{ range: [1, 8], device: "DL16" }] };
+    const changedOnA = { A: [{ range: [9, 16], device: "DL16" }] };
+    expect(boxMapChanges(base, changedOnA, { B: [{ range: [1, 8], device: "DL16" }] }).lines).to.deep.equal(["DL16: now A 9-16 (it was A 1-8); yours: B 1-8"]);
+    expect(boxMapChanges(base, { B: [{ range: [1, 8], device: "DL16" }] }, base).lines, "moved elsewhere: one box").to.deep.equal(["DL16: now B 1-8 (it was A 1-8); yours: A 1-8"]);
+    const p16 = { A: [{ range: [1, 8], device: "Mixer P16" }] };
+    expect(boxMapChanges(p16, { A: [{ range: [9, 16], device: "Mixer P16" }] }, { A: [{ range: [1, 8], device: "Mixer P16 bis" }] }).lines).to.deep.equal([
+      "Mixer P16: now A 9-16 (it was A 1-8); yours: “Mixer P16 bis”, A 1-8",
+    ]);
+    // The same name twice in the other groups: two boxes, neither followed.
+    const two = { B: [{ range: [1, 8], device: "DL16" }], C: [{ range: [1, 8], device: "DL16" }] };
+    expect(boxMapChanges(base, two, base).lines).to.have.length(3);
+  });
+
+  it("a first port moved: \"1 channel\", not \"1 channels\"", () => {
+    expect(movedFirstPort({ group: "A", first: 5, last: 5 }, 99, 48).note).to.equal("1 channel from port 99 would go past port 48, the last of A: the box starts at 48 (A 48-48).");
   });
 
   // UI review: the note a first port moved left under its row stayed once the range was decided otherwise.
@@ -83,6 +104,8 @@ describe("Patch tab (UI review)", () => {
     expect(portNoteAfter(note, 1, { via: "HUB" })).to.equal(null);
     expect(portNoteAfter(note, 1, { first: 41, last: 48 }, true), "the change that made it").to.equal(note);
     expect(portNoteAfter(note, 1, { device: "Stage left" })).to.equal(note);
+    // A rename that makes it another model (no model typed: its name decides): its range is decided again.
+    expect(portNoteAfter(note, 1, { device: "DL32 rack" }, false, true)).to.equal(null);
     expect(portNoteAfter(note, 2, { last: 4 }), "another row").to.equal(note);
   });
 
