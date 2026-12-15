@@ -3,9 +3,10 @@ import { Link, NavigationType, useLocation, useNavigationType } from "react-rout
 import { usePlugins, useShowMode } from "../api/queries.js";
 import { useLiveControlConnection, useLiveStatus } from "../api/useLive.js";
 import { signOut } from "../auth/passkeys.js";
+import { runSignOut } from "../auth/sign-out.js";
 import { ConfirmProvider, useConfirm } from "./ConfirmDialog.js";
 import { LEAVE_DIALOG_LABELS } from "./LeaveGuard.js";
-import { confirmLeaving, unsavedEdits } from "./unsaved.js";
+import { cancelLeaving, confirmLeaving, unsavedEdits } from "./unsaved.js";
 import { DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress } from "../pages/wing-tabs.js";
 import { useReloadWhenConsoleReturns } from "./ConsoleOffline.js";
 
@@ -154,32 +155,43 @@ function SignOutButton(): JSX.Element {
   // Set from the click on (a ref: a second click before the re-render is refused too), until the page goes.
   const busy = useRef(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   async function onSignOut(): Promise<void> {
     if (busy.current) return;
     busy.current = true;
+    setError(null);
     try {
-      const unsaved = unsavedEdits();
-      if (unsaved.length > 0) {
-        const leave = await confirm({
-          title: "Sign out with unsaved changes?",
-          message: <p>{`Not saved: ${unsaved.join(", ")}. Signing out loses them. Stay to save them first.`}</p>,
-          ...LEAVE_DIALOG_LABELS,
-          confirmLabel: "Sign out",
-          danger: true,
-        });
-        if (!leave) return;
-      }
-      setSigningOut(true);
-      confirmLeaving();
-      await signOut();
+      await runSignOut({
+        unsaved: unsavedEdits,
+        ask: (unsaved) =>
+          confirm({
+            title: "Sign out with unsaved changes?",
+            message: <p>{`Not saved: ${unsaved.join(", ")}. Signing out loses them. Stay to save them first.`}</p>,
+            ...LEAVE_DIALOG_LABELS,
+            confirmLabel: "Sign out",
+            danger: true,
+          }),
+        setBusy: setSigningOut,
+        confirmLeaving,
+        cancelLeaving,
+        signOut,
+        onError: (err) => setError(`Sign out failed: ${err instanceof Error ? err.message : String(err)}`),
+      });
     } finally {
       busy.current = false;
     }
   }
   return (
-    <button type="button" className="layout__sign-out" onClick={() => void onSignOut()} disabled={signingOut} aria-busy={signingOut}>
-      {signingOut ? "Signing out…" : "Sign out"}
-    </button>
+    <>
+      <button type="button" className="layout__sign-out" onClick={() => void onSignOut()} disabled={signingOut} aria-busy={signingOut}>
+        {signingOut ? "Signing out…" : "Sign out"}
+      </button>
+      {error && (
+        <span className="layout__sign-out-error error" role="alert">
+          {error}
+        </span>
+      )}
+    </>
   );
 }
 

@@ -38,6 +38,11 @@ export function confirmLeaving(): void {
   leaveConfirmed = true;
 }
 
+/** The page is not leaving after all (a sign-out that failed): the browser's prompt asks again. */
+export function cancelLeaving(): void {
+  leaveConfirmed = false;
+}
+
 export function leavingConfirmed(): boolean {
   return leaveConfirmed;
 }

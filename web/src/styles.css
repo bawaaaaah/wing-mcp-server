@@ -437,6 +437,10 @@ textarea:focus-visible {
   color: var(--text);
 }
 
+.layout__sign-out-error {
+  font-size: 0.8rem;
+}
+
 .layout__content {
   max-width: 1200px;
   margin: 0 auto;

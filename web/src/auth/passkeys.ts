@@ -8,7 +8,7 @@ import {
 import { ApiError, apiFetch } from "../api/client.js";
 import type { PasskeySummary } from "../api/queries.js";
 import { clearToken } from "./token-store.js";
-import { oneAtATime, SIGN_OUT_TIMEOUT_MS, withinTime } from "./sign-out.js";
+import { LOGOUT_REQUEST, oneAtATime, SIGN_OUT_TIMEOUT_MS, withinTime } from "./sign-out.js";
 import { discardAllDrafts } from "../components/draft-store.js";
 
 /** WebAuthn only runs in a secure context (HTTPS, or localhost), and never on a bare IP address —
@@ -55,15 +55,15 @@ export async function registerPasskey(name: string): Promise<PasskeySummary> {
 
 /**
  * Revokes the token on the server, drops it here and goes to the start page. The server's answer is
- * awaited SIGN_OUT_TIMEOUT_MS at most: an invalid token or an unreachable server leaves dropping the
- * local copy as all there is to do. One at a time: a double click does not sign out twice.
+ * awaited SIGN_OUT_TIMEOUT_MS at most (the request itself goes on, kept alive past the page): an
+ * invalid token or an unreachable server leaves dropping the local copy as all there is to do. One at a time: a double click does not sign out twice.
  */
 export const signOut = oneAtATime(async () => {
-  await withinTime((signal) => apiFetch("/api/auth/logout", { method: "POST", signal }), SIGN_OUT_TIMEOUT_MS);
+  await withinTime(apiFetch("/api/auth/logout", { ...LOGOUT_REQUEST }), SIGN_OUT_TIMEOUT_MS);
+  clearToken();
   // Signing out on purpose drops the drafts (the operator was asked about them); a session that only
   // expired, or a sign-out in another tab, keeps them for the next sign-in.
   discardAllDrafts();
-  clearToken();
   window.location.assign("/");
 });
 
