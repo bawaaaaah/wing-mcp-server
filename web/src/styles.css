@@ -4946,7 +4946,8 @@ label.json-schema-form__field--checkbox {
 
 /* Nothing under the bar: at the very bottom of the page it stays where it is pinned elsewhere, so a
    message growing in it (or leaving) never moves the switch. */
-.layout__content:has(#sync-actions) {
+.layout__content:has(#sync-actions),
+.layout__content:has(#config-actions) {
   padding-bottom: 0;
 }
 
@@ -5978,4 +5979,79 @@ html {
 /* Buttons sit on the baseline of the field row, not stretched to the height of a labelled input. */
 .bridge-tab .mixer-fade-actions {
   align-items: flex-end;
+}
+
+/* The Config tab's Save stays on screen, as the Sync tab's bar: a long form, and what a save says (a
+   conflict noted far above, a refused value), are never out of reach. */
+.card.config-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  padding-block: 0.6rem;
+  box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.18);
+}
+
+.config-actions__line {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.config-actions__line > p {
+  margin: 0;
+}
+
+.config-actions__row {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.config-actions button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* A config-conflict note or a refused value focused from the bar: visible where it lands. */
+.config-conflict:focus-visible,
+.config-actions__line > p:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
+}
+
+/* The form's fields: label above, help and refusal under it (not part of the field's name). */
+.json-schema-form__field > label {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+/* A checkbox never shrinks beside a long help text, and sits on the label's first line. */
+.json-schema-form__field--checkbox {
+  display: flex;
+}
+
+.json-schema-form__field--checkbox > input[type="checkbox"] {
+  flex-shrink: 0;
+  align-self: flex-start;
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.json-schema-form__field--checkbox > span > label {
+  font-weight: 500;
+}
+
+.json-schema-form__error {
+  font-size: 0.78rem;
+}
+
+.json-schema-form__save[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

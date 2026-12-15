@@ -22,9 +22,13 @@ import {
   configDraftAfterSave,
   configDraftPending,
   configFormFields,
+  configEditedSummary,
   configFormOnNewConfig,
   configFormOutOfStep,
   configFormSchema,
+  configSaveProblems,
+  configSaveReconnects,
+  configShowModeReasons,
   configFormValue,
   configPatchEdits,
   resolveConfigConflicts,
@@ -81,7 +85,7 @@ describe("Config tab: the form", () => {
     expect(html).to.match(/OSC port/);
   });
 
-  it("marks the edited fields and disables Save while one is being saved", async () => {
+  it("marks the edited fields and holds Save while one is being saved (aria-disabled: the focus stays)", async () => {
     const { JsonSchemaForm } = await loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js");
     const html = await renderDashboard(JsonSchemaForm, {
       schema: configFormSchema(SCHEMA),
@@ -91,9 +95,9 @@ describe("Config tab: the form", () => {
       submitDisabled: true,
       submitLabel: "Saving…",
     });
-    expect(html).to.match(/json-schema-form__field--edited[^>]*>\s*<span>Host<span class="json-schema-form__mark"[^>]*>edited<\/span>/);
+    expect(html).to.match(/json-schema-form__field--edited[^>]*><label[^>]*>Host<span class="json-schema-form__mark"[^>]*>edited<\/span>/);
     expect((html.match(/json-schema-form__field--edited/g) ?? []).length).to.equal(1);
-    expect(html).to.match(/<button type="submit" class="json-schema-form__save" disabled="">Saving…<\/button>/);
+    expect(html).to.match(/<button type="submit" class="json-schema-form__save" aria-disabled="true">Saving…<\/button>/);
   });
 });
 
@@ -400,6 +404,70 @@ describe("Config tab: Save", () => {
       expect(await renderDashboard(WingPage, {}, [], "/wing?tab=mixer")).to.not.match(/Config •/);
     } finally {
       dash.configDraftStore.discard();
+    }
+  });
+});
+
+// Opus UI review W5 and Fable item 9-10: what the bar and the dialogs say.
+describe("Config tab: what the bar and the show-mode question say", () => {
+  const label = (key: string) => ({ oscPort: "OSC port", host: "Console IP address" })[key] ?? key;
+
+  it("a 400 by label, not by key nor twice, and by field for the form", () => {
+    expect(configSaveProblems("oscPort: oscPort must be an integer between 1 and 65535.", FIELDS, label)).to.deep.equal({
+      text: "OSC port: Must be an integer between 1 and 65535.",
+      byField: { oscPort: "Must be an integer between 1 and 65535." },
+    });
+    expect(configSaveProblems("host: not a host name; something else went wrong", FIELDS, label)).to.deep.equal({
+      text: "Console IP address: Not a host name. something else went wrong".replace(". something", " something"),
+      byField: { host: "Not a host name" },
+    });
+    expect(configSaveProblems("The change could not be saved.", FIELDS, label).byField).to.deep.equal({});
+  });
+
+  it("counts the edits, and says when a save reconnects to the console", () => {
+    expect(configEditedSummary(null)).to.equal("");
+    expect(configEditedSummary({ host: { value: "a", base: "b" } })).to.equal("1 setting edited");
+    expect(configEditedSummary({ host: { value: "a", base: "b" }, showMode: { value: true, base: false } })).to.equal("2 settings edited");
+    expect(configSaveReconnects({ host: { value: "a", base: "b" } })).to.equal(true);
+    expect(configSaveReconnects({ oscPort: { value: 1, base: 2 } })).to.equal(true);
+    expect(configSaveReconnects({ showMode: { value: true, base: false } })).to.equal(false);
+    expect(configSaveReconnects(null)).to.equal(false);
+  });
+
+  it("show mode's reasons in plain words (arrows, a capital, no API instruction), each once", () => {
+    expect(
+      configShowModeReasons([
+        "console A OSC port changed (2223 -> 3223)",
+        "console A OSC port changed (2223 -> 3223)",
+        "default console A -> B, send it again with confirm: true",
+      ]),
+    ).to.deep.equal(["Console A OSC port changed (2223 → 3223)", "Default console A → B"]);
+  });
+});
+
+// Opus UI review W2/W6: Save, what is edited and Discard stay on screen in a sticky bar (as on the
+// Sync tab); "Saving…" is the button's alone, a screen reader hears it from a status region.
+describe("Config tab: the action bar", () => {
+  it("holds Save (form=, aria-disabled), the edit count and Discard, under the form", async () => {
+    const { wingConfigJsonSchema } = await import("../../src/plugins/wing/wing-config.js");
+    const { WingPage } = await loadDashboard<{ WingPage: unknown }>("pages/WingPage.js");
+    const draft = await loadDashboard<{ configDraftStore: { set: (d: unknown) => void } }>("pages/config-edits.js");
+    const seed: [readonly unknown[], unknown][] = [[["plugin-config", "wing"], { schema: wingConfigJsonSchema(), config: { host: "10.0.0.1", oscPort: 2223, showMode: false } }]];
+    const clean = await renderDashboard(WingPage, {}, seed, "/wing?tab=config");
+    expect(clean).to.match(/<div class="card config-actions" id="config-actions">/);
+    expect(clean).to.match(/<button type="submit" form="([^"]+)" class="button--primary config-actions__save" aria-disabled="true">Save<\/button>/);
+    expect(clean).to.match(/<form class="json-schema-form" id="[^"]+" noValidate="">/);
+    expect(clean).to.match(/No unsaved changes\./);
+    expect(clean).to.match(/<span class="visually-hidden" role="status"><\/span>/);
+    expect(clean, "one Save only: the form's own is hidden").to.not.match(/json-schema-form__save/);
+    draft.configDraftStore.set({ showMode: { value: true, base: false } });
+    try {
+      const edited = await renderDashboard(WingPage, {}, seed, "/wing?tab=config");
+      expect(edited).to.match(/Unsaved<\/span> 1 setting edited/);
+      expect(edited).to.match(/aria-disabled="false">Save<\/button>/);
+      expect(edited).to.match(/<button type="button" aria-disabled="false">Discard<\/button>/);
+    } finally {
+      draft.configDraftStore.set(null);
     }
   });
 });

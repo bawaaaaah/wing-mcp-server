@@ -63,8 +63,12 @@ import {
   configFormSchema,
   configFormValue,
   ConfigSaveDeclinedError,
+  configEditedSummary,
   configSaveErrorShown,
   configSaveInFlight,
+  configSaveProblems,
+  configSaveReconnects,
+  configShowModeReasons,
   patchConfirmingShowMode,
   refusedSettingValues,
   resolveConfigConflicts,
@@ -77,21 +81,23 @@ type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
 export const CONFIG_HINTS: JsonSchemaFieldHints = {
   host: { label: "Console IP address", help: "The WING's address on the network. Use Discover above to find it." },
-  oscPort: { label: "OSC port", help: "UDP control port. 2223 on every WING." },
+  oscPort: { label: "OSC port", help: "UDP control port. 2223 on every WING.", min: 1, max: 65535 },
   oscStrictSourcePort: {
     label: "Only accept replies from the OSC port",
     help: "Ignores UDP from the console's address unless it comes from its OSC port. Off: not yet confirmed that a WING always answers from it. Changing it reconnects.",
   },
-  discoveryPort: { label: "Discovery port", help: "UDP port the WING? broadcast goes to." },
-  meterTcpPort: { label: "Meter TCP port", help: "Port the metering subscription is opened on." },
+  discoveryPort: { label: "Discovery port", help: "UDP port the WING? broadcast goes to.", min: 1, max: 65535 },
+  meterTcpPort: { label: "Meter TCP port", help: "Port the metering subscription is opened on.", min: 1, max: 65535 },
   meterUdpPort: {
     label: "Meter UDP port",
     help: "Local port the console pushes meter frames to. Under Docker, publish it with the same number on both sides.",
+    min: 1,
+    max: 65535,
   },
   warmCacheOnConnect: { label: "Warm the cache on connect", help: "Reads the console's state as soon as it connects." },
   oscMirrorEnabled: { label: "Mirror OSC traffic", help: "Forwards every OSC message and meter packet to another host." },
   oscMirrorHost: { label: "Mirror host", shownWith: "oscMirrorEnabled" },
-  oscMirrorPort: { label: "Mirror port", shownWith: "oscMirrorEnabled" },
+  oscMirrorPort: { label: "Mirror port", shownWith: "oscMirrorEnabled", min: 0, max: 65535 },
   showMode: {
     label: "Show mode",
     help: "Refuses any audible write (faders, mutes, sends, patch, scene recall…) unless the call confirms it. For running a show.",
@@ -105,6 +111,8 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
     label: "Bridge OSC port",
     help: "2223, like the console. Pick another (e.g. 3223) when the console runs on this machine.",
     shownWith: "bridgeEnabled",
+    min: 1,
+    max: 65535,
   },
   bridgeBindAddress: { label: "Bridge interface", help: "Address of the tablet-side interface. Empty: every interface.", shownWith: "bridgeEnabled" },
   bridgeProtectGlobal: {
@@ -121,6 +129,8 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
     label: "Bridge native port",
     help: "TCP port native apps connect to: 2222, like the console. Pick another (e.g. 3222) when the console runs on this machine.",
     shownWith: "bridgeNative",
+    min: 1,
+    max: 65535,
   },
   bridgeDiscovery: { label: "Answer WING? discovery", help: "Native apps then list the bridge among the consoles they find (UDP, native port).", shownWith: "bridgeEnabled" },
   bridgeName: { label: "Bridge name", help: "Name apps see in discovery, 16 characters max. Empty: the console's name followed by -BR.", shownWith: "bridgeDiscovery" },
@@ -273,7 +283,7 @@ export function useConfigEdits(): ConfigEditsHolder {
   function save(): void {
     if (saving.current) return;
     saving.current = true;
-    setStatus({ state: "saving" });
+    setStatus({ state: "saving", reconnects: configSaveReconnects(configDraftStore.get()) });
     saveConfigDraft(configDraftStore, (edits) =>
       patchConfirmingShowMode(edits, {
         patch: (sent, confirmed) => patchPluginConfig("wing", sent, confirmed),
@@ -289,7 +299,7 @@ export function useConfigEdits(): ConfigEditsHolder {
                 </p>
                 {reasons.length > 0 && (
                   <ul>
-                    {[...new Set(reasons)].map((reason) => (
+                    {configShowModeReasons(reasons).map((reason) => (
                       <li key={reason}>{reason}</li>
                     ))}
                   </ul>
@@ -319,7 +329,7 @@ export function useConfigEdits(): ConfigEditsHolder {
           state: "error",
           conflict,
           message: conflict
-            ? "Not saved: a setting you edited was changed elsewhere meanwhile. The form shows what is in force now: check it and save again."
+            ? "Not saved: a setting you edited was changed elsewhere meanwhile."
             : err instanceof Error
               ? err.message
               : String(err),
@@ -339,7 +349,12 @@ function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
   if (configQuery.isError) return <p className="error">{(configQuery.error as Error).message}</p>;
   if (!configQuery.data) return null;
 
-  return <WingConfigForm held={held} current={configQuery.data.config as Record<string, unknown>} schema={configQuery.data.schema} />;
+  return (
+    <>
+      <WingConfigForm held={held} current={configQuery.data.config as Record<string, unknown>} schema={configQuery.data.schema} />
+      <LinkStatusCard />
+    </>
+  );
 }
 
 /** A setting's value as the conflict note says it. */
@@ -377,6 +392,8 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   }
   /** The form reads `value`: the draft follows; a setting typed back out of the draft shows what is in force. */
   function formChanged(value: Record<string, unknown>): void {
+    // A refused value is being corrected: the refusal no longer describes the form.
+    if (status.state === "error" && !status.conflict) held.dismiss();
     const next = configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields, configSaveInFlight(configDraftStore));
     if (configFormOutOfStep(value, current, next, fields)) setDraftAndRemount(next);
     else {
@@ -394,85 +411,185 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   function settleConflicts(choice: "mine" | "theirs"): void {
     setDraftAndRemount(resolveConfigConflicts(configDraftStore.get(), current, choice));
     held.dismiss();
+    // The buttons pressed are gone: the focus goes to Save, not to the page.
+    focusNext.current = "save";
   }
+  function discardEdits(): void {
+    if (!held.dirty || status.state === "saving") return;
+    setDraftAndRemount(null);
+    held.dismiss();
+    focusNext.current = "save";
+  }
+
+  // Where the focus goes once the next render is done (a control pressed is gone or moved): the
+  // Patch tab's pendingFocus pattern.
+  const formId = useId();
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const noteRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const focusNext = useRef<"save" | "note" | "error" | null>(null);
+  useEffect(() => {
+    const target = focusNext.current;
+    if (!target) return;
+    focusNext.current = null;
+    const el = target === "save" ? saveRef.current : target === "note" ? noteRef.current : errorRef.current;
+    if (!el) return;
+    el.scrollIntoView?.({ block: target === "note" ? "center" : "nearest" });
+    el.focus({ preventScroll: true });
+  });
+  // A Save that failed: what it says is shown, and the focus taken there (a conflict's note is above
+  // the form, often far above the bar).
+  const [lastStatus, setLastStatus] = useState(status);
+  if (lastStatus !== status) {
+    setLastStatus(status);
+    if (status.state === "error") focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
+  }
+  // The sticky bar covers the bottom of the page: tell the browser how much, so a focused control
+  // that scrolls into view is never left hidden under it (the Sync tab's bar does the same).
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const publish = (): void => root.style.setProperty("--sync-bar-h", `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--sync-bar-h");
+    };
+  }, []);
 
   const conflicts = configConflicts(draft, current);
   const edited = useMemo(() => new Set(Object.keys(draft ?? {})), [draft]);
   const label = (key: string): string => CONFIG_HINTS[key]?.label ?? key;
   const isSaving = status.state === "saving";
+  const blocked = isSaving || !held.dirty || conflicts.length > 0;
+  // A 400: by setting, under its field, and in the bar in the form's own words (labels, not keys).
+  const problems = status.state === "error" && configSaveErrorShown(status, conflicts.length) && !status.conflict ? configSaveProblems(status.message, fields, label) : null;
+  const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
+  const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
+  const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
 
   return (
-    <section className="card">
-      <div className="discover">
-        <button type="button" onClick={() => discover.mutate()} disabled={discover.isPending}>
-          {discover.isPending ? "Searching..." : "Discover on network"}
-        </button>
-        {discover.isError && <p className="error">{(discover.error as Error).message}</p>}
-        {discover.isSuccess && discover.data.length === 0 && (
-          <p>No WING console responded (it may be on a different subnet, or broadcast may be blocked).</p>
-        )}
-        {discover.isSuccess && discover.data.length > 0 && (
-          <ul className="discover-list">
-            {discover.data.map((result) => (
-              <li key={result.ip}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const shown = configFormValue(current, configDraftStore.get());
-                    setDraftAndRemount(configDraftAfterChange(configDraftStore.get(), shown, { ...shown, host: result.ip }, fields));
-                  }}
-                >
-                  {result.name} — {result.model} ({result.ip})
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {conflicts.length > 0 && (
-        <div className="config-conflict" role="alert">
-          <p>
-            <strong>Changed elsewhere since you edited {conflicts.length === 1 ? "it" : "them"}.</strong> Save is held until you choose.
-          </p>
-          <ul>
-            {conflicts.map((c) => (
-              <li key={c.key}>
-                {label(c.key)}: now {shownValue(c.current)} (it was {shownValue(c.base)}); yours: {shownValue(c.mine)}
-              </li>
-            ))}
-          </ul>
-          <div className="config-conflict__actions">
-            <button type="button" onClick={() => settleConflicts("mine")}>
-              Keep my edits
-            </button>
-            <button type="button" onClick={() => settleConflicts("theirs")}>
-              Use the new values
-            </button>
-          </div>
+    <>
+      <section className="card">
+        <div className="discover">
+          <button type="button" onClick={() => discover.mutate()} disabled={discover.isPending}>
+            {discover.isPending ? "Searching..." : "Discover on network"}
+          </button>
+          {discover.isError && <p className="error">{(discover.error as Error).message}</p>}
+          {discover.isSuccess && discover.data.length === 0 && (
+            <p>No WING console responded (it may be on a different subnet, or broadcast may be blocked).</p>
+          )}
+          {discover.isSuccess && discover.data.length > 0 && (
+            <ul className="discover-list">
+              {discover.data.map((result) => (
+                <li key={result.ip}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shown = configFormValue(current, configDraftStore.get());
+                      setDraftAndRemount(configDraftAfterChange(configDraftStore.get(), shown, { ...shown, host: result.ip }, fields));
+                    }}
+                  >
+                    {result.name} — {result.model} ({result.ip})
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-      )}
 
-      <JsonSchemaForm
-        key={mounted.key}
-        schema={formSchema}
-        value={mounted.value}
-        hints={CONFIG_HINTS}
-        edited={edited}
-        submitDisabled={isSaving || !held.dirty || conflicts.length > 0}
-        submitLabel={isSaving ? "Saving…" : "Save"}
-        onChange={formChanged}
-        onSubmit={(value) => {
-          formChanged(value);
-          held.save();
-        }}
-      />
-      {status.state === "saving" && <p>Saving...</p>}
-      {status.state === "error" && configSaveErrorShown(status, conflicts.length) && <p className="error">{status.message}</p>}
-      {status.state === "saved" && !held.dirty && <p className="success">Saved.</p>}
+        {conflicts.length > 0 && (
+          <div className="config-conflict" role="alert" ref={noteRef} tabIndex={-1} id={`${formId}-conflict`}>
+            <p>
+              <strong>Changed elsewhere since you edited {conflicts.length === 1 ? "it" : "them"}.</strong> Save is held until you choose.
+            </p>
+            <ul>
+              {conflicts.map((c) => (
+                <li key={c.key}>
+                  {label(c.key)}: now {shownValue(c.current)} (it was {shownValue(c.base)}); yours: {shownValue(c.mine)}
+                </li>
+              ))}
+            </ul>
+            <div className="config-conflict__actions">
+              <button type="button" onClick={() => settleConflicts("mine")}>
+                Keep my edits
+              </button>
+              <button type="button" onClick={() => settleConflicts("theirs")}>
+                Use the new values
+              </button>
+            </div>
+          </div>
+        )}
 
-      <LinkStatusCard />
-    </section>
+        <JsonSchemaForm
+          key={mounted.key}
+          id={formId}
+          hideSubmit
+          schema={formSchema}
+          value={mounted.value}
+          hints={CONFIG_HINTS}
+          edited={edited}
+          errors={problems?.byField}
+          submitDisabled={blocked}
+          onChange={formChanged}
+          onSubmit={(value) => {
+            formChanged(value);
+            held.save();
+          }}
+        />
+      </section>
+
+      {/* Save stays on screen, as on the Sync tab: a long form, and what a save says, never out of reach. */}
+      <div className="card config-actions" id="config-actions" ref={barRef}>
+        <div className="config-actions__line">
+          {conflictShown ? (
+            <p className="error" ref={errorRef} tabIndex={-1}>
+              Not saved: changed elsewhere meanwhile.{" "}
+              <button
+                type="button"
+                className="link-button"
+                aria-controls={`${formId}-conflict`}
+                onClick={() => {
+                  noteRef.current?.scrollIntoView?.({ block: "center" });
+                  noteRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                Show what changed
+              </button>
+            </p>
+          ) : status.state === "error" && configSaveErrorShown(status, conflicts.length) ? (
+            <p className="error" ref={errorRef} tabIndex={-1}>
+              {problems ? `Not saved: ${problems.text}` : status.message}
+            </p>
+          ) : held.dirty ? (
+            <p>
+              <span className="sync-badge sync-badge--warn">Unsaved</span> {configEditedSummary(draft)}
+              {conflicts.length > 0 ? " · choose above which values to keep" : ""}
+            </p>
+          ) : status.state === "saved" ? (
+            <p className="success">Saved.</p>
+          ) : (
+            <p className="card-hint">No unsaved changes.</p>
+          )}
+        </div>
+        <div className="config-actions__row">
+          {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
+          <button type="submit" form={formId} ref={saveRef} className="button--primary config-actions__save" data-pending={isSaving || undefined} aria-disabled={blocked}>
+            {saveLabel}
+          </button>
+          <button type="button" aria-disabled={!held.dirty || isSaving} onClick={discardEdits}>
+            Discard
+          </button>
+        </div>
+        <span className="visually-hidden" role="status">
+          {announced}
+        </span>
+      </div>
+    </>
   );
 }
 

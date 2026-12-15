@@ -1,5 +1,6 @@
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
 import { sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "./show-mode-confirm.js";
+import { humaniseSyncText } from "./sync-model.js";
 
 /**
  * The Config tab's draft: only the settings edited in the form, by setting, each with the value it
@@ -185,8 +186,60 @@ export function refusedSettingValues(body: unknown): Record<string, unknown> {
   return values;
 }
 
-/** How the Config tab's last Save went (`conflict`: refused with 409, the settings it names known). */
-export type ConfigSaveStatus = { state: "idle" } | { state: "saving" } | { state: "saved" } | { state: "error"; message: string; conflict: boolean };
+/**
+ * How the Config tab's last Save went (`conflict`: refused with 409, the settings it names known;
+ * `reconnects`: the save changes how the console is reached, which the server applies before it answers).
+ */
+export type ConfigSaveStatus = { state: "idle" } | { state: "saving"; reconnects: boolean } | { state: "saved" } | { state: "error"; message: string; conflict: boolean };
+
+/**
+ * The settings whose change makes the server reconnect to the console before it answers the save
+ * (WingPlugin.connectionSettingsChanged): the Save button says so meanwhile.
+ */
+export const CONNECTION_SETTINGS: ReadonlySet<string> = new Set(["host", "oscPort", "oscStrictSourcePort", "discoveryPort", "meterTcpPort", "meterUdpPort"]);
+
+/** Whether saving `draft` reconnects to the console (an edited connection setting). */
+export function configSaveReconnects(draft: ConfigDraft | null): boolean {
+  return Object.keys(draft ?? {}).some((key) => CONNECTION_SETTINGS.has(key));
+}
+
+/** The action bar's summary of the draft: "1 setting edited", "3 settings edited", "" for none. */
+export function configEditedSummary(draft: ConfigDraft | null): string {
+  const n = Object.keys(draft ?? {}).length;
+  return n === 0 ? "" : `${n} setting${n === 1 ? "" : "s"} edited`;
+}
+
+/**
+ * Show mode's reasons as the Config tab's question lists them, as the Sync tab's does (humaniseSyncText:
+ * arrows, no API instruction such as "send it again with confirm: true", which the dialog's button
+ * does), each a sentence, each once.
+ */
+export function configShowModeReasons(reasons: readonly string[]): string[] {
+  const plain = reasons.map(humaniseSyncText).filter((reason) => reason !== "");
+  return [...new Set(plain.map((reason) => reason.charAt(0).toUpperCase() + reason.slice(1)))];
+}
+
+/**
+ * A 400's message (the server's issues, "key: message; key: message") as the Config tab shows it:
+ * each setting by its label rather than its key, not named twice ("oscPort: oscPort must be..." reads
+ * "OSC port: must be..."), and by setting (`byField`) for the field to show it. Parts that name no
+ * setting of the form are kept as they are.
+ */
+export function configSaveProblems(message: string, fields: readonly string[], labelOf: (key: string) => string): { text: string; byField: Record<string, string> } {
+  const own = new Set(fields);
+  const byField: Record<string, string> = {};
+  const parts = message.split(/;\s+/).map((part) => {
+    const match = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:\s*(.*)$/s.exec(part.trim());
+    const key = match?.[1];
+    if (!match || key === undefined || !own.has(key)) return part.trim();
+    let said = (match[2] ?? "").trim();
+    if (said.startsWith(`${key} `)) said = said.slice(key.length + 1);
+    said = said.charAt(0).toUpperCase() + said.slice(1);
+    byField[key] = byField[key] ? `${byField[key]} ${said}` : said;
+    return `${labelOf(key)}: ${said}`;
+  });
+  return { text: parts.join(" "), byField };
+}
 
 /**
  * Whether the Save's error is shown under the form: always, unless it is a conflict the note above

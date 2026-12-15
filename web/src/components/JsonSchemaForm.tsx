@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from "react";
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from "react";
 
 interface JsonSchemaProperty {
   type?: string;
@@ -14,7 +14,7 @@ interface JsonSchemaProperty {
  * How a field is presented, by key path ("a.b"): a label, a line of help under it, and the key path
  * of a checkbox it only matters with — hidden (its value kept as is) while that box is unticked.
  */
-export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string }>;
+export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string; min?: number; max?: number }>;
 
 interface JsonSchemaFormProps {
   schema: { properties?: Record<string, JsonSchemaProperty> } | undefined;
@@ -25,10 +25,19 @@ interface JsonSchemaFormProps {
   hints?: JsonSchemaFieldHints;
   /** Key paths ("a.b") of the fields holding an unsaved edit: marked "edited" next to their label. */
   edited?: ReadonlySet<string>;
-  /** Save cannot be pressed (a save under way, nothing to save, something to settle first). */
+  /**
+   * Save does nothing now (a save under way, nothing to save, something to settle first): marked
+   * aria-disabled, not disabled, so the button keeps the focus (it would fall to the page).
+   */
   submitDisabled?: boolean;
   /** The Save button's text ("Save" by default). */
   submitLabel?: string;
+  /** The form's id: a Save button outside it (form=) submits it. */
+  id?: string;
+  /** No Save button of its own: the caller's, outside the form, submits it (see `id`). */
+  hideSubmit?: boolean;
+  /** By key path: why a field's value was refused, shown under it and tied to it (aria-invalid, aria-describedby). */
+  errors?: Readonly<Record<string, string>>;
 }
 
 const ACRONYMS = new Set(["osc", "tcp", "udp", "ip", "url", "id", "usb", "dca"]);
@@ -73,7 +82,8 @@ function coerceEnumValue(propSchema: JsonSchemaProperty, raw: string): string | 
  * boolean/enum, at most one level of nested object). Intentionally not a full
  * JSON Schema form library — good enough for a handful of plugin config fields.
  */
-export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edited, submitDisabled, submitLabel }: JsonSchemaFormProps): JSX.Element {
+export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edited, submitDisabled, submitLabel, id, hideSubmit, errors }: JsonSchemaFormProps): JSX.Element {
+  const idBase = useId();
   const [state, setState] = useState<FormObject>(() => {
     const initial = cloneValue(value);
     return isFormObject(initial) ? initial : {};
@@ -127,13 +137,48 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
     const hint = hints?.[fieldId];
     if (hint?.shownWith && !getFieldValue(hint.shownWith.split("."))) return null;
     const label = hint?.label ?? propSchema.title ?? humanizeKey(key);
-    const help = hint?.help ?? propSchema.description;
-    const helpText = help ? <small className="json-schema-form__help">{help}</small> : null;
-    const isEdited = edited?.has(fieldId) === true;
-    const fieldClass = `json-schema-form__field${isEdited ? " json-schema-form__field--edited" : ""}`;
-    const mark = isEdited ? (
-      <span className="json-schema-form__mark">edited</span>
+    const isNumber = propSchema.type === "number" || propSchema.type === "integer";
+    const defaultNote = isNumber && (typeof propSchema.default === "number") ? `Empty: the default, ${propSchema.default}.` : null;
+    const help = [hint?.help ?? propSchema.description, defaultNote].filter(Boolean).join(" ");
+    const inputId = `${idBase}-${fieldId}`;
+    const helpId = `${inputId}-help`;
+    const error = errors?.[fieldId];
+    const errorId = `${inputId}-error`;
+    // Help and error are the field's description, not its name: a screen reader names it by its label.
+    const described = [help ? helpId : null, error ? errorId : null].filter(Boolean).join(" ") || undefined;
+    const helpText = help ? (
+      <small className="json-schema-form__help" id={helpId}>
+        {help}
+      </small>
     ) : null;
+    const errorText = error ? (
+      <small className="json-schema-form__error error" id={errorId}>
+        {error}
+      </small>
+    ) : null;
+    const isEdited = edited?.has(fieldId) === true;
+    const fieldClass = `json-schema-form__field${isEdited ? " json-schema-form__field--edited" : ""}${error ? " json-schema-form__field--invalid" : ""}`;
+    // The pill is seen; "(edited)" is what a screen reader hears, in the field's name.
+    const mark = isEdited ? (
+      <>
+        <span className="json-schema-form__mark" aria-hidden="true">
+          edited
+        </span>
+        <span className="visually-hidden"> (edited)</span>
+      </>
+    ) : null;
+    const labelled = (control: ReactNode): JSX.Element => (
+      <div key={fieldId} className={fieldClass}>
+        <label htmlFor={inputId}>
+          {label}
+          {mark}
+        </label>
+        {control}
+        {helpText}
+        {errorText}
+      </div>
+    );
+    const common = { id: inputId, "aria-describedby": described, "aria-invalid": error ? (true as const) : undefined, "data-field": fieldId };
 
     // A map or list (e.g. the WING box map) has no flat form; it is edited through its own tool/route.
     // Not rendering it leaves its value untouched in `state`, so saving the form keeps it as-is.
@@ -156,97 +201,72 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
     }
 
     if (propSchema.enum) {
-      return (
-        <label key={fieldId} className={fieldClass}>
-          <span>
-            {label}
-            {mark}
-          </span>
-          <select
-            value={inputText(currentValue)}
-            onChange={(event) => updateField(path, coerceEnumValue(propSchema, event.target.value))}
-          >
-            <option value="" disabled>
-              Select...
+      return labelled(
+        <select {...common} value={inputText(currentValue)} onChange={(event) => updateField(path, coerceEnumValue(propSchema, event.target.value))}>
+          <option value="" disabled>
+            Select...
+          </option>
+          {propSchema.enum.map((option) => (
+            <option key={String(option)} value={String(option)}>
+              {String(option)}
             </option>
-            {propSchema.enum.map((option) => (
-              <option key={String(option)} value={String(option)}>
-                {String(option)}
-              </option>
-            ))}
-          </select>
-          {helpText}
-        </label>
+          ))}
+        </select>,
       );
     }
 
     if (propSchema.type === "boolean") {
       return (
-        <label key={fieldId} className={`${fieldClass} json-schema-form__field--checkbox`}>
-          <input
-            type="checkbox"
-            checked={Boolean(currentValue ?? propSchema.default)}
-            onChange={(event) => updateField(path, event.target.checked)}
-          />
+        <div key={fieldId} className={`${fieldClass} json-schema-form__field--checkbox`}>
+          <input {...common} type="checkbox" checked={Boolean(currentValue ?? propSchema.default)} onChange={(event) => updateField(path, event.target.checked)} />
           <span>
-            <span className="json-schema-form__label">
+            <label htmlFor={inputId} className="json-schema-form__label">
               {label}
               {mark}
-            </span>
+            </label>
             {helpText}
+            {errorText}
           </span>
-        </label>
+        </div>
       );
     }
 
-    if (propSchema.type === "number" || propSchema.type === "integer") {
-      return (
-        <label key={fieldId} className={fieldClass}>
-          <span>
-            {label}
-            {mark}
-          </span>
-          <input
-            type="number"
-            step={propSchema.type === "integer" ? 1 : "any"}
-            value={inputText(currentValue)}
-            onChange={(event) =>
-              updateField(path, event.target.value === "" ? undefined : Number(event.target.value))
-            }
-          />
-          {helpText}
-        </label>
-      );
-    }
-
-    return (
-      <label key={fieldId} className={fieldClass}>
-        <span>
-          {label}
-          {mark}
-        </span>
+    if (isNumber) {
+      return labelled(
         <input
-          type="text"
+          {...common}
+          type="number"
+          step={propSchema.type === "integer" ? 1 : "any"}
+          min={hint?.min}
+          max={hint?.max}
           value={inputText(currentValue)}
-          onChange={(event) => updateField(path, event.target.value)}
-        />
-        {helpText}
-      </label>
-    );
+          onChange={(event) => updateField(path, event.target.value === "" ? undefined : Number(event.target.value))}
+        />,
+      );
+    }
+
+    return labelled(<input {...common} type="text" value={inputText(currentValue)} onChange={(event) => updateField(path, event.target.value)} />);
   }
 
   return (
+    // noValidate: min/max bound the spinners, but a value out of them is refused by the server, which
+    // names the field (errors) the same way for every check, not by the browser's own bubble.
     <form
       className="json-schema-form"
+      id={id}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (submitDisabled) return;
         onSubmit(state);
       }}
     >
       {Object.entries(properties).map(([key, propSchema]) => renderField(key, propSchema, []))}
-      <button type="submit" className="json-schema-form__save" disabled={submitDisabled}>
-        {submitLabel ?? "Save"}
-      </button>
+      {!hideSubmit && (
+        <button type="submit" className="json-schema-form__save" aria-disabled={submitDisabled || undefined}>
+          {submitLabel ?? "Save"}
+        </button>
+      )}
     </form>
   );
 }
