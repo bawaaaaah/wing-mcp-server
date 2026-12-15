@@ -1,4 +1,4 @@
-import { useEffect, useState, type SyntheticEvent, type ReactNode, type JSX } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent, type ReactNode, type JSX } from "react";
 import { ApiError, apiFetch } from "../api/client.js";
 import { describePasskeyError, passkeySignInAvailable, signInWithPasskey } from "./passkeys.js";
 import { draftsFollowToken, draftsSignedInAs } from "./draft-owner.js";
@@ -15,7 +15,22 @@ function GateBrand({ subtitle }: { subtitle: string }): JSX.Element {
   );
 }
 
-type GateState = "loading" | "authenticated" | "unauthenticated" | "error";
+export type GateState = "loading" | "authenticated" | "unauthenticated" | "error";
+
+/**
+ * What the gate does when the token changes (`token`: set in this tab or another, null: cleared):
+ * cleared, back to the sign-in form; set while the form (or the server error) is shown, verified as at
+ * load, so a tab left on the form follows another tab's sign-in; set while signed in, the drafts
+ * judged (draftsFollowToken: another operator's token drops them). While loading, the check under way
+ * reads the token itself; a token this tab's own form or passkey stores (`ownSignIn`) is verified by them.
+ */
+export function gateOnTokenChange(token: string | null, state: GateState, ownSignIn = false): "sign-in-form" | "verify" | "judge-drafts" | "none" {
+  if (token === null) return "sign-in-form";
+  if (ownSignIn) return "none";
+  if (state === "unauthenticated" || state === "error") return "verify";
+  if (state === "authenticated") return "judge-drafts";
+  return "none";
+}
 
 export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
   const [state, setState] = useState<GateState>("loading");
@@ -37,11 +52,27 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
   // token: go back to the sign-in form instead of leaving the app stuck on calls that all fail. A
   // token set elsewhere (another tab's sign-in, a #token link opened there) is checked quietly, the
   // page kept: another operator's drops the drafts (draftsFollowToken).
+  // On the sign-in form (or its "couldn't reach the server"), a sign-in in another tab signs this one
+  // in too: it is verified as at load, rather than the form staying until a reload.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  // Set while this tab's own form or passkey stores the token: they verify it themselves.
+  const ownSignIn = useRef(false);
+  const storeToken = (token: string, principal?: string | null): void => {
+    ownSignIn.current = true;
+    try {
+      setToken(token, principal ?? null);
+    } finally {
+      ownSignIn.current = false;
+    }
+  };
   useEffect(
     () =>
       onTokenChange((token) => {
-        if (token === null) setState((current) => (current === "loading" ? current : "unauthenticated"));
-        else void draftsFollowToken(token, () => apiFetch("/api/auth/verify"));
+        const action = gateOnTokenChange(token, stateRef.current, ownSignIn.current);
+        if (action === "sign-in-form") setState((current) => (current === "loading" ? current : "unauthenticated"));
+        else if (action === "verify") void verify();
+        else if (action === "judge-drafts" && token !== null) void draftsFollowToken(token, () => apiFetch("/api/auth/verify"));
       }),
     [],
   );
@@ -55,7 +86,7 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
     setPasskeyBusy(true);
     try {
       const { token, principal } = await signInWithPasskey();
-      setToken(token, principal);
+      storeToken(token, principal);
       await verify();
     } catch (err) {
       setFormError(describePasskeyError(err));
@@ -93,7 +124,7 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
     setFormError(null);
     const trimmed = inputValue.trim();
     if (!trimmed) return;
-    setToken(trimmed);
+    storeToken(trimmed);
     void verify().then(() => {
       if (!getToken()) {
         setFormError("That token was rejected by the server.");

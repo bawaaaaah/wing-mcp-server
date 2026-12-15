@@ -27,6 +27,20 @@ describe("Bridge tab at rest", () => {
     expect(fieldValue(html, "Native port")).to.equal("3222");
   });
 
+  // UI review of 5d5afe7..6e471ee: "Apply port" was disabled once confirmed (busy, then the port
+  // applied), so the focus fell to <body> on a phone; aria-disabled keeps it on the button.
+  it("Apply port with nothing to apply: aria-disabled, still focusable (not disabled)", async () => {
+    const html = await render(serverStatus((s) => ({ ...s, enabled: true, native: { ...s.native, enabled: true } })));
+    const buttons = [...html.matchAll(/<button([^>]*)>Apply port<\/button>/g)].map((m) => m[1] ?? "");
+    expect(buttons).to.have.length(2);
+    for (const attrs of buttons) {
+      expect(attrs).to.match(/aria-disabled="(true|false)"/);
+      expect(attrs).to.not.match(/\sdisabled=/);
+    }
+    // The native port's field shows the port in force: nothing to apply.
+    expect(buttons[1]).to.include('aria-disabled="true"');
+  });
+
   const chipClass = (html: string, name: string): string | undefined =>
     new RegExp(`class="([^"]*)"[^>]*>${name}</button>`).exec(html)?.[1];
 

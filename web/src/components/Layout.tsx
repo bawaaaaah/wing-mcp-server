@@ -5,6 +5,7 @@ import { useLiveControlConnection, useLiveStatus } from "../api/useLive.js";
 import { signOut } from "../auth/passkeys.js";
 import { runSignOut } from "../auth/sign-out.js";
 import { ConfirmProvider, useConfirm } from "./ConfirmDialog.js";
+import { DraftsDroppedNotice } from "../auth/OwnerScoped.js";
 import { LEAVE_DIALOG_LABELS } from "./LeaveGuard.js";
 import { cancelLeaving, confirmLeaving, unsavedEdits } from "./unsaved.js";
 import { DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress } from "../pages/wing-tabs.js";
@@ -254,6 +255,7 @@ export function Layout({ children }: { children: ReactNode }): JSX.Element {
         </div>
       </header>
       <main id="main" className="layout__content" tabIndex={-1} ref={mainRef}>
+        <DraftsDroppedNotice />
         {children}
       </main>
     </div>

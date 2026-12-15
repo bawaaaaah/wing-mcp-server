@@ -1,4 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type JSX, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
+import { createQuestions } from "./confirm-questions.js";
+import { rememberFocus } from "./focus-return.js";
 
 export interface ConfirmOptions {
   /** The question, naming what is acted on: "Recall scene “Sunday AM”?". */
@@ -16,38 +18,45 @@ type Confirm = (options: ConfirmOptions) => Promise<boolean>;
 
 const ConfirmContext = createContext<Confirm | null>(null);
 
-interface Pending extends ConfirmOptions {
-  resolve: (ok: boolean) => void;
-}
-
 /**
  * A modal "are you sure?" built on <dialog>.showModal(): the page behind is inert, focus is trapped
  * and Escape cancels, as the platform does it. Focus starts on Cancel, so Enter alone never fires a
- * scene recall or a delete; it goes back to the control that asked when the dialog closes.
+ * scene recall or a delete; it goes back to the control that asked when the dialog closes, once that
+ * control can take it (rememberFocus: disabled while what it started runs, drawn again, or gone).
+ * A question asked for one operator is answered no once another signs in (confirm-questions.ts): the
+ * provider sits above the pages, which mount again then.
  */
 export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Element {
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [questions] = useState(() => createQuestions<ConfirmOptions>());
+  const pending = useSyncExternalStore(questions.subscribe, questions.current, questions.current);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
+  const returnFocus = useRef<(() => void) | null>(null);
   const titleId = useId();
   const messageId = useId();
 
+  useEffect(() => questions.followOwner(), [questions]);
+
   const confirm = useCallback<Confirm>(
-    (options) =>
-      new Promise<boolean>((resolve) => {
-        returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        setPending((previous) => {
-          previous?.resolve(false);
-          return { ...options, resolve };
-        });
-      }),
-    [],
+    (options) => {
+      const dialog = dialogRef.current;
+      returnFocus.current = rememberFocus(document.activeElement, document, {
+        // The dialog closing leaves the focus on its button, or on <body>: nobody's choice.
+        idle: (active) => active === null || active === document.body || (dialog !== null && dialog.contains(active as Node)),
+      });
+      return questions.ask(options);
+    },
+    [questions],
   );
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!pending || !dialog) return;
+    if (!dialog) return;
+    if (!pending) {
+      // Answered elsewhere (another operator signed in): nothing left to show.
+      if (dialog.open) dialog.close();
+      return;
+    }
     if (!dialog.open) dialog.showModal();
     // A long message scrolls inside its own region: start at its top, and never let focusing the
     // button scroll the dialog to the bottom (Cancel sits below the text).
@@ -63,15 +72,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
 
   function settle(ok: boolean): void {
     if (!pending) return;
-    pending.resolve(ok);
-    setPending(null);
+    questions.answer(ok);
     dialogRef.current?.close();
-    // Back to the control that asked, unless the answer removes it (a deleted row, a button that
-    // only shows while something is pending): the caller then places the focus itself.
-    const target = returnFocus.current;
-    requestAnimationFrame(() => {
-      if (target?.isConnected) target.focus();
-    });
+    // Back to the control that asked, once the answer's own re-render is done (rememberFocus waits
+    // for a control disabled meanwhile, finds one drawn again, or the section that held one removed),
+    // unless the caller placed the focus itself.
+    const back = returnFocus.current;
+    returnFocus.current = null;
+    requestAnimationFrame(() => back?.());
   }
 
   return (

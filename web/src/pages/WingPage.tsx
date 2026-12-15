@@ -50,7 +50,7 @@ import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 import { discardWingDrafts, patchDraftStore } from "./patch-draft.js";
-import { draftOwnerGeneration, onDraftOwnerChange } from "../auth/draft-owner.js";
+import { OwnerScoped } from "../auth/OwnerScoped.js";
 import {
   configConflicts,
   configDraftAfterChange,
@@ -175,19 +175,17 @@ function extractDb(values: Record<string, number | null>): number {
 }
 
 /**
- * The Wing page. Mounted again whenever the drafts change hands (draft-owner.ts: another operator's
- * token set in another browser tab while this one stays open): its tabs hold edits of their own in
+ * The Wing page. Mounted again whenever the drafts change hands (OwnerScoped; draft-owner.ts: another
+ * operator's token set in another browser tab while this one stays open): its tabs hold edits of their own in
  * React state (the Patch tab's rows, the Config form, the Sync edits), which would otherwise keep
  * showing, and offer to save, the previous operator's edits under the new token.
  */
 export function WingPage(): JSX.Element {
-  const generation = useSyncExternalStore(onDraftOwnerChange, draftOwnerGeneration, draftOwnerGeneration);
-  return ownedWingPage(generation);
-}
-
-/** The page's content for drafts owned since `generation` (draftOwnerGeneration): a new one is a new mount. */
-export function ownedWingPage(generation: number = draftOwnerGeneration()): JSX.Element {
-  return <WingPageContent key={generation} />;
+  return (
+    <OwnerScoped>
+      <WingPageContent />
+    </OwnerScoped>
+  );
 }
 
 function WingPageContent(): JSX.Element {

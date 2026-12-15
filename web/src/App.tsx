@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { OwnerScoped } from "./auth/OwnerScoped.js";
 import { TokenGate } from "./auth/TokenGate.js";
 import { Layout } from "./components/Layout.js";
 import { ConnectGuidePage } from "./pages/ConnectGuidePage.js";
@@ -31,6 +32,8 @@ export function App(): JSX.Element {
   return (
     <TokenGate>
       <Layout>
+        {/* Every page mounts again when another operator signs in: no edit held in a page's state outlives it. */}
+        <OwnerScoped>
         <Routes>
           <Route path="/" element={<OverviewPage />} />
           <Route path="/wing" element={<WingPage />} />
@@ -39,6 +42,7 @@ export function App(): JSX.Element {
           <Route path="/connect" element={<ConnectGuidePage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </OwnerScoped>
       </Layout>
     </TokenGate>
   );

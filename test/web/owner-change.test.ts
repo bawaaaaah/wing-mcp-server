@@ -1,0 +1,255 @@
+// Another operator signing in at the same desk (another tab, a #token link, the sign-in form after an
+// expired session): nothing the operator before left open may act under the new token, and the pages
+// start again from what is saved. Mounted for real (mount-dashboard.ts): effects, state and remounts.
+//
+// UI review of 5d5afe7..6e471ee: ConfirmProvider sits above the Wing page's key, so Alice's open
+// "Replace the preset?" (or show mode's question, "Remove the box?") could be confirmed after Bob
+// signed in and save her edits with his token; the Tools page's choices (and the other pages' state)
+// outlived the change; the edits vanished without a word; a tab left on the sign-in form stayed there
+// when another tab signed in.
+
+import { expect } from "chai";
+import { mountDashboard, type Mounted } from "./mount-dashboard.js";
+import { loadDashboard, renderDashboard } from "./render-dashboard.js";
+
+interface Owner {
+  draftsSignedInAs: (principal: string | null) => void;
+  resetDraftOwner: () => void;
+  draftsDropped: () => { what: string[] } | null;
+  dismissDraftsDropped: () => void;
+  ownerGuard: () => () => boolean;
+}
+interface Drafts {
+  createDraftStore: <T>(what: string) => { set: (value: T | null) => void; get: () => T | null };
+  discardAllDrafts: () => void;
+}
+interface Unsaved {
+  resetUnsaved: () => void;
+  markUnsaved: (what: string) => () => void;
+}
+interface Questions {
+  createQuestions: <O>() => {
+    ask: (options: O) => Promise<boolean>;
+    answer: (ok: boolean) => void;
+    current: () => O | null;
+    followOwner: () => () => void;
+  };
+}
+type Component = (props: never) => unknown;
+
+describe("another operator signs in: what the one before left", () => {
+  let owner: Owner;
+  let drafts: Drafts;
+  let unsaved: Unsaved;
+  let mounted: Mounted | null = null;
+  const settled = (promise: Promise<boolean>): Promise<boolean | "pending"> => Promise.race([promise, new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 20))]);
+
+  before(async () => {
+    owner = await loadDashboard<Owner>("auth/draft-owner.js");
+    drafts = await loadDashboard<Drafts>("components/draft-store.js");
+    unsaved = await loadDashboard<Unsaved>("components/unsaved.js");
+  });
+  beforeEach(() => {
+    owner.resetDraftOwner();
+    owner.draftsSignedInAs("token:alice");
+  });
+  afterEach(async () => {
+    await mounted?.unmount();
+    mounted = null;
+    drafts.discardAllDrafts();
+    unsaved.resetUnsaved();
+    owner.resetDraftOwner();
+  });
+
+  describe("a question asked for the operator before (confirm-questions.ts)", () => {
+    it("is answered no when another signs in, and a yes given after that is a no", async () => {
+      const { createQuestions } = await loadDashboard<Questions>("components/confirm-questions.js");
+      const questions = createQuestions<string>();
+      const stop = questions.followOwner();
+      try {
+        const replace = questions.ask("Replace the preset?");
+        expect(questions.current()).to.equal("Replace the preset?");
+        owner.draftsSignedInAs("token:alice");
+        expect(await settled(replace), "the same operator: still asked").to.equal("pending");
+        owner.draftsSignedInAs("passkey:bob");
+        expect(await settled(replace)).to.equal(false);
+        expect(questions.current()).to.equal(null);
+        // Asked for Bob now: his yes is a yes.
+        const mine = questions.ask("Delete the preset?");
+        questions.answer(true);
+        expect(await mine).to.equal(true);
+      } finally {
+        stop();
+      }
+      // Not followed (the dialog still drawn a moment): a yes after the change still counts as no.
+      const late = questions.ask("Remove the box?");
+      owner.draftsSignedInAs("token:carol");
+      questions.answer(true);
+      expect(await late).to.equal(false);
+    });
+
+    it("dismissing the notice of dropped edits is not another operator: the question stays", async () => {
+      const { createQuestions } = await loadDashboard<Questions>("components/confirm-questions.js");
+      const questions = createQuestions<string>();
+      const stop = questions.followOwner();
+      try {
+        drafts.createDraftStore<{ n: number }>("Patch").set({ n: 1 });
+        owner.draftsSignedInAs("passkey:bob");
+        const asked = questions.ask("Replace?");
+        owner.dismissDraftsDropped();
+        expect(await settled(asked)).to.equal("pending");
+        questions.answer(true);
+        expect(await asked).to.equal(true);
+      } finally {
+        stop();
+      }
+    });
+  });
+
+  it("ConfirmProvider: Alice's open dialog closes, answered no, when Bob signs in", async () => {
+    const { ConfirmProvider, useConfirm } = await loadDashboard<{ ConfirmProvider: Component; useConfirm: () => (options: { title: string }) => Promise<boolean> }>("components/ConfirmDialog.js");
+    let ask: ((options: { title: string }) => Promise<boolean>) | null = null;
+    function Asker(): null {
+      ask = useConfirm();
+      return null;
+    }
+    mounted = await mountDashboard((React) => React.createElement(ConfirmProvider, null, React.createElement(Asker, null)));
+    const dialog = mounted.container.querySelector("dialog");
+    let answer: Promise<boolean> | null = null;
+    await mounted.act(() => {
+      answer = (ask as unknown as (options: { title: string }) => Promise<boolean>)({ title: "Replace the preset “Sunday”?" });
+    });
+    expect(dialog?.open, "shown").to.equal(true);
+    expect(mounted.byText("Replace the preset “Sunday”?")).to.have.length(1);
+    await mounted.act(() => owner.draftsSignedInAs("passkey:bob"));
+    expect(await settled(answer as unknown as Promise<boolean>)).to.equal(false);
+    expect(dialog?.open, "closed").to.equal(false);
+    expect(mounted.byText("Replace the preset “Sunday”?")).to.have.length(0);
+  });
+
+  it("OwnerScoped: what it holds mounts again (its state anew) when the drafts change hands, not otherwise", async () => {
+    const { OwnerScoped } = await loadDashboard<{ OwnerScoped: Component }>("auth/OwnerScoped.js");
+    let mounts = 0;
+    function Page(): unknown {
+      const React = (globalThis as unknown as { React: { useState: <T>(init: () => T) => [T] } }).React;
+      const [mount] = React.useState(() => ++mounts);
+      return `mount ${mount}`;
+    }
+    mounted = await mountDashboard((React) => React.createElement(OwnerScoped, null, React.createElement(Page, null)));
+    expect(mounted.container.textContent).to.equal("mount 1");
+    await mounted.act(() => owner.draftsSignedInAs("token:alice"));
+    expect(mounted.container.textContent, "the same operator").to.equal("mount 1");
+    await mounted.act(() => owner.draftsSignedInAs("passkey:bob"));
+    expect(mounted.container.textContent).to.equal("mount 2");
+  });
+
+  it("every page is in it: the Wing page, and the app's routes (the Tools page's choices, a passkey's name)", async () => {
+    const { OwnerScoped } = await loadDashboard<{ OwnerScoped: Component }>("auth/OwnerScoped.js");
+    const { WingPage } = await loadDashboard<{ WingPage: () => { type: unknown } }>("pages/WingPage.js");
+    expect(WingPage().type).to.equal(OwnerScoped);
+    const { App } = await loadDashboard<{ App: () => unknown }>("App.js");
+    const { Routes } = (await import(["react-router-dom"].join(""))) as { Routes: unknown };
+    // App's tree: TokenGate > Layout > OwnerScoped > Routes.
+    type El = { type: unknown; props: { children?: unknown } };
+    const find = (node: unknown, type: unknown, above: unknown[] = []): unknown[] | null => {
+      if (node === null || typeof node !== "object") return null;
+      const el = node as El;
+      if (el.type === type) return [...above, el.type];
+      for (const child of ([] as unknown[]).concat(el.props?.children ?? [])) {
+        const found = find(child, type, [...above, el.type]);
+        if (found) return found;
+      }
+      return null;
+    };
+    const path = find(App(), Routes);
+    expect(path, "the routes are drawn").to.not.equal(null);
+    expect(path).to.include(OwnerScoped);
+  });
+
+  describe("the notice of dropped edits", () => {
+    it("names what was unsaved when another operator signed in, until dismissed", async () => {
+      drafts.createDraftStore<{ n: number }>("Patch").set({ n: 1 });
+      unsaved.markUnsaved("Tools");
+      owner.draftsSignedInAs("passkey:bob");
+      expect(owner.draftsDropped()?.what).to.have.members(["Patch", "Tools"]);
+      const { DraftsDroppedNotice } = await loadDashboard<{ DraftsDroppedNotice: Component }>("auth/OwnerScoped.js");
+      const html = await renderDashboard(DraftsDroppedNotice, {});
+      expect(html).to.match(/role="status"/);
+      expect(html).to.match(/Another operator signed in: the changes not saved here before \((Patch, Tools|Tools, Patch)\) were discarded\./);
+      owner.dismissDraftsDropped();
+      expect(owner.draftsDropped()).to.equal(null);
+      expect(await renderDashboard(DraftsDroppedNotice, {})).to.equal("");
+    });
+
+    it("says nothing when nothing was unsaved, nor for the same operator", async () => {
+      owner.draftsSignedInAs("passkey:bob");
+      expect(owner.draftsDropped()).to.equal(null);
+      drafts.createDraftStore<{ n: number }>("Patch").set({ n: 1 });
+      owner.draftsSignedInAs("passkey:bob");
+      expect(owner.draftsDropped()).to.equal(null);
+    });
+  });
+
+  it("ownerGuard: a write begun for one operator knows when another has signed in", () => {
+    const stillAlice = owner.ownerGuard();
+    owner.draftsSignedInAs("token:alice");
+    expect(stillAlice()).to.equal(true);
+    owner.draftsSignedInAs("passkey:bob");
+    expect(stillAlice()).to.equal(false);
+  });
+
+  describe("a tab left on the sign-in form", () => {
+    const host = globalThis as Record<string, unknown>;
+    const saved = new Map<string, PropertyDescriptor | undefined>();
+    let verified = 0;
+    beforeEach(() => {
+      for (const key of ["fetch", "location", "history"]) saved.set(key, Object.getOwnPropertyDescriptor(host, key));
+      verified = 0;
+      Object.assign(host, {
+        location: { hash: "", pathname: "/", search: "", hostname: "localhost" },
+        history: { state: null, replaceState: () => undefined },
+        fetch: async (url: string) => {
+          if (url === "/api/auth/verify") verified += 1;
+          return new Response(JSON.stringify(url === "/api/auth/verify" ? { ok: true } : { available: false }), { status: 200, headers: { "Content-Type": "application/json" } });
+        },
+      });
+    });
+    afterEach(async () => {
+      // Unmounted while the stand-ins are still there (the gate's effects read them).
+      await mounted?.unmount();
+      mounted = null;
+      const tokens = await loadDashboard<{ clearToken: () => void }>("auth/token-store.js");
+      tokens.clearToken();
+      for (const [key, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(host, key, descriptor);
+        else delete host[key];
+      }
+    });
+
+    it("signs in when another tab does (the token set there), rather than waiting for a reload", async () => {
+      const tokens = await loadDashboard<{ clearToken: () => void; setToken: (token: string, principal?: string | null) => void }>("auth/token-store.js");
+      tokens.clearToken();
+      const { TokenGate } = await loadDashboard<{ TokenGate: Component }>("auth/TokenGate.js");
+      mounted = await mountDashboard((React) => React.createElement(TokenGate, null, "the app"));
+      await mounted.act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(mounted.byText("Connect"), "the sign-in form").to.have.length(1);
+      // What the storage event from the other tab does here: the token store tells its listeners.
+      await mounted.act(async () => {
+        tokens.setToken("bob-token");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(verified).to.equal(1);
+      expect(mounted.container.textContent).to.equal("the app");
+    });
+
+    it("what the gate does on a token change (gateOnTokenChange)", async () => {
+      const { gateOnTokenChange } = await loadDashboard<{ gateOnTokenChange: (token: string | null, state: string, own?: boolean) => string }>("auth/TokenGate.js");
+      expect(gateOnTokenChange(null, "authenticated")).to.equal("sign-in-form");
+      expect(gateOnTokenChange("t", "unauthenticated")).to.equal("verify");
+      expect(gateOnTokenChange("t", "error")).to.equal("verify");
+      expect(gateOnTokenChange("t", "unauthenticated", true), "this tab's own form verifies it").to.equal("none");
+      expect(gateOnTokenChange("t", "authenticated")).to.equal("judge-drafts");
+      expect(gateOnTokenChange("t", "loading")).to.equal("none");
+    });
+  });
+});

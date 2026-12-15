@@ -320,12 +320,14 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
             <span>OSC port</span>
             <input type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
           </label>
+          {/* aria-disabled, not disabled: it keeps the focus once its question is answered (busy, then
+              nothing left to apply), instead of dropping it on <body>. */}
           <button
             type="button"
-            disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.osc?.port}
+            aria-disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.osc?.port}
             onClick={() => {
               const oscPort = parsePort(port);
-              if (oscPort === undefined) return;
+              if (configure.isPending || oscPort === undefined || oscPort === status.osc?.port) return;
               const send = (confirmed: boolean) => configure.mutateAsync({ oscPort, ...(confirmed ? { confirm: true } : {}) });
               // Only a listening bridge has apps to drop.
               if (!status.enabled) configure.mutate({ oscPort });
@@ -616,12 +618,13 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
             <span>Native port</span>
             <input type="number" min={1} max={65535} value={port} onChange={(event) => setEditedPort(event.target.value)} />
           </label>
+          {/* aria-disabled: keeps the focus once confirmed (see the OSC port's). */}
           <button
             type="button"
-            disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.native.port}
+            aria-disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.native.port}
             onClick={() => {
               const nativePort = parsePort(port);
-              if (nativePort === undefined) return;
+              if (configure.isPending || nativePort === undefined || nativePort === status.native.port) return;
               if (!status.enabled || !status.native.enabled) {
                 configure.mutate({ nativePort }, { onSuccess: () => setEditedPort(null) });
                 return;

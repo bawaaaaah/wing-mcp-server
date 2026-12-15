@@ -1,5 +1,6 @@
 import { useMemo, useState, type JSX } from "react";
 import { useConfirm } from "../components/ConfirmDialog.js";
+import { useUnsavedWarning } from "../components/unsaved.js";
 import {
   useToolCatalogue,
   useUpdateToolVisibility,
@@ -35,6 +36,15 @@ function setsEqual(a: Set<string>, b: Set<string>): boolean {
   if (a.size !== b.size) return false;
   for (const value of a) if (!b.has(value)) return false;
   return true;
+}
+
+/** Whether `draft` differs from the visibility saved (what Save would send). */
+function draftDiffers(data: ToolCatalogueResponse, draft: Draft): boolean {
+  return (
+    draft.profile !== (data.visibility.profile ?? "all") ||
+    !setsEqual(draft.enable, new Set(data.visibility.enable ?? [])) ||
+    !setsEqual(draft.disable, new Set(data.visibility.disable ?? []))
+  );
 }
 
 /**
@@ -85,6 +95,10 @@ export function ToolsPage(): JSX.Element {
   const data = query.data;
   const effectiveDraft = draft ?? (data ? draftFromResponse(data) : null);
 
+  // Unsaved like the other pages' edits: Sign out and leaving ask, and another operator signing in
+  // says they were dropped (the page mounts again then: App's OwnerScoped).
+  useUnsavedWarning(data !== undefined && draft !== null && draftDiffers(data, draft), "Tools");
+
   const enabledNames = useMemo(
     () => (data && effectiveDraft ? resolveEnabledNames(data, effectiveDraft) : new Set<string>()),
     [data, effectiveDraft],
@@ -108,13 +122,7 @@ export function ToolsPage(): JSX.Element {
     );
   }
 
-  const savedProfile = data.visibility.profile ?? "all";
-  const savedEnable = new Set(data.visibility.enable ?? []);
-  const savedDisable = new Set(data.visibility.disable ?? []);
-  const isDirty =
-    effectiveDraft.profile !== savedProfile ||
-    !setsEqual(effectiveDraft.enable, savedEnable) ||
-    !setsEqual(effectiveDraft.disable, savedDisable);
+  const isDirty = draftDiffers(data, effectiveDraft);
 
   const enabledBytes = data.tools.filter((tool) => enabledNames.has(tool.name)).reduce((sum, t) => sum + t.bytes, 0);
   const genericGroupOn = data.tools.some((tool) => tool.group === "generic" && enabledNames.has(tool.name));

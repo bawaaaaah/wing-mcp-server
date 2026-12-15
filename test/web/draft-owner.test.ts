@@ -9,7 +9,6 @@ import { draftOwnerGeneration, draftsFollowToken, draftsSignedInAs, onDraftOwner
 import { clearToken, getPrincipal, setToken } from "../../web/src/auth/token-store.js";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved } from "../../web/src/components/unsaved.js";
-import { loadDashboard } from "./render-dashboard.js";
 
 describe("drafts and who signed in", () => {
   afterEach(() => {
@@ -119,24 +118,8 @@ describe("drafts and who signed in", () => {
 
   // Fable review: the drafts were emptied, but the Wing page's tabs kept their own copies (the Patch
   // tab's rows, read once at mount, Save still active; the Config form showing the abandoned values
-  // with "No unsaved changes"). The page is now a new mount for each owner.
-  it("the Wing page mounts again (a new key) when the drafts change hands, not otherwise", async () => {
-    const owner = await loadDashboard<{ draftsSignedInAs: (p: string | null) => void; resetDraftOwner: () => void }>("auth/draft-owner.js");
-    const page = await loadDashboard<{ ownedWingPage: () => { key: string | null; type: unknown } }>("pages/WingPage.js");
-    owner.resetDraftOwner();
-    try {
-      owner.draftsSignedInAs("token:alice-token");
-      const before = page.ownedWingPage();
-      owner.draftsSignedInAs("token:alice-token");
-      expect(page.ownedWingPage().key).to.equal(before.key);
-      owner.draftsSignedInAs("passkey:bob");
-      const after = page.ownedWingPage();
-      expect(after.type).to.equal(before.type);
-      expect(after.key).to.not.equal(before.key);
-    } finally {
-      owner.resetDraftOwner();
-    }
-  });
+  // with "No unsaved changes"). The pages now mount again for each owner: proved by mounting them
+  // (OwnerScoped) in owner-change.test.ts.
 
   it("the gate listens for it (TokenGate wires draftsFollowToken to onTokenChange)", async () => {
     const fs = await import("node:fs");

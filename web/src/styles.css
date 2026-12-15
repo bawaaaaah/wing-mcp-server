@@ -156,7 +156,8 @@ button:not(:disabled):active {
   transform: translateY(1px);
 }
 
-button:disabled {
+button:disabled,
+.bridge-port-group > button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -3459,6 +3460,26 @@ label.json-schema-form__field--checkbox {
 .console-banner--warn {
   border-color: var(--warning);
   background: var(--warning-soft);
+}
+
+/* Edits dropped because another operator signed in at this desk (DraftsDroppedNotice). */
+.drafts-dropped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+  background: var(--warning-soft);
+}
+
+.drafts-dropped > p {
+  flex: 1 1 20rem;
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
 }
 
 .console-banner__text {
