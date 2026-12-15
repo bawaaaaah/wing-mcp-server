@@ -20,7 +20,7 @@ import { refusedSettingValues } from "./config-edits.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { SIGN_IN_CHECKING, signInUnconfirmed } from "../auth/draft-owner.js";
 import { useSignInUnconfirmed } from "../auth/OwnerScoped.js";
-import { boxCount, boxNameProblems, changeResizes, movedFirstPort, nestedOrder, portNoteAfter, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
+import { boxCount, boxNameProblems, changeResizes, movedFirstPort, nestedOrder, portNoteAfter, portRange, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
 import { ApiError } from "../api/api-error.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { storeRefusedConfigValues, useLinkStatus, usePatchConfig, usePluginConfig } from "../api/queries.js";
@@ -660,7 +660,7 @@ export function WingPatchTab(): JSX.Element {
       const x = ownPorts[a] as BoxRow;
       const y = ownPorts[b] as BoxRow;
       if (x.group === y.group && x.first <= y.last && y.first <= x.last)
-        warnings.push({ text: `${x.device || "A box"} (${x.group} ${x.first}-${x.last}) and ${y.device || "another box"} (${y.group} ${y.first}-${y.last}) share console ports.`, id: y.id });
+        warnings.push({ text: `${x.device || "A box"} (${portRange(x.group, x.first, x.last)}) and ${y.device || "another box"} (${portRange(y.group, y.first, y.last)}) share console ports.`, id: y.id });
     }
   }
 
@@ -728,6 +728,8 @@ export function WingPatchTab(): JSX.Element {
         // Not left to the effect above: this tab may be gone by now (another tab picked after Save).
         clearSavedPatchDraft(savedRows);
         setBoxesNote({ text: "Saved." });
+        // What the first-port note told of is saved: no longer something to check.
+        setPortNote(null);
         setDetected(null);
         pendingFocus.current = "add";
       })
@@ -767,9 +769,9 @@ export function WingPatchTab(): JSX.Element {
 
   /** What the box takes on the console, as the summary at the start of its row says it. */
   const rangeText = (r: BoxRow): string => {
-    if (!plays(r)) return `${r.group} ${r.first}-${r.last}`;
+    if (!plays(r)) return portRange(r.group, r.first, r.last);
     if (!(r.feedTouched || r.orig?.feed)) return "default ports";
-    return `${r.feedGroup || groupOfHost(r.via) || r.group} ${r.feedFirst}-${r.feedLast}`;
+    return portRange(r.feedGroup || groupOfHost(r.via) || r.group, r.feedFirst, r.feedLast);
   };
   const nameTaken = (r: BoxRow): boolean => nameProblems.some((p) => p.id === r.id);
 
@@ -1295,9 +1297,11 @@ export function WingPatchTab(): JSX.Element {
                 setPresetNote((note) => (note?.ofName ? null : note));
               }}
               onKeyDown={(e) => {
-                // Enter saves, as in a form (not while a character is being composed).
+                // Enter saves, as in a form (not while a character is being composed); a key held
+                // down repeats its keydown: one save, not one per repeat.
                 if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
                 e.preventDefault();
+                if (e.repeat) return;
                 if (!savePreset.isPending && !saveBoxes.isPending) saveAsPreset();
               }}
               maxLength={PRESET_NAME_MAX}

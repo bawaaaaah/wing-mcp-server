@@ -81,6 +81,11 @@ export function withoutBox(rows: BoxRow[], id: number): { next: BoxRow[]; remove
  * one asked as fits, and `note` says so. (Before, the channels shrank to what was left between the new
  * first port and the old last one: an 8-channel box set to start at 17 became 17-17.)
  */
+/** A range of ports as the notes say it: "A 1-8", one port "A 48" (not "A 48-48"). */
+export function portRange(group: string, first: number | string, last: number | string): string {
+  return String(first) === String(last) ? `${group} ${String(first)}` : `${group} ${String(first)}-${String(last)}`;
+}
+
 export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, first: number, limit: number): { first: number; last: number; note: string | null } {
   const length = Math.min(Math.max(1, r.last - r.first + 1), Math.max(1, limit));
   const asked = Math.max(1, Math.round(first));
@@ -89,7 +94,7 @@ export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, firs
   return {
     first: start,
     last: start + length - 1,
-    note: `${length} channel${length === 1 ? "" : "s"} from port ${asked} would go past port ${limit}, the last of ${r.group}: the box starts at ${start} (${r.group} ${start}-${start + length - 1}).`,
+    note: `${length} channel${length === 1 ? "" : "s"} from port ${asked} would go past port ${limit}, the last of ${r.group}: the box starts at ${start} (${portRange(r.group, start, start + length - 1)}).`,
   };
 }
 

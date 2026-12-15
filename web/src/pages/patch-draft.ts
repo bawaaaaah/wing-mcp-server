@@ -1,6 +1,6 @@
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
 import { configDraftStore } from "./config-edits.js";
-import type { BoxRow } from "./patch-rows.js";
+import { portRange, type BoxRow } from "./patch-rows.js";
 
 /**
  * The Patch tab's unsaved box map: its rows, and the saved map they were loaded from (`base`, absent:
@@ -159,7 +159,7 @@ function listBoxes(map: unknown): ListedBox[] {
     for (const box of boxes as unknown[]) {
       if (!isNamedBox(box)) continue;
       const bounds: unknown[] = Array.isArray(box.range) ? (box.range as unknown[]) : [];
-      const range = `${group} ${String(bounds[0])}-${String(bounds[1])}`;
+      const range = portRange(group, String(bounds[0]), String(bounds[1]));
       const parts = [range];
       if (typeof box.model === "string" && box.model) parts.push(box.model);
       const on = typeof box.via === "string" && box.via ? box.via : typeof box.hub === "string" ? box.hub : "";
@@ -172,10 +172,14 @@ function listBoxes(map: unknown): ListedBox[] {
 
 /**
  * The boxes of `from` paired with those of `to`: the same box is the one of the same name in the same
- * group (two groups may hold a box of the same name: not the same box), else, renamed, the one on the
- * same ports of that group, else, moved to another group, the one of the same name there when that
- * name is left once on each side (the same name twice is two boxes, neither followed). What is left
- * of `from` is gone, of `to` new.
+ * group (two groups may hold a box of the same name: not the same box), else, moved to another group,
+ * the one of the same name there when that name is left once on each side (the same name twice is two
+ * boxes, neither followed), else, renamed, the one on the same ports of that group. What is left of
+ * `from` is gone, of `to` new.
+ *
+ * Its name before its ports: "DL16" on A 1-8 that is now "DL16" on B 1-8, another box "Stage" now on
+ * A 1-8, was moved (the name is how the operator knows a box; the ports it left are free for another
+ * one), not renamed "Stage" with a new "DL16" added.
  */
 function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, ListedBox][]; gone: ListedBox[]; added: ListedBox[] } {
   const left = new Set(to);
@@ -193,9 +197,9 @@ function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, Lis
     unmatched = still;
   };
   pass((box, other) => other.group === box.group && other.name === box.name);
-  pass((box, other) => other.group === box.group && other.range === box.range);
   const once = (boxes: Iterable<ListedBox>, name: string): boolean => [...boxes].filter((b) => b.name === name).length === 1;
   pass((box, other) => box.name !== "" && other.name === box.name && once(unmatched, box.name) && once(left, box.name));
+  pass((box, other) => other.group === box.group && other.range === box.range);
   return { pairs, gone: unmatched, added: [...left] };
 }
 
@@ -227,6 +231,13 @@ export function boxMapChanges(base: unknown, now: unknown, mine: unknown, max = 
   const lines: string[] = [];
   for (const [before, after] of pairs) {
     if (before.key === after.key) continue;
+    // Only renamed (the same ports, model, host): said once, not as "now X (it was X); yours: X".
+    if (before.said === after.said && before.name !== after.name) {
+      const own = fromBase.pairs.find(([box]) => box === before)?.[1];
+      const ownSaid = own && own.key === before.key ? "as it was" : yoursOf(before, "base");
+      lines.push(`${named(before)} renamed “${named(after)}” (${after.said}); yours: ${ownSaid}`);
+      continue;
+    }
     const label = before.name === after.name ? named(after) : `${named(before)}, renamed “${named(after)}”`;
     lines.push(`${label}: now ${after.said} (it was ${before.said}); yours: ${yoursOf(before, "base")}`);
   }

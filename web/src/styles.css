@@ -284,6 +284,8 @@ textarea:focus-visible {
   font-size: 1.1rem;
   font-weight: 650;
   overflow-wrap: anywhere;
+  /* A name quoted as stored: "Replace the preset “ Old ”?" shows its spaces (two presets may differ by them). */
+  white-space: pre-wrap;
 }
 
 .confirm-dialog__message {

@@ -128,6 +128,17 @@ describe("Patch tab, mounted", function () {
     }
   });
 
+  // UI review of c543a94..d110e4e: the note stayed after Save boxes, telling of a range now saved.
+  it("goes once the boxes are saved", async () => {
+    const p = await open({ patch: () => ({ config: config({ A: [{ range: [41, 48], device: "DL16" }] }).config }) });
+    await p.type(field(p, "First port of DL16"), "45");
+    await p.leave(field(p, "First port of DL16"));
+    expect(p.container.textContent).to.match(/8 channels from port 45 would go past port 48/);
+    await p.click(button(p, "Save boxes"), 30);
+    expect(p.requests.filter((r) => r.method === "PATCH"), "saved").to.have.length(1);
+    expect(p.container.textContent).to.not.match(/would go past port 48/);
+  });
+
   it("a rename keeps it (the range it tells of is still the box's)", async () => {
     const p = await open();
     await p.type(field(p, "First port of DL16"), "45");
@@ -174,6 +185,24 @@ describe("Patch tab, mounted", function () {
     const patches = p.requests.filter((r) => r.method === "PATCH");
     expect(patches, "saved").to.have.length(1);
     expect((patches[0]?.body as { edits: { path: string[] }[] }).edits[0]?.path).to.deep.equal(["boxPresets", "Sunday"]);
+  });
+
+  // UI review of c543a94..d110e4e: Enter held down saved again on each repeated keydown once the save
+  // before was done (a repeat is the key held, not pressed again).
+  it("the preset's name: a repeated Enter (the key held down) saves nothing; pressed, it saves", async () => {
+    const p = await open({ patch: () => ({ config: config(savedMap, { Monday: savedMap }).config }) });
+    const name = field(p, "Preset name");
+    await p.type(name, "Monday");
+    const enter = (repeat: boolean) =>
+      p.act(async () => {
+        name.dispatchEvent(Object.assign(fakeEvent("keydown", name), { key: "Enter", repeat }));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    await enter(true);
+    await enter(true);
+    expect(p.requests.filter((r) => r.method === "PATCH"), "held: nothing").to.have.length(0);
+    await enter(false);
+    expect(p.requests.filter((r) => r.method === "PATCH"), "pressed: saved").to.have.length(1);
   });
 
   // U3 (UI review at 5d5afe7), wired: the name being typed is what the checks read.

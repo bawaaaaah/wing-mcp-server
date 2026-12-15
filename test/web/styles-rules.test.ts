@@ -35,6 +35,12 @@ describe("stylesheet rules (UI review)", () => {
     expect(css).to.match(/\.patch-presets__row > select,\s*\.patch-presets__row > input \{[^}]*min-width: 0;[^}]*max-width: 100%;[^}]*text-overflow: ellipsis;/);
   });
 
+  // UI review of c543a94..d110e4e: "Replace the preset “ Old ”?" showed " Old " as "Old": two presets
+  // that differ by their spaces read the same in the question.
+  it("a dialog's title keeps the spaces of a name it quotes", () => {
+    expect(css).to.match(/\.confirm-dialog__title \{[^}]*white-space: pre-wrap;/);
+  });
+
   it("hides the Sync bar's spacer when the bar is one row on a landscape tablet", () => {
     const block = mediaBlock("orientation: landscape", ".sync-actions__row");
     expect(block).to.match(/\.sync-actions__spacer\s*\{\s*display:\s*none;/);

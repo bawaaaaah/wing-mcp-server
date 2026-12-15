@@ -67,7 +67,9 @@ describe("Patch tab (UI review)", () => {
     expect(boxMapChanges(order, swapped, order).lines).to.deep.equal(["The same boxes in another order: now Y, X (it was X, Y)."]);
     const sd8 = { A: [{ range: [9, 16], device: "SD8" }] };
     const renamed = { A: [{ range: [9, 16], device: "Stage left" }] };
-    expect(boxMapChanges(sd8, renamed, sd8).lines).to.deep.equal(["SD8, renamed “Stage left”: now A 9-16 (it was A 9-16); yours: A 9-16"]);
+    // Only renamed: said once (UI review of c543a94..d110e4e: "now A 9-16 (it was A 9-16); yours: A 9-16").
+    expect(boxMapChanges(sd8, renamed, sd8).lines).to.deep.equal(["SD8 renamed “Stage left” (A 9-16); yours: as it was"]);
+    expect(boxMapChanges(sd8, renamed, { A: [{ range: [9, 12], device: "SD8" }] }).lines, "yours changed: said").to.deep.equal(["SD8 renamed “Stage left” (A 9-16); yours: A 9-12"]);
     // Renamed in your rows too: still found, by its ports.
     expect(boxMapChanges(sd8, { A: [{ range: [9, 16], device: "SD8", model: "Behringer SD8" }] }, { A: [{ range: [9, 16], device: "Mine" }] }).lines).to.deep.equal([
       "SD8: now A 9-16, Behringer SD8 (it was A 9-16); yours: “Mine”, A 9-16",
@@ -92,7 +94,23 @@ describe("Patch tab (UI review)", () => {
   });
 
   it("a first port moved: \"1 channel\", not \"1 channels\"", () => {
-    expect(movedFirstPort({ group: "A", first: 5, last: 5 }, 99, 48).note).to.equal("1 channel from port 99 would go past port 48, the last of A: the box starts at 48 (A 48-48).");
+    // One port: "A 48", not "A 48-48" (UI review of c543a94..d110e4e).
+    expect(movedFirstPort({ group: "A", first: 5, last: 5 }, 99, 48).note).to.equal("1 channel from port 99 would go past port 48, the last of A: the box starts at 48 (A 48).");
+  });
+
+  it("a one-port box is said \"A 48\" in the conflict note too", () => {
+    expect(boxMapChanges({ A: [{ range: [48, 48], device: "Talkback" }] }, { A: [{ range: [47, 47], device: "Talkback" }] }, {}).lines).to.deep.equal([
+      "Talkback: now A 47 (it was A 48); yours: not in your boxes",
+    ]);
+  });
+
+  // UI review of c543a94..d110e4e: the same-ports pass came before the same-name-in-another-group pass,
+  // so a box moved to another group while another box took its ports read "renamed" plus a new box.
+  // Decided: the name first (how the operator knows a box; the ports it left are free for another).
+  it("a box moved to another group while another takes its ports: followed by its name, the other new", () => {
+    const base = { A: [{ range: [1, 8], device: "DL16" }] };
+    const now = { A: [{ range: [1, 8], device: "Stage" }], B: [{ range: [1, 8], device: "DL16" }] };
+    expect(boxMapChanges(base, now, base).lines).to.deep.equal(["DL16: now B 1-8 (it was A 1-8); yours: A 1-8", "Stage: now A 1-8 (new); yours: not in your boxes"]);
   });
 
   // UI review: the note a first port moved left under its row stayed once the range was decided otherwise.
