@@ -61,6 +61,14 @@ describe("Config tab: the form", () => {
     expect(Object.keys((configFormSchema(SCHEMA) as { properties: object }).properties)).to.deep.equal(FIELDS);
   });
 
+  // The page reads its settings off the schema; the server's PATCH has its own list. Two definitions:
+  // a setting one has and the other not is a form field Save cannot send, or one it can but never shows.
+  it("edits exactly the settings PATCH accepts (the real schema)", async () => {
+    const { configLeafSettings, wingConfigJsonSchema } = await import("../../src/plugins/wing/wing-config.js");
+    expect(configFormFields(wingConfigJsonSchema())).to.have.members([...configLeafSettings()]);
+    expect(configFormFields(wingConfigJsonSchema())).to.have.length(configLeafSettings().size);
+  });
+
   it("renders without a sync fieldset (the real schema)", async () => {
     const { wingConfigJsonSchema } = await import("../../src/plugins/wing/wing-config.js");
     const { JsonSchemaForm } = await loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js");
