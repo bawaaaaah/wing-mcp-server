@@ -596,6 +596,8 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   let config: WingConfig;
   let otherIssue: string | null = null;
   let hostReset = false;
+  // Console A not the one the stored console B was confirmed with: why (sync is then turned off).
+  let consoleAChanged: string | null = null;
   const withoutSync = WingConfigSchema.safeParse(rest);
   if (withoutSync.success) {
     config = withoutSync.data;
@@ -629,6 +631,15 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
     const refused = pending.map(([field]) => field);
     config = WingConfigSchema.parse(accepted);
     hostReset = refused.includes("host");
+    if (hostReset) {
+      consoleAChanged = 'The saved console host was refused and reset to "" (not configured): sync was turned off; turn it back on from the Sync tab once the host is set.';
+    } else if (!hostStored) {
+      consoleAChanged =
+        "The saved settings had no console host: WING_HOST's was taken, and sync was turned off, console B never having been confirmed with it; turn it back on from the Sync tab once the host is checked.";
+    } else if (refused.includes("oscPort")) {
+      consoleAChanged =
+        "The saved console OSC port was refused and reset to its default: sync was turned off, console B never having been confirmed with that port; turn it back on from the Sync tab once the port is checked.";
+    }
     otherIssue =
       (refused.length > 0
         ? `Saved settings refused and reset to their default: ${refused.join(", ")} (${describeIssues(withoutSync.error.issues)}).`
@@ -640,11 +651,12 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   let keptOff = isRecord(rawSync) ? { ...rawSync, enabled: false } : rawSync;
   const asIs = WingConfigSchema.safeParse({ ...config, sync: rawSync });
   if (asIs.success) {
-    if (!hostReset || !asIs.data.sync?.enabled) return { config: asIs.data, syncIssue: null, otherIssue };
-    // Console A unknown: sync is turned off, durably (keptOff), until someone turns it back on.
+    if (consoleAChanged === null || !asIs.data.sync?.enabled) return { config: asIs.data, syncIssue: null, otherIssue };
+    // Console A unknown, or not the one console B was confirmed with: sync is turned off, durably
+    // (keptOff), until someone turns it back on.
     return {
       config: { ...asIs.data, sync: { ...asIs.data.sync, enabled: false } },
-      syncIssue: 'The saved console host was refused and reset to "" (not configured): sync was turned off; turn it back on from the Sync tab once the host is set.',
+      syncIssue: consoleAChanged,
       syncInvalid: { raw: keptOff },
       otherIssue,
     };

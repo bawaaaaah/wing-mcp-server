@@ -88,6 +88,33 @@ describe("parseStoredWingConfig: field-by-field repair", () => {
     expect(loaded.syncIssue).to.equal(null);
   });
 
+  it("turns sync off, durably, when stored settings without a host take WING_HOST's", () => {
+    // Hand-edited or truncated: console B was confirmed against a console A that is not WING_HOST's.
+    const fallback = () => WingConfigSchema.parse({ host: "10.0.0.9" });
+    const loaded = parseStoredWingConfig({ oscPort: 2223, sync: { enabled: true, peerHost: "10.0.0.2" } }, fallback)!;
+    expect(loaded.config.host).to.equal("10.0.0.9");
+    expect(loaded.config.sync).to.include({ enabled: false, peerHost: "10.0.0.2" });
+    expect(loaded.syncIssue).to.match(/no console host/).and.match(/WING_HOST/).and.match(/sync was turned off/);
+    expect(loaded.syncInvalid?.raw).to.deep.equal({ enabled: false, peerHost: "10.0.0.2" });
+    expect(WingConfigSchema.safeParse(loaded.config).success).to.equal(true);
+  });
+
+  it("turns sync off, durably, when a refused stored OSC port falls back to the environment's", () => {
+    const fallback = () => WingConfigSchema.parse({ host: "", oscPort: 2224 });
+    const loaded = parseStoredWingConfig({ host: "10.0.0.1", oscPort: "x", sync: { enabled: true, peerHost: "10.0.0.2" } }, fallback)!;
+    expect(loaded.config).to.include({ host: "10.0.0.1", oscPort: 2224 });
+    expect(loaded.config.sync?.enabled).to.equal(false);
+    expect(loaded.syncIssue).to.match(/OSC port was refused/).and.match(/sync was turned off/);
+    expect(loaded.syncInvalid?.raw).to.deep.equal({ enabled: false, peerHost: "10.0.0.2" });
+  });
+
+  it("leaves sync alone when the stored settings had no host but sync was off", () => {
+    const fallback = () => WingConfigSchema.parse({ host: "10.0.0.9" });
+    const loaded = parseStoredWingConfig({ oscPort: 2223, sync: { enabled: false, peerHost: "10.0.0.2" } }, fallback)!;
+    expect(loaded.syncIssue).to.equal(null);
+    expect(loaded.config.sync).to.include({ enabled: false, peerHost: "10.0.0.2" });
+  });
+
   it("does not say \"(none)\" when every stored field was kept", () => {
     // Refused with the schema's defaults (bridge OSC port 2223 = console A's port, local) but valid
     // over the env's (bridge OSC port 3223): nothing stored was reset.
