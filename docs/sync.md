@@ -41,7 +41,9 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   turned off: each global field that parses is kept (unknown scopes left out, an empty list back to
   the defaults), each strip that parses is kept, one that does not is disabled (`enabled: false`,
   so it still keeps its strip out of `syncAll`) or, when even that fails (index out of range,
-  listed twice), dropped alone. The reason is shown in the sync status's `configIssue`, which stays
+  listed twice), dropped alone. If the repaired section still clashes with the rest (console B is
+  console A itself while the bridge routes devices to B), `peerHost` is cleared too: devices routed
+  to B are then refused (fail closed) and the reason says so. The reason is shown in the sync status's `configIssue`, which stays
   (counter resets and later errors do not clear it) until the sync settings are saved again, and in
   the log. The section as stored is kept: every save that leaves sync untouched (any other setting,
   from the dashboard or a tool, or a plugin config body without `sync`) writes it back as it was,
@@ -54,7 +56,9 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   to the environment defaults wholesale (and no longer writes them over the stored file): each
   field that still parses is kept, each refused one reset to its default, a loud error logged
   (`PERSISTED CONFIG PARTLY INVALID`), and nothing written until the next save, which stores what
-  was kept. Losing a couple of fields beats losing a whole rig's settings.
+  was kept. Losing a couple of fields beats losing a whole rig's settings. A refused console `host`
+  goes back to `""` (not configured), never to `WING_HOST`, and sync is turned off in memory (shown
+  in `configIssue`) until a host is saved: it must not start syncing with a console nobody chose.
 
 ## Using it
 

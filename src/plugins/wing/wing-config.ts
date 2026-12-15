@@ -570,6 +570,7 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   const { sync: rawSync, ...rest } = stored;
   let config: WingConfig;
   let otherIssue: string | null = null;
+  let hostReset = false;
   const withoutSync = WingConfigSchema.safeParse(rest);
   if (withoutSync.success) {
     config = withoutSync.data;
@@ -577,7 +578,9 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
     // Field by field over the fallback: a field is kept when the config still parses with it.
     // `fallback` built only here, when a field needs it: a valid stored config never reads the env.
     const base = typeof fallback === "function" ? fallback() : fallback;
-    let accepted: Record<string, unknown> = { ...(base ?? WingConfigSchema.parse({ host: "" })) };
+    // Except the console's host: a stored one refused goes back to "" (not configured), never to
+    // WING_HOST, which would connect to (and sync with) a console nobody chose in these settings.
+    let accepted: Record<string, unknown> = { ...(base ?? WingConfigSchema.parse({ host: "" })), host: "" };
     delete accepted.sync;
     const refused: string[] = [];
     for (const [field, value] of Object.entries(rest)) {
@@ -586,20 +589,44 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
       else refused.push(field);
     }
     config = WingConfigSchema.parse(accepted);
-    otherIssue = `Saved settings refused and reset to their default: ${refused.join(", ") || "(none)"} (${describeIssues(withoutSync.error.issues)}).`;
+    hostReset = refused.includes("host") || !("host" in rest);
+    otherIssue =
+      `Saved settings refused and reset to their default: ${refused.join(", ") || "(none)"} (${describeIssues(withoutSync.error.issues)}).` +
+      (hostReset ? ' The console\'s host was reset to "" (not configured), not to WING_HOST.' : "");
   }
   if (rawSync === undefined) return { config, syncIssue: null, otherIssue };
   const asIs = WingConfigSchema.safeParse({ ...config, sync: rawSync });
-  if (asIs.success) return { config: asIs.data, syncIssue: null, otherIssue };
-  const repaired = repairStoredSync(rawSync);
+  if (asIs.success) {
+    if (!hostReset || !asIs.data.sync?.enabled) return { config: asIs.data, syncIssue: null, otherIssue };
+    // Console A unknown: sync stays off (in memory) until a host is saved.
+    return {
+      config: { ...asIs.data, sync: { ...asIs.data.sync, enabled: false } },
+      syncIssue: 'The saved console host was refused and reset to "" (not configured): sync was turned off until a host is saved.',
+      syncInvalid: { raw: rawSync },
+      otherIssue,
+    };
+  }
+  let repaired = repairStoredSync(rawSync);
+  let cause = "";
+  if (repaired && !WingConfigSchema.safeParse({ ...config, sync: repaired }).success) {
+    // Still refused with sync off: the bridge routes devices to console B, and B is console A.
+    if (syncPeerHostClash(config.host, repaired, config.oscPort, true)) {
+      repaired = { ...repaired, peerHost: "" };
+      cause =
+        " Console B (peerHost, peerOscPort) is console A itself while the bridge routes devices to console B:" +
+        " peerHost was cleared, so devices routed to B are refused until a second console is set.";
+    }
+    if (!WingConfigSchema.safeParse({ ...config, sync: repaired }).success) repaired = undefined;
+  }
   const syncProblems = describeIssues(asIs.error.issues.filter((i) => i.path[0] === "sync"));
+  const wasOn = isRecord(rawSync) && rawSync.enabled === true;
   return {
     config: repaired ? { ...config, sync: repaired } : config,
     syncIssue:
       `The saved sync settings are no longer valid (${syncProblems}); ` +
       (repaired
-        ? "sync was turned off and what could not be used left out, until they are fixed and saved again."
-        : "they were set aside: sync is off."),
+        ? `sync ${wasOn ? "was turned off" : "stays off"} and what could not be used left out, until they are fixed and saved again.${cause}`
+        : `they were set aside: sync ${wasOn ? "is" : "stays"} off.`),
     syncInvalid: { raw: rawSync },
     otherIssue,
   };
