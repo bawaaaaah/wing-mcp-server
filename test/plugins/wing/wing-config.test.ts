@@ -1,6 +1,31 @@
 import { expect } from "chai";
+import dgram from "node:dgram";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { parseStoredWingConfig, peerHostFormatProblem, WingConfigSchema, WingSyncConfigSchema, defaultWingConfigFromEnv, repairStoredSync, syncPeerHostClash } from "../../../src/plugins/wing/wing-config.js";
+
+describe("two consoles on this machine", () => {
+  const bind = (address: string, port = 0) =>
+    new Promise<dgram.Socket>((resolve, reject) => {
+      const socket = dgram.createSocket("udp4");
+      socket.once("error", reject);
+      socket.bind(port, address, () => resolve(socket));
+    });
+
+  it("127.0.0.1:p and 127.0.0.2:p are two sockets, so A and B there are two consoles", async function () {
+    const a = await bind("127.0.0.1");
+    try {
+      const port = a.address().port;
+      const b = await bind("127.0.0.2", port).catch(() => null);
+      if (!b) this.skip(); // not Linux: only 127.0.0.1 is configured
+      b.close();
+      const config = { host: "127.0.0.1", oscPort: port, sync: { enabled: true, peerHost: "127.0.0.2", peerOscPort: port } };
+      expect(WingConfigSchema.safeParse(config).success).to.equal(true);
+      expect(WingConfigSchema.safeParse({ ...config, sync: { ...config.sync, peerHost: "localhost" } }).success, "the same socket").to.equal(false);
+    } finally {
+      a.close();
+    }
+  });
+});
 
 describe("WingSyncConfigSchema", () => {
   it("trims peerHost, so every consumer sees the same address", () => {
@@ -55,9 +80,13 @@ describe("WingSyncConfigSchema", () => {
     ] as const) {
       expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
     }
-    // All of 127/8 is this machine, as are the unspecified addresses.
-    for (const [host, peer] of [["127.0.0.1", "127.0.0.2"], ["127.5.6.7", "localhost"], ["::", "127.0.0.1"], ["0.0.0.0", "::1"], ["127.1", "127.255.255.254"]] as const) {
+    // 127.0.0.1's aliases (localhost, ::1) and the unspecified addresses are one console...
+    for (const [host, peer] of [["::", "127.0.0.1"], ["0.0.0.0", "::1"], ["0.0.0.0", "localhost"], ["127.5.6.7", "127.5.6.7"]] as const) {
       expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
+    }
+    // ...but another address of 127/8 is another console (two simulators on 127.0.0.1:p and 127.0.0.2:p coexist on Linux).
+    for (const [host, peer] of [["127.0.0.1", "127.0.0.2"], ["127.5.6.7", "localhost"], ["127.1", "127.255.255.254"], ["0.0.0.0", "127.0.0.2"]] as const) {
+      expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.equal(null);
     }
     expect(syncPeerHostClash("128.0.0.1", on("127.0.0.1"), 2223)).to.equal(null);
     expect(syncPeerHostClash("::1", on("::2"), 2223)).to.equal(null);
@@ -104,7 +133,7 @@ describe("WingSyncConfigSchema", () => {
     expect(refused.success).to.equal(false);
     if (!refused.success) expect(refused.error.issues.map((i) => i.message)).to.deep.equal([syncPeerHostClash("127.0.0.1", { enabled: true, peerHost: "127.1", peerOscPort: 2223 }, 2223)]);
     expect(parse("localhost").success).to.equal(false);
-    expect(parse("127.0.0.2").success, "127/8 is this machine").to.equal(false);
+    expect(parse("127.0.0.2").success, "another loopback address: another console").to.equal(true);
     expect(parse("10.0.0.2").success).to.equal(true);
     // Nothing routed to B, or the bridge off: console B is not used, nothing to refuse.
     expect(parse("127.1", { bridgeDefaultConsole: "A" }).success).to.equal(true);
@@ -193,6 +222,13 @@ describe("WingConfigSchema", () => {
     it("rejects the console's own ports when the console runs on this machine", () => {
       expect(() => WingConfigSchema.parse({ host: "127.0.0.1", bridgeEnabled: true })).to.throw(/bridgeOscPort/);
       expect(WingConfigSchema.parse({ host: "127.0.0.1", bridgeEnabled: true, bridgeOscPort: 3223 }).bridgeOscPort).to.equal(3223);
+      // Any address of 127/8 is this machine (127.0.0.2 here), but not past a byte's range.
+      for (const local of ["127.0.0.2", "127.255.255.254", "localhost", "0.0.0.0"]) {
+        expect(() => WingConfigSchema.parse({ host: local, bridgeEnabled: true }), local).to.throw(/bridgeOscPort/);
+      }
+      for (const elsewhere of ["127.0.0.256", "127.999.1.1"]) {
+        expect(WingConfigSchema.safeParse({ host: elsewhere, bridgeEnabled: true }).error?.issues.map((i) => i.path[0]) ?? [], elsewhere).to.not.include("bridgeOscPort");
+      }
       // A console elsewhere on the network: the bridge takes the console's usual port, which is the point.
       expect(WingConfigSchema.parse({ host: "192.168.1.10", bridgeEnabled: true }).bridgeOscPort).to.equal(2223);
     });

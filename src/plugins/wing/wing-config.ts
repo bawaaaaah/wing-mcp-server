@@ -282,7 +282,12 @@ export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx)
 });
 export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 
-/** Stands for every spelling of this machine; not a possible hostname (it has a space). */
+/**
+ * Stands for 127.0.0.1 and its aliases (localhost, ::1) and the unspecified addresses (0.0.0.0, ::),
+ * which reach the same sockets; not a possible hostname (it has a space). Another address of 127/8
+ * (127.0.0.2) is this machine too, but another socket address: two consoles can listen on
+ * 127.0.0.1:p and 127.0.0.2:p at once (Linux), so canonicalHost keeps it as it is.
+ */
 const LOOPBACK = "<this machine>";
 
 /**
@@ -337,17 +342,23 @@ function canonicalHost(host: string): string {
     name = `${Math.floor(hi / 256)}.${hi % 256}.${Math.floor(lo / 256)}.${lo % 256}`;
   }
   name = legacyIPv4(name) ?? name;
-  // Every address of 127/8 reaches this machine, as do the unspecified ones (0.0.0.0, ::).
-  return LOCAL_HOSTS.has(name) || /^127\.\d+\.\d+\.\d+$/.test(name) ? LOOPBACK : name;
+  return LOCAL_HOSTS.has(name) ? LOOPBACK : name;
+}
+
+/** `host` reaches this machine: canonicalHost's LOOPBACK or any address of 127/8 (each octet 0..255). */
+function isThisMachine(host: string): boolean {
+  const name = canonicalHost(host);
+  return name === LOOPBACK || (net.isIPv4(name) && name.startsWith("127."));
 }
 
 /**
  * Sync enabled towards console A itself (peerHost:peerOscPort = host:oscPort): every write would be
  * pushed back as an operator move of the "other" console. Hosts are compared as canonicalHost reads
  * them: trimmed, case-insensitively, ignoring a trailing dot, an IPv6 or legacy IPv4 spelling
- * ("127.1", "0x7f.1", "::ffff:7f00:1", leading zeros ignored) as its address, and every spelling
- * of this machine (localhost, all of 127/8, ::1, and the unspecified 0.0.0.0 and ::) as one host; the ports must match too, so two simulators on one machine
- * (127.0.0.1:2223 and localhost:2224) are two consoles. Null when fine. `inUse` (the bridge routing
+ * ("127.1", "0x7f.1", "::ffff:7f00:1", leading zeros ignored) as its address, and 127.0.0.1
+ * with its aliases (localhost, ::1) and the unspecified 0.0.0.0 and :: as one host. Another address
+ * of 127/8 is another console (127.0.0.1:2223 and 127.0.0.2:2223 are two sockets), and the ports
+ * must match too, so two simulators on one machine (127.0.0.1:2223 and localhost:2224) are two consoles. Null when fine. `inUse` (the bridge routing
  * devices to console B) checks a peer that sync itself does not use (sync off).
  */
 export function syncPeerHostClash(
@@ -677,7 +688,7 @@ function refineBridge(
   if (config.bridgeOsc && config.bridgeNative && config.bridgeOscPort === config.bridgeNativePort) {
     issue("bridgeNativePort", "The bridge's OSC and native ports must differ.");
   }
-  const consoleIsLocal = canonicalHost(config.host) === LOOPBACK;
+  const consoleIsLocal = isThisMachine(config.host);
   if (!consoleIsLocal) return;
   const consolePorts = new Set([config.oscPort, config.discoveryPort, config.meterTcpPort]);
   if (config.bridgeOsc && consolePorts.has(config.bridgeOscPort)) {

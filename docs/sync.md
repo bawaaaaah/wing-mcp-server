@@ -31,7 +31,8 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   to B's strip *n* takes it away from `syncAll`'s own *n* -> *n* (a disabled entry does not).
 - **Validation.** `peerHost:peerOscPort` must not be console A's own `host:oscPort` while sync is on (hosts compared trimmed,
   case-insensitively, ignoring a trailing dot, with `localhost`, `127.0.0.1`, `::1`, `0.0.0.0` and
-  `::ffff:a.b.c.d` spellings as one machine, so two simulators on one machine need different ports), and a scope list (global or per strip) may not be empty: use `direction: "off"` or
+  `::ffff:a.b.c.d` spellings as one address, so two simulators on 127.0.0.1 need different ports;
+  another loopback address such as `127.0.0.2` is another console, even on the same port), and a scope list (global or per strip) may not be empty: use `direction: "off"` or
   `enabled: false` to stop a strip instead. These rules apply when saving, while sync is off too (an
   invalid edit is refused, never answered as saved). Turning sync off always works and is never
   validated: `{ "enabled": false }` alone, or `wing_sync_configure` with `enabled: false`, turns
