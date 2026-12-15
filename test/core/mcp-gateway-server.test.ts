@@ -245,7 +245,10 @@ describe("passkeyExtraOrigins", () => {
   it("npm run dev starts the server with NODE_ENV=development", async () => {
     const { readFile } = await import("node:fs/promises");
     const pkg = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
-    expect(pkg.scripts.dev).to.match(/NODE_ENV=development tsx watch src\/index\.ts/);
+    // Through scripts/dev-server.mjs, on every platform (see dev-script.test.ts).
+    expect(pkg.scripts.dev).to.include("node scripts/dev-server.mjs");
+    const wrapper = await readFile(new URL("../../scripts/dev-server.mjs", import.meta.url), "utf8");
+    expect(wrapper).to.match(/NODE_ENV: "development"/).and.match(/"watch", "src\/index\.ts"/);
   });
 
   it("adds MCP_PASSKEY_ORIGINS in every mode, trimmed, empty entries dropped", () => {
