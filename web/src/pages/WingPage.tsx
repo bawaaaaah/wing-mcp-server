@@ -48,7 +48,7 @@ import { LeaveGuard } from "../components/LeaveGuard.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
-const CONFIG_HINTS: JsonSchemaFieldHints = {
+export const CONFIG_HINTS: JsonSchemaFieldHints = {
   host: { label: "Console IP address", help: "The WING's address on the network. Use Discover above to find it." },
   oscPort: { label: "OSC port", help: "UDP control port. 2223 on every WING." },
   oscStrictSourcePort: {
@@ -85,12 +85,24 @@ const CONFIG_HINTS: JsonSchemaFieldHints = {
     help: "Bridged apps may not recall scenes or write /cfg while at least one strip is safe.",
     shownWith: "bridgeEnabled",
   },
-  bridgeNative: { label: "Bridge native apps (WING-Q)", help: "Not available yet.", shownWith: "bridgeEnabled" },
-  bridgeNativePort: { label: "Bridge native port", help: "Not used yet.", shownWith: "bridgeNative" },
-  bridgeDiscovery: { label: "Answer WING? discovery", help: "Not available yet.", shownWith: "bridgeEnabled" },
+  bridgeNative: {
+    label: "Bridge native apps (WING-Q, Co-Pilot, WING Edit)",
+    help: "Serves the console's own apps, all on one connection to the console. Live status on the Bridge tab.",
+    shownWith: "bridgeEnabled",
+  },
+  bridgeNativePort: {
+    label: "Bridge native port",
+    help: "TCP port native apps connect to: 2222, like the console. Pick another (e.g. 3222) when the console runs on this machine.",
+    shownWith: "bridgeNative",
+  },
+  bridgeDiscovery: { label: "Answer WING? discovery", help: "Native apps then list the bridge among the consoles they find (UDP, native port).", shownWith: "bridgeEnabled" },
   bridgeName: { label: "Bridge name", help: "Name apps see in discovery, 16 characters max. Empty: the console's name followed by -BR.", shownWith: "bridgeDiscovery" },
-  bridgeAdvertiseHost: { label: "Advertised address", help: "Address discovery announces (not used yet).", shownWith: "bridgeDiscovery" },
-  bridgeSerialMode: { label: "Serial number announced", help: "derived adds -BR to the console's; real repeats it (not used yet).", shownWith: "bridgeDiscovery" },
+  bridgeAdvertiseHost: { label: "Advertised address", help: "Address discovery replies announce. Empty: the interface facing each app.", shownWith: "bridgeDiscovery" },
+  bridgeSerialMode: {
+    label: "Serial number announced",
+    help: "derived (default) adds -BR to the console's, so apps keep the bridge and the console apart; real repeats it.",
+    shownWith: "bridgeDiscovery",
+  },
   bridgeDefaultConsole: {
     label: "Bridge table for unknown devices",
     help: "A: this console. B: the Sync tab's second console (its host must be set). Per device: the profiles on the Bridge tab.",
