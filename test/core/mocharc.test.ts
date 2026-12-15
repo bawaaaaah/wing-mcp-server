@@ -29,6 +29,44 @@ describe("mocha's settings", () => {
     expect(syncPeerHostClash("127.0.0.1", peer, 2223)).to.match(/must differ/);
   });
 
+  // Fable review of e919178..5d5afe7: .mocharc.cjs required mocha's internal run-option-metadata.cjs
+  // (not part of its API): a mocha that moves it would fail every run before any test.
+  describe("without mocha's internal list of options", () => {
+    const named = createRequire(import.meta.url)(path.join(root, "test", "setup", "files-named.cjs")) as {
+      filesNamed: (argv: string[], valued?: Set<string>) => boolean;
+      valuedOptions: (load?: () => unknown) => Set<string>;
+      FALLBACK_VALUED: readonly string[];
+    };
+
+    it("falls back on a copy of it, which matches mocha's own", () => {
+      const fallback = named.valuedOptions(() => {
+        throw new Error("Cannot find module 'mocha/lib/cli/run-option-metadata.cjs'");
+      });
+      expect([...fallback]).to.have.members([...named.FALLBACK_VALUED]);
+      expect([...named.valuedOptions(() => ({ types: {} }))]).to.have.members([...named.FALLBACK_VALUED]);
+      expect([...named.valuedOptions()]).to.have.members([...named.FALLBACK_VALUED]);
+      expect(named.filesNamed(["--grep", "x"], fallback)).to.equal(false);
+      expect(named.filesNamed(["-g", "x", "--reporter", "json"], fallback)).to.equal(false);
+      expect(named.filesNamed(["--grep", "x", "test/a.test.ts"], fallback)).to.equal(true);
+      expect(named.filesNamed(["--spec=test/a.test.ts"], fallback)).to.equal(true);
+    });
+
+    it(".mocharc.cjs still loads, the whole suite given when no file is named", () => {
+      const preload = path.join(root, "test", "core", "fixtures", "hide-mocha-metadata.cjs");
+      const out = execFileSync(
+        process.execPath,
+        [
+          "--require",
+          preload,
+          "-e",
+          `process.argv = [process.argv[0], "mocha", "--grep", "x"]; const rc = require(${JSON.stringify(path.join(root, ".mocharc.cjs"))}); console.log(JSON.stringify(rc.spec ?? null))`,
+        ],
+        { cwd: root, encoding: "utf8" },
+      );
+      expect(JSON.parse(out.trim())).to.deep.equal([path.join(root, "test", "**", "*.test.ts").split(path.sep).join("/")]);
+    });
+  });
+
   // Before, `npx mocha` with no file named looked for ./test/*.{js,cjs,mjs} (none), and a run from a
   // subfolder found neither the setup files nor the tests.
   describe("which tests a run takes", function () {
@@ -50,7 +88,7 @@ describe("mocha's settings", () => {
     });
 
     it("a file named, or a --grep's value: that file alone, not the suite added to it", () => {
-      expect(count(root, "test/core/mocharc.test.ts")).to.equal(4);
+      expect(count(root, "test/core/mocharc.test.ts")).to.equal(6);
       expect(count(root, "--grep", "which tests a run takes", "test/core/mocharc.test.ts")).to.equal(2);
     });
   });

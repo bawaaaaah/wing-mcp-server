@@ -4,31 +4,13 @@
 // identity, not the developer's own interfaces (machine-identity). Paths are absolute (from this
 // file's folder), so a run started from a subfolder finds them; globs take forward slashes only.
 const path = require("node:path");
-const { aliases, types } = require("mocha/lib/cli/run-option-metadata.cjs");
 
 const fromRoot = (...segments) => path.join(__dirname, ...segments).split(path.sep).join("/");
 
-/**
- * Whether the command line names test files itself (`mocha test/a.test.ts`, `--spec x`): mocha adds
- * a config's `spec` to those named, so the whole suite is given only when none is. Read with mocha's
- * own list of the options that take a value (`--grep x`: x is no file).
- */
-function filesNamed(argv) {
-  const valued = new Set();
-  for (const name of [...types.string, ...types.number, ...types.array]) {
-    valued.add(name);
-    for (const alias of aliases[name] ?? []) valued.add(alias);
-  }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--") return i + 1 < argv.length;
-    if (!arg.startsWith("-")) return true;
-    const name = arg.replace(/^-+/, "");
-    if (name === "spec" || name.startsWith("spec=")) return true;
-    if (!name.includes("=") && valued.has(name)) i++;
-  }
-  return false;
-}
+// Whether the command line names test files itself (`mocha test/a.test.ts`, `--grep x` names none):
+// read with mocha's own list of the options that take a value, or a copy of it when mocha's internal
+// file cannot be read (test/setup/files-named.cjs).
+const { filesNamed } = require(path.join(__dirname, "test", "setup", "files-named.cjs"));
 
 module.exports = {
   "node-option": ["import=tsx"],
