@@ -43,10 +43,16 @@ export interface ConfigConflict {
 /** The Config tab's draft, held across the tab, the page and a new sign-in (see DraftStore). */
 export const configDraftStore: DraftStore<ConfigDraft> = createDraftStore<ConfigDraft>("Config settings");
 
-/** Absent and undefined read as null: a setting not in the config is one at its default. */
-function same(a: unknown, b: unknown): boolean {
+/**
+ * Whether two values of a setting are the same: as JSON carries them (-0 is 0), absent and undefined
+ * read as null (a setting not in the config is one at its default). The server's PATCH compares with
+ * the very same rule (sameSettingValue, src/core/plugin.ts; test/web/config-edits.test.ts checks
+ * they agree): a value one side reads as unchanged is never a conflict to the other.
+ */
+export function sameSetting(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
+const same = sameSetting;
 
 function isLeaf(property: SchemaProperty | undefined): boolean {
   return property !== undefined && (Array.isArray(property.enum) || ["string", "number", "integer", "boolean"].includes(String(property.type)));

@@ -21,9 +21,11 @@ import {
   configPatchEdits,
   resolveConfigConflicts,
   saveConfigDraft,
+  sameSetting,
   type ConfigDraft,
   type ConfigPatchEdit,
 } from "../../web/src/pages/config-edits.js";
+import { sameSettingValue } from "../../src/core/plugin.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 const SCHEMA = {
@@ -130,6 +132,27 @@ describe("Config tab: a setting changed elsewhere since it was edited", () => {
     expect(resolveConfigConflicts(draft, now, "mine")).to.deep.equal({ host: { value: "10.0.0.9", base: "10.0.0.5" } });
     expect(resolveConfigConflicts(draft, now, "theirs")).to.equal(null);
     expect(resolveConfigConflicts({ ...draft, oscPort: { value: 3000, base: 2223 } }, now, "theirs")).to.deep.equal({ oscPort: { value: 3000, base: 2223 } });
+  });
+});
+
+describe("Config tab: one rule for \"unchanged\", page and server", () => {
+  // Before, the server compared with isDeepStrictEqual (-0 is not 0) and the page as JSON: a stored
+  // -0 was a conflict the page could never see nor settle.
+  it("the page and the server compare a setting's values alike (-0 and 0, absent and null)", () => {
+    const cases: [unknown, unknown][] = [
+      [-0, 0],
+      [0, 0],
+      [1, 1.0],
+      [undefined, null],
+      [null, ""],
+      ["a", "a"],
+      ["a", " a"],
+      [false, null],
+      [true, "true"],
+      [2223, "2223"],
+    ];
+    for (const [a, b] of cases) expect(sameSetting(a, b), `${String(a)} / ${String(b)}`).to.equal(sameSettingValue(a, b));
+    expect(sameSettingValue(-0, 0)).to.equal(true);
   });
 });
 

@@ -8,7 +8,7 @@ import type { OscArgument } from "osc";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { getEnvString } from "../../core/env.js";
-import { ConfigConflictError, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
+import { ConfigConflictError, sameSettingValue, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
 import { throttleMerge } from "../../core/throttle.js";
 import type { PluginToolCatalogue } from "../../core/tool-catalogue.js";
 import { registerWingHttpRoutes } from "./http-routes/index.js";
@@ -724,7 +724,8 @@ export class WingPlugin implements McpPlugin {
    * included, is that config's. Only the Config tab's own settings (configLeafSettings), each a
    * string, number or boolean, or null for its default. An edit with `expect` is refused, with the
    * whole change (ConfigConflictError, nothing saved), when its setting is no longer that value then
-   * (changed elsewhere since the client read it). The same checks and show-mode gates as setConfig
+   * (changed elsewhere since the client read it), unless it already holds the value asked for; values
+   * compared as JSON carries them (sameSettingValue). The same checks and show-mode gates as setConfig
    * (no confirm on this route either).
    */
   async patchConfig(edits: readonly ConfigLeafEdit[]): Promise<void> {
@@ -735,7 +736,9 @@ export class WingPlugin implements McpPlugin {
       edits.forEach((edit, i) => {
         if (edit.expect === undefined) return;
         const actual = fields[keys[i] as string] ?? null;
-        if (!isDeepStrictEqual(actual, edit.expect)) conflicts.push({ path: edit.path, expected: edit.expect, actual });
+        // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
+        if (sameSettingValue(actual, edit.expect) || sameSettingValue(actual, edit.value)) return;
+        conflicts.push({ path: edit.path, expected: edit.expect, actual });
       });
       if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
       edits.forEach((edit, i) => {

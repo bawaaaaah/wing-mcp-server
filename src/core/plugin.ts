@@ -43,12 +43,23 @@ export interface LiveTopic {
  * One setting set by PATCH /api/plugins/:id/config: its path from the config's root, its new value
  * (null: back to its default), and optionally `expect`, the value the client read there (null:
  * absent). With `expect`, the edit is refused (ConfigConflictError) if the setting is no longer that
- * when the change is applied: it changed elsewhere since, and would otherwise be overwritten unseen.
+ * when the change is applied: it changed elsewhere since, and would otherwise be overwritten unseen;
+ * unless it already holds `value` (a save sent again after its answer was lost: nothing to overwrite).
  */
 export interface ConfigLeafEdit {
   path: string[];
   value: unknown;
   expect?: unknown;
+}
+
+/**
+ * Whether two values of a setting are the same as a client sees them: as JSON carries them (-0 is 0;
+ * absent and undefined are null). PATCH's conflict check compares with this, as the dashboard does
+ * (web/src/pages/config-edits.ts, checked equal by test/web/config-edits.test.ts): a value one side
+ * reads as unchanged is never a conflict to the other.
+ */
+export function sameSettingValue(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 /** A setting whose value is not what the client expected (ConfigLeafEdit.expect). */

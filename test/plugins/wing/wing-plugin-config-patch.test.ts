@@ -146,6 +146,26 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  // A save whose answer was lost, sent again: the setting already holds what it asks for. Before,
+  // that was a conflict (actual "mine", expected the old value) the client could not explain.
+  it("an edit whose setting already holds the value asked for is no conflict (a save replayed)", async () => {
+    await withPlugin({ bridgeName: "mine" }, async ({ plugin, disk }) => {
+      await plugin.patchConfig([{ path: ["bridgeName"], value: "mine", expect: "start" }, { path: ["oscMirrorPort"], value: 7 }]);
+      expect(disk()).to.include({ bridgeName: "mine", oscMirrorPort: 7 });
+      // Back to its default, the default already in force.
+      await plugin.patchConfig([{ path: ["oscStrictSourcePort"], value: null, expect: true }]);
+    });
+  });
+
+  // JSON sends -0 as 0: compared with isDeepStrictEqual, a stored -0 was never what any client expected.
+  it("compares numbers as JSON carries them: a stored -0 is the 0 a client read", async () => {
+    await withPlugin({ oscMirrorPort: -0 }, async ({ plugin, disk }) => {
+      expect(Object.is((plugin.getConfig() as WingConfig).oscMirrorPort, -0), "the stored -0 kept").to.equal(true);
+      await plugin.patchConfig([{ path: ["oscMirrorPort"], value: 9000, expect: 0 }]);
+      expect(disk().oscMirrorPort).to.equal(9000);
+    });
+  });
+
   it("null puts a setting back to its default", async () => {
     await withPlugin({ oscMirrorPort: 9000, oscStrictSourcePort: true }, async ({ plugin, disk }) => {
       await plugin.patchConfig([{ path: ["oscMirrorPort"], value: null }, { path: ["oscStrictSourcePort"], value: null }]);
