@@ -138,6 +138,8 @@ type PatchTarget = { kind: "leaf"; key: string } | { kind: "boxMap"; value: Wing
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A preset's name, at most (the stored schema's bound on boxPresets' keys). */
+export const MAX_PRESET_NAME_LENGTH = 60;
 /** At most this many presets: one more is refused (a preset replaced, or deleted, is not one more). */
 export const MAX_BOX_PRESETS = 64;
 /**
@@ -180,6 +182,13 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
     // Stored in a plain object (the config, then its JSON): __proto__ would be its prototype, not a preset.
     if (preset === "__proto__") throw new WingValueError("boxPresets: a preset may not be named __proto__.");
     if (preset.trim() === "") throw new WingValueError("boxPresets: a preset's name may not be blank.");
+    // A new or replaced preset only: one stored before these checks can still be deleted by its name.
+    if (value !== null) {
+      if (preset !== preset.trim()) throw new WingValueError(`boxPresets: a preset's name may not start or end with a space ("${preset.trim()}", not "${preset}").`);
+      if (preset.length > MAX_PRESET_NAME_LENGTH) {
+        throw new WingValueError(`boxPresets: a preset's name is at most ${MAX_PRESET_NAME_LENGTH} characters (this one has ${preset.length}).`);
+      }
+    }
     return { kind: "boxPreset", name: preset, value: value === null ? null : boxMapValue(value, name) };
   }
   if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {

@@ -357,6 +357,22 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         expect(disk()).to.not.have.property("boxPresets");
       });
     });
+    // Fable review of e919178..5d5afe7: "A" and " A " were two presets, and a name of 61 to 64
+    // characters got the stored schema's "Invalid key in record".
+    it("a preset's name is at most 60 characters with no space around it, said plainly (400); a stored one can still be deleted", async () => {
+      await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk, writes }) => {
+        for (const name of [" A", "A ", "x".repeat(61), "x".repeat(64)]) {
+          const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", name], value: MAP, expect: null }]));
+          expect((err as ConfigPatchError).status, JSON.stringify(name)).to.equal(400);
+          expect((err as Error).message, JSON.stringify(name)).to.match(name.length > 60 ? /at most 60 characters/ : /space/);
+          expect((err as Error).message).to.not.match(/Invalid key/);
+        }
+        expect(writes()).to.equal(0);
+        await plugin.patchConfig([{ path: ["boxPresets", "x".repeat(60)], value: MAP, expect: null }]);
+        await plugin.patchConfig([{ path: ["boxPresets", " Old "], value: null, expect: MAP }]);
+        expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["x".repeat(60)]);
+      });
+    });
   });
 
   // A reset (null) whose answer was lost, sent again: the setting holds its default, what was asked.
