@@ -307,10 +307,13 @@ describe("WingConfigSchema", () => {
       expect(fields({ bridgeOscPort: 2222 })).to.deep.equal(["bridgeOscPort"]);
     });
 
-    it("rejects the same port for OSC and native, and an out-of-range port", () => {
+    // The OSC bridge is UDP, the native one TCP: one port number serves both. Only the WING? responder
+    // (discovery, UDP on the native port) takes the OSC bridge's UDP port. Before, refused either way.
+    it("rejects the same port for OSC and native only where both are UDP (discovery on), and an out-of-range port", () => {
       expect(() =>
-        WingConfigSchema.parse({ host: "192.168.1.10", bridgeEnabled: true, bridgeNative: true, bridgeOscPort: 3000, bridgeNativePort: 3000 }),
+        WingConfigSchema.parse({ host: "192.168.1.10", bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeOscPort: 3000, bridgeNativePort: 3000 }),
       ).to.throw(/bridgeNativePort/);
+      expect(WingConfigSchema.parse({ host: "192.168.1.10", bridgeEnabled: true, bridgeNative: true, bridgeOscPort: 3000, bridgeNativePort: 3000 }).bridgeNativePort).to.equal(3000);
       expect(() => WingConfigSchema.parse({ host: "192.168.1.10", bridgeOscPort: 0 })).to.throw();
     });
 

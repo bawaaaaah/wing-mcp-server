@@ -837,8 +837,10 @@ function refineBridge(
   ctx: z.RefinementCtx,
 ): void {
   const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
-  if (config.bridgeOsc && config.bridgeNative && config.bridgeOscPort === config.bridgeNativePort) {
-    issue("bridgeNativePort", "The bridge's OSC and native ports must differ.");
+  // The OSC bridge is UDP, the native one TCP: the same number is no clash, except with the native
+  // bridge's WING? responder (discovery), UDP on the native port.
+  if (config.bridgeOsc && config.bridgeNative && config.bridgeDiscovery && config.bridgeOscPort === config.bridgeNativePort) {
+    issue("bridgeNativePort", "With discovery on, the bridge's OSC and native ports must differ (both listen on UDP).");
   }
   const consoleIsLocal = isThisMachine(config.host);
   if (!consoleIsLocal) return;
