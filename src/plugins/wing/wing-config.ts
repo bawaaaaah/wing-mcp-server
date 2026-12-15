@@ -745,11 +745,16 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
     if (hostReset) {
       consoleAChanged = 'The saved console host was refused and reset to "" (not configured): sync was turned off; turn it back on from the Sync tab once the host is set.';
     } else if (!hostStored) {
-      consoleAChanged =
-        "The saved settings had no console host: WING_HOST's was taken, and sync was turned off, console B never having been confirmed with it; turn it back on from the Sync tab once the host is checked.";
+      consoleAChanged = accepted.host
+        ? "The saved settings had no console host: WING_HOST's was taken, and sync was turned off, console B never having been confirmed with it; turn it back on from the Sync tab once the host is checked."
+        : "The saved settings had no console host, and WING_HOST is not set: console A is not configured, and sync was turned off; turn it back on from the Sync tab once the host is set.";
     } else if (refused.includes("oscPort")) {
       consoleAChanged =
         "The saved console OSC port was refused and reset to its default: sync was turned off, console B never having been confirmed with that port; turn it back on from the Sync tab once the port is checked.";
+    } else if (!("oscPort" in rest) && config.oscPort !== WingConfigSchema.parse({ host: "" }).oscPort) {
+      // Valid as a whole, these settings would mean the default port; with a field refused, the
+      // missing ones are the environment's, and WING_OSC_PORT is another console A than B was confirmed with.
+      consoleAChanged = `The saved settings had no console OSC port: WING_OSC_PORT's (${config.oscPort}) was taken, and sync was turned off, console B never having been confirmed with that port; turn it back on from the Sync tab once the port is checked.`;
     }
     otherIssue =
       (refused.length > 0
@@ -776,14 +781,20 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   let cause = "";
   if (repaired && !WingConfigSchema.safeParse({ ...config, sync: repaired }).success) {
     // Still refused with sync off: the bridge routes devices to console B, and B is console A.
-    if (syncPeerHostClash(config.host, repaired, config.oscPort, true) || syncPeerBridgeClash({ ...config, sync: repaired }, true)) {
+    const isA = syncPeerHostClash(config.host, repaired, config.oscPort, true) !== null;
+    const bridgeClash = isA ? null : syncPeerBridgeClash({ ...config, sync: repaired }, true);
+    if (isA || bridgeClash) {
+      // Cleared rather than kept: devices routed to B would reach console A (A<->A), or the bridge
+      // itself, and nothing else in the saved settings tells which console B was meant to be.
       repaired = { ...repaired, peerHost: "" };
-      // On disk too: kept, the stored peerHost (console A's) would have the bridge's default B route
-      // to the old console A again once A's host is changed and the server restarted.
+      // Written back too, at the next save (keptOff): kept, the stored peerHost would have the
+      // bridge's B route to the old console A, or the bridge, again after a restart.
       if (isRecord(keptOff)) keptOff = { ...keptOff, peerHost: "" };
       cause =
-        " Console B (peerHost, peerOscPort) is console A itself, or the bridge's own port, while the bridge routes devices to console B:" +
-        " peerHost was cleared (in the saved settings too), so devices routed to B are refused until a second console is set.";
+        (isA
+          ? " Console B (peerHost, peerOscPort) is console A itself while the bridge routes devices to console B:"
+          : ` Console B is on this machine on a port the bridge itself listens on (${bridgeClash?.field ?? "peerOscPort"}) while the bridge routes devices to console B, so they would reach the bridge, not a console:`) +
+        " peerHost was cleared, and is saved cleared at the next save of any setting, so devices routed to B are refused until a second console is set.";
     }
     if (!WingConfigSchema.safeParse({ ...config, sync: repaired }).success) repaired = undefined;
   }

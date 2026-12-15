@@ -116,6 +116,43 @@ describe("parseStoredWingConfig: field-by-field repair", () => {
     expect(loaded.syncInvalid?.raw).to.deep.equal({ enabled: false, peerHost: "10.0.0.2" });
   });
 
+  it("turns sync off, durably, when stored settings without an OSC port take the environment's other one", () => {
+    // Another field refused, so the missing ones come from the environment: WING_OSC_PORT 2224, while
+    // console B was confirmed against the port these settings meant (the default, 2223).
+    const fallback = () => WingConfigSchema.parse({ host: "", oscPort: 2224 });
+    const loaded = parseStoredWingConfig({ host: "10.0.0.1", showMode: "x", sync: { enabled: true, peerHost: "10.0.0.2" } }, fallback)!;
+    expect(loaded.config).to.include({ host: "10.0.0.1", oscPort: 2224 });
+    expect(loaded.config.sync?.enabled).to.equal(false);
+    expect(loaded.syncIssue).to.match(/no console OSC port/).and.match(/WING_OSC_PORT/).and.match(/sync was turned off/);
+    expect(loaded.syncInvalid?.raw).to.deep.equal({ enabled: false, peerHost: "10.0.0.2" });
+    // The environment's port the default one: console A is the one B was confirmed with.
+    const same = parseStoredWingConfig({ host: "10.0.0.1", showMode: "x", sync: { enabled: true, peerHost: "10.0.0.2" } }, () => WingConfigSchema.parse({ host: "" }))!;
+    expect(same.config.sync?.enabled).to.equal(true);
+    expect(same.syncIssue).to.equal(null);
+  });
+
+  it("does not say WING_HOST's host was taken when WING_HOST is not set", () => {
+    const fallback = () => WingConfigSchema.parse({ host: "" });
+    const loaded = parseStoredWingConfig({ oscPort: 2223, sync: { enabled: true, peerHost: "10.0.0.2" } }, fallback)!;
+    expect(loaded.config.host).to.equal("");
+    expect(loaded.config.sync?.enabled).to.equal(false);
+    expect(loaded.syncIssue).to.match(/no console host/).and.match(/not configured/).and.not.match(/WING_HOST's was taken/);
+  });
+
+  it("does not claim the cleared console B was saved: nothing is written before the next save", () => {
+    const loaded = parseStoredWingConfig(bEqualsA)!;
+    expect(loaded.syncIssue).to.not.match(/in the saved settings too/);
+    expect(loaded.syncIssue).to.match(/next save/);
+    expect(loaded.syncIssue).to.match(/console A itself/);
+  });
+
+  it("says why console B is cleared when it is only the bridge's own port on this machine (not console A)", () => {
+    const stored = { host: "10.0.0.1", bridgeEnabled: true, bridgeOscPort: 3223, bridgeDefaultConsole: "B", sync: { enabled: true, peerHost: "127.0.0.2", peerOscPort: 3223 } };
+    const loaded = parseStoredWingConfig(stored)!;
+    expect(loaded.config.sync?.peerHost).to.equal("");
+    expect(loaded.syncIssue).to.match(/bridge itself listens on/).and.match(/would reach the bridge/).and.not.match(/console A itself/);
+  });
+
   it("leaves sync alone when the stored settings had no host but sync was off", () => {
     const fallback = () => WingConfigSchema.parse({ host: "10.0.0.9" });
     const loaded = parseStoredWingConfig({ oscPort: 2223, sync: { enabled: false, peerHost: "10.0.0.2" } }, fallback)!;
