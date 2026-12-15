@@ -67,6 +67,7 @@ import {
   configEditedSummary,
   configSaveErrorShown,
   configSaveInFlight,
+  configFieldsChanged,
   configSaveFieldProblems,
   configSaveReconnects,
   configShowModeReasons,
@@ -98,7 +99,7 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
   warmCacheOnConnect: { label: "Warm the cache on connect", help: "Reads the console's state as soon as it connects." },
   oscMirrorEnabled: { label: "Mirror OSC traffic", help: "Forwards every OSC message and meter packet to another host." },
   oscMirrorHost: { label: "Mirror host", shownWith: "oscMirrorEnabled" },
-  oscMirrorPort: { label: "Mirror port", shownWith: "oscMirrorEnabled", min: 0, max: 65535 },
+  oscMirrorPort: { label: "Mirror port", shownWith: "oscMirrorEnabled", min: 0, max: 65535, emptyMeans: "none" },
   showMode: {
     label: "Show mode",
     help: "Refuses any audible write (faders, mutes, sends, patch, scene recall…) unless the call confirms it. For running a show.",
@@ -398,6 +399,8 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   // form shows now (its last change, else what it mounted with).
   const [mounted, setMounted] = useState<ConfigFormMount>(() => ({ key: 0, current, value: configFormValue(current, draft) }));
   const formShows = useRef<Record<string, unknown> | null>(null);
+  // The settings edited since the last Save was refused (400): their errors are no longer shown.
+  const [corrected, setCorrected] = useState<ReadonlySet<string>>(() => new Set());
   if (mounted.current !== current) {
     const next = configFormOnNewConfig(mounted, current, formShows.current, configDraftStore.get(), fields);
     if (next.key !== mounted.key) formShows.current = null;
@@ -410,8 +413,14 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   }
   /** The form reads `value`: the draft follows; a setting typed back out of the draft shows what is in force. */
   function formChanged(value: Record<string, unknown>): void {
-    // A refused value is being corrected: the refusal no longer describes the form.
-    if (status.state === "error" && !status.conflict) held.dismiss();
+    // A refused value being corrected: its error goes (under its field and in the bar), the other
+    // settings' stay until they are corrected too; once none is left, the refusal is over. Any other
+    // error (a 502, no answer) no longer describes the form.
+    if (status.state === "error" && !status.conflict) {
+      const nowCorrected = new Set([...corrected, ...configFieldsChanged(formShows.current ?? mounted.value, value, fields)]);
+      if (configSaveFieldProblems(status, conflicts.length, fields, label, nowCorrected) === null) held.dismiss();
+      else setCorrected(nowCorrected);
+    }
     const next = configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields, configSaveInFlight(configDraftStore));
     if (configFormOutOfStep(value, current, next, fields)) setDraftAndRemount(next);
     else {
@@ -461,6 +470,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const [lastStatus, setLastStatus] = useState(status);
   if (lastStatus !== status) {
     setLastStatus(status);
+    setCorrected(new Set());
     if (status.state === "error") focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
   }
   // The sticky bar covers the bottom of the page: tell the browser how much, so a focused control
@@ -485,7 +495,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const isSaving = status.state === "saving";
   const blocked = isSaving || !held.dirty || conflicts.length > 0;
   // A 400: by setting, under its field, and in the bar in the form's own words (labels, not keys).
-  const problems = configSaveFieldProblems(status, conflicts.length, fields, label);
+  const problems = configSaveFieldProblems(status, conflicts.length, fields, label, corrected);
   const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
   const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
@@ -566,7 +576,8 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
         <div className="config-actions__line">
           {conflictShown ? (
             <p className="error" ref={errorRef} tabIndex={-1}>
-              Not saved: changed elsewhere meanwhile.{" "}
+              {/* On a phone, "Not saved. Show what changed": one line, the bar kept low (the note above says the rest). */}
+              Not saved<span className="config-actions__long">: changed elsewhere meanwhile</span>.{" "}
               <button
                 type="button"
                 className="link-button"

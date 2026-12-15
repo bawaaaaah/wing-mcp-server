@@ -126,3 +126,54 @@ export function presetNameChecked(typed: string): { name: string } | { problem: 
   if (name.length > PRESET_NAME_MAX) return { problem: `A preset's name is at most ${PRESET_NAME_MAX} characters (this one has ${name.length}).` };
   return { name };
 }
+
+/** A box of a map as the conflict note reads it: anything else in the map is skipped. */
+interface NamedBox {
+  range?: unknown;
+  device: string;
+  model?: unknown;
+  via?: unknown;
+  hub?: unknown;
+}
+
+const isNamedBox = (box: unknown): box is NamedBox => typeof box === "object" && box !== null && typeof (box as { device?: unknown }).device === "string";
+
+/** Each box of a map by its name: how the conflict note says it ("A 1-8, Midas DL8, on HUB4"), and as compared. */
+function boxesByName(map: unknown): Map<string, { said: string; key: string }> {
+  const out = new Map<string, { said: string; key: string }>();
+  if (map === null || typeof map !== "object") return out;
+  for (const [group, boxes] of Object.entries(map as Record<string, unknown>)) {
+    if (!Array.isArray(boxes)) continue;
+    for (const box of boxes as unknown[]) {
+      if (!isNamedBox(box)) continue;
+      const range: unknown[] = Array.isArray(box.range) ? (box.range as unknown[]) : [];
+      const parts = [`${group} ${String(range[0])}-${String(range[1])}`];
+      if (typeof box.model === "string" && box.model) parts.push(box.model);
+      const on = typeof box.via === "string" && box.via ? box.via : typeof box.hub === "string" ? box.hub : "";
+      if (on) parts.push(`on ${on}`);
+      out.set(box.device.trim(), { said: parts.join(", "), key: JSON.stringify([group, box]) });
+    }
+  }
+  return out;
+}
+
+/**
+ * What the Patch tab's conflict note lists, as the Config tab's does ("now X (it was Y); yours: Z"):
+ * each box (by name) the map saved elsewhere (`now`) holds otherwise than the map the rows came from
+ * (`base`), with what the rows have for it (`mine`). At most `max` lines; `more`: how many are left out.
+ */
+export function boxMapChanges(base: unknown, now: unknown, mine: unknown, max = 8): { lines: string[]; more: number } {
+  const was = boxesByName(base);
+  const is = boxesByName(now);
+  const yours = boxesByName(mine);
+  const lines: string[] = [];
+  for (const name of new Set([...was.keys(), ...is.keys()])) {
+    const before = was.get(name);
+    const after = is.get(name);
+    if (before?.key === after?.key) continue;
+    const label = name || "(unnamed box)";
+    const mineSaid = yours.get(name)?.said ?? "not in your boxes";
+    lines.push(`${label}: ${after ? `now ${after.said}` : "removed"} (${before ? `it was ${before.said}` : "new"}); yours: ${mineSaid}`);
+  }
+  return { lines: lines.slice(0, max), more: Math.max(0, lines.length - max) };
+}

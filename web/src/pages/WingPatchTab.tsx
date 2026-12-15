@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react
 import { useQueryClient } from "@tanstack/react-query";
 import {
   boxMapEdits,
+  boxMapChanges,
   boxSaveRefusal,
   clearSavedPatchDraft,
   ownPreset,
@@ -17,7 +18,7 @@ import {
 } from "./patch-draft.js";
 import { refusedSettingValues } from "./config-edits.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
-import { nestedOrder, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
+import { boxNameProblems, movedFirstPort, nestedOrder, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
 import { ApiError } from "../api/api-error.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { storeRefusedConfigValues, useLinkStatus, usePatchConfig, usePluginConfig } from "../api/queries.js";
@@ -230,8 +231,13 @@ function NumInput(props: { value: number; onCommit: (n: number) => void; min?: n
 }
 
 /** A text field that applies what was typed on blur or Enter (so a rename is one change, not one per letter). */
-function DraftText(props: { value: string; onCommit: (v: string) => void; label: string; invalid?: boolean; placeholder?: string; focusKey?: string; describedBy?: string }): JSX.Element {
-  const [draft, setDraft] = useState<string | null>(null);
+function DraftText(props: { value: string; onCommit: (v: string) => void; onDraft?: (text: string | null) => void; label: string; invalid?: boolean; placeholder?: string; focusKey?: string; describedBy?: string }): JSX.Element {
+  const [draft, setDraftState] = useState<string | null>(null);
+  // What is typed is told as it is typed (onDraft), for the checks that read it before it is committed.
+  const setDraft = (text: string | null): void => {
+    setDraftState(text);
+    props.onDraft?.(text);
+  };
   const commit = (): void => {
     if (draft !== null) {
       if (draft !== props.value) props.onCommit(draft);
@@ -311,6 +317,10 @@ export function WingPatchTab(): JSX.Element {
   const [picked, setPicked] = useState("");
   const [presetNote, setPresetNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [boxesNote, setBoxesNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  // A first port moved where the box's channels could not fit: what was done instead, under its row.
+  // The name being typed in a box's field (committed when the field is left): what the name checks read.
+  const [typingName, setTypingName] = useState<{ id: number; text: string } | null>(null);
+  const [portNote, setPortNote] = useState<{ id: number; text: string } | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const [models, setModels] = useState<ModelInfo[]>([]);
@@ -574,10 +584,9 @@ export function WingPatchTab(): JSX.Element {
   }
   const counts = new Map<string, number>();
   for (const r of rows) if (r.device.trim()) counts.set(r.device.trim(), (counts.get(r.device.trim()) ?? 0) + 1);
-  for (const r of rows) {
-    const n = counts.get(r.device.trim()) ?? 0;
-    if (r.device.trim() && n > 1) addProblem(`The name "${r.device.trim()}" is used by ${n} boxes: give each its own name.`, r);
-  }
+  // The names as typed (the field being typed in included): see boxNameProblems.
+  const nameProblems = boxNameProblems(rows, typingName);
+  for (const p of nameProblems) problems.push(p);
   for (const r of rows) if (r.via && !counts.has(r.via)) addProblem(`${r.device || "A box"} is plugged into "${r.via}", which is not in the list.`, r);
   const groupOfHost = (name: string): string | undefined => rows.find((h) => h.device.trim() === name)?.group;
   for (const r of rows) {
@@ -587,8 +596,8 @@ export function WingPatchTab(): JSX.Element {
       addProblem(`${r.device || "A mixer"}: the played ports must be an ascending range of at most 16, within the ${r.feedGroup || groupOfHost(r.via) || r.group} group's ${feedLimit} ports.`, r);
   }
   for (const r of rows) {
-    if (!r.device.trim()) addProblem("A box has no name: give it one.", r);
-    else if (!plays(r) && (r.first > r.last || r.last > limitOf(r.group)))
+    if (!r.device.trim()) continue; // said by boxNameProblems
+    if (!plays(r) && (r.first > r.last || r.last > limitOf(r.group)))
       addProblem(`${r.device}: the range ${r.first}-${r.last} must ascend and stay within the ${limitOf(r.group)} ports of group ${r.group}.`, r);
   }
   for (const r of rows) {
@@ -698,6 +707,8 @@ export function WingPatchTab(): JSX.Element {
         pendingFocus.current = "boxes-note";
       });
   };
+  // What changed elsewhere, box by box, with what the rows have: "Use the new values" is an informed choice.
+  const mapChanges = mapConflict ? boxMapChanges(source?.base, saved, current) : { lines: [], more: 0 };
   const saveBlockedBy = invalid
     ? `Fix the ${problems.length === 1 ? "problem" : `${problems.length} problems`} shown on the boxes and below first.`
     : !dirty
@@ -712,7 +723,7 @@ export function WingPatchTab(): JSX.Element {
     if (!(r.feedTouched || r.orig?.feed)) return "default ports";
     return `${r.feedGroup || groupOfHost(r.via) || r.group} ${r.feedFirst}-${r.feedLast}`;
   };
-  const nameTaken = (r: BoxRow): boolean => (counts.get(r.device.trim()) ?? 0) > 1;
+  const nameTaken = (r: BoxRow): boolean => nameProblems.some((p) => p.id === r.id);
 
   function boxSettings(r: BoxRow, i: number, label: string): JSX.Element {
     const spec = specOf(r);
@@ -802,7 +813,11 @@ export function WingPatchTab(): JSX.Element {
                 disabled={spec?.fixedStart !== undefined}
                 label={`First port of ${label}`}
                 title={spec?.fixedStart !== undefined ? `A ${spec.label} always starts at ${spec.fixedStart}` : undefined}
-                onCommit={(n) => patch(i, { first: n })}
+                onCommit={(n) => {
+                  const moved = movedFirstPort(r, n, limitOf(r.group));
+                  patch(i, { first: moved.first, last: moved.last });
+                  setPortNote(moved.note === null ? null : { id: r.id, text: moved.note });
+                }}
               />
             </label>
             <label className="patch-field">
@@ -817,6 +832,11 @@ export function WingPatchTab(): JSX.Element {
                 onCommit={(n) => patch(i, { last: r.first + Math.max(1, n) - 1 })}
               />
             </label>
+            {portNote?.id === r.id && (
+              <p className="card-hint patch-port-note" role="status">
+                {portNote.text}
+              </p>
+            )}
           </>
         )}
         <label className="patch-check" style={{ alignSelf: "end", paddingBottom: "0.45rem" }} title="Untick to keep this box in the map but leave its page out of the PDF">
@@ -976,6 +996,14 @@ export function WingPatchTab(): JSX.Element {
             <p>
               <strong>Not saved: the box map was changed elsewhere</strong> (another tab, a tool) since these boxes were loaded. Keep your boxes over it, or take it instead.
             </p>
+            {mapChanges.lines.length > 0 && (
+              <ul>
+                {mapChanges.lines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+                {mapChanges.more > 0 && <li>and {mapChanges.more} more</li>}
+              </ul>
+            )}
             <div className="config-conflict__actions">
               <button type="button" onClick={() => settleMapConflict("mine")}>
                 Keep my edits
@@ -1105,7 +1133,7 @@ export function WingPatchTab(): JSX.Element {
                     </span>
                     <label className="patch-field patch-box__name">
                       <span className="patch-field__label">Name</span>
-                      <DraftText value={r.device} onCommit={(v) => patch(i, { device: v })} label={`Name of ${label}`} invalid={!r.device.trim() || nameTaken(r)} placeholder="e.g. Stage left" focusKey={`${r.id}:name`} describedBy={problems.some((x) => x.id === r.id) ? `patch-err-${r.id}` : undefined} />
+                      <DraftText value={r.device} onCommit={(v) => patch(i, { device: v })} onDraft={(text) => setTypingName(text === null ? null : { id: r.id, text })} label={`Name of ${label}`} invalid={nameTaken(r)} placeholder="e.g. Stage left" focusKey={`${r.id}:name`} describedBy={problems.some((x) => x.id === r.id) ? `patch-err-${r.id}` : undefined} />
                     </label>
                     <label className="patch-field patch-box__model">
                       <span className="patch-field__label">

@@ -120,10 +120,19 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
   );
 }
 
-/** `await confirm({...})` resolves true when the operator confirmed. Falls back to window.confirm outside the provider. */
+/**
+ * `await confirm({...})` resolves true when the operator confirmed. Outside a ConfirmProvider (a bug:
+ * Layout holds one for every page) nothing is asked and nothing confirmed: false, and the error logged.
+ * Never window.confirm: the browser's own box names no action and cannot be styled or tested.
+ */
 export function useConfirm(): Confirm {
   const confirm = useContext(ConfirmContext);
-  return confirm ?? ((options) => Promise.resolve(window.confirm(options.title)));
+  return confirm ?? unconfirmed;
+}
+
+function unconfirmed(options: ConfirmOptions): Promise<boolean> {
+  console.error(`ConfirmDialog: "${options.title}" asked outside a ConfirmProvider; answered no.`);
+  return Promise.resolve(false);
 }
 
 /**

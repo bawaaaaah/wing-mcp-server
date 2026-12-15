@@ -74,3 +74,40 @@ export function withoutBox(rows: BoxRow[], id: number): { next: BoxRow[]; remove
   const next = nestedOrder(rows.filter((x) => x !== removed).map((x) => (kids.includes(x) ? { ...x, via: "" } : x)));
   return { next, removed, index };
 }
+
+/**
+ * A box's range once its first port is set to `first`: as many channels as before, moved; when they
+ * would go past the group's last port (`limit`), the range ends there, its first port as close to the
+ * one asked as fits, and `note` says so. (Before, the channels shrank to what was left between the new
+ * first port and the old last one: an 8-channel box set to start at 17 became 17-17.)
+ */
+export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, first: number, limit: number): { first: number; last: number; note: string | null } {
+  const length = Math.min(Math.max(1, r.last - r.first + 1), Math.max(1, limit));
+  const asked = Math.max(1, Math.round(first));
+  if (asked + length - 1 <= limit) return { first: asked, last: asked + length - 1, note: null };
+  const start = Math.max(1, limit - length + 1);
+  return {
+    first: start,
+    last: start + length - 1,
+    note: `${length} channels from port ${asked} would go past port ${limit}, the last of ${r.group}: the box starts at ${start} (${r.group} ${start}-${start + length - 1}).`,
+  };
+}
+
+/**
+ * The problems of the boxes' names: none, or one used twice. Read with the name being typed in a row
+ * (`typing`, not committed until the field is left) in place of its saved one: "A box has no name"
+ * goes as soon as one is typed, and Save boxes is offered then, not only once the field is left.
+ */
+export function boxNameProblems(rows: readonly BoxRow[], typing: { id: number; text: string } | null = null): { text: string; id: number }[] {
+  const nameOf = (r: BoxRow): string => (typing !== null && typing.id === r.id ? typing.text : r.device).trim();
+  const counts = new Map<string, number>();
+  for (const r of rows) if (nameOf(r)) counts.set(nameOf(r), (counts.get(nameOf(r)) ?? 0) + 1);
+  const problems: { text: string; id: number }[] = [];
+  for (const r of rows) {
+    const name = nameOf(r);
+    const n = counts.get(name) ?? 0;
+    if (!name) problems.push({ text: "A box has no name: give it one.", id: r.id });
+    else if (n > 1) problems.push({ text: `The name "${name}" is used by ${n} boxes: give each its own name.`, id: r.id });
+  }
+  return problems;
+}

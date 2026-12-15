@@ -256,9 +256,24 @@ export function configSaveFieldProblems(
   listed: number,
   fields: readonly string[],
   labelOf: (key: string) => string,
+  corrected: ReadonlySet<string> = new Set(),
 ): { text: string; byField: Record<string, string> } | null {
   if (status.state !== "error" || status.conflict || status.httpStatus !== 400 || !configSaveErrorShown(status, listed)) return null;
-  return configSaveProblems(status.message, fields, labelOf);
+  // The settings edited since (`corrected`) are out: the others' errors stay, under their fields too.
+  const left = status.message
+    .split(/;\s+/)
+    .filter((part) => {
+      const key = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:/.exec(part.trim())?.[1];
+      return key === undefined || !corrected.has(key);
+    })
+    .join("; ");
+  if (left.trim() === "") return null;
+  return configSaveProblems(left, fields, labelOf);
+}
+
+/** The settings whose value differs between two values of the form (`before`, `after`). */
+export function configFieldsChanged(before: Values, after: Values, fields: readonly string[]): string[] {
+  return fields.filter((key) => !same(before[key], after[key]));
 }
 
 /**

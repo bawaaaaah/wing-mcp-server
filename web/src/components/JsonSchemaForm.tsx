@@ -14,7 +14,11 @@ interface JsonSchemaProperty {
  * How a field is presented, by key path ("a.b"): a label, a line of help under it, and the key path
  * of a checkbox it only matters with — hidden (its value kept as is) while that box is unticked.
  */
-export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string; min?: number; max?: number }>;
+/**
+ * A field's hints. `emptyMeans`: what an empty number field stands for, said in place of "Empty: the
+ * default, N." where N is no value in the operator's terms (a port of 0 is none).
+ */
+export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string; min?: number; max?: number; emptyMeans?: string }>;
 
 interface JsonSchemaFormProps {
   schema: { properties?: Record<string, JsonSchemaProperty> } | undefined;
@@ -138,7 +142,7 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
     if (hint?.shownWith && !getFieldValue(hint.shownWith.split("."))) return null;
     const label = hint?.label ?? propSchema.title ?? humanizeKey(key);
     const isNumber = propSchema.type === "number" || propSchema.type === "integer";
-    const defaultNote = isNumber && (typeof propSchema.default === "number") ? `Empty: the default, ${propSchema.default}.` : null;
+    const defaultNote = !isNumber ? null : hint?.emptyMeans !== undefined ? `Empty: ${hint.emptyMeans}.` : typeof propSchema.default === "number" ? `Empty: the default, ${propSchema.default}.` : null;
     const help = [hint?.help ?? propSchema.description, defaultNote].filter(Boolean).join(" ");
     const inputId = `${idBase}-${fieldId}`;
     const helpId = `${inputId}-help`;
@@ -218,7 +222,10 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
     if (propSchema.type === "boolean") {
       return (
         <div key={fieldId} className={`${fieldClass} json-schema-form__field--checkbox`}>
-          <input {...common} type="checkbox" checked={Boolean(currentValue ?? propSchema.default)} onChange={(event) => updateField(path, event.target.checked)} />
+          {/* A label of its own around the box: its touch target (styles.css: 44px on a touch screen), the box drawn as before. */}
+          <label className="json-schema-form__check-hit">
+            <input {...common} type="checkbox" checked={Boolean(currentValue ?? propSchema.default)} onChange={(event) => updateField(path, event.target.checked)} />
+          </label>
           <span>
             <label htmlFor={inputId} className="json-schema-form__label">
               {label}

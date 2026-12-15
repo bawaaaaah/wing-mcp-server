@@ -2102,6 +2102,11 @@ label.json-schema-form__field--checkbox {
   margin-top: 0.2rem;
 }
 
+.json-schema-form__check-hit {
+  display: inline-flex;
+  flex: none;
+}
+
 .json-schema-form__field--checkbox > span {
   display: flex;
   flex-direction: column;
@@ -4379,6 +4384,14 @@ label.json-schema-form__field--checkbox {
     gap: 0.5rem;
   }
 
+  /* A form's checkbox stays its size; the label around it alone grows to a 44px square to tap
+     (negative margins: the row keeps its layout). */
+  .json-schema-form__check-hit {
+    min-width: 44px;
+    justify-content: center;
+    margin: calc((1.375rem - 44px) / 2);
+  }
+
   input[type="range"] {
     -webkit-appearance: none;
     appearance: none;
@@ -6016,6 +6029,14 @@ html {
 .config-actions button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+/* A phone: the bar says a conflict in one short line ("Not saved. Show what changed"), the note above
+   it saying the rest, so the sticky bar does not cover a third of the screen. */
+@media (max-width: 600px) {
+  .config-actions__long {
+    display: none;
+  }
 }
 
 /* A config-conflict note or a refused value focused from the bar: visible where it lands. */

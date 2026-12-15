@@ -1,4 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
+import { useConfirm } from "../components/ConfirmDialog.js";
 import {
   useToolCatalogue,
   useUpdateToolVisibility,
@@ -77,6 +78,7 @@ function approxTokens(bytes: number): number {
 export function ToolsPage(): JSX.Element {
   const query = useToolCatalogue();
   const mutation = useUpdateToolVisibility();
+  const confirm = useConfirm();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
@@ -121,10 +123,16 @@ export function ToolsPage(): JSX.Element {
     setDraft((prev) => mutate(prev ?? draftFromResponse(data as ToolCatalogueResponse)));
   }
 
-  function selectProfile(profileId: string): void {
+  async function selectProfile(profileId: string): Promise<void> {
     const current = effectiveDraft as Draft;
     if (current.enable.size > 0 || current.disable.size > 0) {
-      if (!window.confirm("Changing the profile clears your group/tool overrides. Continue?")) return;
+      const ok = await confirm({
+        title: "Change the profile?",
+        message: <p>Changing the profile clears your group and tool overrides.</p>,
+        confirmLabel: "Change profile",
+        danger: true,
+      });
+      if (!ok) return;
     }
     setDraft({ profile: profileId, enable: new Set(), disable: new Set() });
   }
@@ -233,7 +241,7 @@ export function ToolsPage(): JSX.Element {
               type="button"
               className={"tools-profiles__button" + (effectiveDraft.profile === profile.id ? " tools-profiles__button--active" : "")}
               title={profile.description}
-              onClick={() => selectProfile(profile.id)}
+              onClick={() => void selectProfile(profile.id)}
             >
               {profile.label}
             </button>

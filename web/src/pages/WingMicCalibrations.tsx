@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent, type JSX } from "react";
+import { useConfirm } from "../components/ConfirmDialog.js";
 import {
   useDeleteMicCalibration,
   useMicCalibration,
@@ -39,6 +40,7 @@ function toBase64(buffer: ArrayBuffer): string {
 export function MeasurementMics({ onSaved, onDeleted }: { onSaved: (name: string, renamedFrom?: string) => void; onDeleted: (name: string) => void }): JSX.Element {
   const mics = useMicCalibrations();
   const remove = useDeleteMicCalibration();
+  const confirm = useConfirm();
   /** null = not editing, "" = adding a new mic, else the name of the mic being edited. */
   const [editing, setEditing] = useState<string | null>(null);
   const existing = useMicCalibration(editing ? editing : null);
@@ -74,11 +76,11 @@ export function MeasurementMics({ onSaved, onDeleted }: { onSaved: (name: string
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm(`Delete the mic "${mic.name}" and its calibration?`)) {
-                        remove.mutate(mic.name, { onSuccess: () => onDeleted(mic.name) });
-                      }
-                    }}
+                    onClick={() =>
+                      void confirm({ title: `Delete the mic “${mic.name}”?`, message: <p>Its calibration is deleted with it.</p>, confirmLabel: "Delete", danger: true }).then((ok) => {
+                        if (ok) remove.mutate(mic.name, { onSuccess: () => onDeleted(mic.name) });
+                      })
+                    }
                     disabled={editing !== null || remove.isPending}
                   >
                     Delete

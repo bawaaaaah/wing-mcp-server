@@ -1,4 +1,5 @@
 import type { JSX } from "react";
+import { useConfirm } from "./ConfirmDialog.js";
 import { useOAuthClients, useRevokeOAuthClient, type OAuthClientSummary } from "../api/queries.js";
 
 function formatDate(iso: string | null): string {
@@ -13,11 +14,17 @@ function formatDate(iso: string | null): string {
 export function OAuthClientsCard(): JSX.Element {
   const clientsQuery = useOAuthClients();
   const revoke = useRevokeOAuthClient();
+  const confirm = useConfirm();
 
-  function handleRevoke(client: OAuthClientSummary): void {
+  async function handleRevoke(client: OAuthClientSummary): Promise<void> {
     const label = client.clientName ?? client.clientId;
-    if (!window.confirm(`Revoke "${label}"? It loses access to /mcp at once and has to be approved again.`)) return;
-    revoke.mutate(client.clientId);
+    const ok = await confirm({
+      title: `Revoke “${label}”?`,
+      message: <p>It loses access to /mcp at once and has to be approved again.</p>,
+      confirmLabel: "Revoke",
+      danger: true,
+    });
+    if (ok) revoke.mutate(client.clientId);
   }
 
   return (
@@ -63,7 +70,7 @@ export function OAuthClientsCard(): JSX.Element {
                       type="button"
                       className="copy-button"
                       disabled={revoke.isPending}
-                      onClick={() => handleRevoke(client)}
+                      onClick={() => void handleRevoke(client)}
                     >
                       Revoke
                     </button>
