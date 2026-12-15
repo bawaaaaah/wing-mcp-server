@@ -60,6 +60,44 @@ describe("parseStoredWingConfig: the repaired config is valid", () => {
   });
 });
 
+describe("parseStoredWingConfig: field-by-field repair", () => {
+  it("keeps a valid stored host that clashed only with a fallback field the stored settings replace", () => {
+    // The env's bridge OSC port (2223) is console A's own port on this machine; the stored one (3223) is not.
+    const fallback = () => WingConfigSchema.parse({ host: "", bridgeEnabled: true, bridgeOscPort: 2223 });
+    const stored = {
+      host: "127.0.0.1",
+      oscPort: 2223,
+      showMode: "x",
+      bridgeEnabled: true,
+      bridgeOscPort: 3223,
+      sync: { enabled: true, peerHost: "10.0.0.2" },
+    };
+    const loaded = parseStoredWingConfig(stored, fallback)!;
+    expect(loaded.config).to.include({ host: "127.0.0.1", oscPort: 2223, bridgeOscPort: 3223, showMode: false });
+    expect(loaded.otherIssue).to.match(/reset to their default: showMode \(/).and.not.match(/WING_HOST/);
+    expect(loaded.config.sync?.enabled, "console A kept: sync as stored").to.equal(true);
+    expect(loaded.syncIssue).to.equal(null);
+  });
+
+  it("keeps the WING_HOST fallback for stored settings with no host at all", () => {
+    const fallback = () => WingConfigSchema.parse({ host: "10.0.0.9" });
+    const loaded = parseStoredWingConfig({ showMode: "x", sync: { enabled: false, peerHost: "10.0.0.2" } }, fallback)!;
+    expect(loaded.config.host).to.equal("10.0.0.9");
+    expect(loaded.otherIssue).to.match(/showMode/).and.not.match(/WING_HOST/);
+    expect(loaded.syncIssue).to.equal(null);
+  });
+
+  it("does not say \"(none)\" when every stored field was kept", () => {
+    // Refused with the schema's defaults (bridge OSC port 2223 = console A's port, local) but valid
+    // over the env's (bridge OSC port 3223): nothing stored was reset.
+    const fallback = () => WingConfigSchema.parse({ host: "", bridgeOscPort: 3223 });
+    const loaded = parseStoredWingConfig({ host: "127.0.0.1", oscPort: 2223, bridgeEnabled: true }, fallback)!;
+    expect(loaded.config).to.include({ host: "127.0.0.1", bridgeOscPort: 3223 });
+    expect(loaded.otherIssue).to.not.match(/\(none\)/);
+    expect(loaded.otherIssue).to.match(/every saved field was kept/);
+  });
+});
+
 describe("WingPlugin: saves after a boot repair", () => {
   let plugin: WingPlugin | null = null;
   afterEach(async () => {

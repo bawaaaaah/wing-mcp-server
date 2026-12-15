@@ -594,18 +594,34 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
     const base = typeof fallback === "function" ? fallback() : fallback;
     // Except the console's host: a stored one refused goes back to "" (not configured), never to
     // WING_HOST, which would connect to (and sync with) a console nobody chose in these settings.
-    let accepted: Record<string, unknown> = { ...(base ?? WingConfigSchema.parse({ host: "" })), host: "" };
+    // Stored settings without a host at all take WING_HOST's, as any other missing field its default.
+    const hostStored = "host" in rest;
+    let accepted: Record<string, unknown> = { ...(base ?? WingConfigSchema.parse({ host: "" })) };
+    if (hostStored) accepted.host = "";
     delete accepted.sync;
-    const refused: string[] = [];
-    for (const [field, value] of Object.entries(rest)) {
-      const candidate = { ...accepted, [field]: value };
-      if (WingConfigSchema.safeParse(candidate).success) accepted = candidate;
-      else refused.push(field);
+    // To a fixed point: a field refused against a fallback value that a later stored field replaces
+    // (the stored host on this machine against the env's bridge port, the stored port coming after)
+    // is judged again once the others are in, so it is only reset when refused on its own.
+    let pending = Object.entries(rest);
+    for (let progress = true; progress && pending.length > 0; ) {
+      progress = false;
+      const stillRefused: [string, unknown][] = [];
+      for (const [field, value] of pending) {
+        const candidate = { ...accepted, [field]: value };
+        if (WingConfigSchema.safeParse(candidate).success) {
+          accepted = candidate;
+          progress = true;
+        } else stillRefused.push([field, value]);
+      }
+      pending = stillRefused;
     }
+    const refused = pending.map(([field]) => field);
     config = WingConfigSchema.parse(accepted);
-    hostReset = refused.includes("host") || !("host" in rest);
+    hostReset = refused.includes("host");
     otherIssue =
-      `Saved settings refused and reset to their default: ${refused.join(", ") || "(none)"} (${describeIssues(withoutSync.error.issues)}).` +
+      (refused.length > 0
+        ? `Saved settings refused and reset to their default: ${refused.join(", ")} (${describeIssues(withoutSync.error.issues)}).`
+        : `Saved settings refused as a whole (${describeIssues(withoutSync.error.issues)}): every saved field was kept, the missing ones taken from the environment's defaults.`) +
       (hostReset ? ' The console\'s host was reset to "" (not configured), not to WING_HOST.' : "");
   }
   if (rawSync === undefined) return { config, syncIssue: null, otherIssue };

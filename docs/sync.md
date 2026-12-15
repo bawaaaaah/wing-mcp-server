@@ -59,7 +59,9 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   field that still parses is kept, each refused one reset to its default, a loud error logged
   (`PERSISTED CONFIG PARTLY INVALID`), and nothing written until the next save, which stores what
   was kept. Losing a couple of fields beats losing a whole rig's settings. A refused console `host`
-  goes back to `""` (not configured), never to `WING_HOST`, and sync is turned off (shown in
+  goes back to `""` (not configured), never to `WING_HOST` (stored settings with no `host` at all
+  take `WING_HOST`, as any missing field takes its default; a field refused only against a default
+  that another stored field replaces is kept), and sync is turned off (shown in
   `configIssue`: "sync was turned off; turn it back on from the Sync tab once the host is set"). The
   off is durable: the section is written back with `enabled: false` by the next save, so setting a
   host does not turn sync back on, at once or at the next restart; it must not start syncing with a
