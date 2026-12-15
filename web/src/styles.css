@@ -3368,6 +3368,11 @@ label.json-schema-form__field--checkbox {
 }
 
 .console-banner__link {
+  display: inline-flex;
+  align-items: center;
+  /* A finger's target, like the Retry button beside it. */
+  min-height: 44px;
+  padding-inline: 0.25rem;
   font-size: 0.9rem;
 }
 
@@ -5385,9 +5390,13 @@ html {
     flex-wrap: nowrap;
   }
 
+  /* The summary sits on the buttons' middle line, a little apart from the last one. */
   .sync-bar__line {
     flex: 1 1 0;
     align-self: center;
+    display: flex;
+    align-items: center;
+    padding-inline-start: 0.4rem;
   }
 
   .sync-bar__line > p {
