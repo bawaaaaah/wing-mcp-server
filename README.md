@@ -175,7 +175,10 @@ npm start
 npm test
 ```
 
-Mocha, run against an in-process mock console — no hardware needed.
+Mocha, run against an in-process mock console — no hardware needed. Some tests stand for a second
+device with another loopback address (`127.0.0.2`, `127.0.0.3`...): Linux answers on all of 127/8,
+macOS only on `127.0.0.1` until each is aliased, e.g. `sudo ifconfig lo0 alias 127.0.0.2` (gone at
+the next reboot).
 
 ```bash
 npm run lint             # add -- --fix to apply the autofixable rules

@@ -285,8 +285,8 @@ export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 /**
  * Stands for 127.0.0.1 and its aliases (localhost, ::1) and the unspecified addresses (0.0.0.0, ::),
  * which reach the same sockets; not a possible hostname (it has a space). Another address of 127/8
- * (127.0.0.2) is this machine too, but another socket address: two consoles can listen on
- * 127.0.0.1:p and 127.0.0.2:p at once (Linux), so canonicalHost keeps it as it is.
+ * (127.0.0.2) is kept as it is by canonicalHost, but isThisMachine takes it as this machine, and the
+ * console comparisons go by isThisMachine (see syncPeerHostClash).
  */
 const LOOPBACK = "<this machine>";
 
@@ -355,11 +355,12 @@ function isThisMachine(host: string): boolean {
  * Sync enabled towards console A itself (peerHost:peerOscPort = host:oscPort): every write would be
  * pushed back as an operator move of the "other" console. Hosts are compared as canonicalHost reads
  * them: trimmed, case-insensitively, ignoring a trailing dot, an IPv6 or legacy IPv4 spelling
- * ("127.1", "0x7f.1", "::ffff:7f00:1", leading zeros ignored) as its address, and 127.0.0.1
- * with its aliases (localhost, ::1) and the unspecified 0.0.0.0 and :: as one host. Another address
- * of 127/8 is another console (127.0.0.1:2223 and 127.0.0.2:2223 are two sockets), and the ports
- * must match too, so two simulators on one machine (127.0.0.1:2223 and localhost:2224) are two consoles. Null when fine. `inUse` (the bridge routing
- * devices to console B) checks a peer that sync itself does not use (sync off).
+ * ("127.1", "0x7f.1", "::ffff:7f00:1", leading zeros ignored) as its address; every address of this
+ * machine (all of 127/8, localhost, ::1, and the unspecified 0.0.0.0 and ::) is one host. Two
+ * sockets on 127.0.0.1:p and 127.0.0.2:p can coexist (Linux), but a simulator or relay bound to the
+ * wildcard answers on both: refused (fail closed). The ports must match too, so two simulators on
+ * one machine (127.0.0.1:2223 and localhost:2224) are two consoles. Null when fine. `inUse` (the
+ * bridge routing devices to console B) checks a peer that sync itself does not use (sync off).
  */
 export function syncPeerHostClash(
   host: string,
@@ -369,8 +370,41 @@ export function syncPeerHostClash(
 ): string | null {
   if (!sync || !(sync.enabled || inUse)) return null;
   const peer = canonicalHost(sync.peerHost);
-  if (!peer || peer !== canonicalHost(host) || sync.peerOscPort !== oscPort) return null;
+  if (!peer || sync.peerOscPort !== oscPort) return null;
+  const sameHost = peer === canonicalHost(host) || (isThisMachine(sync.peerHost) && isThisMachine(host));
+  if (!sameHost) return null;
   return "The second console's host and OSC port (peerHost, peerOscPort) must differ from this server's console (host, oscPort).";
+}
+
+/** The bridge is on and routes devices to console B (its default table, or a profile's). */
+export function bridgeRoutesToB(config: Pick<WingConfig, "bridgeEnabled" | "bridgeDefaultConsole" | "bridgeProfiles">): boolean {
+  return config.bridgeEnabled && (config.bridgeDefaultConsole === "B" || config.bridgeProfiles.some((p) => p.console === "B"));
+}
+
+/**
+ * Console B on this machine (any address of 127/8, localhost, ::1, 0.0.0.0, ::: one machine, as in
+ * syncPeerHostClash) on a port the bridge itself listens on, while the bridge is on and B is used
+ * (sync on, or devices routed to B): sync and the bridge's B table would talk to the bridge, not to a
+ * console. B's OSC port against the bridge's OSC port and its native/discovery port; B's native port
+ * (meterTcpPort, as A's) against the bridge's native port. Fails closed: the bridge may be bound to
+ * one interface only (bridgeBindAddress), the port is still taken as its own. Null when fine.
+ */
+export function syncPeerBridgeClash(
+  config: Pick<WingConfig, "bridgeEnabled" | "bridgeOsc" | "bridgeOscPort" | "bridgeNative" | "bridgeNativePort" | "bridgeDiscovery" | "meterTcpPort" | "sync">,
+  bridgeUsesB: boolean,
+): string | null {
+  const sync = config.sync;
+  if (!config.bridgeEnabled || !sync || !(sync.enabled || bridgeUsesB) || !sync.peerHost || !isThisMachine(sync.peerHost)) return null;
+  const nativeListens = config.bridgeNative || config.bridgeDiscovery;
+  const taken =
+    config.bridgeOsc && sync.peerOscPort === config.bridgeOscPort
+      ? `port ${sync.peerOscPort} (peerOscPort), which the bridge listens on (bridgeOscPort)`
+      : nativeListens && sync.peerOscPort === config.bridgeNativePort
+        ? `port ${sync.peerOscPort} (peerOscPort), which the bridge listens on (bridgeNativePort)`
+        : config.bridgeNative && config.meterTcpPort === config.bridgeNativePort
+          ? `native port ${config.meterTcpPort} (meterTcpPort), which the bridge listens on (bridgeNativePort)`
+          : null;
+  return taken === null ? null : `The second console runs on this machine (peerHost) on ${taken}: pick another port for one of them.`;
 }
 
 /** The sync settings with every default applied (sync off), for a config saved before they existed. */
@@ -482,9 +516,11 @@ export const WingConfigSchema = z
     }
     if (config.bridgeEnabled) refineBridge(config, ctx);
     // Console B is sync's peer, and the bridge's console B as well: devices routed there would reach A.
-    const bridgeUsesB = config.bridgeEnabled && (config.bridgeDefaultConsole === "B" || config.bridgeProfiles.some((p) => p.console === "B"));
+    const bridgeUsesB = bridgeRoutesToB(config);
     const clash = syncPeerHostClash(config.host, config.sync, config.oscPort, bridgeUsesB);
     if (clash) ctx.addIssue({ code: "custom", path: ["sync", "peerHost"], message: clash });
+    const bridgeClash = syncPeerBridgeClash(config, bridgeUsesB);
+    if (bridgeClash) ctx.addIssue({ code: "custom", path: ["sync", "peerOscPort"], message: bridgeClash });
     const ids = new Set<string>();
     for (const [i, profile] of config.bridgeProfiles.entries()) {
       if (ids.has(profile.id)) ctx.addIssue({ code: "custom", path: ["bridgeProfiles", i, "id"], message: `Duplicate profile id "${profile.id}".` });
@@ -665,13 +701,13 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   let cause = "";
   if (repaired && !WingConfigSchema.safeParse({ ...config, sync: repaired }).success) {
     // Still refused with sync off: the bridge routes devices to console B, and B is console A.
-    if (syncPeerHostClash(config.host, repaired, config.oscPort, true)) {
+    if (syncPeerHostClash(config.host, repaired, config.oscPort, true) || syncPeerBridgeClash({ ...config, sync: repaired }, true)) {
       repaired = { ...repaired, peerHost: "" };
       // On disk too: kept, the stored peerHost (console A's) would have the bridge's default B route
       // to the old console A again once A's host is changed and the server restarted.
       if (isRecord(keptOff)) keptOff = { ...keptOff, peerHost: "" };
       cause =
-        " Console B (peerHost, peerOscPort) is console A itself while the bridge routes devices to console B:" +
+        " Console B (peerHost, peerOscPort) is console A itself, or the bridge's own port, while the bridge routes devices to console B:" +
         " peerHost was cleared (in the saved settings too), so devices routed to B are refused until a second console is set.";
     }
     if (!WingConfigSchema.safeParse({ ...config, sync: repaired }).success) repaired = undefined;

@@ -41,6 +41,14 @@ describe("parseStoredWingConfig: the repaired config is valid", () => {
     expect(loaded.syncInvalid?.raw).to.deep.equal({ ...bEqualsA.sync, peerHost: "" });
   });
 
+  it("clears console B's host when it is the bridge's own port on this machine while the bridge routes to B", () => {
+    const stored = { host: "10.0.0.1", bridgeEnabled: true, bridgeOscPort: 3223, bridgeDefaultConsole: "B", sync: { enabled: true, peerHost: "127.0.0.2", peerOscPort: 3223 } };
+    const loaded = parseStoredWingConfig(stored)!;
+    expect(WingConfigSchema.safeParse(loaded.config).success).to.equal(true);
+    expect(loaded.config.sync).to.include({ enabled: false, peerHost: "" });
+    expect(loaded.syncInvalid?.raw).to.deep.equal({ ...stored.sync, enabled: false, peerHost: "" });
+  });
+
   it("says sync was turned off only when it was on", () => {
     const loaded = parseStoredWingConfig({ host: "10.0.0.1", sync: { enabled: true, peerHost: "10.0.0.1", peerOscPort: 2223 } })!;
     expect(loaded.syncIssue).to.match(/was turned off/);

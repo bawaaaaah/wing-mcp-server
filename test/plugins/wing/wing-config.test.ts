@@ -11,16 +11,20 @@ describe("two consoles on this machine", () => {
       socket.bind(port, address, () => resolve(socket));
     });
 
-  it("127.0.0.1:p and 127.0.0.2:p are two sockets, so A and B there are two consoles", async function () {
+  it("127.0.0.1:p and 127.0.0.2:p can be two sockets, yet A and B there are refused as one machine (fail closed)", async function () {
     const a = await bind("127.0.0.1");
     try {
       const port = a.address().port;
+      // Linux: two sockets coexist. macOS has no 127.0.0.2 unless aliased (sudo ifconfig lo0 alias 127.0.0.2).
       const b = await bind("127.0.0.2", port).catch(() => null);
-      if (!b) this.skip(); // not Linux: only 127.0.0.1 is configured
+      if (!b) this.skip();
       b.close();
+      // But a simulator or relay bound to the wildcard answers on 127.0.0.2 as well as on 127.0.0.1:
+      // with the same port, A and B are taken as one console.
       const config = { host: "127.0.0.1", oscPort: port, sync: { enabled: true, peerHost: "127.0.0.2", peerOscPort: port } };
-      expect(WingConfigSchema.safeParse(config).success).to.equal(true);
+      expect(WingConfigSchema.safeParse(config).success).to.equal(false);
       expect(WingConfigSchema.safeParse({ ...config, sync: { ...config.sync, peerHost: "localhost" } }).success, "the same socket").to.equal(false);
+      expect(WingConfigSchema.safeParse({ ...config, sync: { ...config.sync, peerOscPort: port + 1 } }).success, "another port").to.equal(true);
     } finally {
       a.close();
     }
@@ -80,14 +84,18 @@ describe("WingSyncConfigSchema", () => {
     ] as const) {
       expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
     }
-    // 127.0.0.1's aliases (localhost, ::1) and the unspecified addresses are one console...
-    for (const [host, peer] of [["::", "127.0.0.1"], ["0.0.0.0", "::1"], ["0.0.0.0", "localhost"], ["127.5.6.7", "127.5.6.7"]] as const) {
+    // All of 127/8, localhost, ::1 and the unspecified addresses are one machine, so one console on
+    // the same port (fail closed: a simulator bound to the wildcard answers on 127.0.0.2 too).
+    for (const [host, peer] of [
+      ["::", "127.0.0.1"], ["0.0.0.0", "::1"], ["0.0.0.0", "localhost"], ["127.5.6.7", "127.5.6.7"],
+      ["127.0.0.1", "127.0.0.2"], ["127.5.6.7", "localhost"], ["127.1", "127.255.255.254"], ["0.0.0.0", "127.0.0.2"], ["::", "127.9.9.9"],
+    ] as const) {
       expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.match(/must differ/);
     }
-    // ...but another address of 127/8 is another console (two simulators on 127.0.0.1:p and 127.0.0.2:p coexist on Linux).
-    for (const [host, peer] of [["127.0.0.1", "127.0.0.2"], ["127.5.6.7", "localhost"], ["127.1", "127.255.255.254"], ["0.0.0.0", "127.0.0.2"]] as const) {
-      expect(syncPeerHostClash(host, on(peer), 2223), `${host} vs ${peer}`).to.equal(null);
-    }
+    // Another port is another console, on any of them.
+    expect(syncPeerHostClash("127.0.0.1", on("127.0.0.2", 2224), 2223)).to.equal(null);
+    // Not this machine: past a byte's range, 127.0.0.256 is no loopback address.
+    expect(syncPeerHostClash("127.0.0.1", on("127.0.0.256"), 2223)).to.equal(null);
     expect(syncPeerHostClash("128.0.0.1", on("127.0.0.1"), 2223)).to.equal(null);
     expect(syncPeerHostClash("::1", on("::2"), 2223)).to.equal(null);
     expect(syncPeerHostClash("[::1]", on("[::2]"), 2223)).to.equal(null);
@@ -133,13 +141,42 @@ describe("WingSyncConfigSchema", () => {
     expect(refused.success).to.equal(false);
     if (!refused.success) expect(refused.error.issues.map((i) => i.message)).to.deep.equal([syncPeerHostClash("127.0.0.1", { enabled: true, peerHost: "127.1", peerOscPort: 2223 }, 2223)]);
     expect(parse("localhost").success).to.equal(false);
-    expect(parse("127.0.0.2").success, "another loopback address: another console").to.equal(true);
+    expect(parse("127.0.0.2").success, "127/8 is one machine: the same port is the same console").to.equal(false);
     expect(parse("10.0.0.2").success).to.equal(true);
     // Nothing routed to B, or the bridge off: console B is not used, nothing to refuse.
     expect(parse("127.1", { bridgeDefaultConsole: "A" }).success).to.equal(true);
     expect(parse("127.1", { bridgeEnabled: false }).success).to.equal(true);
     // Two simulators on one machine: another OSC port.
     expect(parse("localhost", { sync: { enabled: false, peerHost: "localhost", peerOscPort: 2224 } }).success).to.equal(true);
+  });
+
+  it("refuses a console B on this machine on a port the bridge listens on (bridge on)", () => {
+    const parse = (peerHost: string, peerOscPort: number, over: Record<string, unknown> = {}) =>
+      WingConfigSchema.safeParse({
+        host: "10.0.0.1",
+        bridgeEnabled: true,
+        bridgeOscPort: 3223,
+        bridgeNative: true,
+        bridgeNativePort: 3222,
+        sync: { enabled: true, peerHost, peerOscPort },
+        ...over,
+      });
+    const messages = (result: ReturnType<typeof parse>) => (result.success ? [] : result.error.issues.map((i) => i.message));
+    for (const peer of ["127.0.0.1", "127.0.0.2", "localhost", "0.0.0.0", "::1"]) {
+      expect(messages(parse(peer, 3223)).join(), `${peer}: the bridge's OSC port`).to.match(/bridge listens on.*bridgeOscPort/);
+      expect(messages(parse(peer, 3222)).join(), `${peer}: the bridge's native port`).to.match(/bridge listens on.*bridgeNativePort/);
+    }
+    // Console B's native port (meterTcpPort) on the bridge's native port: the bridge would reach itself.
+    expect(messages(parse("127.0.0.2", 2223, { meterTcpPort: 3222 })).join()).to.match(/meterTcpPort/);
+    // Routed to by the bridge only (sync off): refused too.
+    expect(parse("127.0.0.2", 3223, { sync: { enabled: false, peerHost: "127.0.0.2", peerOscPort: 3223 }, bridgeDefaultConsole: "B" }).success).to.equal(false);
+    // Fine: another port, a console B elsewhere, the bridge off, a listener off, B unused.
+    expect(parse("127.0.0.2", 2223).success).to.equal(true);
+    expect(parse("10.0.0.2", 3223).success).to.equal(true);
+    expect(parse("127.0.0.2", 3223, { bridgeEnabled: false }).success).to.equal(true);
+    expect(parse("127.0.0.2", 3223, { bridgeOsc: false }).success).to.equal(true);
+    expect(parse("127.0.0.2", 3222, { bridgeNative: false }).success).to.equal(true);
+    expect(parse("127.0.0.2", 3223, { sync: { enabled: false, peerHost: "127.0.0.2", peerOscPort: 3223 } }).success).to.equal(true);
   });
 
   it("bounds peerOscPort to 1..65535, and a stored out-of-range port is repaired to the default", () => {

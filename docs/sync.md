@@ -30,9 +30,14 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   strip out of `syncAll`). Only one strip of A may feed a given strip of B: a listed strip that syncs
   to B's strip *n* takes it away from `syncAll`'s own *n* -> *n* (a disabled entry does not).
 - **Validation.** `peerHost:peerOscPort` must not be console A's own `host:oscPort` while sync is on (hosts compared trimmed,
-  case-insensitively, ignoring a trailing dot, with `localhost`, `127.0.0.1`, `::1`, `0.0.0.0` and
-  `::ffff:a.b.c.d` spellings as one address, so two simulators on 127.0.0.1 need different ports;
-  another loopback address such as `127.0.0.2` is another console, even on the same port), and a scope list (global or per strip) may not be empty: use `direction: "off"` or
+  case-insensitively, ignoring a trailing dot, with every address of this machine — `localhost`, any
+  address of 127/8 such as `127.0.0.2`, `::1`, `0.0.0.0`, `::` and their `::ffff:a.b.c.d` spellings —
+  as one machine, so two simulators on this machine need different ports: two sockets on
+  `127.0.0.1:p` and `127.0.0.2:p` can coexist on Linux, but a simulator or relay bound to every
+  interface answers on both, so the same port is refused. macOS has only `127.0.0.1` until aliased:
+  `sudo ifconfig lo0 alias 127.0.0.2`). With the bridge on, a console B on this machine may not use a
+  port the bridge listens on (`peerOscPort` against `bridgeOscPort` and `bridgeNativePort`, B's native
+  port `meterTcpPort` against `bridgeNativePort`). A scope list (global or per strip) may not be empty: use `direction: "off"` or
   `enabled: false` to stop a strip instead. These rules apply when saving, while sync is off too (an
   invalid edit is refused, never answered as saved). Turning sync off always works and is never
   validated: `{ "enabled": false }` alone, or `wing_sync_configure` with `enabled: false`, turns

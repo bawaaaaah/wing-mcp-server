@@ -12,6 +12,8 @@ import {
   defaultSyncConfig,
   peerHostFormatProblem,
   syncPeerHostClash,
+  syncPeerBridgeClash,
+  bridgeRoutesToB,
   syncTurnedOff,
 } from "./wing-config.js";
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
@@ -75,8 +77,11 @@ function parseSyncConfig(candidate: unknown): WingSyncConfig {
 
 /** The rest of validateSyncConfig, on settings the schema parsed. */
 function checkSyncConfig(ctx: WingPluginContext, sync: WingSyncConfig): WingSyncConfig {
-  const clash = syncPeerHostClash(ctx.getConfig().host, sync, ctx.getConfig().oscPort);
+  const config = ctx.getConfig();
+  const clash = syncPeerHostClash(config.host, sync, config.oscPort);
   if (clash) throw new WingValueError(`peerHost: ${clash}`);
+  const bridgeClash = syncPeerBridgeClash({ ...config, sync }, bridgeRoutesToB(config));
+  if (bridgeClash) throw new WingValueError(`peerOscPort: ${bridgeClash}`);
   // A malformed name is refused when it is new; one already saved stays (and is only warned about).
   const format = peerHostFormatProblem(sync.peerHost);
   if (format && sync.peerHost !== readSyncConfig(ctx)?.peerHost) throw new WingValueError(format);
