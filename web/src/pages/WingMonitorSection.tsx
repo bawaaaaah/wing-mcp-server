@@ -318,7 +318,7 @@ function SoloSafeCard({
         <button
           key={`${type}${strip.index}`}
           type="button"
-          className={strip.soloSafe ? "safe-chip safe-chip--on" : "safe-chip"}
+          className={strip.soloSafe ? "safe-chip safe-chip--on safe-chip--locked" : "safe-chip"}
           style={hex ? { borderLeftColor: hex } : undefined}
           aria-pressed={strip.soloSafe}
           title={`${type === "aux" ? "Aux" : "Channel"} ${strip.index}${strip.soloSafe ? " — solo safe" : ""}`}

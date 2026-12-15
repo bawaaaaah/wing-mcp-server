@@ -3402,6 +3402,19 @@ label.json-schema-form__field--checkbox {
   background: var(--success-soft);
   color: var(--text);
   font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--success);
+}
+
+/* A safe strip (protected, not merely selected) carries a lock before its name: the state reads
+   without colour. Drawn from currentColor with a mask, so it follows the theme. */
+.safe-chip--locked::before {
+  content: "";
+  flex: none;
+  width: 0.85em;
+  height: 0.85em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7h1zm2 0h4V5a2 2 0 0 0-4 0v2z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7h1zm2 0h4V5a2 2 0 0 0-4 0v2z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 /* Bridge: which table (console A or B) serves a device. B gets the warning hue so the two never read alike. */
@@ -5739,6 +5752,10 @@ html {
 .safe-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  /* 44px wide too: a strip with a one-letter name is still a finger's width. */
+  min-width: 44px;
 }
 
 /* Portrait: Save / Cancel stay reachable at the foot of a long strip list. */

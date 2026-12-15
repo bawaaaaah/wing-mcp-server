@@ -26,4 +26,15 @@ describe("Bridge tab at rest", () => {
     const html = await render(serverStatus((s) => ({ ...s, enabled: true, native: { ...s.native, enabled: false, port: 3222, proxy: null } })));
     expect(fieldValue(html, "Native port")).to.equal("3222");
   });
+
+  const chipClass = (html: string, name: string): string | undefined =>
+    new RegExp(`class="([^"]*)"[^>]*>${name}</button>`).exec(html)?.[1];
+
+  it("marks a safe strip with the lock, an allowed strip (allow list) without it", async () => {
+    const safe = await render(serverStatus((s) => ({ ...s, enabled: true, safes: { ...s.safes, ch: [2] } })));
+    expect(chipClass(safe, "Ch 2")).to.equal("safe-chip safe-chip--on safe-chip--locked");
+    expect(chipClass(safe, "Ch 3")).to.equal("safe-chip");
+    const allowed = await render(serverStatus((s) => ({ ...s, enabled: true, safesMode: "whitelist", safes: { ...s.safes, ch: [2] } })));
+    expect(chipClass(allowed, "Ch 2")).to.equal("safe-chip safe-chip--on");
+  });
 });

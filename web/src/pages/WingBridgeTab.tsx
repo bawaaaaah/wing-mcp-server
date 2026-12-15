@@ -614,11 +614,14 @@ function StripGrid({
   isOn,
   onToggle,
   describe,
+  locks,
 }: {
   isOn: (kind: BridgeSafeKind, index: number) => boolean;
   onToggle: (kind: BridgeSafeKind, index: number) => void;
   /** Tooltip text for a chip that is on. */
   describe: (kind: BridgeSafeKind) => string;
+  /** A chip that is on protects its strip (safes), rather than allowing it (an allow list): it shows a lock. */
+  locks: boolean;
 }) {
   const mixer = useMixerState();
   return (
@@ -640,7 +643,7 @@ function StripGrid({
                   <button
                     key={strip.index}
                     type="button"
-                    className={on ? "safe-chip safe-chip--on" : "safe-chip"}
+                    className={on ? (locks ? "safe-chip safe-chip--on safe-chip--locked" : "safe-chip safe-chip--on") : "safe-chip"}
                     style={hex ? { borderLeftColor: hex } : undefined}
                     aria-pressed={on}
                     title={`${short} ${strip.index}${on ? ` — ${describe(kind)}` : ""}`}
@@ -743,7 +746,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
       <p className="card-hint">
         Applies to devices no profile below matches{whitelist ? ", and to profiles that apply the global list." : ", and to profiles that apply the global safes."}
       </p>
-      <StripGrid isOn={isSafe} onToggle={flip} describe={(kind) => (whitelist ? "writable" : `safe: ${SAFE_HELP[kind]}`)} />
+      <StripGrid isOn={isSafe} onToggle={flip} locks={!whitelist} describe={(kind) => (whitelist ? "writable" : `safe: ${SAFE_HELP[kind]}`)} />
       {setSafes.isError && <p className="error">{friendlyError(setSafes.error)}</p>}
     </section>
   );
@@ -1190,6 +1193,7 @@ function ProfileEditor({
       <StripGrid
         isOn={(kind, index) => strips[kind].includes(index)}
         onToggle={toggle}
+        locks={profile.mode !== "allow"}
         describe={() => (profile.mode === "allow" ? "this device may change it" : "safe for this device")}
       />
       {save.isError && (
