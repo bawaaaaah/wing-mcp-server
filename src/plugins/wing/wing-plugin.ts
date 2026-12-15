@@ -792,8 +792,10 @@ export class WingPlugin implements McpPlugin {
       this.cache.clear();
       await this.disconnectClients();
       await this.connectClients(parsed);
-      // Another console A while sync is on: neither side is known to match the other any more.
-      if (previous && previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase()) this.syncEngine.consoleReplaced();
+      // Another console A while sync is on: neither side is known to match the other any more. Its
+      // OSC port moving counts as another console too (the show-mode gate reads it so).
+      const moved = previous && (previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase() || previous.oscPort !== parsed.oscPort);
+      if (moved) this.syncEngine.consoleReplaced();
     }
     await this.applySyncConfig(parsed);
     return parsed;

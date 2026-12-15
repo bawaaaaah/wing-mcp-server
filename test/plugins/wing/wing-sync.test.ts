@@ -804,6 +804,25 @@ describe("wing sync: second review regressions", () => {
     }
   });
 
+  it("console A's OSC port changing counts as another console A (needsResync), as a host change does", async () => {
+    const { WingPlugin } = await import("../../../src/plugins/wing/wing-plugin.js");
+    const { EventBus } = await import("../../../src/core/event-bus.js");
+    let stored: unknown = { host: "", oscPort: 2223, warmCacheOnConnect: false };
+    const plugin = new WingPlugin({ get: () => stored, set: async (c: unknown) => void (stored = c) }, new EventBus());
+    const internals = plugin as unknown as { syncEngine: WingSyncEngine };
+    await plugin.start();
+    let replaced = 0;
+    internals.syncEngine.consoleReplaced = () => void (replaced += 1);
+    try {
+      await plugin.setConfig({ ...(stored as object), showMode: true });
+      expect(replaced, "an unrelated save").to.equal(0);
+      await plugin.setConfig({ ...(stored as object), oscPort: 2300 });
+      expect(replaced).to.equal(1);
+    } finally {
+      await plugin.stop();
+    }
+  });
+
   it("5: a value whose write is in flight is never skipped: a failed write cannot drop it for good", async () => {
     const { engine, A, B } = setup(BOTH);
     const open = gate(B);
