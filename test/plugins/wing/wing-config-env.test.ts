@@ -113,6 +113,26 @@ describe("console A's host format", () => {
     expect(stored.stored()).to.include({ host: "-wing.lan", showMode: true });
   });
 
+  it("refuses a new malformed sync.peerHost through the plugin config route too, keeps a stored one", async () => {
+    const store = memoryStore({ host: "", warmCacheOnConnect: false, sync: { enabled: false, peerHost: "10.0.0.2" } });
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    for (const bad of ["fe80::1", "a..b", "-wing.lan", "300.1.1.1"]) {
+      let refused: unknown = null;
+      const current = store.stored();
+      await plugin.setConfig({ ...current, sync: { ...current.sync, peerHost: bad } }).catch((err: unknown) => (refused = err));
+      expect(String(refused), bad).to.match(/peerHost ".*" is (an IPv6 address|not a valid hostname)/);
+    }
+    expect(store.stored().sync?.peerHost).to.equal("10.0.0.2");
+    await plugin.stop();
+    const stored = memoryStore({ host: "", warmCacheOnConnect: false, sync: { enabled: false, peerHost: "-wing-b.lan" } });
+    plugin = new WingPlugin(stored, new EventBus());
+    await plugin.start();
+    await plugin.setConfig({ ...stored.stored(), showMode: true });
+    expect(stored.stored().sync?.peerHost).to.equal("-wing-b.lan");
+    expect(stored.stored().showMode).to.equal(true);
+  });
+
   it("ignores a malformed WING_HOST too", () => {
     const saved = process.env.WING_HOST;
     const error = console.error;
