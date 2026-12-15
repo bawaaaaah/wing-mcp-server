@@ -359,18 +359,46 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
     // Fable review of e919178..5d5afe7: "A" and " A " were two presets, and a name of 61 to 64
     // characters got the stored schema's "Invalid key in record".
-    it("a preset's name is at most 60 characters with no space around it, said plainly (400); a stored one can still be deleted", async () => {
+    it("a preset's name is at most 60 characters with no whitespace around it, said plainly (400); a stored one can still be deleted", async () => {
       await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk, writes }) => {
         for (const name of [" A", "A ", "x".repeat(61), "x".repeat(64)]) {
           const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", name], value: MAP, expect: null }]));
           expect((err as ConfigPatchError).status, JSON.stringify(name)).to.equal(400);
-          expect((err as Error).message, JSON.stringify(name)).to.match(name.length > 60 ? /at most 60 characters/ : /space/);
+          expect((err as Error).message, JSON.stringify(name)).to.match(name.length > 60 ? /at most 60 characters/ : /whitespace/);
           expect((err as Error).message).to.not.match(/Invalid key/);
         }
         expect(writes()).to.equal(0);
         await plugin.patchConfig([{ path: ["boxPresets", "x".repeat(60)], value: MAP, expect: null }]);
         await plugin.patchConfig([{ path: ["boxPresets", " Old "], value: null, expect: MAP }]);
         expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["x".repeat(60)]);
+      });
+    });
+  });
+
+  // Fable review of 5d5afe7..6e471ee: a stored preset named " " (the stored schema allows it) could
+  // not be deleted (the blank test came before the exemption for deletions); "space" was said for a
+  // tab or a no-break space; the whole-config PUT took a new name the PATCH refused.
+  describe("a preset's name, by whichever route", () => {
+    const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
+    it("a stored blank name can be deleted by PATCH; tabs and no-break spaces around a name are whitespace", async () => {
+      await withPlugin({ boxPresets: { " ": MAP, Keep: MAP } }, async ({ plugin, disk }) => {
+        await plugin.patchConfig([{ path: ["boxPresets", " "], value: null, expect: MAP }]);
+        expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["Keep"]);
+        for (const name of ["\tA", "A\u00a0"]) {
+          const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", name], value: MAP, expect: null }]));
+          expect((err as Error).message, JSON.stringify(name)).to.match(/may not start or end with whitespace/);
+        }
+      });
+    });
+
+    it("the whole-config PUT refuses a new name the PATCH refuses, and keeps one stored before the rule", async () => {
+      await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk }) => {
+        for (const name of [" A", "\t", " "]) {
+          const err = await rejection(plugin.setConfig({ ...disk(), boxPresets: { " Old ": MAP, [name]: MAP } }));
+          expect((err as Error).message, JSON.stringify(name)).to.match(/boxPresets: a preset's name may not (be blank|start or end with whitespace)/);
+        }
+        await plugin.setConfig({ ...disk(), boxPresets: { " Old ": MAP, New: MAP } });
+        expect(Object.keys(disk().boxPresets ?? {})).to.have.members([" Old ", "New"]);
       });
     });
   });

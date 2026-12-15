@@ -140,6 +140,18 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => type
 
 /** A preset's name, at most (the stored schema's bound on boxPresets' keys). */
 export const MAX_PRESET_NAME_LENGTH = 60;
+/**
+ * Why `name` cannot name a new preset, or null: blank, whitespace around it ("A" and " A " would be
+ * two presets that read the same; trim() takes tabs and no-break spaces too), or too long. A name
+ * stored before the rule is kept, and can be deleted.
+ */
+export function presetNameProblem(name: string): string | null {
+  if (name.trim() === "") return "a preset's name may not be blank.";
+  if (name !== name.trim()) return `a preset's name may not start or end with whitespace ("${name.trim()}", not "${name}").`;
+  if (name.length > MAX_PRESET_NAME_LENGTH) return `a preset's name is at most ${MAX_PRESET_NAME_LENGTH} characters (this one has ${name.length}).`;
+  return null;
+}
+
 /** At most this many presets: one more is refused (a preset replaced, or deleted, is not one more). */
 export const MAX_BOX_PRESETS = 64;
 /**
@@ -181,13 +193,11 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
     const preset = deeper[0] as string;
     // Stored in a plain object (the config, then its JSON): __proto__ would be its prototype, not a preset.
     if (preset === "__proto__") throw new WingValueError("boxPresets: a preset may not be named __proto__.");
-    if (preset.trim() === "") throw new WingValueError("boxPresets: a preset's name may not be blank.");
-    // A new or replaced preset only: one stored before these checks can still be deleted by its name.
+    // A new or replaced preset only: one stored before these checks (a name " " included, which the
+    // stored schema allows) can still be deleted by its name.
     if (value !== null) {
-      if (preset !== preset.trim()) throw new WingValueError(`boxPresets: a preset's name may not start or end with a space ("${preset.trim()}", not "${preset}").`);
-      if (preset.length > MAX_PRESET_NAME_LENGTH) {
-        throw new WingValueError(`boxPresets: a preset's name is at most ${MAX_PRESET_NAME_LENGTH} characters (this one has ${preset.length}).`);
-      }
+      const problem = presetNameProblem(preset);
+      if (problem !== null) throw new WingValueError(`boxPresets: ${problem}`);
     }
     return { kind: "boxPreset", name: preset, value: value === null ? null : boxMapValue(value, name) };
   }
@@ -984,7 +994,14 @@ export class WingPlugin implements McpPlugin {
     // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
     // client that re-sends it in another order is not taken for a change).
     const same = (a: unknown, b: unknown): boolean => stableStringify(a ?? {}) === stableStringify(b ?? {});
+    // A preset's name follows the same rule whichever route saves it (presetNameProblem): a new name
+    // only, so a config holding a name stored before the rule is still saved as it is.
+    const storedPresets = previous?.boxPresets ?? {};
     const problems = [
+      ...Object.keys(parsed.boxPresets ?? {}).flatMap((name) => {
+        const problem = Object.hasOwn(storedPresets, name) ? null : presetNameProblem(name);
+        return problem === null ? [] : [`boxPresets: ${problem}`];
+      }),
       ...(same(parsed.boxMap, previous?.boxMap ? normalizeBoxMap(previous.boxMap) : undefined) ? [] : validateBoxMap(parsed.boxMap)),
       ...Object.entries(parsed.boxPresets ?? {}).flatMap(([name, map]) =>
         same(map, previous?.boxPresets?.[name] ? normalizeBoxMap(previous.boxPresets[name]) : undefined) ? [] : validateBoxMap(map).map((p) => `Preset "${name}": ${p}`),
