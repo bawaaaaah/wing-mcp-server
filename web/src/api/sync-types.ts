@@ -100,7 +100,7 @@ export interface WingSyncStatus {
   configWarning: string | null;
   /** Keys the loop breaker paused (not synced either way until `until`). */
   pausedKeys: WingSyncPausedKey[];
-  /** Per console, how it answers sync's writes (not shown yet; for the first hardware test). */
+  /** Per console, how it answers sync's writes (for the first hardware test), and whether sync takes it as down. */
   consoles: Record<SyncSide, WingSyncConsoleEcho>;
   strips: WingSyncStripStatus[];
 }
@@ -122,6 +122,8 @@ export interface WingSyncConsoleEcho {
   silent: boolean;
   lastEchoLagMs: number | null;
   lastEchoBeforeAck: boolean | null;
+  /** Taken as down by sync (heartbeats missed in a row); false again at its first answer. */
+  down: boolean;
 }
 
 export interface WingSyncOverview {

@@ -1728,14 +1728,14 @@ describe("wing sync (sixth review)", () => {
     A.echo = false;
     let status = await engine.status({ compare: false });
     expect(status.consoles).to.deep.equal({
-      A: { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null },
-      B: { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null },
+      A: { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null, down: false },
+      B: { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null, down: false },
     });
     A.operator("/ch/1/eq/1g", 3); // B echoes 40 ms after its ack
     B.operator("/ch/1/eq/2g", 2); // A never echoes
     await wait(SYNC_UNANSWERED_MS + 100);
     status = await engine.status({ compare: false });
-    expect(status.consoles.A).to.deep.equal({ pushesBack: false, silent: true, lastEchoLagMs: null, lastEchoBeforeAck: null });
+    expect(status.consoles.A).to.deep.equal({ pushesBack: false, silent: true, lastEchoLagMs: null, lastEchoBeforeAck: null, down: false });
     expect(status.consoles.B.pushesBack).to.equal(true);
     expect(status.consoles.B.silent).to.equal(false);
     expect(status.consoles.B.lastEchoBeforeAck).to.equal(false);
@@ -1779,7 +1779,7 @@ describe("wing sync: a throwing write listener", () => {
 
 
 describe("wing sync: what attach() and stop() forget (characterization)", () => {
-  const ALL_FALSE = { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null };
+  const ALL_FALSE = { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null, down: false };
 
   it("1: attach forgets what was learned of a console's echo", async () => {
     const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });

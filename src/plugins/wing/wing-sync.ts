@@ -505,6 +505,11 @@ export interface WingSyncConsoleEcho {
    */
   lastEchoLagMs: number | null;
   lastEchoBeforeAck: boolean | null;
+  /**
+   * Taken as down: SYNC_HEARTBEAT_FAILURES_FOR_DOWN heartbeats missed in a row (console B's also sets
+   * `peer.state` to "error"). False again at its first answer.
+   */
+  down: boolean;
 }
 
 export interface WingSyncStatus {
@@ -1518,7 +1523,13 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
 
   private consoleEcho(side: SyncSide): WingSyncConsoleEcho {
     const last = this.sides[side].lastEcho;
-    return { pushesBack: this.sides[side].pushesBack, silent: this.sides[side].silent, lastEchoLagMs: last?.lagMs ?? null, lastEchoBeforeAck: last?.beforeAck ?? null };
+    return {
+      pushesBack: this.sides[side].pushesBack,
+      silent: this.sides[side].silent,
+      lastEchoLagMs: last?.lagMs ?? null,
+      lastEchoBeforeAck: last?.beforeAck ?? null,
+      down: this.sides[side].down,
+    };
   }
 
   /** Zeroes the counters and `lastError`. `configIssue` and `needsResync` stay. */
