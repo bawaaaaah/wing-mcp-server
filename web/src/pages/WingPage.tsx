@@ -46,6 +46,7 @@ import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
+import { configDraftAfterChange, configDraftPending, configFormValue, type ConfigDraft } from "./config-edits.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -209,55 +210,62 @@ export function WingPage(): JSX.Element {
   );
 }
 
-/** The top-level fields of `next` that differ from `base` (deep comparison through JSON). */
-function changedTopLevelFields(base: unknown, next: Record<string, unknown>): Record<string, unknown> {
-  const before = (base ?? {}) as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
-}
-
 /** The Config tab's edits not saved yet, held by the Wing page (see useConfigEdits). */
 export interface ConfigEditsHolder {
-  /** The whole form as edited (null: nothing edited since it was saved or opened). */
-  draft: Record<string, unknown> | null;
-  setDraft: (draft: Record<string, unknown> | null) => void;
-  /** The draft differs from the saved config. */
+  /** The edited fields and their bases (null: nothing edited since it was saved or opened). */
+  draft: ConfigDraft | null;
+  setDraft: (draft: ConfigDraft | null) => void;
+  /** The draft holds an edit. */
   dirty: boolean;
-}
-
-/** Whether the Config form's `draft` differs from the `saved` config (only the fields it holds). */
-export function configDraftPending(draft: Record<string, unknown> | null, saved: unknown): boolean {
-  return draft !== null && saved !== undefined && Object.keys(changedTopLevelFields(saved, draft)).length > 0;
 }
 
 /**
  * The Config tab's unsaved edits, held by the Wing page as the Sync tab's are: they survive a look at
  * another tab, mark the tab ("Config •"), and leaving the page (in the app, reload, close, Sign out)
  * asks first. Saving clears them; toggles are not saved at once, since some (show mode, the host,
- * the bridge) act on a running show and the form saves them together, once reviewed.
+ * the bridge) act on a running show and the form saves them together, once reviewed. Only the edited
+ * fields are held (see config-edits.ts): what changes elsewhere meanwhile is not sent back.
  */
 export function useConfigEdits(): ConfigEditsHolder {
-  const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
-  const saved = usePluginConfig("wing").data?.config;
-  const dirty = configDraftPending(draft, saved);
+  const [draft, setDraft] = useState<ConfigDraft | null>(null);
+  const dirty = configDraftPending(draft);
   useUnsavedWarning(dirty, "Config settings");
   return { draft, setDraft, dirty };
 }
 
 function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
   const configQuery = usePluginConfig("wing");
-  const updateConfig = useUpdateConfig("wing");
-  const discover = useWingDiscover();
-  const { draft, setDraft } = held;
-
-  // Picking a discovered console sets just the `host` field of the draft. Bumping `formKey` remounts
-  // JsonSchemaForm so its internal state (initialized once from `value` on mount) picks it up.
-  const [formKey, setFormKey] = useState(0);
 
   if (configQuery.isLoading) return <p>Loading config...</p>;
   if (configQuery.isError) return <p className="error">{(configQuery.error as Error).message}</p>;
   if (!configQuery.data) return null;
 
-  const formValue = draft ?? configQuery.data.config;
+  return <WingConfigForm held={held} current={configQuery.data.config as Record<string, unknown>} schema={configQuery.data.schema} refetch={configQuery.refetch} />;
+}
+
+function WingConfigForm({
+  held,
+  current,
+  schema,
+  refetch,
+}: {
+  held: ConfigEditsHolder;
+  current: Record<string, unknown>;
+  schema: Parameters<typeof JsonSchemaForm>[0]["schema"];
+  refetch: ReturnType<typeof usePluginConfig>["refetch"];
+}) {
+  const updateConfig = useUpdateConfig("wing");
+  const discover = useWingDiscover();
+  const { draft, setDraft } = held;
+
+  // JsonSchemaForm initializes its state once from `value`, on mount: `mounted` is that value, what a
+  // field the form still reads unchanged is compared with (not the config as it is now, which a tool
+  // or another tab may have changed since). Picking a discovered console or saving remounts the form
+  // (a new key) on a new value.
+  const [mounted, setMounted] = useState(() => ({ key: 0, value: configFormValue(current, draft) }));
+  function remount(value: Record<string, unknown>): void {
+    setMounted((prev) => ({ key: prev.key + 1, value }));
+  }
 
   return (
     <section className="card">
@@ -276,8 +284,10 @@ function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setDraft({ ...((draft ?? configQuery.data?.config ?? {}) as Record<string, unknown>), host: result.ip });
-                    setFormKey((key) => key + 1);
+                    const shown = configFormValue(current, draft);
+                    const next = configDraftAfterChange(draft, shown, { ...shown, host: result.ip });
+                    setDraft(next);
+                    remount(configFormValue(current, next));
                   }}
                 >
                   {result.name} — {result.model} ({result.ip})
@@ -289,22 +299,27 @@ function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
       </div>
 
       <JsonSchemaForm
-        key={formKey}
-        schema={configQuery.data.schema}
-        value={formValue}
+        key={mounted.key}
+        schema={schema}
+        value={mounted.value}
         hints={CONFIG_HINTS}
-        onChange={setDraft}
+        onChange={(value) => setDraft(configDraftAfterChange(draft, mounted.value, value))}
         onSubmit={(value) => {
           void (async () => {
-            // Only what was edited here goes out, laid over the config as it is *now*: the form's
-            // state was snapshotted when it mounted, and a tool (wing_set_box_map, the OSC mirror,
-            // show mode) may have changed other fields since — sending the whole snapshot back would
-            // silently revert them.
-            const edited = changedTopLevelFields(configQuery.data.config, value);
-            const fresh = await configQuery.refetch();
-            const latest = (fresh.data?.config ?? configQuery.data.config) as Record<string, unknown>;
-            // Saved: the draft is over (the form keeps showing what was saved).
-            updateConfig.mutate({ ...latest, ...edited }, { onSuccess: () => setDraft(null) });
+            // Only what was edited here goes out, laid over the config as it is *now*: a tool
+            // (wing_set_box_map, the OSC mirror, show mode) or another tab (Sync, Bridge) may have
+            // changed other fields since the form mounted — sending its snapshot back would revert them.
+            const edited = configDraftAfterChange(draft, mounted.value, value)?.fields ?? {};
+            const fresh = await refetch();
+            const latest = (fresh.data?.config ?? current) as Record<string, unknown>;
+            const body = { ...latest, ...edited };
+            // Saved: the draft is over, the form shows what was saved.
+            updateConfig.mutate(body, {
+              onSuccess: () => {
+                setDraft(null);
+                remount(body);
+              },
+            });
           })();
         }}
       />
