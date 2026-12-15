@@ -82,16 +82,27 @@ export type RunArp = (args: string[]) => Promise<string>;
  * earlier on it must not choose what the bridge runs).
  */
 export function arpCommand(platform: NodeJS.Platform = process.platform, exists: (file: string) => boolean = existsSync, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (platform === "win32") return path.win32.join(env.SystemRoot ?? "C:\\Windows", "System32", "ARP.EXE");
+  // An empty SystemRoot is unset: never a path relative to the working directory.
+  if (platform === "win32") return path.win32.join(env.SystemRoot || "C:\\Windows", "System32", "ARP.EXE");
   return ["/usr/sbin/arp", "/sbin/arp", "/usr/bin/arp"].find((file) => exists(file)) ?? null;
 }
 
-/** `arp` run from arpCommand, with a 2 s timeout and no console window on Windows. */
-function runSystemArp(platform: NodeJS.Platform): RunArp {
+/** How long "no `arp` there" is remembered before looking for it again. */
+const ARP_COMMAND_RECHECK_MS = 60_000;
+
+/**
+ * `arp` run from arpCommand, with a 2 s timeout and no console window on Windows. Where it is is
+ * looked up once; that there is none, at most once a minute (each lookup checks the file system).
+ */
+export function runSystemArp(platform: NodeJS.Platform, find: () => string | null = () => arpCommand(platform), now: () => number = () => performance.now()): RunArp {
   let command: string | null | undefined;
+  let missingSince = 0;
   return (args) =>
     new Promise((resolve) => {
-      command ??= arpCommand(platform);
+      if (command === undefined || (command === null && now() - missingSince >= ARP_COMMAND_RECHECK_MS)) {
+        command = find();
+        missingSince = now();
+      }
       if (command === null) {
         resolve("");
         return;
@@ -353,9 +364,18 @@ export class GroupedLruMap<K, V> {
   }
 }
 
+/**
+ * Whether `at` (a Date.now() time) is no more than `ms` ago. Never when it is ahead: a clock stepped
+ * back (NTP) makes what was seen before look young for as long as it stepped, so it is taken as old.
+ */
+function within(at: number, ms: number, now = Date.now()): boolean {
+  const age = now - at;
+  return age >= 0 && age < ms;
+}
+
 /** A cached answer still good: a MAC for a minute, "none found" for a second. */
 function fresh(cached: { mac: string | null; at: number }): boolean {
-  return Date.now() - cached.at < (cached.mac ? MAC_CACHE_MS : NO_MAC_CACHE_MS);
+  return within(cached.at, cached.mac ? MAC_CACHE_MS : NO_MAC_CACHE_MS);
 }
 
 /** Looks MAC addresses up in the ARP table, with a short cache. Never throws: unknown is null. */
@@ -370,6 +390,7 @@ export class MacResolver {
   private newAddressLookups: number[] = [];
   /** Addresses tryHeldLookup has waiting for the next table read, and when the last read started. */
   private readonly heldWaiting = new Map<string, { answer: Promise<string | null>; settle: (mac: string | null) => void }>();
+  /** On the monotonic clock (performance.now()), as the pacing is. */
   private lastReadAt = Number.NEGATIVE_INFINITY;
   /** The MACs the last table read found, and when it answered (see TABLE_SNAPSHOT_MS). */
   private snapshot: { macs: ReadonlyMap<string, string | null>; at: number } | null = null;
@@ -400,7 +421,7 @@ export class MacResolver {
   /** The MAC last found at `ip` if no more than `maxAgeMs` ago, else null. Looks nothing up. */
   lastFound(ip: string, maxAgeMs: number): string | null {
     const found = this.cache.peek(ip)?.found;
-    return found && Date.now() - found.at <= maxAgeMs ? found.mac : null;
+    return found && within(found.at, maxAgeMs + 1) ? found.mac : null;
   }
 
   /**
@@ -420,7 +441,7 @@ export class MacResolver {
     if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
     if (!cached && !reserved) {
       const now = Date.now();
-      this.newAddressLookups = this.newAddressLookups.filter((at) => now - at < 1000);
+      this.newAddressLookups = this.newAddressLookups.filter((at) => within(at, 1000, now));
       if (this.newAddressLookups.length >= NEW_ADDRESS_LOOKUPS_PER_SECOND) return null;
       this.newAddressLookups.push(now);
     }
@@ -443,13 +464,13 @@ export class MacResolver {
     if (cached && fresh(cached)) return Promise.resolve(cached.mac);
     const running = this.inFlight.get(ip) ?? this.heldWaiting.get(ip)?.answer;
     if (running) return running;
-    const seen = this.snapshot && Date.now() - this.snapshot.at < TABLE_SNAPSHOT_MS ? this.snapshot.macs.get(ip) : null;
+    const seen = this.snapshot && within(this.snapshot.at, TABLE_SNAPSHOT_MS) ? this.snapshot.macs.get(ip) : null;
     if (seen) {
       this.found(ip, seen);
       return Promise.resolve(seen);
     }
     const none = this.heldNone.get(ip);
-    if (none !== undefined && Date.now() - none < NO_MAC_CACHE_MS) return Promise.resolve(null);
+    if (none !== undefined && within(none, NO_MAC_CACHE_MS)) return Promise.resolve(null);
     if (this.heldWaiting.size >= MAX_HELD_WAITING) return null;
     let settle: (mac: string | null) => void = () => undefined;
     const answer = new Promise<string | null>((resolve) => (settle = resolve));
@@ -470,7 +491,8 @@ export class MacResolver {
    */
   private readTableSoon(): void {
     if (this.readingTable || this.tableTimer || this.heldWaiting.size === 0) return;
-    const wait = this.lastReadAt + TABLE_READ_INTERVAL_MS - Date.now();
+    // Paced on the monotonic clock: a wall clock stepped back would hold every newcomer for as long.
+    const wait = this.lastReadAt + TABLE_READ_INTERVAL_MS - performance.now();
     if (wait > 0) {
       this.tableTimer = setTimeout(() => {
         this.tableTimer = null;
@@ -479,7 +501,7 @@ export class MacResolver {
       this.tableTimer.unref?.();
       return;
     }
-    this.lastReadAt = Date.now();
+    this.lastReadAt = performance.now();
     this.readingTable = true;
     const waiting = [...this.heldWaiting.entries()];
     this.heldWaiting.clear();
@@ -492,6 +514,8 @@ export class MacResolver {
     const read = Promise.resolve().then(() => this.table(waiting.map(([ip]) => ip)));
     void Promise.race([read, timedOut])
       .catch(() => new Map<string, string | null>())
+      // A reader answering anything but a Map (a plain JS one, a bug) answers none.
+      .then((answer) => (answer instanceof Map ? answer : new Map<string, string | null>()))
       .then((macs) => {
         this.snapshot = { macs, at: Date.now() };
         for (const [ip, { settle }] of waiting) {

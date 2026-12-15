@@ -12,10 +12,12 @@ import {
   parseArpOutput,
   parseArpTable,
   parseDeviceModel,
+  runSystemArp,
   systemArpLookup,
   systemArpTable,
   TABLE_READ_INTERVAL_MS,
   TABLE_READ_TIMEOUT_MS,
+  type ArpTableLookup,
 } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { WingBridge, bridgeSettingsFromConfig } from "../../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
@@ -262,6 +264,8 @@ describe("wing-bridge-identity", () => {
     expect(reads).to.have.length(3);
     expect(await resolver.tryHeldLookup("10.7.0.3")).to.equal("aa:bb:cc:00:07:03");
     expect(reads).to.have.length(3);
+    // And kept: what ARP last found there.
+    expect(resolver.lastFound("10.7.0.3", 1000)).to.equal("aa:bb:cc:00:07:03");
     // Only while that read is recent (400 ms): later, a newcomer waits for a read of its own.
     table = new Map([["10.7.0.5", "aa:bb:cc:00:07:05"]]);
     void resolver.tryHeldLookup("10.7.0.6");
@@ -271,6 +275,67 @@ describe("wing-bridge-identity", () => {
     await sleep(2 * TABLE_READ_INTERVAL_MS + 20);
     expect(await resolver.tryHeldLookup("10.7.0.5")).to.equal(null);
     expect(reads).to.have.length(5);
+  });
+
+  it("MacResolver: a clock stepped back neither stalls the next table read nor answers from an older read or cache", async () => {
+    let table = new Map<string, string>([["10.8.0.5", "aa:bb:cc:00:08:05"]]);
+    let arp = "? (10.8.0.6) at aa:bb:cc:00:08:06 [ether] on eth0";
+    const resolver = new MacResolver(async () => arp, undefined, async (ips) => new Map<string, string | null>([...ips.map((ip): [string, null] => [ip, null]), ...table]));
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => realNow() + skew;
+    try {
+      expect(await resolver.tryHeldLookup("10.8.0.1")).to.equal(null);
+      expect(await resolver.tryHeldLookup("10.8.0.5")).to.equal("aa:bb:cc:00:08:05");
+      expect(await resolver.lookup("10.8.0.6")).to.equal("aa:bb:cc:00:08:06");
+      // An NTP step an hour back; the addresses are other devices' now.
+      skew = -3_600_000;
+      table = new Map([["10.8.0.5", "de:ad:be:ef:08:05"]]);
+      arp = "? (10.8.0.6) at de:ad:be:ef:08:06 [ether] on eth0";
+      const t0 = performance.now();
+      expect(await resolver.tryHeldLookup("10.8.0.5")).to.equal("de:ad:be:ef:08:05");
+      expect(await resolver.tryHeldLookup("10.8.0.9")).to.equal(null);
+      expect(performance.now() - t0, "two reads, paced as ever").to.be.below(2 * TABLE_READ_INTERVAL_MS + 200);
+      expect(await resolver.lookup("10.8.0.6")).to.equal("de:ad:be:ef:08:06");
+      // What was found an hour "ahead" is no MAC found lately.
+      expect(resolver.lastFound("10.8.0.1", 60_000)).to.equal(null);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("MacResolver: a clock stepped back does not use up the budget for new addresses until it catches up", async () => {
+    const resolver = new MacResolver(async () => "");
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => realNow() + skew;
+    try {
+      for (let i = 0; i < 10; i += 1) await resolver.tryLookup(`10.8.1.${i}`);
+      expect(resolver.tryLookup("10.8.1.100"), "the second's budget spent").to.equal(null);
+      skew = -3_600_000;
+      expect(resolver.tryLookup("10.8.1.101"), "an hour back: not still spent").to.not.equal(null);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("MacResolver: a table reader answering no Map answers none, raises nothing, and reads go on", async () => {
+    let bad = true;
+    const resolver = new MacResolver(async () => "", undefined, (async (ips: readonly string[]) => (bad ? undefined : new Map(ips.map((ip) => [ip, "aa:bb:cc:00:09:01"])))) as unknown as ArpTableLookup);
+    expect(await Promise.race([resolver.tryHeldLookup("10.9.0.1"), sleep(1000).then(() => "never settled")])).to.equal(null);
+    bad = false;
+    expect(await resolver.tryHeldLookup("10.9.0.2")).to.equal("aa:bb:cc:00:09:01");
+  });
+
+  it("MacResolver: a MAC the last table read found is kept when it answers a newcomer, even one it answered none just before", async () => {
+    let table = new Map<string, string>();
+    const resolver = new MacResolver(async () => "", undefined, async (ips) => new Map<string, string | null>([...ips.map((ip): [string, null] => [ip, null]), ...table]));
+    expect(await resolver.tryHeldLookup("10.7.1.7")).to.equal(null);
+    // It joins the table; the next read (for another newcomer) holds it.
+    table = new Map([["10.7.1.7", "aa:bb:cc:00:07:17"]]);
+    expect(await resolver.tryHeldLookup("10.7.1.8")).to.equal(null);
+    expect(await resolver.tryHeldLookup("10.7.1.7")).to.equal("aa:bb:cc:00:07:17");
+    expect(resolver.lastFound("10.7.1.7", 1000)).to.equal("aa:bb:cc:00:07:17");
   });
 
   it("MacResolver: none found for a held newcomer never goes into the shared cache; a MAC found does", async () => {
@@ -326,11 +391,32 @@ describe("wing-bridge-identity", () => {
     expect(arpCommand("darwin", has("/usr/sbin/arp"))).to.equal("/usr/sbin/arp");
     expect(arpCommand("linux", has())).to.equal(null);
     expect(arpCommand("win32", has(), { SystemRoot: "D:\\Win" })).to.equal("D:\\Win\\System32\\ARP.EXE");
+    // Empty is unset: never a path relative to the working directory.
+    expect(arpCommand("win32", has(), { SystemRoot: "" })).to.equal("C:\\Windows\\System32\\ARP.EXE");
     const asked: string[][] = [];
     for (const platform of ["win32", "darwin", "freebsd"] as const) {
       await systemArpLookup({ platform, run: async (args) => (asked.push(args), "") })("10.0.0.5");
     }
     expect(asked).to.deep.equal([["-a", "10.0.0.5"], ["-n", "10.0.0.5"], ["-n", "10.0.0.5"]]);
+  });
+
+  it("looks for arp once where it is, and while it is not there again once a minute at most", async () => {
+    let looks = 0;
+    let at = 0;
+    let where: string | null = null;
+    const run = runSystemArp("linux", () => ((looks += 1), where), () => at);
+    expect(await run(["-n", "10.0.0.1"])).to.equal("");
+    expect(await run(["-n", "10.0.0.2"])).to.equal("");
+    at = 59_999;
+    expect(await run(["-n", "10.0.0.3"])).to.equal("");
+    expect(looks).to.equal(1);
+    // Installed since: found a minute on, and then never looked for again.
+    where = process.execPath;
+    at = 60_000;
+    expect(await run(["-e", "process.stdout.write('found')"])).to.equal("found");
+    at = 500_000;
+    expect(await run(["-e", "process.stdout.write('again')"])).to.equal("again");
+    expect(looks).to.equal(2);
   });
 
   it("takes each table line's own address, where its format puts it", () => {
