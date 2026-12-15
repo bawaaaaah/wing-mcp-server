@@ -224,7 +224,7 @@ describe("color and icon words", () => {
   it("finds icons by word", () => {
     expect(searchIcons("femme")[0]).to.include({ id: 113 });
     expect(resolveIcon("batterie")).to.include({ icon: 210 });
-    expect(resolveIcon(114)).to.include({ icon: 114, iconName: "Chanteur (homme)" });
+    expect(resolveIcon(114)).to.include({ icon: 114, iconName: "Singer (male)" });
   });
 });
 
