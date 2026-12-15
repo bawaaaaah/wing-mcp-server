@@ -965,7 +965,7 @@ export class WingPlugin implements McpPlugin {
         this.peerConnectError = null;
       } catch (err) {
         console.error("[wing-plugin] failed to connect the console B (sync peer) client:", err);
-        this.peerConnectError = err instanceof Error ? err.message : String(err);
+        this.peerConnectError = errorMessage(err);
       }
       this.bridge.attachPeerClient(created);
     }

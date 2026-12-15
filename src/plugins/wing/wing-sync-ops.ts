@@ -330,7 +330,7 @@ export async function runSyncNow(ctx: WingPluginContext, input: SyncNowInput, en
   if (!input.dryRun && enforceShowMode) assertShowModeAllows(ctx, ["/sync (strip writes on both consoles)"], input.confirm);
   return ctx.sync.initialSync({
     ...(input.edge ? { edge: input.edge } : {}),
-    dryRun: !!input.dryRun,
+    dryRun: Boolean(input.dryRun),
     ...(input.strips ? { strips: input.strips } : {}),
   });
 }
