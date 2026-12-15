@@ -467,14 +467,17 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   plugin config route has no `confirm` and refuses it): while a device is routed to B before or after,
   any change to the default table or to a profile's table, criteria (IP, MAC, model) or place in the
   list, and a profile added or removed (a more specific one takes devices from another); moving table A
-  (`host`) or B (`sync.peerHost`) while devices use it; and turning the bridge back on with a routing that
+  (`host`, or its OSC port `oscPort`) or B (`sync.peerHost`, `sync.peerOscPort`) while devices use it,
+  and, while native apps are on before and after, the consoles' native port (`meterTcpPort`, A's and
+  B's) while devices use that table; and turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. Turning the bridge off is never gated. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. The same
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
   there it is refused with "turn show mode off or the bridge off to move console A" (the bridge tools
-  cannot change `host`); moved while the bridge was off, it is turning the bridge on that is refused,
+  cannot change `host`); the native port likewise ("turn show mode off or the bridge off to change it").
+  Moved while the bridge was off, it is turning the bridge on that is refused,
   and the Bridge tab or `wing_bridge_*` tools confirm that. When another save (two clients at once) changes the config between a change's
   check and its turn to be applied, the change is checked again on the config then in force: what it
   then moves asks for confirmation as above. After `confirm: true`, a save that changed anything the
@@ -528,6 +531,8 @@ Limits:
   in the config (`bridgeLastActiveRouting`, kept by the server: a saved body's own value is ignored), so
   it holds across a restart. A config last saved with the bridge on records it on its next save; one that
   was off before this record existed has none, and turning the bridge on is then compared with nothing.
+  A record saved before it kept console A's OSC port and the native port has neither: only the hosts
+  are compared then.
 - Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so
   nothing moves from one table to the other. Intentional.

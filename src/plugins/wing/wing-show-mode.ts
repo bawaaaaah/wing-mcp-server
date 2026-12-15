@@ -121,6 +121,12 @@ export interface BridgeRoutingView {
    * written by an older server) has none, and then the port is not compared, only the host.
    */
   oscPort?: number | undefined;
+  /**
+   * The consoles' native port (config.meterTcpPort: console A's, and console B's, which the WING
+   * serves at the same port), only while the native bridge is on: off, it moves no tablet. Absent:
+   * not compared (the native bridge off, or a record saved by an older server).
+   */
+  nativePort?: number | undefined;
   defaultConsole: BridgeConsole;
   profiles: Pick<BridgeProfile, "id" | "name" | "match" | "console">[];
   peerHost: string;
@@ -130,6 +136,7 @@ export interface BridgeRoutingView {
 const BridgeRoutingViewSchema = z.object({
   host: z.string(),
   oscPort: z.number().optional(),
+  nativePort: z.number().optional(),
   defaultConsole: z.enum(BRIDGE_CONSOLES),
   profiles: z.array(
     z.object({
@@ -168,6 +175,7 @@ export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
   return {
     host: config.host.trim().toLowerCase(),
     oscPort: config.oscPort,
+    ...(config.bridgeNative ? { nativePort: config.meterTcpPort } : {}),
     defaultConsole: config.bridgeDefaultConsole,
     profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
     peerHost: config.sync?.peerHost.trim().toLowerCase() ?? "",
@@ -181,6 +189,11 @@ function viewRoutesToB(view: BridgeRoutingView): boolean {
 
 function viewRoutesToA(view: BridgeRoutingView): boolean {
   return view.defaultConsole === "A" || view.profiles.some((p) => p.console === "A");
+}
+
+/** The native port changed, both views knowing it (the native bridge on in both, see BridgeRoutingView.nativePort). */
+function nativePortMoved(before: BridgeRoutingView, after: BridgeRoutingView): boolean {
+  return before.nativePort !== undefined && after.nativePort !== undefined && before.nativePort !== after.nativePort;
 }
 
 function matchKey(match: BridgeProfile["match"]): string {
@@ -204,7 +217,8 @@ export interface BridgeRoutingGateOptions {
  *   default console, a profile's console, criteria (IP, MAC, model) or place in the list, a profile
  *   added or removed (a more specific one takes devices from another);
  * - console A's address (host, or OSC port when both views know it) while devices are routed to it,
- *   console B's while devices are routed to it;
+ *   console B's while devices are routed to it, and the native port both serve tablets at while the
+ *   native bridge is on before and after;
  * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`).
  * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
  * bridge off is never gated, and with every device on console A before and after, profile edits move
@@ -249,6 +263,9 @@ export function bridgeRoutingChangesNeedingConfirm(
     else if (before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
       reasons.push(`console A moved (${before.host}:${before.oscPort} -> ${after.host}:${after.oscPort}) while devices are routed to it`);
     }
+    if (before.host === after.host && nativePortMoved(before, after)) {
+      reasons.push(`console A moved (${before.host} native port ${before.nativePort} -> ${after.nativePort}) while devices are routed to it`);
+    }
   }
   const peer = (v: BridgeRoutingView) => `${v.peerHost}:${v.peerOscPort}`;
   // No host for B before: the devices already routed to B were turned away (fail closed), and setting
@@ -256,6 +273,8 @@ export function bridgeRoutingChangesNeedingConfirm(
   // Nobody is moved off a console they were on, so it asks for nothing here.
   if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after)) {
     reasons.push(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`);
+  } else if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && nativePortMoved(before, after)) {
+    reasons.push(`console B moved (${before.peerHost} native port ${before.nativePort} -> ${after.nativePort}) while devices are routed to it`);
   }
   if (reasons.length === 0) return [];
   if (turnedOn) reasons.unshift("bridge turned on with a routing other than the one it last ran with");
@@ -264,6 +283,9 @@ export function bridgeRoutingChangesNeedingConfirm(
   return reasons;
 }
 
+/** A "console A/B moved" reason that is the native port only (bridgeRoutingChangesNeedingConfirm). */
+const NATIVE_PORT_MOVE = /^console [AB] moved \(\S+ native port \d+ -> \d+\)/;
+
 /**
  * The generic plugin config route refusing, in show mode, a change that moves bridged devices to
  * another console: that route has no `confirm`; the bridge routes and tools do.
@@ -271,13 +293,18 @@ export function bridgeRoutingChangesNeedingConfirm(
 export class WingBridgeShowModeGateError extends WingShowModeGateError {
   constructor(reasons: string[]) {
     const shown = shownReasons(reasons);
+    // Turning the bridge on is what is refused then: the Bridge tab confirms it, as any other.
+    const turnedOn = reasons.some((r) => r.startsWith("bridge turned on"));
     super(
-      // Turning the bridge on is what is refused then: the Bridge tab confirms it, as any other.
-      reasons.some((r) => r.startsWith("console A moved")) && !reasons.some((r) => r.startsWith("bridge turned on"))
+      reasons.some((r) => r.startsWith("console A moved") && !NATIVE_PORT_MOVE.test(r)) && !turnedOn
         ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
           `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). ` +
             "Turn show mode off or the bridge off to move console A, then turn it back on."
-        : `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
+        : reasons.some((r) => NATIVE_PORT_MOVE.test(r)) && !turnedOn
+          ? // Nor the consoles' native port (meterTcpPort): the same dead end.
+            `Show mode is on and the consoles' native port is changing while bridged tablets are routed to them (${shown}). ` +
+            "Turn show mode off or the bridge off to change it, then turn it back on."
+          : `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
             "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
       reasons,
     );

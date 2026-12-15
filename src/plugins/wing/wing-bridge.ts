@@ -1539,6 +1539,7 @@ function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
   return {
     host: s.consoleHost.trim().toLowerCase(),
     oscPort: s.consoleOscPort,
+    ...(s.native ? { nativePort: s.consoleNativePort } : {}),
     defaultConsole: s.defaultConsole ?? "A",
     profiles: s.profiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
     peerHost: (s.peerHost ?? "").trim().toLowerCase(),

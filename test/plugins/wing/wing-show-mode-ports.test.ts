@@ -1,0 +1,110 @@
+// Show mode and console ports (security review, item 11): what each gate does when console A's OSC
+// port (oscPort) or the consoles' native port (meterTcpPort: console A's, and console B's, which the
+// WING serves at the same port) changes in a save, by what runs live. A port that moves a running
+// sync or bridged devices is a move of that console; one that nothing live uses is not gated.
+// Driven through assertConfigChangeAllowed without a clearance (the generic config route's gate: the
+// first gate that finds something refuses with its own error), and through each gate's inputs.
+
+import { expect } from "chai";
+import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import {
+  assertConfigChangeAllowed,
+  CONFIG_GATES,
+  WingBridgeShowModeGateError,
+  WingSyncShowModeGateError,
+  type ConfigGateSources,
+} from "../../../src/plugins/wing/wing-show-mode.js";
+
+const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
+const SYNC_OFF = WingSyncConfigSchema.parse({ enabled: false, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
+const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
+
+function config(over: Partial<WingConfig> = {}): WingConfig {
+  return {
+    host: "10.0.0.1", oscPort: 2223, discoveryPort: 2222, meterTcpPort: 2222, meterUdpPort: 14135,
+    warmCacheOnConnect: false, oscMirrorEnabled: false, oscMirrorHost: "", oscMirrorPort: 0,
+    showMode: true, boxMap: {}, ...bridgeConfigDefaults(), ...over,
+  };
+}
+
+const sources: ConfigGateSources = { bridgeRouting: () => ({ lastActive: null, movedClients: () => [] }) };
+
+/** What the generic route's gate does with `port` changed over `base`: "saved", or the refusal's class and reasons. */
+function outcome(base: WingConfig, port: Partial<WingConfig>): "saved" | { gate: string; reasons: string[] } {
+  try {
+    assertConfigChangeAllowed({ previous: base, next: { ...base, ...port } }, sources);
+    return "saved";
+  } catch (err) {
+    if (err instanceof WingSyncShowModeGateError) return { gate: "sync", reasons: err.reasons };
+    if (err instanceof WingBridgeShowModeGateError) return { gate: "bridge", reasons: err.reasons };
+    throw err;
+  }
+}
+
+type Live = { name: string; over: Partial<WingConfig> };
+const LIVE: Live[] = [
+  { name: "nothing live (sync off, bridge off)", over: { sync: SYNC_OFF } },
+  { name: "sync on", over: { sync: SYNC_ON } },
+  { name: "bridge on (OSC only), devices on A", over: { sync: SYNC_OFF, bridgeEnabled: true } },
+  { name: "bridge on with native, devices on A", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true } },
+  { name: "bridge on (OSC only), devices on B only", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeDefaultConsole: "B" } },
+  { name: "bridge on with native, devices on B only", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeDefaultConsole: "B" } },
+  { name: "bridge on with native, devices on A and B", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeProfiles: [MON_B] } },
+];
+
+const OSC_A_SYNC = "console A OSC port changed (2223 -> 2224)";
+const OSC_A_BRIDGE = "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while devices are routed to it";
+const NATIVE_A = "console A moved (10.0.0.1 native port 2222 -> 2300) while devices are routed to it";
+const NATIVE_B = "console B moved (10.0.0.2 native port 2222 -> 2300) while devices are routed to it";
+
+/** Expected, per live state: [oscPort 2223 -> 2224, meterTcpPort 2222 -> 2300]. */
+const EXPECTED: Record<string, [ReturnType<typeof outcome>, ReturnType<typeof outcome>]> = {
+  "nothing live (sync off, bridge off)": ["saved", "saved"],
+  "sync on": [{ gate: "sync", reasons: [OSC_A_SYNC] }, "saved"],
+  "bridge on (OSC only), devices on A": [{ gate: "bridge", reasons: [OSC_A_BRIDGE] }, "saved"],
+  "bridge on with native, devices on A": [{ gate: "bridge", reasons: [OSC_A_BRIDGE] }, { gate: "bridge", reasons: [NATIVE_A] }],
+  "bridge on (OSC only), devices on B only": ["saved", "saved"],
+  "bridge on with native, devices on B only": ["saved", { gate: "bridge", reasons: [NATIVE_B] }],
+  "bridge on with native, devices on A and B": [{ gate: "bridge", reasons: [OSC_A_BRIDGE] }, { gate: "bridge", reasons: [NATIVE_A, NATIVE_B] }],
+};
+
+describe("show mode and console ports (oscPort, meterTcpPort)", () => {
+  for (const live of LIVE) {
+    const [osc, native] = EXPECTED[live.name]!;
+    it(`${live.name}: oscPort -> ${JSON.stringify(osc)}; meterTcpPort -> ${JSON.stringify(native)}`, () => {
+      const base = config(live.over);
+      expect(outcome(base, { oscPort: 2224 }), "oscPort").to.deep.equal(osc);
+      expect(outcome(base, { meterTcpPort: 2300 }), "meterTcpPort").to.deep.equal(native);
+      // Show mode off: never refused.
+      const off = { ...base, showMode: false };
+      expect(outcome(off, { oscPort: 2224, showMode: false })).to.equal("saved");
+      expect(outcome(off, { meterTcpPort: 2300, showMode: false })).to.equal("saved");
+    });
+  }
+
+  it("the bridge gate reads console A's OSC port, and the native port while the native bridge is on (inputs)", () => {
+    const bridgeGate = CONFIG_GATES.find((gate) => gate.id === "bridge-routing")!;
+    const syncGate = CONFIG_GATES.find((gate) => gate.id === "sync")!;
+    const nativeOn = config({ bridgeEnabled: true, bridgeNative: true, bridgeProfiles: [MON_B], sync: SYNC_ON });
+    expect(bridgeGate.inputs({ ...nativeOn, oscPort: 2224 })).to.not.deep.equal(bridgeGate.inputs(nativeOn));
+    expect(bridgeGate.inputs({ ...nativeOn, meterTcpPort: 2300 })).to.not.deep.equal(bridgeGate.inputs(nativeOn));
+    // Native off: the native port moves nobody, so the gate does not read it.
+    const nativeOff = { ...nativeOn, bridgeNative: false };
+    expect(bridgeGate.inputs({ ...nativeOff, meterTcpPort: 2300 })).to.deep.equal(bridgeGate.inputs(nativeOff));
+    // Sync is OSC only: the native port is not its input.
+    expect(syncGate.inputs({ ...nativeOn, meterTcpPort: 2300 })).to.deep.equal(syncGate.inputs(nativeOn));
+    expect(syncGate.inputs({ ...nativeOn, oscPort: 2224 })).to.not.deep.equal(syncGate.inputs(nativeOn));
+  });
+  it("a native port change refused on the generic route says how to make it (the bridge tools cannot), not to use them", () => {
+    expect(new WingBridgeShowModeGateError([NATIVE_A, NATIVE_B]).message).to.equal(
+      `Show mode is on and the consoles' native port is changing while bridged tablets are routed to them (${NATIVE_A}; ${NATIVE_B}). ` +
+        "Turn show mode off or the bridge off to change it, then turn it back on.",
+    );
+    // Console A's address moving as well: console A's own text.
+    expect(new WingBridgeShowModeGateError([OSC_A_BRIDGE, NATIVE_B]).message).to.match(/^Show mode is on and console A's address is changing/);
+    // Turned on in the same save: the Bridge tab confirms it.
+    expect(new WingBridgeShowModeGateError(["bridge turned on with a routing other than the one it last ran with", NATIVE_A]).message).to.match(
+      /wing_bridge_\* tools with confirm: true/,
+    );
+  });
+});
