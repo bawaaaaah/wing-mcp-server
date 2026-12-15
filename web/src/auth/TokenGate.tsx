@@ -1,7 +1,7 @@
 import { useEffect, useState, type SyntheticEvent, type ReactNode, type JSX } from "react";
 import { ApiError, apiFetch } from "../api/client.js";
 import { describePasskeyError, passkeySignInAvailable, signInWithPasskey } from "./passkeys.js";
-import { draftsSignedInAs } from "./draft-owner.js";
+import { draftsFollowToken, draftsSignedInAs } from "./draft-owner.js";
 import { getPrincipal, getToken, onTokenChange, setToken, takeHashToken } from "./token-store.js";
 import { AppLogo } from "../components/Layout.js";
 
@@ -34,11 +34,14 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
   }, [state]);
 
   // A 401 anywhere (an API call, the live socket's ticket) or a sign-out in another tab clears the
-  // token: go back to the sign-in form instead of leaving the app stuck on calls that all fail.
+  // token: go back to the sign-in form instead of leaving the app stuck on calls that all fail. A
+  // token set elsewhere (another tab's sign-in, a #token link opened there) is checked quietly, the
+  // page kept: another operator's drops the drafts (draftsFollowToken).
   useEffect(
     () =>
       onTokenChange((token) => {
         if (token === null) setState((current) => (current === "loading" ? current : "unauthenticated"));
+        else void draftsFollowToken(token, () => apiFetch("/api/auth/verify"));
       }),
     [],
   );
