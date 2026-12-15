@@ -39,6 +39,11 @@ describe("stylesheet rules (UI review)", () => {
     expect(css).to.match(/\.sync-bar__line\.sync-bar__alert:not\(:has\(\*\)\)\s*\{\s*display:\s*none;/);
   });
 
+  it("keeps the landscape Sync bar's summary on one line, cut with an ellipsis (a failure still wraps)", () => {
+    const block = mediaBlock("orientation: landscape", ".sync-actions__row");
+    expect(block).to.match(/\.sync-bar__line:not\(\.sync-bar__alert\) \.sync-bar__text \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+  });
+
   it("lets a bridge port or name field shrink beside its button, and a config group within a phone", () => {
     expect(css).to.match(/\.bridge-port-group > label \{[^}]*min-width: 0;/);
     expect(css).to.match(/\.bridge-port-group > label input \{[^}]*min-width: 0;/);

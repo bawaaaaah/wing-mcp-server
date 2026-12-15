@@ -536,11 +536,11 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   // Problems come before "unsaved": an invalid draft is what blocks the actions, saving it would not help.
   const reason =
     problems.length > 0
-      ? "Fix the problems before saving, comparing or syncing."
+      ? "Fix the problems to save, compare or sync."
       : dirty
         ? save.isPending
           ? "Saving…"
-          : "Save your changes before comparing or syncing."
+          : "Save your changes to compare or sync."
         : !saved.enabled
           ? "Turn Live sync on to compare or sync."
           : stale

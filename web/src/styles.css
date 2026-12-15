@@ -5473,6 +5473,26 @@ html {
     margin: 0;
   }
 
+  /* The summary beside the buttons stays on one line: cut with an ellipsis, the whole text in its
+     title (and said in full by AnnouncedStatus). A failure (.sync-bar__alert) still wraps, never cut. */
+  .sync-bar__line:not(.sync-bar__alert) {
+    min-width: 0;
+  }
+
+  .sync-bar__line:not(.sync-bar__alert) > p {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+  }
+
+  .sync-bar__line:not(.sync-bar__alert) .sync-bar__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* The empty summary line gives way to a failure: it would only squeeze the message beside the buttons. */
   .card.sync-actions:has(.sync-bar__alert > p) .sync-bar__line:not(.sync-bar__alert) {
     display: none;
