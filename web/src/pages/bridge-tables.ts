@@ -17,6 +17,8 @@ interface TableSide {
   configured: boolean;
   host: string;
   native?: NativeSide | null;
+  /** Whether the console answers the server's OSC client (BridgeConsoleStatus.oscReachable). */
+  oscReachable: "reachable" | "unreachable" | "unknown";
 }
 
 interface RoutingStatus {
@@ -95,8 +97,9 @@ export type ConsoleStateKind = "unset" | "reachable" | "connecting" | "unreachab
 
 /**
  * Where a console stands, from what the status exposes: no address; its native link up
- * (reachable), coming up, failing (an error), or simply idle (no native app uses it, so the
- * bridge keeps no link open — not a fault).
+ * (reachable); not answering the server's OSC client, or its native link failing (unreachable);
+ * the native link coming up (connecting); answering OSC with no native app on it (reachable); or
+ * not known yet (idle: no native app uses it and it has not answered yet — not a fault).
  */
 export function consoleState(status: { consoles?: Record<Table, TableSide> }, id: Table): { kind: ConsoleStateKind; text: string; detail: string } {
   const side = status.consoles?.[id];
@@ -105,8 +108,11 @@ export function consoleState(status: { consoles?: Record<Table, TableSide> }, id
   // A live link wins: a lastError left over from an earlier failure is history, not the state.
   if (native?.upstream === "connected") return { kind: "reachable", text: "Reachable", detail: native.map.nodes > 0 ? `${native.map.nodes} nodes mapped` : "" };
   if (native?.lastError) return { kind: "unreachable", text: "Unreachable", detail: cleanDetail(native.lastError) };
+  if (side.oscReachable === "unreachable") return { kind: "unreachable", text: "Unreachable", detail: "no answer to OSC" };
   if (native?.upstream === "connecting") return { kind: "connecting", text: "Connecting…", detail: "" };
-  return { kind: "idle", text: "Idle", detail: native && native.sessions > 0 ? "" : "no native app connected" };
+  const noApp = native && native.sessions > 0 ? "" : "no native app connected";
+  if (side.oscReachable === "reachable") return { kind: "reachable", text: "Reachable", detail: noApp };
+  return { kind: "idle", text: "Idle", detail: noApp };
 }
 
 /** What the routing sends to a console that cannot serve it. */

@@ -15,8 +15,8 @@ import {
   twoTables,
 } from "../../web/src/pages/bridge-tables.js";
 
-function side(host: string): { configured: boolean; host: string } {
-  return { configured: host !== "", host };
+function side(host: string, oscReachable: "reachable" | "unreachable" | "unknown" = "unknown") {
+  return { configured: host !== "", host, oscReachable };
 }
 
 const profile = (console?: "A" | "B") => ({ id: "p", console });
@@ -58,6 +58,24 @@ describe("bridge tables (two consoles)", () => {
     const idle = consoleState(mk({ native: native("disconnected") }), "B");
     expect(idle.kind).to.equal("idle");
     expect(idle.text).to.equal("Idle");
+  });
+
+  it("states a console with no native app by whether it answers the server's OSC client", () => {
+    const mk = (oscReachable: "reachable" | "unreachable" | "unknown", extra: Record<string, unknown> = {}) =>
+      ({ consoles: { A: side("10.0.0.1", "reachable"), B: { ...side("10.0.0.2", oscReachable), ...extra } } }) as never;
+    expect(consoleState(mk("unreachable"), "B")).to.deep.equal({ kind: "unreachable", text: "Unreachable", detail: "no answer to OSC" });
+    expect(consoleState(mk("unreachable", { native: native("disconnected") }), "B").kind).to.equal("unreachable");
+    expect(consoleState(mk("reachable"), "B")).to.deep.equal({ kind: "reachable", text: "Reachable", detail: "no native app connected" });
+    expect(consoleState(mk("unknown"), "B").kind).to.equal("idle");
+    // A live native link wins, as before.
+    expect(consoleState(mk("unreachable", { native: native("connected") }), "B").kind).to.equal("reachable");
+    // The routing banner and the confirmations read the same state.
+    const routed = { ...(mk("unreachable") as object), defaultConsole: "B" as const, profiles: [] };
+    expect(routingProblems(routed as never)).to.deep.equal([{ console: "B", kind: "unreachable", profiles: [], isDefault: true, detail: "no answer to OSC" }]);
+    expect(routingProblemText(routingProblems(routed as never)[0]!)).to.equal(
+      "Console B is not reachable: no answer to OSC. Routed to it: every device no profile matches. Those devices cannot connect until it answers.",
+    );
+    expect(unreachableNote(mk("unreachable"), "B", 1)).to.equal("Console B is not answering now (no answer to OSC): this app will be refused until it does.");
   });
 
   it("flags a profile or the default routed to a console that is unset or down", () => {

@@ -1859,6 +1859,10 @@ export interface BridgeConsoleStatus {
   native: { configured: boolean; endpoint: string | null; upstream: NativeLink; sessions: number; map: NativeMap; lastError: string | null; notice: { message: string; at: number } | null } | null;
   oscUpstreamSockets: number;
   oscClient: "attached" | "none";
+  /** Whether the console answers the server's OSC client: unknown with no client or one opened in the last 15 s. */
+  oscReachable: "reachable" | "unreachable" | "unknown";
+  /** When it last answered (ms since the epoch); null: never yet. */
+  oscLastAnswerAt: number | null;
   safesState: "none" | "resolving" | "ready";
 }
 

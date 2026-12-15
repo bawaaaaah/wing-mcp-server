@@ -471,6 +471,9 @@ function TablesSection({ status }: { status: BridgeStatus }) {
                           <small className={state.kind === "unreachable" ? "error" : undefined}>{state.detail}</small>
                         </>
                       )}
+                      {state.kind === "unreachable" && side.oscLastAnswerAt !== null && (
+                        <small className="console-notice">last OSC answer {time(side.oscLastAnswerAt)}</small>
+                      )}
                       {notice && (
                         <small className="console-notice">
                           {time(notice.at)} · {notice.message}
