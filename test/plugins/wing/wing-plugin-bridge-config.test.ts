@@ -218,6 +218,7 @@ describe("WingPlugin bridge config", () => {
   it("opens console B for the bridge with sync off, routes a device there, and lets it go when nothing uses B", async () => {
     const consoleB = new WingMockServer();
     consoleB.defineLeaf("/ch/2/name", "s", "B-Snare");
+    consoleB.defineLeaf("/$syscfg/$cnsmdl", "s", "WING");
     const { oscPort: peerOscPort } = await consoleB.start();
     try {
       await plugin.setConfig({ ...store.stored(), sync: { enabled: false, peerHost: "127.0.0.1", peerOscPort } });
@@ -230,6 +231,15 @@ describe("WingPlugin bridge config", () => {
       await waitUntil(() => peerClient() !== null);
       expect((await readThroughBridge(bridgePort, "/ch/2/name"))[0]?.value).to.equal("B-Snare");
       expect((await callTool("wing_bridge_status", {})).consoles.B.oscClient).to.equal("attached");
+      // B's heartbeat runs with sync off too (fired here rather than waited for): B answers it, so
+      // the status says B is reachable, and when it last answered.
+      (plugin as unknown as { peerHeartbeatTimer: { _onTimeout(): void } }).peerHeartbeatTimer._onTimeout();
+      await waitUntil(async () => (await callTool("wing_bridge_status", {})).consoles.B.oscReachable === "reachable");
+      const consoles = (await callTool("wing_bridge_status", {})).consoles;
+      expect(consoles.B.oscReachable).to.equal("reachable");
+      expect(consoles.B.oscLastAnswerAt).to.be.a("number");
+      // A not heard yet (no cache warm-up here, its heartbeat not due): not known, never unreachable.
+      expect(consoles.A.oscReachable).to.equal("unknown");
       // Sync stays off: the shared client serves the bridge only.
       const engine = (plugin as unknown as { syncEngine: { status(): Promise<{ peer: { state: string } }> } }).syncEngine;
       expect((await engine.status()).peer.state).to.equal("disabled");

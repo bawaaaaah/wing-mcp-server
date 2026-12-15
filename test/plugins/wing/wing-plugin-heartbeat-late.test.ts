@@ -166,3 +166,45 @@ describe("WingPlugin heartbeats that outlive their client", () => {
     expect(calls).to.deep.equal([true]);
   });
 });
+
+describe("console B's heartbeat and reachability, sync off", () => {
+  it("keeps B's heartbeat running while the bridge alone uses B, and sync never hears it", async () => {
+    const mockA = new WingMockServer();
+    const mockB = new WingMockServer();
+    const meters = new WingMeterSimulator();
+    const { oscPort } = await mockA.start();
+    const { oscPort: peerOscPort } = await mockB.start();
+    const { tcpPort } = await meters.start();
+    const store = memoryStore({
+      host: "127.0.0.1",
+      oscPort,
+      meterTcpPort: tcpPort,
+      meterUdpPort: await freeUdpPort(),
+      warmCacheOnConnect: false,
+      bridgeEnabled: true,
+      bridgeOscPort: await freeUdpPort(),
+      bridgeBindAddress: "127.0.0.1",
+      bridgeDefaultConsole: "B",
+      sync: { enabled: false, peerHost: "127.0.0.1", peerOscPort },
+    });
+    const plugin = new WingPlugin(store, new EventBus());
+    try {
+      await plugin.start();
+      const internals = plugin as unknown as Internals;
+      expect(internals.peerClient).to.not.equal(null);
+      expect(internals.peerHeartbeatTimer).to.not.equal(null);
+      const noted: string[] = [];
+      internals.syncEngine.noteHeartbeat = (side) => void noted.push(side);
+      const held = holdNextRead(internals.peerClient!);
+      internals.peerHeartbeatTimer!._onTimeout();
+      held.resolve();
+      await settle();
+      expect(noted).to.deep.equal([]);
+    } finally {
+      await plugin.stop();
+      await meters.stop();
+      await mockA.stop();
+      await mockB.stop();
+    }
+  });
+});

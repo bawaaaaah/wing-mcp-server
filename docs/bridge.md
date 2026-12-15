@@ -494,7 +494,12 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   cleared when it connects again, and sits at `consoles.A.native.lastError` / `consoles.B.native.lastError`;
   `consoles.<A|B>.native.notice` (`{ message, at }`, `at` in milliseconds since the epoch, null when
   there is none) holds informational events kept apart from failures ("console moved to …: its tablets
-  were let go", "console no longer configured: its tablets were let go"). The top-level `warnings`
+  were let go", "console no longer configured: its tablets were let go"). `consoles.<A|B>.oscReachable`
+  says whether that console answers the server's own OSC client (read every 7 s, for B as long as its
+  client is open: sync on or a device routed to B): `reachable` (it answered within 15 s),
+  `unreachable` (nothing for 15 s although the client is open), `unknown` (no client, or one opened
+  since); `oscLastAnswerAt` is when it last answered (milliseconds since the epoch, null: never). The
+  Bridge tab's Consoles table and its routing banner use it. The top-level `warnings`
   (an array of strings, empty when all is well) flags setups that work but
   may not do what was meant: a profile sending devices to the non-default table on their model only
   (WING-Q sends its model, OSC apps and WING Edit do not, so on the same tablet WING-Q goes to that table

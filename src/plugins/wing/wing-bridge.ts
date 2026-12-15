@@ -83,6 +83,15 @@ export interface BridgeConsoleStatus {
   oscUpstreamSockets: number;
   /** Console B only: whether the server's OSC client to it (shared with sync) is attached. */
   oscClient: "attached" | "none";
+  /**
+   * Whether the console answers the server's OSC client (the plugin reads a leaf of each console it
+   * has a client for every 7 s): "reachable" when something came from it within
+   * BRIDGE_OSC_ANSWER_WITHIN_MS, "unreachable" when nothing did although the client has been open that
+   * long, "unknown" with no client or one opened since.
+   */
+  oscReachable: "reachable" | "unreachable" | "unknown";
+  /** When the console last answered the server's OSC client (ms since the epoch); null: never yet, or no client. */
+  oscLastAnswerAt: number | null;
   safesState: "none" | "resolving" | "ready";
 }
 
@@ -258,6 +267,8 @@ const MODEL_PATH_RE = /^(.*)\/\$?mdl$/i;
 interface ConsoleSide {
   readonly id: BridgeConsole;
   client: WingOscClient | null;
+  /** When `client` was attached (Date.now()): a client that never answered is unreachable only after a while. */
+  clientSince: number;
   sources: Map<string, StripSources>;
   inserts: Map<string, number[]>;
   insertGeneration: number;
@@ -278,6 +289,7 @@ function newSide(id: BridgeConsole): ConsoleSide {
   return {
     id,
     client: null,
+    clientSince: 0,
     sources: new Map(),
     inserts: new Map(),
     insertGeneration: 0,
@@ -297,6 +309,20 @@ function newSide(id: BridgeConsole): ConsoleSide {
  * (ARP not answering yet) before it is refused. The native proxy holds a tablet as long.
  */
 export const IDENTIFY_HOLD_MS = 5000;
+/**
+ * A console that sent nothing to the server's OSC client for this long is reported unreachable: two
+ * heartbeats (7 s apart) missed, as the plugin's own health check counts it.
+ */
+export const BRIDGE_OSC_ANSWER_WITHIN_MS = 15_000;
+
+/** BridgeConsoleStatus.oscReachable of a side, at `now` (Date.now()). Exported for its unit test. */
+export function oscReachability(side: Pick<ConsoleSide, "client" | "clientSince">, now: number): Pick<BridgeConsoleStatus, "oscReachable" | "oscLastAnswerAt"> {
+  if (!side.client) return { oscReachable: "unknown", oscLastAnswerAt: null };
+  const last = side.client.getLastActivityAt();
+  if (last !== null && now - last <= BRIDGE_OSC_ANSWER_WITHIN_MS) return { oscReachable: "reachable", oscLastAnswerAt: last };
+  return { oscReachable: now - side.clientSince < BRIDGE_OSC_ANSWER_WITHIN_MS ? "unknown" : "unreachable", oscLastAnswerAt: last };
+}
+
 /** While a needed MAC is unknown, the ARP table is asked again this often (it is a minute otherwise). */
 const MAC_RETRY_MS = 1000;
 /** ARP lookups that must all come back empty before the status warns that MACs cannot be read here. */
@@ -512,6 +538,7 @@ export class WingBridge {
     if (side.client === client) return;
     side.client?.off("push", this.onPush);
     side.client = client;
+    side.clientSince = Date.now();
     client?.on("push", this.onPush);
     if (client) {
       void this.resolveSources("A");
@@ -534,6 +561,7 @@ export class WingBridge {
       this.peerSubscription = null;
     }
     side.client = client;
+    side.clientSince = Date.now();
     // Whatever was still being read from the previous client must not land now.
     side.resolveGeneration += 1;
     side.insertGeneration += 1;
@@ -1042,6 +1070,7 @@ export class WingBridge {
         native: nativeStatus?.consoles[id] ?? null,
         oscUpstreamSockets: this.osc?.getStats().consoles?.[id].upstreamSockets ?? 0,
         oscClient: this.sides[id].client ? "attached" : "none",
+        ...oscReachability(this.sides[id], Date.now()),
         safesState: this.safesStateOf(this.sides[id], safeCount),
       };
     };

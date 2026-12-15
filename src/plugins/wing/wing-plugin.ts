@@ -968,6 +968,7 @@ export class WingPlugin implements McpPlugin {
         this.peerConnectError = errorMessage(err);
       }
       this.bridge.attachPeerClient(created);
+      this.startPeerHeartbeat(created);
     }
     const peer = this.peerClient;
     // Decided after the connect: a panic OFF arriving while it ran has stopped sync (withSyncStopped
@@ -983,20 +984,27 @@ export class WingPlugin implements McpPlugin {
     if (this.peerConnectError === null) this.syncEngine.setPeerState("connected");
     else this.syncEngine.setPeerState("error", this.peerConnectError);
     this.syncEngine.attach("B", peer, { subscribe: true });
-    // The subscription only pushes on a change, so an idle peer would look silent: the same cheap
-    // read as console A's heartbeat keeps its last-activity time meaningful in the sync status.
-    // A read still in flight when sync lets go of B (detachSyncPeer) or B's client is replaced
-    // (disconnectPeer) answers for a peer sync no longer watches: it must not count for the next one.
-    const current = (): boolean => this.peerClient === peer && this.peerSyncAttached;
+  }
+
+  /**
+   * Console B's heartbeat, for as long as its client is open (sync on, or the bridge routing a device
+   * to B). The subscription only pushes on a change, so an idle B would look silent: the same cheap
+   * read as console A's keeps its last-activity time meaningful, in the sync status and in the
+   * bridge's (BridgeConsoleStatus.oscReachable). Sync hears it only while attached: a read still in
+   * flight when sync lets go of B (detachSyncPeer) or B's client is replaced (disconnectPeer)
+   * answers for a peer sync no longer watches, and must not count for the next one.
+   */
+  private startPeerHeartbeat(peer: WingOscClient): void {
+    const forSync = (): boolean => this.peerClient === peer && this.peerSyncAttached;
     this.peerHeartbeatTimer = setInterval(() => {
       peer.get(OSC_HEARTBEAT_PATH).then(
         () => {
-          if (current()) this.syncEngine.noteHeartbeat("B", true);
+          if (forSync()) this.syncEngine.noteHeartbeat("B", true);
         },
         // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
         // requests (one per strip at most), so a full one means B is not keeping up.
         (err: unknown) => {
-          if (current()) this.syncEngine.noteHeartbeat("B", false, errorMessage(err));
+          if (forSync()) this.syncEngine.noteHeartbeat("B", false, errorMessage(err));
         },
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
@@ -1122,12 +1130,8 @@ export class WingPlugin implements McpPlugin {
     else console.error("[wing-plugin] stopping with the sync OFF not saved: the saved settings still say on, a restart turns sync back on:", failure);
   }
 
-  /** Sync turned off while the bridge still uses console B: the client stays, sync lets go of it. */
+  /** Sync turned off while the bridge still uses console B: the client (and its heartbeat) stays, sync lets go of it. */
   private detachSyncPeer(): void {
-    if (this.peerHeartbeatTimer) {
-      clearInterval(this.peerHeartbeatTimer);
-      this.peerHeartbeatTimer = null;
-    }
     this.syncEngine.attach("B", null);
     this.peerSyncAttached = false;
     this.syncEngine.setPeerState("disabled");
