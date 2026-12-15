@@ -14,7 +14,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { ConfigConflictError, ConfigPatchError } from "../../../src/core/plugin.js";
 import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
-import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { MAX_CONFIG_JSON_BYTES, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
@@ -201,6 +201,26 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         await plugin.patchConfig([{ path: ["boxPresets", "Club"], value: null, expect: MAP }]);
         expect(disk().boxPresets).to.deep.equal({ Hall: OTHER });
         expect(disk().showMode).to.equal(true);
+      });
+    });
+
+    // Fable review of e919178..5d5afe7: the guard counted UTF-16 units, not the bytes the PUT's body
+    // limit counts: names in CJK (3 bytes a character in UTF-8) grew the config past what can be
+    // saved whole while the guard saw a third of it.
+    it("bounds the config's size in UTF-8 bytes: presets of CJK-named boxes are refused (413) before the PUT's limit", async () => {
+      await withPlugin({}, async ({ plugin, disk }) => {
+        // 64 boxes of 60 characters each: about 5.8 K characters a preset, 12.9 KB in UTF-8.
+        const name = (i: number, j: number) => `${"音響卓".repeat(19)}${String(i).padStart(2, "0")}${String(j).padStart(2, "0")}`.slice(-60);
+        const preset = (i: number) => ({ CRD: Array.from({ length: 64 }, (_, j) => ({ range: [j + 1, j + 1], device: name(i, j) })) });
+        let refused: unknown = null;
+        // Eight presets: 103 KB, 46 K characters.
+        for (let i = 0; i < 8 && refused === null; i++) {
+          const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", `P${i}`], value: preset(i), expect: null }]));
+          if (err !== "resolved") refused = err;
+        }
+        expect(refused, "a preset past the limit").to.be.instanceOf(ConfigPatchError);
+        expect((refused as ConfigPatchError).status).to.equal(413);
+        expect(Buffer.byteLength(JSON.stringify(disk()), "utf8")).to.be.at.most(MAX_CONFIG_JSON_BYTES);
       });
     });
 

@@ -147,6 +147,9 @@ export const MAX_BOX_PRESETS = 64;
  */
 export const MAX_CONFIG_JSON_BYTES = 90 * 1024;
 
+/** `value`'s size as JSON in UTF-8 bytes, what a body limit counts (not UTF-16 units: a CJK character is 3 bytes). */
+const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
+
 /**
  * A box map sent as a PATCH value (`name`: the edit's path, for the reasons): checked against the
  * input schema (WingBoxMapInputSchema: a device name of 60 characters at most, 64 boxes a group),
@@ -887,13 +890,13 @@ export class WingPlugin implements McpPlugin {
         });
         if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
         const presetsBefore = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets) : [];
-        const sizeBefore = JSON.stringify(fields).length;
+        const sizeBefore = jsonBytes(fields);
         edits.forEach((edit, i) => setTarget(fields, targets[i] as PatchTarget, edit.value));
         const presetsAfter = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets).length : 0;
         if (presetsAfter > MAX_BOX_PRESETS && presetsAfter > presetsBefore.length) {
           throw new WingValueError(`At most ${MAX_BOX_PRESETS} presets can be saved: delete one first.`);
         }
-        const sizeAfter = JSON.stringify(fields).length;
+        const sizeAfter = jsonBytes(fields);
         if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
           throw new ConfigPatchError(`The config would grow too large (over ${Math.round(MAX_CONFIG_JSON_BYTES / 1024)} KB): delete a preset or shorten its boxes' names first.`, 413);
         }
