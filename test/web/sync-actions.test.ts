@@ -6,6 +6,7 @@ import {
   offFailedLead,
   onBase,
   onOutcomeNotice,
+  riskShowModeNote,
   sameSettings,
   saveOutcome,
   saveRisks,
@@ -337,5 +338,18 @@ describe("Sync tab actions: what the ON is made over (turnOn)", () => {
   it("after an OFF that failed, the settings not read again: taken as off (the ON asks), the rest as last read", async () => {
     const base = await onBase({ latest: () => ({ ...ON, syncAll: true }), afterFailedOff: true, refresh: async () => null });
     expect(base).to.deep.equal({ ...ON, syncAll: true, enabled: false });
+  });
+});
+
+describe("riskShowModeNote (the sync risk dialog in show mode)", () => {
+  it("says show mode is on and that the dialog's button is the confirmation, as Sync now does", () => {
+    expect(riskShowModeNote(true, "Save changes")).to.equal(
+      "Show mode is on. \u201cSave changes\u201d is your confirmation: the change applies live, during the show.",
+    );
+    expect(riskShowModeNote(true, "Turn live sync on")).to.include("\u201cTurn live sync on\u201d is your confirmation");
+  });
+
+  it("says nothing while show mode is off", () => {
+    expect(riskShowModeNote(false, "Save changes")).to.equal(null);
   });
 });

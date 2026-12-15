@@ -103,6 +103,15 @@ export function saveRisks(sent: WingSyncSettings, base: WingSyncConfig): string[
   return riskySyncChanges(base, { ...sent, enabled: base.enabled });
 }
 
+/**
+ * The line the risk dialog ("Change a running sync?", "Turn live sync on?") adds while show mode is
+ * on: accepting it sends `confirm: true`, so show mode does not stop the save (it asks again only when
+ * the settings changed after the confirmation). The Sync now dialog says the same. Null while off.
+ */
+export function riskShowModeNote(showMode: boolean, confirmLabel: string): string | null {
+  return showMode ? `Show mode is on. \u201c${confirmLabel}\u201d is your confirmation: the change applies live, during the show.` : null;
+}
+
 /** The tab's names of `keys`, joined. */
 const labelsOf = (keys: readonly SettingKey[]): string => keys.map((key) => SETTING_LABELS[key]).join(", ");
 

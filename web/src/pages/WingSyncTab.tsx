@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type JSX, t
 import {
   useLatestSyncConfig,
   useSaveWingSyncConfig,
+  useShowMode,
   useWingSync,
   useWingSyncCompare,
   type SaveWingSyncConfigRequest,
@@ -76,6 +77,7 @@ import {
   offFailedLead,
   onBase,
   onOutcomeNotice,
+  riskShowModeNote,
   sameSettings,
   saveOutcome,
   saveRisks,
@@ -153,6 +155,8 @@ export function useSyncEdits(): SyncEditsHolder {
 export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Element {
   const overview = useWingSync();
   const confirm = useConfirm();
+  // The risk dialogs send confirm: true once accepted: they say so while show mode is on.
+  const showMode = useShowMode();
   const latestConfig = useLatestSyncConfig();
   const own = useSyncEdits();
   const { edits, setEdits, editsFrom, setEditsFrom } = held ?? own;
@@ -259,9 +263,14 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   }
 
   /** The server's reasons in plain words; the intro is ours, never the API's own sentence. */
-  function confirmBody(lines: readonly string[], intro?: string, footer?: string): JSX.Element {
+  function confirmBody(lines: readonly string[], intro?: string, footer?: string, note?: string | null): JSX.Element {
     return (
       <>
+        {note && (
+          <p className="sync-dialog__show-mode" role="note">
+            {note}
+          </p>
+        )}
         {intro && <p>{intro}</p>}
         {lines.length > 0 && (
           <ul>
@@ -292,7 +301,12 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     if (lines.length > 0) {
       const ok = await confirm({
         title: labels.title,
-        message: confirmBody(lines, undefined, "Sync is live: the next change on a strip may overwrite values on the other console."),
+        message: confirmBody(
+          lines,
+          undefined,
+          "Sync is live: the next change on a strip may overwrite values on the other console.",
+          riskShowModeNote(showMode, labels.confirmLabel),
+        ),
         confirmLabel: labels.confirmLabel,
         danger: true,
       });
