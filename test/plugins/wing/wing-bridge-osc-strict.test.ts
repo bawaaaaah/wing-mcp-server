@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { MAX_BULK_TEXT, WingBridgeOsc, classifyOscRequest, strictAddressIssue, type BridgeBlockedWrite } from "../../../src/plugins/wing/wing-bridge-osc.js";
-import { encodeBulkSetValue, parseFlatAssignmentString, resolveFlatAssignments } from "../../../src/plugins/wing/wing-value-codec.js";
+import { buildBulkSetString, encodeBulkSetValue, parseFlatAssignmentString, resolveFlatAssignments } from "../../../src/plugins/wing/wing-value-codec.js";
 import { WING_PARAM_CATALOG } from "../../../src/plugins/wing/wing-param-catalog.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "../../../src/plugins/wing/wing-node-paths.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
@@ -267,12 +267,15 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
       alsoJudged: [],
     });
     // After a pair naming no node known (`zz`), the console may have skipped it: each key is also
-    // judged from every context it may be in (kept, or wherever it stopped descending), for good.
+    // judged from every context it may be in (kept, reset to the node sent to or to the root, or
+    // wherever it stopped descending), for good; not where the console has no node (`/send/3/lvl`,
+    // `/ch/send/3/lvl`: no such root, no such channel).
     expect(paths("/", "ch.1.zz=0,send.3.lvl=-144,on=0")).to.deep.include({
       paths: ["/ch/1/zz", "/ch/1/send/3/lvl", "/ch/1/send/3/on"],
-      alsoJudged: ["/send/3/lvl", "/ch/send/3/lvl", "/send/3/on", "/on", "/send/on", "/ch/send/3/on", "/ch/on", "/ch/send/on"],
+      alsoJudged: [],
     });
-    expect(paths("/", "ch.1.zz=0,main.1.fdr=0")).to.deep.include({ alsoJudged: ["/main/1/fdr", "/ch/main/1/fdr"] });
+    expect(paths("/", "ch.1.zz=0,main.1.fdr=0")).to.deep.include({ alsoJudged: ["/main/1/fdr"] });
+    expect(paths("/ch/2", "zz=0,main.1.fdr=0")).to.deep.include({ alsoJudged: ["/main/1/fdr"] });
     expect(paths("/ch/1", "send.3.zz=0,fdr=0")).to.deep.include({ alsoJudged: ["/ch/1/fdr", "/ch/1/send/fdr"] });
     expect(paths("/ch/5", "send.1.zz=0,proc=1")).to.deep.include({ alsoJudged: ["/ch/5/proc", "/ch/5/send/proc"] });
     // A real node after it does not make the context sure again, nor does a misspelt one.
@@ -304,14 +307,23 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
     expect(await writesForwarded(blacklistCh5(), ["/"], bulk("ch.1.mute=0,.5.fdr=-90"))).to.deep.equal([]);
   });
 
-  it("passes a whole real channel dump pasted onto a strip that is not safe (more than 128 pairs), refuses it onto a safe one", async () => {
-    const request = paths("/ch/1", REAL_CHANNEL_DUMP);
-    expect(request).to.deep.include({ kind: "write", bulk: true, unresolved: false });
-    const resolved = request.kind === "write" ? request.paths : [];
-    expect(resolved.length).to.be.above(128);
+  it("resolves a whole real channel dump (more than 128 pairs), refuses it while anything is restricted: its slots' leaves follow their models", async () => {
+    // Each slot's leaves may be skipped (a model without them): the contexts the console may then be in
+    // are too many to judge, and from some of them a later send key lands on another channel.
+    expect(paths("/ch/1", REAL_CHANNEL_DUMP)).to.deep.include({ kind: "write", bulk: true, unresolved: true });
+    // Every pair of it, read in turn (one pair after the one before, as the encoder writes them).
+    const dump = resolveFlatAssignments(REAL_CHANNEL_DUMP);
+    expect(dump.length).to.be.above(128);
+    const resolved: string[] = [];
+    for (let i = 0; i + 1 < dump.length; i += 1) {
+      const pair = dump.slice(i, i + 2);
+      const request = paths("/ch/1", buildBulkSetString(Object.fromEntries(pair.map((a) => [a.path.join("."), a.value]))));
+      expect(request.kind === "write" ? request.paths : null).to.deep.equal(pair.map((a) => `/ch/1/${a.path.join("/")}`));
+      resolved.push(...(request.kind === "write" ? request.paths : []));
+    }
     expect(resolved).to.include.members(["/ch/1/in/conn/grp", "/ch/1/peq/3f", "/ch/1/gate/thr", "/ch/1/send/MX8/pan", "/ch/1/tapwid", "/ch/1/postins/ins", "/ch/1/tags"]);
     for (const path of resolved) expect(strictAddressIssue(path), path).to.equal(null);
-    expect(await writesForwarded(blacklistCh5(), ["/ch/1"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal(["/ch/1"]);
+    expect(await writesForwarded(blacklistCh5(), ["/ch/1"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal([]);
     expect(await writesForwarded(blacklistCh5(), ["/ch/5"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal([]);
   });
 

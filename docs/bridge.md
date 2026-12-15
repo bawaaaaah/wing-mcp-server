@@ -159,19 +159,31 @@ be sent to the root or a branch node the parameter catalog or a real dump shows 
 through an unknown one (`zz.a=1`, `mute.x=1`) cannot be placed, as the console might skip it and read
 the next keys from elsewhere. Nor can a key writing a branch as a leaf (`.5.send=1`), nor one through a
 send, main assign or EQ band that does not exist (`send.99`, `send.0`, `main.9`, `eq.99g`: sends
-1-16 and MX1-MX8, mains 1-4, bands 1-6). A node the console surely has is a leaf shown for its own
-strip kind, by the parameter catalog or a captured dump (only a channel's so far): nothing is inferred
-from one kind for another, so an aux's `fdr`, a DCA's `pan` or a bus's inserts are not sure, nor a
-channel's `busmono`. It must also have its index in range, and every segment of its key spelt as the
-console writes it (not `Send`, `send.02`, `$send` nor `send.mx1`: whether the console reads those as
-`send.2` is not known). After a pair naming any other node (`ch.1.zz=0`, `dca.2.pan=0`), the console
-may have skipped it and kept its context, gone back to the node the bulk-set was sent to, or stopped
-wherever it was descending. From then on,
-for the rest of the bulk-set, every key is also read from each context the console may be in, and the
-node it names there is judged too (whether it exists or not): `ch.1.zz=0,main.1.fdr=-90` sent to the
-root is judged as `/main/1/fdr` too, `send.2.zz=0,lvl=0,fdr=-90` sent to `/ch/5` as `/ch/5/fdr`, the
-known `lvl` between them notwithstanding, and `2.send.1.lvl=0,.zz=0,5.fdr=-90` sent to `/ch` as
-`/ch/5/fdr` (read from `/ch` again). A bulk-set the console may read from more than 8
+1-16 and MX1-MX8, mains 1-4, bands 1-6). A pair is **surely there** only with evidence, a leaf that
+does not follow a model, and a value the console takes. Evidence: a leaf shown for its own strip kind,
+by the parameter catalog or a captured dump (only a channel's so far): nothing is inferred from one
+kind for another, so an aux's `fdr`, a DCA's `pan` or a bus's inserts are not sure, nor a channel's
+`busmono`. Model: a processing slot holding a `mdl` (`dyn`, `gate`, `eq`, `flt`) has the leaves of the
+model loaded in it (a 76LA in `dyn` has `in`/`out` and no `thr`, a DEQ2 `1-thr`, an LA-2A no `gain`),
+so only its `on` and `mdl` are sure, whatever the catalog or a dump lists. Value: a number in the
+catalog's range (`-oo` for a level, `1k50` as the console writes it), an integer where it wants one, a
+listed name (an enum's, a dynamics model of the 32, an I/O group, a value a captured dump holds), free
+text for `name` and `tags` only; anything else may be refused by the console (`send.3.lvl=x`). It must
+also have its index in range, and every segment of its key spelt as the console writes it (not
+`Send`, `send.02`, `$send` nor `send.mx1`: whether the console reads those as `send.2` is not known).
+After any other pair (`ch.1.zz=0`, `dca.2.pan=0`, `ch.1.dyn.thr=0`, `send.3.lvl=x`), the console may
+have skipped it and kept its context, gone back to the node the bulk-set was sent to or to the root,
+or stopped wherever it was descending. From then on, for the rest of the bulk-set, every key is also
+read from each context the console may be in, and the node it names there is judged too, unless the
+console has no such node at all (a root name `GET /` does not list, `/lg`; a strip index out of range
+or no index, `/ch/lg`): `ch.1.zz=0,main.1.fdr=-90` sent to the root is judged as `/main/1/fdr` too, so
+is `zz=0,main.1.fdr=-90` sent to `/ch/2` (from the root), `send.2.zz=0,lvl=0,fdr=-90` sent to `/ch/5`
+as `/ch/5/fdr`, the known `lvl` between them notwithstanding, `2.send.1.lvl=0,.zz=0,5.fdr=-90` sent to
+`/ch` as `/ch/5/fdr` (read from `/ch` again), and `main.2.eq.on=1,...ch.1.dyn.thr=0,..1.fdr=-144` sent
+to the root as `/main/1/fdr` (`thr` skipped by a model without it). A key popping past the root from one
+of those contexts is read from the root, past the node the bulk-set was sent to also from that node
+(`1.fdr=0,.2.fdr=0` sent to `/aux` is `/aux/2/fdr`, judged, not refused); the bridge's own reading of a
+key popping past that node still cannot be placed. A bulk-set the console may read from more than 8
 contexts, or that may write more than 256 nodes besides its own, cannot be placed. While every pair
 names a node the console surely has, nothing else is judged: the console's own dumps rely on its
 descending (`in.set.trim=0,inv=0`), and judging other contexts there refused ordinary bulk-sets
@@ -180,10 +192,11 @@ is not verified (bench-test 5.1b); this judging covers both readings above. A lo
 dot) written to a text parameter (`/bus/1/name`) is that parameter's value, judged as a plain write. A bulk-set (one `s` or `S` string with `key=value` pairs)
 longer than 16 KB, with more than 512 pairs or keys nested more than 8 below its node, or a message
 with more than one argument where one of them assigns (`"fdr=-90"`), is not split up and judged as a
-write nobody can place (it costs the server no more than reading it once); below that, a whole strip
-pasted (a channel's dump is about 263 pairs, 2.1 KB) is judged pair by pair and passes when none of its
-nodes is protected. 8 channels pasted into one bulk-set (about 2100 pairs) are refused whole while
-anything is protected: send them one strip each. Judging stops at the first pair nobody can place
+write nobody can place (it costs the server no more than reading it once); below that, a bulk-set is
+judged pair by pair. A whole strip pasted (a channel's dump is about 263 pairs, 2.1 KB) is refused while
+anything is restricted: its `dyn`, `gate`, `eq` and `flt` leaves follow their models, so after them the
+console may be in more contexts than can be judged (and from some, a later `.5.on` lands on another
+channel); send it in a few bulk-sets of one section each, or write it with nothing restricted. Judging stops at the first pair nobody can place
 (the whole write is refused then), and text the bridge cannot split as the encoder writes it is
 refused before any pair is judged. Such writes are refused; a refused bulk-set logs its first 8 paths and how
 many more, and reads back at most 16. Refusals are listed in the Bridge tab and in `wing_bridge_status`.
@@ -335,7 +348,8 @@ written as a leaf (`40.send.99.on=1,.41.send=1,mute=1` sent to `/ch`: which chan
 it is after a key it has no node for (`send.2.zz=0,lvl=0,fdr=-90`: kept, left part way down, back at
 the node the bulk-set was sent to, or descended?), whether it reads `Send`, `send.02` or `send.mx1` as
 `send.2` / `send.MX1`, and which leaves the strips other than a channel have (only a channel's dump is
-captured: `tags`, `solosafe` on an aux, `pan` on a DCA). Until then the bridge refuses the first ones
+captured: `tags`, `solosafe` on an aux, `pan` on a DCA), which leaves each processing model has, and
+whether a pair with a value it refuses (`send.3.lvl=x`) moves its context. Until then the bridge refuses the first ones
 while anything is restricted, and judges the others under every reading (see the strict rules above).
 Bulk-sets to nodes no captured dump or catalog entry shows (`/aux/1 "fdr=0,in.set.trim=3"`, `/bus/1
 "dly.on=1"`, `/fx/1 "mdl=HALL,…"`, `/cfg "solo.mute=1"`, `/io/in/LCL/1 "name='x',g=20"`, `/mutegrp/1

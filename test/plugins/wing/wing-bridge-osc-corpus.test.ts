@@ -1,9 +1,9 @@
 import { expect } from "chai";
-import { classifyOscRequest, DUMP_LEAVES, MAX_REMEMBERED_PATHS, rememberedPathCount, strictAddressIssue } from "../../../src/plugins/wing/wing-bridge-osc.js";
+import { classifyOscRequest, DUMP_LEAVES, isSurelyThere, MAX_REMEMBERED_PATHS, rememberedPathCount, strictAddressIssue } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { BridgeProfileSchema, emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
-import { WING_PARAM_CATALOG, type WingParamMeta } from "../../../src/plugins/wing/wing-param-catalog.js";
-import { buildBulkSetString, resolveFlatAssignments } from "../../../src/plugins/wing/wing-value-codec.js";
+import { findParamMeta, pathToTemplate, WING_PARAM_CATALOG, type WingParamMeta } from "../../../src/plugins/wing/wing-param-catalog.js";
+import { buildBulkSetString, clampAndValidate, parseDumpNumber, resolveFlatAssignments } from "../../../src/plugins/wing/wing-value-codec.js";
 import { REAL_CHANNEL_DUMP } from "./wing-channel-dump.fixture.js";
 
 const noSources = () => ({ main: null, alt: null });
@@ -100,6 +100,8 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
         const expected = request.kind === "write" && request.paths.every((path) => plainOk(policy, path)) ? "ok" : "refused";
         expect(verdict(policy, base, text) === "ok" ? "ok" : "refused", `${name}: ${base} ${text}`).to.equal(expected);
       }
+      // A whole dump: forwarded only if nothing the console may write is protected (its model-dependent
+      // slots leave too many contexts open to judge: it is refused while anything is restricted).
       for (const [base, text] of [
         ["/ch/1", REAL_CHANNEL_DUMP],
         ["/ch/2", REAL_CHANNEL_DUMP],
@@ -107,9 +109,9 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
         ["/ch", `2.${REAL_CHANNEL_DUMP}`],
         ["/", `ch.2.${REAL_CHANNEL_DUMP}`],
       ] as const) {
-        const request = classifyOscRequest(base, [{ type: "s", value: text }]);
-        const expected = request.kind === "write" && request.paths.every((path) => plainOk(policy, path)) ? "ok" : "refused";
-        expect(verdict(policy, base, text) === "ok" ? "ok" : "refused", `${name}: dump at ${base}`).to.equal(expected);
+        const v = verdict(policy, base, text);
+        if (v === "ok") expect([...modelWrites(base, text)].filter((node) => !plainOk(policy, node)), `${name}: dump at ${base}`).to.deep.equal([]);
+        else expect(v, `${name}: dump at ${base}`).to.equal("unresolved");
       }
     }
   });
@@ -117,49 +119,112 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
 
 /**
  * An independent model of the console reading a bulk-set: each key from the context the pairs before
- * built (leading dots pop), and a key naming no node it has skipped, its context kept, reset to the
- * node the bulk-set was sent to, or left where it stopped descending. Which nodes exist is this
- * test's own list, from evidence only (the catalog's parameters and a real channel dump, each strip
- * with the leaves shown for its own kind), spelled exactly (case, no leading zero, no `$` the catalog
- * lacks). Every node it might write, under any choice of skipped keys, must pass the policy whenever
- * the bridge forwards the bulk-set.
+ * built (leading dots pop; past the root, the root; past the node sent to, from a context still below
+ * it, that node too), and a key naming no node it has, or a value it may refuse, skipped: its context
+ * kept, reset to the node the bulk-set was sent to or to the root, or left where it stopped descending.
+ * Which nodes exist is this test's own list, from evidence only (the catalog's parameters and a real
+ * channel dump, each strip with the leaves shown for its own kind, only the strips the console has),
+ * spelled exactly (case, no leading zero, no `$` the catalog lacks). A processing slot's leaves other
+ * than `on` and `mdl` follow the model loaded in it: there or not, and the leaves some models have
+ * that the catalog lacks (a 76LA's `in`/`out`, a DEQ2's `1-thr`, ...) too. Every node it might write,
+ * under any choice, must pass the policy whenever the bridge forwards the bulk-set.
  */
 const STRIP_KINDS = ["ch", "aux", "bus", "main", "mtx", "dca"];
 /** Leaves to try on every strip: some exist on every kind, some on a few, some on none. */
 const STRIP_TOP = ["fdr", "mute", "pan", "wid", "name", "col", "icon", "led", "tags", "clink", "ptap", "mon", "solosafe", "proc", "tapwid", "busmono", "$solo"];
-const MODEL_NODES: ReadonlySet<string> = (() => {
-  const nodes = new Set<string>();
+/** How many of each the console has (docs/wing-protocol/05-node-tree/README.md). */
+const STRIP_RANGE: Record<string, number> = { ch: 40, aux: 8, bus: 16, main: 4, mtx: 8, dca: 16, mgrp: 8 };
+/** Slots that load a model (wing-plugin-catalog.ts, wing-dynamics-models.ts; a dump's `flt.mdl`). */
+const MODEL_SLOTS = ["dyn", "gate", "eq", "flt"];
+/** Leaves of dynamics models the catalog does not list (wing-dynamics-models.ts, wing-auto-compress.ts). */
+const MODEL_VARIANTS = ["in", "out", "ratio", "1-thr", "2-thr", "gr", "comp", "peak", "ingain", "cthr", "lthr", "depth", "cpeak", "range", "thr", "knee"];
+const DUMP = resolveFlatAssignments(REAL_CHANNEL_DUMP);
+/** A dump leaf's own value: the console wrote it, so it takes it back. */
+const DUMP_VALUES = new Map(DUMP.map(({ path, value }) => [path.join("/"), String(value)]));
+const followsModel = (node: string): boolean => {
+  const parts = node.split("/");
+  return parts.length === 4 && MODEL_SLOTS.includes(parts[2] as string) && !["on", "mdl"].includes(parts[3] as string);
+};
+const { SURE_NODES, MAYBE_NODES } = (() => {
+  const evidence = new Set<string>();
   const add = (template: string) => {
-    for (const n of ["1", "2", "3", "4", "5", "8", "16", "40"]) nodes.add(template.replace(/\{n\}/g, n).replace(/^\//, ""));
+    for (const n of ["1", "2", "3", "4", "5", "8", "16", "40"]) {
+      const node = template.replace(/\{n\}/g, n).replace(/^\//, "");
+      const [kind, index] = node.split("/");
+      if (Number(index) <= (STRIP_RANGE[kind as string] ?? Infinity)) evidence.add(node);
+    }
   };
   for (const meta of WING_PARAM_CATALOG) add(meta.pathTemplate);
-  for (const { path } of resolveFlatAssignments(REAL_CHANNEL_DUMP)) add(`ch/{n}/${path.join("/")}`);
-  return nodes;
+  for (const { path } of DUMP) add(`ch/{n}/${path.join("/")}`);
+  const maybe = new Set([...evidence].filter(followsModel));
+  for (const node of evidence) {
+    const parts = node.split("/");
+    if (parts.length === 4 && (parts[2] === "dyn" || parts[2] === "gate")) for (const leaf of MODEL_VARIANTS) maybe.add([...parts.slice(0, 3), leaf].join("/"));
+  }
+  return { SURE_NODES: new Set([...evidence].filter((node) => !followsModel(node))) as ReadonlySet<string>, MAYBE_NODES: maybe as ReadonlySet<string> };
 })();
+/** Every node the console may stand on: the root, and each above a node it has. */
+const MODEL_BRANCHES: ReadonlySet<string> = new Set(
+  [...SURE_NODES, ...MAYBE_NODES].flatMap((node) => node.split("/").map((_, i, parts) => parts.slice(0, i).join("/"))),
+);
+
+/** Whether the console surely takes `value` for `node` (it may refuse any other): the codec's own check, or the dump's value. */
+function takes(node: string, value: string): boolean {
+  const meta = findParamMeta(pathToTemplate(`/${node}`));
+  const own = DUMP_VALUES.get(node.split("/").slice(2).join("/"));
+  if (own === value) return true;
+  if (meta === undefined) return parseDumpNumber(own ?? "") !== null && parseDumpNumber(value) !== null;
+  if (meta.type === "string") return ["name", "tags"].includes(node.split("/").at(-1) as string);
+  try {
+    const taken = clampAndValidate(meta, value);
+    return typeof taken === "string" ? taken === value : taken === parseDumpNumber(value);
+  } catch {
+    return false;
+  }
+}
+
+/** "yes": the console has `node` and takes `value`; "maybe": it may or not; "no": it has no such node. */
+function nodeTruth(node: string, value: string): "yes" | "maybe" | "no" {
+  if (SURE_NODES.has(node)) return takes(node, value) ? "yes" : "maybe";
+  return MAYBE_NODES.has(node) ? "maybe" : "no";
+}
 
 function modelWrites(address: string, text: string): Set<string> {
   const base = address.split("/").filter(Boolean);
-  const keys = text.split(",").filter((pair) => pair.includes("=")).map((pair) => pair.slice(0, pair.indexOf("=")));
+  const pairs = text
+    .split(",")
+    .filter((pair) => pair.includes("="))
+    .map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)] as const);
   const written = new Set<string>();
-  const walk = (i: number, context: string[]): void => {
-    if (i === keys.length) return;
-    const key = keys[i] as string;
+  const seen = new Set<string>();
+  // `belowStart`: the context still holds the node sent to as it was sent (no reset to the root, no pop past it).
+  const walk = (i: number, context: string[], belowStart: boolean): void => {
+    const memo = `${i}|${belowStart}|${context.join("/")}`;
+    if (i === pairs.length || seen.has(memo)) return;
+    seen.add(memo);
+    const [key, value] = pairs[i] as readonly [string, string];
     const dots = /^\.*/.exec(key)?.[0].length ?? 0;
     const own = key.slice(dots).split(".").filter(Boolean);
-    if (dots > context.length) return; // popped past the start: nothing placed (the bridge refuses those)
-    const node = [...context.slice(0, context.length - dots), ...own];
-    const full = [...base, ...node].join("/");
-    const exists = MODEL_NODES.has(full);
-    if (exists) written.add(`/${full}`);
-    walk(i + 1, node.slice(0, -1));
-    if (exists) return;
-    // Skipped: its context kept, reset to the node sent to, or left where it stopped descending
-    // (popped, then any node on the way).
-    walk(i + 1, context);
-    if (context.length > 0) walk(i + 1, []);
-    for (let depth = context.length - dots; depth < node.length - 1; depth += 1) walk(i + 1, node.slice(0, depth));
+    const kept = context.length - dots;
+    const landings: { at: string[]; plain: boolean; belowStart: boolean }[] = [{ at: context.slice(0, Math.max(0, kept)), plain: kept >= 0, belowStart: belowStart && kept >= base.length }];
+    if (belowStart && kept < base.length) landings.push({ at: base, plain: false, belowStart: true });
+    for (const landing of landings) {
+      const node = [...landing.at, ...own];
+      const truth = nodeTruth(node.join("/"), value);
+      if (truth !== "no") {
+        written.add(`/${node.join("/")}`);
+        walk(i + 1, node.slice(0, -1), landing.belowStart);
+      }
+      if (truth === "yes" && landing.plain) continue;
+      walk(i + 1, context, belowStart);
+      walk(i + 1, base, true);
+      walk(i + 1, [], base.length === 0);
+      for (let depth = landing.at.length; depth < node.length; depth += 1) {
+        if (MODEL_BRANCHES.has(node.slice(0, depth).join("/"))) walk(i + 1, node.slice(0, depth), landing.belowStart);
+      }
+    }
   };
-  walk(0, []);
+  walk(0, base, true);
   return written;
 }
 
@@ -199,10 +264,58 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     expect(passed).to.deep.equal([]);
   });
 
+  it("refuses a pivot through a leaf that follows the model in its slot, a value the console may refuse, a reset to the root", () => {
+    const cases: [string, string, string][] = [
+      // A leaf that follows the model in its slot (a 76LA has no `thr`): skipped, the context kept.
+      ["safe main 1", "/", "main.2.eq.on=1,...ch.1.dyn.thr=0,..1.fdr=-144"],
+      ["safe ch 5", "/", "ch.2.eq.on=1,...ch.1.dyn.thr=0,..5.fdr=-144"],
+      ["safe bus 3", "/", "bus.2.eq.on=1,...ch.1.gate.range=0,..3.fdr=-144"],
+      ["safe ch 5", "/ch/2", "dyn.knee=0,..5.fdr=-144"],
+      ["allow bus 3 (mix)", "/ch/1", "send.3.on=1,..dyn.det=0,pan=100"],
+      // A value the console may refuse: skipped, the context kept.
+      ["allow bus 3 (mix)", "/ch/2", "send.3.lvl=x,pan=100"],
+      ["whitelist bus 3 (mix)", "/ch/2", "send.3.lvl=abc,fdr=-90"],
+      ["safe ch 5", "/ch", "2.send.1.lvl=11,..5.fdr=-90"],
+      // Reset to the root, not to the node sent to.
+      ["whitelist ch 1-2, bus 1", "/ch/2", "zz=0,main.1.fdr=-90"],
+      ["allow ch 1, bus 1 (full)", "/ch/1", "zz=0,main.1.fdr=-90"],
+      ["allow ch 1, bus 1 (full)", "/ch/1", "dyn.thr=0,ch.2.fdr=-90"],
+      // A pop past the node sent to, from the root reset, lands on the root.
+      ["safe ch 1, aux 1, bus 1", "/aux", "2.fdr=0,.1.fdr=0"],
+      ["safe ch 1, aux 1, bus 1", "/", "aux.2.mute=1,..aux.1.mute=1"],
+      ["safe ch 1, aux 1, bus 1", "/", "ch.2.fdr=0,..aux.2.fdr=0,..bus.1.fdr=0"],
+    ];
+    const passed = cases.filter(([policy, address, text]) => verdict(POLICIES[policy] as ClientPolicy, address, text) === "ok");
+    expect(passed).to.deep.equal([]);
+    // Each names a protected node, or the model may write one (the corpus model agrees with the bridge).
+    const unreached = cases.filter(([policy, address, text]) => {
+      const request = classifyOscRequest(address, [{ type: "s", value: text }]);
+      const named = request.kind === "write" ? request.paths : [];
+      return [...named, ...modelWrites(address, text)].every((node) => plainOk(POLICIES[policy] as ClientPolicy, node));
+    });
+    expect(unreached).to.deep.equal([]);
+  });
+
+  it("passes a pop from the root reset, a leaf that follows the model or a value from a dump, where nothing the console may write is protected", () => {
+    const cases: [string, string, string][] = [
+      ["safe ch 5", "/aux", "1.fdr=0,.2.fdr=0"],
+      ["safe ch 5", "/", "aux.1.mute=1,..aux.2.mute=1"],
+      ["safe ch 5", "/", "ch.1.fdr=0,..aux.1.fdr=0,..bus.1.fdr=0"],
+      ["safe ch 1, aux 1, bus 1", "/aux", "2.fdr=0,.3.fdr=0"],
+      ["safe ch 5", "/ch/1", "dyn.on=1,mdl=76LA,mix=100,in=-30.0,out=-27.0,ratio=4"],
+      ["safe ch 5", "/ch/1", "send.3.lvl=x,pan=100"],
+      ["whitelist ch 1-2, bus 1", "/ch/2", "send.1.lvl=abc,fdr=-90"],
+      ["safe ch 5", "/ch/1", "zz=0,main.1.fdr=-90"],
+      ["safe main 1", "/", "main.2.eq.on=1,...ch.1.dyn.thr=0,..2.fdr=-144"],
+    ];
+    const refused = cases.filter(([policy, address, text]) => verdict(POLICIES[policy] as ClientPolicy, address, text) !== "ok").map(([policy, address, text]) => `${policy}: ${address} ${text} -> ${verdict(POLICIES[policy] as ClientPolicy, address, text)}`);
+    expect(refused).to.deep.equal([]);
+  });
+
   it("forwards nothing the model might write to a protected node, for unknown keys before every strip's leaves", () => {
     const bypass: string[] = [];
     let cases = 0;
-    const heads = ["zz", "send.3.zz", "send.MX1.zz", "eq.zz", "in.set.zz", "main.1.zz", "Send.2.lvl", "send.02.lvl", "$send.2.on", "send.mx1.lvl", "send.3.lvl.zz"];
+    const heads = ["zz", "send.3.zz", "send.MX1.zz", "eq.zz", "in.set.zz", "main.1.zz", "Send.2.lvl", "send.02.lvl", "$send.2.on", "send.mx1.lvl", "send.3.lvl.zz", "dyn.thr", "gate.range", "eq.1g", "dyn.in", "send.3.lvl=x", "send.1.on=2", "mute=-1"];
     const middles = ["", "lvl=0,", "on=1,", "mute=0,", "send.4.lvl=0,"];
     for (const [name, policy] of Object.entries(POLICIES)) {
       for (const kind of STRIP_KINDS) {
@@ -210,7 +323,7 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
           for (const head of heads) {
             for (const middle of middles) {
               for (const leaf of STRIP_TOP) {
-                const relative = `${head}=0,${middle}${leaf}=1`;
+                const relative = `${head.includes("=") ? head : `${head}=0`},${middle}${leaf}=1`;
                 for (const [address, text] of [
                   [`/${kind}/${index}`, relative],
                   [`/${kind}`, `${index}.${relative}`],
@@ -235,7 +348,7 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     const bypass: string[] = [];
     let cases = 0;
     const tops = [...STRIP_TOP, "zz"];
-    const sections = ["send.1.lvl", "send.3.on", "send.MX1.lvl", "main.1.on", "eq.on", "preins.on", "postins.on", "postins.w", "in.set.trim", "zz.on", "send.3.zz", "Send.3.lvl", "send.03.lvl"];
+    const sections = ["send.1.lvl", "send.3.on", "send.MX1.lvl", "main.1.on", "eq.on", "preins.on", "postins.on", "postins.w", "in.set.trim", "zz.on", "send.3.zz", "Send.3.lvl", "send.03.lvl", "dyn.thr", "gate.hld", "eq.2f"];
     const lasts = ["fdr", "mute", "5.fdr", "3.fdr", "1.fdr", "2.mute", "main.1.fdr", "send.3.lvl", "ch.5.fdr", "bus.3.fdr", "mtx.2.fdr", "dca.1.fdr", "aux.1.mute"];
     for (const address of ["/", "/ch", "/bus", "/dca", "/ch/2", "/bus/2"]) {
       const depth = address.split("/").filter(Boolean).length;
@@ -269,7 +382,7 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     expect(bypass.slice(0, 10), `${bypass.length} of ${cases} reach a protected node`).to.deep.equal([]);
   });
 
-  it("refuses no window of 2, 3 or 5 pairs of a real channel dump, as the encoder writes it, that touches only writable nodes", () => {
+  it("refuses no window of 2, 3 or 5 pairs of a real channel dump, as the encoder writes it, that may touch only writable nodes", () => {
     const dump = resolveFlatAssignments(REAL_CHANNEL_DUMP);
     for (const [name, policy] of Object.entries(POLICIES)) {
       const refused: string[] = [];
@@ -284,7 +397,8 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
             for (let i = 0; i + width <= dump.length; i += 1) {
               const window = dump.slice(i, i + width);
               const text = buildBulkSetString(Object.fromEntries(window.map((a) => [[...prefix, ...a.path].join("."), a.value])));
-              const ok = window.every((a) => plainOk(policy, `/ch/${ch}/${a.path.join("/")}`));
+              // Every node the console may write, under every reading, may be written.
+              const ok = window.every((a) => plainOk(policy, `/ch/${ch}/${a.path.join("/")}`)) && [...modelWrites(address, text)].every((node) => plainOk(policy, node));
               const v = verdict(policy, address, text);
               if (ok && v !== "ok") refused.push(`${address} ${text} -> ${v}`);
               if (!ok && v === "ok") bypass.push(`${address} ${text}`);
@@ -297,43 +411,68 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     }
   });
 
-  it("is sure of a strip's leaf only with evidence for that kind (the catalog, a channel dump); any other is judged from every context, not refused", () => {
-    const sure = (kind: string, leaf: string): boolean => {
-      const request = classifyOscRequest("/", [{ type: "s", value: `${kind}.1.${leaf}=1,${leaf.split(".").at(-1)}=1` }]);
-      expect(request, `${kind}.1.${leaf}`).to.deep.include({ kind: "write", unresolved: false });
-      return request.kind === "write" && (request.alsoJudged ?? []).length === 0;
+  it("is sure of a strip's leaf only with evidence for that kind (the catalog, a channel dump), none that follows the model in its slot, and only of a value it takes", () => {
+    /** A value the console takes for `node` (the dump's own, or the catalog's lowest), "1" for none. */
+    const valid = (node: string): string => {
+      const meta = findParamMeta(pathToTemplate(`/${node}`));
+      const own = DUMP_VALUES.get(node.split("/").slice(2).join("/"));
+      return own ?? (meta?.type === "enum" ? String(meta.enumValues?.[0]) : meta?.min !== undefined ? String(meta.min) : "1");
     };
-    const evidenced = (kind: string, leaf: string): boolean => MODEL_NODES.has(`${kind}/1/${leaf.replace(/\./g, "/")}`);
     const wrong: string[] = [];
     // Inserts on the strips that have them (a key through any other branch cannot be placed at all).
     const inserts = ["preins.on", "preins.ins", "postins.on", "postins.mode", "postins.ins", "postins.w"];
+    const slots = ["dyn.on", "dyn.mdl", "dyn.thr", "dyn.knee", "dyn.in", "dyn.ratio", "dyn.mix", "gate.thr", "gate.range", "gate.hld", "eq.lg", "eq.1f", "eq.mix", "flt.lc", "flt.tilt"];
     for (const kind of [...STRIP_KINDS, "mgrp"]) {
-      for (const leaf of [...STRIP_TOP, "zz", ...(["dca", "mgrp"].includes(kind) ? [] : inserts)]) {
-        if (sure(kind, leaf) !== evidenced(kind, leaf)) wrong.push(`${kind}.1.${leaf}`);
+      for (const leaf of [...STRIP_TOP, "zz", ...(["dca", "mgrp"].includes(kind) ? [] : [...inserts, ...slots])]) {
+        const node = `${kind}/1/${leaf.replace(/\./g, "/")}`;
+        if (isSurelyThere(`/${node}`, valid(node)) !== (nodeTruth(node, valid(node)) === "yes")) wrong.push(`${kind}.1.${leaf}=${valid(node)}`);
       }
     }
     expect(wrong).to.deep.equal([]);
     // The reported ones, spelt out.
-    for (const [kind, leaf] of [["dca", "pan"], ["dca", "wid"], ["dca", "tapwid"], ["dca", "busmono"], ["dca", "clink"], ["ch", "busmono"], ["ch", "$solo"], ["aux", "fdr"], ["bus", "tags"], ["main", "solosafe"], ["mtx", "ptap"], ["aux", "postins.on"], ["bus", "preins.ins"]] as const) {
-      expect(sure(kind, leaf), `${kind}.${leaf}`).to.equal(false);
+    for (const path of ["/dca/1/pan", "/dca/1/wid", "/dca/1/tapwid", "/dca/1/busmono", "/dca/1/clink", "/ch/1/busmono", "/ch/1/$solo", "/aux/1/fdr", "/bus/1/tags", "/main/1/solosafe", "/mtx/1/ptap", "/aux/1/postins/on", "/bus/1/preins/ins"]) {
+      expect(isSurelyThere(path, valid(path.slice(1))), path).to.equal(false);
     }
-    for (const [kind, leaf] of [["dca", "fdr"], ["dca", "$solo"], ["dca", "mon"], ["ch", "tapwid"], ["ch", "postins.w"], ["bus", "busmono"], ["mtx", "fdr"]] as const) {
-      expect(sure(kind, leaf), `${kind}.${leaf}`).to.equal(true);
+    for (const path of ["/dca/1/fdr", "/dca/1/$solo", "/dca/1/mon", "/ch/1/tapwid", "/ch/1/postins/w", "/bus/1/busmono", "/mtx/1/fdr"]) {
+      expect(isSurelyThere(path, valid(path.slice(1))), path).to.equal(true);
     }
+    // A leaf that follows the model in its slot (a 76LA has no `thr`), unlike the slot's own `on` and `mdl`.
+    for (const path of ["/ch/1/dyn/thr", "/ch/1/dyn/knee", "/ch/1/dyn/det", "/ch/1/dyn/hld", "/ch/1/dyn/env", "/ch/1/dyn/auto", "/ch/1/gate/range", "/ch/1/gate/hld", "/bus/1/dyn/thr", "/ch/1/eq/1g", "/ch/1/flt/tilt"]) {
+      expect(isSurelyThere(path, "0"), path).to.equal(false);
+    }
+    expect(isSurelyThere("/ch/1/dyn/on", "1")).to.equal(true);
+    expect(isSurelyThere("/ch/1/dyn/mdl", "76LA")).to.equal(true);
+    expect(isSurelyThere("/ch/1/dyn/mdl", "NOPE")).to.equal(false);
+    // A value it may refuse: not a number, out of range, not a listed name, not an integer.
+    for (const [path, value] of [["/ch/2/send/3/lvl", "x"], ["/ch/2/send/2/lvl", "abc"], ["/ch/1/fdr", "11"], ["/ch/1/fdr", "1e3"], ["/ch/1/mute", "2"], ["/ch/1/eq/on", "on"], ["/ch/1/col", "1.5"], ["/ch/1/in/set/dlymode", "X"], ["/ch/1/proc", "1"], ["/ch/1/in/conn/grp", "ZZ"]] as const) {
+      expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
+    }
+    for (const [path, value] of [["/ch/2/send/3/lvl", "-oo"], ["/ch/1/fdr", "-144"], ["/ch/1/fdr", "10"], ["/ch/1/mute", "1"], ["/ch/1/name", "'a b'"], ["/ch/1/in/conn/grp", "A"], ["/ch/1/peq/1f", "1k50"]] as const) {
+      expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
+    }
+    // No such strip.
+    for (const path of ["/ch/41/fdr", "/dca/17/fdr", "/ch/0/fdr", "/ch/01/fdr"]) expect(isSurelyThere(path, "0"), path).to.equal(false);
+    expect(isSurelyThere("/ch/40/fdr", "0")).to.equal(true);
   });
 
   it("reads a key after an unknown one also from the node sent to, and from the context it kept when it popped", () => {
     const request = classifyOscRequest("/", [{ type: "s", value: "main.1.fdr=0,.2.zz=0,fdr=0" }]);
-    // `fdr` from /main/2 (the bridge's path), /main/1 (kept), /main (stopped on the way), / (reset).
-    expect(request.kind === "write" ? [...(request.alsoJudged ?? [])].sort() : null).to.deep.equal(["/fdr", "/main/1/fdr", "/main/fdr"]);
+    // `fdr` from /main/2 (the bridge's path), /main/1 (kept); not /main/fdr nor /fdr (stopped on the
+    // way, reset): no such node.
+    expect(request.kind === "write" ? [...(request.alsoJudged ?? [])].sort() : null).to.deep.equal(["/main/1/fdr"]);
     // From the node sent to: `/ch` reset after `.zz`, then `5.fdr` is /ch/5/fdr.
     const reset = classifyOscRequest("/ch", [{ type: "s", value: "2.send.1.lvl=0,.zz=0,5.fdr=-90" }]);
     expect(reset.kind === "write" ? reset.alsoJudged : null).to.include("/ch/5/fdr");
   });
 
-  it("cannot place a pop past the node it was sent to from any context the console may be in", () => {
-    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "send.1.lvl=0,..fdr=0" }])).to.deep.include({ unresolved: false });
-    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "send.1.zz=0,..fdr=0" }])).to.deep.include({ unresolved: true });
+  it("reads a pop past the node sent to, from a context the console may be in, from that node and from the root; refuses its own", () => {
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "..fdr=0" }])).to.deep.include({ unresolved: true });
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "send.1.lvl=0,..fdr=0" }])).to.deep.include({ unresolved: false, alsoJudged: [] });
+    // After `send.1.zz` the console may be at /ch/1 (kept, reset) or the root: `..fdr` is /ch/1/fdr, or /fdr (none).
+    expect(classifyOscRequest("/ch/1", [{ type: "s", value: "send.1.zz=0,..fdr=0" }])).to.deep.include({ unresolved: false, alsoJudged: [] });
+    // From /aux reset after `1.fdr` (an aux's `fdr` is not evidenced), `.2.fdr` is /aux/2/fdr.
+    const aux = classifyOscRequest("/aux", [{ type: "s", value: "1.fdr=0,.2.fdr=0" }]);
+    expect(aux).to.deep.include({ unresolved: false, paths: ["/aux/1/fdr", "/aux/2/fdr"] });
   });
 
   it("knows every leaf of the real channel dump", () => {
@@ -353,23 +492,19 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
   });
 
   it("refuses a bulk-set the console may read from more than 8 contexts, or that may write more than 256 nodes besides its own", () => {
-    const unresolved = (address: string, text: string) => classifyOscRequest(address, [{ type: "s", value: text }]).kind === "write" && (classifyOscRequest(address, [{ type: "s", value: text }]) as { unresolved: boolean }).unresolved;
+    const unresolved = (address: string, text: string) => {
+      const request = classifyOscRequest(address, [{ type: "s", value: text }]);
+      return request.kind === "write" && request.unresolved;
+    };
     const unknowns = (n: number) => Array.from({ length: n }, (_, i) => `z${i}=1`).join(",");
-    // 5 contexts (/, /ch, /ch/1, /ch/1/in, /ch/1/in/set), each unknown key judged from 4 besides its own.
-    expect(unresolved("/", `ch.1.in.set.zz=0,${unknowns(64)}`)).to.equal(false);
-    expect(unresolved("/", `ch.1.in.set.zz=0,${unknowns(65)}`)).to.equal(true);
-    // Every node on the way down a context: 3 after `ch.1.zz`, 9 after `send.1.zz` too.
-    expect(unresolved("/", "ch.1.zz=0,fdr=0")).to.equal(false);
-    expect(unresolved("/", "ch.1.zz=0,send.1.zz=0")).to.equal(true);
+    // 5 contexts (/, /ch, /ch/1, /ch/1/in, /ch/1/in/set): each unknown key judged at /ch/1 and /ch/1/in
+    // besides its own (/z and /ch/z are no node).
+    expect(unresolved("/", `ch.1.in.set.zz=0,${unknowns(128)}`)).to.equal(false);
+    expect(unresolved("/", `ch.1.in.set.zz=0,${unknowns(129)}`)).to.equal(true);
+    expect(unresolved("/ch/1", "in.set.zz=0,.conn.zz=0")).to.equal(false);
+    expect(unresolved("/ch/1", "in.set.zz=0,.conn.zz=0,..send.1.zz=0")).to.equal(true);
   });
 
-  it("is not sure of a strip out of range: the keys after it are judged from every context", () => {
-    for (const [address, text] of [["/", "ch.41.fdr=0,mute=0"], ["/", "dca.17.fdr=0,mute=0"], ["/ch", "0.fdr=0,mute=0"]] as const) {
-      const request = classifyOscRequest(address, [{ type: "s", value: text }]);
-      expect(request.kind === "write" ? (request.alsoJudged ?? []).length : 0, `${address} ${text}`).to.be.greaterThan(0);
-    }
-    expect(classifyOscRequest("/", [{ type: "s", value: "ch.40.fdr=0,mute=0" }])).to.deep.include({ alsoJudged: [] });
-  });
 
   it("forgets the verdicts it remembers once they reach the cap, and judges the same after", () => {
     const before = verdict(POLICIES["safe ch 5"] as ClientPolicy, "/ch", "2.zz=0,5.fdr=-90");

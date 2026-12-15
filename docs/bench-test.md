@@ -381,7 +381,11 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   `send.2.zz=0,lvl=0,fdr=-90` (an unknown key, a known one, then the fader); `Send.2.lvl=0,fdr=-80`;
   `send.02.lvl=0,fdr=-70` (spellings the catalog does not use); to `/ch` with channel 40's fader at 0 dB
   again: `39.send.1.lvl=0,.zz=0,40.fdr=-60` (after the unknown key, back at `/ch`?); and to `/aux/8`:
-  `tags=#x,solosafe=1` (top-level leaves the catalog lists for channels only).
+  `tags=#x,solosafe=1` (top-level leaves the catalog lists for channels only). Then, channel 40's fader
+  at 0 dB each time, to `/ch/40`: `send.2.lvl=abc,fdr=-50` (a value the console should refuse);
+  `zz=0,ch.40.fdr=-45` (after the unknown key, back at the root?); with channel 40's `dyn` holding a
+  76LA (`dyn.mdl=76LA`, no `thr`): `dyn.thr=0,fdr=-40` (a leaf of another model); and to `/aux`:
+  `8.mute=0,.7.mute=0` with both unmuted first (a pop back up from a strip).
 - [ ] **Do (dumps):** capture the console's own dump (`*` read, saved as text) of one aux, bus, main,
   matrix, DCA, FX slot, an input (`/io/in/LCL/1`), a mute group and `/cfg`. Only a channel's is in the
   repo (`wing-channel-dump.fixture.ts`); until the others are, the bridge is sure of no leaf the catalog
@@ -396,9 +400,12 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   next three (-90 means the console kept or left its context after the unknown key, a send's level
   moved means it descended; -80 / -70 mean it reads that spelling as `send.2`) ______ ______ ______;
   channel 40's fader after the `/ch` one (-60 means it went back to the node the bulk-set was sent to)
-  ______; aux 8's tags and solosafe set ______; dumps captured (aux, bus, main, mtx, dca, fx, input,
+  ______; aux 8's tags and solosafe set ______; channel 40's fader after `lvl=abc` (-50: the refused
+  value left the context where it was) ______, send 2 changed ______; after `zz=0,ch.40.fdr=-45` (-45:
+  back at the root) ______; after `dyn.thr` on a 76LA (-40: the key was skipped, the console still at
+  `/ch/40`; unchanged: it went into `dyn`) ______; aux 7 muted ______; dumps captured (aux, bus, main, mtx, dca, fx, input,
   mute group, cfg) ______.
-- [ ] **Then:** put channels 39, 40, 41 and aux 8 back. The bridge refuses the first six while anything is
+- [ ] **Then:** put channels 39, 40, 41 and auxes 7, 8 back. The bridge refuses the first six while anything is
   restricted, and judges the next four as if the console read them either way (so it refuses them
   while channel 40 is safe); if the console reads them harmlessly, [bridge.md](bridge.md) A16 can say so
   and the rule can be relaxed. Each captured dump can be added as a fixture next to the channel's, its
