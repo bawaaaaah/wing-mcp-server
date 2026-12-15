@@ -8,7 +8,7 @@ import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { EventBus } from "../../../src/core/event-bus.js";
-import type { WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { wingConfigJsonSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
@@ -101,6 +101,38 @@ describe("WingPlugin oscStrictSourcePort wiring", () => {
     await plugin!.setConfig({ ...store.stored(), oscStrictSourcePort: false });
     expect(internals.peerClient).to.not.equal(firstPeer);
     expect(strictOf(internals.peerClient)).to.equal(false);
+  });
+
+  it("does not reopen A or B when the setting is saved at the value already in force (absent = the environment's)", async () => {
+    for (const env of [undefined, "true"]) {
+      if (env === undefined) delete process.env[KEY];
+      else process.env[KEY] = env;
+      const { oscPort: peerOscPort } = await consoleB.start();
+      const { store, internals } = await startPlugin({ sync: { enabled: true, peerHost: "127.0.0.1", peerOscPort } });
+      expect(store.stored().oscStrictSourcePort, "absent from the stored config").to.equal(undefined);
+      const first = internals.client;
+      const firstPeer = internals.peerClient;
+      await plugin!.setConfig({ ...store.stored(), oscStrictSourcePort: env === "true" });
+      expect(internals.client, `A, env ${env}`).to.equal(first);
+      expect(internals.peerClient, `B, env ${env}`).to.equal(firstPeer);
+      await plugin!.stop();
+      plugin = null;
+      await mock.stop();
+      await consoleB.stop();
+      await meters.stop();
+      mock = new WingMockServer();
+      consoleB = new WingMockServer();
+      meters = new WingMeterSimulator();
+    }
+  });
+
+  it("gives the form the environment's value as the default of an absent setting", () => {
+    const strictDefault = () =>
+      (wingConfigJsonSchema() as { properties: Record<string, { default?: unknown }> }).properties.oscStrictSourcePort?.default;
+    delete process.env[KEY];
+    expect(strictDefault()).to.equal(false);
+    process.env[KEY] = "true";
+    expect(strictDefault()).to.equal(true);
   });
 
   it("passes it to the fallback client used while no host is set", async () => {

@@ -5,6 +5,8 @@ interface JsonSchemaProperty {
   title?: string;
   description?: string;
   enum?: (string | number)[];
+  /** What applies while the value is absent: a checkbox shows it then. */
+  default?: unknown;
   properties?: Record<string, JsonSchemaProperty>;
 }
 
@@ -158,7 +160,7 @@ export function JsonSchemaForm({ schema, value, onSubmit, hints }: JsonSchemaFor
         <label key={fieldId} className="json-schema-form__field json-schema-form__field--checkbox">
           <input
             type="checkbox"
-            checked={Boolean(currentValue)}
+            checked={Boolean(currentValue ?? propSchema.default)}
             onChange={(event) => updateField(path, event.target.checked)}
           />
           <span>

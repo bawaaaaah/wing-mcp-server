@@ -668,7 +668,22 @@ export function wingConfigJsonSchema(): object {
   // The input side, so fields with a default stay out of `required` as they
   // did with zod-to-json-schema: the dashboard's schema-driven form (and
   // getConfigSchema()'s contract) walks this flat object schema directly.
-  return z.toJSONSchema(WingConfigSchema, { io: "input", target: "draft-7" });
+  const schema = z.toJSONSchema(WingConfigSchema, { io: "input", target: "draft-7" }) as { properties?: Record<string, Record<string, unknown>> };
+  // Absent from a config saved before it existed: what applies then is the environment's value, so
+  // the form shows that one, not an unticked box.
+  const strict = schema.properties?.oscStrictSourcePort;
+  if (strict) strict.default = envStrictSourcePort();
+  return schema;
+}
+
+/** WING_OSC_STRICT_SOURCE_PORT: what `oscStrictSourcePort` means when a config does not set it. */
+export function envStrictSourcePort(): boolean {
+  return getEnvBool("WING_OSC_STRICT_SOURCE_PORT", false);
+}
+
+/** The source-port check in force for `config`: its own setting, else the environment's (envStrictSourcePort). */
+export function effectiveStrictSourcePort(config: Pick<WingConfig, "oscStrictSourcePort">): boolean {
+  return config.oscStrictSourcePort ?? envStrictSourcePort();
 }
 
 /**
@@ -681,7 +696,7 @@ export function defaultWingConfigFromEnv(): WingConfig {
   const fields = {
     host: envWingHost(),
     oscPort: getEnvInt("WING_OSC_PORT", 2223),
-    oscStrictSourcePort: getEnvBool("WING_OSC_STRICT_SOURCE_PORT", false),
+    oscStrictSourcePort: envStrictSourcePort(),
     discoveryPort: getEnvInt("WING_DISCOVERY_PORT", 2222),
     meterTcpPort: getEnvInt("WING_METER_TCP_PORT", 2222),
     meterUdpPort: getEnvInt("WING_METER_UDP_PORT", 14135),

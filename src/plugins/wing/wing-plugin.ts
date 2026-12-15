@@ -19,7 +19,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { defaultWingConfigFromEnv, parseStoredWingConfig, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { defaultWingConfigFromEnv, effectiveStrictSourcePort, parseStoredWingConfig, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -892,7 +892,8 @@ export class WingPlugin implements McpPlugin {
     return (
       previous.host !== next.host ||
       previous.oscPort !== next.oscPort ||
-      previous.oscStrictSourcePort !== next.oscStrictSourcePort ||
+      // Effective values: a setting absent (a config saved before it existed) is the environment's.
+      effectiveStrictSourcePort(previous) !== effectiveStrictSourcePort(next) ||
       previous.discoveryPort !== next.discoveryPort ||
       previous.meterTcpPort !== next.meterTcpPort ||
       previous.meterUdpPort !== next.meterUdpPort
@@ -946,7 +947,7 @@ export class WingPlugin implements McpPlugin {
     const syncOn = !!(sync?.enabled && sync.peerHost);
     const forBridge = bridgeNeedsPeer(config);
     // The source-port check is part of the key: turning it on or off reopens B's client, as it does A's.
-    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}:${String(config.oscStrictSourcePort)}` : "";
+    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}:${String(effectiveStrictSourcePort(config))}` : "";
     if (wanted !== this.peerKey) {
       await this.disconnectPeer();
       if (!wanted || !sync) {
@@ -957,7 +958,7 @@ export class WingPlugin implements McpPlugin {
       const created = new WingOscClient({
         host: sync.peerHost,
         port: sync.peerOscPort,
-        strictSourcePort: config.oscStrictSourcePort,
+        strictSourcePort: effectiveStrictSourcePort(config),
         subscriptionMode: "/*s",
       });
       this.peerClient = created;
