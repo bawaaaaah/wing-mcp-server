@@ -2115,6 +2115,55 @@ label.json-schema-form__field--checkbox {
   padding: 0.45rem 1.4rem;
 }
 
+.json-schema-form__save:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* A field holding an unsaved edit (the Config tab's draft). */
+.json-schema-form__mark {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning-text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+
+.json-schema-form__field--edited > input,
+.json-schema-form__field--edited > select {
+  border-color: var(--warning);
+}
+
+/* Edited settings changed elsewhere since: shown, Save held until the operator chooses. */
+.config-conflict {
+  max-width: 34rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+}
+
+.config-conflict p {
+  margin: 0 0 0.5rem;
+}
+
+.config-conflict ul {
+  margin: 0 0 0.75rem;
+  padding-left: 1.2rem;
+}
+
+.config-conflict__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .scene-list__item {
   gap: 0.5rem 0.75rem;
   background: var(--bg-card);

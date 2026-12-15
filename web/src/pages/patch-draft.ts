@@ -1,4 +1,5 @@
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
+import { configDraftStore } from "./config-edits.js";
 import type { BoxRow } from "./patch-rows.js";
 
 /**
@@ -21,4 +22,5 @@ export function clearSavedPatchDraft(savedRows: BoxRow[] | null): void {
 /** The Wing page's drafts dropped: the operator chose to leave the page (its leave dialog answered Leave). */
 export function discardWingDrafts(): void {
   patchDraftStore.discard();
+  configDraftStore.discard();
 }

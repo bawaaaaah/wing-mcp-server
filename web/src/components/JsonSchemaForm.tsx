@@ -23,6 +23,12 @@ interface JsonSchemaFormProps {
   /** Every edit: the whole form's value after it (a page holding the draft across remounts). */
   onChange?: (value: Record<string, unknown>) => void;
   hints?: JsonSchemaFieldHints;
+  /** Key paths ("a.b") of the fields holding an unsaved edit: marked "edited" next to their label. */
+  edited?: ReadonlySet<string>;
+  /** Save cannot be pressed (a save under way, nothing to save, something to settle first). */
+  submitDisabled?: boolean;
+  /** The Save button's text ("Save" by default). */
+  submitLabel?: string;
 }
 
 const ACRONYMS = new Set(["osc", "tcp", "udp", "ip", "url", "id", "usb", "dca"]);
@@ -67,7 +73,7 @@ function coerceEnumValue(propSchema: JsonSchemaProperty, raw: string): string | 
  * boolean/enum, at most one level of nested object). Intentionally not a full
  * JSON Schema form library — good enough for a handful of plugin config fields.
  */
-export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: JsonSchemaFormProps): JSX.Element {
+export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edited, submitDisabled, submitLabel }: JsonSchemaFormProps): JSX.Element {
   const [state, setState] = useState<FormObject>(() => {
     const initial = cloneValue(value);
     return isFormObject(initial) ? initial : {};
@@ -123,6 +129,11 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: Jso
     const label = hint?.label ?? propSchema.title ?? humanizeKey(key);
     const help = hint?.help ?? propSchema.description;
     const helpText = help ? <small className="json-schema-form__help">{help}</small> : null;
+    const isEdited = edited?.has(fieldId) === true;
+    const fieldClass = `json-schema-form__field${isEdited ? " json-schema-form__field--edited" : ""}`;
+    const mark = isEdited ? (
+      <span className="json-schema-form__mark">edited</span>
+    ) : null;
 
     // A map or list (e.g. the WING box map) has no flat form; it is edited through its own tool/route.
     // Not rendering it leaves its value untouched in `state`, so saving the form keeps it as-is.
@@ -146,8 +157,11 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: Jso
 
     if (propSchema.enum) {
       return (
-        <label key={fieldId} className="json-schema-form__field">
-          <span>{label}</span>
+        <label key={fieldId} className={fieldClass}>
+          <span>
+            {label}
+            {mark}
+          </span>
           <select
             value={inputText(currentValue)}
             onChange={(event) => updateField(path, coerceEnumValue(propSchema, event.target.value))}
@@ -168,14 +182,17 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: Jso
 
     if (propSchema.type === "boolean") {
       return (
-        <label key={fieldId} className="json-schema-form__field json-schema-form__field--checkbox">
+        <label key={fieldId} className={`${fieldClass} json-schema-form__field--checkbox`}>
           <input
             type="checkbox"
             checked={Boolean(currentValue ?? propSchema.default)}
             onChange={(event) => updateField(path, event.target.checked)}
           />
           <span>
-            {label}
+            <span className="json-schema-form__label">
+              {label}
+              {mark}
+            </span>
             {helpText}
           </span>
         </label>
@@ -184,8 +201,11 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: Jso
 
     if (propSchema.type === "number" || propSchema.type === "integer") {
       return (
-        <label key={fieldId} className="json-schema-form__field">
-          <span>{label}</span>
+        <label key={fieldId} className={fieldClass}>
+          <span>
+            {label}
+            {mark}
+          </span>
           <input
             type="number"
             step={propSchema.type === "integer" ? 1 : "any"}
@@ -200,8 +220,11 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: Jso
     }
 
     return (
-      <label key={fieldId} className="json-schema-form__field">
-        <span>{label}</span>
+      <label key={fieldId} className={fieldClass}>
+        <span>
+          {label}
+          {mark}
+        </span>
         <input
           type="text"
           value={inputText(currentValue)}
@@ -221,8 +244,8 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: Jso
       }}
     >
       {Object.entries(properties).map(([key, propSchema]) => renderField(key, propSchema, []))}
-      <button type="submit" className="json-schema-form__save">
-        Save
+      <button type="submit" className="json-schema-form__save" disabled={submitDisabled}>
+        {submitLabel ?? "Save"}
       </button>
     </form>
   );

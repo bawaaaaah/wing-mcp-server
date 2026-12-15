@@ -267,19 +267,48 @@ export function useUpdateConfig(id: string): UseMutationResult<{ config: unknown
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["plugin-config", id] });
-      // A config change (e.g. switching the WING host to a different physical console) can make
-      // every other query for this plugin stale, not just the config itself — mixer state, names,
-      // scenes, etc. all describe the *previous* console until refetched. Everything else in this
-      // file keys its plugin-specific queries as `${id}-...`, so a prefix match catches all of them
-      // without this generic hook needing to know their exact names.
-      void queryClient.invalidateQueries({
-        predicate: (query) => {
-          const key = query.queryKey[0];
-          return typeof key === "string" && key.startsWith(`${id}-`);
-        },
-      });
+      invalidatePluginQueries(queryClient, id);
     },
   });
+}
+
+/**
+ * A config change (e.g. switching the WING host to a different physical console) can make every
+ * other query for this plugin stale, not just the config itself — mixer state, names, scenes, etc.
+ * all describe the *previous* console until refetched. Everything else in this file keys its
+ * plugin-specific queries as `${id}-...`, so a prefix match catches all of them without knowing
+ * their exact names.
+ */
+function invalidatePluginQueries(queryClient: QueryClient, id: string): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) => {
+      const key = query.queryKey[0];
+      return typeof key === "string" && key.startsWith(`${id}-`);
+    },
+  });
+}
+
+/**
+ * PATCH /api/plugins/:id/config: only `edits` (each a setting's path, its value, and the value it was
+ * edited from), laid by the server over the config in force. Resolves with that config as saved.
+ */
+export async function patchPluginConfig(id: string, edits: readonly { path: string[]; value: unknown; expect?: unknown }[]): Promise<Record<string, unknown>> {
+  const answer = await apiFetch<{ config: Record<string, unknown> }>("/api/plugins/" + id + "/config", {
+    method: "PATCH",
+    body: JSON.stringify({ edits }),
+  });
+  return answer.config;
+}
+
+/**
+ * The cache after a config save the server answered with `config` (normalised, as in force): the
+ * config query holds it at once (no refetch, which could answer from before the save or fail), and
+ * the plugin's other queries are refetched.
+ */
+export function storeSavedConfig(queryClient: QueryClient, id: string, config: unknown): void {
+  if (queryClient.getQueryData(["plugin-config", id]) === undefined) void queryClient.invalidateQueries({ queryKey: ["plugin-config", id] });
+  else queryClient.setQueryData<PluginConfig>(["plugin-config", id], (old) => (old ? { ...old, config } : old));
+  invalidatePluginQueries(queryClient, id);
 }
 
 // These two queries depend on the WING console actually being reachable over the network.

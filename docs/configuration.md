@@ -267,7 +267,10 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > saves arrive; nothing else is touched. An edit whose setting is no longer its `expect` then refuses
 > the whole save with 409 (`code: "config_conflict"`, `conflicts: [{path, expected, actual}]`): it was
 > changed elsewhere since it was read. Same checks and show-mode gates as the PUT below (no `confirm`
-> on either). The answer is the config in force, as the server reads it (normalised).
+> on either). The answer is the config in force, as the server reads it (normalised). In the Config
+> tab each edited field is marked "edited" until saved (an edit made while a save is under way is
+> kept); a setting changed elsewhere since you edited it holds Save behind a note naming it, with
+> "Keep my edits" or "Use the new values". The sync settings are edited on the Sync tab only.
 >
 > **Saving the whole plugin config (`PUT /api/plugins/wing/config`, kept for compatibility):** the body
 > is the whole config. Two saves made at the same time are applied one after the other, and a field

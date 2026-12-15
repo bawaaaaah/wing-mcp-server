@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
+import { ApiError } from "../api/api-error.js";
 import { useLiveStatus, useRta, useStripMeters } from "../api/useLive.js";
 import {
   useClearLinkErrors,
@@ -19,7 +21,8 @@ import {
   useSavePreset,
   useSetRtaSource,
   useStepScene,
-  useUpdateConfig,
+  patchPluginConfig,
+  storeSavedConfig,
   useWingDiscover,
   useWingPresets,
   useWingScenes,
@@ -44,10 +47,20 @@ import { WingIdentityTab } from "./WingIdentityTab.js";
 import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
-import { useUnsavedWarning } from "../components/unsaved.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 import { discardWingDrafts, patchDraftStore } from "./patch-draft.js";
-import { configDraftAfterChange, configDraftPending, configFormValue, type ConfigDraft } from "./config-edits.js";
+import {
+  configConflicts,
+  configDraftAfterChange,
+  configDraftPending,
+  configDraftStore,
+  configFormFields,
+  configFormSchema,
+  configFormValue,
+  resolveConfigConflicts,
+  saveConfigDraft,
+  type ConfigDraft,
+} from "./config-edits.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -217,27 +230,59 @@ export function WingPage(): JSX.Element {
   );
 }
 
-/** The Config tab's edits not saved yet, held by the Wing page (see useConfigEdits). */
+/** How the Config tab's last Save went. */
+type ConfigSaveStatus = { state: "idle" } | { state: "saving" } | { state: "saved" } | { state: "error"; message: string; conflict: boolean };
+
+/** The Config tab's edits not saved yet and its Save, held by the Wing page (see useConfigEdits). */
 export interface ConfigEditsHolder {
-  /** The edited fields and their bases (null: nothing edited since it was saved or opened). */
+  /** The edited settings and their bases (null: nothing edited since it was saved or opened). */
   draft: ConfigDraft | null;
-  setDraft: (draft: ConfigDraft | null) => void;
   /** The draft holds an edit. */
   dirty: boolean;
+  status: ConfigSaveStatus;
+  /** Saves the draft (PATCH, its settings alone); a second call while one runs does nothing. */
+  save: () => void;
 }
 
 /**
- * The Config tab's unsaved edits, held by the Wing page as the Sync tab's are: they survive a look at
- * another tab, mark the tab ("Config •"), and leaving the page (in the app, reload, close, Sign out)
- * asks first. Saving clears them; toggles are not saved at once, since some (show mode, the host,
- * the bridge) act on a running show and the form saves them together, once reviewed. Only the edited
- * fields are held (see config-edits.ts): what changes elsewhere meanwhile is not sent back.
+ * The Config tab's unsaved edits, held outside the tab and the page (configDraftStore): they survive
+ * a look at another tab and an expired session, mark the tab ("Config •"), and leaving the page (in
+ * the app, reload, close, Sign out) asks first. Toggles are not saved at once, since some (show mode,
+ * the host, the bridge) act on a running show and the form saves them together, once reviewed. Save
+ * sends only the edited settings, the server laying them over the config in force (config-edits.ts);
+ * it runs here, in the page, so a save finishing after the tab was left still clears what it saved and
+ * fills the cache with the config as saved.
  */
 export function useConfigEdits(): ConfigEditsHolder {
-  const [draft, setDraft] = useState<ConfigDraft | null>(null);
-  const dirty = configDraftPending(draft);
-  useUnsavedWarning(dirty, "Config settings");
-  return { draft, setDraft, dirty };
+  const draft = useSyncExternalStore(configDraftStore.subscribe, configDraftStore.get, configDraftStore.get);
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<ConfigSaveStatus>({ state: "idle" });
+  // Set from the click on (a ref: a second Save before the re-render is refused too).
+  const saving = useRef(false);
+  function save(): void {
+    if (saving.current) return;
+    saving.current = true;
+    setStatus({ state: "saving" });
+    saveConfigDraft(configDraftStore, (edits) => patchPluginConfig("wing", edits))
+      .then((saved) => {
+        if (saved) storeSavedConfig(queryClient, "wing", saved);
+        setStatus({ state: "saved" });
+      })
+      .catch((err: unknown) => {
+        const conflict = err instanceof ApiError && err.status === 409;
+        // Changed elsewhere since: read it again, the conflict note then says what and asks.
+        if (conflict) void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
+        setStatus({
+          state: "error",
+          conflict,
+          message: conflict ? "Not saved: a setting you edited was changed elsewhere meanwhile (see the note above the form)." : err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        saving.current = false;
+      });
+  }
+  return { draft, dirty: configDraftPending(draft), status, save };
 }
 
 function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
@@ -247,32 +292,39 @@ function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
   if (configQuery.isError) return <p className="error">{(configQuery.error as Error).message}</p>;
   if (!configQuery.data) return null;
 
-  return <WingConfigForm held={held} current={configQuery.data.config as Record<string, unknown>} schema={configQuery.data.schema} refetch={configQuery.refetch} />;
+  return <WingConfigForm held={held} current={configQuery.data.config as Record<string, unknown>} schema={configQuery.data.schema} />;
 }
 
-function WingConfigForm({
-  held,
-  current,
-  schema,
-  refetch,
-}: {
-  held: ConfigEditsHolder;
-  current: Record<string, unknown>;
-  schema: Parameters<typeof JsonSchemaForm>[0]["schema"];
-  refetch: ReturnType<typeof usePluginConfig>["refetch"];
-}) {
-  const updateConfig = useUpdateConfig("wing");
+/** A setting's value as the conflict note says it. */
+function shownValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "(default)";
+  if (typeof value === "boolean") return value ? "on" : "off";
+  return typeof value === "string" ? `“${value}”` : JSON.stringify(value);
+}
+
+function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; current: Record<string, unknown>; schema: Parameters<typeof JsonSchemaForm>[0]["schema"] }) {
   const discover = useWingDiscover();
-  const { draft, setDraft } = held;
+  const { draft, status } = held;
+  // Only the tab's own settings: no `sync` fieldset (the Sync tab's), no list or map another tab owns.
+  const formSchema = useMemo(() => configFormSchema(schema), [schema]);
+  const fields = useMemo(() => configFormFields(schema), [schema]);
 
   // JsonSchemaForm initializes its state once from `value`, on mount: `mounted` is that value, what a
-  // field the form still reads unchanged is compared with (not the config as it is now, which a tool
-  // or another tab may have changed since). Picking a discovered console or saving remounts the form
-  // (a new key) on a new value.
-  const [mounted, setMounted] = useState(() => ({ key: 0, value: configFormValue(current, draft) }));
-  function remount(value: Record<string, unknown>): void {
-    setMounted((prev) => ({ key: prev.key + 1, value }));
+  // setting the form still reads unchanged is compared with. The form mounts again (a new key) when the
+  // config changes (a save, here or elsewhere, read back), on the config as it is with the draft over
+  // it, so a setting not edited here always shows what is in force; and when the draft is changed from
+  // outside the form (a discovered console picked, a conflict settled).
+  const [mounted, setMounted] = useState(() => ({ key: 0, current, value: configFormValue(current, draft) }));
+  if (mounted.current !== current) setMounted({ key: mounted.key + 1, current, value: configFormValue(current, configDraftStore.get()) });
+  function setDraftAndRemount(next: ConfigDraft | null): void {
+    configDraftStore.set(next);
+    setMounted((prev) => ({ key: prev.key + 1, current, value: configFormValue(current, next) }));
   }
+
+  const conflicts = configConflicts(draft, current);
+  const edited = useMemo(() => new Set(Object.keys(draft ?? {})), [draft]);
+  const label = (key: string): string => CONFIG_HINTS[key]?.label ?? key;
+  const isSaving = status.state === "saving";
 
   return (
     <section className="card">
@@ -291,10 +343,8 @@ function WingConfigForm({
                 <button
                   type="button"
                   onClick={() => {
-                    const shown = configFormValue(current, draft);
-                    const next = configDraftAfterChange(draft, shown, { ...shown, host: result.ip });
-                    setDraft(next);
-                    remount(configFormValue(current, next));
+                    const shown = configFormValue(current, configDraftStore.get());
+                    setDraftAndRemount(configDraftAfterChange(configDraftStore.get(), shown, { ...shown, host: result.ip }, fields));
                   }}
                 >
                   {result.name} — {result.model} ({result.ip})
@@ -305,34 +355,46 @@ function WingConfigForm({
         )}
       </div>
 
+      {conflicts.length > 0 && (
+        <div className="config-conflict" role="alert">
+          <p>
+            <strong>Changed elsewhere since you edited {conflicts.length === 1 ? "it" : "them"}.</strong> Save is held until you choose.
+          </p>
+          <ul>
+            {conflicts.map((c) => (
+              <li key={c.key}>
+                {label(c.key)}: now {shownValue(c.current)} (it was {shownValue(c.base)}); yours: {shownValue(c.mine)}
+              </li>
+            ))}
+          </ul>
+          <div className="config-conflict__actions">
+            <button type="button" onClick={() => setDraftAndRemount(resolveConfigConflicts(configDraftStore.get(), current, "mine"))}>
+              Keep my edits
+            </button>
+            <button type="button" onClick={() => setDraftAndRemount(resolveConfigConflicts(configDraftStore.get(), current, "theirs"))}>
+              Use the new values
+            </button>
+          </div>
+        </div>
+      )}
+
       <JsonSchemaForm
         key={mounted.key}
-        schema={schema}
+        schema={formSchema}
         value={mounted.value}
         hints={CONFIG_HINTS}
-        onChange={(value) => setDraft(configDraftAfterChange(draft, mounted.value, value))}
+        edited={edited}
+        submitDisabled={isSaving || !held.dirty || conflicts.length > 0}
+        submitLabel={isSaving ? "Saving…" : "Save"}
+        onChange={(value) => configDraftStore.set(configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields))}
         onSubmit={(value) => {
-          void (async () => {
-            // Only what was edited here goes out, laid over the config as it is *now*: a tool
-            // (wing_set_box_map, the OSC mirror, show mode) or another tab (Sync, Bridge) may have
-            // changed other fields since the form mounted — sending its snapshot back would revert them.
-            const edited = configDraftAfterChange(draft, mounted.value, value)?.fields ?? {};
-            const fresh = await refetch();
-            const latest = (fresh.data?.config ?? current) as Record<string, unknown>;
-            const body = { ...latest, ...edited };
-            // Saved: the draft is over, the form shows what was saved.
-            updateConfig.mutate(body, {
-              onSuccess: () => {
-                setDraft(null);
-                remount(body);
-              },
-            });
-          })();
+          configDraftStore.set(configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields));
+          held.save();
         }}
       />
-      {updateConfig.isPending && <p>Saving...</p>}
-      {updateConfig.isError && <p className="error">{(updateConfig.error as Error).message}</p>}
-      {updateConfig.isSuccess && <p className="success">Saved.</p>}
+      {status.state === "saving" && <p>Saving...</p>}
+      {status.state === "error" && !(status.conflict && conflicts.length === 0) && <p className="error">{status.message}</p>}
+      {status.state === "saved" && !held.dirty && <p className="success">Saved.</p>}
 
       <LinkStatusCard />
     </section>

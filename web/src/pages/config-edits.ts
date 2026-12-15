@@ -1,45 +1,165 @@
+import { createDraftStore, type DraftStore } from "../components/draft-store.js";
+
 /**
- * The Config tab's draft: only the fields edited in the form, each with the value it had when the
- * edit started (its base). The rest of the config is not part of the draft, so a change made
- * elsewhere meanwhile (Sync turned off, the bridge, show mode, profiles, a tool) is neither shown as
- * an edit nor sent back by Save.
+ * The Config tab's draft: only the settings edited in the form, by setting, each with the value it
+ * had when its edit started (its base). Save sends those settings alone (PATCH, each with its base as
+ * `expect`) and the server lays them over the config in force: nothing the form did not edit is sent,
+ * so a change made elsewhere meanwhile (Sync turned off, the bridge, show mode, the box map, a tool)
+ * is never put back from the page's copy. A setting changed elsewhere since its edit started is a
+ * conflict: shown, and refused by the server, rather than overwritten unseen.
  */
-export interface ConfigDraft {
-  /** The edited top-level fields, as edited. */
-  fields: Record<string, unknown>;
-  /** The value each edited field had when its edit started. */
-  base: Record<string, unknown>;
+export interface ConfigLeafDraft {
+  /** As edited (undefined: a number field cleared, saved as the setting's default). */
+  value: unknown;
+  /** The setting's value when the edit started. */
+  base: unknown;
 }
 
+/** The edited settings, by name. Null: nothing edited. Never empty. */
+export type ConfigDraft = Readonly<Record<string, ConfigLeafDraft>>;
+
+type Values = Readonly<Record<string, unknown>>;
+
+interface SchemaProperty {
+  type?: unknown;
+  enum?: unknown;
+}
+
+/** One setting set by PATCH /api/plugins/wing/config (see ConfigLeafEdit on the server). */
+export interface ConfigPatchEdit {
+  path: string[];
+  value: unknown;
+  expect: unknown;
+}
+
+/** An edited setting whose value changed elsewhere since its edit started. */
+export interface ConfigConflict {
+  key: string;
+  base: unknown;
+  current: unknown;
+  mine: unknown;
+}
+
+/** The Config tab's draft, held across the tab, the page and a new sign-in (see DraftStore). */
+export const configDraftStore: DraftStore<ConfigDraft> = createDraftStore<ConfigDraft>("Config settings");
+
+/** Absent and undefined read as null: a setting not in the config is one at its default. */
 function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function isLeaf(property: SchemaProperty | undefined): boolean {
+  return property !== undefined && (Array.isArray(property.enum) || ["string", "number", "integer", "boolean"].includes(String(property.type)));
+}
+
+/**
+ * The settings the Config tab edits: the schema's top-level strings, numbers and booleans. Not
+ * `sync` (the Sync tab's, which never sends `enabled` unless the operator changes it), nor the lists
+ * and maps another tab or tool owns (profiles, safes, the box map), nor the server's own records.
+ */
+export function configFormFields(schema: unknown): string[] {
+  const properties = (schema as { properties?: Record<string, SchemaProperty> } | undefined)?.properties ?? {};
+  return Object.keys(properties).filter((key) => isLeaf(properties[key]));
+}
+
+/** The schema the form renders: only configFormFields. */
+export function configFormSchema<S>(schema: S): S {
+  const properties = (schema as { properties?: Record<string, SchemaProperty> } | undefined)?.properties;
+  if (!properties) return schema;
+  const fields = new Set(configFormFields(schema));
+  return { ...schema, properties: Object.fromEntries(Object.entries(properties).filter(([key]) => fields.has(key))) };
 }
 
 /**
  * The draft once the form reads `value`. `mounted` is what the form was given when it mounted (its
- * own state starts from it): a field the form still reads as it was given is not edited by the form,
- * whatever the config holds now. A field back to its base leaves the draft; no field left: null.
+ * state starts from it): a setting the form still reads as it was given, and not in the draft, is not
+ * edited by the form, whatever the config holds now. A new edit's base is what the form was given (what
+ * the operator saw); an edit already held keeps its own. Back to its base, a setting leaves the draft;
+ * none left: null. Every setting of `fields` named by either value or the draft is read, so one the
+ * form dropped (a number cleared) counts too.
  */
-export function configDraftAfterChange(prev: ConfigDraft | null, mounted: Record<string, unknown>, value: Record<string, unknown>): ConfigDraft | null {
-  const fields: Record<string, unknown> = {};
-  const base: Record<string, unknown> = {};
-  for (const [key, next] of Object.entries(value)) {
-    const held = prev !== null && Object.hasOwn(prev.fields, key);
-    if (!held && same(next, mounted[key])) continue;
-    const from = held ? prev.base[key] : mounted[key];
-    if (same(next, from)) continue;
-    fields[key] = next;
-    base[key] = from;
+export function configDraftAfterChange(prev: ConfigDraft | null, mounted: Values, value: Values, fields: readonly string[]): ConfigDraft | null {
+  const own = new Set(fields);
+  const keys = new Set([...Object.keys(value), ...Object.keys(mounted), ...Object.keys(prev ?? {})].filter((key) => own.has(key)));
+  const next: Record<string, ConfigLeafDraft> = {};
+  for (const key of keys) {
+    const held = prev !== null && Object.hasOwn(prev, key) ? prev[key] : undefined;
+    const now = value[key];
+    if (!held && same(now, mounted[key])) continue;
+    const base = held ? held.base : mounted[key];
+    if (same(now, base)) continue;
+    next[key] = { value: now, base };
   }
-  return Object.keys(fields).length === 0 ? null : { fields, base };
+  return Object.keys(next).length === 0 ? null : next;
 }
 
-/** What the form shows: the config as it is now, the edited fields over it. */
-export function configFormValue(current: Record<string, unknown>, draft: ConfigDraft | null): Record<string, unknown> {
-  return draft === null ? current : { ...current, ...draft.fields };
+/** What the form shows: the config as it is now, the edited settings over it. */
+export function configFormValue(current: Values, draft: ConfigDraft | null): Record<string, unknown> {
+  const shown: Record<string, unknown> = { ...current };
+  for (const [key, leaf] of Object.entries(draft ?? {})) shown[key] = leaf.value;
+  return shown;
 }
 
-/** Whether the draft holds an edit (a draft back to its base is null). */
+/** Whether the draft holds an edit. */
 export function configDraftPending(draft: ConfigDraft | null): boolean {
-  return draft !== null && Object.keys(draft.fields).length > 0;
+  return draft !== null && Object.keys(draft).length > 0;
+}
+
+/** The edited settings whose value in `current` is no longer their base: changed elsewhere since. */
+export function configConflicts(draft: ConfigDraft | null, current: Values): ConfigConflict[] {
+  return Object.entries(draft ?? {})
+    .filter(([key, leaf]) => !same(current[key], leaf.base))
+    .map(([key, leaf]) => ({ key, base: leaf.base ?? null, current: current[key] ?? null, mine: leaf.value ?? null }));
+}
+
+/**
+ * The conflicts settled: "mine" keeps each edit over what the config holds now (its base moves on to
+ * it: an edit equal to it is no edit), "theirs" drops it. The other edits are kept.
+ */
+export function resolveConfigConflicts(draft: ConfigDraft | null, current: Values, choice: "mine" | "theirs"): ConfigDraft | null {
+  const next: Record<string, ConfigLeafDraft> = { ...draft };
+  for (const { key } of configConflicts(draft, current)) {
+    const leaf = next[key] as ConfigLeafDraft;
+    if (choice === "theirs" || same(leaf.value, current[key])) delete next[key];
+    else next[key] = { value: leaf.value, base: current[key] };
+  }
+  return Object.keys(next).length === 0 ? null : next;
+}
+
+/** PATCH's edits for the draft: each setting, its value (null: its default), the base it was edited from. */
+export function configPatchEdits(draft: ConfigDraft): ConfigPatchEdit[] {
+  return Object.entries(draft).map(([key, leaf]) => ({ path: [key], value: leaf.value ?? null, expect: leaf.base ?? null }));
+}
+
+/**
+ * The draft once `sent` was saved, the server answering `saved` (the config in force, normalised):
+ * a setting still as it was sent is saved, out of the draft; one typed again during the save stays,
+ * its base now the saved value; one first edited during the save stays as it is.
+ */
+export function configDraftAfterSave(now: ConfigDraft | null, sent: ConfigDraft, saved: Values): ConfigDraft | null {
+  const next: Record<string, ConfigLeafDraft> = {};
+  for (const [key, leaf] of Object.entries(now ?? {})) {
+    const out = Object.hasOwn(sent, key) ? sent[key] : undefined;
+    if (!out) {
+      next[key] = leaf;
+      continue;
+    }
+    if (same(leaf.value, out.value) || same(leaf.value, saved[key])) continue;
+    next[key] = { value: leaf.value, base: saved[key] };
+  }
+  return Object.keys(next).length === 0 ? null : next;
+}
+
+/**
+ * Saves the store's draft: its settings alone (`send`: the PATCH), then the draft as configDraftAfterSave
+ * leaves it. Nothing is read first and nothing else is sent: no copy of the config, stale or not, goes
+ * out. The store is updated here, not in a component's callback, so a save finishing after the tab or
+ * the page was left still clears what it saved. A failed save leaves the draft as it is and rejects.
+ */
+export async function saveConfigDraft(store: DraftStore<ConfigDraft>, send: (edits: ConfigPatchEdit[]) => Promise<Values>): Promise<Values | null> {
+  const sent = store.get();
+  if (!sent) return null;
+  const saved = await send(configPatchEdits(sent));
+  store.set(configDraftAfterSave(store.get(), sent, saved));
+  return saved;
 }

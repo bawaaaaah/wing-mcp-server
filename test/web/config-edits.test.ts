@@ -1,0 +1,214 @@
+// The Config tab's draft and Save: only the settings edited in the form, each with the value it had
+// when its edit started (its base), sent alone over PATCH and laid by the server over the config in
+// force. The form shows only the tab's own settings (no `sync` fieldset: the Sync tab owns it).
+//
+// Before, Save read the config again and PUT the whole of it with the edits over it: a failed read fell
+// back to the page's stale copy, a draft could carry `sync` back on, edits typed during the save were
+// dropped with the draft, a save finishing after a tab switch left "Config •" behind, and a setting
+// changed elsewhere since it was edited was overwritten without a word.
+
+import { expect } from "chai";
+import { createDraftStore } from "../../web/src/components/draft-store.js";
+import { resetUnsaved } from "../../web/src/components/unsaved.js";
+import {
+  configConflicts,
+  configDraftAfterChange,
+  configDraftAfterSave,
+  configDraftPending,
+  configFormFields,
+  configFormSchema,
+  configFormValue,
+  configPatchEdits,
+  resolveConfigConflicts,
+  saveConfigDraft,
+  type ConfigDraft,
+  type ConfigPatchEdit,
+} from "../../web/src/pages/config-edits.js";
+import { loadDashboard, renderDashboard } from "./render-dashboard.js";
+
+const SCHEMA = {
+  type: "object",
+  properties: {
+    host: { type: "string" },
+    oscPort: { type: "integer" },
+    showMode: { type: "boolean" },
+    bridgeEnabled: { type: "boolean" },
+    bridgeSerialMode: { type: "string", enum: ["derived", "real"] },
+    sync: { type: "object", properties: { enabled: { type: "boolean" }, peerHost: { type: "string" } } },
+    bridgeProfiles: { type: "array", items: {} },
+    bridgeSafes: { type: "object", properties: { ch: { type: "array" } } },
+    boxMap: { type: "object", additionalProperties: {} },
+    bridgeLastActiveRouting: { type: "object", additionalProperties: {} },
+  },
+};
+const FIELDS = configFormFields(SCHEMA);
+const saved = { host: "10.0.0.1", oscPort: 2223, showMode: false, bridgeEnabled: true, sync: { enabled: true, peerHost: "10.0.0.2" }, bridgeSafes: { ch: [1] } };
+
+/** The form's value once `edits` are typed in a form mounted on `mounted`. */
+const typed = (mounted: Record<string, unknown>, edits: Record<string, unknown>) => ({ ...mounted, ...edits });
+
+describe("Config tab: the form", () => {
+  it("shows only the tab's own settings: no sync fieldset, nothing another tab owns", () => {
+    expect(FIELDS).to.deep.equal(["host", "oscPort", "showMode", "bridgeEnabled", "bridgeSerialMode"]);
+    expect(Object.keys((configFormSchema(SCHEMA) as { properties: object }).properties)).to.deep.equal(FIELDS);
+  });
+
+  it("renders without a sync fieldset (the real schema)", async () => {
+    const { wingConfigJsonSchema } = await import("../../src/plugins/wing/wing-config.js");
+    const { JsonSchemaForm } = await loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js");
+    const html = await renderDashboard(JsonSchemaForm, { schema: configFormSchema(wingConfigJsonSchema()), value: { host: "", sync: { enabled: true } }, onSubmit: () => undefined });
+    expect(html).to.not.match(/<fieldset/);
+    expect(html).to.not.match(/Peer host|Sync/i);
+    expect(html).to.match(/OSC port/);
+  });
+
+  it("marks the edited fields and disables Save while one is being saved", async () => {
+    const { JsonSchemaForm } = await loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js");
+    const html = await renderDashboard(JsonSchemaForm, {
+      schema: configFormSchema(SCHEMA),
+      value: saved,
+      onSubmit: () => undefined,
+      edited: new Set(["host"]),
+      submitDisabled: true,
+      submitLabel: "Saving…",
+    });
+    expect(html).to.match(/json-schema-form__field--edited[^>]*>\s*<span>Host<span class="json-schema-form__mark"[^>]*>edited<\/span>/);
+    expect((html.match(/json-schema-form__field--edited/g) ?? []).length).to.equal(1);
+    expect(html).to.match(/<button type="submit" class="json-schema-form__save" disabled="">Saving…<\/button>/);
+  });
+});
+
+describe("Config tab: the draft", () => {
+  it("holds only the edited settings, each with its base", () => {
+    expect(configDraftAfterChange(null, saved, { ...saved }, FIELDS)).to.equal(null);
+    const draft = configDraftAfterChange(null, saved, typed(saved, { showMode: true }), FIELDS);
+    expect(draft).to.deep.equal({ showMode: { value: true, base: false } });
+    expect(configDraftPending(draft)).to.equal(true);
+    // Not a setting of the form: never part of the draft.
+    expect(configDraftAfterChange(null, saved, typed(saved, { bridgeSafes: { ch: [1, 2] }, sync: { enabled: false } }), FIELDS)).to.equal(null);
+  });
+
+  it("typed then erased: not dirty, also after a remount on the draft", () => {
+    const one = configDraftAfterChange(null, saved, typed(saved, { host: "10.0.0.19" }), FIELDS);
+    expect(configDraftAfterChange(one, saved, typed(saved, { host: "10.0.0.1" }), FIELDS)).to.equal(null);
+    const remounted = configFormValue(saved, one);
+    expect(configDraftAfterChange(one, remounted, typed(remounted, { host: "10.0.0.1" }), FIELDS)).to.equal(null);
+  });
+
+  it("a cleared number is an edit, also when the form drops the key (the union of keys is read)", () => {
+    const cleared = { ...saved } as Record<string, unknown>;
+    delete cleared.oscPort;
+    expect(configDraftAfterChange(null, saved, cleared, FIELDS)).to.deep.equal({ oscPort: { value: undefined, base: 2223 } });
+    expect(configDraftAfterChange(null, saved, typed(saved, { oscPort: undefined }), FIELDS)).to.deep.equal({ oscPort: { value: undefined, base: 2223 } });
+    // Sent as null: back to the default.
+    expect(configPatchEdits({ oscPort: { value: undefined, base: 2223 } })).to.deep.equal([{ path: ["oscPort"], value: null, expect: 2223 }]);
+  });
+
+  it("sends only the edited settings, each with the value it was edited from", () => {
+    const draft: ConfigDraft = { host: { value: "10.0.0.9", base: "10.0.0.1" }, showMode: { value: true, base: false } };
+    expect(configPatchEdits(draft)).to.deep.equal([
+      { path: ["host"], value: "10.0.0.9", expect: "10.0.0.1" },
+      { path: ["showMode"], value: true, expect: false },
+    ]);
+  });
+});
+
+describe("Config tab: a setting changed elsewhere since it was edited", () => {
+  const draft: ConfigDraft = { showMode: { value: true, base: false }, host: { value: "10.0.0.9", base: "10.0.0.1" } };
+  const now = { ...saved, showMode: true, host: "10.0.0.5" };
+
+  it("is a conflict, shown rather than overwritten", () => {
+    expect(configConflicts(draft, saved)).to.deep.equal([]);
+    expect(configConflicts(draft, now)).to.deep.equal([
+      { key: "showMode", base: false, current: true, mine: true },
+      { key: "host", base: "10.0.0.1", current: "10.0.0.5", mine: "10.0.0.9" },
+    ]);
+  });
+
+  it("is resolved by keeping mine (over what is there now) or taking theirs", () => {
+    // Mine over theirs: the base moves on; an edit now equal to the config is no edit.
+    expect(resolveConfigConflicts(draft, now, "mine")).to.deep.equal({ host: { value: "10.0.0.9", base: "10.0.0.5" } });
+    expect(resolveConfigConflicts(draft, now, "theirs")).to.equal(null);
+    expect(resolveConfigConflicts({ ...draft, oscPort: { value: 3000, base: 2223 } }, now, "theirs")).to.deep.equal({ oscPort: { value: 3000, base: 2223 } });
+  });
+});
+
+describe("Config tab: Save", () => {
+  afterEach(() => resetUnsaved());
+
+  const savedOver = (config: Record<string, unknown>, edits: readonly ConfigPatchEdit[]) => {
+    const next = { ...config };
+    for (const edit of edits) next[edit.path[0] as string] = edit.value ?? 2223;
+    return next;
+  };
+
+  it("sync turned off elsewhere while a Config setting is edited: sync stays off (only the setting is sent)", async () => {
+    const store = createDraftStore<ConfigDraft>("Config settings");
+    store.set(configDraftAfterChange(null, saved, typed(saved, { host: "10.0.0.9" }), FIELDS));
+    // On the server, meanwhile: sync turned off from the Sync tab.
+    let server: Record<string, unknown> = { ...saved, sync: { enabled: false, peerHost: "10.0.0.2" } };
+    const sent: ConfigPatchEdit[][] = [];
+    await saveConfigDraft(store, async (edits) => {
+      sent.push([...edits]);
+      server = savedOver(server, edits);
+      return server;
+    });
+    expect(sent).to.deep.equal([[{ path: ["host"], value: "10.0.0.9", expect: "10.0.0.1" }]]);
+    expect(server.sync).to.deep.equal({ enabled: false, peerHost: "10.0.0.2" });
+    expect(store.get()).to.equal(null);
+  });
+
+  it("a failed save writes nothing else and keeps the draft (no read, no fallback to a stale copy)", async () => {
+    const store = createDraftStore<ConfigDraft>("Config settings");
+    const draft = configDraftAfterChange(null, saved, typed(saved, { host: "10.0.0.9" }), FIELDS);
+    store.set(draft);
+    let sends = 0;
+    const failure = await saveConfigDraft(store, async () => {
+      sends += 1;
+      throw new Error("offline");
+    }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(String(failure)).to.match(/offline/);
+    expect(sends).to.equal(1);
+    expect(store.get()).to.deep.equal(draft);
+  });
+
+  it("what is typed while the save is under way is kept, the rest cleared", async () => {
+    const store = createDraftStore<ConfigDraft>("Config settings");
+    store.set({ host: { value: "10.0.0.9", base: "10.0.0.1" }, showMode: { value: true, base: false } });
+    let finish = (_config: Record<string, unknown>): void => undefined;
+    const saving = saveConfigDraft(store, () => new Promise((resolve) => (finish = resolve)));
+    // Typed meanwhile: the host again, and a setting not in the save.
+    store.set({ ...store.get(), host: { value: "10.0.0.10", base: "10.0.0.1" }, oscPort: { value: 3000, base: 2223 } });
+    finish({ ...saved, host: "10.0.0.9", showMode: true });
+    await saving;
+    expect(store.get()).to.deep.equal({
+      // Its base now what was saved: still an edit.
+      host: { value: "10.0.0.10", base: "10.0.0.9" },
+      oscPort: { value: 3000, base: 2223 },
+    });
+  });
+
+  it("the saved value normalised by the server clears its edit", () => {
+    const sent: ConfigDraft = { host: { value: " 10.0.0.9 ", base: "10.0.0.1" } };
+    expect(configDraftAfterSave(sent, sent, { ...saved, host: "10.0.0.9" })).to.equal(null);
+  });
+
+  it("a save finishing after the tab was left clears the draft and the tab's mark (no component callback needed)", async () => {
+    // The dashboard's own module instance (the page's), not this test's.
+    const dash = await loadDashboard<{ configDraftStore: ReturnType<typeof createDraftStore<ConfigDraft>>; saveConfigDraft: typeof saveConfigDraft }>("pages/config-edits.js");
+    const { WingPage } = await loadDashboard<{ WingPage: unknown }>("pages/WingPage.js");
+    dash.configDraftStore.set({ host: { value: "10.0.0.9", base: "10.0.0.1" } });
+    try {
+      expect(await renderDashboard(WingPage, {}, [], "/wing?tab=mixer")).to.match(/aria-label="Config, unsaved changes"[^>]*>Config •</);
+      // The Config tab is not shown (another tab was picked right after Save): the save still clears it.
+      await dash.saveConfigDraft(dash.configDraftStore, async () => ({ ...saved, host: "10.0.0.9" }));
+      expect(dash.configDraftStore.get()).to.equal(null);
+      expect(await renderDashboard(WingPage, {}, [], "/wing?tab=mixer")).to.not.match(/Config •/);
+    } finally {
+      dash.configDraftStore.discard();
+    }
+  });
+});

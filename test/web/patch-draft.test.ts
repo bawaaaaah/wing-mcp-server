@@ -12,6 +12,7 @@ import { expect } from "chai";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved, unsavedEdits } from "../../web/src/components/unsaved.js";
 import { clearSavedPatchDraft, discardWingDrafts, patchDraftStore } from "../../web/src/pages/patch-draft.js";
+import { configDraftStore } from "../../web/src/pages/config-edits.js";
 import { UNSAVED_MARK, wingTabsShown } from "../../web/src/pages/wing-tabs.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
@@ -44,9 +45,11 @@ describe("draft stores", () => {
 
   it("are all dropped by discardAllDrafts (Sign out), and the Wing page's by discardWingDrafts (Leave)", () => {
     patchDraftStore.set([row(1)]);
-    expect(unsavedEdits()).to.have.members(["Patch"]);
+    configDraftStore.set({ host: { value: "10.0.0.9", base: "10.0.0.1" } });
+    expect(unsavedEdits()).to.have.members(["Patch", "Config settings"]);
     discardWingDrafts();
     expect(patchDraftStore.get()).to.equal(null);
+    expect(configDraftStore.get()).to.equal(null);
     expect(unsavedEdits()).to.deep.equal([]);
     patchDraftStore.set([row(2)]);
     discardAllDrafts();
