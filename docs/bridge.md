@@ -469,7 +469,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   list, and a profile added or removed (a more specific one takes devices from another); moving table A
   (`host`, or its OSC port `oscPort`) or B (`sync.peerHost`, `sync.peerOscPort`) while devices use it,
   and, while native apps are on before and after, the consoles' native port (`meterTcpPort`, A's and
-  B's) while devices use that table; and turning the bridge back on with a routing that
+  B's) while devices use that table (native apps turned back on at another port than the one they last
+  ran with counts too: that port is kept in `bridgeLastActiveRouting.lastNativePort`); and turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. Turning the bridge off is never gated. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. The same

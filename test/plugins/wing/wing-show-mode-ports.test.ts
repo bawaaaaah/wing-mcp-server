@@ -10,6 +10,7 @@ import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type W
 import {
   assertConfigChangeAllowed,
   CONFIG_GATES,
+  lastActiveRoutingFor,
   WingBridgeShowModeGateError,
   WingSyncShowModeGateError,
   type ConfigGateSources,
@@ -95,6 +96,39 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     expect(syncGate.inputs({ ...nativeOn, meterTcpPort: 2300 })).to.deep.equal(syncGate.inputs(nativeOn));
     expect(syncGate.inputs({ ...nativeOn, oscPort: 2224 })).to.not.deep.equal(syncGate.inputs(nativeOn));
   });
+  describe("the native bridge turned off, its port changed, turned back on (as the bridge off -> ports -> on)", () => {
+    /** Each save in turn, as the plugin records them (bridgeLastActiveRouting); the outcome of each. */
+    function saves(start: WingConfig, steps: Partial<WingConfig>[]): ReturnType<typeof outcome>[] {
+      let current: WingConfig = { ...start, bridgeLastActiveRouting: lastActiveRoutingFor(null, start) };
+      return steps.map((step) => {
+        const result = outcome(current, step);
+        const next = { ...current, ...step };
+        // Show mode off for the record: the save goes through, as an operator turning it off would.
+        current = { ...next, bridgeLastActiveRouting: lastActiveRoutingFor(current, next) };
+        return result;
+      });
+    }
+    const MATRIX: { name: string; over: Partial<WingConfig>; on: ReturnType<typeof outcome> }[] = [
+      { name: "devices on A", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true }, on: { gate: "bridge", reasons: [NATIVE_A] } },
+      { name: "devices on B only", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeDefaultConsole: "B" }, on: { gate: "bridge", reasons: [NATIVE_B] } },
+      { name: "devices on A and B", over: { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeProfiles: [MON_B] }, on: { gate: "bridge", reasons: [NATIVE_A, NATIVE_B] } },
+    ];
+    for (const { name, over, on } of MATRIX) {
+      it(`${name}: native back on at another port needs confirm; at the same port it does not`, () => {
+        const base = config(over);
+        expect(saves(base, [{ bridgeNative: false }, { meterTcpPort: 2300 }, { bridgeNative: true }])).to.deep.equal(["saved", "saved", on]);
+        expect(saves(base, [{ bridgeNative: false }, { meterTcpPort: 2300 }, { meterTcpPort: 2222 }, { bridgeNative: true }])).to.deep.equal(["saved", "saved", "saved", "saved"]);
+        // Also with the bridge turned off in between (record kept while off).
+        expect(saves(base, [{ bridgeNative: false }, { bridgeEnabled: false }, { meterTcpPort: 2300 }, { bridgeEnabled: true }, { bridgeNative: true }]).at(-1)).to.deep.equal(on);
+      });
+    }
+
+    it("a record without the port (an older server, or native never on) compares nothing", () => {
+      const base = config({ sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: false });
+      expect(saves(base, [{ meterTcpPort: 2300 }, { bridgeNative: true }])).to.deep.equal(["saved", "saved"]);
+    });
+  });
+
   it("a native port change refused on the generic route says how to make it (the bridge tools cannot), not to use them", () => {
     expect(new WingBridgeShowModeGateError([NATIVE_A, NATIVE_B]).message).to.equal(
       `Show mode is on and the consoles' native port is changing while bridged tablets are routed to them (${NATIVE_A}; ${NATIVE_B}). ` +
