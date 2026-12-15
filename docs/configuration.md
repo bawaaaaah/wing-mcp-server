@@ -234,7 +234,7 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
-| `host` | `WING_HOST` | `""` | Empty is valid: the server boots and simply does not connect until you set it. Trimmed (brackets around an IPv6 address and an address's trailing dot dropped); a value that cannot be a host (a scheme, a path, `host:port`, spaces) is refused: give the port in `oscPort`. |
+| `host` | `WING_HOST` | `""` | Empty is valid: the server boots and simply does not connect until you set it. Trimmed (brackets around an IPv6 address and an address's trailing dot dropped); a value that cannot be a host (a scheme, a path, `host:port`, spaces) is refused when saved: give the port in `oscPort`. Such a `WING_HOST` is ignored (logged, treated as not set) rather than stopping the server; any other `WING_*` variable the schema refuses (a port out of range) likewise falls back to its default. |
 | `oscPort` | `WING_OSC_PORT` | `2223` | OSC control, UDP. |
 | `oscStrictSourcePort` | `WING_OSC_STRICT_SOURCE_PORT` | `false` | Also drop OSC datagrams whose source port is not `oscPort` (the console's address is always checked). Off by default: that the console answers from its OSC port is assumed, not yet confirmed on real hardware. Turn it on to ignore another process on the console's address; if the console, a relay or a NAT answers from another port, every request times out and the log names the expected port. Applies to console B too; changing it reopens both consoles' OSC clients. To check a console: [bench-test.md](bench-test.md) 5.1c. |
 | `discoveryPort` | `WING_DISCOVERY_PORT` | `2222` | `WING?` broadcast, UDP. |

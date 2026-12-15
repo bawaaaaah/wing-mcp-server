@@ -853,7 +853,7 @@ export class WingPlugin implements McpPlugin {
     }
 
     if (stored) {
-      const loaded = parseStoredWingConfig(stored, defaultWingConfigFromEnv());
+      const loaded = parseStoredWingConfig(stored, defaultWingConfigFromEnv);
       if (loaded) {
         // Whatever was refused is repaired or reset in memory only; nothing is persisted here, so
         // the stored settings stay as they were until the next save, which is validated strictly

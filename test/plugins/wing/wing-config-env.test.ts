@@ -1,0 +1,88 @@
+// The environment only seeds the config (first boot, or a field the stored config lost): a bad
+// variable must never stop the plugin from starting, least of all on a valid stored config.
+
+import { expect } from "chai";
+import type { ScopedConfigStore } from "../../../src/core/config-store.js";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { defaultWingConfigFromEnv, envWingHost, parseStoredWingConfig, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
+
+function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => WingConfig } {
+  let stored = initial;
+  return {
+    get: () => stored,
+    set: async (config: unknown) => {
+      stored = config;
+    },
+    stored: () => stored as WingConfig,
+  };
+}
+
+describe("WING_* environment fallback", () => {
+  const KEYS = ["WING_HOST", "WING_OSC_PORT"] as const;
+  const saved: Partial<Record<(typeof KEYS)[number], string>> = {};
+  let errors: string[];
+  let originalError: typeof console.error;
+  let plugin: WingPlugin | null = null;
+
+  beforeEach(() => {
+    for (const key of KEYS) saved[key] = process.env[key];
+    errors = [];
+    originalError = console.error;
+    console.error = (...args: unknown[]) => void errors.push(args.map(String).join(" "));
+  });
+
+  afterEach(async () => {
+    await plugin?.stop();
+    plugin = null;
+    console.error = originalError;
+    for (const key of KEYS) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+
+  it("ignores a WING_HOST that cannot be a host (logged), instead of throwing", () => {
+    process.env.WING_HOST = "http://wing.lan/";
+    expect(envWingHost()).to.equal("");
+    expect(defaultWingConfigFromEnv().host).to.equal("");
+    expect(errors.join("\n")).to.match(/WING_HOST ignored/);
+    process.env.WING_HOST = " 10.0.0.9 ";
+    expect(defaultWingConfigFromEnv().host).to.equal("10.0.0.9");
+  });
+
+  it("leaves another refused variable at its default instead of throwing", () => {
+    process.env.WING_OSC_PORT = "99999";
+    expect(defaultWingConfigFromEnv().oscPort).to.equal(2223);
+    expect(errors.join("\n")).to.match(/oscPort/);
+  });
+
+  it("does not read the environment for a valid stored config", () => {
+    let calls = 0;
+    const loaded = parseStoredWingConfig({ host: "10.0.0.1" }, () => {
+      calls++;
+      throw new Error("not needed");
+    });
+    expect(loaded?.config.host).to.equal("10.0.0.1");
+    expect(calls).to.equal(0);
+  });
+
+  it("starts on a valid stored config with a malformed WING_HOST", async () => {
+    process.env.WING_HOST = "10.0.0.9:2223";
+    const store = memoryStore({ host: "", warmCacheOnConnect: false });
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    expect((plugin.getConfig() as WingConfig).host).to.equal("");
+    // A save before or after start leans on the same fallback.
+    await plugin.setConfig({ ...store.stored(), showMode: true });
+    expect(store.stored().showMode).to.equal(true);
+  });
+
+  it("starts on a stored config that needs the fallback, with a malformed WING_HOST", async () => {
+    process.env.WING_HOST = "a b";
+    const store = memoryStore({ host: "", oscPort: "x", warmCacheOnConnect: false });
+    plugin = new WingPlugin(store, new EventBus());
+    await plugin.start();
+    expect((plugin.getConfig() as WingConfig).oscPort).to.equal(2223);
+  });
+});

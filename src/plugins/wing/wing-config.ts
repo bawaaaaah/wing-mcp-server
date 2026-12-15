@@ -559,11 +559,11 @@ const describeIssues = (issues: z.core.$ZodIssue[]): string => formatZodIssues(i
  * - a `sync` section the schema refuses (rules made stricter since it was saved: empty scope lists,
  *   peerHost equal to host, an index out of range...) is repaired and turned off (see
  *   `repairStoredSync`) or set aside, and `syncIssue` says so; `syncInvalid` holds it as stored;
- * - any other field refused is reset to its default (taken from `fallback`), every field that
+ * - any other field refused is reset to its default (taken from `fallback`, built only then), every field that
  *   parses kept, and `otherIssue` says which.
  * Null only when `stored` is not an object. Saving stays strict (WingConfigSchema itself).
  */
-export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig): StoredWingConfig | null {
+export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (() => WingConfig)): StoredWingConfig | null {
   const full = WingConfigSchema.safeParse(stored);
   if (full.success) return { config: full.data, syncIssue: null, otherIssue: null };
   if (!isRecord(stored)) return null;
@@ -575,7 +575,9 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig): S
     config = withoutSync.data;
   } else {
     // Field by field over the fallback: a field is kept when the config still parses with it.
-    let accepted: Record<string, unknown> = { ...(fallback ?? WingConfigSchema.parse({ host: "" })) };
+    // `fallback` built only here, when a field needs it: a valid stored config never reads the env.
+    const base = typeof fallback === "function" ? fallback() : fallback;
+    let accepted: Record<string, unknown> = { ...(base ?? WingConfigSchema.parse({ host: "" })) };
     delete accepted.sync;
     const refused: string[] = [];
     for (const [field, value] of Object.entries(rest)) {
@@ -649,8 +651,8 @@ export function wingConfigJsonSchema(): object {
  * Once persisted, the dashboard/config store is the source of truth.
  */
 export function defaultWingConfigFromEnv(): WingConfig {
-  return WingConfigSchema.parse({
-    host: getEnvString("WING_HOST", ""),
+  const fields = {
+    host: envWingHost(),
     oscPort: getEnvInt("WING_OSC_PORT", 2223),
     oscStrictSourcePort: getEnvBool("WING_OSC_STRICT_SOURCE_PORT", false),
     discoveryPort: getEnvInt("WING_DISCOVERY_PORT", 2222),
@@ -681,7 +683,41 @@ export function defaultWingConfigFromEnv(): WingConfig {
       mtx: envIndexList("WING_BRIDGE_SAFE_MTX"),
       dca: envIndexList("WING_BRIDGE_SAFE_DCA"),
     },
-  });
+  };
+  const parsed = WingConfigSchema.safeParse(fields);
+  if (parsed.success) return parsed.data;
+  // Never throws: this is the fallback start() and every save before it lean on, so a bad variable
+  // costs its own field (back to the schema default), not the boot.
+  let accepted: Record<string, unknown> = { host: "" };
+  const refused: string[] = [];
+  for (const [field, value] of Object.entries(fields)) {
+    const candidate = { ...accepted, [field]: value };
+    if (WingConfigSchema.safeParse(candidate).success) accepted = candidate;
+    else refused.push(field);
+  }
+  logEnvProblemOnce(`fields:${refused.join(",")}`, `[wing-config] environment settings refused and left at their default: ${refused.join(", ")} (${describeIssues(parsed.error.issues)}).`);
+  return WingConfigSchema.parse(accepted);
+}
+
+/** Each distinct problem with the environment is logged once, not on every fallback built from it. */
+const loggedEnvProblems = new Set<string>();
+function logEnvProblemOnce(key: string, message: string): void {
+  if (loggedEnvProblems.has(key)) return;
+  loggedEnvProblems.add(key);
+  console.error(message);
+}
+
+/**
+ * WING_HOST as the config takes it: normalised like the `host` field, or "" (logged once) when it
+ * could never be a console's address (a scheme, a path, host:port...). Never throws: a bad variable must not stop the server from booting on a valid
+ * stored config, nor from booting at all (the Config tab is where the host is then set).
+ */
+export function envWingHost(): string {
+  const host = normalizePeerHost(getEnvString("WING_HOST", ""));
+  const problem = hostDanger(host, "WING_HOST", "WING_OSC_PORT");
+  if (!problem) return host;
+  logEnvProblemOnce(`host:${host}`, `[wing-config] WING_HOST ignored (treated as not set): ${problem}`);
+  return "";
 }
 
 /** The bridge fields at their defaults — for building a full WingConfig by hand (tests, fixtures). */
