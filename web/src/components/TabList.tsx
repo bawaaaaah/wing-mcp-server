@@ -27,11 +27,13 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
   // A strip that scrolls sideways (4+ tabs on a 712px tablet): the selected tab is always in view.
+  // Again when its label grows ("Sync" -> "Sync •" once it holds a draft): it would end past the edge.
   const activeIndex = tabs.findIndex(([id]) => id === value);
+  const activeText = tabs[activeIndex]?.[1];
   useEffect(() => {
     const active = buttons.current[activeIndex];
     if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeIndex]);
+  }, [activeIndex, activeText]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     // From the focused tab, not `value`: two quick presses must not both start from a selection

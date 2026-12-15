@@ -44,6 +44,11 @@ describe("stylesheet rules (UI review)", () => {
     expect(block).to.match(/\.sync-bar__line:not\(\.sync-bar__alert\) \.sync-bar__text \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   });
 
+  it("gives the phone consoles table's first column one width in every row", () => {
+    const block = mediaBlock("max-width: 600px", ".bridge-tables tr");
+    expect(block).to.match(/\.bridge-tables tr \{[^}]*grid-template-columns: \d+(\.\d+)?rem minmax\(0, 1fr\) auto;/);
+  });
+
   it("lets a bridge port or name field shrink beside its button, and a config group within a phone", () => {
     expect(css).to.match(/\.bridge-port-group > label \{[^}]*min-width: 0;/);
     expect(css).to.match(/\.bridge-port-group > label input \{[^}]*min-width: 0;/);
