@@ -45,6 +45,15 @@ describe("dashboard fallback", () => {
     }
   });
 
+  it("serves the app (its own 404 page, no redirect) for an address with an empty segment", async () => {
+    for (const p of ["//evil.com", "/wing//evil.com", "/wing/%2F%2Fevil.com"]) {
+      const res = await fetch(base + p, { redirect: "manual" });
+      expect(res.status, p).to.equal(200);
+      expect(res.headers.get("location"), p).to.equal(null);
+      expect(await res.text(), p).to.include("<title>dash</title>");
+    }
+  });
+
   it("answers 404, not index.html, for a missing file", async () => {
     for (const p of ["/favicon.ico", "/apple-touch-icon.png", "/robots.txt", "/assets/x.js.map"]) {
       const res = await fetch(base + p);
@@ -94,6 +103,9 @@ describe("dashboard fallback", () => {
 describe("isDashboardRoute", () => {
   it("takes a path with no extension and no dot segment as a route", () => {
     for (const p of ["/", "/wing", "/wing/", "/wing/sync", "/v1.2/route", "/a..b/c", "/wing/%20x"]) expect(isDashboardRoute(p), p).to.equal(true);
+    // An empty segment names no file: the app's own 404 page answers it, whatever its last segment.
+    for (const p of ["//evil.com", "/wing//evil.com", "/wing/%2F%2Fevil.com", "/wing/%2f%2fevil.com"]) expect(isDashboardRoute(p), p).to.equal(true);
+    for (const p of ["//.env", "/wing//.git/config"]) expect(isDashboardRoute(p), p).to.equal(false);
   });
 
   it("takes a file name, a dot segment or a bad escape as no route", () => {

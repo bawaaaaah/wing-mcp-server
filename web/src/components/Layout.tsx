@@ -157,13 +157,13 @@ export function Layout({ children }: { children: ReactNode }): JSX.Element {
             <NavLink to="/" end className={navClassName}>
               Overview
             </NavLink>
-            <NavLink to="/wing" className={navClassName}>
+            <NavLink to="/wing" end className={navClassName}>
               Wing
             </NavLink>
-            <NavLink to="/tools" className={navClassName}>
+            <NavLink to="/tools" end className={navClassName}>
               Tools
             </NavLink>
-            <NavLink to="/connect" className={navClassName}>
+            <NavLink to="/connect" end className={navClassName}>
               Connect
             </NavLink>
           </nav>

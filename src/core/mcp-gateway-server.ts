@@ -848,5 +848,8 @@ export function isDashboardRoute(requestPath: string): boolean {
   }
   const segments = decoded.split("/");
   if (segments.some((segment) => segment.startsWith("."))) return false;
+  // An empty segment ("//evil.com", "/wing//x.com", "/wing/%2F%2Fx.com") names no file the build has:
+  // the app answers it with its own "Page not found" (and redirects nowhere), whatever its last segment.
+  if (segments.slice(1, -1).some((segment) => segment === "")) return true;
   return path.extname(segments[segments.length - 1] ?? "") === "";
 }
