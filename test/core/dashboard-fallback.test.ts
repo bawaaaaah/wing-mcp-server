@@ -2,7 +2,7 @@ import { expect } from "chai";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
+import { isDashboardRoute, McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
 
@@ -73,9 +73,32 @@ describe("dashboard fallback", () => {
     }
   });
 
+  it("judges /api and /mcp on the whole first segment: /apix, /apiary/x and /mcpx are dashboard routes", async () => {
+    for (const p of ["/apix", "/apiary/x", "/mcpx", "/MCPX/y"]) {
+      const res = await fetch(base + p);
+      expect(res.status, p).to.equal(200);
+      expect(await res.text(), p).to.include("<title>dash</title>");
+    }
+    for (const p of ["/api/", "/mcp", "/Api/x"]) {
+      expect(await (await fetch(base + p)).text(), p).to.not.include("<title>dash</title>");
+    }
+  });
+
   it("still serves a file that exists", async () => {
     const res = await fetch(base + "/real.txt");
     expect(res.status).to.equal(200);
     expect(await res.text()).to.equal("real");
+  });
+});
+
+describe("isDashboardRoute", () => {
+  it("takes a path with no extension and no dot segment as a route", () => {
+    for (const p of ["/", "/wing", "/wing/", "/wing/sync", "/v1.2/route", "/a..b/c", "/wing/%20x"]) expect(isDashboardRoute(p), p).to.equal(true);
+  });
+
+  it("takes a file name, a dot segment or a bad escape as no route", () => {
+    for (const p of ["/favicon.ico", "/assets/x.js.map", "/.env", "/.git/config", "/wing/.hidden", "/%2eenv", "/favicon%2eico", "/x/%2E%2E/y", "/%", "/%zz"]) {
+      expect(isDashboardRoute(p), p).to.equal(false);
+    }
   });
 });
