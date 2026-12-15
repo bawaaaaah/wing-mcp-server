@@ -1,7 +1,22 @@
 import { useEffect, useRef, type JSX } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePluginConfig, usePlugins } from "../api/queries.js";
+import { usePluginConfig, usePlugins, type PluginSummary } from "../api/queries.js";
+import { useLiveStatus } from "../api/useLive.js";
+import type { LiveStatus } from "../api/liveSocket.js";
+
+type WingHealth = PluginSummary["health"];
+
+/**
+ * The console's health as the banner may state it: only what the server says now. While the
+ * dashboard cannot reach the server (its live connection is not open, or the last refresh of the
+ * plugin list failed) the health it holds is from before, so the banner says nothing rather than
+ * blame the console for the server's silence; the header's "Reconnecting…" says what is wrong.
+ */
+export function bannerHealth(health: WingHealth | undefined, socket: LiveStatus, refreshFailed: boolean): WingHealth | undefined {
+  if (socket !== "open" || refreshFailed) return undefined;
+  return health;
+}
 
 /** The wing plugin's health, or undefined until the plugin list has loaded. */
 function useWingHealth() {
@@ -33,7 +48,9 @@ export function useReloadWhenConsoleReturns(): void {
  * is not answering. Says where the server is looking for it and where to change that.
  */
 export function ConsoleOfflineBanner(): JSX.Element | null {
-  const health = useWingHealth();
+  const plugins = usePlugins();
+  const socket = useLiveStatus("control");
+  const health = bannerHealth(plugins.data?.find((plugin) => plugin.id === "wing")?.health, socket, plugins.isError);
   const config = usePluginConfig("wing");
   const queryClient = useQueryClient();
   if (!health || health.status === "HEALTHY") return null;
