@@ -81,7 +81,7 @@ function checkSyncConfig(ctx: WingPluginContext, sync: WingSyncConfig): WingSync
   const clash = syncPeerHostClash(config.host, sync, config.oscPort);
   if (clash) throw new WingValueError(`peerHost: ${clash}`);
   const bridgeClash = syncPeerBridgeClash({ ...config, sync }, bridgeRoutesToB(config));
-  if (bridgeClash) throw new WingValueError(`peerOscPort: ${bridgeClash}`);
+  if (bridgeClash) throw new WingValueError(`${bridgeClash.field}: ${bridgeClash.message}`);
   // A malformed name is refused when it is new; one already saved stays (and is only warned about).
   const format = peerHostFormatProblem(sync.peerHost);
   if (format && sync.peerHost !== readSyncConfig(ctx)?.peerHost) throw new WingValueError(format);

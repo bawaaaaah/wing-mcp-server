@@ -381,30 +381,46 @@ export function bridgeRoutesToB(config: Pick<WingConfig, "bridgeEnabled" | "brid
   return config.bridgeEnabled && (config.bridgeDefaultConsole === "B" || config.bridgeProfiles.some((p) => p.console === "B"));
 }
 
+/** Console B on a port the bridge itself listens on: the setting to change, and why. */
+export interface SyncPeerBridgeClash {
+  /** The field the clash is reported on: B's OSC port (sync.peerOscPort) or B's native port (meterTcpPort, A's too). */
+  field: "peerOscPort" | "meterTcpPort";
+  message: string;
+}
+
 /**
  * Console B on this machine (any address of 127/8, localhost, ::1, 0.0.0.0, ::: one machine, as in
- * syncPeerHostClash) on a port the bridge itself listens on, while the bridge is on and B is used
- * (sync on, or devices routed to B): sync and the bridge's B table would talk to the bridge, not to a
- * console. B's OSC port against the bridge's OSC port and its native/discovery port; B's native port
- * (meterTcpPort, as A's) against the bridge's native port. Fails closed: the bridge may be bound to
- * one interface only (bridgeBindAddress), the port is still taken as its own. Null when fine.
+ * syncPeerHostClash) on a port the bridge itself listens on, while the bridge is on and B is used:
+ * sync and the bridge's B lanes would talk to the bridge, not to a console. Compared as the bridge
+ * really binds them:
+ * - B's OSC port (UDP, used by sync while on and by the bridge's OSC lane to B while devices are
+ *   routed there) against UDP bridgeOscPort (bridgeOsc) and UDP bridgeNativePort, where only the
+ *   WING? responder listens (bridgeNative and bridgeDiscovery: the native bridge alone is TCP);
+ * - B's native port (meterTcpPort, as A's: the WING serves it there), used only by the native
+ *   bridge's lane to B, against TCP bridgeNativePort, while the native bridge routes devices to B.
+ * Fails closed: the bridge may be bound to one interface only (bridgeBindAddress), the port is still
+ * taken as its own. Null when fine.
  */
 export function syncPeerBridgeClash(
   config: Pick<WingConfig, "bridgeEnabled" | "bridgeOsc" | "bridgeOscPort" | "bridgeNative" | "bridgeNativePort" | "bridgeDiscovery" | "meterTcpPort" | "sync">,
   bridgeUsesB: boolean,
-): string | null {
+): SyncPeerBridgeClash | null {
   const sync = config.sync;
   if (!config.bridgeEnabled || !sync || !(sync.enabled || bridgeUsesB) || !sync.peerHost || !isThisMachine(sync.peerHost)) return null;
-  const nativeListens = config.bridgeNative || config.bridgeDiscovery;
-  const taken =
-    config.bridgeOsc && sync.peerOscPort === config.bridgeOscPort
-      ? `port ${sync.peerOscPort} (peerOscPort), which the bridge listens on (bridgeOscPort)`
-      : nativeListens && sync.peerOscPort === config.bridgeNativePort
-        ? `port ${sync.peerOscPort} (peerOscPort), which the bridge listens on (bridgeNativePort)`
-        : config.bridgeNative && config.meterTcpPort === config.bridgeNativePort
-          ? `native port ${config.meterTcpPort} (meterTcpPort), which the bridge listens on (bridgeNativePort)`
-          : null;
-  return taken === null ? null : `The second console runs on this machine (peerHost) on ${taken}: pick another port for one of them.`;
+  const clash = (field: SyncPeerBridgeClash["field"], taken: string): SyncPeerBridgeClash => ({
+    field,
+    message: `The second console runs on this machine (peerHost) on ${taken}: pick another port for one of them.`,
+  });
+  if (config.bridgeOsc && sync.peerOscPort === config.bridgeOscPort) {
+    return clash("peerOscPort", `port ${sync.peerOscPort} (peerOscPort), which the bridge listens on (bridgeOscPort)`);
+  }
+  if (config.bridgeNative && config.bridgeDiscovery && sync.peerOscPort === config.bridgeNativePort) {
+    return clash("peerOscPort", `port ${sync.peerOscPort} (peerOscPort), which the bridge listens on (bridgeNativePort)`);
+  }
+  if (bridgeUsesB && config.bridgeNative && config.meterTcpPort === config.bridgeNativePort) {
+    return clash("meterTcpPort", `native port ${config.meterTcpPort} (meterTcpPort), which the bridge listens on (bridgeNativePort)`);
+  }
+  return null;
 }
 
 /** The sync settings with every default applied (sync off), for a config saved before they existed. */
@@ -520,7 +536,10 @@ export const WingConfigSchema = z
     const clash = syncPeerHostClash(config.host, config.sync, config.oscPort, bridgeUsesB);
     if (clash) ctx.addIssue({ code: "custom", path: ["sync", "peerHost"], message: clash });
     const bridgeClash = syncPeerBridgeClash(config, bridgeUsesB);
-    if (bridgeClash) ctx.addIssue({ code: "custom", path: ["sync", "peerOscPort"], message: bridgeClash });
+    if (bridgeClash) {
+      const path = bridgeClash.field === "meterTcpPort" ? ["meterTcpPort"] : ["sync", "peerOscPort"];
+      ctx.addIssue({ code: "custom", path, message: bridgeClash.message });
+    }
     const ids = new Set<string>();
     for (const [i, profile] of config.bridgeProfiles.entries()) {
       if (ids.has(profile.id)) ctx.addIssue({ code: "custom", path: ["bridgeProfiles", i, "id"], message: `Duplicate profile id "${profile.id}".` });

@@ -164,10 +164,14 @@ describe("WingSyncConfigSchema", () => {
     const messages = (result: ReturnType<typeof parse>) => (result.success ? [] : result.error.issues.map((i) => i.message));
     for (const peer of ["127.0.0.1", "127.0.0.2", "localhost", "0.0.0.0", "::1"]) {
       expect(messages(parse(peer, 3223)).join(), `${peer}: the bridge's OSC port`).to.match(/bridge listens on.*bridgeOscPort/);
-      expect(messages(parse(peer, 3222)).join(), `${peer}: the bridge's native port`).to.match(/bridge listens on.*bridgeNativePort/);
+      // UDP on the native port: the WING? responder's (discovery on), not the native bridge's TCP.
+      expect(messages(parse(peer, 3222, { bridgeDiscovery: true })).join(), `${peer}: the bridge's native port`).to.match(/bridge listens on.*bridgeNativePort/);
+      expect(messages(parse(peer, 3222)), `${peer}: TCP only on the native port`).to.deep.equal([]);
     }
-    // Console B's native port (meterTcpPort) on the bridge's native port: the bridge would reach itself.
-    expect(messages(parse("127.0.0.2", 2223, { meterTcpPort: 3222 })).join()).to.match(/meterTcpPort/);
+    // Console B's native port (meterTcpPort) on the bridge's native port while the native bridge
+    // routes devices to B: the bridge would reach itself (see wing-config-bridge-clash.test.ts).
+    expect(messages(parse("127.0.0.2", 2223, { meterTcpPort: 3222, bridgeDefaultConsole: "B" })).join()).to.match(/meterTcpPort/);
+    expect(messages(parse("127.0.0.2", 2223, { meterTcpPort: 3222 })), "B not routed to: its native port unused").to.deep.equal([]);
     // Routed to by the bridge only (sync off): refused too.
     expect(parse("127.0.0.2", 3223, { sync: { enabled: false, peerHost: "127.0.0.2", peerOscPort: 3223 }, bridgeDefaultConsole: "B" }).success).to.equal(false);
     // Fine: another port, a console B elsewhere, the bridge off, a listener off, B unused.
@@ -175,7 +179,7 @@ describe("WingSyncConfigSchema", () => {
     expect(parse("10.0.0.2", 3223).success).to.equal(true);
     expect(parse("127.0.0.2", 3223, { bridgeEnabled: false }).success).to.equal(true);
     expect(parse("127.0.0.2", 3223, { bridgeOsc: false }).success).to.equal(true);
-    expect(parse("127.0.0.2", 3222, { bridgeNative: false }).success).to.equal(true);
+    expect(parse("127.0.0.2", 3222, { bridgeNative: false, bridgeDiscovery: true }).success).to.equal(true);
     expect(parse("127.0.0.2", 3223, { sync: { enabled: false, peerHost: "127.0.0.2", peerOscPort: 3223 } }).success).to.equal(true);
   });
 
