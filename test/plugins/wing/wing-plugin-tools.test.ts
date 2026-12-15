@@ -3983,7 +3983,7 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
       col: 4,
       colorName: "Turquoise",
       icon: 101,
-      iconName: "Micro main à boule",
+      iconName: "Handheld mic, ball head",
     });
   });
 
@@ -4015,7 +4015,7 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
       col: 5,
       colorName: "Green",
       icon: 300,
-      iconName: "Guitare électrique",
+      iconName: "Electric guitar",
       gain: 12,
       phantom48v: true,
       polarityInverted: false,

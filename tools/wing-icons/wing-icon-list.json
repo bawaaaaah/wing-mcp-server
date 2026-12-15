@@ -6,7 +6,7 @@
   "icons": [
    {
     "id": 0,
-    "name": "Vide"
+    "name": "Empty"
    },
    {
     "id": 1,
@@ -18,7 +18,7 @@
    },
    {
     "id": 3,
-    "name": "Mini-Jack TRS"
+    "name": "Mini-jack TRS"
    },
    {
     "id": 4,
@@ -34,27 +34,27 @@
    },
    {
     "id": 7,
-    "name": "Routing / Modular"
+    "name": "Routing / modular"
    },
    {
     "id": 8,
-    "name": "Clé de fa (bass)"
+    "name": "Bass clef"
    },
    {
     "id": 9,
-    "name": "Clé de sol (treble)"
+    "name": "Treble clef"
    },
    {
     "id": 10,
-    "name": "Multi-EQ / Matrix faders"
+    "name": "Multi-EQ / matrix faders"
    },
    {
     "id": 11,
-    "name": "Sends / Bus arrows"
+    "name": "Sends / bus arrows"
    },
    {
     "id": 12,
-    "name": "Multi-out / Parallel lines"
+    "name": "Multi-out / parallel lines"
    },
    {
     "id": 13,
@@ -73,63 +73,63 @@
   "icons": [
    {
     "id": 100,
-    "name": "Micro main (handheld)"
+    "name": "Handheld mic"
    },
    {
     "id": 101,
-    "name": "Micro main à boule"
+    "name": "Handheld mic, ball head"
    },
    {
     "id": 102,
-    "name": "Micro sans fil (wireless)"
+    "name": "Wireless mic"
    },
    {
     "id": 103,
-    "name": "Micro canon (shotgun)"
+    "name": "Shotgun mic"
    },
    {
     "id": 104,
-    "name": "Micro scène / broadcast"
+    "name": "Stage / broadcast mic"
    },
    {
     "id": 105,
-    "name": "Micro pupitre (gooseneck / podium)"
+    "name": "Gooseneck / podium mic"
    },
    {
     "id": 106,
-    "name": "Micro interview (avec flag)"
+    "name": "Interview mic (with flag)"
    },
    {
     "id": 107,
-    "name": "Casque avec micro (headset)"
+    "name": "Headset with mic"
    },
    {
     "id": 108,
-    "name": "Micro serre-tête (headset léger)"
+    "name": "Light headset mic"
    },
    {
     "id": 109,
-    "name": "Micro sur pied de table (studio)"
+    "name": "Mic on table stand (studio)"
    },
    {
     "id": 110,
-    "name": "Micro vintage (broadcast)"
+    "name": "Vintage broadcast mic"
    },
    {
     "id": 111,
-    "name": "Micro condensateur sur trépied"
+    "name": "Condenser mic on tripod"
    },
    {
     "id": 112,
-    "name": "Chœur / groupe"
+    "name": "Choir / group"
    },
    {
     "id": 113,
-    "name": "Chanteuse (femme)"
+    "name": "Singer (female)"
    },
    {
     "id": 114,
-    "name": "Chanteur (homme)"
+    "name": "Singer (male)"
    }
   ]
  },
@@ -140,39 +140,39 @@
   "icons": [
    {
     "id": 200,
-    "name": "Grosse caisse, côté pédale (kick in)"
+    "name": "Kick in (pedal side)"
    },
    {
     "id": 201,
-    "name": "Grosse caisse, face avant (kick out)"
+    "name": "Kick out (front head)"
    },
    {
     "id": 202,
-    "name": "Caisse claire, dessus (snare top)"
+    "name": "Snare top"
    },
    {
     "id": 203,
-    "name": "Caisse claire, dessous (snare bottom)"
+    "name": "Snare bottom"
    },
    {
     "id": 204,
-    "name": "Caisse claire + baguettes"
+    "name": "Snare and sticks"
    },
    {
     "id": 205,
-    "name": "Charleston (hi-hat)"
+    "name": "Hi-hat"
    },
    {
     "id": 206,
-    "name": "Tom aigu (H)"
+    "name": "High tom (H)"
    },
    {
     "id": 207,
-    "name": "Tom medium (M)"
+    "name": "Mid tom (M)"
    },
    {
     "id": 208,
-    "name": "Tom grave (L)"
+    "name": "Low tom (L)"
    },
    {
     "id": 209,
@@ -180,15 +180,15 @@
    },
    {
     "id": 210,
-    "name": "Batterie complète"
+    "name": "Full drum kit"
    },
    {
     "id": 211,
-    "name": "Cymbale crash (C)"
+    "name": "Crash cymbal (C)"
    },
    {
     "id": 212,
-    "name": "Cymbale ride (R)"
+    "name": "Ride cymbal (R)"
    },
    {
     "id": 213,
@@ -196,7 +196,7 @@
    },
    {
     "id": 214,
-    "name": "Tambourin"
+    "name": "Tambourine"
    },
    {
     "id": 215,
@@ -208,11 +208,11 @@
    },
    {
     "id": 217,
-    "name": "Timbale d'orchestre (timpani)"
+    "name": "Timpani"
    },
    {
     "id": 218,
-    "name": "Cajón"
+    "name": "Cajon"
    },
    {
     "id": 219,
@@ -232,11 +232,11 @@
    },
    {
     "id": 223,
-    "name": "Boîte à rythmes / pad électronique"
+    "name": "Drum machine / electronic pad"
    },
    {
     "id": 224,
-    "name": "Claquements de mains (clap)"
+    "name": "Hand clap"
    }
   ]
  },
@@ -247,15 +247,15 @@
   "icons": [
    {
     "id": 300,
-    "name": "Guitare électrique"
+    "name": "Electric guitar"
    },
    {
     "id": 301,
-    "name": "Guitare demi-caisse (hollow body)"
+    "name": "Hollow-body guitar"
    },
    {
     "id": 302,
-    "name": "Guitare jazz (archtop)"
+    "name": "Jazz guitar (archtop)"
    },
    {
     "id": 303,
@@ -263,35 +263,35 @@
    },
    {
     "id": 304,
-    "name": "Guitare acoustique (folk)"
+    "name": "Acoustic guitar (folk)"
    },
    {
     "id": 305,
-    "name": "Guitare électrique (type Les Paul)"
+    "name": "Electric guitar (Les Paul type)"
    },
    {
     "id": 306,
-    "name": "Guitare électrique (type superstrat)"
+    "name": "Electric guitar (superstrat type)"
    },
    {
     "id": 307,
-    "name": "Guitare électrique (Flying V)"
+    "name": "Electric guitar (Flying V)"
    },
    {
     "id": 308,
-    "name": "Violon"
+    "name": "Violin"
    },
    {
     "id": 309,
-    "name": "Violon électrique"
+    "name": "Electric violin"
    },
    {
     "id": 310,
-    "name": "Violoncelle"
+    "name": "Cello"
    },
    {
     "id": 311,
-    "name": "Clarinette"
+    "name": "Clarinet"
    },
    {
     "id": 312,
@@ -303,27 +303,27 @@
    },
    {
     "id": 314,
-    "name": "Trompette"
+    "name": "Trumpet"
    },
    {
     "id": 315,
-    "name": "Harpe"
+    "name": "Harp"
    },
    {
     "id": 316,
-    "name": "Accordéon"
+    "name": "Accordion"
    },
    {
     "id": 317,
-    "name": "Harmonica / mélodica"
+    "name": "Harmonica / melodica"
    },
    {
     "id": 318,
-    "name": "Flûte"
+    "name": "Flute"
    },
    {
     "id": 319,
-    "name": "Hautbois / clarinette basse"
+    "name": "Oboe / bass clarinet"
    }
   ]
  },
@@ -334,27 +334,27 @@
   "icons": [
    {
     "id": 400,
-    "name": "Piano à queue"
+    "name": "Grand piano"
    },
    {
     "id": 401,
-    "name": "Piano droit / piano électrique"
+    "name": "Upright / electric piano"
    },
    {
     "id": 402,
-    "name": "Synthétiseur / workstation"
+    "name": "Synthesizer / workstation"
    },
    {
     "id": 403,
-    "name": "Synthétiseur (curseurs et boutons)"
+    "name": "Synthesizer (sliders and knobs)"
    },
    {
     "id": 404,
-    "name": "Clavier workstation (écran)"
+    "name": "Workstation keyboard (screen)"
    },
    {
     "id": 405,
-    "name": "Synthétiseur"
+    "name": "Synthesizer"
    },
    {
     "id": 406,
@@ -362,15 +362,15 @@
    },
    {
     "id": 407,
-    "name": "Clavier sur pied"
+    "name": "Keyboard on stand"
    },
    {
     "id": 408,
-    "name": "Clavier sur stand en X"
+    "name": "Keyboard on X stand"
    },
    {
     "id": 409,
-    "name": "Orgue / clavier double manuel"
+    "name": "Organ / two-manual keyboard"
    }
   ]
  },
@@ -381,103 +381,103 @@
   "icons": [
    {
     "id": 500,
-    "name": "Ampli guitare (combo)"
+    "name": "Guitar amp (combo)"
    },
    {
     "id": 501,
-    "name": "Ampli stack (tête + baffle)"
+    "name": "Amp stack (head + cabinet)"
    },
    {
     "id": 502,
-    "name": "Ampli 4 haut-parleurs"
+    "name": "Amp, 4 speakers"
    },
    {
     "id": 503,
-    "name": "Enceinte PA"
+    "name": "PA speaker"
    },
    {
     "id": 504,
-    "name": "Moniteurs de studio (paire)"
+    "name": "Studio monitors (pair)"
    },
    {
     "id": 505,
-    "name": "Enceinte + micro"
+    "name": "Speaker + mic"
    },
    {
     "id": 506,
-    "name": "Caisson de basse (sub)"
+    "name": "Subwoofer"
    },
    {
     "id": 507,
-    "name": "Enceinte pleine bande"
+    "name": "Full-range speaker"
    },
    {
     "id": 508,
-    "name": "Enceinte double horizontale"
+    "name": "Dual horizontal speaker"
    },
    {
     "id": 509,
-    "name": "Enceintes suspendues (paire)"
+    "name": "Flown speakers (pair)"
    },
    {
     "id": 510,
-    "name": "Enceintes sur pont / mât"
+    "name": "Speakers on truss / pole"
    },
    {
     "id": 511,
-    "name": "Enceinte suspendue"
+    "name": "Flown speaker"
    },
    {
     "id": 512,
-    "name": "Enceinte sur pied"
+    "name": "Speaker on stand"
    },
    {
     "id": 513,
-    "name": "Enceintes sur mât (paire)"
+    "name": "Speakers on poles (pair)"
    },
    {
     "id": 514,
-    "name": "Enceintes avec délai (Δt)"
+    "name": "Speakers with delay (Δt)"
    },
    {
     "id": 515,
-    "name": "Enceinte gauche (L)"
+    "name": "Left speaker (L)"
    },
    {
     "id": 516,
-    "name": "Enceinte droite (R)"
+    "name": "Right speaker (R)"
    },
    {
     "id": 517,
-    "name": "Enceinte centrale / double"
+    "name": "Center / dual speaker"
    },
    {
     "id": 518,
-    "name": "Colonne PA"
+    "name": "PA column"
    },
    {
     "id": 519,
-    "name": "Enceintes PA (paire)"
+    "name": "PA speakers (pair)"
    },
    {
     "id": 520,
-    "name": "Retour de scène (wedge gauche)"
+    "name": "Stage monitor (left wedge)"
    },
    {
     "id": 521,
-    "name": "Retour de scène (wedge droit)"
+    "name": "Stage monitor (right wedge)"
    },
    {
     "id": 522,
-    "name": "Moniteur de sol (vue de face)"
+    "name": "Floor monitor (front view)"
    },
    {
     "id": 523,
-    "name": "Line array / enceinte courbe"
+    "name": "Line array / curved speaker"
    },
    {
     "id": 524,
-    "name": "Enceinte de plafond"
+    "name": "Ceiling speaker"
    }
   ]
  },
@@ -488,15 +488,15 @@
   "icons": [
    {
     "id": 600,
-    "name": "Signe rock (cornes)"
+    "name": "Rock hand sign (horns)"
    },
    {
     "id": 601,
-    "name": "Oreille (écoute)"
+    "name": "Ear (listen)"
    },
    {
     "id": 602,
-    "name": "Casque"
+    "name": "Headphones"
    },
    {
     "id": 603,
@@ -508,11 +508,11 @@
    },
    {
     "id": 605,
-    "name": "Ordinateur portable"
+    "name": "Laptop"
    },
    {
     "id": 606,
-    "name": "Lecteur multimédia"
+    "name": "Media player"
    },
    {
     "id": 607,
@@ -520,23 +520,23 @@
    },
    {
     "id": 608,
-    "name": "Clé USB"
+    "name": "USB stick"
    },
    {
     "id": 609,
-    "name": "Carte mémoire / SD"
+    "name": "Memory card / SD"
    },
    {
     "id": 610,
-    "name": "CD / disque"
+    "name": "CD / disc"
    },
    {
     "id": 611,
-    "name": "Vinyle / platine"
+    "name": "Vinyl / turntable"
    },
    {
     "id": 612,
-    "name": "Magnétophone à bandes"
+    "name": "Tape recorder"
    },
    {
     "id": 613,
@@ -544,7 +544,7 @@
    },
    {
     "id": 614,
-    "name": "Serveur / baie de disques"
+    "name": "Server / disk array"
    }
   ]
  }

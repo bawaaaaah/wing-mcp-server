@@ -5,7 +5,7 @@
 
 import { LINE_ICONS, type LineIcon } from "./line-icons.js";
 
-/** The glyph for a WING icon id, or undefined for 0 ("Vide", no icon) and ids outside the grid. */
+/** The glyph for a WING icon id, or undefined for 0 ("Empty", no icon) and ids outside the grid. */
 export function wingGlyph(id: number): LineIcon | undefined {
   return LINE_ICONS[id];
 }
