@@ -9,6 +9,7 @@ import type {
   WingSyncPausedKey,
   WingSyncReport,
   WingSyncResyncReason,
+  WingSyncStatus,
   WingSyncStrip,
   WingSyncStripStatus,
 } from "../api/sync-types.js";
@@ -333,26 +334,57 @@ export function statusNeedsResync(status: { needsResync?: boolean; peer: { needs
 }
 
 const RESYNC_REASON_TEXT: Record<WingSyncResyncReason, string> = {
-  "not-compared": "Consoles have not been compared yet: run Compare, then Sync now.",
-  "peer-outage": "A console was unreachable: run Compare, then Sync now.",
-  "write-failed": "A write to a console failed: run Compare, then Sync now.",
-  conflict: "Both consoles changed the same control at once: run Compare, then Sync now.",
-  "paused-key": "A control was paused after a loop was detected: run Compare, then Sync now.",
-  "console-replaced": "A console was replaced: run Compare, then Sync now.",
+  "not-compared": "Consoles have not been compared yet",
+  "peer-outage": "A console was unreachable",
+  "write-failed": "A write to a console failed",
+  conflict: "Both consoles changed the same control at once",
+  "paused-key": "A control was paused after a loop was detected",
+  "console-replaced": "A console was replaced",
 };
 
 /**
  * The hint under "Needs resync". After a compare it says what the compare found; before one it names the
  * server's reason when it sent one, else the first time (nothing compared yet) reads differently from after an outage.
+ * What to do next ("run Compare, then Sync now") only while those buttons work (`actionable`, true when
+ * left out): while they are off, the bar says why, and the hint only says what happened.
  */
-export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean; reason?: WingSyncResyncReason | null }): string {
-  if (opts.differs) return "The compare found differences: use Sync now… to bring Console B back in step.";
-  if (opts.compared) return "Compared: the consoles match. Sync now only if you want to write A over B anyway.";
-  const known = opts.reason ? RESYNC_REASON_TEXT[opts.reason] : undefined;
-  if (known) return known;
-  return opts.afterOutage
-    ? "A console changed while disconnected: run Compare, then Sync now."
-    : "Consoles have not been compared yet: run Compare, then Sync now.";
+export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean; reason?: WingSyncResyncReason | null; actionable?: boolean }): string {
+  const act = opts.actionable !== false;
+  if (opts.differs) return act ? "The compare found differences: use Sync now… to bring Console B back in step." : "The compare found differences.";
+  if (opts.compared) return act ? "Compared: the consoles match. Sync now only if you want to write A over B anyway." : "Compared: the consoles match.";
+  const cause =
+    (opts.reason ? RESYNC_REASON_TEXT[opts.reason] : undefined) ??
+    (opts.afterOutage ? "A console changed while disconnected" : "Consoles have not been compared yet");
+  return act ? `${cause}: run Compare, then Sync now.` : `${cause}.`;
+}
+
+/**
+ * How the Sync tab's connection line names a console: "attached" only while it is attached and
+ * answers; "not answering" while sync takes it as down (console B: also while its peer state is
+ * "error"); "not attached" without a client.
+ */
+export function consoleLinkText(status: Pick<WingSyncStatus, "consoleAttached" | "peerAttached" | "consoles" | "peer">, side: SyncSide): string {
+  const attached = side === "A" ? status.consoleAttached : status.peerAttached;
+  if (!attached) return "not attached";
+  return consoleDown(status, side) ? "not answering" : "attached";
+}
+
+function consoleDown(status: Pick<WingSyncStatus, "consoles" | "peer">, side: SyncSide): boolean {
+  return status.consoles[side].down || (side === "B" && status.peer.state === "error");
+}
+
+/**
+ * Why Compare and Sync now are off because of a console, naming it: console A not answering, B not
+ * answering or not connected (its peer state), or both. Empty when both are up.
+ */
+export function consoleBlockReason(status: Pick<WingSyncStatus, "consoles" | "peer">, peerStateText: string): string {
+  const aDown = consoleDown(status, "A");
+  const bDown = consoleDown(status, "B");
+  if (aDown && bDown) return "Consoles A and B are not answering: wait for them before comparing or syncing.";
+  if (aDown) return "Console A is not answering: wait for it before comparing or syncing.";
+  if (bDown) return "Console B is not answering: wait for it before comparing or syncing.";
+  if (status.peer.state !== "connected") return `Console B is not connected (${peerStateText}): connect it before comparing or syncing.`;
+  return "";
 }
 
 /** What the card says when a repair was saved but the server still reports the same kind of rejection. */

@@ -11,6 +11,8 @@ import {
   skippedOffNote,
   repeatedSuffix,
   resyncHint,
+  consoleBlockReason,
+  consoleLinkText,
   stillRejectedText,
   secondsLeft,
   activeStripCount,
@@ -341,6 +343,33 @@ describe("sync status additions", () => {
     expect(resyncHint({ compared: false, differs: false, afterOutage: true })).to.match(/changed while disconnected/u);
     expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.equal("The compare found differences: use Sync now… to bring Console B back in step.");
     expect(resyncHint({ compared: true, differs: false, afterOutage: true })).to.match(/consoles match/u);
+  });
+
+  it("resyncHint asks for Compare only while Compare can run: otherwise it only says what happened", () => {
+    expect(resyncHint({ compared: false, differs: false, afterOutage: false, reason: "peer-outage", actionable: false })).to.equal("A console was unreachable.");
+    expect(resyncHint({ compared: false, differs: false, afterOutage: true, actionable: false })).to.equal("A console changed while disconnected.");
+    expect(resyncHint({ compared: true, differs: true, afterOutage: false, actionable: false })).to.equal("The compare found differences.");
+    expect(resyncHint({ compared: true, differs: false, afterOutage: false, actionable: false })).to.equal("Compared: the consoles match.");
+    expect(resyncHint({ compared: false, differs: false, afterOutage: false, reason: "peer-outage", actionable: true })).to.equal("A console was unreachable: run Compare, then Sync now.");
+  });
+
+  it("names the console that does not answer, in the connection line and in the reason the actions are off", () => {
+    const echo = { pushesBack: false, silent: false, lastEchoLagMs: null, lastEchoBeforeAck: null, down: false };
+    const status = (aDown: boolean, bDown: boolean, state: "connected" | "error" | "connecting" | "disabled" = "connected") => ({
+      consoleAttached: true,
+      peerAttached: true,
+      consoles: { A: { ...echo, down: aDown }, B: { ...echo, down: bDown } },
+      peer: { host: "10.0.0.2", port: 2223, state, lastActivityAt: null, error: null, needsResync: false },
+    });
+    expect(consoleLinkText(status(false, false), "A")).to.equal("attached");
+    expect(consoleLinkText(status(true, false), "A")).to.equal("not answering");
+    expect(consoleLinkText(status(false, false, "error"), "B")).to.equal("not answering");
+    expect(consoleLinkText({ ...status(true, false), consoleAttached: false }, "A")).to.equal("not attached");
+    expect(consoleBlockReason(status(true, false), "connected")).to.equal("Console A is not answering: wait for it before comparing or syncing.");
+    expect(consoleBlockReason(status(false, true, "error"), "error")).to.equal("Console B is not answering: wait for it before comparing or syncing.");
+    expect(consoleBlockReason(status(true, true, "error"), "error")).to.equal("Consoles A and B are not answering: wait for them before comparing or syncing.");
+    expect(consoleBlockReason(status(false, false, "connecting"), "connecting")).to.equal("Console B is not connected (connecting): connect it before comparing or syncing.");
+    expect(consoleBlockReason(status(false, false), "connected")).to.equal("");
   });
 
   it("resyncHint names the server's reason and falls back to the generic copy without one", () => {

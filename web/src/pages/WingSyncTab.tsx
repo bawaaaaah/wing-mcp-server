@@ -34,6 +34,8 @@ import {
   stillRejectedText,
   skippedOffNote,
   resyncHint as resyncHintText,
+  consoleBlockReason,
+  consoleLinkText,
   compareTotals,
   directionArrow,
   edgeArrow,
@@ -525,9 +527,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
           ? "Turn Live sync on to compare or sync."
           : stale
             ? "The status could not be refreshed: wait for it before comparing or syncing."
-            : peerState !== "connected"
-              ? `Console B is not connected (${STATE_TEXT[peerState].toLowerCase()}): connect it before comparing or syncing.`
-              : "";
+            : consoleBlockReason(status, STATE_TEXT[peerState].toLowerCase());
 
   const canAct = reason === "";
   const compareDiffers = compareStrips !== null && (compareTotals(compareStrips).outOfSync > 0 || compareStrips.some((s) => s.error));
@@ -537,7 +537,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const emphasiseCompare = needsResync && canAct && comparedAt === null && !quiet;
   const emphasiseSync = canAct && !quiet && !emphasiseCompare && !(compareStrips !== null && !compareDiffers);
   const afterOutage = status.peer.error !== null || peerState === "error";
-  const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage, reason: status.resyncReason });
+  const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage, reason: status.resyncReason, actionable: canAct });
   const issue = configIssueText(status.configIssue);
 
   const liveError = live.isError ? plainError(live.error) : null;
@@ -958,8 +958,7 @@ function ConnectionCard({
       <dl className="kv-list">
         <dt>Connection</dt>
         <dd>
-          {peer.host ? `${peer.host}:${peer.port}` : "not set"} · Console A {status.consoleAttached ? "attached" : "not attached"} · Console B{" "}
-          {status.peerAttached ? "attached" : "not attached"}
+          {peer.host ? `${peer.host}:${peer.port}` : "not set"} · Console A {consoleLinkText(status, "A")} · Console B {consoleLinkText(status, "B")}
         </dd>
         <dt>Last activity</dt>
         <dd>{formatClock(peer.lastActivityAt)}</dd>
