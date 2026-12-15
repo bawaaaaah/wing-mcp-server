@@ -88,8 +88,14 @@ describe("mocha's settings", () => {
     });
 
     it("a file named, or a --grep's value: that file alone, not the suite added to it", () => {
-      expect(count(root, "test/core/mocharc.test.ts")).to.equal(6);
-      expect(count(root, "--grep", "which tests a run takes", "test/core/mocharc.test.ts")).to.equal(2);
+      // This file's own tests, counted by mocha over the whole suite (its describe's title), not a number
+      // written here that goes stale with each test added.
+      const mine = count(root, "--grep", "^mocha's settings ");
+      expect(mine).to.be.above(0).and.below(fromScript);
+      expect(count(root, "test/core/mocharc.test.ts")).to.equal(mine);
+      const grepped = count(root, "--grep", "which tests a run takes");
+      expect(grepped).to.be.above(0).and.below(mine);
+      expect(count(root, "--grep", "which tests a run takes", "test/core/mocharc.test.ts")).to.equal(grepped);
     });
   });
 });
