@@ -527,7 +527,14 @@ export const WingConfigSchema = z
     // WingPlugin.connectionSettingsChanged) — they only reconfigure WingPlugin's own oscMirror.
     oscMirrorEnabled: z.boolean().default(false),
     oscMirrorHost: z.string().default(""),
-    oscMirrorPort: z.number().int().default(0),
+    // 0: none set yet. Checked while the mirror is off too, so turning it on never meets a bad port
+    // saved long before (enabling it needs 1..65535, see below).
+    oscMirrorPort: z
+      .number()
+      .int()
+      .min(0, "oscMirrorPort must be an integer between 1 and 65535 (0: none).")
+      .max(65535, "oscMirrorPort must be an integer between 1 and 65535 (0: none).")
+      .default(0),
     // Show mode: every audible write (anything but name/color/icon/led/clink, or a tags change that
     // leaves the #D/#M group tokens alone), from any tool, is refused unless the call passes
     // confirm: true. See journalWriteTools in tools/index.ts and isAudibleWrite.

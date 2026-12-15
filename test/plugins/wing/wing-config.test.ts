@@ -238,6 +238,19 @@ describe("WingConfigSchema", () => {
     expect(() => WingConfigSchema.parse({ host: "192.168.1.10", oscMirrorEnabled: true, oscMirrorHost: "10.0.0.5", oscMirrorPort: 70000 })).to.throw();
   });
 
+  // Before, a port was checked only once the mirror was on: -5 or 99999999 was saved while it was off,
+  // and turning it on later failed on a value saved long before.
+  it("refuses an out-of-range mirror port while the mirror is off too (0: none set)", () => {
+    for (const port of [-5, 65536, 99999999]) {
+      const result = WingConfigSchema.safeParse({ host: "192.168.1.10", oscMirrorEnabled: false, oscMirrorPort: port });
+      expect(result.success, String(port)).to.equal(false);
+      expect(result.error?.issues.map((i) => i.path.join("."))).to.include("oscMirrorPort");
+    }
+    for (const port of [0, -0, 1, 65535]) {
+      expect(WingConfigSchema.safeParse({ host: "192.168.1.10", oscMirrorEnabled: false, oscMirrorPort: port }).success, String(port)).to.equal(true);
+    }
+  });
+
   it("rejects an out-of-range connection port (oscPort/discoveryPort/meterTcpPort/meterUdpPort)", () => {
     expect(() => WingConfigSchema.parse({ host: "192.168.1.10", oscPort: -1 })).to.throw();
     expect(() => WingConfigSchema.parse({ host: "192.168.1.10", oscPort: 70000 })).to.throw();
