@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type JSX } from "react";
 import {
   useBridgeStatus,
-  usePluginConfig,
+  useShowMode,
   useConfigureBridge,
   useDeleteBridgeProfile,
   useSaveBridgeProfile,
@@ -85,12 +85,6 @@ function TableBadge({ id, title, refused }: { id: BridgeConsole | null | undefin
 }
 
 type AskConfirm = ReturnType<typeof useConfirm>;
-
-/** Whether show mode is on (the plugin config), so a routing change is confirmed once, up front. */
-function useShowMode(): boolean {
-  const config = usePluginConfig("wing");
-  return (config.data?.config as { showMode?: boolean } | undefined)?.showMode === true;
-}
 
 /**
  * A routing change (default console, a profile's console, a profile removed, the bridge turned on):

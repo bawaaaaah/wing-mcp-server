@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type JSX } from "react";
 import {
+  useShowMode,
   useWingSyncNow,
   type SyncEdge,
   type WingSyncReport,
@@ -43,6 +44,9 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const titleId = useId();
   const preview = useWingSyncNow();
   const apply = useWingSyncNow();
+  // Apply always sends confirm: true (this dialog is the operator's confirmation), so show mode never
+  // refuses it: the operator is told so here instead.
+  const showMode = useShowMode();
   const [edge, setEdge] = useState<EdgeChoice>("default");
   const runPreview = preview.mutate;
   const resetApply = apply.reset;
@@ -146,6 +150,12 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
         <h2 id={titleId} className="confirm-dialog__title">
           {written ? "Sync done" : "Sync now: preview"}
         </h2>
+
+        {!written && showMode && (
+          <p className="sync-dialog__show-mode" role="note">
+            <strong>Show mode is on.</strong> Apply is your confirmation: it writes to the console(s) during the show.
+          </p>
+        )}
 
         {!written && <p className="card-hint sync-dialog__note">While an apply is running this dialog cannot be closed; Live sync OFF is available right after.</p>}
 

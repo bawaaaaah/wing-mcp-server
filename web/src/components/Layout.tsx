@@ -1,6 +1,6 @@
 import { useEffect, useRef, type JSX, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { usePluginConfig, usePlugins } from "../api/queries.js";
+import { usePlugins, useShowMode } from "../api/queries.js";
 import { useLiveControlConnection, useLiveStatus } from "../api/useLive.js";
 import { signOut } from "../auth/passkeys.js";
 import { ConfirmProvider } from "./ConfirmDialog.js";
@@ -90,9 +90,7 @@ function ConnectionPill(): JSX.Element {
 
 /** Shown while show mode is on: MCP clients' audible writes then need the operator's confirmation. */
 function ShowModeBadge(): JSX.Element | null {
-  const config = usePluginConfig("wing");
-  const on = (config.data?.config as { showMode?: boolean } | undefined)?.showMode === true;
-  if (!on) return null;
+  if (!useShowMode()) return null;
   return (
     <Link
       to="/wing?tab=config"

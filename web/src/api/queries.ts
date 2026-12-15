@@ -251,6 +251,12 @@ export function usePluginConfig(id: string): UseQueryResult<PluginConfig> {
   });
 }
 
+/** Whether the WING's show mode is on, as its plugin config says (false while it loads). */
+export function useShowMode(): boolean {
+  const config = usePluginConfig("wing");
+  return (config.data?.config as { showMode?: boolean } | undefined)?.showMode === true;
+}
+
 export function useUpdateConfig(id: string): UseMutationResult<{ config: unknown }, Error, unknown, unknown> {
   const queryClient = useQueryClient();
   return useMutation({

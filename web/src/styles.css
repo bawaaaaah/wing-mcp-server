@@ -4760,6 +4760,14 @@ label.json-schema-form__field--checkbox {
   margin: 0 0 0.6rem;
 }
 
+.sync-dialog__show-mode {
+  margin: 0 0 0.6rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--radius-sm, 6px);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
 .sync-live > * {
   margin: 0 0 0.5rem;
 }
