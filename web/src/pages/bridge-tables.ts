@@ -10,7 +10,8 @@ interface NativeSide {
   lastError: string | null;
   /** A neutral event worth showing (a console moved, its tablets were let go): not a fault. */
   notice?: { message: string; at: number } | null;
-  map: { nodes: number };
+  /** The console's node map: `state` absent from an older server (the count alone is then shown). */
+  map: { nodes: number; state?: "idle" | "walking" | "ready" | "error" };
 }
 
 interface TableSide {
@@ -162,7 +163,7 @@ export function consoleState(status: { consoles: Record<Table, TableSide> }, id:
   const oscDown = side.oscReachable === "unreachable";
   // A live link wins: a lastError left over from an earlier failure is history, not the state.
   if (native?.upstream === "connected") {
-    const up: ConsoleState = { kind: "reachable", text: "Reachable", detail: native.map.nodes > 0 ? `${native.map.nodes} nodes mapped` : "" };
+    const up: ConsoleState = { kind: "reachable", text: "Reachable", detail: mapDetail(native.map) };
     return oscDown ? { ...up, also: "no answer to OSC" } : up;
   }
   if (native?.lastError) {
@@ -179,6 +180,13 @@ export function consoleState(status: { consoles: Record<Table, TableSide> }, id:
   const noApp = native && native.sessions > 0 ? "" : "no native app connected";
   if (side.oscReachable === "reachable") return { kind: "reachable", text: "Reachable", detail: noApp };
   return { kind: "idle", text: "Idle", detail: noApp };
+}
+
+/** The node map in the console's state: failed or being walked, said as such; else how many nodes it holds. */
+function mapDetail(map: NativeSide["map"]): string {
+  if (map.state === "error") return "node map failed";
+  if (map.state === "walking") return "mapping nodes…";
+  return map.nodes > 0 ? `${map.nodes} nodes mapped` : "";
 }
 
 /** What the routing sends to a console that cannot serve it. */

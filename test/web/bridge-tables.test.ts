@@ -96,6 +96,11 @@ describe("bridge tables (two consoles)", () => {
       detail: "12 nodes mapped",
       also: "no answer to OSC",
     });
+    // Link up but its node map failed: the count of an old or partial map is not shown as mapped.
+    const failedMap = { ...native("connected"), map: { nodes: 72, state: "error" as const } };
+    expect(consoleState(mk("reachable", { native: failedMap }), "B")).to.deep.equal({ kind: "reachable", text: "Reachable", detail: "node map failed" });
+    const walking = { ...native("connected"), map: { nodes: 0, state: "walking" as const } };
+    expect(consoleState(mk("reachable", { native: walking }), "B").detail).to.equal("mapping nodes…");
     // One fault only: nothing else said.
     expect(consoleState(mk("reachable", { native: native("connecting", { lastError: "ECONNREFUSED" }) }), "B")).to.not.have.property("also");
     expect(consoleState(mk("unknown", { native: native("connected") }), "B")).to.not.have.property("also");
