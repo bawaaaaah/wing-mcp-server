@@ -4540,6 +4540,11 @@ label.json-schema-form__field--checkbox {
   margin-top: 0.6rem;
 }
 
+/* A warning above the host and port fields: the field labels do not touch it. */
+.sync-warning ~ .sync-grid {
+  margin-top: 0.9rem;
+}
+
 /* A switch is a button with role=switch: the whole label is the touch target. */
 .sync-switch {
   display: inline-flex;
