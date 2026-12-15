@@ -190,12 +190,15 @@ export function refusedSettingValues(body: unknown): Record<string, unknown> {
  * How the Config tab's last Save went (`conflict`: refused with 409, the settings it names known;
  * `reconnects`: the save changes how the console is reached, which the server applies before it answers).
  */
-/** A Save's state. An error's `httpStatus`: the server's answer (absent: no answer, a network error). */
+/**
+ * A Save's state. An error's `httpStatus`: the server's answer (absent: no answer, a network error);
+ * `sent`: the draft that Save sent (what a 400 refused, whatever was typed while it was on its way).
+ */
 export type ConfigSaveStatus =
   | { state: "idle" }
   | { state: "saving"; reconnects: boolean }
   | { state: "saved" }
-  | { state: "error"; message: string; conflict: boolean; httpStatus?: number };
+  | { state: "error"; message: string; conflict: boolean; httpStatus?: number; sent?: ConfigDraft };
 
 /**
  * The settings whose change makes the server reconnect to the console before it answers the save

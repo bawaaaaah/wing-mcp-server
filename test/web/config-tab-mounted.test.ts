@@ -49,6 +49,43 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     expect(p.container.textContent).to.include("Must be between 1 and 65535");
   });
 
+  // Fable review of 6e471ee..c543a94: the value refused was read from the form when the 400 came
+  // back, not as the Save sent it: a setting corrected while the Save was on its way kept its error.
+  it("the value refused is the one sent: corrected while the Save was on its way, no error under it", async () => {
+    page = await mountPage(WingConfigTab, { held: held({ state: "saving", reconnects: false }) }, {
+      seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 14135 }, schema }]],
+      answer: () => new Promise(() => undefined),
+    });
+    const p = page;
+    await p.type(input(p, "meterUdpPort"), "14136");
+    const sent = { meterUdpPort: { value: 70000, base: 14135 } };
+    await p.setProps({ held: held({ state: "error", conflict: false, httpStatus: 400, message: "meterUdpPort: meterUdpPort must be between 1 and 65535", sent }) });
+    expect(p.container.textContent).to.not.include("Must be between 1 and 65535");
+    await p.type(input(p, "meterUdpPort"), "70000");
+    expect(p.container.textContent, "typed back to the value sent").to.include("Must be between 1 and 65535");
+  });
+
+  // UI review: with a single error, correcting it dismissed the refusal: typed back to the value
+  // refused, the error did not come back.
+  it("the last error corrected, then typed back: shown again", async () => {
+    const React = (globalThis as unknown as { React: { useState: <T>(v: T) => [T, (v: T) => void]; createElement: (...a: unknown[]) => unknown } }).React;
+    const refusal = { state: "error", conflict: false, httpStatus: 400, message: "meterUdpPort: meterUdpPort must be between 1 and 65535" };
+    function Holder(): unknown {
+      const [status, setStatus] = React.useState<object>(refusal);
+      return React.createElement(WingConfigTab, { held: { draft: null, dirty: true, status, save: () => undefined, dismiss: () => setStatus({ state: "idle" }) } });
+    }
+    page = await mountPage(Holder, {}, {
+      seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 70000 }, schema }]],
+      answer: () => new Promise(() => undefined),
+    });
+    const p = page;
+    expect(p.container.textContent).to.include("Must be between 1 and 65535");
+    await p.type(input(p, "meterUdpPort"), "14135");
+    expect(p.container.textContent, "nor said in the bar").to.not.include("between 1 and 65535");
+    await p.type(input(p, "meterUdpPort"), "70000");
+    expect(p.container.textContent).to.include("Must be between 1 and 65535");
+  });
+
   // An error that names no setting of the form stayed whatever was edited.
   it("an error naming no setting goes at the next edit; the settings' own stay", async () => {
     const p = await refused("the config file is not writable; host: not a host name");
