@@ -1,5 +1,6 @@
 import { useMemo, useState, type JSX } from "react";
 import { useConfirm } from "../components/ConfirmDialog.js";
+import { LeaveGuard } from "../components/LeaveGuard.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
 import {
   useToolCatalogue,
@@ -201,6 +202,12 @@ export function ToolsPage(): JSX.Element {
 
   return (
     <div className="page">
+      {/* As the Wing page's: a menu link or Back asks before the choices not saved are lost. */}
+      <LeaveGuard
+        when={isDirty}
+        title="Leave with unsaved tool choices?"
+        message={<p>The profile, groups and tools chosen here are not saved: leaving the Tools page loses them. Stay to save them first.</p>}
+      />
       <div className="page__header">
         <div>
           <h1>Tools</h1>

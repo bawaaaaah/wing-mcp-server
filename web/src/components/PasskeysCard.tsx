@@ -4,6 +4,7 @@ import { ApiError, apiFetch } from "../api/client.js";
 import { usePasskeys, type PasskeySummary } from "../api/queries.js";
 import { describePasskeyError, passkeysUsableHere, registerPasskey } from "../auth/passkeys.js";
 import { useConfirm } from "./ConfirmDialog.js";
+import { useUnsavedWarning } from "./unsaved.js";
 
 function formatDate(iso: string | undefined): string {
   return iso ? new Date(iso).toLocaleString() : "Never";
@@ -17,6 +18,9 @@ export function PasskeysCard(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const usable = passkeysUsableHere();
   const confirm = useConfirm();
+  // A name typed and not added yet is unsaved as any edit: another operator signing in drops it with
+  // the page and the notice names it, Sign out and leaving the page ask first.
+  useUnsavedWarning(name.trim() !== "", "Passkey name");
 
   async function handleAdd(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
