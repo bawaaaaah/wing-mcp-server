@@ -1,7 +1,7 @@
 import { useEffect, useState, type SyntheticEvent, type ReactNode, type JSX } from "react";
 import { ApiError, apiFetch } from "../api/client.js";
 import { describePasskeyError, passkeySignInAvailable, signInWithPasskey } from "./passkeys.js";
-import { getToken, onTokenChange, setToken } from "./token-store.js";
+import { getToken, onTokenChange, setToken, takeHashToken } from "./token-store.js";
 import { AppLogo } from "../components/Layout.js";
 
 function GateBrand({ subtitle }: { subtitle: string }): JSX.Element {
@@ -57,11 +57,7 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
   async function verify(): Promise<void> {
     setState("loading");
 
-    const hashToken = new URLSearchParams(location.hash.slice(1)).get("token");
-    if (hashToken) {
-      setToken(hashToken);
-      history.replaceState(null, "", location.pathname + location.search);
-    }
+    takeHashToken(location, history);
 
     const token = getToken();
     if (!token) {

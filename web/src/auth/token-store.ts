@@ -76,3 +76,20 @@ host.addEventListener?.("storage", (event) => {
   if (event.key !== TOKEN_KEY && event.key !== null) return;
   notify(getToken());
 });
+
+/**
+ * A sign-in link's `#token=...`: stored, then dropped from the address bar. The history entry is
+ * replaced with the state it already has (`hist.state`), not null: React Router keeps its index
+ * there (`idx`), and without it a guard on leaving the page (LeaveGuard) can no longer tell where a
+ * Back goes. True when a token was taken.
+ */
+export function takeHashToken(
+  where: { hash: string; pathname: string; search: string },
+  hist: { state: unknown; replaceState(state: unknown, unused: string, url: string): void },
+): boolean {
+  const hashToken = new URLSearchParams(where.hash.slice(1)).get("token");
+  if (!hashToken) return false;
+  setToken(hashToken);
+  hist.replaceState(hist.state, "", where.pathname + where.search);
+  return true;
+}

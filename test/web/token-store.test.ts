@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { clearToken, getToken, onTokenChange, setToken } from "../../web/src/auth/token-store.js";
+import { clearToken, getToken, onTokenChange, setToken, takeHashToken } from "../../web/src/auth/token-store.js";
 
 // The dashboard's sign-in token: a 401 clears it, and the sign-in gate must hear about it rather than
 // only checking once when it mounts. Under Node there is no usable localStorage, which also covers a
@@ -52,5 +52,27 @@ describe("token-store", () => {
       off();
     }
     expect(seen).to.deep.equal(["abc"]);
+  });
+});
+
+describe("takeHashToken", () => {
+  afterEach(() => clearToken());
+
+  it("stores a #token= and drops it from the address, keeping the router's history state", () => {
+    const routerState = { usr: null, key: "k1", idx: 3 };
+    const calls: [unknown, string][] = [];
+    const where = { hash: "#token=abc", pathname: "/wing", search: "?tab=sync" };
+    const hist = { state: routerState, replaceState: (state: unknown, _unused: string, url: string) => void calls.push([state, url]) };
+    expect(takeHashToken(where, hist)).to.equal(true);
+    expect(getToken()).to.equal("abc");
+    expect(calls).to.deep.equal([[routerState, "/wing?tab=sync"]]);
+    expect(calls[0]?.[0], "the same state object: the router's idx survives").to.equal(routerState);
+  });
+
+  it("leaves the address alone without a token", () => {
+    let replaced = false;
+    const hist = { state: null, replaceState: () => void (replaced = true) };
+    expect(takeHashToken({ hash: "#x=1", pathname: "/", search: "" }, hist)).to.equal(false);
+    expect(replaced).to.equal(false);
   });
 });
