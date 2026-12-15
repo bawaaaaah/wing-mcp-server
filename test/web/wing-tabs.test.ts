@@ -9,6 +9,7 @@ describe("wing tab addresses", () => {
 
   it("sends an unknown or missing tab to the page itself", () => {
     expect(wingTabRedirect("nope")).to.equal("/wing");
+    expect(wingTabRedirect("//evil.com"), "/wing/%2F%2Fevil.com: an unknown tab, never an address elsewhere").to.equal("/wing");
     expect(wingTabRedirect("sync&x=1")).to.equal("/wing");
     expect(wingTabRedirect(undefined)).to.equal("/wing");
     expect(isWingTab("constructor")).to.equal(false);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type JSX, type ReactNode } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { usePlugins, useShowMode } from "../api/queries.js";
 import { useLiveControlConnection, useLiveStatus } from "../api/useLive.js";
 import { signOut } from "../auth/passkeys.js";
@@ -40,8 +40,23 @@ function useRouteAnnouncement() {
   return mainRef;
 }
 
-function navClassName({ isActive }: { isActive: boolean }): string {
-  return isActive ? "layout__nav-link layout__nav-link--active" : "layout__nav-link";
+/** The menu's page for `pathname`: its address without trailing slashes (/wing/ is /wing). */
+function menuPath(pathname: string): string {
+  return pathname.replace(/\/+$/u, "") || "/";
+}
+
+/**
+ * A menu entry, marked (class and aria-current) on its own page only, a trailing slash ignored:
+ * NavLink's `end` match does not light /wing for /wing/, and without `end` /wing/sync/extra (no
+ * page) would light it.
+ */
+function MenuLink({ to, children }: { to: string; children: ReactNode }): JSX.Element {
+  const active = menuPath(useLocation().pathname) === to;
+  return (
+    <Link to={to} className={active ? "layout__nav-link layout__nav-link--active" : "layout__nav-link"} aria-current={active ? "page" : undefined}>
+      {children}
+    </Link>
+  );
 }
 
 /** Three faders — the app's mark, in the header and on the sign-in card. */
@@ -154,18 +169,10 @@ export function Layout({ children }: { children: ReactNode }): JSX.Element {
             <span className="layout__title">Wing MCP</span>
           </Link>
           <nav className="layout__nav" aria-label="Main">
-            <NavLink to="/" end className={navClassName}>
-              Overview
-            </NavLink>
-            <NavLink to="/wing" end className={navClassName}>
-              Wing
-            </NavLink>
-            <NavLink to="/tools" end className={navClassName}>
-              Tools
-            </NavLink>
-            <NavLink to="/connect" end className={navClassName}>
-              Connect
-            </NavLink>
+            <MenuLink to="/">Overview</MenuLink>
+            <MenuLink to="/wing">Wing</MenuLink>
+            <MenuLink to="/tools">Tools</MenuLink>
+            <MenuLink to="/connect">Connect</MenuLink>
           </nav>
           <div className="layout__status">
             <ShowModeBadge />

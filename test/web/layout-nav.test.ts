@@ -21,4 +21,13 @@ describe("Layout menu", () => {
     expect(await active("/wing/sync/extra")).to.deep.equal([]);
     expect(await active("/tools/x")).to.deep.equal([]);
   });
+
+  it("marks the page shown under its address with a trailing slash too", async () => {
+    expect(await active("/wing/")).to.deep.equal(["Wing"]);
+    expect(await active("/tools/")).to.deep.equal(["Tools"]);
+    expect(await active("/connect/")).to.deep.equal(["Connect"]);
+    expect(await active("/")).to.deep.equal(["Overview"]);
+    const html = await renderDashboard(Layout, { children: null }, [], "/wing/");
+    expect(html.match(/aria-current="page"/g) ?? [], "one link is the current page").to.have.length(1);
+  });
 });

@@ -848,8 +848,10 @@ export function isDashboardRoute(requestPath: string): boolean {
   }
   const segments = decoded.split("/");
   if (segments.some((segment) => segment.startsWith("."))) return false;
-  // An empty segment ("//evil.com", "/wing//x.com", "/wing/%2F%2Fx.com") names no file the build has:
-  // the app answers it with its own "Page not found" (and redirects nowhere), whatever its last segment.
+  // An empty segment ("//evil.com", "/wing//x.com", "/wing/%2F%2Fx.com" decoded) names no file the
+  // build has: the server sends the app (no redirect of its own), whatever its last segment. The app
+  // then shows its "Page not found" for "//evil.com" and "/wing//x.com"; "/wing/%2F%2Fx.com" is
+  // /wing/:tab to its router (one segment, "//x.com"), an unknown tab, which it sends to /wing.
   if (segments.slice(1, -1).some((segment) => segment === "")) return true;
   return path.extname(segments[segments.length - 1] ?? "") === "";
 }

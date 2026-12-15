@@ -45,7 +45,9 @@ describe("dashboard fallback", () => {
     }
   });
 
-  it("serves the app (its own 404 page, no redirect) for an address with an empty segment", async () => {
+  // The app then shows its own 404 page for the first two; /wing/%2F%2Fevil.com is an unknown tab to
+  // its router (see wing-tabs.test.ts), sent to /wing within the app.
+  it("serves the app (no server redirect) for an address with an empty segment", async () => {
     for (const p of ["//evil.com", "/wing//evil.com", "/wing/%2F%2Fevil.com"]) {
       const res = await fetch(base + p, { redirect: "manual" });
       expect(res.status, p).to.equal(200);
@@ -103,7 +105,7 @@ describe("dashboard fallback", () => {
 describe("isDashboardRoute", () => {
   it("takes a path with no extension and no dot segment as a route", () => {
     for (const p of ["/", "/wing", "/wing/", "/wing/sync", "/v1.2/route", "/a..b/c", "/wing/%20x"]) expect(isDashboardRoute(p), p).to.equal(true);
-    // An empty segment names no file: the app's own 404 page answers it, whatever its last segment.
+    // An empty segment names no file: the app answers it (its 404 page, or /wing for an unknown tab), whatever its last segment.
     for (const p of ["//evil.com", "/wing//evil.com", "/wing/%2F%2Fevil.com", "/wing/%2f%2fevil.com"]) expect(isDashboardRoute(p), p).to.equal(true);
     for (const p of ["//.env", "/wing//.git/config"]) expect(isDashboardRoute(p), p).to.equal(false);
   });
