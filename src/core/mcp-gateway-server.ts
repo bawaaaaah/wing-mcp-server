@@ -17,7 +17,7 @@ import { buildInstructions, createMcpServer, type CreatedMcpServer } from "./mcp
 import type { OAuthIntegration } from "./oauth.js";
 import { createOAuthIntegration } from "./oauth.js";
 import { createPasskeyRouter, PasskeyService, VITE_DEV_ORIGIN } from "./passkeys.js";
-import { ConfigConflictError, type McpPlugin } from "./plugin.js";
+import { ConfigConflictError, ConfigPatchError, type McpPlugin } from "./plugin.js";
 import { createRateLimit } from "./rate-limit.js";
 import { describeSecurityConfig, type SecurityConfig } from "./security-config.js";
 import type { PluginToolCatalogue } from "./tool-catalogue.js";
@@ -41,7 +41,7 @@ const ConfigPatchBodySchema = z
               .array(z.string().min(1).max(64).refine((key) => !UNSAFE_KEYS.has(key), "a path may not go through __proto__, constructor or prototype"))
               .min(1)
               .max(8),
-            value: z.unknown(),
+            value: z.unknown().optional(),
             expect: z.unknown().optional(),
           })
           .strict()
@@ -50,6 +50,8 @@ const ConfigPatchBodySchema = z
       .min(1)
       .max(64)
       .refine((edits) => new Set(edits.map((e) => JSON.stringify(e.path))).size === edits.length, "each setting may be named once"),
+    // The operator confirmed what show mode asked about (a 403 with `reasons`).
+    confirm: z.boolean().optional(),
   })
   .strict();
 
@@ -707,15 +709,24 @@ export class McpGatewayServer {
         }
         const parsed = ConfigPatchBodySchema.safeParse(req.body);
         if (!parsed.success) {
-          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...] }: ${parsed.error.issues.map((i) => i.message).join("; ")}`));
+          const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
+          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...], confirm? }: ${issues}`));
           return;
         }
+        const { edits, confirm } = parsed.data;
         try {
-          await plugin.patchConfig(parsed.data.edits.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) })));
+          await plugin.patchConfig(
+            edits.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) })),
+            confirm === undefined ? {} : { confirm },
+          );
           res.status(200).json({ config: plugin.getConfig() });
         } catch (err) {
           if (err instanceof ConfigConflictError) {
             res.status(409).json({ error: err.message, code: "config_conflict", conflicts: err.conflicts });
+            return;
+          }
+          if (err instanceof ConfigPatchError) {
+            res.status(err.status).json({ ...err.details, error: err.message });
             return;
           }
           next(new HttpError(400, err instanceof Error ? err.message : String(err)));

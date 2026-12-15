@@ -77,6 +77,23 @@ export class ConfigConflictError extends Error {
   }
 }
 
+/**
+ * patchConfig refusing a change with a status of its own (PATCH /api/plugins/:id/config answers it,
+ * with `details` in the body): 400 an invalid change; 403 a change show mode asks the operator about
+ * (`details.reasons`; sent again with `confirm: true`, as the Sync and Bridge routes take it); 500 the
+ * config could not be written; 502 the device could not be reached; 503 the plugin is stopping.
+ */
+export class ConfigPatchError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 500 | 502 | 503,
+    readonly details: Readonly<Record<string, unknown>> = {},
+  ) {
+    super(message);
+    this.name = "ConfigPatchError";
+  }
+}
+
 export interface McpPlugin {
   readonly id: string;
   readonly name: string;
@@ -96,9 +113,11 @@ export interface McpPlugin {
   /**
    * Sets only the settings named (PATCH /api/plugins/:id/config), each over the config in force when
    * the change is applied, every other field left as it is then. The plugin decides which settings
-   * this may edit and checks the result as setConfig does. Absent: the route answers 405.
+   * this may edit and checks the result as setConfig does. `confirm`: the operator confirmed what a
+   * 403 (ConfigPatchError) asked about. Refusals: ConfigConflictError (409), ConfigPatchError (its
+   * status), anything else 400. Absent: the route answers 405.
    */
-  patchConfig?(edits: readonly ConfigLeafEdit[]): Promise<void>;
+  patchConfig?(edits: readonly ConfigLeafEdit[], opts?: { confirm?: boolean }): Promise<void>;
   registerHttpRoutes?(router: Router): void;
   /**
    * Static description of this plugin's tool surface, for the dashboard's tool-visibility page

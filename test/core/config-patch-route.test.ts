@@ -13,12 +13,13 @@ import path from "node:path";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
-import { ConfigConflictError, type ConfigLeafEdit, type McpPlugin, type PluginHealth } from "../../src/core/plugin.js";
+import { ConfigConflictError, ConfigPatchError, type ConfigLeafEdit, type McpPlugin, type PluginHealth } from "../../src/core/plugin.js";
 
 class LeafPlugin implements McpPlugin {
   readonly name = "Leaf plugin";
   config: Record<string, unknown> = { greeting: "hello", volume: 3 };
   received: ConfigLeafEdit[][] = [];
+  confirms: (boolean | undefined)[] = [];
   constructor(readonly id: string) {}
   async start(): Promise<void> {}
   async stop(): Promise<void> {}
@@ -35,8 +36,12 @@ class LeafPlugin implements McpPlugin {
   async setConfig(config: unknown): Promise<void> {
     this.config = config as Record<string, unknown>;
   }
-  async patchConfig(edits: readonly ConfigLeafEdit[]): Promise<void> {
+  async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean } = {}): Promise<void> {
     this.received.push([...edits]);
+    this.confirms.push(opts.confirm);
+    const first = edits[0]?.path[0];
+    if (first === "gated" && opts.confirm !== true) throw new ConfigPatchError("Show mode is on: send it again with confirm: true.", 403, { reasons: ["it moves things"] });
+    if (first === "stopping") throw new ConfigPatchError("The plugin is stopping.", 503);
     const conflicts = edits.filter((e) => e.expect !== undefined && this.config[e.path[0] as string] !== e.expect);
     if (conflicts.length > 0) {
       throw new ConfigConflictError(conflicts.map((e) => ({ path: e.path, expected: e.expect, actual: this.config[e.path[0] as string] })));
@@ -81,6 +86,7 @@ describe("PATCH /api/plugins/:id/config", () => {
   beforeEach(() => {
     leaf.config = { greeting: "hello", volume: 3 };
     leaf.received = [];
+    leaf.confirms = [];
   });
 
   const patch = (id: string, body: unknown, token = authToken) =>
@@ -108,6 +114,24 @@ describe("PATCH /api/plugins/:id/config", () => {
     const res = await patch("leaf", { edits: [{ path: ["refused"], value: 1 }] });
     expect(res.status).to.equal(400);
     expect(((await res.json()) as { error: string }).error).to.match(/not a setting/);
+  });
+
+  // As the Sync and Bridge routes answer show mode: 403 with `reasons`, then the same with confirm: true.
+  it("answers the plugin's own status: show mode's 403 with its reasons, passed confirm: true when sent", async () => {
+    const refused = await patch("leaf", { edits: [{ path: ["gated"], value: 1 }] });
+    expect(refused.status).to.equal(403);
+    expect(await refused.json()).to.deep.equal({ error: "Show mode is on: send it again with confirm: true.", reasons: ["it moves things"] });
+    const confirmed = await patch("leaf", { edits: [{ path: ["gated"], value: 1 }], confirm: true });
+    expect(confirmed.status).to.equal(200);
+    expect(leaf.confirms).to.deep.equal([undefined, true]);
+    expect((await patch("leaf", { edits: [{ path: ["stopping"], value: 1 }] })).status).to.equal(503);
+    expect((await patch("leaf", { edits: [{ path: ["greeting"], value: 1 }], confirm: "yes" })).status).to.equal(400);
+  });
+
+  it("spells out a malformed body's issues (no raw JSON of them)", async () => {
+    const res = await patch("leaf", { edits: [{ path: ["greeting"] }] });
+    const { error } = (await res.json()) as { error: string };
+    expect(error).to.match(/edits\.0: each edit needs a value/).and.not.match(/"code"/);
   });
 
   it("refuses a body that is not a list of edits, without asking the plugin", async () => {

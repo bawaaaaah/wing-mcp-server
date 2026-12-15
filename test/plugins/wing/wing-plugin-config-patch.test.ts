@@ -11,11 +11,10 @@ import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
-import { ConfigConflictError } from "../../../src/core/plugin.js";
+import { ConfigConflictError, ConfigPatchError } from "../../../src/core/plugin.js";
 import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
-import { WingBridgeShowModeGateError, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
@@ -202,22 +201,66 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
-  it("in show mode, meets the PUT's gates (no confirm on this route either)", async () => {
+  // Before, show mode's refusal here was a 400 with no way through (the PUT's): the Config tab could
+  // only say "use another tab". It is now the Sync and Bridge routes' 403: reasons, then confirm: true.
+  it("in show mode, refuses what a gate finds with 403 and its reasons; confirm: true saves it", async () => {
     await withPlugin({ showMode: true, host: "10.0.0.1", sync: SYNC_ON }, async ({ plugin, disk, writes }) => {
-      expect(await rejection(plugin.patchConfig([{ path: ["host"], value: "10.0.0.5" }]))).to.be.instanceOf(WingSyncShowModeGateError);
+      const err = await rejection(plugin.patchConfig([{ path: ["host"], value: "10.0.0.5" }]));
+      expect(err).to.be.instanceOf(ConfigPatchError);
+      expect((err as ConfigPatchError).status).to.equal(403);
+      expect((err as ConfigPatchError).details.reasons).to.be.an("array").that.is.not.empty;
+      expect(String((err as Error).message)).to.match(/confirm: true/);
       expect(disk().host).to.equal("10.0.0.1");
       expect(writes()).to.equal(0);
       // What no gate covers goes through.
       await plugin.patchConfig([{ path: ["bridgeName"], value: "FOH" }]);
       expect(disk().bridgeName).to.equal("FOH");
+      await plugin.patchConfig([{ path: ["host"], value: "10.0.0.5" }], { confirm: true });
+      expect(disk().host).to.equal("10.0.0.5");
     });
     await withPlugin({ showMode: true, bridgeEnabled: true, sync: { ...SYNC_ON, enabled: false }, bridgeProfiles: [MON_B] }, async ({ plugin, ctx, disk, writes }) => {
-      expect(await rejection(plugin.patchConfig([{ path: ["bridgeDefaultConsole"], value: "B" }]))).to.be.instanceOf(WingBridgeShowModeGateError);
+      const err = await rejection(plugin.patchConfig([{ path: ["bridgeDefaultConsole"], value: "B" }]));
+      expect((err as ConfigPatchError).status).to.equal(403);
       expect((plugin.getConfig() as WingConfig).bridgeDefaultConsole).to.equal("A");
       expect(writes()).to.equal(0);
       // The Bridge tab's own path, confirmed, is not affected by the route's.
       await configureBridge(ctx, { name: "X" });
       expect(disk().bridgeName).to.equal("X");
     });
+  });
+
+  it("says why it refused, as a status the client can act on: 400, 503, 500", async () => {
+    await withPlugin({}, async ({ plugin }) => {
+      const status = async (edits: Parameters<WingPlugin["patchConfig"]>[0]) => {
+        const err = await rejection(plugin.patchConfig(edits));
+        expect(err, JSON.stringify(edits)).to.be.instanceOf(ConfigPatchError);
+        return [(err as ConfigPatchError).status, (err as Error).message] as const;
+      };
+      // A validation failure: 400, its issues spelled out (not a ZodError's JSON).
+      const [invalid, said] = await status([{ path: ["oscMirrorPort"], value: 1.5 }]);
+      expect(invalid).to.equal(400);
+      expect(said).to.match(/^oscMirrorPort: /).and.not.match(/[[{]\s*"/);
+      // host has no default: null is refused, by name.
+      const [noDefault, hostSaid] = await status([{ path: ["host"], value: null }]);
+      expect(noDefault).to.equal(400);
+      expect(hostSaid).to.match(/host has no default/);
+      expect((await status([{ path: ["nope"], value: 1 }]))[0]).to.equal(400);
+    });
+    // The config could not be written: 500.
+    await withPlugin({}, async ({ plugin }) => {
+      (plugin as unknown as { configStore: { set: () => Promise<void> } }).configStore.set = () => Promise.reject(new Error("EACCES: permission denied"));
+      const err = await rejection(plugin.patchConfig([{ path: ["bridgeName"], value: "FOH" }]));
+      expect((err as ConfigPatchError).status).to.equal(500);
+      expect((err as Error).message).to.match(/EACCES/);
+    });
+  });
+
+  it("answers 503 once the plugin is stopping", async () => {
+    let stopped: WingPlugin | null = null;
+    await withPlugin({}, async ({ plugin }) => {
+      stopped = plugin;
+    });
+    const err = await rejection((stopped as unknown as WingPlugin).patchConfig([{ path: ["bridgeName"], value: "FOH" }]));
+    expect((err as ConfigPatchError).status).to.equal(503);
   });
 });

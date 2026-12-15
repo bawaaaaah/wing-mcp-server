@@ -5,10 +5,11 @@ import fs from "node:fs";
 import nodePath from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { OscArgument } from "osc";
+import { z } from "zod";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { getEnvString } from "../../core/env.js";
-import { ConfigConflictError, sameSettingValue, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
+import { ConfigConflictError, ConfigPatchError, sameSettingValue, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
 import { throttleMerge } from "../../core/throttle.js";
 import type { PluginToolCatalogue } from "../../core/tool-catalogue.js";
 import { registerWingHttpRoutes } from "./http-routes/index.js";
@@ -31,11 +32,11 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { errorMessage, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
-import { assertConfigChangeAllowed, lastActiveRoutingFor, type ShowModeClearance } from "./wing-show-mode.js";
+import { assertConfigChangeAllowed, clearConfigChange, lastActiveRoutingFor, WingConfigPatchConfirmRequiredError, type ShowModeClearance } from "./wing-show-mode.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
 
 /**
@@ -128,6 +129,14 @@ function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, cu
   return fields;
 }
 
+let required: ReadonlySet<string> | null = null;
+
+/** The settings the config schema requires: no default for PATCH's null. */
+function requiredSettings(): ReadonlySet<string> {
+  required ??= new Set(((wingConfigJsonSchema() as { required?: unknown }).required as string[] | undefined) ?? []);
+  return required;
+}
+
 /** The setting a PATCH edit names (see WingPlugin.patchConfig), or why it may not be edited there. */
 function leafKey(edit: ConfigLeafEdit): string {
   const [key, ...deeper] = edit.path;
@@ -142,6 +151,8 @@ function leafKey(edit: ConfigLeafEdit): string {
   if (value !== null && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
     throw new WingValueError(`${name}: a string, a number, a boolean or null (back to the default) is expected.`);
   }
+  // null is the schema's default: a setting the schema requires (host) has none to go back to.
+  if (value === null && requiredSettings().has(key)) throw new WingValueError(`${name} has no default: give it a value.`);
   return key;
 }
 
@@ -339,8 +350,29 @@ function parseWingConfig(config: unknown): WingConfig {
   return parsed;
 }
 
-/** What applyConfig saves, built from the config in force at its turn in the queue (see applyConfig). */
-type ConfigBuild = (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig>; panicOff?: boolean };
+/**
+ * What applyConfig saves, built from the config in force at its turn in the queue (see applyConfig).
+ * `clearance`: show mode's, issued for `patch` over that very config (PATCH's, in the queue).
+ */
+type ConfigBuild = (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig>; panicOff?: boolean; clearance?: ShowModeClearance };
+
+/** A save refused because the plugin is stopping (PATCH answers it 503). */
+class WingPluginStoppingError extends WingUnavailableError {}
+
+/**
+ * A PATCH refusal as the route answers it (ConfigPatchError): the conflict as it is (409); show mode's
+ * question 403 with its reasons; an invalid change 400, a ZodError's issues spelled out; the plugin
+ * stopping 503; the console out of reach 502; anything else (the config not written) 500.
+ */
+function patchRefusal(err: unknown): unknown {
+  if (err instanceof ConfigConflictError || err instanceof ConfigPatchError) return err;
+  if (err instanceof WingConfirmRequiredError) return new ConfigPatchError(err.message, 403, { reasons: err.reasons });
+  if (err instanceof z.ZodError) return new ConfigPatchError(formatZodIssues(err.issues, "config"), 400);
+  if (err instanceof WingValueError) return new ConfigPatchError(err.message, 400);
+  if (err instanceof WingPluginStoppingError) return new ConfigPatchError(err.message, 503);
+  if (err instanceof WingError) return new ConfigPatchError(errorMessage(err), 502);
+  return new ConfigPatchError(`The change could not be saved: ${errorMessage(err)}`, 500);
+}
 
 export class WingPlugin implements McpPlugin {
   readonly id = "wing";
@@ -708,7 +740,7 @@ export class WingPlugin implements McpPlugin {
    * without `sync` (a client that does not know about it) keeps the current sync settings. In show
    * mode a sync change that makes more follow live, console A's host changing while sync is on (see
    * WingSyncShowModeGateError), or bridged devices moving to another console (see
-   * WingBridgeShowModeGateError) is refused: this path has no confirm.
+   * WingBridgeShowModeGateError) is refused: this path has no confirm (PATCH has: patchConfig).
    * A save that lands while this one waits in the queue is kept where the body sends a field as it
    * was when it arrived (see bodyOverConfigInForce). Which copy a client built its body from is not
    * known here: a body built from an older one still puts back what was saved since.
@@ -722,32 +754,47 @@ export class WingPlugin implements McpPlugin {
    * Sets only the settings named (PATCH /api/plugins/wing/config: the Config tab's Save), each laid
    * over the config in force when this save's turn in the queue comes; every other field, `sync`
    * included, is that config's. Only the Config tab's own settings (configLeafSettings), each a
-   * string, number or boolean, or null for its default. An edit with `expect` is refused, with the
-   * whole change (ConfigConflictError, nothing saved), when its setting is no longer that value then
-   * (changed elsewhere since the client read it), unless it already holds the value asked for; values
-   * compared as JSON carries them (sameSettingValue). The same checks and show-mode gates as setConfig
-   * (no confirm on this route either).
+   * string, number or boolean, or null for its schema default (`host` has none). An edit with `expect`
+   * is refused, with the whole change (ConfigConflictError, nothing saved), when its setting is no
+   * longer that value then (changed elsewhere since the client read it), unless it already holds the
+   * value asked for; values compared as JSON carries them (sameSettingValue). The same checks as
+   * setConfig. Show mode's gates run in the queue, on the change applied: what they find is refused
+   * with its reasons (403), and saved when sent again with `confirm: true`, as the Sync and Bridge
+   * routes do. Every refusal is a ConfigPatchError with the status the route answers (patchRefusal).
    */
-  async patchConfig(edits: readonly ConfigLeafEdit[]): Promise<void> {
-    const keys = edits.map(leafKey);
-    await this.applyConfig((current) => {
-      const fields = { ...((current ?? defaultWingConfigFromEnv()) as unknown as Record<string, unknown>) };
-      const conflicts: ConfigConflict[] = [];
-      edits.forEach((edit, i) => {
-        if (edit.expect === undefined) return;
-        const actual = fields[keys[i] as string] ?? null;
-        // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
-        if (sameSettingValue(actual, edit.expect) || sameSettingValue(actual, edit.value)) return;
-        conflicts.push({ path: edit.path, expected: edit.expect, actual });
+  async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean } = {}): Promise<void> {
+    try {
+      const keys = edits.map(leafKey);
+      await this.applyConfig((current) => {
+        const base = current ?? defaultWingConfigFromEnv();
+        const fields = { ...(base as unknown as Record<string, unknown>) };
+        const conflicts: ConfigConflict[] = [];
+        edits.forEach((edit, i) => {
+          if (edit.expect === undefined) return;
+          const actual = fields[keys[i] as string] ?? null;
+          // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
+          if (sameSettingValue(actual, edit.expect) || sameSettingValue(actual, edit.value)) return;
+          conflicts.push({ path: edit.path, expected: edit.expect, actual });
+        });
+        if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
+        edits.forEach((edit, i) => {
+          const key = keys[i] as string;
+          if (edit.value === null) delete fields[key];
+          else fields[key] = edit.value;
+        });
+        // The settings as they will be saved (defaults filled in): what the gates compare.
+        const parsed = parseWingConfig(fields) as unknown as Record<string, unknown>;
+        const patch = Object.fromEntries(keys.map((key) => [key, parsed[key]])) as Partial<WingConfig>;
+        const clearance = clearConfigChange(
+          { previous: base, patch },
+          { bridgeRouting: () => this.bridge.routingGate() },
+          { confirm: opts.confirm, refuse: (reasons) => new WingConfigPatchConfirmRequiredError(reasons) },
+        );
+        return { config: fields, patch, clearance };
       });
-      if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
-      edits.forEach((edit, i) => {
-        const key = keys[i] as string;
-        if (edit.value === null) delete fields[key];
-        else fields[key] = edit.value;
-      });
-      return { config: fields };
-    });
+    } catch (err) {
+      throw patchRefusal(err);
+    }
   }
 
   /**
@@ -762,7 +809,7 @@ export class WingPlugin implements McpPlugin {
   private async applyConfig(build: ConfigBuild, clearance?: ShowModeClearance): Promise<WingConfig> {
     // Behind stop() in the queue, it would connect the clients and bind the bridge's ports again
     // after the shutdown. One queued before stop() is called is saved.
-    if (this.stopped) throw new WingUnavailableError("The Wing plugin is stopping: this change was not saved.");
+    if (this.stopped) throw new WingPluginStoppingError("The Wing plugin is stopping: this change was not saved.");
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
     parseWingConfig(build(this.config).config);
@@ -772,7 +819,7 @@ export class WingPlugin implements McpPlugin {
   /** applyConfig's save, at its turn in the queue (serialized). */
   private async saveInQueue(build: ConfigBuild, clearance?: ShowModeClearance): Promise<WingConfig> {
     const previous = this.config;
-    const { config, patch, panicOff } = build(previous);
+    const { config, patch, panicOff, clearance: built } = build(previous);
     const parsed = parseWingConfig(config);
     // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.
     const hostFormat = hostFormatProblem(parsed.host, "host");
@@ -791,7 +838,7 @@ export class WingPlugin implements McpPlugin {
     }
     // Show mode (wing-show-mode.ts), in the queue, where the config in force cannot change under the
     // check: a patch cleared over this very config passes; anything else meets every gate.
-    const cleared = patch === undefined ? undefined : { clearance, patch };
+    const cleared = patch === undefined ? undefined : { clearance: built ?? clearance, patch };
     assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, cleared);
     // Routing a device to console B with no B to reach is refused while the bridge is on, from
     // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's

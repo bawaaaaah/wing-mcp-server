@@ -262,12 +262,19 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > settings to set, `{ "edits": [{ "path": ["showMode"], "value": true, "expect": false }, ...] }`: each a
 > path from the config's root (the Config tab's own settings only: the top-level strings, numbers and
 > booleans; not `sync`, which has its own route, nor the lists and maps other tabs and tools own), a
-> value (`null`: back to its default) and optionally `expect`, the value the client read (`null`:
-> absent). The settings are laid over the config in force when the save's turn comes, in the order
-> saves arrive; nothing else is touched. An edit whose setting is no longer its `expect` then refuses
-> the whole save with 409 (`code: "config_conflict"`, `conflicts: [{path, expected, actual}]`): it was
-> changed elsewhere since it was read. Same checks and show-mode gates as the PUT below (no `confirm`
-> on either). The answer is the config in force, as the server reads it (normalised). In the Config
+> value (`null`: back to the schema's default, as listed in the table above — not the environment
+> variable that seeded the first config; `host` has none and refuses `null`) and optionally
+> `expect`, the value the client read (`null`: absent). The settings are laid over the config in force
+> when the save's turn comes, in the order saves arrive; nothing else is touched. An edit whose setting
+> is no longer its `expect` then refuses the whole save with 409 (`code: "config_conflict"`,
+> `conflicts: [{path, expected, actual}]`): it was changed elsewhere since it was read; one whose
+> setting already holds the value asked for (a save sent again after its answer was lost) is not a
+> conflict. Values are compared as JSON carries them (`-0` is `0`). Same checks as the PUT below; in
+> show mode a change a gate finds something in (console A moved while sync is on, the bridge's
+> routing) is refused with 403 and its `reasons`, as the Sync and Bridge routes answer it: send it
+> again with `"confirm": true` once the operator has agreed (the Config tab asks). Other refusals:
+> 400 an invalid value (each issue named), 503 the plugin is stopping, 500 the config could not be
+> written. The answer is the config in force, as the server reads it (normalised). In the Config
 > tab each edited field is marked "edited" until saved (an edit made while a save is under way is
 > kept); a setting changed elsewhere since you edited it holds Save behind a note naming it, with
 > "Keep my edits" or "Use the new values". The sync settings are edited on the Sync tab only.

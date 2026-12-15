@@ -12,7 +12,9 @@
 //   refuses it with the path's own error; after confirm: true, it passes only if what every gate
 //   reads (ConfigGate.inputs) is what it was before and after the change confirmed, and anything it
 //   finds otherwise refuses it (WingConfigChangedMeanwhileError).
-//   Without a clearance (the generic config route, other updateConfig callers) no confirm exists:
+//   The Config tab's PATCH (WingPlugin.patchConfig) gets its clearance in the queue itself, on the
+//   change it applies: refused with WingConfigPatchConfirmRequiredError (403) unless confirmed.
+//   Without a clearance (the whole-config PUT, other updateConfig callers) no confirm exists:
 //   the first gate that finds something refuses with its WingShowModeGateError (400).
 //
 // Values are imported only from modules below the plugin (wing-errors, wing-config, wing-sync,
@@ -89,8 +91,9 @@ export function syncChangesNeedingConfirm(
 }
 
 /**
- * The generic plugin config route (PUT /api/plugins/wing/config) refusing, in show mode, a change
- * that makes one console follow the other live: that route has no `confirm`; the sync route does.
+ * The whole-config route (PUT /api/plugins/wing/config) refusing, in show mode, a change that makes
+ * one console follow the other live: that route has no `confirm`; the sync route and the Config tab's
+ * PATCH (403, WingConfigPatchConfirmRequiredError) do.
  */
 export class WingSyncShowModeGateError extends WingShowModeGateError {
   constructor(reasons: string[]) {
@@ -329,7 +332,7 @@ const NATIVE_PORT_MOVE = /^console [AB] moved \(\S+ native port \d+ -> \d+(?:: [
 const isNativeBackOn = (reason: string): boolean => NATIVE_PORT_MOVE.test(reason) && reason.includes(`: ${NATIVE_BACK_ON})`);
 
 /**
- * The generic plugin config route refusing, in show mode, a change that moves bridged devices to
+ * The whole-config route (PUT) refusing, in show mode, a change that moves bridged devices to
  * another console: that route has no `confirm`; the bridge routes and tools do.
  */
 export class WingBridgeShowModeGateError extends WingShowModeGateError {
@@ -386,7 +389,7 @@ export interface ConfigGate {
   inputs(config: WingConfig): unknown;
   /** What `change` would newly do live. [] without touching `sources` when nothing can. */
   reasons(change: ConfigChange, sources: ConfigGateSources): string[];
-  /** Its refusal on the generic config route, which has no confirm. */
+  /** Its refusal on the whole-config route (PUT), which has no confirm. */
   refusal(reasons: string[]): WingShowModeGateError;
 }
 
@@ -543,6 +546,20 @@ export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
 }
 
 /**
+ * The Config tab's PATCH (/api/plugins/wing/config) refusing, in show mode, a change a gate finds
+ * something in (console A moved under sync, sync or the bridge's routing changed): 403 with the
+ * reasons, sent again with confirm: true once the operator has said yes, as the Sync and Bridge routes.
+ */
+export class WingConfigPatchConfirmRequiredError extends WingConfirmRequiredError {
+  constructor(reasons: string[]) {
+    super(
+      `Show mode is on and this config change acts on a running show (${shownReasons(reasons)}). Confirm with the operator, then send it again with confirm: true.`,
+      reasons,
+    );
+  }
+}
+
+/**
  * The confirmable paths' gate on `patch` laid over `previous`, the config in force: evaluates every
  * gate, in order, and throws `refuse(reasons)` when show mode applies, something was found and
  * `confirm` is not exactly true. Otherwise returns the clearance to hand to ctx.updateConfig() with
@@ -576,7 +593,7 @@ export function clearConfigChange(
  *   for the change confirmed: only an unrelated setting landed) passes, evaluating nothing. Otherwise,
  *   when show mode applies, every gate runs on the change applied and what they find refuses it: with
  *   the path's own error, or after `confirm: true` with WingConfigChangedMeanwhileError.
- * - Without one (the generic config route, other updateConfig() callers) no confirm exists: when show
+ * - Without one (the whole-config PUT, other updateConfig() callers) no confirm exists: when show
  *   mode applies, the first gate that finds something refuses with its own error.
  */
 export function assertConfigChangeAllowed(

@@ -71,8 +71,9 @@ export class WingConfirmRequiredError extends WingValueError {
 }
 
 /**
- * A change show mode refuses on the one path that has no `confirm`: the generic plugin config route
- * (PUT /api/plugins/wing/config), which answers it 400. The sibling of WingConfirmRequiredError,
+ * A change show mode refuses on a path that has no `confirm`: the whole-config route (PUT
+ * /api/plugins/wing/config), which answers it 400, and the other saves without a clearance (PATCH
+ * has its own confirmable refusal, WingConfigPatchConfirmRequiredError: 403). The sibling of WingConfirmRequiredError,
  * never a subclass: a client that follows the 403 contract ("send it again with confirm: true")
  * would loop on a route where confirm does not exist.
  */
