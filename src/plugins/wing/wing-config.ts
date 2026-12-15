@@ -368,24 +368,32 @@ export function setMachineIdentity(identity: MachineIdentity | null): void {
   machine = identity ?? OS_MACHINE;
 }
 
-/** This machine's own names, canonical: its addresses (an IPv6 zone dropped) and its host name, full and short. */
+/** `read()`, or `fallback` when it throws (os.networkInterfaces() does on Android/Termux, for one). */
+function readOr<T>(read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * This machine's own names, canonical: its addresses (an IPv6 zone dropped) and its host name as the
+ * OS gives it. Not the first label of a dotted one ("wing" of wing.studio.lan): a console on that LAN
+ * may well be reached by that name. What the OS cannot tell (it throws) is not known: loopback only.
+ */
 function machineNames(): Set<string> {
   const names = new Set<string>();
-  for (const address of machine.addresses()) names.add(canonicalHost(address.replace(/%.*$/, "")));
-  const hostname = machine.hostname().trim();
-  if (hostname) {
-    const full = canonicalHost(hostname);
-    names.add(full);
-    const short = full.split(".")[0];
-    if (short && !net.isIP(full)) names.add(short);
-  }
+  for (const address of readOr(() => machine.addresses(), [])) names.add(canonicalHost(address.replace(/%.*$/, "")));
+  const hostname = readOr(() => machine.hostname(), "").trim();
+  if (hostname) names.add(canonicalHost(hostname));
   return names;
 }
 
 /**
  * `host` reaches this machine: canonicalHost's LOOPBACK (localhost, *.localhost, ::1, the unspecified
  * addresses...), any address of 127/8 (each octet 0..255), one of this machine's interface addresses,
- * or its host name (full or short). By name only, never resolved: a name that merely resolves to this
+ * or its host name (as the OS gives it, see machineNames). By name only, never resolved: a name that merely resolves to this
  * machine (an /etc/hosts alias, a DNS record) is not recognised.
  */
 function isThisMachine(host: string): boolean {

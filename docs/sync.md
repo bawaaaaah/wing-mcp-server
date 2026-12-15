@@ -33,7 +33,7 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
   case-insensitively, ignoring a trailing dot, with every address of this machine — `localhost` (and
   `localhost6`, `ip6-localhost`, `ip6-loopback`, any `*.localhost`), any address of 127/8 such as
   `127.0.0.2`, `::1`, `0.0.0.0`, `::` and their `::ffff:a.b.c.d` spellings, this machine's own interface
-  addresses (its LAN address) and host name — as one machine (no name is resolved: one that only
+  addresses (its LAN address) and host name as the OS gives it (`wing.studio.lan`, not `wing`) — as one machine (no name is resolved: one that only
   resolves to this machine through DNS or `/etc/hosts` is not recognised), so two simulators on this machine need different ports: two sockets on
   `127.0.0.1:p` and `127.0.0.2:p` can coexist on Linux, but a simulator or relay bound to every
   interface answers on both, so the same port is refused. macOS has only `127.0.0.1` until aliased:
