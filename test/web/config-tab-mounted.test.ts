@@ -95,6 +95,64 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     expect(p.container.textContent).to.include("Must be between 1 and 65535");
   });
 
+  // UI review of c543a94..d110e4e: what was corrected after a 400 was the form's own state, lost when
+  // another tab unmounted it: back on Config, the corrected error was shown again, and the value
+  // refused became the corrected one.
+  it("a refused value corrected, then a look at another tab: still corrected, and typed back still refused", async () => {
+    const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
+    const React = (globalThis as unknown as { React: { useState: <T>(v: T) => [T, (v: T) => void]; createElement: (...a: unknown[]) => unknown } }).React;
+    let show: (shown: boolean) => void = () => undefined;
+    function Page(): unknown {
+      const edits = useConfigEdits();
+      const [shown, setShown] = React.useState(true);
+      show = setShown;
+      return shown ? React.createElement(WingConfigTab, { held: edits }) : null;
+    }
+    let refuse: (answer: unknown) => void = () => undefined;
+    const p = await mountPage(Page, {}, {
+      seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 14135 }, schema }]],
+      answer: (_path, init) => (init.method === "PATCH" ? new Promise((resolve) => (refuse = resolve)) : undefined),
+    });
+    page = p;
+    await p.type(input(p, "meterUdpPort"), "70000");
+    await p.act(() => {
+      const form = p.container.querySelector("form") as FakeElement;
+      form.dispatchEvent(fakeEvent("submit", form));
+    });
+    await p.act(async () => {
+      refuse({ status: 400, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65535" } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(p.container.textContent).to.include("Must be between 1 and 65535");
+    await p.type(input(p, "meterUdpPort"), "14136");
+    expect(p.container.textContent).to.not.include("Must be between 1 and 65535");
+    await p.act(() => show(false));
+    await p.act(() => show(true));
+    expect(input(p, "meterUdpPort").value, "the draft kept").to.equal("14136");
+    expect(p.container.textContent, "still corrected").to.not.include("between 1 and 65535");
+    await p.type(input(p, "meterUdpPort"), "70000");
+    expect(p.container.textContent, "the value refused is still the one sent").to.include("Must be between 1 and 65535");
+    await p.type(input(p, "meterUdpPort"), "14136");
+    expect(p.container.textContent).to.not.include("Must be between 1 and 65535");
+
+    // A Save refused while another tab is shown: read when Config mounts again.
+    await p.act(() => {
+      const form = p.container.querySelector("form") as FakeElement;
+      form.dispatchEvent(fakeEvent("submit", form));
+    });
+    await p.act(() => show(false));
+    await p.act(async () => {
+      refuse({ status: 400, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65530" } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await p.act(() => show(true));
+    expect(p.container.textContent).to.include("Must be between 1 and 65530");
+    await p.type(input(p, "meterUdpPort"), "14137");
+    expect(p.container.textContent, "corrected").to.not.include("between 1 and 65530");
+    await p.type(input(p, "meterUdpPort"), "14136");
+    expect(p.container.textContent, "the value it sent").to.include("Must be between 1 and 65530");
+  });
+
   // UI review: with a single error, correcting it dismissed the refusal: typed back to the value
   // refused, the error did not come back.
   it("the last error corrected, then typed back: shown again", async () => {

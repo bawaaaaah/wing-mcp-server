@@ -270,6 +270,23 @@ export interface ConfigEditsHolder {
   save: () => void;
   /** Forgets how the last Save went (a conflict settled: its error said to look at the note). */
   dismiss: () => void;
+  /**
+   * What the form made of the last refusal (400), kept here rather than in the form, which another
+   * tab unmounts: back on the Config tab, a setting corrected is still corrected, and the value
+   * refused still the one the Save sent. Absent: the form keeps it while mounted only.
+   */
+  refusal?: { current: ConfigRefusal | null };
+}
+
+/** The form's reading of a refused Save (see ConfigEditsHolder.refusal), for `status`. */
+export interface ConfigRefusal {
+  status: ConfigSaveStatus;
+  /** The form as the refused Save sent it. */
+  form: Record<string, unknown> | null;
+  /** The settings corrected since. */
+  corrected: ReadonlySet<string>;
+  /** Any edit since. */
+  editedSince: boolean;
 }
 
 /**
@@ -286,6 +303,7 @@ export function useConfigEdits(): ConfigEditsHolder {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const [status, setStatus] = useState<ConfigSaveStatus>({ state: "idle" });
+  const refusal = useRef<ConfigRefusal | null>(null);
   // Set from the click on (a ref: a second Save before the re-render is refused too).
   const saving = useRef(false);
   function save(): void {
@@ -351,7 +369,7 @@ export function useConfigEdits(): ConfigEditsHolder {
         saving.current = false;
       });
   }
-  return { draft, dirty: configDraftPending(draft), status, save, dismiss: () => setStatus({ state: "idle" }) };
+  return { draft, dirty: configDraftPending(draft), status, save, dismiss: () => setStatus({ state: "idle" }), refusal };
 }
 
 /** The Config tab: the form over the config in force, and the console links (exported for the tests). */
@@ -397,9 +415,12 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   // refused (`refusedForm`: the form as that Save sent it), so their errors are no longer shown; typed
   // back to it, they show again (the last one corrected too: the refusal is kept, not dismissed).
   // `editedSince`: any edit since, which takes out the errors that name no setting.
-  const [corrected, setCorrected] = useState<ReadonlySet<string>>(() => new Set());
-  const [editedSince, setEditedSince] = useState(false);
-  const refusedForm = useRef<Record<string, unknown> | null>(null);
+  // Kept by the page (held.refusal) for the status it was read for: the tab mounted again (a look at
+  // another tab) finds it as it was left.
+  const kept = held.refusal?.current?.status === status ? held.refusal.current : null;
+  const [corrected, setCorrected] = useState<ReadonlySet<string>>(() => kept?.corrected ?? new Set());
+  const [editedSince, setEditedSince] = useState(() => kept?.editedSince ?? false);
+  const refusedForm = useRef<Record<string, unknown> | null>(kept?.form ?? null);
   if (mounted.current !== current) {
     const next = configFormOnNewConfig(mounted, current, formShows.current, configDraftStore.get(), fields);
     if (next.key !== mounted.key) formShows.current = null;
@@ -468,9 +489,11 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     el.focus({ preventScroll: true });
   });
   // A Save that failed: what it says is shown, and the focus taken there (a conflict's note is above
-  // the form, often far above the bar).
-  const [lastStatus, setLastStatus] = useState(status);
+  // the form, often far above the bar). A Save that ended while another tab was shown is read when
+  // the tab mounts (what it refused), without taking the focus from the tab chosen.
+  const [lastStatus, setLastStatus] = useState<ConfigSaveStatus | null>(() => (kept || held.refusal === undefined ? status : null));
   if (lastStatus !== status) {
+    const seen = lastStatus !== null;
     setLastStatus(status);
     // The form as the Save sent it (its draft over the config), not as it is when the answer comes:
     // a setting corrected while the Save was on its way is corrected already.
@@ -479,8 +502,12 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     setCorrected(new Set(correctedNow));
     setEditedSince(correctedNow.length > 0);
     refusedForm.current = refusedNow;
-    if (status.state === "error") focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
+    if (seen && status.state === "error") focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
   }
+  // Kept by the page as it is now, for when the tab mounts again.
+  useEffect(() => {
+    if (held.refusal) held.refusal.current = { status, form: refusedForm.current, corrected, editedSince };
+  });
   // The sticky bar covers the bottom of the page: tell the browser how much, so a focused control
   // that scrolls into view is never left hidden under it (the Sync tab's bar does the same).
   useEffect(() => {
