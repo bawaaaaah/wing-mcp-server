@@ -146,6 +146,31 @@ describe("Config tab (UI review)", () => {
   });
 });
 
+// UI review of 5d5afe7..6e471ee: a measurement mic's Delete (and Edit) said only "Delete" to a
+// screen reader, the same for every mic of the list.
+describe("Measurement mics (UI review)", () => {
+  it("each row's buttons name their mic", async () => {
+    const { MeasurementMics } = await loadDashboard<{ MeasurementMics: unknown }>("pages/WingMicCalibrations.js");
+    const mic = (name: string) => ({ name, serial: "", notes: "", createdAt: "", updatedAt: "", orientations: ["deg0"], ranges: {} });
+    const html = await renderDashboard(MeasurementMics, { onSaved: () => undefined, onDeleted: () => undefined }, [[["wing-mic-calibrations"], [mic("ECM8000"), mic("Beta 58")]]]);
+    expect(html).to.match(/aria-label="Delete the mic ECM8000"[^>]*>Delete<\/button>/);
+    expect(html).to.match(/aria-label="Delete the mic Beta 58"[^>]*>Delete<\/button>/);
+    expect(html).to.match(/aria-label="Edit the mic Beta 58"[^>]*>Edit<\/button>/);
+  });
+});
+
+// UI review of 5d5afe7..6e471ee: "Saved the 1 boxes", "replaced by these 1 boxes".
+describe("Box counts (UI review)", () => {
+  it("one box is said in the singular, none as none", async () => {
+    const { boxCount } = await loadDashboard<{ boxCount: (n: number, d: "the" | "these") => string }>("pages/patch-rows.js");
+    expect(boxCount(1, "the")).to.equal("the box");
+    expect(boxCount(1, "these")).to.equal("this box");
+    expect(boxCount(3, "the")).to.equal("the 3 boxes");
+    expect(boxCount(3, "these")).to.equal("these 3 boxes");
+    expect(boxCount(0, "these")).to.equal("no box");
+  });
+});
+
 // U8: three questions were still the browser's window.confirm (no action named, no danger style).
 describe("Confirmations (UI review)", () => {
   it("none is window.confirm any more", () => {

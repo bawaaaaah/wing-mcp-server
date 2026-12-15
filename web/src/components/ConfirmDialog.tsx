@@ -40,9 +40,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
   const confirm = useCallback<Confirm>(
     (options) => {
       const dialog = dialogRef.current;
-      returnFocus.current = rememberFocus(document.activeElement, document, {
+      const doc = document;
+      returnFocus.current = rememberFocus(doc.activeElement, doc, {
         // The dialog closing leaves the focus on its button, or on <body>: nobody's choice.
-        idle: (active) => active === null || active === document.body || (dialog !== null && dialog.contains(active as Node)),
+        idle: (active) => active === null || active === doc.body || (dialog !== null && dialog.contains(active as Node)),
       });
       return questions.ask(options);
     },

@@ -15,6 +15,7 @@ export interface FocusElement {
   readonly parentNode: unknown;
   disabled?: boolean;
   getAttribute(name: string): string | null;
+  querySelector?: (selector: string) => unknown;
   hasAttribute(name: string): boolean;
   setAttribute(name: string, value: string): void;
   focus(options?: { preventScroll?: boolean }): void;
@@ -39,9 +40,11 @@ export interface FocusReturnOptions {
   /** How long a control gone is looked for (drawn again a moment later). */
   lookMs?: number;
   stepMs?: number;
+  /** How long the control is watched once it has the focus (disabled only then by what the answer started). */
+  settleMs?: number;
 }
 
-const HOLDERS = new Set(["SECTION", "FORM", "MAIN", "ARTICLE", "ASIDE", "NAV", "DIALOG"]);
+const HOLDERS = new Set(["SECTION", "FORM", "MAIN", "ARTICLE", "ASIDE", "NAV", "DIALOG", "DETAILS"]);
 const HOLDER_ROLES = new Set(["group", "region", "dialog", "form"]);
 
 const asElement = (node: unknown): FocusElement | null =>
@@ -58,7 +61,7 @@ const unavailable = (element: FocusElement): boolean => element.disabled === tru
  *   it back once enabled again (up to `waitMs`), unless the focus was moved meanwhile;
  * - drawn again (another element with the same id, aria-label, or the same text at the same place
  *   among those of its kind): that one;
- * - gone (a row deleted): the closest section, group or form still there.
+ * - gone (a row deleted): the closest section, group or form still there (a <details>: its summary).
  *
  * Nothing is done once the focus is somewhere of someone's choosing (the caller placed it, the
  * operator moved it): only while it is on <body> or the closed dialog (`idle`).
@@ -70,56 +73,70 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
   const now = options.now ?? (() => Date.now());
   const idle = options.idle ?? ((active: unknown) => active === null || active === doc.body);
   const stepMs = options.stepMs ?? 50;
+  const waitMs = options.waitMs ?? 10_000;
+  const lookMs = options.lookMs ?? 500;
+  const settleMs = options.settleMs ?? 1_000;
   // How to find it again if it is drawn again: read now, while it is there.
   const tag = element.tagName.toLowerCase();
   const label = element.getAttribute("aria-label");
   const text = element.textContent ?? "";
   const sameKind = (): FocusElement[] => Array.from(doc.querySelectorAll(tag), asElement).filter((e): e is FocusElement => e !== null);
-  const textIndex = sameKind()
-    .filter((e) => (e.textContent ?? "") === text)
-    .indexOf(element);
+  const sameText = (): FocusElement[] => sameKind().filter((e) => (e.textContent ?? "") === text);
+  const textCount = sameText().length;
+  const textIndex = sameText().indexOf(element);
   const findAgain = (): FocusElement | null => {
     if (element.isConnected) return element;
     if (element.id) return asElement(doc.getElementById(element.id));
     if (label !== null) return sameKind().find((e) => e.getAttribute("aria-label") === label) ?? null;
     if (textIndex < 0 || text.trim() === "") return null;
-    return sameKind().filter((e) => (e.textContent ?? "") === text)[textIndex] ?? null;
+    // Drawn again: as many of them as before. One fewer is this one gone (its row deleted), and the
+    // one now at its place another row's.
+    const drawn = sameText();
+    return drawn.length === textCount ? (drawn[textIndex] ?? null) : null;
   };
   // What holds it, read now: once it is gone, its parents may be gone too.
   const holders: FocusElement[] = [];
   for (let node = asElement(element.parentNode); node; node = asElement(node.parentNode)) {
-    if (HOLDERS.has(node.tagName) || HOLDER_ROLES.has(node.getAttribute("role") ?? "")) holders.push(node);
+    // A <details> is held by its summary, the control that opens and closes it (focusable as it is).
+    if (node.tagName === "DETAILS") holders.push(asElement(node.querySelector?.("summary")) ?? node);
+    else if (HOLDERS.has(node.tagName) || HOLDER_ROLES.has(node.getAttribute("role") ?? "")) holders.push(node);
   }
 
   return () => {
     const start = now();
-    let placeholder: FocusElement | null = null;
-    // Whether the focus may still be placed: nobody chose where it is (or it is on our placeholder).
-    const free = (): boolean => idle(doc.activeElement) || (placeholder !== null && doc.activeElement === placeholder);
+    // Where this put the focus last (the control, or what holds it meanwhile), and when.
+    let placed: FocusElement | null = null;
+    let placedAt = start;
+    const place = (to: FocusElement): void => {
+      if (doc.activeElement !== to) to.focus({ preventScroll: true });
+      if (placed !== to) placedAt = now();
+      placed = to;
+    };
     const hold = (): void => {
       const holder = holders.find((h) => h.isConnected);
       if (!holder) return;
-      placeholder = holder;
-      if (doc.activeElement === holder) return;
       // A section is not focusable by itself: from a script only (tabindex -1), not in the Tab order.
-      if (!holder.hasAttribute("tabindex")) holder.setAttribute("tabindex", "-1");
-      holder.focus({ preventScroll: true });
+      if (holder.tagName !== "SUMMARY" && !holder.hasAttribute("tabindex")) holder.setAttribute("tabindex", "-1");
+      place(holder);
     };
     const step = (): void => {
-      if (!free()) return;
+      const active = doc.activeElement;
+      // Somewhere of someone's choosing (the caller, the operator): left there.
+      if (!idle(active) && !(placed !== null && active === placed)) return;
       const control = findAgain();
       const waited = now() - start;
-      if (control && !unavailable(control)) {
-        control.focus({ preventScroll: true });
-        if (doc.activeElement === control) return;
-      }
-      if (!control && waited >= (options.lookMs ?? 500)) {
+      if (control && !unavailable(control)) place(control);
+      // Disabled (what it started runs): held near it meanwhile.
+      else if (control) hold();
+      // Gone (not drawn again meanwhile): what held it.
+      else if (waited >= lookMs) {
         hold();
         return;
       }
-      // Disabled for now (or not drawn yet): held near it, and looked at again.
-      if (control) hold();
-      if (waited < (options.waitMs ?? 10_000)) schedule(step, stepMs);
+      // Watched a little longer once on the control: the re-render of what the answer started may
+      // disable it only now (the browser then drops the focus on <body>).
+      const settled = placed !== null && placed === control && doc.activeElement === control && now() - placedAt >= settleMs;
+      if (!settled && waited < waitMs) schedule(step, stepMs);
     };
     step();
   };

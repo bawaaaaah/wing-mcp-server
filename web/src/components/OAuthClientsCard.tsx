@@ -70,6 +70,7 @@ export function OAuthClientsCard(): JSX.Element {
                       type="button"
                       className="copy-button"
                       disabled={revoke.isPending}
+                      aria-label={`Revoke ${client.clientName ?? client.clientId}`}
                       onClick={() => void handleRevoke(client)}
                     >
                       Revoke

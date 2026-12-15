@@ -280,8 +280,9 @@ export class FakeDocument extends FakeNode {
     node.nodeType = 8;
     return node;
   }
+  /** The focused element; <body> once it is gone or disabled (the browsers' focus fixup). */
   get activeElement(): FakeElement {
-    return this.focused?.isConnected ? this.focused : this.body;
+    return this.focused?.isConnected && !this.focused.disabled ? this.focused : this.body;
   }
   getElementById(id: string): FakeElement | null {
     return this.body.querySelectorAll("*").find((element) => element.id === id) ?? null;
@@ -445,7 +446,8 @@ export async function mountPage(
     let got = await answer(path, { method: init.method, body });
     if (got === undefined) got = { status: 404, body: { error: "not found" } };
     const framed = got !== null && typeof got === "object" && "status" in got && "body" in got ? (got as { status: number; body: unknown }) : { status: 200, body: got };
-    return new Response(JSON.stringify(framed.body), { status: framed.status, headers: { "Content-Type": "application/json" } });
+    // A 204 has no body (Response refuses one).
+    return new Response(framed.status === 204 ? null : JSON.stringify(framed.body), { status: framed.status, headers: { "Content-Type": "application/json" } });
   };
   let react: ReactLike | null = null;
   const tree = (React: ReactLike, with_: object) =>

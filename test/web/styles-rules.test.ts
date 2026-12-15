@@ -28,6 +28,13 @@ function mediaBlock(condition: string, marker: string): string {
 }
 
 describe("stylesheet rules (UI review)", () => {
+  // UI review of 5d5afe7..6e471ee: the Patch tab's "Saved presets" select, as wide as a 60-character
+  // name, overflowed a 580px card on a phone.
+  it("the preset select shrinks to its row (a long name cut with an ellipsis), the row to the card", () => {
+    expect(css).to.match(/\.patch-presets__row \{[^}]*min-width: 0;[^}]*max-width: 100%;/);
+    expect(css).to.match(/\.patch-presets__row > select,\s*\.patch-presets__row > input \{[^}]*min-width: 0;[^}]*max-width: 100%;[^}]*text-overflow: ellipsis;/);
+  });
+
   it("hides the Sync bar's spacer when the bar is one row on a landscape tablet", () => {
     const block = mediaBlock("orientation: landscape", ".sync-actions__row");
     expect(block).to.match(/\.sync-actions__spacer\s*\{\s*display:\s*none;/);

@@ -71,7 +71,7 @@ export function MeasurementMics({ onSaved, onDeleted }: { onSaved: (name: string
                   }).join(" · ")}
                 </td>
                 <td className="auto-eq__mic-actions">
-                  <button type="button" onClick={() => setEditing(mic.name)} disabled={editing !== null}>
+                  <button type="button" onClick={() => setEditing(mic.name)} disabled={editing !== null} aria-label={`Edit the mic ${mic.name}`}>
                     Edit
                   </button>
                   <button
@@ -82,6 +82,7 @@ export function MeasurementMics({ onSaved, onDeleted }: { onSaved: (name: string
                       })
                     }
                     disabled={editing !== null || remove.isPending}
+                    aria-label={`Delete the mic ${mic.name}`}
                   >
                     Delete
                   </button>

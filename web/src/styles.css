@@ -4266,6 +4266,17 @@ label.json-schema-form__field--checkbox {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A select is as wide as its longest option: a 60-character preset name would push it past a phone's
+   card. It shrinks to the row instead, the name cut with an ellipsis (whole in the list it opens). */
+.patch-presets__row > select,
+.patch-presets__row > input {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 
 .patch-presets__note {

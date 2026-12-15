@@ -123,6 +123,9 @@ export const PRESET_NAME_MAX = 60;
 export function presetNameChecked(typed: string): { name: string } | { problem: string } {
   const name = typed.trim();
   if (!name) return { problem: "Give the setup a name first." };
+  // The server refuses it (the presets are stored in an object, whose prototype it would name): said
+  // here in the operator's words, not as the server's "boxPresets: ..." path.
+  if (name === "__proto__") return { problem: "“__proto__” cannot name a preset: choose another name." };
   if (name.length > PRESET_NAME_MAX) return { problem: `A preset's name is at most ${PRESET_NAME_MAX} characters (this one has ${name.length}).` };
   return { name };
 }

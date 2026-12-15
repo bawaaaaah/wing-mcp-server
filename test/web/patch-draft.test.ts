@@ -309,6 +309,14 @@ describe("Patch tab: presets by name", () => {
     expect(presetNameChecked("x".repeat(61))).to.deep.equal({ problem: "A preset's name is at most 60 characters (this one has 61)." });
     expect(PRESET_NAME_MAX).to.equal(60);
   });
+
+  // UI review of 5d5afe7..6e471ee: "__proto__" got the server's "boxPresets: a preset may not be named
+  // __proto__." (its path, not the operator's words).
+  it("__proto__ is refused here, in plain words; constructor or toString are names like any other", () => {
+    expect(presetNameChecked(" __proto__ ")).to.deep.equal({ problem: "“__proto__” cannot name a preset: choose another name." });
+    expect(presetNameChecked("constructor")).to.deep.equal({ name: "constructor" });
+    expect(presetNameChecked("toString")).to.deep.equal({ name: "toString" });
+  });
 });
 
 // Fable review: Remove (and Save as preset) used the rows of the click after their dialog was
