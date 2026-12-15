@@ -293,20 +293,22 @@ const canonicalSegment = (segment: string): boolean => (/^\d+$/.test(segment) ? 
 
 /**
  * How a value is written for each kind of number, as the console writes it: a switch `0`/`1`; an index
- * (a whole number); a plain number (a minus, no plus, no leading zero, no `-0`, at most 6 digits
- * before and after the point: not `+5`, `007`, `-0`, ` 5`, 50 zeros); a level also `-oo` (lower case,
- * its floor); a frequency also in the `k` form (`1k50`, `10k0`). Any other the console may refuse.
+ * (a whole number); a plain number (a minus, no plus, no leading zero, no `-0`, no exponent, at most
+ * 6 digits before the point and 17 significant in all, as many as String(number) writes, e.g.
+ * `-2.9000000000000004`: not `+5`, `007`, `-0`, ` 5`, `1e-7`, 50 zeros); a level also `-oo` (lower case,
+ * its floor). Any other the console may refuse, the `k` form of a frequency (`1k50`) included: no
+ * frequency the bridge can be sure of takes one (the catalog's are EQ bands, which follow the model).
  */
-type NumberKind = "flag" | "index" | "plain" | "level" | "frequency";
-const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/;
-const K_FREQUENCY = /^([1-9]\d{0,2})k(\d{1,3})$/;
+type NumberKind = "flag" | "index" | "plain" | "level";
+// 22 decimals: the most String(number) writes (`0.0000012345678901234567`; smaller it writes `9e-7`).
+const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,5})(?:\.\d{1,22})?$/;
+/** Its digits from the first that is not zero (`-0.0029` 2, `100.0` 4). */
+const significantDigits = (raw: string): number => raw.replace(/^-?[0.]*/, "").replace(".", "").length;
 function numberAs(raw: string, kind: NumberKind): number | null {
   if (kind === "flag") return raw === "0" || raw === "1" ? Number(raw) : null;
   if (kind === "index") return /^(?:0|[1-9]\d{0,5})$/.test(raw) ? Number(raw) : null;
   if (kind === "level" && raw === "-oo") return -144;
-  const k = kind === "frequency" ? K_FREQUENCY.exec(raw) : null;
-  if (k) return Number(`${k[1]}.${k[2]}`) * 1000;
-  return PLAIN_NUMBER.test(raw) && !/^-0(?:\.0*)?$/.test(raw) ? Number(raw) : null;
+  return PLAIN_NUMBER.test(raw) && significantDigits(raw) <= 17 && !/^-0(?:\.0*)?$/.test(raw) ? Number(raw) : null;
 }
 /** A number of that kind, within `min`..`max` where known. */
 const numberRule =
@@ -317,24 +319,33 @@ const numberRule =
   };
 const DYNAMICS_MODEL_IDS: ReadonlySet<string> = new Set(WING_DYNAMICS_MODELS.map((model) => model.id));
 /** Free text: any value is one but an empty one (its quoting is bulkValuePlaceable's). */
-const TEXT_LEAVES: ReadonlySet<string> = new Set(["name", "tags"]);
+/**
+ * A name the console surely takes: printable ASCII, at most the catalog's length (8 on a DCA or a
+ * mute group, 16 elsewhere: docs/wing-protocol, wing-param-catalog.ts). A longer one or another
+ * character (UTF-8 is counted in bytes, an emoji is 4) the console may truncate or refuse.
+ */
+const nameRule = (pathTemplate: string): ((raw: string) => boolean) => {
+  const name = /^\/(?:dca|mgrp)\//.test(pathTemplate) ? /^[\x20-\x7e]{1,8}$/ : /^[\x20-\x7e]{1,16}$/;
+  return (raw) => raw !== "''" && name.test(raw);
+};
 
 /**
- * What the console takes for a catalog parameter: a number of its kind in range (a level its `-oo`,
- * a frequency its `k` form), an integer in range (none without a range: `$actidx`), a listed name,
- * free text for a name.
+ * What the console takes for a catalog parameter: a number of its kind in range (a level its `-oo`),
+ * an integer in range (none without a range: `$actidx`), a listed name, a name within its length
+ * (nameRule); no `tags`.
  */
 function catalogValueRule(meta: WingParamMeta): (raw: string) => boolean {
   switch (meta.type) {
     case "float":
-      return numberRule(meta.unit === "Hz" ? "frequency" : meta.min === -144 ? "level" : "plain", meta.min, meta.max);
+      return numberRule(meta.min === -144 ? "level" : "plain", meta.min, meta.max);
     case "int":
       return meta.min === undefined || meta.max === undefined ? () => false : numberRule("index", meta.min, meta.max);
     case "enum":
       return (raw) => (meta.enumValues ?? []).includes(raw);
     case "string": {
       const [section, leaf] = meta.pathTemplate.split("/").slice(-2);
-      if (TEXT_LEAVES.has(leaf ?? "")) return (raw) => raw !== "" && raw !== "''";
+      if (leaf === "name") return nameRule(meta.pathTemplate);
+      // `tags` (free text, 80 bytes, quoted when it holds a comma): no form on record the console surely takes.
       // A gate or dyn slot's model: one of the 32 the console enumerates (wing-plugin-catalog.ts).
       if (leaf === "mdl" && (section === "gate" || section === "dyn")) return (raw) => DYNAMICS_MODEL_IDS.has(raw);
       // An envelope mode and the like: only the console knows which it takes.
@@ -366,24 +377,14 @@ const DUMP_TEXT_VALUES: ReadonlyMap<string, readonly string[]> = new Map<string,
   ["flt/mdl", ["TILT"]],
 ]);
 /**
- * Dump leaves the catalog does not list whose value is a number, by kind (the rest are names:
- * DUMP_TEXT_VALUES, or none the bridge can check), with the range where the repo knows it: the
- * input index 1..64 (docs/wing-protocol/05-node-tree/io-patch.md), the trim -18..18
- * (wing-autogain.ts), a PEQ band as an EQ band's. Leaves the catalog lists take its rule instead.
+ * Dump leaves the catalog does not list whose value is a number the bridge can check: only the
+ * switches, `0` or `1`. Leaves the catalog lists take its rule instead. Every other number (`trim`,
+ * `bal`, `dly`, `tapwid`, a PEQ band, a sidechain, the input index, which depends on the group) has
+ * no range on record: the console may refuse one, so none is sure (bench-test 5.1b).
  */
-const DUMP_NUMBER_RULES: ReadonlyMap<string, (raw: string) => boolean> = new Map<string, (raw: string) => boolean>([
-  ...["in/set/altsrc", "in/set/inv", "in/set/dlyon", "solosafe", "peq/on", "preins/on", "postins/on"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("flag")]),
-  ...["in/conn/in", "in/conn/altin"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("index", 1, 64)]),
-  ["in/set/trim", numberRule("plain", -18, 18)],
-  ...["1", "2", "3"].flatMap((band): [string, (raw: string) => boolean][] => [
-    [`peq/${band}g`, numberRule("plain", -15, 15)],
-    [`peq/${band}f`, numberRule("frequency", 20, 20_000)],
-    [`peq/${band}q`, numberRule("plain", 0.44, 10)],
-  ]),
-  ...["gatesc/f", "dynsc/f", "dynxo/f"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("frequency", 20, 20_000)]),
-  // No range known (bench-test 5.1b): a number as the console writes one.
-  ...["in/set/bal", "in/set/dly", "tapwid", "postins/w", "dynxo/depth", "dynxo/q", "gatesc/q", "dynsc/q"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("plain")]),
-]);
+const DUMP_NUMBER_RULES: ReadonlyMap<string, (raw: string) => boolean> = new Map(
+  ["in/set/altsrc", "in/set/inv", "in/set/dlyon", "solosafe", "peq/on", "preins/on", "postins/on"].map((leaf): [string, (raw: string) => boolean] => [leaf, numberRule("flag")]),
+);
 
 /**
  * What the console takes for each known leaf, by shape: a value it may refuse (`lvl=abc`, `mute=7`,
@@ -439,7 +440,8 @@ export const MAX_REMEMBERED_PATHS = 4096;
 /**
  * A bulk-set sent to a longer address, or naming a longer path (characters), is not judged: one
  * write nobody can place (the longest real path, `/ch/40/send/MX8/plink`, is 21). Nor is one whose
- * key has a longer segment (`$` x 13 000 + `send`), whose judging costs time on every key after it.
+ * address or key has a longer segment (`$` x 13 000 + `send`), whose judging costs time on every key
+ * after it.
  */
 export const MAX_JUDGED_PATH = 256;
 export const MAX_KEY_SEGMENT = 24;
@@ -674,8 +676,8 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
     const text = String(args[0]?.value);
     if (READ_ARGS.has(text)) return { kind: "read" };
     if (text.includes("=")) {
-      // Sent to an address too long to judge cheaply (MAX_JUDGED_PATH): one write nobody can place.
-      if (address.length > MAX_JUDGED_PATH) return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      // Sent to an address too long to judge cheaply (MAX_JUDGED_PATH, MAX_KEY_SEGMENT): one write nobody can place.
+      if (address.length > MAX_JUDGED_PATH || address.split("/").some((segment) => segment.length > MAX_KEY_SEGMENT)) return { kind: "write", paths: [address], bulk: true, unresolved: true };
       // A lone "a=b" written to a text parameter (a name) is its value: as a bulk-set it could only
       // reach a child of that leaf, which has none.
       // Not one whose key starts with "." (`..5.fdr=-90`): read as a bulk-set, that pops elsewhere.
@@ -702,7 +704,8 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
       // Split otherwise than the encoder writes it: refused whole, no pair judged.
       if (!placeable) return { kind: "write", paths: [address], bulk: true, unresolved: true };
       const judged = judgeBulk(address, resolved);
-      return { kind: "write", paths: judged.paths, bulk: true, unresolved: unresolved || !judged.placeable, alsoJudged: judged.alsoJudged };
+      // None judged (sent to a node no catalog or dump shows): the address itself, as logged and read back.
+      return { kind: "write", paths: judged.paths.length > 0 ? judged.paths : [address], bulk: true, unresolved: unresolved || !judged.placeable, alsoJudged: judged.alsoJudged };
     }
   }
   return { kind: "write", paths: [address], bulk: false, unresolved };

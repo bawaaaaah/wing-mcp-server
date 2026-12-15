@@ -395,8 +395,13 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   `/io/in/LCL/1 "name='x',g=20"`, `/mutegrp/1 "mute=1"`.
 - [ ] **Do (values):** on a scratch bus, main and matrix, set `dyn.mdl` (and on the bus `gate.mdl`, if
   it has one) to a few of the 32 models the repo lists for a channel (`wing-plugin-catalog.ts`), reading
-  the slot back each time; and on channel 40, `col=18`, `icon=999`, `in.set.bal=` its extremes, `dly=`
-  a large value, `tapwid=` 0 and 150, reading each back (does the console take, clamp or refuse it?).
+  the slot back each time; and on channel 40, `col=18`, `icon=999`, then out-of-range and in-range
+  values of the dump's numbers the catalog lacks: `in.set.trim`, `bal`, `dly` (`999999`), `tapwid`
+  (`999999`), `in.conn.in` (`64` with `grp=LCL` and `grp=OFF`), `peq.1g`/`1f`/`1q` (`1f=20k1`, `19k9`),
+  `gatesc.f`/`q`, `dynxo.depth`/`f`/`q`, `postins.w`, reading each back (does the console take, clamp
+  or refuse it?); and names past the catalog's length or not ASCII, each followed by `,mute=1`: channel
+  40 `name=` 20 characters, `name=Ab` and an emoji, DCA 8 `name=ABCDEFGHIJ`, mute group 8 the same, and
+  channel 40 `tags=#x`, `fdr=-2.9000000000000004` (truncated, refused, or taken, and the mute set?).
 - [ ] **Expect / write down:** for each, which pairs the console applied and to which node: name X
   ______; mute set by the second ______; one name `x,mute=1` or mute set ______; name `L'x` and mute set
   ______; channel 41 muted by the `/ch` one ______ (and which channel's mute changed) ______; channel 41
@@ -410,7 +415,8 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   `/ch/40`; unchanged: it went into `dyn`) ______; aux 7 muted ______; dumps captured (aux, bus, main, mtx, dca, fx, input,
   mute group, cfg) ______; models the bus / main / matrix `dyn` (and `gate`) took, of those tried
   ______; `col=18`, `icon=999` taken on this firmware (the catalog's 1..18 and 0..999 may be narrower
-  on some) ______; `bal`, `dly`, `tapwid` extremes taken / clamped / refused ______.
+  on some) ______; ranges of `trim`, `bal`, `dly`, `tapwid`, `in.conn.in` (per group), the PEQ, sidechain and
+  crossover leaves, `postins.w` (taken / clamped / refused past them) ______.
 - [ ] **Then:** put channels 39, 40, 41 and auxes 7, 8 back. The bridge refuses the first six while anything is
   restricted, and judges the next four as if the console read them either way (so it refuses them
   while channel 40 is safe); if the console reads them harmlessly, [bridge.md](bridge.md) A16 can say so
@@ -418,7 +424,11 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   leaves then listed for its kind in `wing-bridge-osc.ts` (KNOWN_LEAVES, KNOWN_BRANCHES) with a test
   that the two agree, as DUMP_LEAVES is for the channel. If a bus, main or matrix slot does not take
   every one of the 32 models, or `col`/`icon` are narrower, the bridge's value rules (VALUE_RULES)
-  must say so per kind; the ranges found for `bal`, `dly` and `tapwid` can replace "any number".
+  must say so per kind. The ranges found for the dump's numbers can make them sure (DUMP_NUMBER_RULES
+  takes none but the switches until then: a bulk-set with one of them reads every key after it from
+  every context the console may be in). If the console truncates an over-long name and keeps its
+  context, on every strip kind, the name rule (nameRule: printable ASCII within the catalog's 16, 8 on
+  a DCA or a mute group) can take longer ones; `tags` stays unsure until its form is known.
 
 ### 5.2 OSC app on B
 

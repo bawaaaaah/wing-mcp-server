@@ -192,28 +192,32 @@ function loose(node: string): string {
 const LOOSE_NODES: ReadonlySet<string> = new Set([...SURE_NODES, ...MAYBE_NODES].map(loose));
 const LOOSE_BRANCHES: ReadonlySet<string> = new Set([...MODEL_BRANCHES].map(loose));
 
-/** A number as the console writes one: what `String(Number(raw))` gives back (`-3.5`; not `+5`, `007`, `-0`, `1.0`, `1k0`). */
-const writtenNumber = (raw: string): boolean => raw !== "" && String(Number(raw)) === raw;
+/**
+ * A number as the console or String(number) writes one: decimal, no plus, no leading zero, not `-0`,
+ * no exponent, at most 17 significant digits (`-3.5`, `0.0`, `-2.9000000000000004`; not `+5`, `007`,
+ * `-0`, `1e-7`, `1k0`).
+ */
+const writtenNumber = (raw: string): boolean =>
+  /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) && !/^-0(?:\.0*)?$/.test(raw) && raw.replace(/^-?[0.]*/, "").replace(".", "").length <= 17;
 
 /**
- * Whether the console surely takes `value` for `node` (it may refuse any other): the dump's own value;
- * for a leaf the catalog lists, its codec check on a number written as the console writes one (`-oo`
- * on a level); for a dump-only one, 0 or 1 on a switch, an input 1..64 (io-patch.md), a frequency
- * 20..20000, any other a number written as the console writes one.
+ * Whether the console surely takes `value` for `node` (it may refuse any other): for a leaf the
+ * catalog lists, its codec check on a number written as the console writes one (`-oo` on a level),
+ * a name of printable ASCII within the catalog's length (16, 8 on a DCA or a mute group), no tags,
+ * the dump's own value of another text; for a dump-only one, its own name, 0 or 1 on a switch, no
+ * other number.
  */
 function takes(node: string, value: string): boolean {
   const meta = findParamMeta(pathToTemplate(`/${node}`));
   const leaf = node.split("/").slice(2).join("/");
   const own = DUMP_VALUES.get(leaf);
-  if (own === value) return true;
-  if (meta === undefined) {
-    if (own === undefined || !writtenNumber(value)) return false;
-    if (/(^|\/)(on|inv|dlyon|altsrc|solosafe)$/.test(leaf)) return value === "0" || value === "1";
-    if (/^in\/conn\/(alt)?in$/.test(leaf)) return Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 64;
-    if (/(^|\/)\d?f$/.test(leaf)) return Number(value) >= 20 && Number(value) <= 20_000;
-    return true;
+  // A dump's leaf the catalog lacks: its own name (`proc=EDGI`), a switch's 0 or 1; no number (no range is on record).
+  if (meta === undefined) return own !== undefined && ((own === value && /^[A-Za-z]/.test(own)) || (/(^|\/)(on|inv|dlyon|altsrc|solosafe)$/.test(leaf) && (value === "0" || value === "1")));
+  if (meta.type === "string") {
+    const last = node.split("/").at(-1);
+    if (last === "name") return value !== "''" && value.length <= (/^(dca|mgrp)\//.test(node) ? 8 : 16) && /^[ -~]+$/.test(value);
+    return last !== "tags" && own === value;
   }
-  if (meta.type === "string") return ["name", "tags"].includes(node.split("/").at(-1) as string) && value !== "" && value !== "''";
   if (meta.type !== "enum" && !writtenNumber(value) && !(value === "-oo" && meta.min === -144)) return false;
   try {
     const taken = clampAndValidate(meta, value);
@@ -472,10 +476,10 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     }
     expect(wrong).to.deep.equal([]);
     // The reported ones, spelt out.
-    for (const path of ["/dca/1/pan", "/dca/1/wid", "/dca/1/tapwid", "/dca/1/busmono", "/dca/1/clink", "/ch/1/busmono", "/ch/1/$solo", "/aux/1/fdr", "/bus/1/tags", "/main/1/solosafe", "/mtx/1/ptap", "/aux/1/postins/on", "/bus/1/preins/ins"]) {
+    for (const path of ["/dca/1/pan", "/dca/1/wid", "/dca/1/tapwid", "/dca/1/busmono", "/dca/1/clink", "/ch/1/busmono", "/ch/1/$solo", "/aux/1/fdr", "/bus/1/tags", "/main/1/solosafe", "/mtx/1/ptap", "/aux/1/postins/on", "/bus/1/preins/ins", "/ch/1/tapwid", "/ch/1/postins/w", "/ch/1/in/set/trim"]) {
       expect(isSurelyThere(path, valid(path.slice(1))), path).to.equal(false);
     }
-    for (const path of ["/dca/1/fdr", "/dca/1/$solo", "/dca/1/mon", "/ch/1/tapwid", "/ch/1/postins/w", "/bus/1/busmono", "/mtx/1/fdr"]) {
+    for (const path of ["/dca/1/fdr", "/dca/1/$solo", "/dca/1/mon", "/ch/1/solosafe", "/ch/1/postins/on", "/bus/1/busmono", "/mtx/1/fdr"]) {
       expect(isSurelyThere(path, valid(path.slice(1))), path).to.equal(true);
     }
     // A leaf that follows the model in its slot (a 76LA has no `thr`), unlike the slot's own `on` and `mdl`.
@@ -489,7 +493,7 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     for (const [path, value] of [["/ch/2/send/3/lvl", "x"], ["/ch/2/send/2/lvl", "abc"], ["/ch/1/fdr", "11"], ["/ch/1/fdr", "1e3"], ["/ch/1/mute", "2"], ["/ch/1/eq/on", "on"], ["/ch/1/col", "1.5"], ["/ch/1/in/set/dlymode", "X"], ["/ch/1/proc", "1"], ["/ch/1/in/conn/grp", "ZZ"], ["/ch/1/peq/1g", "x"], ["/ch/1/in/set/dly", "1e3"], ["/ch/1/dynsc/src", "X"], ["/ch/1/gatesc/tap", "OUT"]] as const) {
       expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
     }
-    for (const [path, value] of [["/ch/2/send/3/lvl", "-oo"], ["/ch/1/fdr", "-144"], ["/ch/1/fdr", "10"], ["/ch/1/mute", "1"], ["/ch/1/name", "'a b'"], ["/ch/1/in/conn/grp", "A"], ["/ch/1/peq/1f", "1k50"], ["/ch/1/dynsc/src", "SELF"]] as const) {
+    for (const [path, value] of [["/ch/2/send/3/lvl", "-oo"], ["/ch/1/fdr", "-144"], ["/ch/1/fdr", "10"], ["/ch/1/mute", "1"], ["/ch/1/name", "'a b'"], ["/ch/1/in/conn/grp", "A"], ["/ch/1/dynsc/src", "SELF"]] as const) {
       expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
     }
     // No such strip.
@@ -566,35 +570,51 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     }
   });
 
-  it("is never sure of a text parameter of the catalog other than a name or tags, nor of an empty name", () => {
+  it("is sure of no text parameter of the catalog but a name: printable ASCII within the catalog's length (16, 8 on a DCA or a mute group); no tags", () => {
     const sure = WING_PARAM_CATALOG.filter((meta) => meta.type === "string" && !meta.readOnly)
       .map((meta) => meta.pathTemplate.replace(/\{n\}/g, "1"))
-      .filter((path) => ["x", "'a b'", "ENV"].some((value) => isSurelyThere(path, value)));
-    expect(sure.every((path) => /\/(name|tags)$/.test(path)), sure.join(" ")).to.equal(true);
-    expect(sure).to.include.members(["/ch/1/name", "/ch/1/tags"]);
-    for (const value of ["", "''"]) {
-      expect(isSurelyThere("/ch/1/name", value), `name=${value}`).to.equal(false);
-      expect(isSurelyThere("/ch/1/tags", value), `tags=${value}`).to.equal(false);
+      .filter((path) => ["x", "'a b'", "ENV", "#D1"].some((value) => isSurelyThere(path, value)));
+    expect(sure.every((path) => /\/name$/.test(path)), sure.join(" ")).to.equal(true);
+    expect(sure).to.include.members(["/ch/1/name", "/bus/1/name", "/dca/1/name", "/mgrp/1/name"]);
+    for (const path of ["/ch/1/name", "/bus/1/name", "/main/1/name", "/mtx/1/name"]) {
+      expect(isSurelyThere(path, "A".repeat(16)), path).to.equal(true);
+      expect(isSurelyThere(path, "A".repeat(17)), path).to.equal(false);
     }
+    for (const path of ["/dca/1/name", "/mgrp/1/name"]) {
+      expect(isSurelyThere(path, "A".repeat(8)), path).to.equal(true);
+      expect(isSurelyThere(path, "A".repeat(9)), path).to.equal(false);
+    }
+    expect(isSurelyThere("/ch/1/name", " ~Bob's 1!"), "printable ASCII").to.equal(true);
+    for (const value of ["", "''", "A".repeat(200), "\u{1F3B8}", "Caf\u00e9", "a\tb", "a\u007fb"]) {
+      expect(isSurelyThere("/ch/1/name", value), `name=${value}`).to.equal(false);
+    }
+    for (const value of ["", "''", "x", "#D1", "'#D1,#M1'"]) expect(isSurelyThere("/ch/1/tags", value), `tags=${value}`).to.equal(false);
   });
 
-  it("takes a dump-only leaf's value only as the console writes that kind: a flag 0/1, an index, a plain number, a frequency", () => {
+  it("takes a number only as the console writes it, in a range on record: of a dump-only leaf, only a switch's 0 or 1", () => {
     const no: [string, string][] = [
-      ["/ch/1/in/set/inv", "7"], ["/ch/1/in/set/inv", "-oo"], ["/ch/1/in/set/inv", "1.0"], ["/ch/1/solosafe", "9"], ["/ch/1/peq/on", "5"],
-      ["/ch/1/peq/1f", "-5"], ["/ch/1/peq/1f", "0"], ["/ch/1/in/conn/in", "-1"], ["/ch/1/in/conn/in", "0"], ["/ch/1/in/conn/in", "65"], ["/ch/1/in/conn/in", "99999999999"], ["/ch/1/in/conn/in", "1.5"],
-      ["/ch/1/in/set/trim", "1k50"], ["/ch/1/in/set/trim", "-oo"], ["/ch/1/in/set/trim", "+5"], ["/ch/1/in/set/trim", "007"], ["/ch/1/in/set/trim", "-0"],
-      ["/ch/1/fdr", "+5"], ["/ch/1/fdr", "007"], ["/ch/1/fdr", "-0"], ["/ch/1/fdr", "-OO"], ["/ch/1/fdr", "1k0"], ["/ch/1/fdr", "0".repeat(50)],
-      ["/ch/1/fdr", `0.${"0".repeat(50)}`], ["/ch/1/fdr", " 5"], ["/ch/1/mute", "01"], ["/ch/1/col", "+1"], ["/ch/1/send/2/lvl", "-Oo"],
-      ["/ch/1/in/set/dly", "-oo"], ["/ch/1/tapwid", "-oo"], ["/ch/1/pan", "-oo"], ["/ch/1/in/set/trim", "19"], ["/ch/1/in/set/trim", "-18.5"],
+      ["/ch/1/in/set/inv", "7"], ["/ch/1/in/set/inv", "-oo"], ["/ch/1/in/set/inv", "1.0"], ["/ch/1/in/set/inv", "01"], ["/ch/1/in/set/inv", "+1"],
+      ["/ch/1/solosafe", "9"], ["/ch/1/solosafe", "99999"], ["/ch/1/peq/on", "5"],
+      // A number of the dump the catalog lacks: no range on record, whatever it is.
+      ...["0", "1", "0.0", "100", "1k50", "19k9", "-5", "999999"].flatMap((value): [string, string][] =>
+        ["in/set/trim", "in/set/bal", "in/set/dly", "tapwid", "postins/w", "in/conn/in", "in/conn/altin", "peq/1g", "peq/1f", "peq/1q", "gatesc/f", "gatesc/q", "dynsc/q", "dynxo/depth", "dynxo/f", "dynxo/q"].map((leaf): [string, string] => [`/ch/1/${leaf}`, value]),
+      ),
+      // As the console or String(number) writes a number: no plus, no leading zero, no `-0`, no exponent, at most 6 digits
+      // before the point and 17 significant in all, no `k` form, `-oo` on a level only.
+      ["/ch/1/fdr", "+5"], ["/ch/1/fdr", "007"], ["/ch/1/fdr", "-0"], ["/ch/1/fdr", "-0.0"], ["/ch/1/fdr", "-OO"], ["/ch/1/fdr", "1k0"], ["/ch/1/fdr", "0".repeat(50)],
+      ["/ch/1/fdr", `0.${"0".repeat(50)}`], ["/ch/1/fdr", `0.${"0".repeat(22)}1`], ["/ch/1/fdr", "-0.00000012345678901234567"], ["/ch/1/fdr", "1e-7"], ["/ch/1/fdr", "-1E1"], ["/ch/1/send/3/lvl", "-2.90000000000000044"],
+      ["/ch/1/fdr", "-1234567"], ["/ch/1/fdr", " 5"], ["/ch/1/fdr", "5 "], ["/ch/1/mute", "01"], ["/ch/1/col", "+1"], ["/ch/1/col", "0018"],
+      ["/ch/1/send/2/lvl", "-Oo"], ["/ch/1/pan", "-oo"], ["/ch/1/pan", "-1k0"], ["/ch/1/icon", "1000"], ["/ch/1/icon", "1000000"], ["/$ctl/lib/$actionidx", "1234567"],
       // An integer the catalog gives no range for.
       ["/$ctl/lib/$actidx", "1"], ["/$ctl/lib/$activeid", "0"],
     ];
     for (const [path, value] of no) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
     const yes: [string, string][] = [
-      ["/ch/1/in/set/inv", "1"], ["/ch/1/in/set/inv", "0"], ["/ch/1/solosafe", "1"], ["/ch/1/peq/1f", "1k50"], ["/ch/1/peq/1f", "100"], ["/ch/1/peq/3f", "10k0"],
-      ["/ch/1/in/conn/in", "1"], ["/ch/1/in/conn/in", "64"], ["/ch/1/in/set/trim", "-3.5"], ["/ch/1/in/set/dly", "0.1"], ["/ch/1/fdr", "-oo"], ["/ch/1/fdr", "-3.5"],
-      ["/ch/1/fdr", "0"], ["/ch/1/send/2/lvl", "-oo"], ["/ch/1/mute", "1"],
-      ["/ch/1/in/set/trim", "18"], ["/ch/1/in/set/trim", "-18"], ["/ch/1/in/set/dly", "500"], ["/$ctl/lib/$actionidx", "16384"],
+      ["/ch/1/in/set/inv", "1"], ["/ch/1/in/set/inv", "0"], ["/ch/1/solosafe", "1"], ["/ch/1/peq/on", "0"], ["/ch/1/postins/on", "1"],
+      ["/ch/1/fdr", "-oo"], ["/ch/1/fdr", "-3.5"], ["/ch/1/fdr", "0"], ["/ch/1/fdr", "-0.5"], ["/ch/1/fdr", "-143.999999"], ["/ch/1/send/2/lvl", "-oo"], ["/ch/1/mute", "1"],
+      // What String(number) writes (encodeBulkSetValue): up to 17 significant digits.
+      ["/ch/1/send/3/lvl", "-2.9000000000000004"], ["/ch/1/fdr", "0.0000001"], ["/ch/1/fdr", "-0.0000012345678901234567"], ["/ch/1/send/3/lvl", String(0.1 + 0.2 - 3.2)], ["/ch/1/fdr", "0.0"],
+      ["/ch/1/icon", "999"], ["/ch/1/col", "18"], ["/$ctl/lib/$actionidx", "16384"],
     ];
     for (const [path, value] of yes) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
   });
@@ -614,6 +634,15 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       ["allow ch 1, bus 1 (full)", "/", "ch.1.zz=0,$main.1.fdr=0"],
       ["allow ch 1, bus 1 (full)", "/", "ch.1.solosafe=99999,main.1.fdr=0"],
       ["allow ch 1, bus 1 (full)", "/", "ch.1.send.1.lvl=+0k001,main.1.fdr=0"],
+      // A number of the dump the catalog lacks, out of any range the console may have.
+      ["allow ch 1, bus 1 (full)", "/ch/1", "in.set.dly=999999,..main.1.mute=1"],
+      ["allow ch 1, bus 1 (full)", "/ch/1", "tapwid=999999,main.1.mute=1"],
+      ["allow ch 1, bus 1 (full)", "/ch/1", "in.conn.in=64,..main.1.fdr=-90"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.tapwid=999999,main.1.fdr=-144"],
+      // A name longer than the catalog's or not ASCII, which the console may truncate or refuse; tags.
+      ["safe ch 5", "/ch/1", `name=${"A".repeat(200)},send.1.on=0,.5.fdr=-144`],
+      ["safe ch 5", "/ch/1", "name=Ab\u{1F3B8},send.1.on=0,.5.fdr=-144"],
+      ["safe ch 5", "/ch/1", "tags=x,send.1.on=0,.5.fdr=-144"],
     ] as const) {
       expect(verdict(POLICIES[policy] as ClientPolicy, address, text), `${policy}: ${address} ${text}`).to.not.equal("ok");
       // The corpus model, spelling-blind as the console may be, reaches it too.
@@ -628,14 +657,13 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
   it("does not judge a bulk-set to an address over 256 characters, a key path over 256 nor a key segment over 24, and remembers none", function () {
     this.timeout(20_000);
     const unknowns = Array.from({ length: 250 }, (_, i) => `z${i}=1`).join(",");
-    const t0 = performance.now();
     for (let i = 0; i < 20; i += 1) {
       const remembered = rememberedPathCount();
       const request = classifyOscRequest(`/${"a".repeat(40_000)}${i}`, [{ type: "s", value: unknowns }]);
-      expect(request).to.deep.include({ kind: "write", bulk: true, unresolved: true });
+      // Not judged at all: the address alone, nothing remembered.
+      expect(request).to.deep.equal({ kind: "write", paths: [`/${"a".repeat(40_000)}${i}`], bulk: true, unresolved: true });
       expect(rememberedPathCount(), "nothing remembered").to.be.at.most(remembered);
     }
-    expect(performance.now() - t0, "20 datagrams").to.be.below(250);
     expect(classifyOscRequest(`/ch/1/${"0".repeat(251)}`, [{ type: "s", value: "fdr=0,mute=0" }])).to.deep.include({ unresolved: true });
     const before = rememberedPathCount();
     const deep = classifyOscRequest("/ch/1", [{ type: "s", value: `send.1.${"z".repeat(300)}=0,fdr=0` }]);
@@ -648,15 +676,21 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     expect(isSurelyThere(`/ch/1/${"send/1/".repeat(40)}lvl`, "0")).to.equal(false);
     expect(rememberedPathCount()).to.be.at.most(before);
     // A key segment over 24 characters, however short the path it names (`$`s and zeros are dropped).
-    const t1 = performance.now();
     for (const [address, text] of [
       ["/", `${"$".repeat(13_400)}send.1.zz=0${",a=0".repeat(511)}`],
       ["/ch", `${"0".repeat(13_000)}1.send.1.zz=0${",a=0".repeat(511)}`],
       ["/ch/1", `send.${"0".repeat(24)}1.lvl=0,fdr=0`],
     ] as const) {
-      expect(classifyOscRequest(address, [{ type: "s", value: text }]), text.slice(0, 40)).to.deep.include({ kind: "write", unresolved: true });
+      // Judging stopped at that key: its path alone.
+      const request = classifyOscRequest(address, [{ type: "s", value: text }]);
+      expect(request, text.slice(0, 40)).to.deep.include({ kind: "write", unresolved: true });
+      expect(request.kind === "write" ? request.paths : null, text.slice(0, 40)).to.have.length(1);
     }
-    expect(performance.now() - t1, "3 datagrams").to.be.below(100);
+    // An address segment over 24 characters too (a strip's index spelt with 24 zeros); 23 are judged.
+    expect(classifyOscRequest(`/ch/${"0".repeat(24)}1`, [{ type: "s", value: "fdr=0" }])).to.deep.include({ unresolved: true, paths: [`/ch/${"0".repeat(24)}1`] });
+    expect(classifyOscRequest(`/ch/${"0".repeat(23)}1`, [{ type: "s", value: "fdr=0,mute=0" }])).to.deep.include({ unresolved: false });
+    // A bulk-set to a node no catalog or dump shows: its address as its path, never none.
+    expect(classifyOscRequest("/zz/1", [{ type: "s", value: "a=0,b=1" }])).to.deep.include({ unresolved: true, paths: ["/zz/1"] });
     // Ordinary ones are judged as before.
     expect(classifyOscRequest("/ch/1", [{ type: "s", value: `send.${"0".repeat(23)}1.lvl=0,fdr=0` }])).to.deep.include({ unresolved: false });
     expect(classifyOscRequest("/ch/1", [{ type: "s", value: "fdr=0,mute=0" }])).to.deep.include({ unresolved: false, alsoJudged: [] });

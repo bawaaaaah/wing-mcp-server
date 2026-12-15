@@ -166,14 +166,18 @@ kind for another, so an aux's `fdr`, a DCA's `pan` or a bus's inserts are not su
 `busmono`. Model: a processing slot holding a `mdl` (`dyn`, `gate`, `eq`, `flt`) has the leaves of the
 model loaded in it (a 76LA in `dyn` has `in`/`out` and no `thr`, a DEQ2 `1-thr`, an LA-2A no `gain`),
 so only its `on` and `mdl` are sure, whatever the catalog or a dump lists. Value: a number written as
-the console writes one (a minus but no plus, no leading zero, not `-0`, at most 6 digits on either side
-of the point: not `+5`, `007` or 50 zeros), in the catalog's range, `-oo` (lower case) for a level
-only and the `k` form (`1k50`) for a frequency only; an integer in range where it wants one (none
-without a range); for a dump's leaves the catalog lacks, `0`/`1` for a switch (`solosafe`, `inv`,
-`peq.on`, an insert's `on`), an input 1..64, the trim -18..18, a PEQ band as an EQ band, a frequency
-20..20000, any other a number as above; a listed name (an enum's, a dynamics model of the 32, an I/O
-group, a value a captured dump holds); text that is not empty for `name` and `tags` only. Anything
-else may be refused by the console (`send.3.lvl=x`, `solosafe=9`). It must
+the console or `String(number)` writes one (a minus but no plus, no leading zero, not `-0`, no exponent,
+at most 6 digits before the point and 17 significant digits: `-2.9000000000000004` yes; not `+5`, `007`,
+`1e-7` or 50 zeros, nor the `k` form `1k50`), in the catalog's range, `-oo`
+(lower case) for a level only; an integer in range where it wants one (none without a range); for a
+dump's leaves the catalog lacks, only `0`/`1` for a switch (`solosafe`, `inv`, `peq.on`, an insert's
+`on`): no other number there has a range on record (`trim`, `bal`, `dly`, `tapwid`, a PEQ band, a
+sidechain, the input index, which depends on the group), so none is sure until bench-test 5.1b
+measures them; a listed name (an enum's, a dynamics model of the 32, an I/O group, a value a
+captured dump holds); a `name` of printable ASCII within the catalog's length (16 characters, 8 on
+a DCA or a mute group: a longer one, or UTF-8 counted in bytes, the console may truncate or refuse);
+no other text, `tags` included. Anything else may be
+refused by the console (`send.3.lvl=x`, `solosafe=9`, `in.set.dly=999999`). It must
 also have its index in range, and every segment of its key spelt as the console writes it (not
 `Send`, `send.02`, `$send` nor `send.mx1`: whether the console reads those as `send.2` is not known).
 After any other pair (`ch.1.zz=0`, `dca.2.pan=0`, `ch.1.dyn.thr=0`, `send.3.lvl=x`), the console may
