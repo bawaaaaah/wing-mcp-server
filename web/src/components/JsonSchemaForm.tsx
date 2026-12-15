@@ -1,4 +1,4 @@
-import { useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 
 interface JsonSchemaProperty {
   type?: string;
@@ -20,6 +20,8 @@ interface JsonSchemaFormProps {
   schema: { properties?: Record<string, JsonSchemaProperty> } | undefined;
   value: unknown;
   onSubmit: (value: Record<string, unknown>) => void;
+  /** Every edit: the whole form's value after it (a page holding the draft across remounts). */
+  onChange?: (value: Record<string, unknown>) => void;
   hints?: JsonSchemaFieldHints;
 }
 
@@ -65,11 +67,20 @@ function coerceEnumValue(propSchema: JsonSchemaProperty, raw: string): string | 
  * boolean/enum, at most one level of nested object). Intentionally not a full
  * JSON Schema form library — good enough for a handful of plugin config fields.
  */
-export function JsonSchemaForm({ schema, value, onSubmit, hints }: JsonSchemaFormProps): JSX.Element {
+export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints }: JsonSchemaFormProps): JSX.Element {
   const [state, setState] = useState<FormObject>(() => {
     const initial = cloneValue(value);
     return isFormObject(initial) ? initial : {};
   });
+  // Edits only: the value the form starts from is the caller's own.
+  const initialState = useRef(state);
+  const latestOnChange = useRef(onChange);
+  useEffect(() => {
+    latestOnChange.current = onChange;
+  });
+  useEffect(() => {
+    if (state !== initialState.current) latestOnChange.current?.(state);
+  }, [state]);
 
   const properties: Record<string, JsonSchemaProperty> = schema?.properties ?? {};
 

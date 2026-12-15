@@ -26,9 +26,16 @@ export const WING_TABS: readonly [WingTabId, string][] = WING_TAB_IDS.map((id) =
 /** The mark a tab's label carries while it holds unsaved edits ("Sync •"). */
 export const UNSAVED_MARK = " \u2022";
 
-/** WING_TABS as the strip shows them: the Sync tab marked while it holds a draft not saved. */
-export function wingTabsShown(syncDraftPending: boolean): readonly [WingTabId, string][] {
-  return syncDraftPending ? WING_TABS.map(([id, label]) => [id, id === "sync" ? `${label}${UNSAVED_MARK}` : label]) : WING_TABS;
+/** What a screen reader says for a tab marked with UNSAVED_MARK ("Sync, unsaved changes"). */
+export const UNSAVED_SPOKEN = ", unsaved changes";
+
+/**
+ * WING_TABS as the strip shows them: each tab in `unsaved` (holding a draft not saved: Sync, Config)
+ * marked "Sync •", with an accessible name that says it in words ("Sync, unsaved changes").
+ */
+export function wingTabsShown(unsaved: ReadonlySet<WingTabId>): readonly (readonly [WingTabId, string, string?])[] {
+  if (unsaved.size === 0) return WING_TABS;
+  return WING_TABS.map(([id, label]) => (unsaved.has(id) ? [id, `${label}${UNSAVED_MARK}`, `${label}${UNSAVED_SPOKEN}`] : [id, label]));
 }
 
 /** The tab shown when the address names none. */

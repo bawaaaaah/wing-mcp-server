@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { App } from "./App.js";
+import { DataRouterPresent } from "./components/LeaveGuard.js";
 import "./styles.css";
 
 const queryClient = new QueryClient();
@@ -18,7 +19,9 @@ if (!container) {
 createRoot(container).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <DataRouterPresent.Provider value={true}>
+        <RouterProvider router={router} />
+      </DataRouterPresent.Provider>
     </QueryClientProvider>
   </StrictMode>,
 );

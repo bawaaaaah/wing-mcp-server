@@ -3,7 +3,9 @@ import { Link, useLocation } from "react-router-dom";
 import { usePlugins, useShowMode } from "../api/queries.js";
 import { useLiveControlConnection, useLiveStatus } from "../api/useLive.js";
 import { signOut } from "../auth/passkeys.js";
-import { ConfirmProvider } from "./ConfirmDialog.js";
+import { ConfirmProvider, useConfirm } from "./ConfirmDialog.js";
+import { LEAVE_DIALOG_LABELS } from "./LeaveGuard.js";
+import { confirmLeaving, unsavedEdits } from "./unsaved.js";
 import { useReloadWhenConsoleReturns } from "./ConsoleOffline.js";
 
 const PAGE_TITLES: Record<string, string> = {
@@ -124,6 +126,36 @@ function ShowModeBadge(): JSX.Element | null {
 }
 
 /**
+ * "Sign out": with unsaved edits (a Sync or Config draft, the patch table), asks first in the app's
+ * leave dialog. Stay keeps the session and the edits (nothing is sent, the token stays); Leave signs
+ * out, the browser's own leave prompt not asked again (confirmLeaving), so the page goes once the
+ * token is dropped. Without unsaved edits, it signs out at once.
+ */
+function SignOutButton(): JSX.Element {
+  const confirm = useConfirm();
+  async function onSignOut(): Promise<void> {
+    const unsaved = unsavedEdits();
+    if (unsaved.length > 0) {
+      const leave = await confirm({
+        title: "Sign out with unsaved changes?",
+        message: <p>{`Not saved: ${unsaved.join(", ")}. Signing out loses them. Stay to save them first.`}</p>,
+        ...LEAVE_DIALOG_LABELS,
+        confirmLabel: "Sign out",
+        danger: true,
+      });
+      if (!leave) return;
+    }
+    confirmLeaving();
+    await signOut();
+  }
+  return (
+    <button type="button" className="layout__sign-out" onClick={() => void onSignOut()}>
+      Sign out
+    </button>
+  );
+}
+
+/**
  * Publishes the sticky header's height as `--header-height`, so things that stick below it (the EQ
  * curve on a phone) know where to stop — the header wraps to two lines on narrow screens.
  */
@@ -177,9 +209,7 @@ export function Layout({ children }: { children: ReactNode }): JSX.Element {
           <div className="layout__status">
             <ShowModeBadge />
             <ConnectionPill />
-            <button type="button" className="layout__sign-out" onClick={() => void signOut()}>
-              Sign out
-            </button>
+            <SignOutButton />
           </div>
         </div>
       </header>

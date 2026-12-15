@@ -1,5 +1,5 @@
-import { useContext, useEffect, useRef, type JSX, type ReactNode } from "react";
-import { UNSAFE_DataRouterContext, useBlocker, type Location } from "react-router-dom";
+import { createContext, useContext, useEffect, useRef, type JSX, type ReactNode } from "react";
+import { useBlocker, type Location } from "react-router-dom";
 import { useConfirm } from "./ConfirmDialog.js";
 
 /** Whether going from `current` to `next` leaves the page (another path), not only its tab or query. */
@@ -15,13 +15,22 @@ interface LeaveGuardProps {
 }
 
 /**
+ * True under the app's data router (createBrowserRouter, see main.tsx), which provides it: useBlocker
+ * throws under any other router (a test's MemoryRouter). Our own flag, not React Router's
+ * UNSAFE_DataRouterContext, which is not a supported API and may change in any release.
+ */
+export const DataRouterPresent = createContext(false);
+
+/** The leave dialog's buttons: Stay keeps the page and its edits, Leave goes. */
+export const LEAVE_DIALOG_LABELS = { confirmLabel: "Leave", cancelLabel: "Stay" } as const;
+
+/**
  * Asks before an in-app navigation (a menu link, Back) leaves the page while `when` holds; the
  * browser's own exits (reload, close) are a beforeunload's job. Only under a data router (the app's
- * createBrowserRouter): elsewhere (a test's MemoryRouter) it does nothing.
+ * createBrowserRouter, which sets DataRouterPresent): elsewhere it does nothing.
  */
 export function LeaveGuard(props: LeaveGuardProps): JSX.Element | null {
-  const dataRouter = useContext(UNSAFE_DataRouterContext);
-  return dataRouter ? <Blocker {...props} /> : null;
+  return useContext(DataRouterPresent) ? <Blocker {...props} /> : null;
 }
 
 function Blocker({ when, title, message }: LeaveGuardProps): null {
@@ -35,7 +44,7 @@ function Blocker({ when, title, message }: LeaveGuardProps): null {
     if (blocker.state !== "blocked") return;
     let current = true;
     const { confirm: ask, title: askTitle, message: askMessage } = latest.current;
-    void ask({ title: askTitle, message: askMessage, confirmLabel: "Leave", danger: true }).then((leave) => {
+    void ask({ title: askTitle, message: askMessage, ...LEAVE_DIALOG_LABELS, danger: true }).then((leave) => {
       if (!current) return;
       const pending = latest.current.blocker;
       if (pending.state !== "blocked") return;

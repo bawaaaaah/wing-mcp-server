@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
+import { useUnsavedWarning } from "../components/unsaved.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { useLinkStatus, usePluginConfig, useUpdateConfig, type PluginConfig } from "../api/queries.js";
 
@@ -428,12 +429,7 @@ export function WingPatchTab(): JSX.Element {
     }
   }, [models, rows, tidied]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent): void => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useUnsavedWarning(dirty, "Patch");
 
   if (config.isError) return <p className="error">Could not read the configuration: {(config.error as Error).message}</p>;
   if (config.isLoading || rows === null) return <p role="status">Loading patch...</p>;

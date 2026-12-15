@@ -1,7 +1,8 @@
 import { useEffect, useRef, type JSX, type KeyboardEvent } from "react";
 
 interface TabListProps<T extends string> {
-  tabs: readonly (readonly [T, string])[];
+  /** [id, text shown, accessible name when it differs from the text (a mark such as "Sync •")]. */
+  tabs: readonly (readonly [T, string, string?])[];
   value: T;
   onChange: (next: T) => void;
   className?: string;
@@ -54,7 +55,7 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
 
   return (
     <div className={className} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
-      {tabs.map(([id, text], i) => (
+      {tabs.map(([id, text, spoken], i) => (
         <button
           key={id}
           ref={(el) => {
@@ -65,6 +66,7 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
           id={idBase ? `${idBase}-tab-${id}` : undefined}
           aria-controls={idBase && id === value ? `${idBase}-panel` : undefined}
           aria-selected={id === value}
+          aria-label={spoken}
           tabIndex={id === value ? 0 : -1}
           className={id === value ? "tabs__button tabs__button--active" : "tabs__button"}
           onClick={() => onChange(id)}

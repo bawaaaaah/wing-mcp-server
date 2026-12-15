@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type JSX, type SetStateAction } from "react";
+import { useUnsavedWarning } from "../components/unsaved.js";
 import {
   useCachedWingSync,
   useLatestSyncConfig,
@@ -152,12 +153,7 @@ export function useSyncEdits(): SyncEditsHolder {
   const [editsFrom, setEditsFrom] = useState<WingSyncConfig | null>(null);
   const saved = useCachedWingSync()?.config;
   const dirty = syncDraftPending(edits, saved, editsFrom);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent): void => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useUnsavedWarning(dirty, "Sync settings");
   return { edits, setEdits, editsFrom, setEditsFrom, dirty };
 }
 

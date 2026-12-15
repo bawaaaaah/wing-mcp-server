@@ -13,3 +13,15 @@ describe("Config tab hints", () => {
     expect(CONFIG_HINTS.bridgeNativePort?.help).to.match(/2222/);
   });
 });
+
+describe("Config tab draft", () => {
+  it("is pending only while the edits differ from the saved config", async () => {
+    const { configDraftPending } = await loadDashboard<{ configDraftPending: (draft: Record<string, unknown> | null, saved: unknown) => boolean }>("pages/WingPage.js");
+    const saved = { host: "10.0.0.1", showMode: false, bridgeSafes: { ch: [1] } };
+    expect(configDraftPending(null, saved)).to.equal(false);
+    expect(configDraftPending({ ...saved }, saved)).to.equal(false);
+    expect(configDraftPending({ ...saved, showMode: true }, saved), "a toggle").to.equal(true);
+    expect(configDraftPending({ ...saved, bridgeSafes: { ch: [1, 2] } }, saved)).to.equal(true);
+    expect(configDraftPending({ ...saved, showMode: true }, undefined), "saved config not loaded").to.equal(false);
+  });
+});

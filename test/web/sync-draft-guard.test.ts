@@ -22,11 +22,25 @@ describe("Sync draft held by the Wing page", () => {
     expect(syncDraftPending({ ...saved }, undefined, null)).to.equal(true);
   });
 
-  it("marks the Sync tab while a draft is pending, and only it", () => {
-    expect(wingTabsShown(false)).to.deep.equal(WING_TABS);
-    const shown = wingTabsShown(true);
-    expect(shown.find(([id]) => id === "sync")?.[1]).to.equal(`Sync${UNSAVED_MARK}`);
+  it("marks the tabs holding a draft, and only them, saying it in words to a screen reader", () => {
+    expect(wingTabsShown(new Set())).to.deep.equal(WING_TABS);
+    const shown = wingTabsShown(new Set(["sync"]));
+    expect(shown.find(([id]) => id === "sync")).to.deep.equal(["sync", `Sync${UNSAVED_MARK}`, "Sync, unsaved changes"]);
     expect(shown.filter(([id]) => id !== "sync")).to.deep.equal(WING_TABS.filter(([id]) => id !== "sync"));
+    const both = wingTabsShown(new Set(["sync", "config"]));
+    expect(both.find(([id]) => id === "config")).to.deep.equal(["config", `Config${UNSAVED_MARK}`, "Config, unsaved changes"]);
+  });
+
+  it("names the marked tab in words in the strip (aria-label)", async () => {
+    const { TabList } = await loadDashboard<{ TabList: unknown }>("components/TabList.js");
+    const html = await renderDashboard(TabList, { tabs: wingTabsShown(new Set(["sync"])), value: "mixer", onChange: () => undefined, label: "Wing sections" });
+    expect(html).to.match(/aria-label="Sync, unsaved changes"[^>]*>Sync •</);
+    expect(html).to.not.match(/aria-label="Mixer/);
+  });
+
+  it("offers Stay and Leave in the leave dialog", async () => {
+    const { LEAVE_DIALOG_LABELS } = await loadDashboard<{ LEAVE_DIALOG_LABELS: object }>("components/LeaveGuard.js");
+    expect(LEAVE_DIALOG_LABELS).to.deep.equal({ confirmLabel: "Leave", cancelLabel: "Stay" });
   });
 
   it("asks before leaving the page, not before another tab of it", async () => {

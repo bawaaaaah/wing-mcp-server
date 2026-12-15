@@ -43,7 +43,8 @@ import { useSyncEdits, WingSyncTab } from "./WingSyncTab.js";
 import { WingIdentityTab } from "./WingIdentityTab.js";
 import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
-import { canonicalWingSearch, DEFAULT_WING_TAB, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
+import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
+import { useUnsavedWarning } from "../components/unsaved.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 
 type Tab = WingTabId;
@@ -144,8 +145,16 @@ export function WingPage(): JSX.Element {
     const canonical = canonicalWingSearch(search);
     if (canonical !== (search === "" ? "" : `?${search}`)) setParams(new URLSearchParams(canonical), { replace: true });
   }, [search, setParams]);
-  // Held here, not in the tab: unsaved Sync edits survive a look at another tab.
+  // Held here, not in the tab: unsaved Sync and Config edits survive a look at another tab.
   const syncEdits = useSyncEdits();
+  const configEdits = useConfigEdits();
+  const unsaved = useMemo(() => {
+    const tabs = new Set<WingTabId>();
+    if (syncEdits.dirty === true) tabs.add("sync");
+    if (configEdits.dirty) tabs.add("config");
+    return tabs;
+  }, [syncEdits.dirty, configEdits.dirty]);
+  const unsavedNames = [...unsaved].map((id) => WING_TAB_LABELS[id]).join(" and ");
   // A top tab change starts that tab fresh: the mixer's section and the selected strip belong to the
   // tab they were picked in, so they leave the URL with it.
   function setTab(next: Tab): void {
@@ -172,16 +181,21 @@ export function WingPage(): JSX.Element {
       </div>
       <ConsoleOfflineBanner />
       <LeaveGuard
-        when={syncEdits.dirty === true}
-        title="Leave with unsaved Sync settings?"
-        message={<p>The changes made on the Sync tab are not saved: leaving the Wing page loses them. Stay to save them first.</p>}
+        when={unsaved.size > 0}
+        title={`Leave with unsaved ${unsavedNames} settings?`}
+        message={
+          <p>
+            The changes made on the {unsavedNames} {unsaved.size > 1 ? "tabs are" : "tab are"} not saved: leaving the Wing page loses them. Stay to
+            save them first.
+          </p>
+        }
       />
-      <TabList tabs={wingTabsShown(syncEdits.dirty === true)} value={tab} onChange={setTab} label="Wing sections" idBase="wing" />
+      <TabList tabs={wingTabsShown(unsaved)} value={tab} onChange={setTab} label="Wing sections" idBase="wing" />
 
       <div {...tabPanelProps("wing", tab)}>
       {tab === "mixer" && <WingMixerTab />}
       {tab === "identity" && <WingIdentityTab />}
-      {tab === "config" && <WingConfigTab />}
+      {tab === "config" && <WingConfigTab held={configEdits} />}
       {tab === "meters" && <WingMetersTab />}
       {tab === "autoeq" && <WingAutoEqTab />}
       {tab === "scenes" && <WingScenesTab />}
@@ -201,25 +215,49 @@ function changedTopLevelFields(base: unknown, next: Record<string, unknown>): Re
   return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
 }
 
-function WingConfigTab() {
+/** The Config tab's edits not saved yet, held by the Wing page (see useConfigEdits). */
+export interface ConfigEditsHolder {
+  /** The whole form as edited (null: nothing edited since it was saved or opened). */
+  draft: Record<string, unknown> | null;
+  setDraft: (draft: Record<string, unknown> | null) => void;
+  /** The draft differs from the saved config. */
+  dirty: boolean;
+}
+
+/** Whether the Config form's `draft` differs from the `saved` config (only the fields it holds). */
+export function configDraftPending(draft: Record<string, unknown> | null, saved: unknown): boolean {
+  return draft !== null && saved !== undefined && Object.keys(changedTopLevelFields(saved, draft)).length > 0;
+}
+
+/**
+ * The Config tab's unsaved edits, held by the Wing page as the Sync tab's are: they survive a look at
+ * another tab, mark the tab ("Config •"), and leaving the page (in the app, reload, close, Sign out)
+ * asks first. Saving clears them; toggles are not saved at once, since some (show mode, the host,
+ * the bridge) act on a running show and the form saves them together, once reviewed.
+ */
+export function useConfigEdits(): ConfigEditsHolder {
+  const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
+  const saved = usePluginConfig("wing").data?.config;
+  const dirty = configDraftPending(draft, saved);
+  useUnsavedWarning(dirty, "Config settings");
+  return { draft, setDraft, dirty };
+}
+
+function WingConfigTab({ held }: { held: ConfigEditsHolder }) {
   const configQuery = usePluginConfig("wing");
   const updateConfig = useUpdateConfig("wing");
   const discover = useWingDiscover();
+  const { draft, setDraft } = held;
 
-  // Picking a discovered console overrides just the `host` field of whatever the form would
-  // otherwise show. Bumping `formKey` remounts JsonSchemaForm so its internal state (initialized
-  // once from `value` on mount) picks up the override, without needing to touch that component.
-  const [hostOverride, setHostOverride] = useState<string | null>(null);
+  // Picking a discovered console sets just the `host` field of the draft. Bumping `formKey` remounts
+  // JsonSchemaForm so its internal state (initialized once from `value` on mount) picks it up.
   const [formKey, setFormKey] = useState(0);
 
   if (configQuery.isLoading) return <p>Loading config...</p>;
   if (configQuery.isError) return <p className="error">{(configQuery.error as Error).message}</p>;
   if (!configQuery.data) return null;
 
-  const formValue =
-    hostOverride !== null
-      ? { ...(configQuery.data.config as Record<string, unknown>), host: hostOverride }
-      : configQuery.data.config;
+  const formValue = draft ?? configQuery.data.config;
 
   return (
     <section className="card">
@@ -238,7 +276,7 @@ function WingConfigTab() {
                 <button
                   type="button"
                   onClick={() => {
-                    setHostOverride(result.ip);
+                    setDraft({ ...((draft ?? configQuery.data?.config ?? {}) as Record<string, unknown>), host: result.ip });
                     setFormKey((key) => key + 1);
                   }}
                 >
@@ -255,6 +293,7 @@ function WingConfigTab() {
         schema={configQuery.data.schema}
         value={formValue}
         hints={CONFIG_HINTS}
+        onChange={setDraft}
         onSubmit={(value) => {
           void (async () => {
             // Only what was edited here goes out, laid over the config as it is *now*: the form's
@@ -264,8 +303,8 @@ function WingConfigTab() {
             const edited = changedTopLevelFields(configQuery.data.config, value);
             const fresh = await configQuery.refetch();
             const latest = (fresh.data?.config ?? configQuery.data.config) as Record<string, unknown>;
-            updateConfig.mutate({ ...latest, ...edited });
-            setHostOverride(null);
+            // Saved: the draft is over (the form keeps showing what was saved).
+            updateConfig.mutate({ ...latest, ...edited }, { onSuccess: () => setDraft(null) });
           })();
         }}
       />
