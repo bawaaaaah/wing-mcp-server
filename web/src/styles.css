@@ -5031,6 +5031,11 @@ label.json-schema-form__field--checkbox {
   overflow-wrap: anywhere;
 }
 
+/* The Config bar's line saying why Save is held (a live region, empty otherwise): a line of its own once it says it. */
+.config-actions__checking:not(:empty) {
+  display: block;
+}
+
 /* Why the Saves are held while a sign-in is checked: a line of its own under the summary, nothing while empty. */
 .sync-bar__checking:not(:empty) {
   display: block;

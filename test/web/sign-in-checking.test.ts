@@ -62,6 +62,24 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
     patchDraftStore.discard();
   });
 
+  /**
+   * The live region that says why a Save is held: mounted (empty) before the check starts, so the line
+   * is read out when it appears. Returns a check, once the Save is held, that the same region says it
+   * and that the Save names it (aria-describedby): a press on a Save that does nothing says why.
+   */
+  function heldLine(m: Mounted): (save: FakeElement) => void {
+    const regions = m.container.querySelectorAll(".sign-in-checking");
+    expect(regions, "the live region, mounted before").to.have.length(1);
+    const region = regions[0] as FakeElement;
+    expect(region.getAttribute("role")).to.equal("status");
+    expect(region.textContent, "empty until the check").to.equal("");
+    return (save) => {
+      expect(region.isConnected, "the same region").to.equal(true);
+      expect(region.textContent).to.include("Checking the sign-in…");
+      expect(save.getAttribute("aria-describedby"), "the Save names it").to.equal(region.id);
+    };
+  }
+
   /** Another tab stores session-2 (the same passkey): checked, its answer held until confirmCheck(). */
   function anotherTabSignsIn(): void {
     tokens.setToken("session-2", "passkey:alice");
@@ -170,9 +188,11 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       mounted = p;
       const port = p.container.querySelectorAll("input").find((e) => e.id.endsWith("-meterUdpPort")) as FakeElement;
       await p.type(port, "14136");
+      const said = heldLine(p);
       await p.act(() => anotherTabSignsIn());
       expect(p.container.textContent).to.include("Checking the sign-in…");
       expect((p.byText("Save")[0] as FakeElement).getAttribute("aria-disabled")).to.equal("true");
+      said(p.byText("Save")[0] as FakeElement);
       const submit = async () =>
         p.act(async () => {
           const form = p.container.querySelector("form") as FakeElement;
@@ -235,9 +255,11 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       const p = await mountPage(ToolsPage, {}, { seed: [[["tools"], catalogue]], answer: () => ({ ok: true }) });
       mounted = p;
       await p.click(p.byText("Read only").find((e) => e.tagName === "BUTTON") as FakeElement);
+      const said = heldLine(p);
       await p.act(() => anotherTabSignsIn());
       const save = p.byText("Save").find((e) => e.tagName === "BUTTON") as FakeElement;
       expect(save.getAttribute("aria-disabled")).to.equal("true");
+      said(save);
       expect(p.container.textContent).to.include("Checking the sign-in…");
       await p.click(save, 30);
       expect(p.requests.filter((r) => r.method !== "GET"), "nothing sent").to.have.length(0);
@@ -262,9 +284,11 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       mounted = p;
       const host = p.container.querySelectorAll("input").find((e) => e.getAttribute("data-sync-field") === "host") as FakeElement;
       await p.type(host, "10.0.0.3");
+      const said = heldLine(p);
       await p.act(() => anotherTabSignsIn());
       const save = p.byText("Save changes").find((e) => e.tagName === "BUTTON") as FakeElement;
       expect(save.getAttribute("aria-disabled")).to.equal("true");
+      said(save);
       expect(p.container.textContent).to.include("Checking the sign-in…");
       await p.click(save, 30);
       expect(p.requests.filter((r) => r.method === "PUT"), "nothing sent").to.have.length(0);
@@ -273,7 +297,8 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
         await judged;
       });
       expect(p.container.textContent).to.not.include("Checking the sign-in…");
-      await p.click(p.byText("Save changes").find((e) => e.tagName === "BUTTON") as FakeElement, 30);
+      // Past the Save's own focus step (30 ms after it is answered).
+      await p.click(p.byText("Save changes").find((e) => e.tagName === "BUTTON") as FakeElement, 80);
       expect(p.requests.filter((r) => r.method === "PUT"), "sent once confirmed").to.have.length(1);
     });
   });

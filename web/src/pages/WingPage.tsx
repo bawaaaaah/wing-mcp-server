@@ -49,8 +49,8 @@ import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
-import { SIGN_IN_CHECKING, signInUnconfirmed } from "../auth/draft-owner.js";
-import { useSignInUnconfirmed } from "../auth/OwnerScoped.js";
+import { signInUnconfirmed } from "../auth/draft-owner.js";
+import { SignInCheckingStatus, useSignInUnconfirmed } from "../auth/OwnerScoped.js";
 import { discardWingDrafts, patchDraftStore } from "./patch-draft.js";
 import {
   configConflicts,
@@ -652,10 +652,11 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
             <p className="card-hint">No unsaved changes.</p>
           )}
         </div>
-        {checkingSignIn && held.dirty && !isSaving && <p className="card-hint config-actions__checking">{SIGN_IN_CHECKING}</p>}
+        {/* Mounted all along (a live region): read out when Save is held, and named by it. */}
+        <SignInCheckingStatus id={`${formId}-checking`} shown={checkingSignIn && held.dirty && !isSaving} className="card-hint config-actions__checking" />
         <div className="config-actions__row">
           {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
-          <button type="submit" form={formId} ref={saveRef} className="button--primary config-actions__save" data-pending={isSaving || undefined} aria-disabled={blocked}>
+          <button type="submit" form={formId} ref={saveRef} className="button--primary config-actions__save" data-pending={isSaving || undefined} aria-disabled={blocked} aria-describedby={checkingSignIn && held.dirty && !isSaving ? `${formId}-checking` : undefined}>
             {saveLabel}
           </button>
           <button type="button" aria-disabled={!held.dirty || isSaving} onClick={discardEdits}>

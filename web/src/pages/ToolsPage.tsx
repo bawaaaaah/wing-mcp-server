@@ -2,8 +2,8 @@ import { useMemo, useState, type JSX } from "react";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
-import { SIGN_IN_CHECKING, signInUnconfirmed } from "../auth/draft-owner.js";
-import { useSignInUnconfirmed } from "../auth/OwnerScoped.js";
+import { signInUnconfirmed } from "../auth/draft-owner.js";
+import { SignInCheckingStatus, useSignInUnconfirmed } from "../auth/OwnerScoped.js";
 import {
   useToolCatalogue,
   useUpdateToolVisibility,
@@ -350,7 +350,8 @@ export function ToolsPage(): JSX.Element {
         <div className="save-bar" role="region" aria-label="Unsaved changes">
           <span>
             Unsaved changes · {enabledNames.size}/{data.totals.tools} tools, ≈{approxTokens(enabledBytes)} tokens
-            {checkingSignIn && <> · {SIGN_IN_CHECKING}</>}
+            {/* Mounted all along (a live region): read out when Save is held, and named by it. */}
+            <SignInCheckingStatus id="tools-save-checking" shown={checkingSignIn} prefix=" · " />
           </span>
           <div className="save-bar__actions">
             <button type="button" disabled={mutation.isPending} onClick={reset}>
@@ -363,6 +364,7 @@ export function ToolsPage(): JSX.Element {
               data-pending={mutation.isPending || undefined}
               disabled={mutation.isPending}
               aria-disabled={checkingSignIn || undefined}
+              aria-describedby={checkingSignIn ? "tools-save-checking" : undefined}
               onClick={save}
             >
               {mutation.isPending ? "Saving..." : "Save"}
