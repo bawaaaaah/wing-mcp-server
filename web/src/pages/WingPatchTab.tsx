@@ -18,7 +18,7 @@ import {
 } from "./patch-draft.js";
 import { refusedSettingValues } from "./config-edits.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
-import { boxNameProblems, movedFirstPort, nestedOrder, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
+import { boxNameProblems, movedFirstPort, nestedOrder, portNoteAfter, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
 import { ApiError } from "../api/api-error.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
 import { storeRefusedConfigValues, useLinkStatus, usePatchConfig, usePluginConfig } from "../api/queries.js";
@@ -326,6 +326,7 @@ export function WingPatchTab(): JSX.Element {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [groupLimits, setGroupLimits] = useState<Record<string, number>>(DEFAULT_GROUP_LIMIT);
   const [modelsError, setModelsError] = useState(false);
+  const [catalogueRead, setCatalogueRead] = useState(false);
   const [tidied, setTidied] = useState(false);
   // The rows and presets of the last render: what a click reads once a dialog it opened is answered.
   const latest = useRef<{ rows: BoxRow[] | null; presets: Record<string, WireMap> }>({ rows: atMount.rows, presets: {} });
@@ -377,7 +378,7 @@ export function WingPatchTab(): JSX.Element {
   // the draft at once (clearSavedPatchDraft), and rows still differing from what was saved are held again.
   // Until the catalogue is read (or failed), an edit it alone tells apart (an output mode) does not
   // show as one: a draft held is not dropped meanwhile.
-  const catalogueReady = models.length > 0 || modelsError;
+  const catalogueReady = catalogueRead || modelsError;
   useEffect(() => {
     patchDraftStore.set(patchDraftHeld(dirty, rows, source?.base, catalogueReady, patchDraftStore.get()));
   }, [dirty, rows, source, catalogueReady]);
@@ -386,6 +387,8 @@ export function WingPatchTab(): JSX.Element {
     apiFetch<{ models: ModelInfo[]; groupLimits?: Record<string, number> }>("/api/plugins/wing/io/boxmap/models")
       .then((r) => {
         setModels(r.models);
+        // Read, even when it lists no model: the rows are then judged as they are.
+        setCatalogueRead(true);
         if (r.groupLimits) {
           setGroupLimits(r.groupLimits);
           activeLimits = r.groupLimits;
@@ -498,8 +501,10 @@ export function WingPatchTab(): JSX.Element {
   const GROUPS = Object.keys(groupLimits);
   const KEYS_THAT_RESIZE = ["model", "group", "first", "last", "via"] as const;
   /** Applies a change to row `i`; the range is tidied only when a field that decides it changed (not on every letter of the name). */
-  const patch = (i: number, change: Partial<BoxRow>): void => {
+  const patch = (i: number, change: Partial<BoxRow>, fromFirstPort = false): void => {
     const old = rows[i] as BoxRow;
+    // The note a first port moved left under this row is stale once its range is decided otherwise.
+    setPortNote((note) => portNoteAfter(note, old.id, change, fromFirstPort));
     const changed = { ...old, ...change };
     // A name alone can decide the model (no model typed): re-tidy when the rename changes what the box is.
     const resizes = KEYS_THAT_RESIZE.some((k) => k in change) || ("device" in change && specOfRow(models, changed)?.id !== specOfRow(models, old)?.id);
@@ -655,6 +660,9 @@ export function WingPatchTab(): JSX.Element {
   /** The rows back on the map saved now (`focus`: the control to focus then). */
   const loadSaved = (focus: string): void => {
     pendingFocus.current = focus;
+    // Dropped now, not left to the effect: before the catalogue is read it keeps the draft it holds
+    // (patchDraftHeld), which would come back ("Patch •", and the rows on the next visit).
+    patchDraftStore.set(null);
     setSource({ base: saved, key: savedKey });
     setRows(nestedOrder(fromWire(saved).map((r) => tidyRow(models, r, true))));
     setDetected(null);
@@ -815,7 +823,7 @@ export function WingPatchTab(): JSX.Element {
                 title={spec?.fixedStart !== undefined ? `A ${spec.label} always starts at ${spec.fixedStart}` : undefined}
                 onCommit={(n) => {
                   const moved = movedFirstPort(r, n, limitOf(r.group));
-                  patch(i, { first: moved.first, last: moved.last });
+                  patch(i, { first: moved.first, last: moved.last }, true);
                   setPortNote(moved.note === null ? null : { id: r.id, text: moved.note });
                 }}
               />

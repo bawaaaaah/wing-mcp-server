@@ -1,0 +1,148 @@
+// The Patch tab mounted for real (mount-dashboard.ts: effects, state, clicks, typing), its config
+// seeded and the server's answers stubbed: what the operator does, and what the draft store holds.
+
+import { expect } from "chai";
+import { mountPage, type Mounted } from "./mount-dashboard.js";
+import { loadDashboard } from "./render-dashboard.js";
+
+interface PatchDraftModule {
+  patchDraftStore: { get: () => unknown; set: (value: unknown) => void; pending: () => boolean; discard: () => void };
+}
+
+const box = (id: number, device: string, first: number, last: number) => ({
+  id,
+  group: "A",
+  first,
+  last,
+  device,
+  model: "",
+  via: "",
+  feedFirst: 33,
+  feedLast: 48,
+  feedGroup: "",
+  feedTouched: false,
+  outOffset: 0,
+  splitter: false,
+  inPdf: true,
+});
+
+describe("Patch tab, mounted", function () {
+  this.timeout(10000);
+  let WingPatchTab: unknown;
+  let drafts: PatchDraftModule;
+  let page: (Mounted & { requests: { path: string; method: string; body: unknown }[] }) | null = null;
+  const savedMap = { A: [{ range: [1, 8], device: "DL16" }] };
+  const config = (boxMap: unknown = savedMap, boxPresets: unknown = {}) => ({ config: { boxMap, boxPresets } });
+  const never = new Promise<unknown>(() => undefined);
+
+  before(async () => {
+    ({ WingPatchTab } = await loadDashboard<{ WingPatchTab: unknown }>("pages/WingPatchTab.js"));
+    drafts = await loadDashboard<PatchDraftModule>("pages/patch-draft.js");
+  });
+  afterEach(async () => {
+    await page?.unmount();
+    page = null;
+    drafts.patchDraftStore.discard();
+  });
+
+  async function open(options: { models?: () => unknown; boxMap?: unknown; boxPresets?: unknown; patch?: (body: unknown) => unknown } = {}) {
+    page = await mountPage(WingPatchTab, {}, {
+      seed: [[["plugin-config", "wing"], config(options.boxMap, options.boxPresets)]],
+      answer: (path, init) => {
+        if (path.endsWith("/io/boxmap/models")) return options.models ? options.models() : never;
+        if (path.endsWith("/link-status")) return never;
+        if (path.endsWith("/config") && init.method === "PATCH") return options.patch?.(init.body);
+        return undefined;
+      },
+    });
+    await page.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    return page;
+  }
+  const button = (p: Mounted, text: string) => {
+    const found = p.byText(text).find((e) => e.tagName === "BUTTON");
+    if (!found) throw new Error(`no button "${text}"`);
+    return found;
+  };
+  const field = (p: Mounted, label: string) => {
+    const found = p.byLabel(label);
+    if (!found) throw new Error(`no field "${label}"`);
+    return found;
+  };
+
+  // Fable review of 5d5afe7..6e471ee: before the catalogue arrived, the draft store kept its draft
+  // whatever the rows (patchDraftHeld), so Discard left it held: "Patch •" stayed, and the rows came
+  // back on the next visit.
+  it("Discard before the catalogue arrives drops the draft held, for good", async () => {
+    drafts.patchDraftStore.set({ rows: [box(1, "DL16", 1, 16)], base: savedMap });
+    const p = await open();
+    await p.click(button(p, "Discard changes"));
+    await p.click(p.byText("Discard").find((e) => e.closest("dialog")) as never, 30);
+    expect(drafts.patchDraftStore.pending(), "dropped").to.equal(false);
+    expect(field(p, "Number of channels of DL16").value).to.equal("8");
+    await p.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(drafts.patchDraftStore.pending(), "not held again").to.equal(false);
+  });
+
+  it("'Use the new values' before the catalogue arrives drops it too", async () => {
+    // The rows came from a map saved over since: the conflict note offers the new one.
+    drafts.patchDraftStore.set({ rows: [box(1, "DL16", 1, 16)], base: { A: [{ range: [1, 4], device: "DL16" }] } });
+    const p = await open();
+    await p.click(button(p, "Use the new values"), 30);
+    expect(drafts.patchDraftStore.pending()).to.equal(false);
+    await p.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(drafts.patchDraftStore.pending(), "not held again").to.equal(false);
+  });
+
+  it("a catalogue read that lists no model is read: a draft equal to the saved map is dropped", async () => {
+    drafts.patchDraftStore.set({ rows: [box(1, "DL16", 1, 8)], base: savedMap });
+    await open({ models: () => ({ models: [] }) });
+    expect(drafts.patchDraftStore.pending()).to.equal(false);
+  });
+
+  // UI review: the note under a row after its first port was moved stayed once the channels, group or
+  // model were changed, saying a range the box no longer had.
+  it("the first-port note goes once the channels, the group or the model change", async () => {
+    for (const [what, act] of [
+      [
+        "channels",
+        async (p: Mounted) => {
+          await p.type(field(p, "Number of channels of DL16"), "4");
+          await p.leave(field(p, "Number of channels of DL16"));
+        },
+      ],
+      ["group", (p: Mounted) => p.type(field(p, "Port group of DL16"), "B")],
+      ["model", (p: Mounted) => p.type(field(p, "Model of DL16"), "Midas DL16")],
+    ] as const) {
+      const p = await open();
+      await p.type(field(p, "First port of DL16"), "45");
+      await p.leave(field(p, "First port of DL16"));
+      const note = /8 channels from port 45 would go past port 48/;
+      expect(p.container.textContent, `${what}: said`).to.match(note);
+      await act(p);
+      expect(p.container.textContent, `${what}: gone`).to.not.match(note);
+      await page?.unmount();
+      page = null;
+      drafts.patchDraftStore.discard();
+    }
+  });
+
+  it("a rename keeps it (the range it tells of is still the box's)", async () => {
+    const p = await open();
+    await p.type(field(p, "First port of DL16"), "45");
+    await p.leave(field(p, "First port of DL16"));
+    await p.type(field(p, "Name of DL16"), "Stage left");
+    await p.leave(field(p, "Name of DL16"));
+    expect(p.container.textContent).to.match(/8 channels from port 45 would go past port 48/);
+  });
+
+  // U3 (UI review at 5d5afe7), wired: the name being typed is what the checks read.
+  it("a box added and named: 'no name' goes and Save boxes is offered before the field is left", async () => {
+    const p = await open({ models: () => ({ models: [] }) });
+    await p.click(button(p, "Add a box"));
+    expect(p.container.textContent).to.include("A box has no name");
+    expect(button(p, "Save boxes").disabled).to.equal(true);
+    await p.type(field(p, "Name of box 2"), "Stage left");
+    expect(p.container.textContent).to.not.include("A box has no name");
+    expect(button(p, "Save boxes").disabled).to.equal(false);
+  });
+});

@@ -94,6 +94,18 @@ export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, firs
 }
 
 /**
+ * The note under a box's row after its first port was moved (movedFirstPort), once the row `id` is
+ * changed by `change`: it stays for a change of the name, and for the first-port change that made it
+ * (`fromFirstPort`); any other change of what decides the range (its channels, port group, model, the
+ * box it is plugged into) makes it stale: gone. A change to another row leaves it.
+ */
+export function portNoteAfter<N extends { id: number }>(note: N | null, id: number, change: Partial<BoxRow>, fromFirstPort = false): N | null {
+  if (note === null || note.id !== id || fromFirstPort) return note;
+  const resizing: (keyof BoxRow)[] = ["first", "last", "group", "model", "via"];
+  return resizing.some((key) => key in change) ? null : note;
+}
+
+/**
  * The problems of the boxes' names: none, or one used twice. Read with the name being typed in a row
  * (`typing`, not committed until the field is left) in place of its saved one: "A box has no name"
  * goes as soon as one is typed, and Save boxes is offered then, not only once the field is left.

@@ -138,42 +138,94 @@ interface NamedBox {
 
 const isNamedBox = (box: unknown): box is NamedBox => typeof box === "object" && box !== null && typeof (box as { device?: unknown }).device === "string";
 
-/** Each box of a map by its name: how the conflict note says it ("A 1-8, Midas DL8, on HUB4"), and as compared. */
-function boxesByName(map: unknown): Map<string, { said: string; key: string }> {
-  const out = new Map<string, { said: string; key: string }>();
+/** A box of a map as the conflict note compares it: where it is (its group, its range), its name, how it is said. */
+interface ListedBox {
+  group: string;
+  name: string;
+  range: string;
+  said: string;
+  key: string;
+}
+
+/** The boxes of a map, in order: "A 1-8, Midas DL8, on HUB4" is how one is said. */
+function listBoxes(map: unknown): ListedBox[] {
+  const out: ListedBox[] = [];
   if (map === null || typeof map !== "object") return out;
   for (const [group, boxes] of Object.entries(map as Record<string, unknown>)) {
     if (!Array.isArray(boxes)) continue;
     for (const box of boxes as unknown[]) {
       if (!isNamedBox(box)) continue;
-      const range: unknown[] = Array.isArray(box.range) ? (box.range as unknown[]) : [];
-      const parts = [`${group} ${String(range[0])}-${String(range[1])}`];
+      const bounds: unknown[] = Array.isArray(box.range) ? (box.range as unknown[]) : [];
+      const range = `${group} ${String(bounds[0])}-${String(bounds[1])}`;
+      const parts = [range];
       if (typeof box.model === "string" && box.model) parts.push(box.model);
       const on = typeof box.via === "string" && box.via ? box.via : typeof box.hub === "string" ? box.hub : "";
       if (on) parts.push(`on ${on}`);
-      out.set(box.device.trim(), { said: parts.join(", "), key: JSON.stringify([group, box]) });
+      out.push({ group, name: box.device.trim(), range, said: parts.join(", "), key: JSON.stringify([group, box]) });
     }
   }
   return out;
 }
 
 /**
+ * The boxes of `from` paired with those of `to`: the same box is the one of the same name in the same
+ * group (two groups may hold a box of the same name: not the same box), else, renamed, the one on the
+ * same ports of that group. What is left of `from` is gone, of `to` new.
+ */
+function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, ListedBox][]; gone: ListedBox[]; added: ListedBox[] } {
+  const left = new Set(to);
+  const pairs: [ListedBox, ListedBox][] = [];
+  const unmatched: ListedBox[] = [];
+  const take = (box: ListedBox, same: (other: ListedBox) => boolean): ListedBox | undefined => {
+    const found = [...left].find((other) => other.group === box.group && same(other));
+    if (found) left.delete(found);
+    return found;
+  };
+  for (const box of from) {
+    const found = take(box, (other) => other.name === box.name);
+    if (found) pairs.push([box, found]);
+    else unmatched.push(box);
+  }
+  const gone: ListedBox[] = [];
+  for (const box of unmatched) {
+    const found = take(box, (other) => other.range === box.range);
+    if (found) pairs.push([box, found]);
+    else gone.push(box);
+  }
+  return { pairs, gone, added: [...left] };
+}
+
+/** How a box is named in the note: "DL16", or "(unnamed box)". */
+const named = (box: ListedBox): string => box.name || "(unnamed box)";
+
+/**
  * What the Patch tab's conflict note lists, as the Config tab's does ("now X (it was Y); yours: Z"):
- * each box (by name) the map saved elsewhere (`now`) holds otherwise than the map the rows came from
- * (`base`), with what the rows have for it (`mine`). At most `max` lines; `more`: how many are left out.
+ * each box the map saved elsewhere (`now`) holds otherwise than the map the rows came from (`base`),
+ * with what the rows have for it (`mine`). A box is followed by its name within its group, or by its
+ * ports when it was renamed (said as such); a map whose boxes only changed order says so. At most
+ * `max` lines; `more`: how many are left out.
  */
 export function boxMapChanges(base: unknown, now: unknown, mine: unknown, max = 8): { lines: string[]; more: number } {
-  const was = boxesByName(base);
-  const is = boxesByName(now);
-  const yours = boxesByName(mine);
+  const was = listBoxes(base);
+  const is = listBoxes(now);
+  const yours = listBoxes(mine);
+  // The rows came from `base`: a box of theirs is the one paired with it there.
+  const fromBase = pairBoxes(was, yours);
+  const fromNow = pairBoxes(is, yours);
+  const yoursOf = (box: ListedBox, side: "base" | "now"): string =>
+    ((side === "base" ? fromBase : fromNow).pairs.find(([own]) => own === box)?.[1].said ?? "not in your boxes");
+  const { pairs, gone, added } = pairBoxes(was, is);
   const lines: string[] = [];
-  for (const name of new Set([...was.keys(), ...is.keys()])) {
-    const before = was.get(name);
-    const after = is.get(name);
-    if (before?.key === after?.key) continue;
-    const label = name || "(unnamed box)";
-    const mineSaid = yours.get(name)?.said ?? "not in your boxes";
-    lines.push(`${label}: ${after ? `now ${after.said}` : "removed"} (${before ? `it was ${before.said}` : "new"}); yours: ${mineSaid}`);
+  for (const [before, after] of pairs) {
+    if (before.key === after.key) continue;
+    const label = before.name === after.name ? named(after) : `${named(before)}, renamed “${named(after)}”`;
+    lines.push(`${label}: now ${after.said} (it was ${before.said}); yours: ${yoursOf(before, "base")}`);
+  }
+  for (const box of gone) lines.push(`${named(box)}: removed (it was ${box.said}); yours: ${yoursOf(box, "base")}`);
+  for (const box of added) lines.push(`${named(box)}: now ${box.said} (new); yours: ${yoursOf(box, "now")}`);
+  // The same boxes, in another order (it is the order of the box pages in the PDF).
+  if (lines.length === 0 && was.map((box) => box.key).join("\n") !== is.map((box) => box.key).join("\n")) {
+    lines.push(`The same boxes in another order: now ${is.map(named).join(", ")} (it was ${was.map(named).join(", ")}).`);
   }
   return { lines: lines.slice(0, max), more: Math.max(0, lines.length - max) };
 }

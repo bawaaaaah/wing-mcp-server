@@ -4,7 +4,7 @@ import { expect } from "chai";
 import fs from "node:fs";
 import { configFieldsChanged, configSaveFieldProblems } from "../../web/src/pages/config-edits.js";
 import { boxMapChanges } from "../../web/src/pages/patch-draft.js";
-import { boxNameProblems, movedFirstPort } from "../../web/src/pages/patch-rows.js";
+import { boxNameProblems, movedFirstPort, portNoteAfter } from "../../web/src/pages/patch-rows.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 const row = (id: number, device: string) => ({ id, group: "A", first: 1, last: 8, device, model: "", via: "", feedFirst: 33, feedLast: 48, feedGroup: "", feedTouched: false, outOffset: 0 as const, splitter: false, inPdf: true });
@@ -53,6 +53,37 @@ describe("Patch tab (UI review)", () => {
     const many = { A: Array.from({ length: 10 }, (_, i) => ({ range: [i + 1, i + 1], device: `D${i}` })) };
     expect(boxMapChanges({}, many, {}, 8)).to.deep.include({ more: 2 });
     expect(boxMapChanges({ A: "broken" }, base, mine).lines).to.have.length(2);
+  });
+
+  // Fable review of 5d5afe7..6e471ee: boxMapChanges followed a box by its name alone. Two groups
+  // holding a box of the same name mixed them up; boxes that only changed order made a note with no
+  // list; a box renamed elsewhere was "removed" and "new", yours "not in your boxes".
+  it("the conflict note follows a box within its group, by name, or by its ports when renamed", () => {
+    const twice = { A: [{ range: [1, 8], device: "DL16" }], B: [{ range: [1, 8], device: "DL16" }] };
+    const bMoved = { A: [{ range: [1, 8], device: "DL16" }], B: [{ range: [1, 16], device: "DL16" }] };
+    expect(boxMapChanges(twice, bMoved, twice).lines).to.deep.equal(["DL16: now B 1-16 (it was B 1-8); yours: B 1-8"]);
+    const order = { A: [{ range: [1, 8], device: "X" }, { range: [9, 16], device: "Y" }] };
+    const swapped = { A: [{ range: [9, 16], device: "Y" }, { range: [1, 8], device: "X" }] };
+    expect(boxMapChanges(order, swapped, order).lines).to.deep.equal(["The same boxes in another order: now Y, X (it was X, Y)."]);
+    const sd8 = { A: [{ range: [9, 16], device: "SD8" }] };
+    const renamed = { A: [{ range: [9, 16], device: "Stage left" }] };
+    expect(boxMapChanges(sd8, renamed, sd8).lines).to.deep.equal(["SD8, renamed “Stage left”: now A 9-16 (it was A 9-16); yours: A 9-16"]);
+    // Renamed in your rows too: still found, by its ports.
+    expect(boxMapChanges(sd8, { A: [{ range: [9, 16], device: "SD8", model: "Behringer SD8" }] }, { A: [{ range: [9, 16], device: "Mine" }] }).lines).to.deep.equal([
+      "SD8: now A 9-16, Behringer SD8 (it was A 9-16); yours: A 9-16",
+    ]);
+  });
+
+  // UI review: the note a first port moved left under its row stayed once the range was decided otherwise.
+  it("the first-port note goes with a change of the row's channels, group, model or host; a rename keeps it", () => {
+    const note = { id: 1, text: "8 channels from port 45…" };
+    expect(portNoteAfter(note, 1, { last: 4 })).to.equal(null);
+    expect(portNoteAfter(note, 1, { group: "B" })).to.equal(null);
+    expect(portNoteAfter(note, 1, { model: "Midas DL16" })).to.equal(null);
+    expect(portNoteAfter(note, 1, { via: "HUB" })).to.equal(null);
+    expect(portNoteAfter(note, 1, { first: 41, last: 48 }, true), "the change that made it").to.equal(note);
+    expect(portNoteAfter(note, 1, { device: "Stage left" })).to.equal(note);
+    expect(portNoteAfter(note, 2, { last: 4 }), "another row").to.equal(note);
   });
 
   // U3: "A box has no name" stayed while a name was typed, Save boxes held until the field was left.
