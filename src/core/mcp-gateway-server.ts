@@ -43,7 +43,7 @@ const ConfigPatchBodySchema = z
               .array(z.string().min(1).max(64))
               .min(1)
               .max(8)
-              .refine((path) => !UNSAFE_KEYS.has(path[0] as string), "a setting may not be named __proto__, constructor or prototype"),
+              .refine((segments) => !UNSAFE_KEYS.has(segments[0] as string), "a setting may not be named __proto__, constructor or prototype"),
             value: z.unknown().optional(),
             expect: z.unknown().optional(),
           })

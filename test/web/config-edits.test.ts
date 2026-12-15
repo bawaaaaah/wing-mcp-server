@@ -35,6 +35,7 @@ import {
   saveConfigDraft,
   sameSetting,
   type ConfigDraft,
+  type ConfigFormMount,
   type ConfigPatchEdit,
 } from "../../web/src/pages/config-edits.js";
 import { sameSettingValue } from "../../src/core/plugin.js";
@@ -163,7 +164,7 @@ describe("Config tab: saved, then another field edited", () => {
   /** Save the warm box ticked off, then change the safes scope: what the draft holds then. */
   function afterSaveThenOtherEdit() {
     const start = { warmCacheOnConnect: true, bridgeSafesScope: "mix" };
-    let mounted = { key: 0, current: start, value: configFormValue(start, null) };
+    let mounted: ConfigFormMount = { key: 0, current: start, value: configFormValue(start, null) };
     const shown1 = typed(mounted.value, { warmCacheOnConnect: false });
     const draft = configDraftAfterChange(null, mounted.value, shown1, fields);
     expect(draft).to.deep.equal({ warmCacheOnConnect: { value: false, base: true } });
