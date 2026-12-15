@@ -2,7 +2,7 @@
 // refusal still says while the operator corrects the form.
 
 import { expect } from "chai";
-import { mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
+import { fakeEvent, mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
 
 describe("Config tab, mounted: a Save refused (400)", function () {
@@ -63,6 +63,36 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     expect(p.container.textContent).to.not.include("Must be between 1 and 65535");
     await p.type(input(p, "meterUdpPort"), "70000");
     expect(p.container.textContent, "typed back to the value sent").to.include("Must be between 1 and 65535");
+  });
+
+  it("wired through the page's Save (useConfigEdits): the draft it sent is what the 400 refused", async () => {
+    const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
+    const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+    function Page(): unknown {
+      return React.createElement(WingConfigTab, { held: useConfigEdits() });
+    }
+    let refuse: (answer: unknown) => void = () => undefined;
+    const p = await mountPage(Page, {}, {
+      seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 14135 }, schema }]],
+      answer: (_path, init) => (init.method === "PATCH" ? new Promise((resolve) => (refuse = resolve)) : undefined),
+    });
+    page = p;
+    await p.type(input(p, "meterUdpPort"), "70000");
+    // Save (the bar's submit button submits the form).
+    await p.act(() => {
+      const form = p.container.querySelector("form") as FakeElement;
+      form.dispatchEvent(fakeEvent("submit", form));
+    });
+    expect(p.requests.filter((r) => r.method === "PATCH"), "sent").to.have.length(1);
+    // Corrected while the Save is on its way.
+    await p.type(input(p, "meterUdpPort"), "14136");
+    await p.act(async () => {
+      refuse({ status: 400, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65535" } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(p.container.textContent).to.not.include("Must be between 1 and 65535");
+    await p.type(input(p, "meterUdpPort"), "70000");
+    expect(p.container.textContent).to.include("Must be between 1 and 65535");
   });
 
   // UI review: with a single error, correcting it dismissed the refusal: typed back to the value

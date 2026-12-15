@@ -292,8 +292,8 @@ export function useConfigEdits(): ConfigEditsHolder {
     if (saving.current) return;
     saving.current = true;
     // What this Save sends: a 400 refused these values, not the ones typed while it was on its way.
-    const sent = configDraftStore.get();
-    setStatus({ state: "saving", reconnects: configSaveReconnects(sent) });
+    const sentDraft = configDraftStore.get();
+    setStatus({ state: "saving", reconnects: configSaveReconnects(sentDraft) });
     saveConfigDraft(configDraftStore, (edits) =>
       patchConfirmingShowMode(edits, {
         patch: (sent, confirmed) => patchPluginConfig("wing", sent, confirmed),
@@ -339,7 +339,7 @@ export function useConfigEdits(): ConfigEditsHolder {
           state: "error",
           conflict,
           ...(err instanceof ApiError ? { httpStatus: err.status } : {}),
-          ...(sent ? { sent } : {}),
+          ...(sentDraft ? { sent: sentDraft } : {}),
           message: conflict
             ? "Not saved: a setting you edited was changed elsewhere meanwhile."
             : err instanceof Error
