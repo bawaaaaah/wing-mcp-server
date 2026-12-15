@@ -37,6 +37,15 @@ function onConfigRename(stub: (n: number, rename: () => Promise<void>) => Promis
   return { restore: () => (fs.promises.rename = rename) };
 }
 
+/** Until `condition` holds, checked every few ms; a readable failure past `timeoutMs`. */
+async function until(condition: () => boolean | Promise<boolean>, what: string, timeoutMs = 5000): Promise<void> {
+  const start = Date.now();
+  while (!(await condition())) {
+    if (Date.now() - start > timeoutMs) throw new Error(`Not met within ${timeoutMs} ms: ${what}`);
+    await sleep(5);
+  }
+}
+
 /** Makes the renames (the last step of each config write) numbered `failing`, from now on, fail. */
 function failRenames(...failing: number[]): { restore: () => void } {
   return onConfigRename(async (n, rename) => {
@@ -374,17 +383,27 @@ describe("Passkey authentication", () => {
     const options = await loginOptions();
     let saving = (): void => undefined;
     const loginSaving = new Promise<void>((resolve) => (saving = resolve));
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    // The login's write is held until the passkey is removed in memory (no fixed delay): the removal's
+    // own write queues behind it, so it is not awaited before the release.
     const slow = onConfigRename(async (n, rename) => {
       if (n === 1) {
         saving();
-        await sleep(300);
+        await released;
       }
       return rename();
     });
     try {
       const verifying = call("/api/auth/passkeys/login/verify", { origin: localOrigin, body: { response: authenticator.get(options, localOrigin) } });
       await loginSaving; // the assertion is verified: its counter's write is on its way
-      const removed = await call("/api/auth/passkeys/" + encodeURIComponent(authenticator.id), { method: "DELETE", token: authToken });
+      const removing = call("/api/auth/passkeys/" + encodeURIComponent(authenticator.id), { method: "DELETE", token: authToken });
+      await until(async () => {
+        const listed = (await (await call("/api/auth/passkeys", { token: authToken })).json()) as { passkeys: { id: string }[] };
+        return !listed.passkeys.some((passkey) => passkey.id === authenticator.id);
+      }, "the passkey removed in memory");
+      release();
+      const removed = await removing;
       expect(removed.status).to.equal(204);
       const refused = await verifying;
       expect(refused.status).to.equal(400);
@@ -540,10 +559,10 @@ describe("PasskeyService: a write that fails", () => {
     return new PasskeyService(reloaded, new URL(publicOrigin));
   }
 
-  /** Until `done()` holds of the file (not of the store's getters, which read a write before it lands), for at most a second. */
+  /** Until `done()` holds of the file (not of the store's getters, which read a write before it lands), for at most two seconds. */
   async function onDisk(done: (passkeys: { credentials: unknown[]; sessions: unknown[] }) => boolean): Promise<void> {
     const read = () => (JSON.parse(fs.readFileSync(configPath, "utf8")) as { server: { passkeys: { credentials: unknown[]; sessions: unknown[] } } }).server.passkeys;
-    for (let i = 0; i < 100 && !done(read()); i++) await sleep(10);
+    await until(() => done(read()), "the expected state on disk", 2000);
   }
 
   it("a removed passkey stays removed, with its sessions, after a restart", async () => {
@@ -632,7 +651,7 @@ describe("PasskeyService: a write that fails", () => {
     const failing = failNextWriteWhenTold();
     const registering = passkeys.register(rp, response, "New phone").catch((e: unknown) => e);
     // Its write cannot fail before fail(): it stays registered until then, however slow the machine.
-    while (!passkeys.list().some((listed) => listed.id === authenticator.id)) await sleep(5);
+    await until(() => passkeys.list().some((listed) => listed.id === authenticator.id), "the new passkey registered in memory");
     return { id: authenticator.id, registering, restore: failing.restore, fail: failing.fail };
   }
 
