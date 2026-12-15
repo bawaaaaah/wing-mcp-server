@@ -5,7 +5,7 @@
 //
 // Each wrapper runs in its own process group (POSIX), so the terminal's Ctrl+C reaches this script
 // only, which relays the first stop signal to each wrapper exactly once (later ones are ignored),
-// waits for both to finish and exits with the server's code when it failed, else the dashboard's (a half killed by the stop asked for, Vite dying of SIGINT, is not a failure). One
+// waits for both to finish and exits with the server's code when it failed, else the dashboard's (a half that died of the stop signal relayed, Vite of SIGINT, is not a failure; one killed or crashed is). One
 // of them exiting (or failing to start) stops the other (as concurrently -k did). The wrappers' stdin
 // is a pipe from this script: if it is killed (SIGKILL included), the pipe closes and each wrapper
 // stops its child as for SIGTERM: nothing is left behind.
@@ -40,13 +40,22 @@ export function devParts(args = process.argv.slice(2), env = process.env, detach
 }
 
 /**
+ * The codes of a half that died of a stop signal this script relays (SIGINT: 130, SIGTERM: 143; SIGHUP
+ * and SIGQUIT are relayed as SIGTERM) or that a terminal sends a process itself (SIGHUP: 129, SIGQUIT:
+ * 131). Any other code of 128 or more is no stop: SIGKILL (137: the wrapper's backstop, or the system
+ * out of memory), SIGSEGV (139), SIGABRT (134).
+ */
+export const STOP_EXIT_CODES = Object.freeze(new Set([129, 130, 131, 143]));
+
+/**
  * This script's exit code once both halves are done (each `{ code, afterStop }`): the server's when it
  * failed, else the dashboard's. A half that ended after a stop was asked for (Ctrl+C, or the other half
- * gone) counts only when it failed on its own: a code of 128 or more there is the relayed stop signal
- * (Vite dies of SIGINT: 130, of SIGTERM: 143), the normal end of `npm run dev`, not a failure.
+ * gone) counts only when it failed on its own: dying of the stop signal itself (STOP_EXIT_CODES: Vite
+ * dies of SIGINT, 130) is the normal end of `npm run dev`, not a failure; killed (137) or crashed
+ * (139) is one, after a stop too.
  */
 export function devExitCode(server, web) {
-  const counted = (half) => (!half || (half.afterStop && half.code >= 128) ? 0 : half.code);
+  const counted = (half) => (!half || (half.afterStop && STOP_EXIT_CODES.has(half.code)) ? 0 : half.code);
   return counted(server) || counted(web) || 0;
 }
 

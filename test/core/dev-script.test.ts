@@ -267,6 +267,22 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
     expect(webDied.exits, "the dashboard ended on its own first").to.deep.equal([143]);
   });
 
+  // Fable review of 6e471ee..c543a94: after a stop every code of 128 or more read as the stop itself:
+  // a server killed (SIGKILL, 137: its state not saved) or crashed (139) during the stop exited 0.
+  it("after a stop, only the stop signal's own codes are no failure: killed or crashed still is", async () => {
+    const { devExitCode } = await loadDev();
+    const stopped = (code: number) => ({ code, afterStop: true });
+    for (const code of [129, 130, 131, 143]) expect(devExitCode(stopped(0), stopped(code)), String(code)).to.equal(0);
+    expect(devExitCode(stopped(137), stopped(130)), "the server killed").to.equal(137);
+    expect(devExitCode(stopped(139), stopped(0)), "the server crashed").to.equal(139);
+    expect(devExitCode(stopped(0), stopped(137)), "the dashboard killed").to.equal(137);
+    const ctrlC = await launch();
+    (ctrlC.stopAll as (signal: string) => void)("SIGINT");
+    ctrlC.children.web?.emit("exit", null, "SIGINT");
+    ctrlC.children.server?.emit("exit", null, "SIGKILL");
+    expect(ctrlC.exits).to.deep.equal([137]);
+  });
+
   it("Ctrl+D at the terminal does not end the server's stdin (its wrapper would stop it)", async () => {
     const { PassThrough } = await import("node:stream");
     const terminal = Object.assign(new PassThrough(), { isTTY: true });
