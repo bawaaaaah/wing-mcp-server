@@ -5,7 +5,7 @@
 // Before, any new sign-in got them back, whoever it was.
 
 import { expect } from "chai";
-import { draftOwnerGeneration, draftsFollowToken, draftsSignedInAs, onDraftOwnerChange, resetDraftOwner } from "../../web/src/auth/draft-owner.js";
+import { draftOwnerGeneration, draftsDropped, draftsFollowToken, draftsSignedInAs, onDraftOwnerChange, ownerGuard, resetDraftOwner } from "../../web/src/auth/draft-owner.js";
 import { clearToken, getPrincipal, setToken } from "../../web/src/auth/token-store.js";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved } from "../../web/src/components/unsaved.js";
@@ -65,9 +65,13 @@ describe("drafts and who signed in", () => {
     setToken("alice-token");
     draftsSignedInAs(getPrincipal());
     store.set({ n: 1 });
-    // Refused by the server: nothing changes here (the 401 signs out).
+    // Refused by the server: nothing changes here (the 401 clears the token, as apiFetch does: the
+    // sign-in form follows, whose sign-in judges the drafts).
     setToken("typo-token");
-    await draftsFollowToken("typo-token", () => Promise.reject(new Error("401")));
+    await draftsFollowToken("typo-token", () => {
+      clearToken();
+      return Promise.reject(new Error("401"));
+    });
     expect(store.get()).to.deep.equal({ n: 1 });
     // The same operator again: kept.
     setToken("alice-token");
@@ -99,6 +103,92 @@ describe("drafts and who signed in", () => {
       setToken("session-3", "passkey:carol");
     });
     expect(store.get()).to.deep.equal({ n: 2 });
+  });
+
+  // Fable review of 6e471ee..c543a94: the guard changed only once /api/auth/verify answered; meanwhile
+  // a "yes" on Alice's dialog went out with Bob's token, and a verify that failed (no answer, a 5xx)
+  // returned without a word: Alice's drafts stayed, offered to Bob.
+  describe("a token set elsewhere, while the server has not answered for it", () => {
+    const now = { wait: () => Promise.resolve() };
+
+    it("no guard holds until it does: then the same operator's hold again", async () => {
+      setToken("session-1", "passkey:alice");
+      draftsSignedInAs(getPrincipal());
+      const before = ownerGuard();
+      let answer: () => void = () => undefined;
+      setToken("session-2", "passkey:alice");
+      const judged = draftsFollowToken("session-2", () => new Promise<void>((resolve) => (answer = resolve)), now);
+      expect(before(), "a yes given now goes out with a token not known yet").to.equal(false);
+      expect(ownerGuard()(), "nor one taken meanwhile").to.equal(false);
+      answer();
+      await judged;
+      expect(before(), "Alice again").to.equal(true);
+    });
+
+    it("another operator's: the guard taken before never holds again, the drafts dropped", async () => {
+      const store = createDraftStore<{ n: number }>("Things");
+      setToken("alice-token");
+      draftsSignedInAs(getPrincipal());
+      store.set({ n: 1 });
+      const before = ownerGuard();
+      let answer: () => void = () => undefined;
+      setToken("bob-token");
+      const judged = draftsFollowToken("bob-token", () => new Promise<void>((resolve) => (answer = resolve)), now);
+      expect(before()).to.equal(false);
+      answer();
+      await judged;
+      expect(before()).to.equal(false);
+      expect(store.get()).to.equal(null);
+    });
+
+    it("no answer (a network error, a 5xx): tried again, then the drafts dropped (fail closed) and the notice says why", async () => {
+      const store = createDraftStore<{ n: number }>("Things");
+      setToken("alice-token");
+      draftsSignedInAs(getPrincipal());
+      store.set({ n: 1 });
+      const before = ownerGuard();
+      const waits: number[] = [];
+      let checks = 0;
+      setToken("someone-token");
+      await draftsFollowToken(
+        "someone-token",
+        () => {
+          checks += 1;
+          return Promise.reject(new Error("502"));
+        },
+        { retryMs: [10, 20], wait: async (ms) => void waits.push(ms) },
+      );
+      expect(checks).to.equal(3);
+      expect(waits).to.deep.equal([10, 20]);
+      expect(store.get()).to.equal(null);
+      expect(before()).to.equal(false);
+      expect(draftsDropped()).to.deep.include({ what: ["Things"], why: "unchecked" });
+      expect(ownerGuard()(), "what is done from now on is under that token").to.equal(true);
+    });
+
+    it("an answer on a second try: judged as usual (the same operator's drafts kept)", async () => {
+      const store = createDraftStore<{ n: number }>("Things");
+      setToken("session-1", "passkey:alice");
+      draftsSignedInAs(getPrincipal());
+      store.set({ n: 1 });
+      let checks = 0;
+      setToken("session-2", "passkey:alice");
+      await draftsFollowToken("session-2", () => (++checks === 1 ? Promise.reject(new Error("no answer")) : Promise.resolve()), { retryMs: [10], wait: () => Promise.resolve() });
+      expect(store.get()).to.deep.equal({ n: 1 });
+      expect(draftsDropped()).to.equal(null);
+    });
+  });
+
+  // Fable review: a second change of operator with nothing new dropped erased the notice of the first
+  // one before it was read.
+  it("a notice not read yet stays when the next change drops nothing", () => {
+    const store = createDraftStore<{ n: number }>("Patch");
+    draftsSignedInAs("token:alice");
+    store.set({ n: 1 });
+    draftsSignedInAs("passkey:bob");
+    expect(draftsDropped()?.what).to.deep.equal(["Patch"]);
+    draftsSignedInAs("passkey:carol");
+    expect(draftsDropped()?.what, "still there to be read").to.deep.equal(["Patch"]);
   });
 
   it("tells the pages when the drafts change hands, not on the same operator's sign-in", () => {

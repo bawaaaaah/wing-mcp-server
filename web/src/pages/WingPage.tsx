@@ -50,7 +50,6 @@ import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 import { discardWingDrafts, patchDraftStore } from "./patch-draft.js";
-import { OwnerScoped } from "../auth/OwnerScoped.js";
 import {
   configConflicts,
   configDraftAfterChange,
@@ -175,20 +174,13 @@ function extractDb(values: Record<string, number | null>): number {
 }
 
 /**
- * The Wing page. Mounted again whenever the drafts change hands (OwnerScoped; draft-owner.ts: another
- * operator's token set in another browser tab while this one stays open): its tabs hold edits of their own in
- * React state (the Patch tab's rows, the Config form, the Sync edits), which would otherwise keep
- * showing, and offer to save, the previous operator's edits under the new token.
+ * The Wing page. Mounted again whenever the drafts change hands (App's OwnerScoped, around every
+ * route; draft-owner.ts: another operator's token set in another browser tab while this one stays
+ * open): its tabs hold edits of their own in React state (the Patch tab's rows, the Config form, the
+ * Sync edits), which would otherwise keep showing, and offer to save, the previous operator's edits
+ * under the new token.
  */
 export function WingPage(): JSX.Element {
-  return (
-    <OwnerScoped>
-      <WingPageContent />
-    </OwnerScoped>
-  );
-}
-
-function WingPageContent(): JSX.Element {
   const [params, setParams] = useSearchParams();
   const tab: Tab = wingTabFromAddress(params.get("tab")) ?? DEFAULT_WING_TAB;
   // The address as the page writes it: ?tab=Sync becomes ?tab=sync, a tab that is no tab leaves it.

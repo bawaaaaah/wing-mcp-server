@@ -9,11 +9,22 @@ let generation = 0;
 const listeners = new Set<() => void>();
 /** The last time edits were dropped for another operator, and what they were (unsavedEdits), until dismissed. */
 let dropped: DraftsDropped | null = null;
+/**
+ * The token set while the page is open (another tab's sign-in) that the server has not confirmed yet
+ * (draftsFollowToken): until it has, who it stands for is not known, and no guard holds (ownerGuard).
+ * null: none waiting.
+ */
+let unconfirmed: string | null = null;
 
-/** Edits dropped because another operator signed in: what they were ("Patch", "Config settings"). */
+/**
+ * Edits dropped because another operator signed in (`why`: "operator"), or because the token changed
+ * in another tab and who it stands for could not be checked ("unchecked": the server did not answer):
+ * what they were ("Patch", "Config settings").
+ */
 export interface DraftsDropped {
   generation: number;
   what: string[];
+  why: "operator" | "unchecked";
 }
 
 /**
@@ -30,13 +41,20 @@ export function draftsSignedInAs(principal: string | null): void {
   if (principal === null) return;
   const changed = owner !== null && owner !== principal;
   owner = principal;
+  unconfirmed = null;
   if (!changed) return;
+  dropDrafts("operator");
+}
+
+/** The drafts dropped, the pages and the questions told (see draftsSignedInAs). */
+function dropDrafts(why: DraftsDropped["why"]): void {
   // Read before they go: the drafts' own registrations end with them, the pages' (Sync, Tools) when
   // they mount again.
   const what = unsavedEdits();
   discardAllDrafts();
   generation += 1;
-  dropped = what.length > 0 ? { generation, what } : null;
+  // Nothing dropped this time: a notice not read yet (the change before's) stays until dismissed.
+  if (what.length > 0) dropped = { generation, what, why };
   notify();
 }
 
@@ -66,7 +84,9 @@ export function dismissDraftsDropped(): void {
  */
 export function ownerGuard(): () => boolean {
   const at = generation;
-  return () => generation === at;
+  // Nor while a token set in another tab waits for the server (draftsFollowToken): it may be another
+  // operator's, and what is sent now goes out with it. Held again once it is known to be the same one.
+  return () => generation === at && unconfirmed === null;
 }
 
 /**
@@ -84,20 +104,51 @@ export function onDraftOwnerChange(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
+/** How long draftsFollowToken waits before each new check of a token the server did not answer for. */
+export const VERIFY_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000];
+
 /**
  * The token changed while the app is open (`token`, see onTokenChange): another tab signed in, or a
  * sign-in link was opened there. Once the server accepts it (`check`: /api/auth/verify), the drafts
- * are judged as at a sign-in (draftsSignedInAs): another operator's token drops them. A token the
- * server refuses changes nothing here (the 401 clears it: the sign-in form follows); null neither.
- * Judged by who is signed in once the check is done, not when the token changed: another tab stores
- * the token, then who it stands for (setToken), and this one hears of the token first.
+ * are judged as at a sign-in (draftsSignedInAs): another operator's token drops them. Until then, no
+ * guard holds (ownerGuard: a "yes" on the dialog the operator before left open is a no, a save begun
+ * for them is not sent), since what goes out now goes with that token.
+ *
+ * A token the server refuses changes nothing here (the 401 clears it: the sign-in form follows, whose
+ * sign-in judges the drafts); null neither. A check that fails otherwise (no answer, a 5xx) is tried
+ * again (`retryMs`); still failing, the drafts are dropped as for another operator (fail closed: who
+ * the token stands for cannot be known, and keeping them would offer one operator's edits to save
+ * under another's token). Judged by who is signed in once the check is done, not when the token
+ * changed: another tab stores the token, then who it stands for (setToken), and this one hears of the
+ * token first.
  */
-export async function draftsFollowToken(token: string | null, check: () => Promise<unknown>): Promise<void> {
+export async function draftsFollowToken(
+  token: string | null,
+  check: () => Promise<unknown>,
+  { retryMs = VERIFY_RETRY_MS, wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)) }: { retryMs?: readonly number[]; wait?: (ms: number) => Promise<void> } = {},
+): Promise<void> {
   if (token === null) return;
-  try {
-    await check();
-  } catch {
-    return;
+  unconfirmed = token;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await check();
+      break;
+    } catch {
+      // Cleared (a 401: the sign-in that follows judges the drafts) or changed again (that change is
+      // judged on its own): left to them.
+      if (getToken() !== token) return;
+      const delay = retryMs[attempt];
+      if (delay === undefined) {
+        if (unconfirmed === token) {
+          owner = getPrincipal();
+          unconfirmed = null;
+          dropDrafts("unchecked");
+        }
+        return;
+      }
+      await wait(delay);
+      if (getToken() !== token) return;
+    }
   }
   // Changed again meanwhile: that change is judged on its own.
   if (getToken() !== token) return;
@@ -108,4 +159,5 @@ export async function draftsFollowToken(token: string | null, check: () => Promi
 export function resetDraftOwner(): void {
   owner = null;
   dropped = null;
+  unconfirmed = null;
 }

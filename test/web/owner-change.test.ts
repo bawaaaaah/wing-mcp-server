@@ -9,7 +9,7 @@
 // when another tab signed in.
 
 import { expect } from "chai";
-import { mountDashboard, type Mounted } from "./mount-dashboard.js";
+import { mountDashboard, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 interface Owner {
@@ -145,8 +145,11 @@ describe("another operator signs in: what the one before left", () => {
 
   it("every page is in it: the Wing page, and the app's routes (the Tools page's choices, a passkey's name)", async () => {
     const { OwnerScoped } = await loadDashboard<{ OwnerScoped: Component }>("auth/OwnerScoped.js");
-    const { WingPage } = await loadDashboard<{ WingPage: () => { type: unknown } }>("pages/WingPage.js");
-    expect(WingPage().type).to.equal(OwnerScoped);
+    // Once, by the app's routes: the Wing page is not keyed a second time (its own OwnerScoped was
+    // redundant, review of 6e471ee..c543a94).
+    const fs = await import("node:fs");
+    const wingPage = fs.readFileSync(new URL("../../web/src/pages/WingPage.tsx", import.meta.url), "utf8");
+    expect(wingPage).to.not.match(/<OwnerScoped>/);
     const { App } = await loadDashboard<{ App: () => unknown }>("App.js");
     const { Routes } = (await import(["react-router-dom"].join(""))) as { Routes: unknown };
     // App's tree: TokenGate > Layout > OwnerScoped > Routes.
@@ -178,7 +181,47 @@ describe("another operator signs in: what the one before left", () => {
       expect(html).to.match(/Another operator signed in: the changes not saved here before \((Patch, Tools|Tools, Patch)\) were discarded\./);
       owner.dismissDraftsDropped();
       expect(owner.draftsDropped()).to.equal(null);
-      expect(await renderDashboard(DraftsDroppedNotice, {})).to.equal("");
+      expect(await renderDashboard(DraftsDroppedNotice, {}), "the live region alone, empty").to.equal('<div role="status" class="drafts-dropped__live"></div>');
+    });
+
+    // UI review of 6e471ee..c543a94: the region came with its text already in it (not announced by
+    // every screen reader); Dismiss, its button gone, left the focus on <body>; so did the pages
+    // mounted again for Bob when the focus was in them.
+    it("is a live region there before its text, and Dismiss sends the focus to the page, not <body>", async () => {
+      const { DraftsDroppedNotice } = await loadDashboard<{ DraftsDroppedNotice: Component }>("auth/OwnerScoped.js");
+      mounted = await mountDashboard((React) => React.createElement("main", { id: "main", tabIndex: -1 }, React.createElement(DraftsDroppedNotice, null)));
+      const region = mounted.container.querySelector("div");
+      expect(region?.getAttribute("role")).to.equal("status");
+      expect(region?.textContent).to.equal("");
+      drafts.createDraftStore<{ n: number }>("Patch").set({ n: 1 });
+      await mounted.act(() => owner.draftsSignedInAs("passkey:bob"));
+      expect(mounted.container.querySelector("div"), "the same region, now with its text").to.equal(region);
+      expect(region?.textContent).to.include("Another operator signed in");
+      const dismiss = mounted.byText("Dismiss")[0];
+      dismiss?.focus();
+      await mounted.click(dismiss as FakeElement);
+      expect(region?.textContent).to.equal("");
+      expect(mounted.doc.activeElement.id).to.equal("main");
+    });
+
+    it("the page mounted again with the focus in it: the focus goes to the notice, else to #main", async () => {
+      const { DraftsDroppedNotice, OwnerScoped } = await loadDashboard<{ DraftsDroppedNotice: Component; OwnerScoped: Component }>("auth/OwnerScoped.js");
+      mounted = await mountDashboard((React) =>
+        React.createElement(
+          "main",
+          { id: "main", tabIndex: -1 },
+          React.createElement(DraftsDroppedNotice, null),
+          React.createElement(OwnerScoped, null, React.createElement("button", { type: "button" }, "Save")),
+        ),
+      );
+      mounted.byText("Save")[0]?.focus();
+      drafts.createDraftStore<{ n: number }>("Patch").set({ n: 1 });
+      await mounted.act(() => owner.draftsSignedInAs("passkey:bob"));
+      expect(mounted.doc.activeElement.className, "the notice, read out").to.equal("drafts-dropped");
+      await mounted.act(() => owner.dismissDraftsDropped());
+      mounted.byText("Save")[0]?.focus();
+      await mounted.act(() => owner.draftsSignedInAs("passkey:carol"));
+      expect(mounted.doc.activeElement.id, "nothing dropped: the page").to.equal("main");
     });
 
     it("says nothing when nothing was unsaved, nor for the same operator", async () => {

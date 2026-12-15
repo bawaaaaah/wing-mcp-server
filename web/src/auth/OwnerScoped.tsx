@@ -1,4 +1,4 @@
-import { Fragment, useSyncExternalStore, type JSX, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useSyncExternalStore, type JSX, type ReactNode } from "react";
 import { draftOwnerGeneration, draftsDropped, dismissDraftsDropped, onDraftOwnerChange, type DraftsDropped } from "./draft-owner.js";
 
 /** draftOwnerGeneration, followed: changes each time the drafts change hands. */
@@ -14,24 +14,45 @@ export function useDraftOwnerGeneration(): number {
  */
 export function OwnerScoped({ children }: { children: ReactNode }): JSX.Element {
   const generation = useDraftOwnerGeneration();
+  // Mounted again, the element that had the focus in it is gone: the focus would be left on <body>.
+  // It goes to the notice of what was dropped (read out with it), else to the page (#main).
+  const first = useRef(generation);
+  useEffect(() => {
+    if (generation === first.current) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const target = document.querySelector<HTMLElement>(".drafts-dropped") ?? document.getElementById("main");
+    target?.focus({ preventScroll: true });
+  }, [generation]);
   return <Fragment key={generation}>{children}</Fragment>;
 }
 
 /**
  * Says, once, that unsaved edits were dropped because another operator signed in (draftsDropped),
- * until dismissed: they would otherwise vanish without a word.
+ * until dismissed: they would otherwise vanish without a word. The live region is always there, empty
+ * until then: a region inserted with its text already in it is not announced by every screen reader.
+ * Dismissed, the focus goes to the page (#main), not to <body> with the button gone.
  */
-export function DraftsDroppedNotice(): JSX.Element | null {
+export function DraftsDroppedNotice(): JSX.Element {
   const dropped = useSyncExternalStore<DraftsDropped | null>(onDraftOwnerChange, draftsDropped, draftsDropped);
-  if (!dropped) return null;
   return (
-    <div className="drafts-dropped" role="status">
-      <p>
-        Another operator signed in: the changes not saved here before ({dropped.what.join(", ")}) were discarded.
-      </p>
-      <button type="button" onClick={dismissDraftsDropped}>
-        Dismiss
-      </button>
+    <div role="status" className="drafts-dropped__live">
+      {dropped && (
+        <div className="drafts-dropped" tabIndex={-1}>
+          <p>
+            {`${dropped.why === "unchecked" ? "The sign-in changed in another tab and the server could not confirm who it is" : "Another operator signed in"}: the changes not saved here before (${dropped.what.join(", ")}) were discarded.`}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              document.getElementById("main")?.focus({ preventScroll: true });
+              dismissDraftsDropped();
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </div>
   );
 }
