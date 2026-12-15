@@ -80,13 +80,14 @@ export class ConfigConflictError extends Error {
 /**
  * patchConfig refusing a change with a status of its own (PATCH /api/plugins/:id/config answers it,
  * with `details` in the body): 400 an invalid change; 403 a change show mode asks the operator about
- * (`details.reasons`; sent again with `confirm: true`, as the Sync and Bridge routes take it); 500 the
+ * (`details.reasons`; sent again with `confirm: true`, as the Sync and Bridge routes take it); 413 a
+ * change that would grow the config past what a whole-config save takes; 500 the
  * config could not be written; 502 the device could not be reached; 503 the plugin is stopping.
  */
 export class ConfigPatchError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 403 | 500 | 502 | 503,
+    readonly status: 400 | 403 | 413 | 500 | 502 | 503,
     readonly details: Readonly<Record<string, unknown>> = {},
   ) {
     super(message);

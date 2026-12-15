@@ -875,7 +875,21 @@ export function wingConfigJsonSchema(): object {
   return schema;
 }
 
-let leafSettings: ReadonlySet<string> | null = null;
+/** What PATCH reads off the config's JSON schema, computed once (the schema is static). */
+let schemaFacts: { leaf: ReadonlySet<string>; required: ReadonlySet<string> } | null = null;
+
+function configSchemaFacts(): { leaf: ReadonlySet<string>; required: ReadonlySet<string> } {
+  if (schemaFacts) return schemaFacts;
+  const schema = wingConfigJsonSchema() as { properties?: Record<string, { type?: unknown }>; required?: unknown };
+  const leaf = new Set(
+    Object.entries(schema.properties ?? {})
+      .filter(([, property]) => typeof property.type === "string" && ["string", "number", "integer", "boolean"].includes(property.type))
+      .map(([key]) => key),
+  );
+  const required = new Set(Array.isArray(schema.required) ? schema.required.filter((key): key is string => typeof key === "string") : []);
+  schemaFacts = { leaf, required };
+  return schemaFacts;
+}
 
 /**
  * The settings PATCH /api/plugins/wing/config edits (the Config tab's own): the top-level fields
@@ -884,14 +898,12 @@ let leafSettings: ReadonlySet<string> | null = null;
  * server's own record (bridgeLastActiveRouting).
  */
 export function configLeafSettings(): ReadonlySet<string> {
-  if (leafSettings) return leafSettings;
-  const properties = (wingConfigJsonSchema() as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
-  leafSettings = new Set(
-    Object.entries(properties)
-      .filter(([, schema]) => typeof schema.type === "string" && ["string", "number", "integer", "boolean"].includes(schema.type))
-      .map(([key]) => key),
-  );
-  return leafSettings;
+  return configSchemaFacts().leaf;
+}
+
+/** The settings the config schema requires: no default for PATCH's null (`host`). */
+export function configRequiredSettings(): ReadonlySet<string> {
+  return configSchemaFacts().required;
 }
 
 /** WING_OSC_STRICT_SOURCE_PORT: what `oscStrictSourcePort` means when a config does not set it. */

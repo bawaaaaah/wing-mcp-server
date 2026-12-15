@@ -20,7 +20,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { configLeafSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingConfigSchema, wingConfigJsonSchema, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { configLeafSettings, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -129,21 +129,37 @@ function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, cu
   return fields;
 }
 
-let required: ReadonlySet<string> | null = null;
-
-/** The settings the config schema requires: no default for PATCH's null. */
-function requiredSettings(): ReadonlySet<string> {
-  required ??= new Set(((wingConfigJsonSchema() as { required?: unknown }).required as string[] | undefined) ?? []);
-  return required;
-}
-
 /**
  * What a PATCH edit sets (see WingPlugin.patchConfig): one of the Config tab's settings, the Patch
- * tab's box map (whole), or one of its presets (by name).
+ * tab's box map (whole), or one of its presets (by name). A box map or preset sent comes with its
+ * value already checked against the input schema (`value`, null for none), never the raw body.
  */
-type PatchTarget = { kind: "leaf"; key: string } | { kind: "boxMap" } | { kind: "boxPreset"; name: string };
+type PatchTarget = { kind: "leaf"; key: string } | { kind: "boxMap"; value: WingBoxMap | null } | { kind: "boxPreset"; name: string; value: WingBoxMap | null };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** At most this many presets: one more is refused (a preset replaced, or deleted, is not one more). */
+export const MAX_BOX_PRESETS = 64;
+/**
+ * The largest config (as JSON) a PATCH may grow it to: the whole-config PUT, and the Config tab's
+ * reads, take a body of 100 KiB at most (express.json()'s default); a config past it could no longer
+ * be saved whole. A change that does not grow it is not refused, so an oversized one can shrink.
+ */
+export const MAX_CONFIG_JSON_BYTES = 90 * 1024;
+
+/**
+ * A box map sent as a PATCH value (`name`: the edit's path, for the reasons): checked against the
+ * input schema (WingBoxMapInputSchema: a device name of 60 characters at most, 64 boxes a group),
+ * then normalised as the schema's parse would store it. A group named __proto__ is refused by name:
+ * the parse would drop it without a word.
+ */
+function boxMapValue(value: unknown, name: string): WingBoxMap {
+  if (!isPlainObject(value)) throw new WingValueError(`${name}: a box map (an object by console group) or null is expected.`);
+  if (Object.hasOwn(value, "__proto__")) throw new WingValueError(`${name}: a console group may not be named __proto__.`);
+  const parsed = WingBoxMapInputSchema.safeParse(value);
+  if (!parsed.success) throw new WingValueError(formatZodIssues(parsed.error.issues, name));
+  return normalizeBoxMap(parsed.data);
+}
 
 /** What a PATCH edit sets, or why it may not be set there. */
 function patchTarget(edit: ConfigLeafEdit): PatchTarget {
@@ -154,12 +170,14 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
     throw new WingValueError(`${name}: change sync settings from the Sync tab (PUT /api/plugins/wing/sync/config), not the plugin config.`);
   }
   if (key === "boxMap" && deeper.length === 0) {
-    if (value !== null && !isPlainObject(value)) throw new WingValueError(`${name}: a box map (an object by console group) or null (none) is expected.`);
-    return { kind: "boxMap" };
+    return { kind: "boxMap", value: value === null ? null : boxMapValue(value, name) };
   }
   if (key === "boxPresets" && deeper.length === 1) {
-    if (value !== null && !isPlainObject(value)) throw new WingValueError(`${name}: a box map (an object by console group) or null (delete the preset) is expected.`);
-    return { kind: "boxPreset", name: deeper[0] as string };
+    const preset = deeper[0] as string;
+    // Stored in a plain object (the config, then its JSON): __proto__ would be its prototype, not a preset.
+    if (preset === "__proto__") throw new WingValueError(`boxPresets: a preset may not be named __proto__.`);
+    if (preset.trim() === "") throw new WingValueError(`boxPresets: a preset's name may not be blank.`);
+    return { kind: "boxPreset", name: preset, value: value === null ? null : boxMapValue(value, name) };
   }
   if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {
     throw new WingValueError(
@@ -170,41 +188,67 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
     throw new WingValueError(`${name}: a string, a number, a boolean or null (back to the default) is expected.`);
   }
   // null is the schema's default: a setting the schema requires (host) has none to go back to.
-  if (value === null && requiredSettings().has(key)) throw new WingValueError(`${name} has no default: give it a value.`);
+  if (value === null && configRequiredSettings().has(key)) throw new WingValueError(`${name} has no default: give it a value.`);
   return { kind: "leaf", key };
 }
 
-/** A box map as compared for `expect`: its groups normalised (as saved), absent as null. */
-function boxMapForCompare(map: unknown): unknown {
-  return isPlainObject(map) ? normalizeBoxMap(map as WingConfig["boxMap"]) : null;
+/**
+ * A box map as compared (`expect`, what is stored): parsed with the stored schema, groups normalised,
+ * as sorted-key JSON, so a client that sends its boxes' keys in another order sends the same map.
+ * Absent (null) as `absent`; anything that is no box map as null: it equals no stored map.
+ */
+function boxMapKey(map: unknown, absent: string | null): string | null {
+  if (map === null || map === undefined) return absent;
+  const parsed = WingBoxMapSchema.safeParse(map);
+  return parsed.success ? stableStringify(normalizeBoxMap(parsed.data)) : null;
 }
 
-/** What `target` holds in `fields` (null: absent), and whether `a` and `b` are the same value of it. */
+/** What `target` holds in `fields` (null: absent). */
 function targetValue(fields: Record<string, unknown>, target: PatchTarget): unknown {
   if (target.kind === "leaf") return fields[target.key] ?? null;
   if (target.kind === "boxMap") return fields.boxMap ?? null;
   const presets = fields.boxPresets;
   return isPlainObject(presets) && Object.hasOwn(presets, target.name) ? presets[target.name] : null;
 }
+
+/** Whether `a` and `b` are the same value of `target` (`a` as stored). */
 function sameTargetValue(target: PatchTarget, a: unknown, b: unknown): boolean {
   if (target.kind === "leaf") return sameSettingValue(a, b);
-  // An absent box map is an empty one; an absent preset is none (null).
-  const map = (value: unknown) => (target.kind === "boxMap" ? boxMapForCompare(value ?? {}) : boxMapForCompare(value));
-  return JSON.stringify(map(a)) === JSON.stringify(map(b));
+  // An absent box map is an empty one; an absent preset is none.
+  const absent = target.kind === "boxMap" ? "{}" : "none";
+  const left = boxMapKey(a, absent);
+  return left !== null && left === boxMapKey(b, absent);
 }
 
-/** `fields` with `value` set at `target` (null: back to its default; a preset deleted). */
+/** `fields` with `value` set at `target` (null: back to its default; a preset deleted, none left: no presets). */
 function setTarget(fields: Record<string, unknown>, target: PatchTarget, value: unknown): void {
-  if (target.kind === "leaf" || target.kind === "boxMap") {
-    const key = target.kind === "leaf" ? target.key : "boxMap";
-    if (value === null) delete fields[key];
-    else fields[key] = value;
+  if (target.kind === "leaf") {
+    if (value === null) delete fields[target.key];
+    else fields[target.key] = value;
     return;
   }
-  const presets: Record<string, unknown> = { ...(isPlainObject(fields.boxPresets) ? fields.boxPresets : {}) };
-  if (value === null) delete presets[target.name];
-  else presets[target.name] = value;
-  fields.boxPresets = presets;
+  if (target.kind === "boxMap") {
+    if (target.value === null) delete fields.boxMap;
+    else fields.boxMap = target.value;
+    return;
+  }
+  // Without a prototype: a preset named constructor or prototype is a key like any other.
+  const presets: Record<string, unknown> = Object.assign(Object.create(null) as Record<string, unknown>, isPlainObject(fields.boxPresets) ? fields.boxPresets : {});
+  if (target.value === null) delete presets[target.name];
+  else presets[target.name] = target.value;
+  if (Object.keys(presets).length === 0) delete fields.boxPresets;
+  else fields.boxPresets = presets;
+}
+
+/** What `key` holds once PATCH's null puts it back to its default, over `fields` (null: none, or not known). */
+function settingDefault(fields: Record<string, unknown>, key: string): unknown {
+  const without = { ...fields };
+  delete without[key];
+  try {
+    return (parseWingConfig(without) as unknown as Record<string, unknown>)[key] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** The config field a target lives in (what the show-mode gates are handed). */
@@ -416,7 +460,8 @@ class WingPluginStoppingError extends WingUnavailableError {}
 /**
  * A PATCH refusal as the route answers it (ConfigPatchError): the conflict as it is (409); show mode's
  * question 403 with its reasons; an invalid change 400, a ZodError's issues spelled out; the plugin
- * stopping 503; the console out of reach 502; anything else (the config not written) 500.
+ * stopping 503; the console out of reach 502; anything else (the config not written) 500, with a
+ * message that says nothing of the server's internals (the error itself is logged).
  */
 function patchRefusal(err: unknown): unknown {
   if (err instanceof ConfigConflictError || err instanceof ConfigPatchError) return err;
@@ -425,7 +470,9 @@ function patchRefusal(err: unknown): unknown {
   if (err instanceof WingValueError) return new ConfigPatchError(err.message, 400);
   if (err instanceof WingPluginStoppingError) return new ConfigPatchError(err.message, 503);
   if (err instanceof WingError) return new ConfigPatchError(errorMessage(err), 502);
-  return new ConfigPatchError(`The change could not be saved: ${errorMessage(err)}`, 500);
+  // Not the error's own words (a path on the server, a stack's TypeError): those go to the log.
+  console.error("[wing-plugin] PATCH config: the change could not be saved:", err);
+  return new ConfigPatchError("The change could not be saved: the server failed to write it (see the server's log).", 500);
 }
 
 export class WingPlugin implements McpPlugin {
@@ -821,6 +868,9 @@ export class WingPlugin implements McpPlugin {
   async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean } = {}): Promise<void> {
     try {
       const targets = edits.map(patchTarget);
+      // Called twice (see applyConfig): over the config of the moment, to refuse an invalid change at
+      // once, then in the queue over the config in force at its turn, which is what is saved. Pure:
+      // it reads `current` only and builds fresh objects (targets hold the checked values).
       await this.applyConfig((current) => {
         const base = current ?? defaultWingConfigFromEnv();
         const fields = { ...(base as unknown as Record<string, unknown>) };
@@ -830,11 +880,23 @@ export class WingPlugin implements McpPlugin {
           const target = targets[i] as PatchTarget;
           const actual = targetValue(fields, target);
           // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
-          if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, edit.value)) return;
+          // null asks for the default: a reset replayed finds it.
+          const asked = target.kind === "leaf" && edit.value === null ? settingDefault(fields, target.key) : edit.value;
+          if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) return;
           conflicts.push({ path: edit.path, expected: edit.expect, actual });
         });
         if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
+        const presetsBefore = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets) : [];
+        const sizeBefore = JSON.stringify(fields).length;
         edits.forEach((edit, i) => setTarget(fields, targets[i] as PatchTarget, edit.value));
+        const presetsAfter = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets).length : 0;
+        if (presetsAfter > MAX_BOX_PRESETS && presetsAfter > presetsBefore.length) {
+          throw new WingValueError(`At most ${MAX_BOX_PRESETS} presets can be saved: delete one first.`);
+        }
+        const sizeAfter = JSON.stringify(fields).length;
+        if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
+          throw new ConfigPatchError(`The config would grow too large (over ${Math.round(MAX_CONFIG_JSON_BYTES / 1024)} KB): delete a preset or shorten its boxes' names first.`, 413);
+        }
         // The settings as they will be saved (defaults filled in): what the gates compare.
         const parsed = parseWingConfig(fields) as unknown as Record<string, unknown>;
         const patch = Object.fromEntries(targets.map(targetField).map((key) => [key, parsed[key]])) as Partial<WingConfig>;

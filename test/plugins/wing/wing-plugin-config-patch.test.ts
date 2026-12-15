@@ -222,6 +222,136 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  // Fable review of 151fefc..e919178: `expect` and `value` went through normalizeBoxMap before any
+  // check, so a malformed one was a 500 with the TypeError's own words.
+  describe("the box map and presets: malformed input is a 400 or a conflict, never a 500", () => {
+    const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
+
+    const status = async (plugin: WingPlugin, edits: Parameters<WingPlugin["patchConfig"]>[0]): Promise<number | string> => {
+      const err = await rejection(plugin.patchConfig(edits));
+      if (err === "resolved") return "resolved";
+      if (err instanceof ConfigConflictError) return 409;
+      return (err as ConfigPatchError).status;
+    };
+
+    it("a value the input schema refuses (not boxes, a device over 60 characters, over 64 boxes in a group) is a 400", async () => {
+      await withPlugin({ boxMap: MAP }, async ({ plugin, writes }) => {
+        const many = Array.from({ length: 65 }, (_, i) => ({ range: [1, 1], device: `D${i}` }));
+        for (const value of [{ A: 7 }, { A: [null] }, { A: [{ range: [1, 8], device: "x".repeat(61) }] }, { A: many }]) {
+          expect(await status(plugin, [{ path: ["boxMap"], value, expect: {} }]), JSON.stringify(value).slice(0, 60)).to.equal(400);
+          expect(await status(plugin, [{ path: ["boxPresets", "P"], value, expect: null }]), JSON.stringify(value).slice(0, 60)).to.equal(400);
+        }
+        expect(writes()).to.equal(0);
+      });
+    });
+
+    it("an `expect` that is no box map cannot be what is saved: a conflict (409), nothing written", async () => {
+      await withPlugin({ boxMap: MAP }, async ({ plugin, writes }) => {
+        for (const expected of [{ A: "zz" }, [null], 7, "x", { A: [{ range: "no" }] }]) {
+          expect(await status(plugin, [{ path: ["boxMap"], value: {}, expect: expected }]), JSON.stringify(expected)).to.equal(409);
+          expect(await status(plugin, [{ path: ["boxPresets", "P"], value: MAP, expect: expected }]), JSON.stringify(expected)).to.equal(409);
+        }
+        expect(writes()).to.equal(0);
+      });
+    });
+
+    it("a group named __proto__ is refused by name (400), not dropped", async () => {
+      await withPlugin({}, async ({ plugin, writes }) => {
+        const value = JSON.parse('{"__proto__":[{"range":[1,8],"device":"DL16"}],"A":[{"range":[1,8],"device":"DL16"}]}') as unknown;
+        const err = await rejection(plugin.patchConfig([{ path: ["boxMap"], value }]));
+        expect((err as ConfigPatchError).status).to.equal(400);
+        expect((err as Error).message).to.match(/__proto__/);
+        expect(writes()).to.equal(0);
+      });
+    });
+
+    it("the config cannot grow without bound: at most 64 presets, and a size the whole-config PUT still takes", async () => {
+      // A box's other strings (model, hub, via) are not bounded one by one: the whole is.
+      const big = (n: number) => ({ A: [{ range: [1, 8], device: `DL16 ${n}`, model: "m".repeat(40_000) }] });
+      await withPlugin({}, async ({ plugin, disk }) => {
+        let refused: unknown = null;
+        for (let n = 0; n < 6 && refused === null; n++) {
+          const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", `Big ${n}`], value: big(n), expect: null }]));
+          if (err !== "resolved") refused = err;
+        }
+        expect((refused as ConfigPatchError).status, String(refused)).to.equal(413);
+        expect(JSON.stringify(disk()).length).to.be.below(100 * 1024);
+        // Deleting still works once over (or at) the bound.
+        await plugin.patchConfig([{ path: ["boxPresets", "Big 0"], value: null }]);
+      });
+      const presets = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`P${i}`, {}]));
+      await withPlugin({ boxPresets: presets }, async ({ plugin }) => {
+        const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", "One more"], value: MAP }]));
+        expect((err as ConfigPatchError).status).to.equal(400);
+        expect((err as Error).message).to.match(/64/);
+        // Replacing one of them is no new preset.
+        await plugin.patchConfig([{ path: ["boxPresets", "P3"], value: MAP }]);
+      });
+    });
+
+    it("a 500 tells the client no internals: the detail goes to the log", async () => {
+      await withPlugin({}, async ({ plugin }) => {
+        const logged: unknown[][] = [];
+        (plugin as unknown as { configStore: { set: () => Promise<void> } }).configStore.set = () => Promise.reject(new Error("EACCES: permission denied, open '/srv/secret/config.json'"));
+        const error = console.error;
+        console.error = (...args: unknown[]) => void logged.push(args);
+        try {
+          const err = await rejection(plugin.patchConfig([{ path: ["bridgeName"], value: "FOH" }]));
+          expect((err as ConfigPatchError).status).to.equal(500);
+          expect((err as Error).message).to.not.match(/EACCES|\/srv/);
+        } finally {
+          console.error = error;
+        }
+        expect(logged.flat().map(String).join(" ")).to.match(/EACCES/);
+      });
+    });
+
+    it("a save replayed with its boxes' keys in another order is the same map (200, not 409)", async () => {
+      await withPlugin({ boxMap: MAP }, async ({ plugin, disk }) => {
+        // The client's toWire order (range, device, pdf, model); the server keeps range, device, model, pdf.
+        const sent = { B: [{ range: [1, 8], device: "SD8", pdf: false, model: "Midas" }] };
+        await plugin.patchConfig([{ path: ["boxMap"], value: sent, expect: MAP }]);
+        await plugin.patchConfig([{ path: ["boxMap"], value: sent, expect: MAP }]);
+        await plugin.patchConfig([{ path: ["boxPresets", "Hall"], value: sent, expect: null }]);
+        await plugin.patchConfig([{ path: ["boxPresets", "Hall"], value: sent, expect: null }]);
+        // And an `expect` sent in the client's order is the stored map.
+        await plugin.patchConfig([{ path: ["boxMap"], value: MAP, expect: sent }]);
+        expect(disk().boxMap).to.deep.equal(MAP);
+      });
+    });
+
+    it("presets named constructor or prototype are presets like any other; __proto__ and blank names are refused by name", async () => {
+      await withPlugin({}, async ({ plugin, disk }) => {
+        await plugin.patchConfig([{ path: ["boxPresets", "constructor"], value: MAP, expect: null }]);
+        await plugin.patchConfig([{ path: ["boxPresets", "prototype"], value: MAP, expect: null }]);
+        expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["constructor", "prototype"]);
+        await plugin.patchConfig([{ path: ["boxPresets", "constructor"], value: null, expect: MAP }]);
+        expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["prototype"]);
+        for (const name of ["__proto__", " ", "\t "]) {
+          const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", name], value: MAP }]));
+          expect((err as ConfigPatchError).status, JSON.stringify(name)).to.equal(400);
+          expect((err as Error).message, JSON.stringify(name)).to.match(name === "__proto__" ? /__proto__/ : /name/);
+        }
+        // The last one deleted: no empty boxPresets left behind.
+        await plugin.patchConfig([{ path: ["boxPresets", "prototype"], value: null, expect: MAP }]);
+        expect(disk()).to.not.have.property("boxPresets");
+      });
+    });
+  });
+
+  // A reset (null) whose answer was lost, sent again: the setting holds its default, what was asked.
+  it("a reset to the default replayed is no conflict", async () => {
+    await withPlugin({ oscPort: 15000, meterUdpPort: 15000 }, async ({ plugin, disk }) => {
+      for (let i = 0; i < 2; i++) {
+        await plugin.patchConfig([
+          { path: ["oscPort"], value: null, expect: 15000 },
+          { path: ["meterUdpPort"], value: null, expect: 15000 },
+        ]);
+      }
+      expect(disk()).to.include({ oscPort: 2223, meterUdpPort: 14135 });
+    });
+  });
+
   it("null puts a setting back to its default", async () => {
     await withPlugin({ oscMirrorPort: 9000, oscStrictSourcePort: true }, async ({ plugin, disk }) => {
       await plugin.patchConfig([{ path: ["oscMirrorPort"], value: null }, { path: ["oscStrictSourcePort"], value: null }]);
@@ -308,7 +438,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       (plugin as unknown as { configStore: { set: () => Promise<void> } }).configStore.set = () => Promise.reject(new Error("EACCES: permission denied"));
       const err = await rejection(plugin.patchConfig([{ path: ["bridgeName"], value: "FOH" }]));
       expect((err as ConfigPatchError).status).to.equal(500);
-      expect((err as Error).message).to.match(/EACCES/);
+      expect((err as Error).message).to.match(/could not be saved/);
     });
   });
 

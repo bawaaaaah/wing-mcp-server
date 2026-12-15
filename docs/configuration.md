@@ -270,12 +270,18 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > is no longer its `expect` then refuses the whole save with 409 (`code: "config_conflict"`,
 > `conflicts: [{path, expected, actual}]`): it was changed elsewhere since it was read; one whose
 > setting already holds the value asked for (a save sent again after its answer was lost) is not a
-> conflict. Values are compared as JSON carries them (`-0` is `0`). Same checks as the PUT below; in
+> conflict (a reset to `null` sent again finds the default). Values are compared as JSON carries
+> them (`-0` is `0`); box maps as the schema reads them, whatever order a box's keys come in. A box
+> map or preset sent is checked as the box-map tools check one (a device name of 60 characters at
+> most, 64 boxes a group; a group or preset named `__proto__`, or a blank preset name, is refused);
+> an `expect` that is no box map is a conflict. At most 64 presets, and a save that would grow the
+> config past 90 KB is refused with 413 (the PUT below takes 100 KB at most). Deleting the last
+> preset removes `boxPresets`. Same checks as the PUT below; in
 > show mode a change a gate finds something in (console A moved while sync is on, the bridge's
 > routing) is refused with 403 and its `reasons`, as the Sync and Bridge routes answer it: send it
 > again with `"confirm": true` once the operator has agreed (the Config tab asks). Other refusals:
 > 400 an invalid value (each issue named), 503 the plugin is stopping, 500 the config could not be
-> written. The answer is the config in force, as the server reads it (normalised). In the Config
+> written (the reason is in the server's log, not the answer). The answer is the config in force, as the server reads it (normalised). In the Config
 > tab each edited field is marked "edited" until saved (an edit made while a save is under way is
 > kept); a setting changed elsewhere since you edited it holds Save behind a note naming it, with
 > "Keep my edits" or "Use the new values". The sync settings are edited on the Sync tab only.
