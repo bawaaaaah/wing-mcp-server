@@ -862,6 +862,12 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     ]);
   });
 
+  it("wing_bridge_status says what each console's side reports: whether it answers OSC, its safes' state", async () => {
+    const { tools } = await client.listTools();
+    const description = tools.find((tool) => tool.name === "wing_bridge_status")?.description ?? "";
+    for (const word of ["`consoles.A`", "oscReachable", "oscLastAnswerAt", "safesState", "resolving"]) expect(description, word).to.include(word);
+  });
+
   it("tells MCP clients that a gate/dyn ratio's values come from wing_describe on the slot", async () => {
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));

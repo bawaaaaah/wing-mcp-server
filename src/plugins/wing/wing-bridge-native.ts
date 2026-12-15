@@ -278,18 +278,35 @@ interface PendingRequest {
   timer: NodeJS.Timeout | null;
 }
 
-/** One shared connection to the console's control channel. */
 /** NativeUpstream's events and their arguments. */
 interface NativeUpstreamEvents {
+  /** The connection opened (the control channel is selected): requests start going out. */
   open: [];
+  /** The connection is gone (closed, dropped or given up on); every request waiting or in flight was dropped. */
   closed: [];
+  /** A socket error (the connection also closes, or never opened). */
   error: [Error];
+  /** Too many requests in a row timed out: replies no longer match requests, and the connection is closed. */
   desync: [];
+  /** A node's value the console sent (a reply, or a change it pushes): `bytes` is the value token. */
   value: [id: number, bytes: Buffer];
+  /** A node definition the console sent, with the request at the head of the queue when it came. */
   def: [def: NativeNodeDef, head: PendingRequest | undefined];
+  /** A definition request's reply ended with the console's 0xde (its listing is complete). */
   listed: [request: PendingRequest];
 }
 
+/**
+ * One console's control-channel connection, shared by every tablet of its lane (ConsoleLane) and by
+ * the proxy's own node-map walk. The console answers requests in order, one reply after another, so
+ * requests are queued (`waiting`), at most IN_FLIGHT_WINDOW sent at a time (`inFlight`), round-robin
+ * across requesters, each reply routed back to its requester; writes skip the queue (no reply). A
+ * request unanswered within `requestTimeoutMs` ends its requester's reply cut short; too many in a
+ * row ("desync") close the connection. Bounded: per tablet (`limits.maxPendingPerSession`) and in all
+ * (`limits.maxWaiting`, past which the tablet filling it stops being read until it drains). Opened by
+ * connect(), at most `connectTimeoutMs` to answer; kept alive by re-selecting the control channel
+ * every `keepaliveMs`; to `endpoint()` read when it opens (endpointKey says where it went).
+ */
 class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
   private socket: net.Socket | null = null;
   /** The connection being opened, until it connects (so close() can stop it). */
@@ -308,6 +325,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
   /** Node of the last `0xd7` received, until the reply it belongs to ends. */
   private rxNode: number | null = null;
   private consecutiveTimeouts = 0;
+  /** The connection's state, as NativeConsoleStatus.upstream reports it. */
   state: "connected" | "connecting" | "disconnected" = "disconnected";
   private connecting: Promise<void> | null = null;
 
@@ -326,6 +344,11 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     super();
   }
 
+  /**
+   * Opens the connection to `endpoint()` (the one being opened, if any, is shared). Rejects when the
+   * console is not configured, does not answer within `connectTimeoutMs`, or the connection fails or
+   * closes while opening. Once open: "open", the writes made meanwhile that are still recent sent.
+   */
   connect(): Promise<void> {
     if (this.state === "connected") return Promise.resolve();
     if (this.connecting) return this.connecting;
@@ -406,6 +429,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     return this.connecting;
   }
 
+  /** Closes the connection, or stops the one opening: everything waiting is dropped ("closed"). */
   close(): void {
     const socket = this.socket ?? this.opening;
     this.opening = null;
@@ -413,6 +437,10 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     this.onClosed();
   }
 
+  /**
+   * The connection is gone, however: pending writes settled as not sent, requests waiting or in flight
+   * dropped (an internal one ends cut short), paused tablets read again, then "closed". Once.
+   */
   private onClosed(): void {
     if (this.state === "disconnected") return;
     this.state = "disconnected";
@@ -501,6 +529,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     this.resumePaused();
   }
 
+  /** Times the request at the head of `inFlight` (the one the console answers next), once. */
   private armTimer(): void {
     const head = this.inFlight[0];
     if (!head || head.timer) return;
@@ -529,6 +558,11 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     this.pump();
   }
 
+  /**
+   * One token of the console's control channel: a node id (0xd7) names the node of the value that
+   * follows; a value goes out as "value"; a definition as "def", and to the head request's requester
+   * when that one listed definitions; the end of a reply (0xde) ends the head request.
+   */
   private onToken(token: NativeToken): void {
     const head = this.inFlight[0];
     if (token.kind === "navId") {
@@ -566,6 +600,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     return this.pending.get(session) ?? 0;
   }
 
+  /** Drops `session`'s waiting requests (it is gone); one in flight is still answered, to nobody. */
   forget(session: NativeSession): void {
     this.paused.delete(session);
     for (let i = this.waiting.length - 1; i >= 0; i--) {
@@ -730,6 +765,7 @@ class NativeSession {
     this.touch();
   }
 
+  /** Who it is, as routing and the safe rules see it: its address and port, and its user agent (WebSocket only). */
   get client(): NativeClientInfo {
     return { ...this.peer, userAgent: this.link.userAgent };
   }
@@ -740,6 +776,7 @@ class NativeSession {
     return this.positionInLane;
   }
 
+  /** Whether it opened a meter session (NativeSessionStatus.metering). */
   get metering(): boolean {
     return this.meters !== null;
   }
@@ -812,6 +849,7 @@ class NativeSession {
     this.link.send(frameControl(logical));
   }
 
+  /** Ends a reply to the tablet (the console's 0xde, or one in its place for a reply cut short). */
   deliverEnd(): void {
     this.deliver(Buffer.from([TOKEN_REQUEST_END]));
   }
@@ -821,10 +859,12 @@ class NativeSession {
     if (!this.closed) this.link.pause();
   }
 
+  /** Reads from the tablet again once its console's request queue has drained. */
   resume(): void {
     if (!this.closed) this.link.resume();
   }
 
+  /** Closes the link and lets the tablet go (its meters too); the proxy forgets it. Once. */
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -921,6 +961,7 @@ class ConsoleLane {
     return true;
   }
 
+  /** A tablet routed to this console: the connection, lingering after the last one left, is kept. */
   add(session: NativeSession): void {
     if (this.lingerTimer) {
       clearTimeout(this.lingerTimer);
@@ -929,6 +970,7 @@ class ConsoleLane {
     this.sessions.add(session);
   }
 
+  /** A tablet gone: its waiting requests dropped; the last one gone, the connection closes after `upstreamLingerMs`. */
   remove(session: NativeSession): void {
     if (!this.sessions.delete(session)) return;
     this.upstream.forget(session);
@@ -957,6 +999,7 @@ class ConsoleLane {
     this.mapStale = false;
   }
 
+  /** This console's side as BridgeConsoleStatus.native reports it. */
   status(): NativeConsoleStatus {
     return {
       configured: this.endpointKey() !== null,
@@ -969,11 +1012,13 @@ class ConsoleLane {
     };
   }
 
+  /** What is protected, or the console, changed: the map is walked again (now, when tablets are on it). */
   markMapStale(): void {
     this.mapStale = true;
     if (this.sessions.size > 0) void this.ensureMap();
   }
 
+  /** A node whose children change (a model loaded in an FX slot): its subtree is listed again. */
   forgetSubtree(path: string): void {
     const id = this.map.idOf(path);
     if (id !== null) this.map.forgetBelow(id);
@@ -1011,6 +1056,7 @@ class ConsoleLane {
     return this.walking;
   }
 
+  /** The children of `target` (the root's with "root") as the console lists them; rejects on a listing cut short. */
   private requestDefinitions(target: number | "root"): Promise<NativeNodeDef[]> {
     return new Promise((resolve, reject) => {
       if (this.upstream.state !== "connected") {
@@ -1042,6 +1088,11 @@ class ConsoleLane {
     }
   }
 
+  /**
+   * A tablet's data (0xdc) or definition (0xdd) request, at its own position (replayed upstream):
+   * queued on this console's connection, its reply routed back to it. A tablet past
+   * maxPendingPerSession requests waiting for replies is let go.
+   */
   request(session: NativeSession, token: NativeToken): void {
     session.requests += 1;
     const queued = this.upstream.request({
@@ -1058,6 +1109,12 @@ class ConsoleLane {
     }
   }
 
+  /**
+   * A tablet's write, judged on this console's safe rules (nativeWriteVerdict): refused, it never
+   * leaves the bridge and the node is read back (snap-back); allowed, it goes upstream at the tablet's
+   * position, is passed on to this console's other tablets and read back shortly after. A write the
+   * connection could not send in time (still opening) is dropped and reported, never sent late.
+   */
   write(session: NativeSession, token: NativeToken): void {
     const verdict = nativeWriteVerdict({
       map: this.map,
@@ -1121,11 +1178,22 @@ class ConsoleLane {
 
 /** WingNativeProxy's events and their arguments. */
 export interface WingNativeProxyEvents {
+  /** A tablet connected ("address:port"). */
   session: [address: string];
+  /** A console's connection opened (the bridge reads that console's safe patches again then). */
   connected: [consoleId: ConsoleId];
+  /** A write, or a whole connection, refused (also kept in `blocked`). */
   blocked: [entry: NativeBlockedWrite];
 }
 
+/**
+ * The native bridge: listens for tablets (raw TCP or WebSocket on one port), ties each to its console
+ * before anything of it goes upstream (NativeSafety.routeFor; refused, never served by the other
+ * console), and serves each console's tablets over that console's one shared connection
+ * (ConsoleLane, NativeUpstream), the safe rules judged on that console. Bounded throughout: tablets
+ * per address and in all, connections in their handshake, bytes before routing, requests per tablet
+ * and per console. start() listens, stop() lets everything go; getStatus() for the Bridge tab.
+ */
 export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   private server: net.Server | null = null;
   /** Upgrades the connections that open with an HTTP GET (WING-Q) to WebSockets. */
@@ -1182,6 +1250,10 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     return this.lanes[console].map;
   }
 
+  /**
+   * Listens on `listenPort` (`bindAddress`): a connection that opens with an HTTP GET is a WebSocket
+   * (its Origin checked: originAllowed), any other a raw native stream. Rejects when it cannot listen.
+   */
   async start(): Promise<void> {
     this.upgrades.on("upgrade", (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
       const origin = req.headers.origin;
@@ -1242,10 +1314,12 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     this.server = server;
   }
 
+  /** The port listened on (the one bound when listenPort was 0); the configured one while not listening. */
   get port(): number {
     return (this.server?.address() as net.AddressInfo | null)?.port ?? this.opts.listenPort;
   }
 
+  /** Lets every tablet and handshake go, closes both consoles' connections and stops listening. */
   async stop(): Promise<void> {
     for (const timer of this.routeTimers) clearTimeout(timer);
     this.routeTimers.clear();
@@ -1258,6 +1332,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
+  /** The proxy as BridgeStatus.native.proxy reports it: listening, tablets, each console's side. */
   getStatus(): NativeProxyStatus {
     const a = this.lanes.A.status();
     return {
@@ -1404,6 +1479,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     socket.destroy();
   }
 
+  /** A connection's handshake is over (it became a tablet, or closed): its deadline and its slot go. */
   private endHandshake(socket: net.Socket): void {
     const handshake = this.handshakes.get(socket);
     if (!handshake) return;
@@ -1528,6 +1604,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     }
   }
 
+  /** routeSession's one try: held (asked again after ROUTE_RETRY_MS, up to identifyTimeoutMs), refused, or routed to its lane. */
   private routeSessionOnce(session: NativeSession, since: number): void {
     if (session.closed) return;
     const route = this.routeOf(session);

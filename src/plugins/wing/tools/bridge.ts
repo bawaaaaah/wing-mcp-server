@@ -27,7 +27,8 @@ function formatConsoles(status: BridgeStatus): string {
       const c = status.consoles[id];
       const where = c.configured ? c.host : "NOT CONFIGURED (no sync peer host): its devices are refused";
       const native = c.native ? `, native ${c.native.upstream}` : "";
-      return `; console ${id} ${where}${c.isDefault ? " (default)" : ""}: ${c.clients} client(s)${native}`;
+      const osc = c.oscReachable === "unreachable" ? ", not answering OSC" : "";
+      return `; console ${id} ${where}${c.isDefault ? " (default)" : ""}: ${c.clients} client(s)${native}${osc}`;
     })
     .join("");
 }
@@ -54,8 +55,12 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "sees one connection and strips marked safe cannot be changed from them. Returns whether it is on, the " +
         "OSC and native listeners and their counters, discovery, connected clients (OSC and native), the safe strips " +
         "and the paths they protect, the native node map's state (writes wait while it is mapped), and the " +
-        "most recent refused writes. With two consoles, each client's console (A or B) and each console's side " +
-        "(`consoles`: address, clients, native connection and map). Safes bind bridged clients only, never these MCP tools or the dashboard.",
+        "most recent refused writes. With two consoles, each client's console (A or B). Each console's side " +
+        "(`consoles.A`, `consoles.B`): address, clients, native connection and map (its lastError while it fails), whether it answers " +
+        "the server's OSC client (`oscReachable`: reachable, unreachable, or unknown with no client or one just opened; " +
+        "`oscLastAnswerAt`: when it last did) and its safes (`safesState`: none, ready, or resolving while a safe strip's " +
+        "input patch is unknown: all of /io/in is refused meanwhile and the patches are read again, backing off, until the " +
+        "console answers). Safes bind bridged clients only, never these MCP tools or the dashboard.",
       inputSchema: {},
     },
     () => wrapWingTool(async () => result(ctx.bridge.getStatus())),
