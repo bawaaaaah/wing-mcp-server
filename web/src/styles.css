@@ -2727,6 +2727,26 @@ label.json-schema-form__field--checkbox {
   }
 }
 
+/* Touch: the Show mode pill (24 px tall) and the brand link (30 px on a phone) are links too: each gets a
+   44 px hit area, centred on it, drawn by nothing, so the header keeps its height. */
+@media (pointer: coarse) {
+  .status-pill--show,
+  .layout__brand {
+    position: relative;
+  }
+
+  .status-pill--show::before,
+  .layout__brand::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
 /* --- WING strip icons --------------------------------------------------------------------- */
 
 .wing-icon {
@@ -4883,7 +4903,9 @@ label.json-schema-form__field--checkbox {
   max-width: 100%;
 }
 
-.sync-bar__alert:not(:has(*)) {
+/* Two classes: :not(:has(*)) adds no weight, and the landscape bar's `.sync-bar__line { display: flex }` must
+   not bring the empty line back beside the buttons. */
+.sync-bar__line.sync-bar__alert:not(:has(*)) {
   display: none;
 }
 
@@ -5398,6 +5420,15 @@ html {
   .sync-row__remove {
     margin-left: 0;
   }
+
+  /* The mapping takes what is left of the row (wrapping inside if it must), so × stays beside it. */
+  .sync-row__main > .sync-map {
+    flex: 1 1 0;
+  }
+
+  .sync-row__main > .sync-badge {
+    order: 1;
+  }
 }
 
 /* A tablet held sideways has little height: the bar is one compact row (buttons and the summary line side
@@ -5420,6 +5451,11 @@ html {
     order: -1;
     flex: none;
     flex-wrap: nowrap;
+  }
+
+  /* Side by side, the gap between the button groups would only squeeze the summary into a narrow column. */
+  .sync-actions__spacer {
+    display: none;
   }
 
   /* The summary sits on the buttons' middle line, a little apart from the last one. */

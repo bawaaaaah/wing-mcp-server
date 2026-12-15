@@ -625,18 +625,20 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
             Apply port
           </button>
         </div>
-        <label className="json-schema-form__field">
-          <span>Discovery name</span>
-          <input value={name} maxLength={16} placeholder={defaultName} onChange={(event) => setName(event.target.value)} />
-        </label>
-        <button
-          type="button"
-          disabled={configure.isPending || name.trim() === status.discovery.name}
-          onClick={() => configure.mutate({ name: name.trim() })}
-          title="The name apps list the bridge under. Empty: the console's name followed by -BR."
-        >
-          Apply name
-        </button>
+        <div className="bridge-port-group">
+          <label className="json-schema-form__field">
+            <span>Discovery name</span>
+            <input value={name} maxLength={16} placeholder={defaultName} onChange={(event) => setName(event.target.value)} />
+          </label>
+          <button
+            type="button"
+            disabled={configure.isPending || name.trim() === status.discovery.name}
+            onClick={() => configure.mutate({ name: name.trim() })}
+            title="The name apps list the bridge under. Empty: the console's name followed by -BR."
+          >
+            Apply name
+          </button>
+        </div>
       </div>
       {configure.isError && <p className="error">{friendlyError(configure.error)}</p>}
       {status.enabled && status.native.enabled && (
