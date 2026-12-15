@@ -12,6 +12,8 @@ import { FADER_MAX_DB, FADER_MIN_DB, FaderControl, SliderControl } from "./Slide
  */
 const PARAM_LABELS: Record<string, string> = {
   on: "On",
+  name: "Name",
+  mute: "Mute",
   mdl: "Model",
   mix: "Mix",
   gain: "Gain",
@@ -90,7 +92,8 @@ export const FX_PARAM_LABELS: Record<string, string> = {
   shim: "Shimmer",
 };
 
-function paramLabel(key: string): string {
+/** The label a parameter key reads as: "thr" is "Threshold", "2g" is "Band 2 gain", an unknown key itself. */
+export function paramLabel(key: string): string {
   const band = /^(\d)([gfq])$/.exec(key);
   if (band) return `Band ${band[1]} ${{ g: "gain", f: "freq", q: "Q" }[band[2] as "g" | "f" | "q"]}`;
   return PARAM_LABELS[key] ?? key;
