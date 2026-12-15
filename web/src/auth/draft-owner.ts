@@ -41,9 +41,11 @@ export function draftsSignedInAs(principal: string | null): void {
   if (principal === null) return;
   const changed = owner !== null && owner !== principal;
   owner = principal;
+  const wasUnconfirmed = unconfirmed !== null;
   unconfirmed = null;
-  if (!changed) return;
-  dropDrafts("operator");
+  if (changed) dropDrafts("operator");
+  // The same operator, once checked: the saves and answers held meanwhile may go again.
+  else if (wasUnconfirmed) notify();
 }
 
 /** The drafts dropped, the pages and the questions told (see draftsSignedInAs). */
@@ -90,6 +92,19 @@ export function ownerGuard(): () => boolean {
 }
 
 /**
+ * Whether a token set in another tab waits for the server's answer (draftsFollowToken): who it stands
+ * for is not known yet, and what is sent now goes out with it. The Saves are held (aria-disabled,
+ * "Checking the sign-in…") and a confirmation's yes is not taken meanwhile; onDraftOwnerChange says
+ * when it changes.
+ */
+export function signInUnconfirmed(): boolean {
+  return unconfirmed !== null;
+}
+
+/** What a Save held while the sign-in is checked says (signInUnconfirmed). */
+export const SIGN_IN_CHECKING = "Checking the sign-in…";
+
+/**
  * Changes each time the drafts were dropped for another operator: the pages are keyed with it
  * (OwnerScoped), so they mount again on what is saved rather than keep showing (and offering to save)
  * the edits of the operator before (for useSyncExternalStore, with onDraftOwnerChange).
@@ -98,7 +113,7 @@ export function draftOwnerGeneration(): number {
   return generation;
 }
 
-/** Calls `listener` whenever draftOwnerGeneration (or draftsDropped) changes. Returns the unsubscribe function. */
+/** Calls `listener` whenever draftOwnerGeneration, draftsDropped or signInUnconfirmed changes. Returns the unsubscribe function. */
 export function onDraftOwnerChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -106,13 +121,18 @@ export function onDraftOwnerChange(listener: () => void): () => void {
 
 /** How long draftsFollowToken waits before each new check of a token the server did not answer for. */
 export const VERIFY_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000];
+/** How long one check is waited for: then aborted, and tried again (or the drafts dropped), never waited for forever. */
+export const VERIFY_TIMEOUT_MS = 5_000;
 
 /**
  * The token changed while the app is open (`token`, see onTokenChange): another tab signed in, or a
  * sign-in link was opened there. Once the server accepts it (`check`: /api/auth/verify), the drafts
  * are judged as at a sign-in (draftsSignedInAs): another operator's token drops them. Until then, no
- * guard holds (ownerGuard: a "yes" on the dialog the operator before left open is a no, a save begun
- * for them is not sent), since what goes out now goes with that token.
+ * guard holds (ownerGuard), since what goes out now goes with that token: the Saves are held
+ * (signInUnconfirmed: aria-disabled, "Checking the sign-in…", refused if pressed), a confirmation's
+ * yes is not taken (the dialog says to try again in a moment), and a write whose guard was taken
+ * before is not carried out. Each check is given up after `timeoutMs` (aborted through its signal),
+ * so the wait always ends: at worst the drafts are dropped as below.
  *
  * A token the server refuses changes nothing here (the 401 clears it: the sign-in form follows, whose
  * sign-in judges the drafts); null neither. A check that fails otherwise (no answer, a 5xx) is tried
@@ -124,14 +144,20 @@ export const VERIFY_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000];
  */
 export async function draftsFollowToken(
   token: string | null,
-  check: () => Promise<unknown>,
-  { retryMs = VERIFY_RETRY_MS, wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)) }: { retryMs?: readonly number[]; wait?: (ms: number) => Promise<void> } = {},
+  check: (signal: AbortSignal) => Promise<unknown>,
+  {
+    retryMs = VERIFY_RETRY_MS,
+    timeoutMs = VERIFY_TIMEOUT_MS,
+    wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  }: { retryMs?: readonly number[]; timeoutMs?: number; wait?: (ms: number) => Promise<void> } = {},
 ): Promise<void> {
   if (token === null) return;
+  const before = unconfirmed;
   unconfirmed = token;
+  if (before === null) notify();
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await check();
+      await checkWithin(check, timeoutMs);
       break;
     } catch {
       // Cleared (a 401: the sign-in that follows judges the drafts) or changed again (that change is
@@ -153,6 +179,23 @@ export async function draftsFollowToken(
   // Changed again meanwhile: that change is judged on its own.
   if (getToken() !== token) return;
   draftsSignedInAs(getPrincipal());
+}
+
+/** `check` given up after `ms`: aborted through its signal, and not waited for even if it ignores it. */
+async function checkWithin(check: (signal: AbortSignal) => Promise<unknown>, ms: number): Promise<void> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`no answer in ${ms} ms`));
+    }, ms);
+  });
+  try {
+    await Promise.race([check(controller.signal), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Forgets who made the drafts (tests). */

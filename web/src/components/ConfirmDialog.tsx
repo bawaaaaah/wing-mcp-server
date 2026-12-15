@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
 import { createQuestions } from "./confirm-questions.js";
+import { onDraftOwnerChange, signInUnconfirmed } from "../auth/draft-owner.js";
 import { rememberFocus } from "./focus-return.js";
 
 export interface ConfirmOptions {
@@ -29,6 +30,10 @@ const ConfirmContext = createContext<Confirm | null>(null);
 export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Element {
   const [questions] = useState(() => createQuestions<ConfirmOptions>());
   const pending = useSyncExternalStore(questions.subscribe, questions.current, questions.current);
+  // A token set in another tab is being checked: who it stands for is not known, so a yes is not
+  // taken (confirm-questions.ts); the dialog says so rather than closing without a word.
+  const checking = useSyncExternalStore(onDraftOwnerChange, signInUnconfirmed, signInUnconfirmed);
+  const checkingRef = useRef<HTMLParagraphElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<(() => void) | null>(null);
@@ -78,7 +83,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
 
   function settle(ok: boolean): void {
     if (!pending) return;
-    questions.answer(ok);
+    if (questions.answer(ok) === "checking") {
+      // Still asked: the line that says why takes the focus (read out), the dialog stays.
+      checkingRef.current?.focus({ preventScroll: true });
+      return;
+    }
     dialogRef.current?.close();
     // Back to the control that asked, once the answer's own re-render is done (rememberFocus waits
     // for a control disabled meanwhile, finds one drawn again, or the section that held one removed),
@@ -115,13 +124,20 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
                 {pending.message}
               </div>
             )}
+            {checking && (
+              <p className="confirm-dialog__checking" role="status" tabIndex={-1} ref={checkingRef}>
+                Checking who is signed in — try again in a moment.
+              </p>
+            )}
             <div className="confirm-dialog__actions">
               <button type="button" ref={cancelRef} onClick={() => settle(false)}>
                 {pending.cancelLabel ?? "Cancel"}
               </button>
+              {/* aria-disabled, not disabled: a press says why (the line above), and keeps the focus. */}
               <button
                 type="button"
                 className={pending.danger ? "button--danger" : "button--primary"}
+                aria-disabled={checking || undefined}
                 onClick={() => settle(true)}
               >
                 {pending.confirmLabel ?? "Confirm"}

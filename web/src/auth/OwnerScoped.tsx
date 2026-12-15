@@ -1,9 +1,17 @@
 import { Fragment, useEffect, useRef, useSyncExternalStore, type JSX, type ReactNode } from "react";
-import { draftOwnerGeneration, draftsDropped, dismissDraftsDropped, onDraftOwnerChange, type DraftsDropped } from "./draft-owner.js";
+import { draftOwnerGeneration, draftsDropped, dismissDraftsDropped, onDraftOwnerChange, signInUnconfirmed, type DraftsDropped } from "./draft-owner.js";
 
 /** draftOwnerGeneration, followed: changes each time the drafts change hands. */
 export function useDraftOwnerGeneration(): number {
   return useSyncExternalStore(onDraftOwnerChange, draftOwnerGeneration, draftOwnerGeneration);
+}
+
+/**
+ * signInUnconfirmed, followed: true while a token set in another tab waits for the server's answer
+ * (the Saves are held meanwhile, saying SIGN_IN_CHECKING).
+ */
+export function useSignInUnconfirmed(): boolean {
+  return useSyncExternalStore(onDraftOwnerChange, signInUnconfirmed, signInUnconfirmed);
 }
 
 /**

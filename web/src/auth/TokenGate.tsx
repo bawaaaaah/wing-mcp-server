@@ -72,7 +72,7 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
         const action = gateOnTokenChange(token, stateRef.current, ownSignIn.current);
         if (action === "sign-in-form") setState((current) => (current === "loading" ? current : "unauthenticated"));
         else if (action === "verify") void verify();
-        else if (action === "judge-drafts" && token !== null) void draftsFollowToken(token, () => apiFetch("/api/auth/verify"));
+        else if (action === "judge-drafts" && token !== null) void draftsFollowToken(token, (signal) => apiFetch("/api/auth/verify", { signal }));
       }),
     [],
   );

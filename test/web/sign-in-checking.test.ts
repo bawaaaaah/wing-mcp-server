@@ -1,0 +1,244 @@
+// While a token set in another tab waits for the server's answer (draftsFollowToken), who it stands
+// for is not known: nothing is sent with it, and the page says so.
+//
+// Fable review of c543a94..d110e4e: a Save without a dialog (Config, Save boxes, Tools) still went out
+// under the new token during those seconds (7 s of retries, plus each request's own time, unbounded:
+// a verify that never answered kept them forever), though a comment said "a save begun for them is not
+// sent"; a yes on a dialog closed it without a word.
+
+import { expect } from "chai";
+import { fakeEvent, mountDashboard, mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
+import { loadDashboard } from "./render-dashboard.js";
+
+interface Owner {
+  draftsSignedInAs: (principal: string | null) => void;
+  draftsFollowToken: (token: string | null, check: (signal: AbortSignal) => Promise<unknown>, options?: { retryMs?: readonly number[]; timeoutMs?: number; wait?: (ms: number) => Promise<void> }) => Promise<void>;
+  signInUnconfirmed: () => boolean;
+  onDraftOwnerChange: (listener: () => void) => () => void;
+  draftsDropped: () => { why: string } | null;
+  resetDraftOwner: () => void;
+}
+interface Tokens {
+  setToken: (token: string, principal?: string | null) => void;
+  clearToken: () => void;
+  getPrincipal: () => string | null;
+}
+type Component = (props: never) => unknown;
+
+describe("a token set in another tab, not confirmed yet: nothing sent with it", function () {
+  this.timeout(10000);
+  let owner: Owner;
+  let tokens: Tokens;
+  let mounted: Mounted | null = null;
+  /** Answers the check under way (the same operator: passkey:alice both times). */
+  let confirmCheck: () => void = () => undefined;
+  let judged: Promise<void> = Promise.resolve();
+
+  before(async () => {
+    owner = await loadDashboard<Owner>("auth/draft-owner.js");
+    tokens = await loadDashboard<Tokens>("auth/token-store.js");
+  });
+  beforeEach(() => {
+    owner.resetDraftOwner();
+    tokens.setToken("session-1", "passkey:alice");
+    owner.draftsSignedInAs(tokens.getPrincipal());
+  });
+  afterEach(async () => {
+    const settle = async (): Promise<void> => {
+      confirmCheck();
+      await judged;
+    };
+    if (mounted) await mounted.act(settle);
+    else await settle();
+    await mounted?.unmount();
+    mounted = null;
+    tokens.clearToken();
+    owner.resetDraftOwner();
+    const { configDraftStore } = await loadDashboard<{ configDraftStore: { discard: () => void } }>("pages/config-edits.js");
+    configDraftStore.discard();
+    const { patchDraftStore } = await loadDashboard<{ patchDraftStore: { discard: () => void } }>("pages/patch-draft.js");
+    patchDraftStore.discard();
+  });
+
+  /** Another tab stores session-2 (the same passkey): checked, its answer held until confirmCheck(). */
+  function anotherTabSignsIn(): void {
+    tokens.setToken("session-2", "passkey:alice");
+    judged = owner.draftsFollowToken("session-2", () => new Promise<void>((resolve) => (confirmCheck = resolve)), { wait: () => Promise.resolve() });
+  }
+
+  it("the pages are told when the check starts and when it ends", async () => {
+    let told = 0;
+    const off = owner.onDraftOwnerChange(() => (told += 1));
+    try {
+      anotherTabSignsIn();
+      expect(owner.signInUnconfirmed()).to.equal(true);
+      expect(told, "started").to.equal(1);
+      confirmCheck();
+      await judged;
+      expect(owner.signInUnconfirmed()).to.equal(false);
+      expect(told, "the same operator: ended").to.equal(2);
+    } finally {
+      off();
+    }
+  });
+
+  it("a check that never answers is given up (aborted), tried again, then the drafts dropped: never held forever", async () => {
+    tokens.setToken("session-3", "passkey:who");
+    const signals: AbortSignal[] = [];
+    await owner.draftsFollowToken(
+      "session-3",
+      (signal) => {
+        signals.push(signal);
+        return new Promise<void>(() => undefined);
+      },
+      { retryMs: [1], timeoutMs: 15, wait: () => Promise.resolve() },
+    );
+    expect(signals).to.have.length(2);
+    expect(signals.every((signal) => signal.aborted), "each request aborted").to.equal(true);
+    expect(owner.signInUnconfirmed()).to.equal(false);
+  });
+
+  describe("a confirmation dialog meanwhile", () => {
+    it("says why a yes is not taken, its yes aria-disabled; stays open; once confirmed, a yes is a yes", async () => {
+      const { ConfirmProvider, useConfirm } = await loadDashboard<{ ConfirmProvider: Component; useConfirm: () => (o: { title: string; confirmLabel?: string }) => Promise<boolean> }>(
+        "components/ConfirmDialog.js",
+      );
+      let ask: ((o: { title: string; confirmLabel?: string }) => Promise<boolean>) | null = null;
+      function Asker(): null {
+        ask = useConfirm();
+        return null;
+      }
+      mounted = await mountDashboard((React) => React.createElement(ConfirmProvider, null, React.createElement(Asker, null)));
+      const m = mounted;
+      let answered: boolean | "pending" = "pending";
+      await m.act(() => void (ask as unknown as (o: object) => Promise<boolean>)({ title: "Replace the preset?", confirmLabel: "Replace" }).then((ok) => (answered = ok)));
+      await m.act(() => anotherTabSignsIn());
+      const line = "Checking who is signed in — try again in a moment.";
+      expect(m.byText(line), "said").to.have.length(1);
+      const yes = m.byText("Replace")[0] as FakeElement;
+      expect(yes.getAttribute("aria-disabled")).to.equal("true");
+      await m.click(yes);
+      expect(answered, "not answered").to.equal("pending");
+      expect(m.container.querySelector("dialog")?.open, "still asked").to.equal(true);
+      expect(m.doc.activeElement.textContent, "the line read out").to.equal(line);
+      await m.act(async () => {
+        confirmCheck();
+        await judged;
+      });
+      expect(m.byText(line)).to.have.length(0);
+      await m.click(m.byText("Replace")[0] as FakeElement);
+      expect(answered).to.equal(true);
+    });
+
+    it("the same for a LeaveGuard's Leave (the same dialog): another operator's token then answers it Stay", async () => {
+      const { createQuestions } = await loadDashboard<{
+        createQuestions: <O>() => { ask: (o: O) => Promise<boolean>; answer: (ok: boolean) => string; current: () => O | null; followOwner: () => () => void };
+      }>("components/confirm-questions.js");
+      const questions = createQuestions<string>();
+      const stop = questions.followOwner();
+      try {
+        const leave = questions.ask("Leave with unsaved settings?");
+        tokens.setToken("bob-token");
+        let answer: () => void = () => undefined;
+        const bob = owner.draftsFollowToken("bob-token", () => new Promise<void>((resolve) => (answer = resolve)), { wait: () => Promise.resolve() });
+        expect(questions.answer(true), "Leave while checked").to.equal("checking");
+        expect(questions.current(), "still asked, not answered no without a word").to.equal("Leave with unsaved settings?");
+        answer();
+        await bob;
+        expect(questions.current(), "Bob's: answered").to.equal(null);
+        expect(await leave).to.equal(false);
+      } finally {
+        stop();
+      }
+    });
+  });
+
+  describe("the Saves are held, saying so", () => {
+    it("Config: Save aria-disabled with the line, and a submit sends nothing", async () => {
+      const { WingConfigTab, useConfigEdits } = await loadDashboard<{ WingConfigTab: Component; useConfigEdits: () => object }>("pages/WingPage.js");
+      const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+      function Page(): unknown {
+        return React.createElement(WingConfigTab, { held: useConfigEdits() });
+      }
+      const schema = { type: "object", properties: { host: { type: "string" }, meterUdpPort: { type: "integer" } } };
+      const p = await mountPage(Page, {}, {
+        seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 14135 }, schema }]],
+        answer: (_path, init) => (init.method === "PATCH" ? { config: { host: "console.local", meterUdpPort: 14136 }, schema } : undefined),
+      });
+      mounted = p;
+      const port = p.container.querySelectorAll("input").find((e) => e.id.endsWith("-meterUdpPort")) as FakeElement;
+      await p.type(port, "14136");
+      await p.act(() => anotherTabSignsIn());
+      expect(p.container.textContent).to.include("Checking the sign-in…");
+      expect((p.byText("Save")[0] as FakeElement).getAttribute("aria-disabled")).to.equal("true");
+      const submit = async () =>
+        p.act(async () => {
+          const form = p.container.querySelector("form") as FakeElement;
+          form.dispatchEvent(fakeEvent("submit", form));
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      await submit();
+      expect(p.requests.filter((r) => r.method === "PATCH"), "nothing sent").to.have.length(0);
+      await p.act(async () => {
+        confirmCheck();
+        await judged;
+      });
+      expect(p.container.textContent).to.not.include("Checking the sign-in…");
+      await submit();
+      expect(p.requests.filter((r) => r.method === "PATCH"), "sent once confirmed").to.have.length(1);
+    });
+
+    it("Patch: Save boxes aria-disabled with the line, and a press sends nothing", async () => {
+      const { WingPatchTab } = await loadDashboard<{ WingPatchTab: Component }>("pages/WingPatchTab.js");
+      const never = new Promise<unknown>(() => undefined);
+      const p = await mountPage(WingPatchTab, {}, {
+        seed: [[["plugin-config", "wing"], { config: { boxMap: { A: [{ range: [1, 8], device: "DL16" }] }, boxPresets: {} } }]],
+        answer: (path, init) => {
+          if (path.endsWith("/io/boxmap/models")) return { models: [] };
+          if (path.endsWith("/link-status")) return never;
+          if (path.endsWith("/config") && init.method === "PATCH") return { config: { boxMap: {}, boxPresets: {} } };
+          return undefined;
+        },
+      });
+      mounted = p;
+      await p.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      const name = p.byLabel("Name of DL16") as FakeElement;
+      await p.type(name, "Stage left");
+      await p.leave(name);
+      await p.act(() => anotherTabSignsIn());
+      const save = p.byText("Save boxes").find((e) => e.tagName === "BUTTON") as FakeElement;
+      expect(save.getAttribute("aria-disabled")).to.equal("true");
+      expect(p.container.textContent).to.include("Checking the sign-in…");
+      await p.click(save, 30);
+      // Save as preset goes through the same refusal.
+      await p.type(p.byLabel("Preset name") as FakeElement, "Sunday");
+      await p.click(p.byText("Save as preset").find((e) => e.tagName === "BUTTON") as FakeElement, 30);
+      expect(p.requests.filter((r) => r.method === "PATCH"), "nothing sent").to.have.length(0);
+      expect(p.container.textContent).to.include("Not saved: Checking the sign-in… Try again in a moment.");
+    });
+
+    it("Tools: Save aria-disabled with the line, and a press sends nothing", async () => {
+      const { ToolsPage } = await loadDashboard<{ ToolsPage: Component }>("pages/ToolsPage.js");
+      const catalogue = {
+        groups: [{ id: "core", label: "Core mixing", description: "Faders and mutes.", category: "core", bytes: 2048 }],
+        tools: [{ name: "wing_get", group: "core", readOnly: true, bytes: 2048 }],
+        profiles: [
+          { id: "all", label: "Everything", description: "All tools.", groups: ["core"] },
+          { id: "read", label: "Read only", description: "Reads only.", groups: [], readOnlyOnly: true },
+        ],
+        totals: { tools: 1, bytes: 2048, approxTokens: 512 },
+        visibility: { profile: "all" },
+        unknown: [],
+      };
+      const p = await mountPage(ToolsPage, {}, { seed: [[["tools"], catalogue]], answer: () => ({ ok: true }) });
+      mounted = p;
+      await p.click(p.byText("Read only").find((e) => e.tagName === "BUTTON") as FakeElement);
+      await p.act(() => anotherTabSignsIn());
+      const save = p.byText("Save").find((e) => e.tagName === "BUTTON") as FakeElement;
+      expect(save.getAttribute("aria-disabled")).to.equal("true");
+      expect(p.container.textContent).to.include("Checking the sign-in…");
+      await p.click(save, 30);
+      expect(p.requests.filter((r) => r.method !== "GET"), "nothing sent").to.have.length(0);
+    });
+  });
+});

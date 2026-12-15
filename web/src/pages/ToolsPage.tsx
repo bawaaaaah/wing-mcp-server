@@ -2,6 +2,8 @@ import { useMemo, useState, type JSX } from "react";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
+import { SIGN_IN_CHECKING, signInUnconfirmed } from "../auth/draft-owner.js";
+import { useSignInUnconfirmed } from "../auth/OwnerScoped.js";
 import {
   useToolCatalogue,
   useUpdateToolVisibility,
@@ -92,6 +94,8 @@ export function ToolsPage(): JSX.Element {
   const confirm = useConfirm();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  // A token set in another tab is being checked: Save held meanwhile.
+  const checkingSignIn = useSignInUnconfirmed();
 
   const data = query.data;
   const effectiveDraft = draft ?? (data ? draftFromResponse(data) : null);
@@ -196,6 +200,8 @@ export function ToolsPage(): JSX.Element {
   }
 
   function save(): void {
+    // Who a token set in another tab stands for is not known yet: nothing goes out with it.
+    if (signInUnconfirmed()) return;
     const current = effectiveDraft as Draft;
     const payload: ToolVisibilityRequest = {
       profile: current.profile,
@@ -344,12 +350,21 @@ export function ToolsPage(): JSX.Element {
         <div className="save-bar" role="region" aria-label="Unsaved changes">
           <span>
             Unsaved changes · {enabledNames.size}/{data.totals.tools} tools, ≈{approxTokens(enabledBytes)} tokens
+            {checkingSignIn && <> · {SIGN_IN_CHECKING}</>}
           </span>
           <div className="save-bar__actions">
             <button type="button" disabled={mutation.isPending} onClick={reset}>
               Reset
             </button>
-            <button type="button" className="button--primary" data-pending={mutation.isPending || undefined} disabled={mutation.isPending} onClick={save}>
+            {/* aria-disabled while the sign-in is checked, not disabled: pressed, it keeps the focus. */}
+            <button
+              type="button"
+              className="button--primary"
+              data-pending={mutation.isPending || undefined}
+              disabled={mutation.isPending}
+              aria-disabled={checkingSignIn || undefined}
+              onClick={save}
+            >
               {mutation.isPending ? "Saving..." : "Save"}
             </button>
           </div>

@@ -49,6 +49,8 @@ import { WingPatchTab } from "./WingPatchTab.js";
 import { WingMixerTab } from "./WingMixerTab.js";
 import { canonicalWingSearch, DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress, wingTabsShown, type WingTabId } from "./wing-tabs.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
+import { SIGN_IN_CHECKING, signInUnconfirmed } from "../auth/draft-owner.js";
+import { useSignInUnconfirmed } from "../auth/OwnerScoped.js";
 import { discardWingDrafts, patchDraftStore } from "./patch-draft.js";
 import {
   configConflicts,
@@ -307,7 +309,9 @@ export function useConfigEdits(): ConfigEditsHolder {
   // Set from the click on (a ref: a second Save before the re-render is refused too).
   const saving = useRef(false);
   function save(): void {
-    if (saving.current) return;
+    // Who a token set in another tab stands for is not known yet: nothing goes out with it (the bar
+    // says so, Save held).
+    if (saving.current || signInUnconfirmed()) return;
     saving.current = true;
     // What this Save sends: a 400 refused these values, not the ones typed while it was on its way.
     const sentDraft = configDraftStore.get();
@@ -532,7 +536,8 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const edited = useMemo(() => new Set(Object.keys(draft ?? {})), [draft]);
   const label = (key: string): string => CONFIG_HINTS[key]?.label ?? key;
   const isSaving = status.state === "saving";
-  const blocked = isSaving || !held.dirty || conflicts.length > 0;
+  const checkingSignIn = useSignInUnconfirmed();
+  const blocked = isSaving || !held.dirty || conflicts.length > 0 || checkingSignIn;
   // A 400: by setting, under its field, and in the bar in the form's own words (labels, not keys).
   const problems = configSaveFieldProblems(status, conflicts.length, fields, label, corrected, editedSince);
   const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
@@ -647,6 +652,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
             <p className="card-hint">No unsaved changes.</p>
           )}
         </div>
+        {checkingSignIn && held.dirty && !isSaving && <p className="card-hint config-actions__checking">{SIGN_IN_CHECKING}</p>}
         <div className="config-actions__row">
           {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
           <button type="submit" form={formId} ref={saveRef} className="button--primary config-actions__save" data-pending={isSaving || undefined} aria-disabled={blocked}>

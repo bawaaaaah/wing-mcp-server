@@ -18,6 +18,8 @@ import {
 } from "./patch-draft.js";
 import { refusedSettingValues } from "./config-edits.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
+import { SIGN_IN_CHECKING, signInUnconfirmed } from "../auth/draft-owner.js";
+import { useSignInUnconfirmed } from "../auth/OwnerScoped.js";
 import { boxCount, boxNameProblems, changeResizes, movedFirstPort, nestedOrder, portNoteAfter, parentOf, withoutBox, type BoxRow, type WireBox } from "./patch-rows.js";
 import { ApiError } from "../api/api-error.js";
 import { apiFetch, apiFetchBlob } from "../api/client.js";
@@ -297,6 +299,8 @@ export function WingPatchTab(): JSX.Element {
   const saveBoxes = usePatchConfig("wing");
   const savePreset = usePatchConfig("wing");
   const confirm = useConfirm();
+  // A token set in another tab is being checked: Save boxes held meanwhile (saveEdits refuses too).
+  const checkingSignIn = useSignInUnconfirmed();
   const queryClient = useQueryClient();
   // A draft held from before (another tab looked at, an expired session) comes back with the map its
   // rows were loaded from: Save still expects that one, not the map saved since.
@@ -437,6 +441,8 @@ export function WingPatchTab(): JSX.Element {
    * Resolves with the config saved.
    */
   async function saveEdits(mutation: typeof saveBoxes, edits: PatchTabEdit[]): Promise<Record<string, unknown>> {
+    // Who a token set in another tab stands for is not known yet: nothing goes out with it.
+    if (signInUnconfirmed()) throw new Error(`Not saved: ${SIGN_IN_CHECKING} Try again in a moment.`);
     // One save at a time (box map and presets share the same file): a second waits for the first.
     const run = saveChain.then(() => mutation.mutateAsync(edits));
     saveChain = run.then(
@@ -755,7 +761,9 @@ export function WingPatchTab(): JSX.Element {
       ? "No changes to save."
       : mapConflict
         ? "The box map was changed elsewhere: choose which to keep below first."
-        : undefined;
+        : checkingSignIn
+          ? SIGN_IN_CHECKING
+          : undefined;
 
   /** What the box takes on the console, as the summary at the start of its row says it. */
   const rangeText = (r: BoxRow): string => {
@@ -1016,9 +1024,9 @@ export function WingPatchTab(): JSX.Element {
               data-focus="save-boxes"
               data-pending={saveBoxes.isPending || undefined}
               disabled={invalid || savePreset.isPending || !dirty || mapConflict}
-              aria-disabled={saveBoxes.isPending || undefined}
+              aria-disabled={saveBoxes.isPending || checkingSignIn || undefined}
               onClick={() => {
-                if (!saveBoxes.isPending) saveAll();
+                if (!saveBoxes.isPending && !checkingSignIn) saveAll();
               }}
               aria-describedby={saveBlockedBy ? "patch-save-why" : undefined}
             >
