@@ -637,7 +637,7 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   }
   if (rawSync === undefined) return { config, syncIssue: null, otherIssue };
   // The stored section kept for later saves: as stored, but off (see StoredWingConfig.syncInvalid).
-  const keptOff = isRecord(rawSync) ? { ...rawSync, enabled: false } : rawSync;
+  let keptOff = isRecord(rawSync) ? { ...rawSync, enabled: false } : rawSync;
   const asIs = WingConfigSchema.safeParse({ ...config, sync: rawSync });
   if (asIs.success) {
     if (!hostReset || !asIs.data.sync?.enabled) return { config: asIs.data, syncIssue: null, otherIssue };
@@ -655,9 +655,12 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
     // Still refused with sync off: the bridge routes devices to console B, and B is console A.
     if (syncPeerHostClash(config.host, repaired, config.oscPort, true)) {
       repaired = { ...repaired, peerHost: "" };
+      // On disk too: kept, the stored peerHost (console A's) would have the bridge's default B route
+      // to the old console A again once A's host is changed and the server restarted.
+      if (isRecord(keptOff)) keptOff = { ...keptOff, peerHost: "" };
       cause =
         " Console B (peerHost, peerOscPort) is console A itself while the bridge routes devices to console B:" +
-        " peerHost was cleared, so devices routed to B are refused until a second console is set.";
+        " peerHost was cleared (in the saved settings too), so devices routed to B are refused until a second console is set.";
     }
     if (!WingConfigSchema.safeParse({ ...config, sync: repaired }).success) repaired = undefined;
   }

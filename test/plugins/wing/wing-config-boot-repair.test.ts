@@ -37,7 +37,8 @@ describe("parseStoredWingConfig: the repaired config is valid", () => {
     expect(loaded.config.sync).to.include({ enabled: false, peerHost: "" });
     expect(loaded.syncIssue).to.match(/stays off/).and.not.match(/was turned off/);
     expect(loaded.syncIssue).to.match(/bridge routes devices to console B/);
-    expect(loaded.syncInvalid?.raw).to.deep.equal(bEqualsA.sync);
+    // Durably too: the stored peerHost (console A) would route B to A again once A's host changes.
+    expect(loaded.syncInvalid?.raw).to.deep.equal({ ...bEqualsA.sync, peerHost: "" });
   });
 
   it("says sync was turned off only when it was on", () => {
@@ -137,5 +138,8 @@ describe("WingPlugin: saves after a boot repair", () => {
     plugin = new WingPlugin(store, new EventBus());
     await plugin.start();
     expect((plugin.getConfig() as WingConfig).sync?.enabled).to.equal(false);
+    // Not the old console A: the bridge's default B would route to it.
+    expect((plugin.getConfig() as WingConfig).sync?.peerHost).to.equal("");
+    expect(store.stored().sync?.peerHost).to.equal("");
   });
 });
