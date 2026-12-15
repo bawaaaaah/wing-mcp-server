@@ -218,6 +218,19 @@ textarea:focus-visible {
   opacity: 0.85;
 }
 
+/* StableLabel: the labels share one grid cell, so the button is as wide as the longest of them. */
+.stable-label {
+  display: inline-grid;
+}
+
+.stable-label__item {
+  grid-area: 1 / 1;
+}
+
+.stable-label__item[aria-hidden="true"] {
+  visibility: hidden;
+}
+
 /* Destructive confirm: the error hue, dark enough for white text in light mode (6.3:1), with dark
    ink on the lighter red in dark mode (6.1:1). */
 .button--danger {

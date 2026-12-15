@@ -15,6 +15,7 @@ import {
   type BridgeStatus,
   type WingMixerState,
 } from "../api/queries.js";
+import { StableLabel } from "../components/StableLabel.js";
 import { wingColorHex } from "../components/ParamPanel.js";
 import { useConfirm, type ConfirmOptions } from "../components/ConfirmDialog.js";
 import {
@@ -414,7 +415,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
           <>
             {/* This card's mutation is only ever Apply's, so its pending state is Apply's own. */}
             <button type="button" className="button--primary" data-pending={configure.isPending || undefined} disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
-              {configure.isPending ? "Applying…" : "Apply"}
+              <StableLabel shown={configure.isPending ? "Applying…" : "Apply"} labels={["Apply", "Applying…"]} />
             </button>
             <button
               type="button"
