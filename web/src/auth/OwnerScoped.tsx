@@ -15,14 +15,20 @@ export function useDraftOwnerGeneration(): number {
 export function OwnerScoped({ children }: { children: ReactNode }): JSX.Element {
   const generation = useDraftOwnerGeneration();
   // Mounted again, the element that had the focus in it is gone: the focus would be left on <body>.
-  // It goes to the notice of what was dropped (read out with it), else to the page (#main).
+  // It goes to the notice of what was dropped (read out with it), else to the page (#main). At the
+  // next frame, not now: a confirmation dialog left open for the operator before is closed in this
+  // same update (ConfirmProvider), and while it is open the page behind is inert (focus() does
+  // nothing there), then its close() gives the focus back to the control that asked, gone by then.
   const first = useRef(generation);
   useEffect(() => {
     if (generation === first.current) return;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
-    const target = document.querySelector<HTMLElement>(".drafts-dropped") ?? document.getElementById("main");
-    target?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== null && active !== document.body) return;
+      const target = document.querySelector<HTMLElement>(".drafts-dropped") ?? document.getElementById("main");
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [generation]);
   return <Fragment key={generation}>{children}</Fragment>;
 }

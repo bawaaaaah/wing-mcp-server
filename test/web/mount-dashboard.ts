@@ -304,7 +304,8 @@ export class FakeDocument extends FakeNode {
    * (the focus fixup); "firefox", a disabled one keeps it (removed or hidden, it is lost all the same).
    */
   focusFixup: "chrome" | "firefox" = "chrome";
-  private frameCallbacks: (() => void)[] = [];
+  private frameCallbacks = new Map<number, () => void>();
+  private lastFrameId = 0;
   private frameTimer: ReturnType<typeof setTimeout> | null = null;
   /** What react-dom looks for to know the browser fires input events. */
   oninput = null;
@@ -356,9 +357,14 @@ export class FakeDocument extends FakeNode {
   }
   /** requestAnimationFrame: `run` at the next frame. */
   requestFrame(run: () => void): number {
-    this.frameCallbacks.push(run);
+    this.lastFrameId += 1;
+    this.frameCallbacks.set(this.lastFrameId, run);
     this.frameSoon();
-    return this.frameCallbacks.length;
+    return this.lastFrameId;
+  }
+  /** cancelAnimationFrame. */
+  cancelFrame(id: number): void {
+    this.frameCallbacks.delete(id);
   }
   /** A frame within 16 ms (one already due is not pushed back). */
   frameSoon(): void {
@@ -367,8 +373,8 @@ export class FakeDocument extends FakeNode {
   /** A frame: the animation frame callbacks, then the focus fixup (the focused element that can no longer take the focus loses it). */
   frame(): void {
     this.frameTimer = null;
-    const callbacks = this.frameCallbacks;
-    this.frameCallbacks = [];
+    const callbacks = [...this.frameCallbacks.values()];
+    this.frameCallbacks = new Map();
     for (const run of callbacks) run();
     const focused = this.focused;
     if (focused && !focused.focusable && !(this.focusFixup === "firefox" && focused.isConnected && focused.disabled)) this.moveFocus(null);
@@ -442,7 +448,7 @@ export async function mountDashboard(build: (React: ReactLike) => unknown): Prom
   await loadDashboard("auth/token-store.js");
   const React = await load<ReactLike>("react");
   const host = globalThis as Record<string, unknown>;
-  const saved = new Map(["window", "document", "HTMLIFrameElement", "HTMLElement", "Node", "CSS", "requestAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Object.getOwnPropertyDescriptor(host, key)]));
+  const saved = new Map(["window", "document", "HTMLIFrameElement", "HTMLElement", "Node", "CSS", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Object.getOwnPropertyDescriptor(host, key)]));
   const doc = new FakeDocument();
   const container = doc.createElement("div");
   doc.body.appendChild(container);
@@ -454,6 +460,7 @@ export async function mountDashboard(build: (React: ReactLike) => unknown): Prom
     Node: FakeNode,
     CSS: { escape: (text: string) => text.replace(/["\\]/g, "\\$&") },
     requestAnimationFrame: (run: () => void) => doc.requestFrame(run),
+    cancelAnimationFrame: (id: number) => doc.cancelFrame(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   // Loaded once the stand-ins are there: react-dom reads at load whether it runs in a browser (and

@@ -54,8 +54,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (!pending) {
-      // Answered elsewhere (another operator signed in): nothing left to show.
-      if (dialog.open) dialog.close();
+      // Answered elsewhere (another operator signed in): nothing left to show. The control that asked
+      // belongs to the page as it was before, mounted again: the focus is placed by OwnerScoped once
+      // the dialog is closed, not sent back to that control.
+      if (dialog.open) {
+        returnFocus.current = null;
+        dialog.close();
+      }
       return;
     }
     if (!dialog.open) dialog.showModal();

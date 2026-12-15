@@ -213,11 +213,14 @@ describe("another operator signs in: what the one before left", () => {
       );
       mounted.byText("Save")[0]?.focus();
       drafts.createDraftStore<{ n: number }>("Patch").set({ n: 1 });
+      // Placed at the next frame (a dialog left open is closed first: owner-change-chrome.test.ts).
       await mounted.act(() => owner.draftsSignedInAs("passkey:bob"));
+      await mounted.act(() => mounted?.doc.frame());
       expect(mounted.doc.activeElement.className, "the notice, read out").to.equal("drafts-dropped");
       await mounted.act(() => owner.dismissDraftsDropped());
       mounted.byText("Save")[0]?.focus();
       await mounted.act(() => owner.draftsSignedInAs("passkey:carol"));
+      await mounted.act(() => mounted?.doc.frame());
       expect(mounted.doc.activeElement.id, "nothing dropped: the page").to.equal("main");
     });
 
