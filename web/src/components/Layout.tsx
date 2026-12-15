@@ -1,11 +1,12 @@
 import { useEffect, useRef, type JSX, type ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, NavigationType, useLocation, useNavigationType } from "react-router-dom";
 import { usePlugins, useShowMode } from "../api/queries.js";
 import { useLiveControlConnection, useLiveStatus } from "../api/useLive.js";
 import { signOut } from "../auth/passkeys.js";
 import { ConfirmProvider, useConfirm } from "./ConfirmDialog.js";
 import { LEAVE_DIALOG_LABELS } from "./LeaveGuard.js";
 import { confirmLeaving, unsavedEdits } from "./unsaved.js";
+import { DEFAULT_WING_TAB, WING_TAB_LABELS, wingTabFromAddress } from "../pages/wing-tabs.js";
 import { useReloadWhenConsoleReturns } from "./ConsoleOffline.js";
 
 const PAGE_TITLES: Record<string, string> = {
@@ -15,27 +16,44 @@ const PAGE_TITLES: Record<string, string> = {
   "/connect": "Connect",
 };
 
-/** The browser tab's title for a path: /wing/ is the Wing page as /wing is. */
-export function pageTitle(pathname: string): string {
-  const page = PAGE_TITLES[pathname.replace(/\/+$/u, "") || "/"];
-  return page ? `${page} · Wing MCP` : "Wing MCP";
+/** The browser tab's title for an address: /wing/ is the Wing page as /wing is; the Wing page names its tab. */
+export function pageTitle(pathname: string, search = ""): string {
+  const path = menuPath(pathname);
+  const page = PAGE_TITLES[path];
+  if (page === "Wing") {
+    const tab = wingTabFromAddress(new URLSearchParams(search).get("tab")) ?? DEFAULT_WING_TAB;
+    return `${WING_TAB_LABELS[tab]} · Wing · Wing MCP`;
+  }
+  if (page) return `${page} · Wing MCP`;
+  // /wing/sync: the tab written as a path, on its way to /wing?tab=sync (App's WingTabRedirect).
+  if (/^\/wing\/[^/]+$/u.test(path)) return "Wing · Wing MCP";
+  return "Page not found · Wing MCP";
 }
 
 /**
  * On a page change (not a tab or section change inside one, which only moves the query string):
- * names the page in the browser tab, goes back to the top, and puts focus on the content so a
- * screen reader starts reading the new page rather than staying on the link just used.
+ * goes back to the top, and puts focus on the content so a screen reader starts reading the new page
+ * rather than staying on the link just used. Not on a redirect (/wing/sync to /wing?tab=sync, a
+ * REPLACE): a deep link then lands as the address it leads to would, focus left alone. The browser
+ * tab's title follows every change, the Wing page's tab included.
  */
 function useRouteAnnouncement() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  // Read when the path changes, not watched: only a new path announces.
+  const navType = useNavigationType();
+  const navigationType = useRef(navType);
+  navigationType.current = navType;
   const mainRef = useRef<HTMLElement>(null);
   const first = useRef(true);
   useEffect(() => {
-    document.title = pageTitle(pathname);
+    document.title = pageTitle(pathname, search);
+  }, [pathname, search]);
+  useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
+    if (navigationType.current === NavigationType.Replace) return;
     window.scrollTo(0, 0);
     mainRef.current?.focus({ preventScroll: true });
   }, [pathname]);

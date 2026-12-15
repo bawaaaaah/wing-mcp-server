@@ -15,10 +15,10 @@ export function WingTabRedirect(): JSX.Element {
   return <Navigate to={wingTabRedirect(tab, search)} replace />;
 }
 
-function NotFound(): JSX.Element {
+export function NotFound(): JSX.Element {
   return (
     <section className="card">
-      <h2>Page not found</h2>
+      <h1>Page not found</h1>
       <p>There is nothing at this address.</p>
       <p>
         <Link to="/">Back to the overview</Link>

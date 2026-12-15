@@ -8,7 +8,7 @@ function GateBrand({ subtitle }: { subtitle: string }): JSX.Element {
   return (
     <div className="token-gate__brand">
       <AppLogo />
-      <h1>Wing MCP Server</h1>
+      <h1>Wing MCP</h1>
       <p>{subtitle}</p>
     </div>
   );
@@ -26,6 +26,11 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
   useEffect(() => {
     void verify();
   }, []);
+
+  // The sign-in form's own title, named as the app is everywhere else (Layout names each page once in).
+  useEffect(() => {
+    if (state === "unauthenticated" || state === "error") document.title = "Sign in · Wing MCP";
+  }, [state]);
 
   // A 401 anywhere (an API call, the live socket's ticket) or a sign-out in another tab clears the
   // token: go back to the sign-in form instead of leaving the app stuck on calls that all fail.

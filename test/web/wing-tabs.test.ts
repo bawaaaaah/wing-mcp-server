@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { WING_TAB_IDS, WING_TAB_LABELS, WING_TABS, canonicalWingSearch, isWingTab, wingTabFromAddress, wingTabRedirect } from "../../web/src/pages/wing-tabs.js";
-import { loadDashboard } from "./render-dashboard.js";
+import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 describe("wing tab addresses", () => {
   it("sends /wing/<tab> to the query form for every tab but the default one", () => {
@@ -50,16 +50,33 @@ describe("wing tab addresses", () => {
 });
 
 describe("page titles", () => {
-  let pageTitle: (pathname: string) => string;
+  let pageTitle: (pathname: string, search?: string) => string;
 
   before(async () => {
     ({ pageTitle } = await loadDashboard<{ pageTitle: typeof pageTitle }>("components/Layout.js"));
   });
 
   it("names the page with or without a trailing slash", () => {
-    expect(pageTitle("/wing")).to.equal("Wing · Wing MCP");
-    expect(pageTitle("/wing/")).to.equal("Wing · Wing MCP");
+    expect(pageTitle("/wing")).to.equal("Mixer · Wing · Wing MCP");
+    expect(pageTitle("/wing/")).to.equal("Mixer · Wing · Wing MCP");
     expect(pageTitle("/")).to.equal("Overview · Wing MCP");
-    expect(pageTitle("/nope")).to.equal("Wing MCP");
+    expect(pageTitle("/nope")).to.equal("Page not found · Wing MCP");
+    expect(pageTitle("/wing/sync/extra")).to.equal("Page not found · Wing MCP");
+  });
+
+  it("names the Wing tab shown too", () => {
+    expect(pageTitle("/wing", "?tab=sync")).to.equal("Sync · Wing · Wing MCP");
+    expect(pageTitle("/wing", "?tab=Bridge&x=1")).to.equal("Bridge · Wing · Wing MCP");
+    expect(pageTitle("/wing", ""), "the mixer, the default tab").to.equal("Mixer · Wing · Wing MCP");
+    expect(pageTitle("/wing", "?tab=nope")).to.equal("Mixer · Wing · Wing MCP");
+    // /wing/sync redirects to /wing?tab=sync: the Wing page's title meanwhile, not "not found".
+    expect(pageTitle("/wing/sync")).to.equal("Wing · Wing MCP");
+    expect(pageTitle("/tools", "?tab=sync")).to.equal("Tools · Wing MCP");
+  });
+
+  it("the 404 page has a level-1 heading", async () => {
+    const { NotFound } = await loadDashboard<{ NotFound: unknown }>("App.js");
+    const html = await renderDashboard(NotFound, {});
+    expect(html).to.match(/<h1[^>]*>Page not found<\/h1>/);
   });
 });
