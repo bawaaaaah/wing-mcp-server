@@ -96,6 +96,54 @@ describe("unsaved choices outside the Wing page", function () {
     expect(at()).to.equal("/");
   });
 
+  // UI review of c543a94..d110e4e: the catalogue's refetch failing drew the error alone, without the
+  // LeaveGuard: the choices still held were lost by a menu link without a word.
+  it("the Tools page still asks while its catalogue cannot be read again (choices held)", async () => {
+    const { ToolsPage } = await loadDashboard<{ ToolsPage: Component }>("pages/ToolsPage.js");
+    const { ConfirmProvider } = await loadDashboard<{ ConfirmProvider: Component }>("components/ConfirmDialog.js");
+    const { DataRouterPresent } = await loadDashboard<{ DataRouterPresent: { Provider: Component } }>("components/LeaveGuard.js");
+    type Client = { setQueryData: (k: unknown[], d: unknown) => void; getQueryCache: () => { find: (f: { queryKey: unknown[] }) => { fetch: (o: object) => Promise<unknown> } | undefined } };
+    const { QueryClient, QueryClientProvider } = await load<{ QueryClient: new (o?: object) => Client; QueryClientProvider: Component }>("@tanstack", "react-query");
+    const { createMemoryRouter, RouterProvider } = await load<{
+      createMemoryRouter: (routes: object[], opts: object) => { navigate: (to: string) => Promise<void>; state: { location: { pathname: string } } };
+      RouterProvider: Component;
+    }>("react-router-dom");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(["tools"], CATALOGUE);
+    restore = browserGlobals({ addEventListener: () => undefined, removeEventListener: () => undefined });
+    let router: ReturnType<typeof createMemoryRouter> | null = null;
+    mounted = await mountDashboard((React) => {
+      router = createMemoryRouter(
+        [
+          { path: "/tools", element: React.createElement(ToolsPage, null) },
+          { path: "/", element: "Overview" },
+        ],
+        { initialEntries: ["/tools"] },
+      );
+      return React.createElement(
+        QueryClientProvider,
+        { client },
+        React.createElement(DataRouterPresent.Provider, { value: true }, React.createElement(ConfirmProvider, null, React.createElement(RouterProvider, { router }))),
+      );
+    });
+    const m = mounted;
+    const at = () => (router as unknown as { state: { location: { pathname: string } } }).state.location.pathname;
+    await m.click(m.byText("Read only").find((e) => e.tagName === "BUTTON") as FakeElement);
+    // A refetch that fails: the query in error, its data (and the page's choices) kept.
+    await m.act(async () => {
+      await client
+        .getQueryCache()
+        .find({ queryKey: ["tools"] })
+        ?.fetch({ queryKey: ["tools"], retry: false, queryFn: () => Promise.reject(new Error("The server did not answer.")) })
+        .catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(m.container.textContent, "the error drawn").to.include("The server did not answer.");
+    await m.act(() => void (router as unknown as { navigate: (to: string) => Promise<void> }).navigate("/"));
+    expect(m.byText("Leave with unsaved tool choices?"), "asked").to.have.length(1);
+    expect(at()).to.equal("/tools");
+  });
+
   it("a passkey's name typed and not added: unsaved, so the notice names it when another operator signs in", async () => {
     const { PasskeysCard } = await loadDashboard<{ PasskeysCard: Component }>("components/PasskeysCard.js");
     const owner = await loadDashboard<{ draftsSignedInAs: (p: string) => void; resetDraftOwner: () => void; draftsDropped: () => { what: string[] } | null }>("auth/draft-owner.js");

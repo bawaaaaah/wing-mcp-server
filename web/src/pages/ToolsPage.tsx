@@ -98,7 +98,17 @@ export function ToolsPage(): JSX.Element {
 
   // Unsaved like the other pages' edits: Sign out and leaving ask, and another operator signing in
   // says they were dropped (the page mounts again then: App's OwnerScoped).
-  useUnsavedWarning(data !== undefined && draft !== null && draftDiffers(data, draft), "Tools");
+  const unsavedChoices = data !== undefined && draft !== null && draftDiffers(data, draft);
+  useUnsavedWarning(unsavedChoices, "Tools");
+  // Leaving asks, also while the catalogue cannot be read again (a refetch failed): the choices are
+  // still held, and shown again once it can.
+  const leaveGuard = (
+    <LeaveGuard
+      when={unsavedChoices}
+      title="Leave with unsaved tool choices?"
+      message={<p>The profile, groups and tools chosen here are not saved: leaving the Tools page loses them. Stay to save them first.</p>}
+    />
+  );
 
   const enabledNames = useMemo(
     () => (data && effectiveDraft ? resolveEnabledNames(data, effectiveDraft) : new Set<string>()),
@@ -117,6 +127,7 @@ export function ToolsPage(): JSX.Element {
   if (query.isError || !data || !effectiveDraft) {
     return (
       <div className="page">
+        {leaveGuard}
         <h1>Tools</h1>
         <p className="error">{query.isError ? (query.error as Error).message : "No tool catalogue reported."}</p>
       </div>
@@ -203,11 +214,7 @@ export function ToolsPage(): JSX.Element {
   return (
     <div className="page">
       {/* As the Wing page's: a menu link or Back asks before the choices not saved are lost. */}
-      <LeaveGuard
-        when={isDirty}
-        title="Leave with unsaved tool choices?"
-        message={<p>The profile, groups and tools chosen here are not saved: leaving the Tools page loses them. Stay to save them first.</p>}
-      />
+      {leaveGuard}
       <div className="page__header">
         <div>
           <h1>Tools</h1>
