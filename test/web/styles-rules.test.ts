@@ -39,6 +39,12 @@ describe("stylesheet rules (UI review)", () => {
     expect(css).to.match(/\.sync-bar__line\.sync-bar__alert:not\(:has\(\*\)\)\s*\{\s*display:\s*none;/);
   });
 
+  it("lets a bridge port or name field shrink beside its button, and a config group within a phone", () => {
+    expect(css).to.match(/\.bridge-port-group > label \{[^}]*min-width: 0;/);
+    expect(css).to.match(/\.bridge-port-group > label input \{[^}]*min-width: 0;/);
+    expect(css).to.match(/\.json-schema-form__group \{[^}]*min-width: 0;/);
+  });
+
   it("gives the Show mode pill and the brand link a 44 px hit area on touch screens", () => {
     const block = mediaBlock("pointer: coarse", ".status-pill--show::before");
     expect(block).to.include(".layout__brand::before");
