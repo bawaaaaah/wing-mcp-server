@@ -175,8 +175,8 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
   if (key === "boxPresets" && deeper.length === 1) {
     const preset = deeper[0] as string;
     // Stored in a plain object (the config, then its JSON): __proto__ would be its prototype, not a preset.
-    if (preset === "__proto__") throw new WingValueError(`boxPresets: a preset may not be named __proto__.`);
-    if (preset.trim() === "") throw new WingValueError(`boxPresets: a preset's name may not be blank.`);
+    if (preset === "__proto__") throw new WingValueError("boxPresets: a preset may not be named __proto__.");
+    if (preset.trim() === "") throw new WingValueError("boxPresets: a preset's name may not be blank.");
     return { kind: "boxPreset", name: preset, value: value === null ? null : boxMapValue(value, name) };
   }
   if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {
