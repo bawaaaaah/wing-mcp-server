@@ -37,4 +37,16 @@ describe("Bridge tab at rest", () => {
     const allowed = await render(serverStatus((s) => ({ ...s, enabled: true, safesMode: "whitelist", safes: { ...s.safes, ch: [2] } })));
     expect(chipClass(allowed, "Ch 2")).to.equal("safe-chip safe-chip--on");
   });
+
+  it("separates the time of the last OSC answer from the unreachable state's words", async () => {
+    const html = await render(
+      serverStatus((s) => ({
+        ...s,
+        enabled: true,
+        consoles: { ...s.consoles, B: { ...s.consoles.B, configured: true, host: "10.0.0.2", oscReachable: "unreachable", oscLastAnswerAt: Date.UTC(2026, 0, 1, 12) } },
+      })),
+    );
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).to.match(/no answer to OSC · last OSC answer /);
+  });
 });
