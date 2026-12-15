@@ -681,9 +681,14 @@ export function WingPatchTab(): JSX.Element {
           // The map in force, as the 409 gives it: the conflict note below then offers to keep the
           // edits over it or to take it (the config is read again too).
           const refused = e instanceof ApiError ? refusedSettingValues(e.body) : {};
-          if ("boxMap" in refused) await storeRefusedConfigValues(queryClient, "wing", refused);
-          else void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
-          setBoxesNote({ text: "Not saved: the box map was changed elsewhere (another tab, a tool) since these boxes were loaded. Choose below which to keep.", bad: true });
+          if ("boxMap" in refused) {
+            // The note under the buttons says it and asks: the focus goes there.
+            await storeRefusedConfigValues(queryClient, "wing", refused);
+            pendingFocus.current = "map-conflict";
+            return;
+          }
+          void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
+          setBoxesNote({ text: "Not saved: the box map was changed elsewhere (another tab, a tool) since these boxes were loaded. Discard to load it, then make your changes again.", bad: true });
         } else setBoxesNote({ text: e instanceof Error ? e.message : String(e), bad: true });
         pendingFocus.current = "boxes-note";
       });
@@ -964,7 +969,7 @@ export function WingPatchTab(): JSX.Element {
         {mapConflict && (
           <div className="config-conflict" role="alert" data-focus="map-conflict" tabIndex={-1}>
             <p>
-              <strong>The box map was changed elsewhere</strong> (another tab, a tool) since these boxes were loaded. Save is held until you choose.
+              <strong>Not saved: the box map was changed elsewhere</strong> (another tab, a tool) since these boxes were loaded. Keep your boxes over it, or take it instead.
             </p>
             <div className="config-conflict__actions">
               <button type="button" onClick={() => settleMapConflict("mine")}>
