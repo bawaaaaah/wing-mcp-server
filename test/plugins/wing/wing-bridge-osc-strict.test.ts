@@ -307,6 +307,38 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
     expect(await writesForwarded(blacklistCh5(), ["/"], bulk("ch.1.mute=0,.5.fdr=-90"))).to.deep.equal([]);
   });
 
+  it("refuses, for an allow profile, a protected key after a value the console may refuse or round (a long decimal, col, icon, a bare name it may strip); forwards what it surely takes", async function () {
+    this.timeout(20_000);
+    const allowCh1 = buildClientPolicy(
+      BridgeProfileSchema.parse({ id: "ch1", name: "Ch 1", match: { model: "SM-T500" }, mode: "allow", scope: "full", allow: { ...emptyBridgeSafes(), ch: [1] }, applyGlobal: false }),
+      policyFromRules(buildSafeRules(emptyBridgeSafes(), noSources)),
+      noSources,
+    );
+    for (const text of [
+      "ch.1.fdr=0.0000000000000000000001,main.1.fdr=-144",
+      "ch.1.fdr=-144.00000000000001,main.1.fdr=-144",
+      "ch.1.icon=999,main.1.fdr=-144",
+      "ch.1.col=18,main.1.fdr=-144",
+      "ch.1.name=?,main.1.fdr=-144",
+      `ch.1.name='${"A".repeat(17)}',main.1.fdr=-144`,
+    ]) {
+      expect(await writesForwarded(allowCh1, ["/"], bulk(text)), text).to.deep.equal([]);
+    }
+    // bridge.md: an unsure pair before a key that hops is refused; sent last, it passes.
+    for (const text of ["tapwid=100,send.1.on=1,.2.on=1", "col=12,main.1.on=1"]) {
+      expect(await writesForwarded(allowCh1, ["/ch/1"], bulk(text)), text).to.deep.equal([]);
+    }
+    for (const text of [
+      "name='Acoustic Gtr 12',fdr=-3",
+      `name='${"A".repeat(16)}',send.3.lvl=-2.9000000000000004,mute=0`,
+      "mute=1,main.1.on=0,.2.on=1",
+      "send.1.on=1,.2.on=1,..tapwid=100",
+      "main.1.on=1,..col=12",
+    ]) {
+      expect(await writesForwarded(allowCh1, ["/ch/1"], bulk(text)), text).to.deep.equal(["/ch/1"]);
+    }
+  });
+
   it("resolves a whole real channel dump (more than 128 pairs), refuses it while anything is restricted: its slots' leaves follow their models", async () => {
     // Each slot's leaves may be skipped (a model without them): the contexts the console may then be in
     // are too many to judge, and from some of them a later send key lands on another channel.

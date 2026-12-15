@@ -194,16 +194,46 @@ const LOOSE_BRANCHES: ReadonlySet<string> = new Set([...MODEL_BRANCHES].map(loos
 
 /**
  * A number as the console or String(number) writes one: decimal, no plus, no leading zero, not `-0`,
- * no exponent, at most 17 significant digits (`-3.5`, `0.0`, `-2.9000000000000004`; not `+5`, `007`,
- * `-0`, `1e-7`, `1k0`).
+ * no exponent, at most 17 significant digits, past 6 decimals only as String(number) writes it
+ * (`-3.5`, `0.0`, `-2.9000000000000004`; not `+5`, `007`, `-0`, `1e-7`, `1k0`, `-144.00000000000001`).
  */
 const writtenNumber = (raw: string): boolean =>
-  /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) && !/^-0(?:\.0*)?$/.test(raw) && raw.replace(/^-?[0.]*/, "").replace(".", "").length <= 17;
+  /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) &&
+  !/^-0(?:\.0*)?$/.test(raw) &&
+  raw.replace(/^-?[0.]*/, "").replace(".", "").length <= 17 &&
+  ((/\.(\d*)$/.exec(raw)?.[1] ?? "").length <= 6 || String(Number(raw)) === raw);
+
+/**
+ * A name as the console stores it: bare, only what the encoder sends bare (it quotes anything else:
+ * the console strips whitespace from a bare value); quoted, printable ASCII with `\'` and `\\`
+ * unescaped. Null: not a name the console surely stores as written.
+ */
+function storedName(value: string): string | null {
+  if (/^[A-Za-z0-9_.+\-/]+$/.test(value)) return value;
+  if (!/^'.*'$/.test(value)) return null;
+  const inner = value.slice(1, -1);
+  let stored = "";
+  for (let i = 0; i < inner.length; i += 1) {
+    const char = inner[i] as string;
+    if (char === "\\") {
+      const next = inner[i + 1];
+      if (next !== "'" && next !== "\\") return null;
+      stored += next;
+      i += 1;
+    } else if (char === "'" || !/^[ -~]$/.test(char)) {
+      return null;
+    } else {
+      stored += char;
+    }
+  }
+  return stored === "" ? null : stored;
+}
 
 /**
  * Whether the console surely takes `value` for `node` (it may refuse any other): for a leaf the
  * catalog lists, its codec check on a number written as the console writes one (`-oo` on a level),
- * a name of printable ASCII within the catalog's length (16, 8 on a DCA or a mute group), no tags,
+ * no integer but a switch's (no other range is on record), a name stored within the catalog's length
+ * (16, 8 on a DCA or a mute group), no tags,
  * the dump's own value of another text; for a dump-only one, its own name, 0 or 1 on a switch, no
  * other number.
  */
@@ -215,9 +245,10 @@ function takes(node: string, value: string): boolean {
   if (meta === undefined) return own !== undefined && ((own === value && /^[A-Za-z]/.test(own)) || (/(^|\/)(on|inv|dlyon|altsrc|solosafe)$/.test(leaf) && (value === "0" || value === "1")));
   if (meta.type === "string") {
     const last = node.split("/").at(-1);
-    if (last === "name") return value !== "''" && value.length <= (/^(dca|mgrp)\//.test(node) ? 8 : 16) && /^[ -~]+$/.test(value);
+    if (last === "name") return (storedName(value)?.length ?? Infinity) <= (/^(dca|mgrp)\//.test(node) ? 8 : 16);
     return last !== "tags" && own === value;
   }
+  if (meta.type === "int" && (meta.min !== 0 || (meta.max ?? Infinity) > 2)) return false;
   if (meta.type !== "enum" && !writtenNumber(value) && !(value === "-oo" && meta.min === -144)) return false;
   try {
     const taken = clampAndValidate(meta, value);
@@ -570,7 +601,7 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     }
   });
 
-  it("is sure of no text parameter of the catalog but a name: printable ASCII within the catalog's length (16, 8 on a DCA or a mute group); no tags", () => {
+  it("is sure of no text parameter of the catalog but a name within the catalog's length once unquoted (16, 8 on a DCA or a mute group), bare only as the encoder sends it; no tags", () => {
     const sure = WING_PARAM_CATALOG.filter((meta) => meta.type === "string" && !meta.readOnly)
       .map((meta) => meta.pathTemplate.replace(/\{n\}/g, "1"))
       .filter((path) => ["x", "'a b'", "ENV", "#D1"].some((value) => isSurelyThere(path, value)));
@@ -579,12 +610,25 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     for (const path of ["/ch/1/name", "/bus/1/name", "/main/1/name", "/mtx/1/name"]) {
       expect(isSurelyThere(path, "A".repeat(16)), path).to.equal(true);
       expect(isSurelyThere(path, "A".repeat(17)), path).to.equal(false);
+      // The quotes and escapes are not the name's: 16 within them.
+      expect(isSurelyThere(path, `'${"A".repeat(16)}'`), path).to.equal(true);
+      expect(isSurelyThere(path, `'${"A".repeat(17)}'`), path).to.equal(false);
+      expect(isSurelyThere(path, `'${"\\'".repeat(16)}'`), path).to.equal(true);
+      expect(isSurelyThere(path, `'${"\\'".repeat(17)}'`), path).to.equal(false);
     }
     for (const path of ["/dca/1/name", "/mgrp/1/name"]) {
       expect(isSurelyThere(path, "A".repeat(8)), path).to.equal(true);
       expect(isSurelyThere(path, "A".repeat(9)), path).to.equal(false);
+      expect(isSurelyThere(path, "'Guitars'"), path).to.equal(true);
+      expect(isSurelyThere(path, "'Guitars 1'"), path).to.equal(false);
     }
-    expect(isSurelyThere("/ch/1/name", " ~Bob's 1!"), "printable ASCII").to.equal(true);
+    for (const value of ["'Acoustic Gtr 12'", "' ~Bob\\'s 1!'", "'a\\\\b'", "'a,b=c'", "L+R", "M/S", "Vox_1.2-a"]) {
+      expect(isSurelyThere("/ch/1/name", value), `name=${value}`).to.equal(true);
+    }
+    // Bare, only what the encoder sends bare (verified on hardware): anything else it quotes.
+    for (const value of ["?", "a b", "Bob's", "#1", "a!", "(x)", "a:b", "~", "@", "a'b'", "'a'b'", "'a\\b'", "'\u{1F3B8}'"]) {
+      expect(isSurelyThere("/ch/1/name", value), `name=${value}`).to.equal(false);
+    }
     for (const value of ["", "''", "A".repeat(200), "\u{1F3B8}", "Caf\u00e9", "a\tb", "a\u007fb"]) {
       expect(isSurelyThere("/ch/1/name", value), `name=${value}`).to.equal(false);
     }
@@ -604,17 +648,19 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       ["/ch/1/fdr", "+5"], ["/ch/1/fdr", "007"], ["/ch/1/fdr", "-0"], ["/ch/1/fdr", "-0.0"], ["/ch/1/fdr", "-OO"], ["/ch/1/fdr", "1k0"], ["/ch/1/fdr", "0".repeat(50)],
       ["/ch/1/fdr", `0.${"0".repeat(50)}`], ["/ch/1/fdr", `0.${"0".repeat(22)}1`], ["/ch/1/fdr", "-0.00000012345678901234567"], ["/ch/1/fdr", "1e-7"], ["/ch/1/fdr", "-1E1"], ["/ch/1/send/3/lvl", "-2.90000000000000044"],
       ["/ch/1/fdr", "-1234567"], ["/ch/1/fdr", " 5"], ["/ch/1/fdr", "5 "], ["/ch/1/mute", "01"], ["/ch/1/col", "+1"], ["/ch/1/col", "0018"],
-      ["/ch/1/send/2/lvl", "-Oo"], ["/ch/1/pan", "-oo"], ["/ch/1/pan", "-1k0"], ["/ch/1/icon", "1000"], ["/ch/1/icon", "1000000"], ["/$ctl/lib/$actionidx", "1234567"],
-      // An integer the catalog gives no range for.
-      ["/$ctl/lib/$actidx", "1"], ["/$ctl/lib/$activeid", "0"],
+      ["/ch/1/send/2/lvl", "-Oo"], ["/ch/1/pan", "-oo"], ["/ch/1/wid", "-oo"], ["/ch/1/pan", "-1k0"], ["/ch/1/icon", "1000"], ["/ch/1/icon", "1000000"], ["/$ctl/lib/$actionidx", "1234567"],
+      // Past 6 decimals, digits beyond what the value holds: a parser may round them past the range's edge.
+      ["/ch/1/fdr", "-144.00000000000001"], ["/ch/1/fdr", "10.000000000000001"], ["/ch/1/fdr", "0.0000000000000000000001"], ["/ch/1/fdr", "-3.12345670"], ["/ch/1/fdr", "0.0000001"],
+      // An integer the catalog gives no range for, or one not on record (bench-test 5.1b: col, icon).
+      ["/$ctl/lib/$actidx", "1"], ["/$ctl/lib/$activeid", "0"], ["/ch/1/icon", "999"], ["/ch/1/icon", "0"], ["/ch/1/col", "18"], ["/ch/1/col", "1"], ["/bus/1/col", "12"], ["/$ctl/lib/$actionidx", "16384"],
     ];
     for (const [path, value] of no) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
     const yes: [string, string][] = [
       ["/ch/1/in/set/inv", "1"], ["/ch/1/in/set/inv", "0"], ["/ch/1/solosafe", "1"], ["/ch/1/peq/on", "0"], ["/ch/1/postins/on", "1"],
       ["/ch/1/fdr", "-oo"], ["/ch/1/fdr", "-3.5"], ["/ch/1/fdr", "0"], ["/ch/1/fdr", "-0.5"], ["/ch/1/fdr", "-143.999999"], ["/ch/1/send/2/lvl", "-oo"], ["/ch/1/mute", "1"],
       // What String(number) writes (encodeBulkSetValue): up to 17 significant digits.
-      ["/ch/1/send/3/lvl", "-2.9000000000000004"], ["/ch/1/fdr", "0.0000001"], ["/ch/1/fdr", "-0.0000012345678901234567"], ["/ch/1/send/3/lvl", String(0.1 + 0.2 - 3.2)], ["/ch/1/fdr", "0.0"],
-      ["/ch/1/icon", "999"], ["/ch/1/col", "18"], ["/$ctl/lib/$actionidx", "16384"],
+      ["/ch/1/send/3/lvl", "-2.9000000000000004"], ["/ch/1/fdr", "0.000001"], ["/ch/1/fdr", "-0.0000012345678901234567"], ["/ch/1/send/3/lvl", String(0.1 + 0.2 - 3.2)], ["/ch/1/fdr", "0.0"],
+      ["/ch/1/fdr", "-3.1234567"], ["/ch/1/send/1/plink", "2"], ["/ch/1/main/1/on", "0"], ["/dca/1/mute", "1"],
     ];
     for (const [path, value] of yes) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
   });
@@ -639,6 +685,13 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       ["allow ch 1, bus 1 (full)", "/ch/1", "tapwid=999999,main.1.mute=1"],
       ["allow ch 1, bus 1 (full)", "/ch/1", "in.conn.in=64,..main.1.fdr=-90"],
       ["allow ch 1, bus 1 (full)", "/", "ch.1.tapwid=999999,main.1.fdr=-144"],
+      // A value the console may round past its range, an integer whose range is not on record, a bare name it may strip.
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.fdr=0.0000000000000000000001,main.1.fdr=-144"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.fdr=-144.00000000000001,main.1.fdr=-144"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.icon=999,main.1.fdr=-144"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.col=18,main.1.fdr=-144"],
+      ["allow ch 1, bus 1 (full)", "/", "ch.1.name=?,main.1.fdr=-144"],
+      ["whitelist ch 1-2, bus 1", "/", "ch.1.icon=999,main.1.fdr=-144"],
       // A name longer than the catalog's or not ASCII, which the console may truncate or refuse; tags.
       ["safe ch 5", "/ch/1", `name=${"A".repeat(200)},send.1.on=0,.5.fdr=-144`],
       ["safe ch 5", "/ch/1", "name=Ab\u{1F3B8},send.1.on=0,.5.fdr=-144"],

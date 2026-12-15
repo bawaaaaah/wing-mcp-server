@@ -171,16 +171,21 @@ kind for another, so an aux's `fdr`, a DCA's `pan` or a bus's inserts are not su
 model loaded in it (a 76LA in `dyn` has `in`/`out` and no `thr`, a DEQ2 `1-thr`, an LA-2A no `gain`),
 so only its `on` and `mdl` are sure, whatever the catalog or a dump lists. Value: a number written as
 the console or `String(number)` writes one (a minus but no plus, no leading zero, not `-0`, no exponent,
-at most 6 digits before the point and 17 significant digits: `-2.9000000000000004` yes; not `+5`, `007`,
-`1e-7` or 50 zeros, nor the `k` form `1k50`), in the catalog's range, `-oo`
-(lower case) for a level only; an integer in range where it wants one (none without a range); for a
+at most 6 digits before the point, 22 decimals and 17 significant digits, and past 6 decimals only the
+shortest text of its value, as `String(number)` writes it: `-2.9000000000000004` yes; not `+5`, `007`,
+`1e-7`, `0.0000001` or 50 zeros, nor `-144.00000000000001`, which a parser may round past the range's
+edge, nor the `k` form `1k50`), in the catalog's range, `-oo` (lower case) for a level only; an
+integer only for a switch (`mute`, `on`, a send's `plink` 0..2): no other integer range is on record
+(`col` 1..18 and `icon` 0..999 are the catalog's, unmeasured: bench-test 5.1b), nor any without one; for a
 dump's leaves the catalog lacks, only `0`/`1` for a switch (`solosafe`, `inv`, `peq.on`, an insert's
 `on`): no other number there has a range on record (`trim`, `bal`, `dly`, `tapwid`, a PEQ band, a
 sidechain, the input index, which depends on the group), so none is sure until bench-test 5.1b
 measures them; a listed name (an enum's, a dynamics model of the 32, an I/O group, a value a
-captured dump holds); a `name` of printable ASCII within the catalog's length (16 characters, 8 on
-a DCA or a mute group: a longer one, or UTF-8 counted in bytes, the console may truncate or refuse);
-no other text, `tags` included. Anything else may be
+captured dump holds); a `name` within the catalog's length once unquoted and unescaped (16
+characters, 8 on a DCA or a mute group: a longer one, or UTF-8 counted in bytes, the console may
+truncate or refuse), bare only of the characters the encoder sends bare (letters, digits, `_ . + - /`:
+the console strips whitespace from a bare value), else single-quoted printable ASCII (`'Acoustic Gtr
+12'`; `\'` and `\\` one character each); no other text, `tags` included. Anything else may be
 refused by the console (`send.3.lvl=x`, `solosafe=9`, `in.set.dly=999999`). It must
 also have its index in range, and every segment of its key spelt as the console writes it (not
 `Send`, `send.02`, `$send` nor `send.mx1`: whether the console reads those as `send.2` is not known).
@@ -203,7 +208,13 @@ contexts, or that may write more than 256 nodes besides its own, cannot be place
 names a node the console surely has, nothing else is judged: the console's own dumps rely on its
 descending (`in.set.trim=0,inv=0`), and judging other contexts there refused ordinary bulk-sets
 (`ch.1.fdr=1,mute=1` at `/ch` whenever a bus was safe). How the console reads a key it has no node for
-is not verified (bench-test 5.1b); this judging covers both readings above. A lone `a=b` (no comma, not starting with a
+is not verified (bench-test 5.1b); this judging covers both readings above. Its cost falls on allow
+profiles and whitelists, where most nodes are protected: after a pair that is not sure (`tapwid=100`,
+`col=12`, a bare `name=Lead?`), a key that hops elsewhere is also judged from the root and the node sent
+to, so `/ch/1 "tapwid=100,send.1.on=1,.2.on=1"` is refused for a profile allowing channel 1 alone
+(`.2.on` read from `/ch/1`, where the console may still be, is `/ch/2/on`), and so is `col=12,main.1.on=1`
+(`/main/1/on` from the root). To send such a set, put the sure pairs that hop (send and main assigns, `fdr`, `mute`) first and
+the unsure ones last (`send.1.on=1,.2.on=1,..tapwid=100`, `main.1.on=1,..col=12` pass), or send the unsure pairs as a bulk-set of their own, or as plain writes. A lone `a=b` (no comma, not starting with a
 dot) written to a text parameter (`/bus/1/name`) is that parameter's value, judged as a plain write. A bulk-set (one `s` or `S` string with `key=value` pairs)
 longer than 16 KB, with more than 512 pairs or keys nested more than 8 below its node, sent to an address longer than 256
 characters, or a message with more than one argument where one of them assigns (`"fdr=-90"`), is not

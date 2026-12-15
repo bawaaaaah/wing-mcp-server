@@ -294,8 +294,9 @@ const canonicalSegment = (segment: string): boolean => (/^\d+$/.test(segment) ? 
 /**
  * How a value is written for each kind of number, as the console writes it: a switch `0`/`1`; an index
  * (a whole number); a plain number (a minus, no plus, no leading zero, no `-0`, no exponent, at most
- * 6 digits before the point and 17 significant in all, as many as String(number) writes, e.g.
- * `-2.9000000000000004`: not `+5`, `007`, `-0`, ` 5`, `1e-7`, 50 zeros); a level also `-oo` (lower case,
+ * 6 digits before the point and 17 significant in all; past 6 decimals only as String(number) writes
+ * it, `-2.9000000000000004`, whose value is that text's: not `-144.00000000000001`, which a parser may
+ * round past the range's edge: not `+5`, `007`, `-0`, ` 5`, `1e-7`, 50 zeros); a level also `-oo` (lower case,
  * its floor). Any other the console may refuse, the `k` form of a frequency (`1k50`) included: no
  * frequency the bridge can be sure of takes one (the catalog's are EQ bands, which follow the model).
  */
@@ -308,7 +309,10 @@ function numberAs(raw: string, kind: NumberKind): number | null {
   if (kind === "flag") return raw === "0" || raw === "1" ? Number(raw) : null;
   if (kind === "index") return /^(?:0|[1-9]\d{0,5})$/.test(raw) ? Number(raw) : null;
   if (kind === "level" && raw === "-oo") return -144;
-  return PLAIN_NUMBER.test(raw) && significantDigits(raw) <= 17 && !/^-0(?:\.0*)?$/.test(raw) ? Number(raw) : null;
+  if (!PLAIN_NUMBER.test(raw) || significantDigits(raw) > 17 || /^-0(?:\.0*)?$/.test(raw)) return null;
+  // Past the console's 6 decimals: only the shortest text of a double (String(number)'s), so no
+  // digit lies beyond what the value holds.
+  return /\.\d{7}/.test(raw) && String(Number(raw)) !== raw ? null : Number(raw);
 }
 /** A number of that kind, within `min`..`max` where known. */
 const numberRule =
@@ -318,28 +322,36 @@ const numberRule =
     return n !== null && (min === undefined || n >= min) && (max === undefined || n <= max);
   };
 const DYNAMICS_MODEL_IDS: ReadonlySet<string> = new Set(WING_DYNAMICS_MODELS.map((model) => model.id));
-/** Free text: any value is one but an empty one (its quoting is bulkValuePlaceable's). */
 /**
- * A name the console surely takes: printable ASCII, at most the catalog's length (8 on a DCA or a
- * mute group, 16 elsewhere: docs/wing-protocol, wing-param-catalog.ts). A longer one or another
- * character (UTF-8 is counted in bytes, an emoji is 4) the console may truncate or refuse.
+ * A name the console surely takes, at most the catalog's length once unquoted (8 on a DCA or a mute
+ * group, 16 elsewhere: docs/wing-protocol, wing-param-catalog.ts): unquoted, only the characters the
+ * encoder sends bare, verified on hardware (UNQUOTED_BULK_SET_VALUE_RE in wing-value-codec.ts: the
+ * console strips whitespace from a bare value); else single-quoted printable ASCII, `\'` and `\\`
+ * one character each. A longer one or another character (UTF-8 is counted in bytes, an emoji is 4)
+ * the console may truncate or refuse.
  */
 const nameRule = (pathTemplate: string): ((raw: string) => boolean) => {
-  const name = /^\/(?:dca|mgrp)\//.test(pathTemplate) ? /^[\x20-\x7e]{1,8}$/ : /^[\x20-\x7e]{1,16}$/;
-  return (raw) => raw !== "''" && name.test(raw);
+  const max = /^\/(?:dca|mgrp)\//.test(pathTemplate) ? 8 : 16;
+  return (raw) => {
+    if (/^[A-Za-z0-9_.+\-/]+$/.test(raw)) return raw.length <= max;
+    const quoted = /^'((?:[\x20-\x26\x28-\x5b\x5d-\x7e]|\\['\\])+)'$/.exec(raw);
+    return quoted !== null && (quoted[1] as string).replace(/\\(['\\])/g, "$1").length <= max;
+  };
 };
 
 /**
  * What the console takes for a catalog parameter: a number of its kind in range (a level its `-oo`),
- * an integer in range (none without a range: `$actidx`), a listed name, a name within its length
- * (nameRule); no `tags`.
+ * a switch's integer in range (no other integer: `col`, `icon`, `$actidx`), a listed name, a name
+ * within its length (nameRule); no `tags`.
  */
 function catalogValueRule(meta: WingParamMeta): (raw: string) => boolean {
   switch (meta.type) {
     case "float":
       return numberRule(meta.min === -144 ? "level" : "plain", meta.min, meta.max);
     case "int":
-      return meta.min === undefined || meta.max === undefined ? () => false : numberRule("index", meta.min, meta.max);
+      // A switch (0..1, a send's plink 0..2). No other range is on record (`col` 1..18, `icon`
+      // 0..999: bench-test 5.1b asks whether the console takes, clamps or refuses those).
+      return meta.min === 0 && meta.max !== undefined && meta.max <= 2 ? numberRule("index", meta.min, meta.max) : () => false;
     case "enum":
       return (raw) => (meta.enumValues ?? []).includes(raw);
     case "string": {

@@ -423,8 +423,8 @@ may hold them. Under Docker, read [bridge.md, Deployment notes](bridge.md#deploy
   and the rule can be relaxed. Each captured dump can be added as a fixture next to the channel's, its
   leaves then listed for its kind in `wing-bridge-osc.ts` (KNOWN_LEAVES, KNOWN_BRANCHES) with a test
   that the two agree, as DUMP_LEAVES is for the channel. If a bus, main or matrix slot does not take
-  every one of the 32 models, or `col`/`icon` are narrower, the bridge's value rules (VALUE_RULES)
-  must say so per kind. The ranges found for the dump's numbers can make them sure (DUMP_NUMBER_RULES
+  every one of the 32 models, the bridge's value rules (VALUE_RULES) must say so per kind. The ranges
+  found for `col`/`icon` can make them sure (catalogValueRule takes no integer but a switch's until then). The ranges found for the dump's numbers can make them sure (DUMP_NUMBER_RULES
   takes none but the switches until then: a bulk-set with one of them reads every key after it from
   every context the console may be in). If the console truncates an over-long name and keeps its
   context, on every strip kind, the name rule (nameRule: printable ASCII within the catalog's 16, 8 on
