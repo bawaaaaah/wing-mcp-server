@@ -4,7 +4,8 @@ import { markUnsaved } from "./unsaved.js";
  * A tab's unsaved edits, held outside any component: leaving the tab, or the page being unmounted
  * without anyone leaving it (the session expired, a 401, a sign-out in another browser tab: the
  * sign-in form takes its place), keeps them, and the tab picks them up again once it is shown, after
- * a new sign-in too. While one is held it is registered as unsaved (unsaved.ts: reload and close ask,
+ * a new sign-in by the same operator too (the same token or passkey; someone else signing in drops
+ * them: draft-owner.ts). While one is held it is registered as unsaved (unsaved.ts: reload and close ask,
  * Sign out asks), the page mounted or not. Dropped only on purpose: discard() (the operator chose to
  * leave the page, or signed out), or set(null) by its owner (saved, or edited back to what is saved).
  */

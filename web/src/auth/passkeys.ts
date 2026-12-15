@@ -29,8 +29,11 @@ export async function passkeySignInAvailable(): Promise<boolean> {
   }
 }
 
-/** Runs the login ceremony and returns the web session token it opens. */
-export async function signInWithPasskey(): Promise<string> {
+/**
+ * Runs the login ceremony and returns the web session token it opens, and who it stands for: the
+ * passkey used ("passkey:<credential id>", the same for every session it opens; see getPrincipal).
+ */
+export async function signInWithPasskey(): Promise<{ token: string; principal: string }> {
   const optionsJSON = await apiFetch<PublicKeyCredentialRequestOptionsJSON>("/api/auth/passkeys/login/options", {
     method: "POST",
   });
@@ -39,7 +42,7 @@ export async function signInWithPasskey(): Promise<string> {
     method: "POST",
     body: JSON.stringify({ response }),
   });
-  return token;
+  return { token, principal: `passkey:${response.id}` };
 }
 
 export async function registerPasskey(name: string): Promise<PasskeySummary> {

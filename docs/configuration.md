@@ -360,6 +360,13 @@ fails, the sign-in still goes on (logged on stderr) and the write is tried again
 above. The session it opens is an addition: with the disk still failing then, the sign-in fails there.
 A passkey approval of an OAuth client opens no session, so it goes through.
 
+**Unsaved dashboard edits on a shared workstation.** The Config and Patch tabs' unsaved edits live in
+the open page, not on the server. They survive a session that expires (or is signed out from another
+browser tab): the sign-in form takes the page's place, and the edits are there again after the next
+sign-in by the same operator, with the same token or the same passkey. Someone else signing in there
+(another token, another passkey) does not get them: they are dropped first. "Sign out" drops them too
+(after asking, when there are any), and so does closing or reloading the page (which asks first).
+
 ### How the file is written
 
 Each write goes to a temp file next to the config, `config.json.tmp-<16 hex digits>` (created

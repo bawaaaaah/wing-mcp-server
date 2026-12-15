@@ -1,7 +1,8 @@
 import { useEffect, useState, type SyntheticEvent, type ReactNode, type JSX } from "react";
 import { ApiError, apiFetch } from "../api/client.js";
 import { describePasskeyError, passkeySignInAvailable, signInWithPasskey } from "./passkeys.js";
-import { getToken, onTokenChange, setToken, takeHashToken } from "./token-store.js";
+import { draftsSignedInAs } from "./draft-owner.js";
+import { getPrincipal, getToken, onTokenChange, setToken, takeHashToken } from "./token-store.js";
 import { AppLogo } from "../components/Layout.js";
 
 function GateBrand({ subtitle }: { subtitle: string }): JSX.Element {
@@ -50,7 +51,8 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
     setFormError(null);
     setPasskeyBusy(true);
     try {
-      setToken(await signInWithPasskey());
+      const { token, principal } = await signInWithPasskey();
+      setToken(token, principal);
       await verify();
     } catch (err) {
       setFormError(describePasskeyError(err));
@@ -72,6 +74,8 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
 
     try {
       await apiFetch("/api/auth/verify");
+      // Before the page shows: drafts another operator left at this desk are dropped (draft-owner.ts).
+      draftsSignedInAs(getPrincipal());
       setState("authenticated");
     } catch (err) {
       // apiFetch already clears the stored token on a real 401. A network error or a

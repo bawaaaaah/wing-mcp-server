@@ -1,0 +1,21 @@
+import { discardAllDrafts } from "../components/draft-store.js";
+
+/** Who the drafts held now were made by (getPrincipal()): null until this page's first sign-in. */
+let owner: string | null = null;
+
+/**
+ * A sign-in succeeded as `principal` (getPrincipal(): the token itself, or the passkey a session was
+ * opened with). The drafts (draft-store.ts) outlive an expired session for the same operator only:
+ * someone else signing in at that desk drops them, rather than finding (and saving) another
+ * operator's unsaved edits. The first sign-in of the page owns whatever is held. null: nothing to do.
+ */
+export function draftsSignedInAs(principal: string | null): void {
+  if (principal === null) return;
+  if (owner !== null && owner !== principal) discardAllDrafts();
+  owner = principal;
+}
+
+/** Forgets who made the drafts (tests). */
+export function resetDraftOwner(): void {
+  owner = null;
+}

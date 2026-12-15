@@ -1,4 +1,6 @@
 const TOKEN_KEY = "wing-mcp-token";
+/** Who a stored session token stands for ("passkey:<credential id>"); absent for a token that is its own. */
+const PRINCIPAL_KEY = "wing-mcp-principal";
 
 type TokenListener = (token: string | null) => void;
 const listeners = new Set<TokenListener>();
@@ -6,6 +8,8 @@ const listeners = new Set<TokenListener>();
 let memoryToken: string | null = null;
 /** Set once storage refused a write: from then on the in-memory copy is the token. */
 let memoryOnly = false;
+/** The in-memory copy of PRINCIPAL_KEY. */
+let memoryPrincipal: string | null = null;
 
 function storage(): Storage | undefined {
   try {
@@ -35,11 +39,18 @@ export function getToken(): string | null {
   }
 }
 
-export function setToken(token: string): void {
+/**
+ * Stores the token. `principal`: who it stands for when that is not the token itself (a passkey
+ * session token: "passkey:<credential id>", the same for every session that passkey opens).
+ */
+export function setToken(token: string, principal: string | null = null): void {
   const changed = getToken() !== token;
   memoryToken = token;
+  memoryPrincipal = principal;
   try {
     storage()?.setItem(TOKEN_KEY, token);
+    if (principal === null) storage()?.removeItem(PRINCIPAL_KEY);
+    else storage()?.setItem(PRINCIPAL_KEY, principal);
   } catch {
     // storage refused: the in-memory copy lasts for this tab
     memoryOnly = true;
@@ -50,12 +61,34 @@ export function setToken(token: string): void {
 export function clearToken(): void {
   const changed = getToken() !== null;
   memoryToken = null;
+  memoryPrincipal = null;
   try {
     storage()?.removeItem(TOKEN_KEY);
+    storage()?.removeItem(PRINCIPAL_KEY);
   } catch {
     // nothing stored to remove
   }
   if (changed) notify(null);
+}
+
+/**
+ * Who is signed in, as far as this browser knows: the passkey a session was opened with
+ * ("passkey:<credential id>"), else the token itself ("token:<token>"). Null when signed out. Kept in
+ * memory and storage only, like the token; compared, never sent (see draft-owner.ts).
+ */
+export function getPrincipal(): string | null {
+  const token = getToken();
+  if (token === null) return null;
+  let stored = memoryPrincipal;
+  const store = memoryOnly ? undefined : storage();
+  if (store) {
+    try {
+      stored = store.getItem(PRINCIPAL_KEY);
+    } catch {
+      // the in-memory copy
+    }
+  }
+  return stored ?? `token:${token}`;
 }
 
 /**
