@@ -343,6 +343,8 @@ export class BridgeConsoleSide {
   close(): void {
     this.meters.close();
     this.clearSourcesRetry();
+    // Whatever else of the side's own is pending: none outlives the bridge.
+    this.timers.clearAll();
   }
 
   private async readSources(kind: "ch" | "aux", index: number): Promise<StripSources | undefined> {

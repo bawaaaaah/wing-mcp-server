@@ -390,7 +390,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
  * Asks the server whether it would take `change` (dryRun: nothing saved, nothing asked): false when it
  * refuses, its reason then in the mutation's error, shown by the field it names.
  */
-async function passesCheck(configure: ReturnType<typeof useConfigureBridge>, change: { oscPort?: number; nativePort?: number }): Promise<boolean> {
+export async function passesCheck(configure: ReturnType<typeof useConfigureBridge>, change: { oscPort?: number; nativePort?: number }): Promise<boolean> {
   try {
     await configure.mutateAsync({ ...change, dryRun: true });
     return true;

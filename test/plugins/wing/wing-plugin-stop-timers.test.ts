@@ -21,4 +21,21 @@ describe("WingPlugin.stop(): its timers cleared in one call", () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(fired).to.equal(false);
   });
+
+  it("leaves none pending in console B's link nor in either console side of the bridge", async () => {
+    let stored: unknown = { host: "", warmCacheOnConnect: false };
+    const plugin = new WingPlugin({ get: () => stored, set: async (c: unknown) => void (stored = c) }, new EventBus());
+    await plugin.start();
+    const internals = plugin as unknown as { peer: { timers: TimerSet }; bridge: { sides: Record<"A" | "B", { timers: TimerSet }> } };
+    const sets = [internals.peer.timers, internals.bridge.sides.A.timers, internals.bridge.sides.B.timers];
+    let fired = false;
+    for (const set of sets) {
+      set.timeout(() => (fired = true), 50);
+      set.interval(() => (fired = true), 50);
+    }
+    await plugin.stop();
+    expect(sets.map((set) => set.size)).to.deep.equal([0, 0, 0]);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(fired).to.equal(false);
+  });
 });

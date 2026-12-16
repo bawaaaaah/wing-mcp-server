@@ -40,7 +40,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
   /** "host:port" `client` was made for, to reconnect only when that changes. */
   private key = "";
   private heartbeat: NodeJS.Timeout | null = null;
-  /** The heartbeat, cleared with the client (disconnect). */
+  /** The link's timers (the heartbeat), all cleared with the client (disconnect). */
   private readonly timers = new TimerSet();
   /** Whether the sync engine is attached to `client` (sync on), not only the bridge. */
   private syncAttached = false;
@@ -142,7 +142,8 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
 
   /** Closes the client: sync and the bridge let go of it first, and its heartbeat stops. */
   async disconnect(): Promise<void> {
-    this.timers.clear(this.heartbeat);
+    // Every timer of the link goes with its client (the heartbeat is the one it arms today).
+    this.timers.clearAll();
     this.heartbeat = null;
     this.options.sync.attach("B", null);
     this.options.bridge.attachPeerClient(null);
