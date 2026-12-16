@@ -209,6 +209,13 @@ install with its own lockfile, which `npm run lint` sets up on first use: the ty
 TypeScript's JavaScript API, which the TypeScript 7 compiler this project builds with does not ship,
 so the lint toolchain carries TypeScript 6 on its own.
 
+Commits that only reformat code are listed in [`.git-blame-ignore-revs`](.git-blame-ignore-revs); to have
+`git blame` look past them in your clone:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 CI runs the typecheck, the lint, the suite, a build, a tarball check and a CLI smoke test on Node 24 (the only
 version in its matrix) for every push to `main` or a `claude/**` branch and every pull request to `main`.
 CI also builds the Docker image (without publishing it) on feature branches and pull requests, so a broken
