@@ -1,5 +1,6 @@
 import dgram from "node:dgram";
 import net from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
@@ -1818,6 +1819,14 @@ export function setBridgeProfiles(
   }
   if (mode !== "remove" && !profiles) {
     throw new WingValueError(`${mode} needs \`profiles\`.`);
+  }
+  // "Only these strips" with none: the device could change nothing (the table said "only nothing").
+  // Refused when sent new or changed; one stored as it is stays (a list resent whole still saves).
+  const stored = ctx.getConfig().bridgeProfiles;
+  const emptyAllow = (profiles ?? []).filter((p) => p.mode === "allow" && countSafes(p.allow) === 0 && !stored.some((s) => isDeepStrictEqual(s, p)));
+  if (emptyAllow.length > 0) {
+    const names = emptyAllow.map((p) => `"${p.name}"`).join(", ");
+    throw new WingValueError(`${names}: "Only these strips" needs at least one strip; to protect strips instead, use "Extra safe strips".`);
   }
   // From the list in force when the plugin saves it: a profile saved meanwhile is kept.
   return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);

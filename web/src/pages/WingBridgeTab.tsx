@@ -1144,6 +1144,35 @@ function DeviceProfilesCard({
 }) {
   const cardRef = useRef<HTMLElement>(null);
   const newRef = useRef<HTMLButtonElement>(null);
+  /**
+   * The profile whose row takes the focus once the editor is closed (saved, or cancelled: its Edit
+   * button), "" for "New profile": the editor's buttons are gone, the focus must not fall to the page.
+   * A row saved new may only be listed once the status is read again: "New profile" holds it meanwhile.
+   */
+  const focusAfterEditor = useRef<string | null>(null);
+  useEffect(() => {
+    const id = focusAfterEditor.current;
+    if (id === null) {
+      return;
+    }
+    const edit = id === "" ? null : cardRef.current?.querySelector<HTMLButtonElement>(`[data-profile-edit="${CSS.escape(id)}"]`);
+    if (edit) {
+      focusAfterEditor.current = null;
+      edit.focus();
+      return;
+    }
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) {
+      newRef.current?.focus();
+    }
+    if (id === "") {
+      focusAfterEditor.current = null;
+    }
+  });
+  function editorDone(profileId: string): void {
+    focusAfterEditor.current = profileId;
+    closeDraft();
+  }
   const remove = useDeleteBridgeProfile();
   const confirm = useConfirm();
   const showMode = useShowMode();
@@ -1244,7 +1273,7 @@ function DeviceProfilesCard({
                   </td>
                   <td>{rightsText(profile)}</td>
                   <td className="profile-actions">
-                    <button type="button" data-profile-edit="" aria-label={`Edit profile ${profile.name}`} onClick={() => openDraft(profile, false)}>
+                    <button type="button" data-profile-edit={profile.id} aria-label={`Edit profile ${profile.name}`} onClick={() => openDraft(profile, false)}>
                       Edit
                     </button>
                     <button
@@ -1263,7 +1292,7 @@ function DeviceProfilesCard({
         </div>
       )}
       {remove.isError && <p role="alert" className="error">{friendlyError(remove.error)}</p>}
-      {draft && <ProfileEditor key={draft.key} initial={draft.profile} isNew={draft.isNew} from={draft.from} status={status} dirtyRef={dirtyRef} onDone={closeDraft} />}
+      {draft && <ProfileEditor key={draft.key} initial={draft.profile} isNew={draft.isNew} from={draft.from} status={status} dirtyRef={dirtyRef} onDone={editorDone} />}
     </section>
   );
 }
@@ -1282,20 +1311,31 @@ function ProfileEditor({
   from?: string;
   status: BridgeStatus;
   dirtyRef: { current: boolean };
-  onDone: () => void;
+  /** Closed: `profileId` the profile saved (or edited, on Cancel), "" for none (a new one cancelled). */
+  onDone: (profileId: string) => void;
 }) {
   const save = useSaveBridgeProfile();
+  const nameRef = useRef<HTMLInputElement>(null);
+  /** Why Save did not send (a check of this form's own), said where the server's refusal is. */
+  const [formError, setFormError] = useState<string | null>(null);
+  // Opened (New profile, Edit, a device's Profile…): brought into view above the sticky bar, its first field focused.
+  useEffect(() => {
+    nameRef.current?.scrollIntoView?.({ block: "center" });
+    nameRef.current?.focus({ preventScroll: true });
+  }, []);
   const confirm = useConfirm();
   const showMode = useShowMode();
   const errorRef = useRef<HTMLParagraphElement>(null);
   const [profile, setProfile] = useState<BridgeProfile>(() => ({ ...initial }));
   // One set of strips, whichever the mode: switching mode keeps what was picked.
   const [strips, setStrips] = useState<BridgeSafes>(() => (initial.mode === "allow" ? initial.allow : initial.safes));
-  const toggle = (kind: BridgeSafeKind, index: number) =>
+  const toggle = (kind: BridgeSafeKind, index: number) => {
+    setFormError(null);
     setStrips((prev) => {
       const list = prev[kind].includes(index) ? prev[kind].filter((n) => n !== index) : [...prev[kind], index].sort((a, b) => a - b);
       return { ...prev, [kind]: list };
     });
+  };
   const snapshot = useRef<string>("");
   if (snapshot.current === "") {
     snapshot.current = JSON.stringify([profile, strips]);
@@ -1309,12 +1349,18 @@ function ProfileEditor({
 
   // A server refusal appears next to the Save button; bring it into view (iPad portrait puts it below the fold).
   useEffect(() => {
-    if (save.isError) {
+    if (save.isError || formError !== null) {
       errorRef.current?.focus();
     }
-  }, [save.isError, save.error]);
+  }, [save.isError, save.error, formError]);
 
   function submit() {
+    // "Only these strips" with none would let the device change nothing ("only nothing"): the server refuses it too.
+    if (profile.mode === "allow" && SECTIONS.every(({ kind }) => strips[kind].length === 0)) {
+      setFormError("Pick at least one strip this device may change, or choose “Extra safe strips” to protect strips instead.");
+      return;
+    }
+    setFormError(null);
     const id = isNew ? uniqueId(profile.name, status.profiles) : profile.id;
     const next = { ...profile, id, ...(profile.mode === "allow" ? { allow: strips, safes: emptySafes() } : { safes: strips, allow: emptySafes() }) };
     const from = initial.console;
@@ -1349,7 +1395,7 @@ function ProfileEditor({
       reset: save.reset,
     }).then((saved) => {
       if (saved) {
-        onDone();
+        onDone(id);
       }
     });
   }
@@ -1364,7 +1410,7 @@ function ProfileEditor({
       <div className="mixer-fade-actions">
         <label className="json-schema-form__field">
           <span>Name</span>
-          <input value={profile.name} onChange={(e) => set({ name: e.target.value })} placeholder="Drummer's tablet" />
+          <input ref={nameRef} value={profile.name} onChange={(e) => set({ name: e.target.value })} placeholder="Drummer's tablet" />
         </label>
         <label className="json-schema-form__field">
           <span>MAC</span>
@@ -1405,7 +1451,13 @@ function ProfileEditor({
       <div className="mixer-fade-actions">
         <label className="json-schema-form__field">
           <span>Rights</span>
-          <select value={profile.mode} onChange={(e) => set({ mode: e.target.value as BridgeProfile["mode"] })}>
+          <select
+            value={profile.mode}
+            onChange={(e) => {
+              setFormError(null);
+              set({ mode: e.target.value as BridgeProfile["mode"] });
+            }}
+          >
             <option value="allow">Only these strips</option>
             <option value="safes">Extra safe strips</option>
           </select>
@@ -1437,16 +1489,16 @@ function ProfileEditor({
         locks={profile.mode !== "allow"}
         describe={() => (profile.mode === "allow" ? "this device may change it" : "safe for this device")}
       />
-      {save.isError && (
+      {(formError !== null || save.isError) && (
         <p ref={errorRef} tabIndex={-1} role="alert" className="error">
-          {friendlyError(save.error)}
+          {formError ?? friendlyError(save.error)}
         </p>
       )}
       <div className="mixer-fade-actions profile-editor__actions">
         <button type="button" className="button--primary" data-pending={save.isPending || undefined} disabled={save.isPending || !profile.name.trim() || tableMissing} onClick={submit}>
           Save profile
         </button>
-        <button type="button" onClick={onDone}>
+        <button type="button" onClick={() => onDone(isNew ? "" : initial.id)}>
           Cancel
         </button>
         {tableMissing && <small className="error">{NOT_SAVABLE}</small>}
