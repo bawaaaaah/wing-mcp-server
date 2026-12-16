@@ -33,6 +33,7 @@ import {
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
 import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
+import { consoleAddress } from "./wing-console-address.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
@@ -1101,7 +1102,7 @@ export class WingPlugin implements McpPlugin {
       await this.connectClients(parsed);
       // Another console A while sync is on: neither side is known to match the other any more. Its
       // OSC port moving counts as another console too (the show-mode gate reads it so).
-      const moved = previous && (previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase() || previous.oscPort !== parsed.oscPort);
+      const moved = previous && consoleAddress(previous.host, previous.oscPort) !== consoleAddress(parsed.host, parsed.oscPort);
       if (moved) this.syncEngine.consoleReplaced();
     }
     await this.applySyncConfig(parsed);
@@ -1197,8 +1198,8 @@ export class WingPlugin implements McpPlugin {
       return true;
     }
     return (
-      previous.host !== next.host ||
-      previous.oscPort !== next.oscPort ||
+      // Case and surrounding spaces aside: "WING.local" and "wing.local" are one console.
+      consoleAddress(previous.host, previous.oscPort) !== consoleAddress(next.host, next.oscPort) ||
       // Effective values: a setting absent (a config saved before it existed) is the environment's.
       effectiveStrictSourcePort(previous) !== effectiveStrictSourcePort(next) ||
       previous.discoveryPort !== next.discoveryPort ||
@@ -1254,7 +1255,7 @@ export class WingPlugin implements McpPlugin {
     const syncOn = !!(sync?.enabled && sync.peerHost);
     const forBridge = bridgeNeedsPeer(config);
     // The source-port check is part of the key: turning it on or off reopens B's client, as it does A's.
-    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}:${String(effectiveStrictSourcePort(config))}` : "";
+    const wanted = (syncOn || forBridge) && sync ? `${consoleAddress(sync.peerHost, sync.peerOscPort)}:${String(effectiveStrictSourcePort(config))}` : "";
     if (wanted !== this.peerKey) {
       await this.disconnectPeer();
       if (!wanted || !sync) {

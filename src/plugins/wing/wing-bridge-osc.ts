@@ -9,6 +9,7 @@ import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUN
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { resolveFlatAssignments, splitTopLevelAssignments, type FlatAssignment } from "./wing-value-codec.js";
 import { WING_PARAM_CATALOG, type WingParamMeta } from "./wing-param-catalog.js";
+import { consoleAddress } from "./wing-console-address.js";
 import { DELAY_MODES } from "./wing-delay.js";
 import { SOURCE_GROUPS } from "./wing-identity.js";
 import { WING_DYNAMICS_MODELS } from "./wing-plugin-catalog.js";
@@ -1558,5 +1559,5 @@ function leastRecentlySeen(entries: [string, ClientState][]): [string, ClientSta
 }
 
 function endpointKey(endpoint: OscEndpoint | null | undefined): string | null {
-  return endpoint?.host ? `${endpoint.host}:${endpoint.port}` : null;
+  return endpoint?.host ? consoleAddress(endpoint.host, endpoint.port) : null;
 }

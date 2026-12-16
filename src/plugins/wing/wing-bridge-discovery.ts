@@ -6,6 +6,7 @@
 import dgram from "node:dgram";
 import os, { type NetworkInterfaceInfo } from "node:os";
 import { discoverWingConsoles, type WingDiscoveryResult } from "./wing-discovery.js";
+import { consoleHost } from "./wing-console-address.js";
 
 export const DISCOVERY_QUERY = "WING?";
 
@@ -201,7 +202,7 @@ export class WingDiscoveryResponder {
 
   private async refreshIdentity(): Promise<void> {
     const found = await discoverWingConsoles({ broadcastAddress: this.opts.consoleHost, port: this.opts.consoleDiscoveryPort, timeoutMs: 1500 });
-    const desk = found.find((c) => c.ip === this.opts.consoleHost) ?? found[0];
+    const desk = found.find((c) => consoleHost(c.ip) === consoleHost(this.opts.consoleHost)) ?? found[0];
     if (desk) {
       this.identity = desk;
       this.lastError = null;

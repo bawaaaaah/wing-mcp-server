@@ -18,6 +18,7 @@ import {
   peerHostFormatProblem,
 } from "./wing-config.js";
 import { errorMessage, exhaustive, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
+import { consoleAddress } from "./wing-console-address.js";
 import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
 import { parseDumpNumber } from "./wing-value-codec.js";
 
@@ -769,7 +770,7 @@ const clonePending = (e: Pending): Pending => ({
   base: e.base, edge: e.edge, sourceKey: e.sourceKey, stripId: e.stripId, assignments: { ...e.assignments }, ticks: { ...e.ticks },
 });
 
-const peerAddress = (sync: WingSyncConfig | undefined): string => (sync ? `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}` : "");
+const peerAddress = (sync: WingSyncConfig | undefined): string => (sync ? consoleAddress(sync.peerHost, sync.peerOscPort) : "");
 const keyPath = (base: string, key: string): string => `${base}/${key.replace(/\./g, "/")}`;
 
 /** One write sync made: the strip base it went to and the keys it set there. */

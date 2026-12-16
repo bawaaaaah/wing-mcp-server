@@ -263,7 +263,8 @@ export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): s
   if (!wasOn) {
     lines.push(`Live sync turns on: ${strips} will be kept in step (${edgeCounts(after)}); changes are copied between the consoles as they happen.`);
   }
-  if (wasOn && saved.peerHost.trim() !== next.peerHost.trim()) {
+  // Compared as the server does (consoleAddress): "WING.local" and "wing.local" are one console.
+  if (wasOn && saved.peerHost.trim().toLowerCase() !== next.peerHost.trim().toLowerCase()) {
     lines.push(`Console B changes from ${saved.peerHost.trim() || "(none)"} to ${next.peerHost.trim()}: ${strips} will write to a different console.`);
   } else if (wasOn && saved.peerOscPort !== next.peerOscPort) {
     lines.push(`Console B's OSC port changes from ${saved.peerOscPort} to ${next.peerOscPort}.`);

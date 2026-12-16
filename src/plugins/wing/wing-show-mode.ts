@@ -23,6 +23,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { normalizeMac } from "./wing-bridge-identity.js";
+import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { BRIDGE_CONSOLES, defaultSyncConfig, type BridgeConsole, type BridgeProfile, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, WingShowModeGateError } from "./wing-errors.js";
 import { listSyncedStrips } from "./wing-sync.js";
@@ -30,14 +31,14 @@ import { listSyncedStrips } from "./wing-sync.js";
 // ---------------------------------------------------------------------------------------------
 // The sync gate's reasons.
 
-const peerAddress = (sync: WingSyncConfig): string => `${sync.peerHost.toLowerCase()}:${sync.peerOscPort}`;
+const peerAddress = (sync: WingSyncConfig): string => consoleAddress(sync.peerHost, sync.peerOscPort);
 
 /** Console A's address, as the gates compare it (and read it: ConfigGate.inputs). */
 interface ConsoleAAddress {
   host: string;
   oscPort: number;
 }
-const consoleAAddress = (config: ConsoleAAddress): ConsoleAAddress => ({ host: config.host.trim().toLowerCase(), oscPort: config.oscPort });
+const consoleAAddress = (config: ConsoleAAddress): ConsoleAAddress => ({ host: consoleHost(config.host), oscPort: config.oscPort });
 
 const CONSOLE_A_HOST_CHANGED = "console A host changed";
 const changesConsoleA = (reason: string): boolean => reason === CONSOLE_A_HOST_CHANGED || reason.startsWith("console A OSC port changed");
@@ -199,12 +200,12 @@ function recordedNativePort(config: WingConfig): number | undefined {
  */
 export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
   return {
-    host: config.host.trim().toLowerCase(),
+    host: consoleHost(config.host),
     oscPort: config.oscPort,
     ...(config.bridgeNative ? { nativePort: config.meterTcpPort } : {}),
     defaultConsole: config.bridgeDefaultConsole,
     profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
-    peerHost: config.sync?.peerHost.trim().toLowerCase() ?? "",
+    peerHost: consoleHost(config.sync?.peerHost ?? ""),
     peerOscPort: config.sync?.peerOscPort ?? 2223,
   };
 }
@@ -310,7 +311,7 @@ export function bridgeRoutingChangesNeedingConfirm(
       reasons.push(`console A moved (${before.host} native port ${nativePortChange(before, after)}) while devices are routed to it`);
     }
   }
-  const peer = (v: BridgeRoutingView) => `${v.peerHost}:${v.peerOscPort}`;
+  const peer = (v: BridgeRoutingView) => consoleAddress(v.peerHost, v.peerOscPort);
   // No host for B before: the devices already routed to B were turned away (fail closed), and setting
   // one lets them reach B, which is what routing them there asked for (confirmed then, in show mode).
   // Nobody is moved off a console they were on, so it asks for nothing here.

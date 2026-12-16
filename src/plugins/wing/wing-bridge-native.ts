@@ -42,6 +42,7 @@ import { clock, crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, providedRouteForBound, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
+import { consoleAddress } from "./wing-console-address.js";
 
 const METER_CHANNEL_ID = 3;
 const KEEPALIVE_MS = 5000;
@@ -356,7 +357,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     // No address: refused here rather than handed to net.connect, which would read "" as localhost.
     if (!endpoint || !endpoint.host) return Promise.reject(new Error("console not configured"));
     this.state = "connecting";
-    this.endpointKey = `${endpoint.host}:${endpoint.port}`;
+    this.endpointKey = consoleAddress(endpoint.host, endpoint.port);
     this.connecting = new Promise<void>((resolve, reject) => {
       const socket = net.connect(endpoint.port, endpoint.host);
       this.opening = socket;
@@ -942,7 +943,7 @@ class ConsoleLane {
   /** "host:port" this lane would connect to now; null when its console is not configured. */
   endpointKey(): string | null {
     const endpoint = this.endpoint();
-    return endpoint && endpoint.host ? `${endpoint.host}:${endpoint.port}` : null;
+    return endpoint && endpoint.host ? consoleAddress(endpoint.host, endpoint.port) : null;
   }
 
   /**
