@@ -414,7 +414,7 @@ describe("Config tab: Save", () => {
 describe("Config tab: what the bar and the show-mode question say", () => {
   const label = (key: string) => ({ oscPort: "OSC port", host: "Console IP address" })[key] ?? key;
 
-  it("a 400 by label, not by key nor twice, and by field for the form", () => {
+  it("a 422 by label, not by key nor twice, and by field for the form", () => {
     expect(configSaveProblems("oscPort: oscPort must be an integer between 1 and 65535.", FIELDS, label)).to.deep.equal({
       text: "OSC port: Must be an integer between 1 and 65535.",
       byField: { oscPort: "Must be an integer between 1 and 65535." },
@@ -428,10 +428,12 @@ describe("Config tab: what the bar and the show-mode question say", () => {
 
   // Review of e919178..5d5afe7: every error was rewritten by setting, a 502 or a network error
   // starting with "host:" too, shown under the field as if the value were refused.
-  it("puts only a 400 under the fields: a 502, a 500 or a network error is said as it is", () => {
+  // The statuses harmonised across the gateway: a value refused is 422; a 400 is a request the server
+  // could not read (no value of the form to point at), so it is said as it is, like a 502 or a 500.
+  it("puts only a 422 under the fields: a 400, a 502, a 500 or a network error is said as it is", () => {
     const error = (httpStatus: number | undefined) => ({ state: "error" as const, message: "host: the console did not answer", conflict: false, ...(httpStatus === undefined ? {} : { httpStatus }) });
-    expect(configSaveFieldProblems(error(400), 0, FIELDS, label)).to.deep.equal({ text: "Console IP address: The console did not answer", byField: { host: "The console did not answer" } });
-    for (const httpStatus of [502, 500, 503, 403, undefined]) expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
+    expect(configSaveFieldProblems(error(422), 0, FIELDS, label)).to.deep.equal({ text: "Console IP address: The console did not answer", byField: { host: "The console did not answer" } });
+    for (const httpStatus of [400, 502, 500, 503, 403, undefined]) expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
     expect(configSaveFieldProblems({ ...error(409), conflict: true }, 1, FIELDS, label)).to.equal(null);
     expect(configSaveFieldProblems({ state: "saved" }, 0, FIELDS, label)).to.equal(null);
   });

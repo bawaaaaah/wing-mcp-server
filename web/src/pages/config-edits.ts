@@ -192,13 +192,25 @@ export function refusedSettingValues(body: unknown): Record<string, unknown> {
  */
 /**
  * A Save's state. An error's `httpStatus`: the server's answer (absent: no answer, a network error);
- * `sent`: the draft that Save sent (what a 400 refused, whatever was typed while it was on its way).
+ * `sent`: the draft that Save sent (what a 422 refused, whatever was typed while it was on its way).
  */
 export type ConfigSaveStatus =
   | { state: "idle" }
   | { state: "saving"; reconnects: boolean }
   | { state: "saved" }
   | { state: "error"; message: string; conflict: boolean; httpStatus?: number; sent?: ConfigDraft };
+
+/**
+ * The status the server refuses a well-formed save's value with (each setting named in its message):
+ * 422, as every route answers a value refused. A 400 is a request the server could not read, a 403
+ * show mode, a 409 a conflict, a 500 or 502 a failure: none of them is about a value of the form.
+ */
+export const VALUE_REFUSED_STATUS = 422;
+
+/** Whether a Save's error is the server refusing a value of the form (VALUE_REFUSED_STATUS). */
+export function isValueRefusal(status: ConfigSaveStatus): boolean {
+  return status.state === "error" && !status.conflict && status.httpStatus === VALUE_REFUSED_STATUS;
+}
 
 /**
  * The settings whose change makes the server reconnect to the console before it answers the save
@@ -228,7 +240,7 @@ export function configShowModeReasons(reasons: readonly string[]): string[] {
 }
 
 /**
- * A 400's message (the server's issues, "key: message; key: message") as the Config tab shows it:
+ * A 422's message (the server's issues, "key: message; key: message") as the Config tab shows it:
  * each setting by its label rather than its key, not named twice ("oscPort: oscPort must be..." reads
  * "OSC port: must be..."), and by setting (`byField`) for the field to show it. Parts that name no
  * setting of the form are kept as they are.
@@ -250,9 +262,9 @@ export function configSaveProblems(message: string, fields: readonly string[], l
 }
 
 /**
- * The Save's error by setting (configSaveProblems), for a 400 only: the server's refusal of a value.
+ * The Save's error by setting (configSaveProblems), for a 422 only: the server's refusal of a value.
  * A 502, a 500 or a network error is said as it is, even when it starts with a word that names a
- * setting. null: nothing to put under the fields (no error, a conflict, or not a 400).
+ * setting. null: nothing to put under the fields (no error, a conflict, or not a 422).
  */
 export function configSaveFieldProblems(
   status: ConfigSaveStatus,
@@ -262,7 +274,7 @@ export function configSaveFieldProblems(
   corrected: ReadonlySet<string> = new Set(),
   editedSince = corrected.size > 0,
 ): { text: string; byField: Record<string, string> } | null {
-  if (status.state !== "error" || status.conflict || status.httpStatus !== 400 || !configSaveErrorShown(status, listed)) return null;
+  if (status.state !== "error" || status.conflict || !isValueRefusal(status) || !configSaveErrorShown(status, listed)) return null;
   // The settings corrected since (`corrected`: their value differs from the one refused) are out: the
   // others' errors stay, under their fields too. A part that names no setting of the form describes
   // the form as it was: out at the next edit (`editedSince`), whatever was edited.

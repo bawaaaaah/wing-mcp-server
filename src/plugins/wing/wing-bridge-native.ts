@@ -15,6 +15,7 @@
 // - With safes set, a write to a protected node never leaves the bridge; the node is read back
 //   instead, which snaps the tablet's control back to the real value.
 
+import { TimerSet } from "../../core/timer-set.js";
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import net from "node:net";
@@ -42,6 +43,7 @@ import { clock, crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, providedRouteForBound, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
+import { consoleAddress } from "./wing-console-address.js";
 
 const METER_CHANNEL_ID = 3;
 const KEEPALIVE_MS = 5000;
@@ -313,7 +315,8 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
   private opening: net.Socket | null = null;
   private readonly demuxer = new WingChannelDemuxer();
   private readonly tokenizer = new NativeTokenizer();
-  private keepalive: NodeJS.Timeout | null = null;
+  /** The keepalive, while connected (cleared when the connection closes). */
+  private readonly timers = new TimerSet();
   private readonly waiting: PendingRequest[] = [];
   private readonly inFlight: PendingRequest[] = [];
   /** Requests queued or in flight, per tablet (kept as counts: the queue itself is not scanned). */
@@ -356,7 +359,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     // No address: refused here rather than handed to net.connect, which would read "" as localhost.
     if (!endpoint || !endpoint.host) return Promise.reject(new Error("console not configured"));
     this.state = "connecting";
-    this.endpointKey = `${endpoint.host}:${endpoint.port}`;
+    this.endpointKey = consoleAddress(endpoint.host, endpoint.port);
     this.connecting = new Promise<void>((resolve, reject) => {
       const socket = net.connect(endpoint.port, endpoint.host);
       this.opening = socket;
@@ -386,8 +389,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
         this.demuxer.reset();
         this.tokenizer.reset();
         socket.write(encodeChannelSelect(CONTROL_CHANNEL_ID));
-        this.keepalive = setInterval(() => socket.write(encodeChannelSelect(CONTROL_CHANNEL_ID)), this.opts.keepaliveMs);
-        this.keepalive.unref?.();
+        this.timers.interval(() => socket.write(encodeChannelSelect(CONTROL_CHANNEL_ID)), this.opts.keepaliveMs);
         resolve();
         // What tablets wrote while it was opening, if recent enough; older writes are dropped.
         const now = Date.now();
@@ -447,8 +449,7 @@ class NativeUpstream extends EventEmitter<NativeUpstreamEvents> {
     this.socket = null;
     this.endpointKey = null;
     for (const pending of this.pendingWrites.splice(0)) pending.settle(false);
-    if (this.keepalive) clearInterval(this.keepalive);
-    this.keepalive = null;
+    this.timers.clearAll();
     const dropped = [...this.inFlight.splice(0), ...this.waiting.splice(0)];
     this.pending.clear();
     for (const request of dropped) {
@@ -942,7 +943,7 @@ class ConsoleLane {
   /** "host:port" this lane would connect to now; null when its console is not configured. */
   endpointKey(): string | null {
     const endpoint = this.endpoint();
-    return endpoint && endpoint.host ? `${endpoint.host}:${endpoint.port}` : null;
+    return endpoint && endpoint.host ? consoleAddress(endpoint.host, endpoint.port) : null;
   }
 
   /**
@@ -1210,7 +1211,8 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
   private readonly timing: Required<NonNullable<NativeProxyOptions["timing"]>>;
   /** @internal */
   readonly limits: NativeQueueLimits;
-  private readonly routeTimers = new Set<NodeJS.Timeout>();
+  /** Routing retries of tablets still being identified: cleared by stop(). */
+  private readonly routeTimers = new TimerSet();
   /** Connections not yet a tablet, oldest first, with their deadline (see HANDSHAKE_TIMEOUT_MS). */
   private readonly handshakes = new Map<net.Socket, { address: string; timer: NodeJS.Timeout; startedAt: number }>();
 
@@ -1321,8 +1323,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
 
   /** Lets every tablet and handshake go, closes both consoles' connections and stops listening. */
   async stop(): Promise<void> {
-    for (const timer of this.routeTimers) clearTimeout(timer);
-    this.routeTimers.clear();
+    this.routeTimers.clearAll();
     for (const socket of [...this.handshakes.keys()]) socket.destroy();
     for (const session of [...this.sessions]) session.close();
     for (const lane of Object.values(this.lanes)) lane.reset();
@@ -1615,12 +1616,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
           session.close();
           return;
         }
-        const timer = setTimeout(() => {
-          this.routeTimers.delete(timer);
-          this.routeSession(session, since);
-        }, ROUTE_RETRY_MS);
-        timer.unref?.();
-        this.routeTimers.add(timer);
+        this.routeTimers.timeout(() => this.routeSession(session, since), ROUTE_RETRY_MS);
         return;
       }
       case "refused":

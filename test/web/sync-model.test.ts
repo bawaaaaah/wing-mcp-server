@@ -203,6 +203,11 @@ describe("Sync tab model", () => {
     expect(riskySyncChanges(CONFIG, { ...CONFIG, peerHost: "10.0.0.2", enabled: false })).to.deep.equal([]);
   });
 
+  it("reads console B's host case-insensitively, as the server compares it: WING.local is wing.local", () => {
+    const named = { ...CONFIG, peerHost: "wing.local" };
+    expect(riskySyncChanges(named, { ...named, peerHost: "WING.local" })).to.deep.equal([]);
+  });
+
   it("flags strips that start syncing, direction gains and audible scopes per strip", () => {
     const base = listedConfig();
     const added = addStrip(base, "bus", 3);

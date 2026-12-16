@@ -32,7 +32,9 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingShowModeGateError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
+import { consoleAddress } from "./wing-console-address.js";
+import { TimerSet } from "../../core/timer-set.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { PeerConsoleLink } from "./wing-peer-link.js";
@@ -514,20 +516,23 @@ type ConfigBuild = (current: WingConfig | null) => { config: unknown; patch?: Pa
 class WingPluginStoppingError extends WingUnavailableError {}
 
 /**
- * A PATCH refusal as the route answers it (ConfigPatchError): the conflict as it is (409); show mode's
- * question 403 with its reasons; an invalid change 400, a ZodError's issues spelled out; the plugin
- * stopping 503; the console out of reach 502; anything else (the config not written) 500, with a
- * message that says nothing of the server's internals (the error itself is logged).
+ * A config save's refusal as the routes answer it (PATCH and PUT /api/plugins/wing/config,
+ * ConfigPatchError): the conflict as it is (409); show mode's question 403 with its reasons, and show
+ * mode's refusal on a save without a confirm (WingShowModeGateError: the whole-config PUT) 403 without
+ * them; an invalid change 422, a ZodError's issues spelled out; the plugin stopping 503; the console
+ * out of reach 502; anything else (the config not written) 500, with a message that says nothing of
+ * the server's internals (the error itself is logged).
  */
 function patchRefusal(err: unknown): unknown {
   if (err instanceof ConfigConflictError || err instanceof ConfigPatchError) return err;
   if (err instanceof WingConfirmRequiredError) return new ConfigPatchError(err.message, 403, { reasons: err.reasons });
-  if (err instanceof z.ZodError) return new ConfigPatchError(formatZodIssues(err.issues, "config"), 400);
-  if (err instanceof WingValueError) return new ConfigPatchError(err.message, 400);
+  if (err instanceof WingShowModeGateError) return new ConfigPatchError(err.message, 403);
+  if (err instanceof z.ZodError) return new ConfigPatchError(formatZodIssues(err.issues, "config"), 422);
+  if (err instanceof WingValueError) return new ConfigPatchError(err.message, 422);
   if (err instanceof WingPluginStoppingError) return new ConfigPatchError(err.message, 503);
   if (err instanceof WingError) return new ConfigPatchError(errorMessage(err), 502);
   // Not the error's own words (a path on the server, a stack's TypeError): those go to the log.
-  console.error("[wing-plugin] PATCH config: the change could not be saved:", err);
+  console.error("[wing-plugin] config: the change could not be saved:", err);
   return new ConfigPatchError("The change could not be saved: the server failed to write it (see the server's log).", 500);
 }
 
@@ -588,7 +593,9 @@ export class WingPlugin implements McpPlugin {
    */
   private configChain: Promise<void> = Promise.resolve();
   private meterStatus: MeterClientStatus = "disconnected";
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** Console A's heartbeat (while its client is open) and the background tries to save a sync OFF. */
+  private readonly timers = new TimerSet();
+  private heartbeatTimer: NodeJS.Timeout | null = null;
 
   private readonly onParamChange = (change: WingParamChange): void => {
     if (SCENE_CHANGE_PATHS.has(change.path)) {
@@ -752,7 +759,7 @@ export class WingPlugin implements McpPlugin {
     // From now, not from this turn in the queue: a try due meanwhile (its time coming while this
     // waits) or a save made meanwhile would rebuild what this tears down, after it.
     this.stopped = true;
-    clearTimeout(this.offSaveTimer);
+    this.timers.clear(this.offSaveTimer);
     this.offSaveTimer = undefined;
     // Behind any reconnect in progress, so nothing it is about to create outlives the shutdown.
     await this.serialized(async () => {
@@ -995,6 +1002,16 @@ export class WingPlugin implements McpPlugin {
   }
 
   /**
+   * How the config routes answer what setConfig threw (the whole-config PUT): as PATCH answers it
+   * (patchRefusal), so both routes use the same statuses. setConfig itself throws the plugin's own
+   * errors, which its other callers (tools, tests) read by class.
+   */
+  configRefusal(err: unknown): ConfigPatchError | undefined {
+    const refusal = patchRefusal(err);
+    return refusal instanceof ConfigPatchError ? refusal : undefined;
+  }
+
+  /**
    * Saves the config `build` makes from the one in force when this save's turn in the queue comes
    * (null before start()), so that a save landing first is built upon, not overwritten: updateConfig()
    * lays its patch over that config, not over the one of the moment it was called. `patch`: the
@@ -1100,7 +1117,7 @@ export class WingPlugin implements McpPlugin {
       await this.connectClients(parsed);
       // Another console A while sync is on: neither side is known to match the other any more. Its
       // OSC port moving counts as another console too (the show-mode gate reads it so).
-      const moved = previous && (previous.host.trim().toLowerCase() !== parsed.host.trim().toLowerCase() || previous.oscPort !== parsed.oscPort);
+      const moved = previous && consoleAddress(previous.host, previous.oscPort) !== consoleAddress(parsed.host, parsed.oscPort);
       if (moved) this.syncEngine.consoleReplaced();
     }
     await this.applySyncConfig(parsed);
@@ -1196,8 +1213,8 @@ export class WingPlugin implements McpPlugin {
       return true;
     }
     return (
-      previous.host !== next.host ||
-      previous.oscPort !== next.oscPort ||
+      // Case and surrounding spaces aside: "WING.local" and "wing.local" are one console.
+      consoleAddress(previous.host, previous.oscPort) !== consoleAddress(next.host, next.oscPort) ||
       // Effective values: a setting absent (a config saved before it existed) is the environment's.
       effectiveStrictSourcePort(previous) !== effectiveStrictSourcePort(next) ||
       previous.discoveryPort !== next.discoveryPort ||
@@ -1253,7 +1270,7 @@ export class WingPlugin implements McpPlugin {
     const syncOn = !!(sync?.enabled && sync.peerHost);
     const forBridge = bridgeNeedsPeer(config);
     // The source-port check is part of the key: turning it on or off reopens B's client, as it does A's.
-    const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}:${String(effectiveStrictSourcePort(config))}` : "";
+    const wanted = (syncOn || forBridge) && sync ? `${consoleAddress(sync.peerHost, sync.peerOscPort)}:${String(effectiveStrictSourcePort(config))}` : "";
     const create =
       wanted && sync
         ? () =>
@@ -1345,15 +1362,14 @@ export class WingPlugin implements McpPlugin {
     this.offNotSaved = reason;
     this.syncEngine.setOffNotSaved(reason);
     if (reason === null) {
-      clearTimeout(this.offSaveTimer);
+      this.timers.clear(this.offSaveTimer);
       this.offSaveTimer = undefined;
       this.offSaveTries = 0;
       return;
     }
     if (this.offSaveTimer !== undefined || this.stopped) return;
     const delays = this.opts.offSaveRetryDelaysMs ?? OFF_SAVE_RETRY_DELAYS_MS;
-    const timer: NodeJS.Timeout = setTimeout(() => void this.retryOffSave(timer), delays[Math.min(this.offSaveTries, delays.length - 1)]);
-    timer.unref();
+    const timer: NodeJS.Timeout = this.timers.timeout(() => void this.retryOffSave(timer), delays[Math.min(this.offSaveTries, delays.length - 1)]);
     this.offSaveTimer = timer;
   }
 
@@ -1494,7 +1510,7 @@ export class WingPlugin implements McpPlugin {
         console.error("[wing-plugin] failed to warm the name cache:", err);
       });
 
-    this.heartbeatTimer = setInterval(() => {
+    this.heartbeatTimer = this.timers.interval(() => {
       client.get(OSC_HEARTBEAT_PATH).then(
         () => {
           // A read that outlived its client (a reconnect, stop()) says nothing about the console now.
@@ -1512,7 +1528,6 @@ export class WingPlugin implements McpPlugin {
         },
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
-    this.heartbeatTimer.unref?.();
 
     meterClient.on("snapshot", this.onMeterSnapshot);
     meterClient.on("status", this.onMeterStatus);
@@ -1531,10 +1546,8 @@ export class WingPlugin implements McpPlugin {
   }
 
   private async disconnectClients(): Promise<void> {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    this.timers.clear(this.heartbeatTimer);
+    this.heartbeatTimer = null;
 
     this.syncEngine.attach("A", null);
     if (this.subscriptionHandle) {

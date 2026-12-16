@@ -14,7 +14,7 @@
 // stays as it is), except `{ "enabled": false }` alone, the OFF: it turns off the settings in force
 // when it applies, whatever the state when it arrived, is never refused and saves nothing else. The
 // whole settings turning sync off are an OFF too when that is all they change; with other changes
-// they are refused (400): send the OFF alone, and the settings without `enabled`. With
+// they are refused (422): send the OFF alone, and the settings without `enabled`. With
 // `confirm: true` (an older Sync tab's OFF button), `enabled: false` is the OFF while sync is on,
 // whole settings or not, and its answer names the changes it did not save (`ignored`, `note`); while
 // sync is off, the whole settings are an edit unless an ON queued before them lands first, checked as
@@ -41,7 +41,7 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
   });
 
   router.put("/sync/config", express.json(), async (req: Request, res: Response) => {
-    await respond(res, () => putSyncConfig(ctx, req.body), { valueStatus: 400, otherStatus: 500 });
+    await respond(res, () => putSyncConfig(ctx, req.body), { otherStatus: 500 });
   });
 
   router.post("/sync/now", express.json(), async (req: Request, res: Response) => {

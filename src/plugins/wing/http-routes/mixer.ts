@@ -177,7 +177,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
 
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(504).json({ error: "Timed out loading the full mixer state from the console." });
+      res.status(502).json({ error: "Timed out loading the full mixer state from the console." });
       return;
     }
 
@@ -260,7 +260,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
       (n) => sendToMainPath(channel, n),
     );
     if (result === "timeout") {
-      res.status(504).json({ error: "Timed out loading this channel's sends from the console." });
+      res.status(502).json({ error: "Timed out loading this channel's sends from the console." });
       return;
     }
     res.json(result);
@@ -279,7 +279,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
       (n) => sendToAuxMainPath(aux, n),
     );
     if (result === "timeout") {
-      res.status(504).json({ error: "Timed out loading this aux's sends from the console." });
+      res.status(502).json({ error: "Timed out loading this aux's sends from the console." });
       return;
     }
     res.json(result);
@@ -314,7 +314,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
     ]);
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(504).json({ error: "Timed out loading this bus's sends from the console." });
+      res.status(502).json({ error: "Timed out loading this bus's sends from the console." });
       return;
     }
     const [busSends, mtxSends, mainSends] = result;
@@ -346,7 +346,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
     );
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(504).json({ error: "Timed out loading this main's sends from the console." });
+      res.status(502).json({ error: "Timed out loading this main's sends from the console." });
       return;
     }
     res.json({ mtx: result.filter((s): s is MainSendState => s !== null) });

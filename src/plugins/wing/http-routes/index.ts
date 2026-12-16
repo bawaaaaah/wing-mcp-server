@@ -3,6 +3,13 @@
 // the order the routes used to appear in the single file they came from. Only routes inside one
 // module overlap (a literal segment next to a parameter, e.g. /talkback/assign and
 // /talkback/:source), so the order between modules does not change what matches.
+//
+// Error statuses, the same in every module (and in the gateway's own routes): 400 a request that
+// cannot be read (a body or path parameter of the wrong shape); 422 a well-formed request whose value
+// is refused (WingValueError); 403 show mode asking for `confirm: true` (with `reasons`) or refusing
+// on a path without one; 404 a named thing that does not exist; 409 a conflict; 413 too large; 502
+// the console could not be reached or did not answer in time; 500 the server's own failure, with a
+// generic message (the error is logged). shared.ts's sendRouteError applies them.
 
 import type { Router } from "express";
 import type { WingPluginContext } from "../wing-plugin.js";

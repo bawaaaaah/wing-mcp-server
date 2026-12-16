@@ -68,7 +68,7 @@ export function registerParamPanelsRoutes(router: Router, ctx: WingPluginContext
       try {
         res.json(await describeAndDump(path));
       } catch (err) {
-        res.status(504).json({ error: String(err) });
+        res.status(502).json({ error: String(err) });
       }
     });
   }

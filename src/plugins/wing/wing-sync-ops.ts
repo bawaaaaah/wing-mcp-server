@@ -17,7 +17,7 @@ import {
   syncTurnedOff,
 } from "./wing-config.js";
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
-import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
+import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingRequestError, WingValueError } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import { clearConfigChange, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
@@ -106,18 +106,18 @@ const SYNC_CONFIG_REQUIRED_FIELDS = (Object.keys(WingSyncConfigSchema.shape) as 
  * overwrite the saved value (master B / both / custom scopes back to A / toSlave / defaults).
  * `enabled` left out keeps sync as it is. `enabled: false` with `confirm: true` may leave settings out:
  * with some missing it is the OFF, which saves none of them (see saveSyncConfig). A body that is not
- * a JSON object is refused (WingValueError).
+ * a JSON object, or one missing a setting, is refused (WingRequestError: 400 on the route).
  */
 export function syncConfigFromBody(body: unknown): { config: Record<string, unknown>; confirm: boolean } {
   if (!isRecord(body)) {
-    throw new WingValueError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
+    throw new WingRequestError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
   const { confirm, ...fields } = body;
   if (isOffAsAsked(fields)) return { config: { enabled: false }, confirm: confirm === true };
   if (fields.enabled === false && confirm === true) return { config: fields, confirm: true };
   const missing = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => !Object.hasOwn(fields, key));
   if (missing.length > 0) {
-    throw new WingValueError(
+    throw new WingRequestError(
       `${missing.join(", ")}: required (the body replaces the whole sync settings; leave out enabled to keep sync as it is, ` +
         'or send { "enabled": false } alone to turn sync off and keep the settings).',
     );

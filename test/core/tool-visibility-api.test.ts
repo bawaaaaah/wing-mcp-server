@@ -143,7 +143,7 @@ describe("GET/PUT /api/tools", () => {
       headers: { ...auth, "Content-Type": "application/json" },
       body: JSON.stringify({ profile: "no-such-profile" }),
     });
-    expect(res.status).to.equal(400);
+    expect(res.status).to.equal(422);
     expect(((await res.json()) as { error: string }).error).to.include("no-such-profile");
     const persisted = (fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : {}) as { server?: { tools?: unknown } };
     expect(persisted.server?.tools).to.be.undefined;

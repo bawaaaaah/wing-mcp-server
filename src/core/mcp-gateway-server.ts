@@ -125,6 +125,26 @@ function getPluginIdParam(req: Request): string {
 }
 
 /**
+ * A config save's refusal (PUT or PATCH /api/plugins/:id/config), with the statuses every route of
+ * the gateway uses: a conflict 409 with its `conflicts`; a ConfigPatchError, or the plugin's own error
+ * as its configRefusal reads it, with its status and details (422 a value refused, 403 show mode, 413,
+ * 502, 503...); anything else is the server's failure: 500 with a generic message, the error logged
+ * (errorHandler), never shown.
+ */
+function answerConfigRefusal(plugin: McpPlugin, err: unknown, res: Response, next: NextFunction): void {
+  if (err instanceof ConfigConflictError) {
+    res.status(409).json({ error: err.message, code: "config_conflict", conflicts: err.conflicts });
+    return;
+  }
+  const refusal = err instanceof ConfigPatchError ? err : plugin.configRefusal?.(err);
+  if (refusal) {
+    res.status(refusal.status).json({ ...refusal.details, error: refusal.message });
+    return;
+  }
+  next(err);
+}
+
+/**
  * The origins allowed to run a passkey ceremony besides the server's own: the Vite dev server
  * only when NODE_ENV is "development" (as `npm run dev` sets it; anywhere else a page on that port
  * is not this dashboard, and the dashboard is served from the server's own origin: `npm start`, the
@@ -688,7 +708,7 @@ export class McpGatewayServer {
           await plugin.setConfig(req.body);
           res.status(200).json({ config: plugin.getConfig() });
         } catch (err) {
-          next(new HttpError(400, err instanceof Error ? err.message : String(err)));
+          answerConfigRefusal(plugin, err, res, next);
         }
       },
     );
@@ -724,15 +744,7 @@ export class McpGatewayServer {
           );
           res.status(200).json({ config: plugin.getConfig() });
         } catch (err) {
-          if (err instanceof ConfigConflictError) {
-            res.status(409).json({ error: err.message, code: "config_conflict", conflicts: err.conflicts });
-            return;
-          }
-          if (err instanceof ConfigPatchError) {
-            res.status(err.status).json({ ...err.details, error: err.message });
-            return;
-          }
-          next(new HttpError(400, err instanceof Error ? err.message : String(err)));
+          answerConfigRefusal(plugin, err, res, next);
         }
       },
     );
@@ -755,14 +767,16 @@ export class McpGatewayServer {
       // here: it would silently fall back to read-only tools, and nothing the dashboard sends can
       // legitimately name one. A hand-edited file still gets the fallback, and a warning at boot.
       if (parsed.data.profile !== undefined && !this.toolVisibility.isKnownProfile(parsed.data.profile.trim())) {
-        next(new HttpError(400, `Unknown tool profile: ${parsed.data.profile}`));
+        // Well-formed, but no such profile: a value refused (422), not a malformed request.
+        next(new HttpError(422, `Unknown tool profile: ${parsed.data.profile}`));
         return;
       }
       let otherSessions: number;
       try {
         otherSessions = await this.toolVisibility.update(parsed.data);
       } catch (err) {
-        next(new HttpError(500, err instanceof Error ? err.message : String(err)));
+        // A write that failed: logged by the error handler, answered 500 with a generic message.
+        next(err);
         return;
       }
       const liveSessions = this.applyToolVisibilityToLiveSessions() + otherSessions;
@@ -791,7 +805,7 @@ export class McpGatewayServer {
           return;
         }
       } catch (err) {
-        next(new HttpError(500, err instanceof Error ? err.message : String(err)));
+        next(err);
         return;
       }
       res.status(204).end();

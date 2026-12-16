@@ -20,7 +20,7 @@
 //
 // Everything runs on a real WingPlugin (loopback mock console + meter simulator), its MCP tools
 // over an in-memory transport, and its HTTP routes through a real McpGatewayServer (auth, the
-// generic config route's 400 mapping). `existing` names a test elsewhere that already covers the
+// generic config route's 403 mapping). `existing` names a test elsewhere that already covers the
 // case, usually with a regex or a fake context (its rows end in "[E]" in the run): the rows here add
 // the exact text, the status and body shape, and the persistence check on the real plugin. A saved
 // row checks the whole config, persisted and applied: the keys it names hold their new values,
@@ -49,6 +49,10 @@
 // edits; P3.K10's confirmed column is marked `// CHANGED IN ROUND 7`, and P3.K10-save is the Save
 // that does confirm them. Round 8: that refusal is M1b, which says how to confirm them (M1 told
 // to send the same body again, refused again); marked `// CHANGED IN ROUND 8`.
+//
+// THE STATUS HARMONISATION (400 malformed, 422 a value refused, 403 show mode): the generic config
+// route's show-mode refusal (P12, M2/M4) is answered 403 without `reasons` (it has no confirm), no
+// longer 400; marked `// CHANGED IN THE STATUS HARMONISATION`. Text, body and class are unchanged.
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -63,7 +67,7 @@ import path from "node:path";
 import { ConfigStore, type ScopedConfigStore } from "../../../src/core/config-store.js";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../../src/core/mcp-gateway-server.js";
-import type { McpPlugin, PluginHealth } from "../../../src/core/plugin.js";
+import type { ConfigPatchError, McpPlugin, PluginHealth } from "../../../src/core/plugin.js";
 import { configureBridge, setBridgeProfiles, setBridgeSafes, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingConfirmRequiredError, WingError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
@@ -292,7 +296,7 @@ function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => Wing
 /**
  * The gateway is built once, with its plugin list fixed; this stands in for "the wing plugin" and
  * forwards to the WingPlugin of the current row, its routes included. It also keeps the error the
- * generic config route got, to check its class (the route itself answers 400 with the text only).
+ * generic config route got, to check its class (the route itself answers 403 with the text only).
  */
 class CurrentWingPlugin implements McpPlugin {
   readonly id = "wing";
@@ -333,6 +337,9 @@ class CurrentWingPlugin implements McpPlugin {
       this.lastSetConfigError = err;
       throw err;
     }
+  }
+  configRefusal(err: unknown): ConfigPatchError | undefined {
+    return this.current.configRefusal(err);
   }
   registerHttpRoutes(router: Router): void {
     router.use((req, res, next) => this.router(req, res, next));
@@ -1109,7 +1116,8 @@ describe("show-mode matrix: every path that saves a change", function () {
         expect(out.body).to.deep.equal(id === "M6" ? { error: message } : { error: message, reasons });
         return;
       case "generic":
-        expect(out.status, JSON.stringify(out.body)).to.equal(400);
+        // CHANGED IN THE STATUS HARMONISATION: 403 (show mode), no `reasons` (no confirm on this route); was 400.
+        expect(out.status, JSON.stringify(out.body)).to.equal(403);
         expect(out.body).to.deep.equal({ error: message });
         checkThrown(out.thrown);
         return;

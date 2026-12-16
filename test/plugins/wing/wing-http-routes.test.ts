@@ -461,10 +461,11 @@ describe("WING REST routes", () => {
       expect(body.groups).to.include("LCL");
     });
 
-    it("answers 400 with where to fix it when the saved box map cannot be drawn", async () => {
+    // A value refused (the box map saved), not a malformed request: 422 since the status harmonisation.
+    it("answers 422 with where to fix it when the saved box map cannot be drawn", async () => {
       patchConfig({ boxMap: { A: [{ range: [1, 8], device: "DL8", model: "Midas DL8" }], B: [{ range: [1, 8], device: "DL8", model: "Midas DL8" }] } });
       const res = await fetch(base + "/io/patch.pdf?render=table&lang=en");
-      expect(res.status).to.equal(400);
+      expect(res.status).to.equal(422);
       const { error } = (await res.json()) as { error: string };
       expect(error).to.contain("cannot be drawn").and.to.contain('The name "DL8" is used by 2 boxes');
     });
@@ -473,7 +474,8 @@ describe("WING REST routes", () => {
       patchConfig({ boxMap: { A: [{ range: [1, 8], device: "X", model: "Midas DL8" }], B: [{ range: [1, 8], device: "X", model: "Midas DL8" }] } });
       const res = await fetch(base + "/io/patch.pdf?naming=../../etc/passwd&render=%0d%0aX-Evil:1&lang=zz");
       expect(res.headers.get("x-evil")).to.equal(null);
-      expect(res.status).to.equal(400);
+      // The box map's refusal (422), the query's junk ignored.
+      expect(res.status).to.equal(422);
     });
   });
 });

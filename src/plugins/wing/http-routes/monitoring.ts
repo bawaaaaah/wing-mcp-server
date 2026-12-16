@@ -120,7 +120,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     );
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(504).json({ error: "Timed out reading solo states from the console." });
+      res.status(502).json({ error: "Timed out reading solo states from the console." });
       return;
     }
     const soloed: Record<SoloStripType, number[]> = { channel: [], aux: [], bus: [], main: [], matrix: [], dca: [] };

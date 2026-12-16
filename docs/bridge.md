@@ -556,7 +556,8 @@ Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
 A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
 `403 { error, reasons: string[] }` until `confirm: true` is sent (in the body, or `?confirm=1` for the
 `DELETE`); a refused value, such as console B without `sync.peerHost` while the bridge is on, with `422`;
-anything else with `502`.
+a console that cannot be reached with `502`; anything else with `500` and a generic message (see
+[configuration.md](configuration.md#http-status-codes)).
 
 Bench test (two consoles, or two `npm run fake-wing` on other ports). The same steps, reordered into one
 safe sequence with blanks to fill in and a decision table, are in the printable checklist

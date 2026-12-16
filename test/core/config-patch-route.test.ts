@@ -15,6 +15,8 @@ import { EventBus } from "../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
 import { ConfigConflictError, ConfigPatchError, type ConfigLeafEdit, type McpPlugin, type PluginHealth } from "../../src/core/plugin.js";
 
+class OwnRefusal extends Error {}
+
 class LeafPlugin implements McpPlugin {
   readonly name = "Leaf plugin";
   config: Record<string, unknown> = { greeting: "hello", volume: 3 };
@@ -34,7 +36,15 @@ class LeafPlugin implements McpPlugin {
     return this.config;
   }
   async setConfig(config: unknown): Promise<void> {
+    const kind = (config as Record<string, unknown> | null)?.kind;
+    if (kind === "crash") throw new Error("ENOENT: /srv/secret/path/config.json");
+    if (kind === "own") throw new OwnRefusal("not a greeting");
+    if (kind === "gated") throw new ConfigPatchError("Show mode is on.", 403);
     this.config = config as Record<string, unknown>;
+  }
+  /** The plugin's own errors as the config routes answer them (McpPlugin.configRefusal). */
+  configRefusal(err: unknown): ConfigPatchError | undefined {
+    return err instanceof OwnRefusal ? new ConfigPatchError(err.message, 422) : undefined;
   }
   async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean } = {}): Promise<void> {
     this.received.push([...edits]);
@@ -48,7 +58,8 @@ class LeafPlugin implements McpPlugin {
       throw new ConfigConflictError(conflicts.map((e) => ({ path: e.path, expected: e.expect, actual: this.config[e.path[0] as string] })));
     }
     for (const edit of edits) {
-      if (edit.path[0] === "refused") throw new Error("refused: not a setting");
+      if (edit.path[0] === "refused") throw new ConfigPatchError("refused: not a setting", 422);
+      if (edit.path[0] === "crashes") throw new Error("ENOENT: /srv/secret/path/config.json");
       this.config = { ...this.config, [edit.path[0] as string]: edit.value };
     }
   }
@@ -111,10 +122,18 @@ describe("PATCH /api/plugins/:id/config", () => {
     expect(leaf.config.volume).to.equal(3);
   });
 
-  it("answers 400 with the plugin's refusal", async () => {
+  // The statuses harmonised across the gateway: a value refused is 422 (400 is a body the route cannot read).
+  it("answers 422 with the plugin's refusal of a value", async () => {
     const res = await patch("leaf", { edits: [{ path: ["refused"], value: 1 }] });
-    expect(res.status).to.equal(400);
+    expect(res.status).to.equal(422);
     expect(((await res.json()) as { error: string }).error).to.match(/not a setting/);
+  });
+
+  it("answers anything else the plugin throws with 500 and a generic message, never the error's own words", async () => {
+    const res = await patch("leaf", { edits: [{ path: ["crashes"], value: 1 }] });
+    expect(res.status).to.equal(500);
+    const { error } = (await res.json()) as { error: string };
+    expect(error).to.not.match(/ENOENT|secret/);
   });
 
   // As the Sync and Bridge routes answer show mode: 403 with `reasons`, then the same with confirm: true.
@@ -172,5 +191,59 @@ describe("PATCH /api/plugins/:id/config", () => {
     expect((await patch("whole", { edits: [{ path: ["greeting"], value: "x" }] })).status).to.equal(405);
     expect((await patch("nope", { edits: [{ path: ["greeting"], value: "x" }] })).status).to.equal(404);
     expect((await patch("leaf", { edits: [{ path: ["greeting"], value: "x" }] }, "wrong")).status).to.equal(401);
+  });
+});
+
+describe("PUT /api/plugins/:id/config: the same statuses as PATCH", () => {
+  let dir: string;
+  let server: McpGatewayServer;
+  let port: number;
+  const leaf = new LeafPlugin("leaf");
+  const authToken = "put-route-token";
+
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-put-route-"));
+    const configStore = new ConfigStore({ filePath: path.join(dir, "config.json") });
+    await configStore.load();
+    server = new McpGatewayServer([leaf], { port: 0, authToken, configStore, eventBus: new EventBus() });
+    await server.init();
+    port = server.port as number;
+  });
+
+  after(async () => {
+    await server.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const put = async (body: unknown): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/plugins/leaf/config`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+
+  it("answers the plugin's own error as its configRefusal reads it (422 a value refused)", async () => {
+    expect(await put({ kind: "own" })).to.deep.equal({ status: 422, body: { error: "not a greeting" } });
+  });
+
+  it("answers a ConfigPatchError with its status (show mode's 403)", async () => {
+    expect(await put({ kind: "gated" })).to.deep.equal({ status: 403, body: { error: "Show mode is on." } });
+  });
+
+  it("answers anything else with 500 and a generic message (was a 400 with the error's own words)", async () => {
+    const out = await put({ kind: "crash" });
+    expect(out.status).to.equal(500);
+    expect(String(out.body.error)).to.not.match(/ENOENT|secret/);
+  });
+
+  it("answers a body that is not JSON with 400", async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/plugins/leaf/config`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    expect(res.status).to.equal(400);
   });
 });

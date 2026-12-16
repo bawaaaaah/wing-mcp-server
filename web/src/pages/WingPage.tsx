@@ -72,6 +72,7 @@ import {
   configSaveFieldProblems,
   configSaveReconnects,
   configShowModeReasons,
+  isValueRefusal,
   patchConfirmingShowMode,
   refusedSettingValues,
   resolveConfigConflicts,
@@ -273,7 +274,7 @@ export interface ConfigEditsHolder {
   /** Forgets how the last Save went (a conflict settled: its error said to look at the note). */
   dismiss: () => void;
   /**
-   * What the form made of the last refusal (400), kept here rather than in the form, which another
+   * What the form made of the last refusal (422), kept here rather than in the form, which another
    * tab unmounts: back on the Config tab, a setting corrected is still corrected, and the value
    * refused still the one the Save sent. Absent: the form keeps it while mounted only.
    */
@@ -313,7 +314,7 @@ export function useConfigEdits(): ConfigEditsHolder {
     // says so, Save held).
     if (saving.current || signInUnconfirmed()) return;
     saving.current = true;
-    // What this Save sends: a 400 refused these values, not the ones typed while it was on its way.
+    // What this Save sends: a 422 refused these values, not the ones typed while it was on its way.
     const sentDraft = configDraftStore.get();
     setStatus({ state: "saving", reconnects: configSaveReconnects(sentDraft) });
     saveConfigDraft(configDraftStore, (edits) =>
@@ -415,7 +416,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   // form shows now (its last change, else what it mounted with).
   const [mounted, setMounted] = useState<ConfigFormMount>(() => ({ key: 0, current, value: configFormValue(current, draft) }));
   const formShows = useRef<Record<string, unknown> | null>(null);
-  // The settings corrected since the last Save was refused (400): their value differs from the one
+  // The settings corrected since the last Save was refused (422): their value differs from the one
   // refused (`refusedForm`: the form as that Save sent it), so their errors are no longer shown; typed
   // back to it, they show again (the last one corrected too: the refusal is kept, not dismissed).
   // `editedSince`: any edit since, which takes out the errors that name no setting.
@@ -442,7 +443,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     // the last one too (the refusal is kept until the next Save). Any other error (a 502, no answer)
     // no longer describes the form.
     if (status.state === "error" && !status.conflict) {
-      if (status.httpStatus !== 400) held.dismiss();
+      if (!isValueRefusal(status)) held.dismiss();
       else {
         setCorrected(new Set(configFieldsChanged(refusedForm.current ?? mounted.value, value, fields)));
         setEditedSince(true);
@@ -489,7 +490,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     focusNext.current = null;
     const el = target === "save" ? saveRef.current : target === "note" ? noteRef.current : errorRef.current;
     if (!el) return;
-    // A 400: the message (in the bar, always on screen) takes the focus, and the first setting it
+    // A 422: the message (in the bar, always on screen) takes the focus, and the first setting it
     // refused is scrolled to the middle of the page, often far above the bar on a phone.
     const refusedField = target === "error" ? document.getElementById(formId)?.querySelector<HTMLElement>('[aria-invalid="true"]') : null;
     if (refusedField) refusedField.scrollIntoView?.({ block: "center" });
@@ -538,12 +539,12 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const isSaving = status.state === "saving";
   const checkingSignIn = useSignInUnconfirmed();
   const blocked = isSaving || !held.dirty || conflicts.length > 0 || checkingSignIn;
-  // A 400: by setting, under its field, and in the bar in the form's own words (labels, not keys).
+  // A 422: by setting, under its field, and in the bar in the form's own words (labels, not keys).
   const problems = configSaveFieldProblems(status, conflicts.length, fields, label, corrected, editedSince);
   const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
-  // A 400 whose every refused value is corrected: nothing left to say (the bar says what is unsaved),
+  // A 422 whose every refused value is corrected: nothing left to say (the bar says what is unsaved),
   // until one is typed back.
-  const refusalCorrected = status.state === "error" && !status.conflict && status.httpStatus === 400 && problems === null;
+  const refusalCorrected = isValueRefusal(status) && problems === null;
   const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
 

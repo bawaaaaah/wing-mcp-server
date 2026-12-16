@@ -78,16 +78,19 @@ export class ConfigConflictError extends Error {
 }
 
 /**
- * patchConfig refusing a change with a status of its own (PATCH /api/plugins/:id/config answers it,
- * with `details` in the body): 400 an invalid change; 403 a change show mode asks the operator about
- * (`details.reasons`; sent again with `confirm: true`, as the Sync and Bridge routes take it); 413 a
- * change that would grow the config past what a whole-config save takes; 500 the
- * config could not be written; 502 the device could not be reached; 503 the plugin is stopping.
+ * A config save refused with a status of its own (PUT and PATCH /api/plugins/:id/config answer it,
+ * with `details` in the body), as every route of the gateway uses them: 400 a request that cannot be
+ * read as a change; 422 a well-formed change with a value refused; 403 a change show mode asks the
+ * operator about (`details.reasons`; sent again with `confirm: true`, as the Sync and Bridge routes
+ * take it) or refuses on a route without a confirm (no `reasons` then); 413 a change that would grow
+ * the config past what a whole-config save takes; 500 the config could not be written (a message
+ * that says nothing of the server's internals); 502 the device could not be reached; 503 the plugin
+ * is stopping. (409, a conflict, is ConfigConflictError.)
  */
 export class ConfigPatchError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 403 | 413 | 500 | 502 | 503,
+    readonly status: 400 | 403 | 413 | 422 | 500 | 502 | 503,
     readonly details: Readonly<Record<string, unknown>> = {},
   ) {
     super(message);
@@ -116,9 +119,16 @@ export interface McpPlugin {
    * the change is applied, every other field left as it is then. The plugin decides which settings
    * this may edit and checks the result as setConfig does. `confirm`: the operator confirmed what a
    * 403 (ConfigPatchError) asked about. Refusals: ConfigConflictError (409), ConfigPatchError (its
-   * status), anything else 400. Absent: the route answers 405.
+   * status), anything else as configRefusal reads it. Absent: the route answers 405.
    */
   patchConfig?(edits: readonly ConfigLeafEdit[], opts?: { confirm?: boolean }): Promise<void>;
+  /**
+   * How the config routes (PUT and PATCH /api/plugins/:id/config) answer an error setConfig or
+   * patchConfig threw that is neither a ConfigConflictError nor a ConfigPatchError: the plugin's own
+   * errors as a ConfigPatchError with their status. Undefined (or absent): the route answers 500 with
+   * a generic message, the error itself logged, never shown.
+   */
+  configRefusal?(err: unknown): ConfigPatchError | undefined;
   registerHttpRoutes?(router: Router): void;
   /**
    * Static description of this plugin's tool surface, for the dashboard's tool-visibility page
