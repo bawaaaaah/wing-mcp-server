@@ -62,7 +62,8 @@ describe("Sync tab (mounted): Live sync and a new Console B", function () {
               }),
             );
           }
-          const { confirm: _confirm, ...rest } = body;
+          const rest: Record<string, unknown> = { ...body };
+          delete rest.confirm;
           current = { ...current, ...rest } as WingSyncConfig;
           return { config: current };
         }
