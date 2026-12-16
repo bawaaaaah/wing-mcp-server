@@ -961,6 +961,52 @@ export function bridgeHttpPortClash(
   return `bridgeNativePort: port ${http.port} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
 }
 
+/** The meter listen port on a port held by something else: that setting, and why. */
+export interface MeterUdpPortClash {
+  /** The other setting holding the port (the one to report the clash on when the meter port was not changed). */
+  other: "bridgeOscPort" | "bridgeNativePort" | "oscPort" | "discoveryPort" | "sync.peerOscPort";
+  /** Why, naming both settings (no field prefix: see validateConfigChange). */
+  message: string;
+}
+
+/**
+ * The meter listen port (meterUdpPort: UDP, bound by this server on every interface for the console's
+ * meter frames) on a UDP port something else on this machine holds: the bridge's OSC port (bridgeOsc
+ * on), its WING? responder on the native port (bridgeNative and bridgeDiscovery on), or console A's or
+ * console B's OSC or discovery port when that console runs on this machine. The meter client would
+ * fail to bind (EADDRINUSE) and try again forever. Fails closed, as syncPeerBridgeClash: an interface
+ * of the bridge's own (bridgeBindAddress) is not taken as keeping them apart. Null when fine.
+ */
+export function meterUdpPortClash(
+  config: Pick<
+    WingConfig,
+    "host" | "oscPort" | "discoveryPort" | "meterUdpPort" | "bridgeEnabled" | "bridgeOsc" | "bridgeOscPort" | "bridgeNative" | "bridgeNativePort" | "bridgeDiscovery" | "sync"
+  >,
+): MeterUdpPortClash | null {
+  const port = config.meterUdpPort;
+  const clash = (other: MeterUdpPortClash["other"], what: string): MeterUdpPortClash => ({
+    other,
+    message: `UDP port ${port} is both the meter port (meterUdpPort) and ${what}, so the meters could not be received: pick another port for one of them (e.g. meter port 14135).`,
+  });
+  if (config.bridgeEnabled && config.bridgeOsc && config.bridgeOscPort === port) {
+    return clash("bridgeOscPort", "the bridge's OSC port (bridgeOscPort)");
+  }
+  if (config.bridgeEnabled && config.bridgeNative && config.bridgeDiscovery && config.bridgeNativePort === port) {
+    return clash("bridgeNativePort", "where the bridge answers discovery (bridgeNativePort)");
+  }
+  if (isThisMachine(config.host) && config.oscPort === port) {
+    return clash("oscPort", "the OSC port of the console, which runs on this machine (oscPort)");
+  }
+  if (isThisMachine(config.host) && config.discoveryPort === port) {
+    return clash("discoveryPort", "the discovery port of the console, which runs on this machine (discoveryPort)");
+  }
+  const peer = config.sync;
+  if (peer?.peerHost && isThisMachine(peer.peerHost) && peer.peerOscPort === port) {
+    return clash("sync.peerOscPort", "the OSC port of the second console, which runs on this machine (sync.peerOscPort)");
+  }
+  return null;
+}
+
 /**
  * Port clashes the bridge would only discover when binding, reported at save time instead. The
  * console's own ports matter only when the console runs on this machine (fake-wing in development):

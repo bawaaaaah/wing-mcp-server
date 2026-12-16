@@ -20,6 +20,18 @@ export function bannerHealth(health: WingHealth | undefined, socket: LiveStatus,
   return health;
 }
 
+/**
+ * The banner's first sentence. The meter client unable to listen on its port (the health's
+ * `meterListenError`) is this server's setting, not the console answering intermittently: said so,
+ * with nothing about the console (`aboutConsole` false: no "check that it is on").
+ */
+export function bannerHeadline(health: WingHealth): { text: string; aboutConsole: boolean } {
+  if (typeof health.detail?.meterListenError === "string") {
+    return { text: "Meters are off: this server cannot listen on its meter port.", aboutConsole: false };
+  }
+  return { text: health.status === "DEGRADED" ? "The console is answering intermittently." : "The console is not answering.", aboutConsole: true };
+}
+
 /** The wing plugin's health, or undefined until the plugin list has loaded. */
 function useWingHealth() {
   const plugins = usePlugins();
@@ -63,17 +75,19 @@ export function ConsoleOfflineBanner(): JSX.Element | null {
 
   const { host, oscPort } = (config.data?.config ?? {}) as { host?: string; oscPort?: number };
   const degraded = health.status === "DEGRADED";
+  const headline = bannerHeadline(health);
   return (
     <div className={degraded ? "console-banner console-banner--warn" : "console-banner"} role="alert">
       <div className="console-banner__text">
-        <strong>{degraded ? "The console is answering intermittently." : "The console is not answering."}</strong>{" "}
-        {host ? (
+        <strong>{headline.text}</strong>{" "}
+        {headline.aboutConsole && host ? (
           <>
             The server is looking for it at <code>{host}{oscPort ? `:${oscPort}` : ""}</code>.{" "}
           </>
         ) : null}
-        Check that it is on and on the same network, or change its address in the configuration. Everything reloads once it
-        answers again.
+        {headline.aboutConsole
+          ? "Check that it is on and on the same network, or change its address in the configuration. Everything reloads once it answers again."
+          : "Everything else works; change the port in the configuration."}
         {health.errorMessage && <small className="console-banner__detail">{health.errorMessage}</small>}
       </div>
       <div className="console-banner__actions">

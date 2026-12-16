@@ -192,7 +192,8 @@ describe("WingPlugin: another spelling of the stored host is a new host", () => 
         (err: unknown) => err,
       );
       expect(refused, host).to.be.instanceOf(WingValueError);
-      expect((refused as Error).message, host).to.equal(hostFormatProblem(host, "host"));
+      // Named by its field, as every setting refused is (one 422 lists them all, "field: why").
+      expect((refused as Error).message, host).to.equal(`host: ${hostFormatProblem(host, "host")}`);
       expect((stored as WingConfig).host).to.equal("127.0.0.1");
     }
     // Another case is still the same host (the stored one kept, nothing refused).

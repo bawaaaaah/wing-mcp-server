@@ -57,6 +57,33 @@ export class WingQueueWaitTimeoutError extends WingTimeoutError {}
 /** A value failed local validation (range, enum membership, type) before send. */
 export class WingValueError extends WingError {}
 
+/** A setting refused: its path ("host", "sync.peerHost") and why. */
+export interface FieldProblem {
+  readonly field: string;
+  readonly message: string;
+}
+
+/** "field: message", as formatZodIssues spells an issue (a message naming its field already is kept). */
+export function fieldProblemText(problem: FieldProblem): string {
+  return problem.message.startsWith(`${problem.field}:`) ? problem.message : `${problem.field}: ${problem.message}`;
+}
+
+/** A zod issue as a FieldProblem: its path, or `root` for an issue on the root. */
+export function zodIssueProblem(issue: z.core.$ZodIssue, root: string): FieldProblem {
+  return { field: issue.path.join(".") || root, message: issue.message };
+}
+
+/**
+ * Every setting a config change is refused for, at once (the dashboard shows them all, under their
+ * fields): `problems`, and a message that lists them "field: message; field: message", as a ZodError's
+ * issues are spelled (formatZodIssues).
+ */
+export class WingConfigValueError extends WingValueError {
+  constructor(readonly problems: readonly [FieldProblem, ...FieldProblem[]]) {
+    super(problems.map(fieldProblemText).join("; "));
+  }
+}
+
 /**
  * A request that cannot be read as what it asks for (a body that is not an object, a required field
  * missing), rather than a value refused: the dashboard routes answer it 400 where a WingValueError is

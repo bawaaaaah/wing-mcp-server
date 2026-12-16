@@ -5,6 +5,7 @@ import fs from "node:fs";
 import nodePath from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { OscArgument } from "osc";
+import { z } from "zod";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { getEnvString } from "../../core/env.js";
@@ -19,7 +20,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { bridgeHttpPortClash, configLeafSettings, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { bridgeHttpPortClash, configLeafSettings, meterUdpPortClash, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -31,9 +32,9 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { errorMessage, formatZodIssues, WingPluginStoppingError, WingQueueOverflowError, WingRequestError, WingSyncOffNotSavedError, WingValueError } from "./wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfigValueError, WingPluginStoppingError, zodIssueProblem, type FieldProblem, WingQueueOverflowError, WingRequestError, WingSyncOffNotSavedError, WingValueError } from "./wing-errors.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
-import { statusOf } from "./wing-error-status.js";
+import { errnoCode, isLocalSocketError, statusOf } from "./wing-error-status.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
@@ -592,24 +593,99 @@ function parseWingConfig(config: unknown): WingConfig {
  * So a dry run is a forecast for the dashboard to ask its questions early, never a promise.
  */
 export function validateConfigChange(previous: WingConfig | null, next: WingConfig, http: HttpListen | null): void {
+  const [first, ...rest] = configChangeProblems(previous, next, http);
+  if (first) {
+    throw new WingConfigValueError([first, ...rest]);
+  }
+}
+
+/** validateConfigChange's refusals, every one of them (none: the change passes). */
+export function configChangeProblems(previous: WingConfig | null, next: WingConfig, http: HttpListen | null): FieldProblem[] {
+  const problems: FieldProblem[] = [];
   // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.
   const hostFormat = hostFormatProblem(next.host, "host");
   if (hostFormat && !sameHost(next.host, previous?.host)) {
-    throw new WingValueError(hostFormat);
+    problems.push({ field: "host", message: hostFormat });
   }
   // The same for console B's host, from this route too (the sync routes and tools check it in
   // validateSyncConfig): only a new one, so a stored one (a resolver may know it) never blocks a save.
   const peerHost = next.sync?.peerHost;
   const peerFormat = peerHost === undefined ? null : peerHostFormatProblem(peerHost);
   if (peerFormat && !sameHost(peerHost, previous?.sync?.peerHost)) {
-    throw new WingValueError(peerFormat);
+    problems.push({ field: "sync.peerHost", message: peerFormat });
   }
   // The native bridge on this server's own HTTP port: refused when this change brings it (a stored one
   // stays, its listener not started, see bridgeSettingsFromConfig).
   const httpClash = bridgeHttpPortClash(next, http);
   if (httpClash && (!previous || bridgeHttpPortClash(previous, http) === null)) {
-    throw new WingValueError(httpClash);
+    problems.push({ field: "bridgeNativePort", message: httpClash });
   }
+  // The meter listen port on a UDP port the bridge or a console on this machine holds: refused when
+  // this change brings it (the meter client would fail to bind and try again forever).
+  // Reported on the meter port when it moved, else on the setting that moved onto it.
+  const meterClash = meterUdpPortClash(next);
+  if (meterClash && (!previous || meterUdpPortClash(previous) === null)) {
+    const field = previous && previous.meterUdpPort === next.meterUdpPort ? meterClash.other : "meterUdpPort";
+    problems.push({ field, message: meterClash.message });
+  }
+  return problems;
+}
+
+/**
+ * A config change parsed (parseWingConfig) and checked beyond the schema (validateConfigChange), with
+ * every refusal in one answer: a value the schema refuses no longer hides one the checks beyond it
+ * would refuse (a bad host and a port clash used to take two saves to learn of). The checks beyond the
+ * schema run over the change with each setting the schema refused put back as saved (`previous`), so
+ * that what they say is about the other settings; the same goes for a rule across settings that the
+ * schema only judges once a setting it refused is valid (a bridge port on the console's own, which it
+ * checks only for a console on this machine). Throws the ZodError as it was when nothing is added, so
+ * a schema's refusal alone reads as before; else a ZodError with the issues found besides.
+ */
+export function parseConfigChange(previous: WingConfig | null, config: unknown, http: HttpListen | null): WingConfig {
+  let parsed: WingConfig;
+  try {
+    parsed = parseWingConfig(config);
+  } catch (err) {
+    if (!(err instanceof z.ZodError)) {
+      throw err;
+    }
+    const extra = problemsBesideSchema(previous, config, err.issues, http);
+    if (extra.length === 0) {
+      throw err;
+    }
+    throw new z.ZodError([...err.issues, ...extra.map((p): z.core.$ZodIssue => ({ code: "custom", path: p.field.split("."), message: p.message, input: undefined }))]);
+  }
+  validateConfigChange(previous, parsed, http);
+  return parsed;
+}
+
+/** See parseConfigChange: the refusals the change also meets, with the settings the schema refused as saved. */
+function problemsBesideSchema(previous: WingConfig | null, config: unknown, issues: readonly z.core.$ZodIssue[], http: HttpListen | null): FieldProblem[] {
+  if (!previous || typeof config !== "object" || config === null || Array.isArray(config)) {
+    return [];
+  }
+  const refused = new Set(issues.map((issue) => issue.path[0]).filter((key): key is string => typeof key === "string"));
+  if (refused.size === 0) {
+    return [];
+  }
+  const asSaved: Record<string, unknown> = { ...config };
+  const saved: Record<string, unknown> = { ...previous };
+  for (const key of refused) {
+    if (Object.hasOwn(saved, key)) {
+      asSaved[key] = saved[key];
+    } else {
+      delete asSaved[key];
+    }
+  }
+  const said = new Set(issues.map((issue) => `${issue.path.join(".")}\u0000${issue.message}`));
+  const again = WingConfigSchema.safeParse(asSaved);
+  if (!again.success) {
+    // Issues the schema raises only now (a rule across settings), on settings not refused already.
+    return again.error.issues
+      .filter((issue) => !refused.has(String(issue.path[0])) && !said.has(`${issue.path.join(".")}\u0000${issue.message}`))
+      .map((issue) => zodIssueProblem(issue, "config"));
+  }
+  return configChangeProblems(previous, again.data, http).filter((p) => !refused.has(p.field.split(".")[0] ?? ""));
 }
 
 /**
@@ -641,6 +717,7 @@ function patchRefusal(err: unknown): unknown {
   return new ConfigPatchError(answer.message, answer.status, {
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),
     ...(answer.code === undefined ? {} : { code: answer.code }),
+    ...(answer.errors === undefined ? {} : { errors: answer.errors }),
   });
 }
 
@@ -701,6 +778,8 @@ export class WingPlugin implements McpPlugin {
    */
   private configChain: Promise<void> = Promise.resolve();
   private meterStatus: MeterClientStatus = "disconnected";
+  /** Why the meter client cannot listen for meter frames (noteMeterListenError); null when it can, or has not tried. */
+  private meterListenError: string | null = null;
   /** Console A's heartbeat (while its client is open) and the background tries to save a sync OFF. */
   private readonly timers = new TimerSet();
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -804,6 +883,9 @@ export class WingPlugin implements McpPlugin {
 
   private readonly onMeterStatus = (status: MeterClientStatus): void => {
     this.meterStatus = status;
+    if (status === "connected") {
+      this.meterListenError = null;
+    }
     this.eventBus.publish({
       pluginId: this.id,
       type: "connection",
@@ -814,7 +896,29 @@ export class WingPlugin implements McpPlugin {
 
   private readonly onMeterError = (err: Error): void => {
     console.error("[wing-plugin] meter client error:", err);
+    this.noteMeterListenError(err);
   };
+
+  /**
+   * The meter client failing to bind its UDP listen port (meterUdpPort), in words for the health
+   * (the dashboard's banner and header): the console is fine, this server's setting is not. Any other
+   * error leaves it as it is; the next connection clears it (onMeterStatus), as a new client does.
+   */
+  private noteMeterListenError(err: unknown): void {
+    if (!isLocalSocketError(err)) {
+      return;
+    }
+    const bound = (err as { port?: unknown }).port;
+    const port = typeof bound === "number" ? bound : this.config?.meterUdpPort;
+    const code = errnoCode(err);
+    const why =
+      code === "EADDRINUSE"
+        ? "another program, or another listener of this server, already uses it"
+        : code === "EACCES"
+          ? "this server is not allowed to use it"
+          : err.message;
+    this.meterListenError = `Meters are not received: this server cannot listen on UDP port ${port ?? "?"} (Meter UDP port): ${why}. Pick another meter UDP port in the Config tab.`;
+  }
 
   private readonly onRawOscMessage = (msg: { address: string; args: OscArgument[] }): void => {
     this.oscMirror.mirrorOscMessage(msg.address, msg.args);
@@ -911,6 +1015,9 @@ export class WingPlugin implements McpPlugin {
     detail.oscLastActivityAt = lastActivityAt !== null ? new Date(lastActivityAt).toISOString() : null;
     detail.oscQueueDepth = queueDepth;
     detail.meterStatus = this.meterStatus;
+    if (this.meterListenError !== null) {
+      detail.meterListenError = this.meterListenError;
+    }
     detail.cacheWarm = this.cache.isWarm();
 
     if (oscStale) {
@@ -925,7 +1032,7 @@ export class WingPlugin implements McpPlugin {
     }
 
     if (this.meterStatus === "disconnected" || this.meterStatus === "reconnecting") {
-      return { status: "DEGRADED", detail, errorMessage: `Meter client is ${this.meterStatus}.` };
+      return { status: "DEGRADED", detail, errorMessage: this.meterListenError ?? `Meter client is ${this.meterStatus}.` };
     }
 
     return { status: "HEALTHY", detail };
@@ -1155,7 +1262,16 @@ export class WingPlugin implements McpPlugin {
     }
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
-    parseWingConfig(build(this.config).config);
+    const early = build(this.config).config;
+    try {
+      parseWingConfig(early);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        // Every refusal at once (parseConfigChange throws, the schema refusing it).
+        parseConfigChange(this.config, early, this.opts.httpListen ?? null);
+      }
+      throw err;
+    }
     return this.serialized(() => this.saveInQueue(build, clearance));
   }
 
@@ -1163,8 +1279,7 @@ export class WingPlugin implements McpPlugin {
   private async saveInQueue(build: ConfigBuild, clearance?: ShowModeClearance): Promise<WingConfig> {
     const previous = this.config;
     const { config, patch, panicOff, clearance: built } = build(previous);
-    const parsed = parseWingConfig(config);
-    validateConfigChange(previous, parsed, this.opts.httpListen ?? null);
+    const parsed = parseConfigChange(previous, config, this.opts.httpListen ?? null);
     const syncSaved = patch !== undefined && "sync" in patch;
     const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
     if (!hasSync && !syncSaved) {
@@ -1596,6 +1711,7 @@ export class WingPlugin implements McpPlugin {
       this.client = null;
       this.meterClient = null;
       this.meterStatus = "disconnected";
+      this.meterListenError = null;
       return;
     }
 
@@ -1619,6 +1735,7 @@ export class WingPlugin implements McpPlugin {
     this.client = client;
     this.meterClient = meterClient;
     this.meterStatus = "disconnected";
+    this.meterListenError = null;
 
     client.on("raw", this.onRawOscMessage);
     meterClient.on("raw", this.onRawMeterPacket);
@@ -1690,6 +1807,9 @@ export class WingPlugin implements McpPlugin {
     // port — which is exactly when the dashboard is needed to fix a wrong WING_HOST. The client's own
     // reconnect loop (see wing-meter-client.ts) takes over from here regardless of how this settles.
     meterClient.connect().catch((err: unknown) => {
+      if (this.meterClient === meterClient) {
+        this.noteMeterListenError(err);
+      }
       console.error("[wing-plugin] meter client failed to connect (it keeps trying; live metering starts once it connects):", err);
     });
   }

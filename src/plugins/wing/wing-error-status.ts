@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { INTERNAL_ERROR_MESSAGE } from "../../core/http-errors.js";
-import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingPluginStoppingError, WingRequestError, WingShowModeGateError, WingValueError } from "./wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfigValueError, WingConfirmRequiredError, zodIssueProblem, type FieldProblem, WingError, WingPluginStoppingError, WingRequestError, WingShowModeGateError, WingValueError } from "./wing-errors.js";
 
 /**
  * The socket errors that mean the console (or the network to it) could not be reached: Node's own
@@ -89,6 +89,8 @@ export interface ErrorStatus {
   reasons?: readonly string[];
   /** WingError.code, when the error names its case. */
   code?: string;
+  /** A 422's settings refused, each with why (a ZodError's issues, a WingConfigValueError's problems); `message` lists them too. */
+  errors?: readonly FieldProblem[];
   internal: boolean;
 }
 
@@ -110,7 +112,7 @@ export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatu
     return { status: 403, message: err.message, internal: false };
   }
   if (err instanceof z.ZodError) {
-    return { status: 422, message: formatZodIssues(err.issues, "config"), internal: false };
+    return { status: 422, message: formatZodIssues(err.issues, "config"), errors: err.issues.map((issue) => zodIssueProblem(issue, "config")), internal: false };
   }
   if (err instanceof WingPluginStoppingError) {
     return { status: 503, message: err.message, internal: false };
@@ -125,5 +127,11 @@ export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatu
     return { status: 500, message: INTERNAL_ERROR_MESSAGE, internal: true };
   }
   const status = err instanceof WingRequestError ? 400 : err instanceof WingValueError ? 422 : otherStatus;
-  return { status, message: errorMessage(err), ...(err.code === undefined ? {} : { code: err.code }), internal: false };
+  return {
+    status,
+    message: errorMessage(err),
+    ...(err.code === undefined ? {} : { code: err.code }),
+    ...(err instanceof WingConfigValueError ? { errors: err.problems } : {}),
+    internal: false,
+  };
 }
