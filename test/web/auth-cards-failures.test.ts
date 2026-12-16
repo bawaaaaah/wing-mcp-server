@@ -149,6 +149,34 @@ describe("OAuth clients and passkeys: failures say what failed", function () {
     expect(region.textContent).to.equal("Could not remove the passkey “MacBook Touch ID”: Internal Server Error");
   });
 
+  // Final UI review at 4345fe8: a failed Remove was said under "Add a passkey", far from its row.
+  it("a passkey removal that failed is said at its row, next to its Remove button, not under 'Add a passkey'", async () => {
+    const { PasskeysCard } = await loadDashboard<{ PasskeysCard: unknown }>("components/PasskeysCard.js");
+    restore = browserGlobals({ isSecureContext: true, location: { hostname: "localhost" }, PublicKeyCredential: function PublicKeyCredential() {} });
+    const passkeys = [
+      { id: "pk1", name: "MacBook Touch ID", rpId: "localhost", createdAt: "2026-01-01T00:00:00Z" },
+      { id: "pk2", name: "YubiKey", rpId: "localhost", createdAt: "2026-01-01T00:00:00Z" },
+    ];
+    const card = await mountPage(PasskeysCard, {}, {
+      seed: [[["passkeys"], { passkeys }]],
+      answer: (_path, init) => (init.method === "DELETE" ? { status: 500, body: { error: "Internal Server Error" } } : { passkeys }),
+    });
+    mounted = card;
+    const removeButton = card.byLabel("Remove passkey YubiKey") as FakeElement;
+    await card.click(removeButton);
+    await card.click(card.byText("Remove").find((e) => e.closest("dialog")) as FakeElement, 100);
+    const error = card.container.querySelectorAll("p").find((p) => p.getAttribute("class") === "error") as FakeElement;
+    expect(error.textContent).to.equal("Could not remove the passkey “YubiKey”: Internal Server Error");
+    // In the row's own cell, in a live region there before (role=alert), after its button.
+    const cell = removeButton.parentNode as FakeElement;
+    expect(cell.contains(error), "in the row's cell").to.equal(true);
+    expect((error.parentNode as FakeElement).getAttribute("role")).to.equal("alert");
+    const form = card.container.querySelector("form") as FakeElement;
+    expect(form.parentNode?.contains(error) && !cell.contains(form), "not by the add form").to.equal(true);
+    const all = card.container.querySelectorAll("*");
+    expect(all.indexOf(error)).to.be.lessThan(all.indexOf(form));
+  });
+
   // UI review at 3087362: on a phone the passkeys table scrolled sideways, "Remove" off-screen.
   it("the passkeys table: stacked on a phone as the OAuth one, its table roles kept", async () => {
     const { PasskeysCard } = await loadDashboard<{ PasskeysCard: unknown }>("components/PasskeysCard.js");

@@ -16,6 +16,8 @@ export function PasskeysCard(): JSX.Element {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** A removal that failed: said at its row, next to its Remove button (it was under "Add a passkey", far below). */
+  const [removeError, setRemoveError] = useState<{ id: string; text: string } | null>(null);
   const usable = passkeysUsableHere();
   const confirm = useConfirm();
   // A name typed and not added yet is unsaved as any edit: another operator signing in drops it with
@@ -47,11 +49,11 @@ export function PasskeysCard(): JSX.Element {
     if (!ok) {
       return;
     }
-    setError(null);
+    setRemoveError(null);
     try {
       await apiFetch("/api/auth/passkeys/" + encodeURIComponent(passkey.id), { method: "DELETE" });
     } catch (err) {
-      setError(`Could not remove the passkey “${passkey.name}”: ${describePasskeyError(err) || "the server did not say why"}`);
+      setRemoveError({ id: passkey.id, text: `Could not remove the passkey “${passkey.name}”: ${describePasskeyError(err) || "the server did not say why"}` });
       return;
     }
     // Removing the passkey this very browser signed in with also closed this session.
@@ -109,10 +111,14 @@ export function PasskeysCard(): JSX.Element {
                   <td role="cell" data-label="Last used">
                     {formatDate(passkey.lastUsedAt)}
                   </td>
-                  <td role="cell">
+                  <td role="cell" className="passkeys-table__action">
                     <button type="button" className="copy-button" aria-label={`Remove passkey ${passkey.name}`} onClick={() => void handleRemove(passkey)}>
                       Remove
                     </button>
+                    {/* Mounted with the row (a live region there before it fills): a failed removal is read out, by its button. */}
+                    <div role="alert" className="passkeys-table__error">
+                      {removeError?.id === passkey.id && <p className="error">{removeError.text}</p>}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -140,7 +146,7 @@ export function PasskeysCard(): JSX.Element {
           Passkeys can't be used from this address — they need HTTPS (the server's public URL) or localhost.
         </p>
       )}
-      {/* Mounted with the card (a live region there before it fills): a failed add or removal is read out. */}
+      {/* Mounted with the card (a live region there before it fills): a failed add is read out. */}
       <div role="alert">{error && <p className="error">{error}</p>}</div>
     </section>
   );

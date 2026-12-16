@@ -5780,6 +5780,13 @@ html {
   }
 }
 
+/* A failed removal, said under its own Remove button (it was under "Add a passkey"); wraps, never widens the row. */
+.passkeys-table__error .error {
+  margin: 0.35rem 0 0;
+  max-width: 22rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 600px) {
   /* Phone: one block per OAuth client (and per passkey), its name on top, then each detail labelled and
      wrapped (the table scrolled sideways, the name column or Remove off-screen). Headers stay for screen
