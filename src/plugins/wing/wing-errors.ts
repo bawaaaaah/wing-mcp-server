@@ -45,6 +45,9 @@ export class WingError extends Error {
 /** The console is unreachable (connect failed, socket closed, no network path). */
 export class WingUnavailableError extends WingError {}
 
+/** A save refused because the plugin is stopping: every route answers it 503. */
+export class WingPluginStoppingError extends WingUnavailableError {}
+
 /** A request to the console did not receive a matching reply in time. */
 export class WingTimeoutError extends WingError {}
 

@@ -3,7 +3,6 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
-import { WingValueError } from "../wing-errors.js";
 import {
   getInsertStatus,
   INSERT_FX_OPTIONS,
@@ -23,7 +22,7 @@ import {
 import { getProcOrder, setProcOrder } from "../wing-proc-order.js";
 import { DELAY_MODES, getDelay, setDelay, type DelayMode, type DelayStripType } from "../wing-delay.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400 } from "./shared.js";
+import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 /** Same bounds as the `wing_set_insert` tool (tools/insert.ts). */
 const INSERT_BODY_SHAPE = {
@@ -60,11 +59,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       const status = await getProcOrder(ctx, channel);
       res.json({ value: status.order });
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -82,11 +77,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
     try {
       res.json(await setProcOrder(ctx, channel, order));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -116,11 +107,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await getInsertStatus(ctx, { ...resolved, slot }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -137,11 +124,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await setInsert(ctx, { ...resolved, slot, on, fx, mode, w }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
   }
@@ -191,11 +174,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await getProcessingBlockOn(ctx, { ...resolved, block }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -214,11 +193,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await setProcessingBlockOn(ctx, { ...resolved, block, on }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
   }
@@ -257,11 +232,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await getDelay(ctx, resolved.type, resolved.index));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -277,11 +248,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await setDelay(ctx, { ...resolved, on, mode, value }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
   }

@@ -2,7 +2,6 @@
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
 import express, { type Request, type Response, type Router } from "express";
-import { WingValueError } from "../wing-errors.js";
 import { getCurrentScene, getSceneList, recallScene, stepScene } from "../wing-scenes.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import {
@@ -14,6 +13,7 @@ import {
   type PresetSectionKey,
 } from "../wing-preset-engine.js";
 import { STRIP_TYPES, type StripType } from "../wing-node-paths.js";
+import { sendRouteError } from "./shared.js";
 
 export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginContext): void {
   /** Mirrors the `wing_scene_list`/`wing_scene_get_current`/`wing_scene_recall`/`wing_scene_next`/
@@ -39,7 +39,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
     try {
       res.json(await stepScene(ctx, direction));
     } catch (err) {
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -48,26 +48,18 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
     try {
       res.json(await recallScene(ctx, target as number | string, Boolean(byTag)));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
   // Presets: thin REST wrappers around the same performPresetSave/Load/Delete orchestration used by
   // the wing_preset_* MCP tools (tools/presets.ts), so the dashboard and an LLM client behave
   // identically — same split already used by wing-autogain.ts's runCombinedAutoGain.
-  const sendPresetError = (res: Response, err: unknown): void => {
-    res.status(err instanceof WingValueError ? 422 : 502).json({ error: err instanceof Error ? err.message : String(err) });
-  };
-
   router.get("/presets", async (_req: Request, res: Response) => {
     try {
       res.json({ presets: await ctx.presetStore.list() });
     } catch (err) {
-      sendPresetError(res, err);
+      sendRouteError(res, err);
     }
   });
 
@@ -86,7 +78,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
         slots: file.slots.map(summarizeSlot),
       });
     } catch (err) {
-      sendPresetError(res, err);
+      sendRouteError(res, err);
     }
   });
 
@@ -113,7 +105,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
       const result = await performPresetSave(ctx, { name, type: type ?? "channel", indices, overwrite });
       res.json(result);
     } catch (err) {
-      sendPresetError(res, err);
+      sendRouteError(res, err);
     }
   });
 
@@ -131,7 +123,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
       const result = await performPresetLoad(ctx, { name: String(req.params.name), targetIndex, targetIndices, sections });
       res.json(result);
     } catch (err) {
-      sendPresetError(res, err);
+      sendRouteError(res, err);
     }
   });
 
@@ -140,7 +132,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
       const result = await performPresetDelete(ctx, String(req.params.name));
       res.json(result);
     } catch (err) {
-      sendPresetError(res, err);
+      sendRouteError(res, err);
     }
   });
 }

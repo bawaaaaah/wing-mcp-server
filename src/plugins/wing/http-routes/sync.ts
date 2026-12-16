@@ -24,9 +24,8 @@
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { errorMessage } from "../wing-errors.js";
 import { describeSyncIssues, putSyncConfig, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE } from "../wing-sync-ops.js";
-import { respond } from "./shared.js";
+import { respond, sendRouteError } from "./shared.js";
 
 const SyncNowBody = z.object(SYNC_NOW_SHAPE);
 
@@ -36,7 +35,7 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
       const compare = req.query.compare === "1" || req.query.compare === "true";
       res.json({ config: readSyncConfig(ctx), status: await readSyncStatus(ctx, compare) });
     } catch (err) {
-      res.status(502).json({ error: errorMessage(err) });
+      sendRouteError(res, err);
     }
   });
 

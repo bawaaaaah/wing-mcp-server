@@ -3,7 +3,6 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { discoverWingConsoles } from "../wing-discovery.js";
-import { WingValueError } from "../wing-errors.js";
 import {
   getRtaSource,
   RTA_SOURCE_TYPES,
@@ -12,6 +11,7 @@ import {
   type RtaTap,
 } from "../wing-rta-source.js";
 import type { WingPluginContext } from "../wing-plugin.js";
+import { sendRouteError } from "./shared.js";
 
 export function registerOverviewRoutes(router: Router, ctx: WingPluginContext): void {
   router.get("/discover", async (_req: Request, res: Response) => {
@@ -20,7 +20,7 @@ export function registerOverviewRoutes(router: Router, ctx: WingPluginContext): 
       const results = (await discoverWingConsoles({ port: config.discoveryPort })).filter((r) => !ctx.bridge.isOwnDiscoveryReply(r));
       res.json(results);
     } catch (err) {
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -28,7 +28,7 @@ export function registerOverviewRoutes(router: Router, ctx: WingPluginContext): 
     try {
       res.json(ctx.cache.snapshotChannels());
     } catch (err) {
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -50,7 +50,7 @@ export function registerOverviewRoutes(router: Router, ctx: WingPluginContext): 
     try {
       res.json(await getRtaSource(ctx));
     } catch (err) {
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -63,11 +63,7 @@ export function registerOverviewRoutes(router: Router, ctx: WingPluginContext): 
     try {
       res.json(await setRtaSource(ctx, { type: type as RtaSourceType, index }, tap as RtaTap | undefined));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 }

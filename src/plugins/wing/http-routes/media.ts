@@ -3,7 +3,6 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
-import { WingValueError } from "../wing-errors.js";
 import {
   getUsbPlayerState,
   runUsbPlayAction,
@@ -12,7 +11,7 @@ import {
   USB_PLAY_ACTIONS,
   USB_REC_ACTIONS,
 } from "../wing-usb-player.js";
-import { parseBodyOr400 } from "./shared.js";
+import { parseBodyOr400, sendRouteError } from "./shared.js";
 import {
   formatWLiveCard,
   getWLiveStatus,
@@ -45,7 +44,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     try {
       res.json(await getUsbPlayerState(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -56,11 +55,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
       const ack = await runUsbPlayAction(ctx, body);
       res.json(ack);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -71,11 +66,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
       const ack = await runUsbRecordAction(ctx, body);
       res.json(ack);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -88,7 +79,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     try {
       res.json(await setUsbRepeat(ctx, on));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -101,7 +92,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     try {
       res.json(await getWLiveStatus(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -116,11 +107,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
       const ack = await runWLiveTransport(ctx, { card, action });
       res.json({ card, action, ...ack });
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -137,11 +124,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
       const ack = await manageWLiveSession(ctx, { card, action, sessionIndex, name });
       res.json({ card, action, ...ack });
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -158,11 +141,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
       const ack = await manageWLiveMarker(ctx, { card, action, markerIndex, timeMs });
       res.json({ card, action, ...ack });
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -172,11 +151,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
       const ack = await formatWLiveCard(ctx, card);
       res.json({ card, ...ack });
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 }

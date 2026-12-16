@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { getEnvString } from "../../core/env.js";
+import { INTERNAL_ERROR_MESSAGE } from "../../core/http-errors.js";
 import { ConfigConflictError, ConfigPatchError, sameSettingValue, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
 import { throttleMerge } from "../../core/throttle.js";
 import type { PluginToolCatalogue } from "../../core/tool-catalogue.js";
@@ -32,7 +33,7 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingShowModeGateError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingPluginStoppingError, WingQueueOverflowError, WingRequestError, WingShowModeGateError, WingSyncOffNotSavedError, WingValueError } from "./wing-errors.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { WingStateCache } from "./wing-state-cache.js";
@@ -226,7 +227,7 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
   const name = edit.path.join(".");
   const value = edit.value;
   if (key === "sync") {
-    throw new WingValueError(`${name}: change sync settings from the Sync tab (PUT /api/plugins/wing/sync/config), not the plugin config.`);
+    throw new WingRequestError(`${name}: change sync settings from the Sync tab (PUT /api/plugins/wing/sync/config), not the plugin config.`);
   }
   if (key === "boxMap" && deeper.length === 0) {
     return { kind: "boxMap", value: value === null ? null : boxMapValue(value, name) };
@@ -241,7 +242,7 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
     return { kind: "boxPreset", name: preset, value: value === null ? null : boxMapValue(value, name) };
   }
   if (key === undefined || deeper.length > 0 || !configLeafSettings().has(key)) {
-    throw new WingValueError(
+    throw new WingRequestError(
       `${name} is not a setting this route edits: it sets the config's own strings, numbers and booleans (${[...configLeafSettings()].join(", ")}), boxMap and boxPresets.<name>.`,
     );
   }
@@ -515,14 +516,13 @@ function parseWingConfig(config: unknown): WingConfig {
  */
 type ConfigBuild = (current: WingConfig | null) => { config: unknown; patch?: Partial<WingConfig>; panicOff?: boolean; clearance?: ShowModeClearance };
 
-/** A save refused because the plugin is stopping (PATCH answers it 503). */
-class WingPluginStoppingError extends WingUnavailableError {}
-
 /**
  * A config save's refusal as the routes answer it (PATCH and PUT /api/plugins/wing/config,
  * ConfigPatchError): the conflict as it is (409); show mode's question 403 with its reasons, and show
  * mode's refusal on a save without a confirm (WingShowModeGateError: the whole-config PUT) 403 without
- * them; an invalid change 422, a ZodError's issues spelled out; the plugin stopping 503; the console
+ * them; a body or path the route does not take 400 (WingRequestError: a whole config that is no
+ * object, a PATCH path that is no setting it edits); an invalid change 422, a ZodError's issues
+ * spelled out; the plugin stopping 503; the console
  * out of reach 502; anything else (the config not written) 500, with a message that says nothing of
  * the server's internals (the error itself is logged).
  */
@@ -531,12 +531,13 @@ function patchRefusal(err: unknown): unknown {
   if (err instanceof WingConfirmRequiredError) return new ConfigPatchError(err.message, 403, { reasons: err.reasons });
   if (err instanceof WingShowModeGateError) return new ConfigPatchError(err.message, 403);
   if (err instanceof z.ZodError) return new ConfigPatchError(formatZodIssues(err.issues, "config"), 422);
+  if (err instanceof WingRequestError) return new ConfigPatchError(err.message, 400);
   if (err instanceof WingValueError) return new ConfigPatchError(err.message, 422);
   if (err instanceof WingPluginStoppingError) return new ConfigPatchError(err.message, 503);
   if (err instanceof WingError) return new ConfigPatchError(errorMessage(err), 502);
   // Not the error's own words (a path on the server, a stack's TypeError): those go to the log.
   console.error("[wing-plugin] config: the change could not be saved:", err);
-  return new ConfigPatchError("The change could not be saved: the server failed to write it (see the server's log).", 500);
+  return new ConfigPatchError(INTERNAL_ERROR_MESSAGE, 500);
 }
 
 export class WingPlugin implements McpPlugin {
@@ -911,6 +912,8 @@ export class WingPlugin implements McpPlugin {
    * known here: a body built from an older one still puts back what was saved since.
    */
   async setConfig(config: unknown): Promise<void> {
+    // An array, a string or null is no config at all: malformed (400), not a value refused (422).
+    if (!isPlainObject(config)) throw new WingRequestError("config: the body must be a JSON object (the whole config).");
     // A "__proto__" preset, by the body as sent: the parse drops it, so laid over the config in force
     // the presets could read as sent unchanged and be taken from that config, the name gone without a
     // word. Refused here, whatever save lands before this one's turn.

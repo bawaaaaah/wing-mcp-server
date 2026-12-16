@@ -3,7 +3,6 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
-import { WingValueError } from "../wing-errors.js";
 import {
   getMonitorBus,
   getSoloConfig,
@@ -19,7 +18,7 @@ import {
 import type { WingPluginContext } from "../wing-plugin.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT, resolveStripPath } from "../wing-node-paths.js";
 import { boundedReads } from "../wing-read-budget.js";
-import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400 } from "./shared.js";
+import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 /** Same shape as the `wing_set_strip_solo` tool (tools/solo-monitor.ts). */
 const STRIP_SOLO_BODY_SHAPE = {
@@ -44,11 +43,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await getStripSolo(ctx, resolved.type, resolved.index));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -64,11 +59,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
       try {
         res.json(await setStripSolo(ctx, { ...resolved, solo, soloSafe }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
   }
@@ -132,7 +123,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     try {
       res.json(await getSoloConfig(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -141,11 +132,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     try {
       res.json(await setSoloConfig(ctx, opts));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -158,7 +145,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     try {
       res.json(await getMonitorBus(ctx, bus as MonitorBusIndex));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -172,11 +159,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     try {
       res.json(await setMonitorBus(ctx, { ...opts, bus: bus as MonitorBusIndex }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 }

@@ -11,9 +11,11 @@ import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
+import { INTERNAL_ERROR_MESSAGE } from "../../../src/core/http-errors.js";
 import { ConfigConflictError, ConfigPatchError } from "../../../src/core/plugin.js";
 import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingRequestError } from "../../../src/plugins/wing/wing-errors.js";
 import { MAX_CONFIG_JSON_BYTES, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
@@ -228,14 +230,15 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       await withPlugin({}, async ({ plugin, writes }) => {
         const bad = await rejection(plugin.patchConfig([{ path: ["boxMap"], value: { A: [{ range: [40, 60], device: "DL16" }] } }]));
         expect((bad as ConfigPatchError).status).to.equal(422);
-        for (const [path, value] of [
-          [["boxMap"], "x"],
-          [["boxMap"], [1]],
-          [["boxPresets", "x", "y"], {}],
-          [["boxPresets"], {}],
-          [["boxMap", "A"], []],
-        ] as [string[], unknown][]) {
-          expect((await rejection(plugin.patchConfig([{ path, value }])) as ConfigPatchError).status, path.join(".")).to.equal(422);
+        for (const [path, value, status] of [
+          [["boxMap"], "x", 422],
+          [["boxMap"], [1], 422],
+          // Paths the route does not edit: a request it cannot read (400), not a value refused.
+          [["boxPresets", "x", "y"], {}, 400],
+          [["boxPresets"], {}, 400],
+          [["boxMap", "A"], [], 400],
+        ] as [string[], unknown, number][]) {
+          expect((await rejection(plugin.patchConfig([{ path, value }])) as ConfigPatchError).status, path.join(".")).to.equal(status);
         }
         expect(writes()).to.equal(0);
       });
@@ -579,7 +582,18 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
-  it("says why it refused, as a status the client can act on: 422, 503, 500", async () => {
+  it("the whole-config PUT: a body that is no object (an array, a string, null) is malformed, 400 not 422", async () => {
+    await withPlugin({}, async ({ plugin, writes }) => {
+      for (const body of [[], ["host"], "host=10.0.0.2", null, 3]) {
+        const err = await rejection(plugin.setConfig(body));
+        expect(err, JSON.stringify(body)).to.be.instanceOf(WingRequestError);
+        expect(plugin.configRefusal(err)?.status, JSON.stringify(body)).to.equal(400);
+      }
+      expect(writes()).to.equal(0);
+    });
+  });
+
+  it("says why it refused, as a status the client can act on: 400, 422, 503, 500", async () => {
     await withPlugin({}, async ({ plugin }) => {
       const status = async (edits: Parameters<WingPlugin["patchConfig"]>[0]) => {
         const err = await rejection(plugin.patchConfig(edits));
@@ -594,14 +608,17 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       const [noDefault, hostSaid] = await status([{ path: ["host"], value: null }]);
       expect(noDefault).to.equal(422);
       expect(hostSaid).to.match(/host has no default/);
-      expect((await status([{ path: ["nope"], value: 1 }]))[0]).to.equal(422);
+      // A path the route does not edit is a request it cannot read (400), not a value refused.
+      expect((await status([{ path: ["nope"], value: 1 }]))[0]).to.equal(400);
+      expect((await status([{ path: ["sync", "enabled"], value: true }]))[0]).to.equal(400);
     });
     // The config could not be written: 500.
     await withPlugin({}, async ({ plugin }) => {
       (plugin as unknown as { configStore: { set: () => Promise<void> } }).configStore.set = () => Promise.reject(new Error("EACCES: permission denied"));
       const err = await rejection(plugin.patchConfig([{ path: ["bridgeName"], value: "FOH" }]));
       expect((err as ConfigPatchError).status).to.equal(500);
-      expect((err as Error).message).to.match(/could not be saved/);
+      // The one wording every route gives a 500, the error itself in the log.
+      expect((err as Error).message).to.equal(INTERNAL_ERROR_MESSAGE);
     });
   });
 

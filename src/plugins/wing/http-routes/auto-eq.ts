@@ -9,17 +9,17 @@ import { summarizeMicCalibration } from "../wing-mic-calibration-store.js";
 import { WingValueError } from "../wing-errors.js";
 import { autoEqBalanceShape } from "../wing-input-schemas.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { parseBodyOr400 } from "./shared.js";
+import { parseBodyOr400, sendRouteError } from "./shared.js";
 
 export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): void {
   // Auto EQ balance — shared with the wing_auto_eq_balance/wing_auto_eq_undo MCP tools, body parsed with
   // the tool's own schema (400 if it doesn't fit); same 422 (signal/value) vs 502 (console/transport)
-  // split as auto-compress.
+  // split as auto-compress (sendRouteError).
   async function respondAutoEq(res: Response, action: () => Promise<unknown>): Promise<void> {
     try {
       res.json(await action());
     } catch (err) {
-      res.status(err instanceof WingValueError ? 422 : 502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   }
 
@@ -57,7 +57,7 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
       }
       res.json(file);
     } catch (err) {
-      res.status(err instanceof WingValueError ? 422 : 502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 

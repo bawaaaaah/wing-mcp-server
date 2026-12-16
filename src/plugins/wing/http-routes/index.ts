@@ -8,8 +8,9 @@
 // cannot be read (a body or path parameter of the wrong shape); 422 a well-formed request whose value
 // is refused (WingValueError); 403 show mode asking for `confirm: true` (with `reasons`) or refusing
 // on a path without one; 404 a named thing that does not exist; 409 a conflict; 413 too large; 502
-// the console could not be reached or did not answer in time; 500 the server's own failure, with a
-// generic message (the error is logged). shared.ts's sendRouteError applies them.
+// the console could not be reached or did not answer in time (a WingError, a socket error); 503 the
+// plugin stopping; 500 the server's own failure, any other error, with a generic message (the error
+// is logged). Every route's catch goes through shared.ts's sendRouteError, which applies them.
 
 import type { Router } from "express";
 import type { WingPluginContext } from "../wing-plugin.js";

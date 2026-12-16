@@ -12,10 +12,9 @@ import {
 } from "../wing-autogain.js";
 import { type AutoCompressBlock, type AutoCompressOptions, runAutoCompress } from "../wing-auto-compress.js";
 import { type AutoGateBlock, type AutoGateOptions, runAutoGate } from "../wing-auto-gate.js";
-import { WingValueError } from "../wing-errors.js";
 import { autoCompressOptionsShape, autoGainOptionsShape, autoGateOptionsShape } from "../wing-input-schemas.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { channelIndexOrNull, auxIndexOrNull, ioGroupOrNull, ioIndexOrNull, parseBodyOr400 } from "./shared.js";
+import { channelIndexOrNull, auxIndexOrNull, ioGroupOrNull, ioIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 /** POST /io/in/:group/:index/autogain: which strip to meter the physical input through, plus the target. */
 const ioAutoGainShape = {
@@ -35,19 +34,15 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
    * rationale — meter-sampling window, no-signal/low-signal safety floors, live-described field
    * bounds instead of hardcoded ones) — also used, independently, by the `wing_auto_gain` MCP tool.
    * Maps its thrown errors to HTTP status codes: a signal-condition failure (nothing plugged in, or
-   * too quiet to compute a reliable adjustment) is a 422, anything else (console unreachable, read/
-   * write failure) is a 502.
+   * too quiet to compute a reliable adjustment) is a 422, the console unreachable or not answering a
+   * 502, anything else a 500 (sendRouteError).
    */
   async function respondAutoGain(res: Response, opts: AutoGainOptions): Promise<void> {
     try {
       const result = await runAutoGain(ctx, opts);
       res.json(result);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   }
 
@@ -65,11 +60,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
       const result = await runCombinedAutoGain(ctx, { type, index, ...options });
       res.json(result);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   }
 
@@ -96,8 +87,8 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
    * full rationale — "gate" and "dyn" are both generic dynamics-processing slots, so `block` picks
    * which one to drive) — also used, independently, by the `wing_auto_compress` MCP tool. Same
    * error-code mapping convention as `respondAutoGain()` above: a signal/value condition (no real
-   * program material to measure, console rejected the new threshold) is a 422, anything else
-   * (console unreachable, read/write failure) is a 502. A body the tool's own schema refuses (see
+   * program material to measure, console rejected the new threshold) is a 422, the console
+   * unreachable or not answering a 502, anything else a 500 (sendRouteError). A body the tool's own schema refuses (see
    * wing-input-schemas.ts) is a 400, before anything touches the console.
    */
   async function respondAutoCompress(res: Response, opts: AutoCompressOptions): Promise<void> {
@@ -105,11 +96,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
       const result = await runAutoCompress(ctx, opts);
       res.json(result);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   }
 
@@ -160,11 +147,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
       const result = await runAutoGate(ctx, opts);
       res.json(result);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   }
 

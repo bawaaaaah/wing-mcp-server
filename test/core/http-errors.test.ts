@@ -2,7 +2,7 @@ import { expect } from "chai";
 import express from "express";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { errorHandler, HttpError } from "../../src/core/http-errors.js";
+import { errorHandler, HttpError, INTERNAL_ERROR_MESSAGE } from "../../src/core/http-errors.js";
 
 describe("errorHandler", () => {
   let server: Server;
@@ -67,7 +67,8 @@ describe("errorHandler", () => {
     expect((await fetch(baseUrl + "/http-error")).status).to.equal(418);
     const res = await fetch(baseUrl + "/boom");
     expect(res.status).to.equal(500);
-    expect(await res.text()).to.not.include("secret internals");
+    // The one wording every route answers a 500 with (the dashboard routes' and the config routes' too).
+    expect(await res.json()).to.deep.equal({ error: INTERNAL_ERROR_MESSAGE });
     expect(logged).to.have.length(1);
   });
 

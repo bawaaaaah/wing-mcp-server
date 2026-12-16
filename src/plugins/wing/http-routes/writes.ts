@@ -15,7 +15,6 @@ import {
   matrixPath,
 } from "../wing-node-paths.js";
 import { splitLeafPath } from "../tools/generic.js";
-import { WingValueError } from "../wing-errors.js";
 import { adjustValueByDelta, restoreValue, storeValue, undoLastAdjust } from "../wing-value-memory.js";
 import { cancelFade, startFade } from "../wing-fade.js";
 import { getGroupMembership, getTags, parseGroupTags, setGroupMembership } from "../wing-group-tags.js";
@@ -23,7 +22,7 @@ import { boundedReads } from "../wing-read-budget.js";
 import { fadeShape } from "../wing-input-schemas.js";
 import { assertBulkSetKey, validateNodeValue } from "../wing-value-codec.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400 } from "./shared.js";
+import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 export function registerWritesRoutes(router: Router, ctx: WingPluginContext): void {
   /**
@@ -60,7 +59,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
         const parsed = await getGroupMembership(ctx, path);
         res.json({ dca: parsed.dca, mutegroups: parsed.mutegroups });
       } catch (err) {
-        res.status(502).json({ error: String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -79,11 +78,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
         const parsed = await setGroupMembership(ctx, path, kind, Number(index), Boolean(on));
         res.json({ dca: parsed.dca, mutegroups: parsed.mutegroups, ack: { status: "OK", ok: true, raw: "OK" } });
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: String(err) });
+        sendRouteError(res, err);
       }
     });
   }
@@ -170,11 +165,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     try {
       res.json(await storeValue(ctx, path));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -187,11 +178,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     try {
       res.json(await restoreValue(ctx, path));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -204,11 +191,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     try {
       res.json(await adjustValueByDelta(ctx, path, delta));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -221,11 +204,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     try {
       res.json(await undoLastAdjust(ctx, path));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -238,11 +217,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
       const result = await startFade(ctx, body);
       res.json({ status: "started", ...result });
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: `Failed to start fade on ${body.path}: ${String(err)}` });
+      sendRouteError(res, err);
     }
   });
 
@@ -282,11 +257,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
       const ack = await ctx.client.bulkSet(baseNode, { [key]: validatedValue });
       res.json(ack);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -318,11 +289,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
       const ack = await ctx.client.bulkSet(baseNode, validatedAssignments);
       res.json(ack);
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 }

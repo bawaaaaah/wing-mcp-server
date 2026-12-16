@@ -3,7 +3,6 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { AUX_COUNT, CHANNEL_COUNT, MATRIX_COUNT, auxPath, channelPath } from "../wing-node-paths.js";
-import { WingValueError } from "../wing-errors.js";
 import {
   getGlobalAltSwitch,
   getInputPatch,
@@ -27,7 +26,7 @@ import { detectBoxMap } from "../patch-sheet/detect-box-map.js";
 import { generatePatchSheet } from "../patch-sheet/index.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { boundedReads } from "../wing-read-budget.js";
-import { channelIndexOrNull, auxIndexOrNull, ioGroupOrNull, ioIndexOrNull, parseBodyOr400 } from "./shared.js";
+import { channelIndexOrNull, auxIndexOrNull, ioGroupOrNull, ioIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
   /**
@@ -48,7 +47,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await getSourceProps(ctx, group, n));
     } catch (err) {
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -64,11 +63,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await setSourceProps(ctx, { group, index: n, ...body }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -82,7 +77,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await detectBoxMap(ctx));
     } catch (e) {
-      res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
+      sendRouteError(res, e);
     }
   });
 
@@ -97,7 +92,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       res.setHeader("Content-Disposition", 'attachment; filename="patch-plateau.pdf"');
       res.send(r.pdf);
     } catch (e) {
-      res.status(e instanceof WingValueError ? 422 : 502).json({ error: e instanceof Error ? e.message : String(e) });
+      sendRouteError(res, e);
     }
   });
 
@@ -124,7 +119,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       const [inputGroups, outputGroups] = await Promise.all([listGroups("/io/in"), listGroups("/io/out")]);
       res.json({ inputGroups, outputGroups });
     } catch (err) {
-      res.status(502).json({ error: String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -147,11 +142,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       try {
         res.json(await getInputPatch(ctx, resolved));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -169,11 +160,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       try {
         res.json(await setInputConnection(ctx, { ...resolved, slot: slot as InputSlot, grp, in: inputIndex }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -191,11 +178,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       try {
         res.json(await setAltSourceActive(ctx, { ...resolved, active }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -213,11 +196,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       try {
         res.json(await setSrcAuto(ctx, { ...resolved, linked }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
   }
@@ -237,7 +216,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await getGlobalAltSwitch(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -254,11 +233,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await setGlobalAltSwitch(ctx, { on, autoOverride }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -266,7 +241,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await getAesLinkStatus(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -279,11 +254,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await clearAesErrors(ctx, port));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -301,11 +272,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await getMatrixDirectInput(ctx, n));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -319,11 +286,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     try {
       res.json(await setMatrixDirectInput(ctx, { index: n, on, levelDb, invert, input }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 

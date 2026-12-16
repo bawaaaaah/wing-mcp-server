@@ -3,7 +3,6 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
-import { WingValueError } from "../wing-errors.js";
 import { getAutoSaveConfig, saveToFlash, setAutoSaveConfig } from "../wing-console-admin.js";
 import { getSelectedStrip, setSelectedStrip } from "../wing-selected-strip.js";
 import { configureOscMirror, getOscMirrorStatus } from "../wing-osc-mirror.js";
@@ -25,7 +24,7 @@ import {
 } from "../wing-scribble.js";
 import { RTA_SOURCE_TYPES, type RtaSourceType } from "../wing-rta-source.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400 } from "./shared.js";
+import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 /** Same bounds as the `wing_set_scribble` tool (tools/scribble.ts). */
 const SCRIBBLE_BODY_SHAPE = {
@@ -46,7 +45,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await saveToFlash(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -54,7 +53,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await getAutoSaveConfig(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -67,7 +66,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setAutoSaveConfig(ctx, enabled));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -77,7 +76,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await getSelectedStrip(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -90,11 +89,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setSelectedStrip(ctx, { type: type as RtaSourceType, index }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -106,7 +101,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await getTalkbackStatus(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -119,11 +114,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setTalkbackAssign(ctx, assign));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -133,11 +124,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setTalkbackSource(ctx, { source: source as SetTalkbackSourceOptions["source"], on, mode, mondim, busdim, indiv }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -151,11 +138,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setTalkbackDestination(ctx, { source: source as SetTalkbackDestinationOptions["source"], type, index, on }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -167,7 +150,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await getAllGpioStatus(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -176,11 +159,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await getGpioStatus(ctx, index));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -194,11 +173,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setGpioMode(ctx, { index, mode }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -212,11 +187,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setGpioState(ctx, { index, on }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -228,7 +199,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await getLightingStatus(ctx));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -237,11 +208,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await setLighting(ctx, opts));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 
@@ -262,11 +229,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
       try {
         res.json(await getScribble(ctx, resolved.type, resolved.index));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
 
@@ -282,11 +245,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
       try {
         res.json(await setScribble(ctx, { ...resolved, led, col, icon }));
       } catch (err) {
-        if (err instanceof WingValueError) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-        res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        sendRouteError(res, err);
       }
     });
   }
@@ -324,11 +283,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     try {
       res.json(await configureOscMirror(ctx, { enabled, host, port }));
     } catch (err) {
-      if (err instanceof WingValueError) {
-        res.status(422).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      sendRouteError(res, err);
     }
   });
 }

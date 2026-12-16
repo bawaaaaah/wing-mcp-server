@@ -1,5 +1,12 @@
 import type { ErrorRequestHandler } from "express";
 
+/**
+ * What every route of the HTTP API answers a 500 with: the error itself (a path on the server, a
+ * stack's TypeError) goes to the log only. One wording for the gateway, its config routes and the
+ * plugins' dashboard routes.
+ */
+export const INTERNAL_ERROR_MESSAGE = "Internal error: the server could not complete the request (see the server's log).";
+
 export class HttpError extends Error {
   readonly status: number;
 
@@ -45,6 +52,6 @@ export function errorHandler(): ErrorRequestHandler {
       return;
     }
     console.error(err);
-    res.status(500).json({ error: "Internal Server Error" });
+    res.status(500).json({ error: INTERNAL_ERROR_MESSAGE });
   };
 }

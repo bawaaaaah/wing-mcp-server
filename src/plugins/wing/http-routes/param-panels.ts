@@ -8,6 +8,7 @@ import {
   parseWingDescribeParams,
   type WingDescribeParam,
 } from "../wing-value-codec.js";
+import { WingTimeoutError } from "../wing-errors.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import {
   channelIndexOrNull,
@@ -15,6 +16,7 @@ import {
   ioGroupOrNull,
   ioIndexOrNull,
   stripPathOrNull,
+  sendRouteError,
 } from "./shared.js";
 
 export function registerParamPanelsRoutes(router: Router, ctx: WingPluginContext): void {
@@ -34,7 +36,7 @@ export function registerParamPanelsRoutes(router: Router, ctx: WingPluginContext
     });
     const result = await Promise.race([loadAll, budget]);
     if (result === "timeout") {
-      throw new Error(`Timed out loading ${path} from the console.`);
+      throw new WingTimeoutError(`Timed out loading ${path} from the console.`);
     }
     const [description, values] = result;
     const params = parseWingDescribeParams(description.lines);
@@ -68,7 +70,7 @@ export function registerParamPanelsRoutes(router: Router, ctx: WingPluginContext
       try {
         res.json(await describeAndDump(path));
       } catch (err) {
-        res.status(502).json({ error: String(err) });
+        sendRouteError(res, err);
       }
     });
   }
