@@ -139,6 +139,26 @@ describe("Patch tab, mounted", function () {
     expect(p.container.textContent).to.not.match(/would go past port 48/);
   });
 
+  // Fable review of d110e4e..e389a7d: the Save cleared the note also when it was born from an edit
+  // made while the Save was on its way (a range not saved).
+  it("a note born from an edit made during the save stays once it is answered", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const p = await open({ patch: () => new Promise((resolve) => (answer = resolve)) });
+    await p.type(field(p, "Name of DL16"), "Stage left");
+    await p.leave(field(p, "Name of DL16"));
+    await p.click(button(p, "Save boxes"), 30);
+    await p.type(field(p, "First port of Stage left"), "45");
+    await p.leave(field(p, "First port of Stage left"));
+    const note = /8 channels from port 45 would go past port 48/;
+    expect(p.container.textContent).to.match(note);
+    await p.act(async () => {
+      answer({ config: config({ A: [{ range: [1, 8], device: "Stage left" }] }).config });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(p.byText("Saving…"), "the save answered").to.have.length(0);
+    expect(p.container.textContent, "still to check: not what was saved").to.match(note);
+  });
+
   it("a rename keeps it (the range it tells of is still the box's)", async () => {
     const p = await open();
     await p.type(field(p, "First port of DL16"), "45");

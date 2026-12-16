@@ -735,8 +735,9 @@ export function WingPatchTab(): JSX.Element {
         // Not left to the effect above: this tab may be gone by now (another tab picked after Save).
         clearSavedPatchDraft(savedRows);
         setBoxesNote({ text: "Saved." });
-        // What the first-port note told of is saved: no longer something to check.
-        setPortNote(null);
+        // What the first-port note told of is saved: no longer something to check. Unless the rows
+        // changed while the save was on its way: the note may tell of an edit made then, not saved.
+        if (latest.current.rows === savedRows) setPortNote(null);
         setDetected(null);
         pendingFocus.current = "add";
       })
