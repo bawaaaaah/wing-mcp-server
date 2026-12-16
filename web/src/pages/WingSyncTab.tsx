@@ -3,6 +3,7 @@ import { useUnsavedWarning } from "../components/unsaved.js";
 import {
   useCachedWingSync,
   useLatestSyncConfig,
+  usePluginConfig,
   useSaveWingSyncConfig,
   useShowMode,
   useWingSync,
@@ -49,7 +50,10 @@ import {
   lastErrorMessage,
   liveBusy as isLiveBusy,
   liveShownOn,
+  livePeerUnsavedReason,
   liveToggleLine,
+  peerPillState,
+  syncSaveProblems,
   otherSide,
   parseOptionalIndex,
   parseWhole,
@@ -169,6 +173,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const confirm = useConfirm();
   // The risk dialogs send confirm: true once accepted: they say so while show mode is on.
   const showMode = useShowMode();
+  // Console A's address (the plugin config): Console B the same console is refused before anything is asked.
+  const wingConfig = usePluginConfig("wing").data?.config as { host?: unknown; oscPort?: unknown } | undefined;
+  const consoleA = typeof wingConfig?.host === "string" && typeof wingConfig.oscPort === "number" ? { host: wingConfig.host, oscPort: wingConfig.oscPort } : null;
   const latestConfig = useLatestSyncConfig();
   const own = useSyncEdits();
   const { edits, setEdits, editsFrom, setEditsFrom } = held ?? own;
@@ -204,10 +211,13 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const saveFailedRef = useRef(false);
   /** The last OFF failed: the next ON reads the settings again first (see onBase). */
   const offFailedRef = useRef(false);
+  /** Why Live sync cannot be turned on now (a new Console B not saved), for a tap handled after an await. */
+  const peerUnsavedRef = useRef<string | null>(null);
   const hasData = overview.data !== undefined;
   // A token set in another tab is being checked: the Saves are held meanwhile (commit refuses too).
   const checkingSignIn = useSignInUnconfirmed();
   const checkingId = useId();
+  const liveBlockedId = useId();
 
   const saved = overview.data?.config ?? EMPTY_CONFIG;
   // `enabled` is the Live switch's alone: the draft always says what the server says, edits or not.
@@ -218,6 +228,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   useEffect(() => {
     editsRef.current = edits;
   }, [edits]);
+  useEffect(() => {
+    peerUnsavedRef.current = !saved.enabled ? livePeerUnsavedReason(draft, saved) : null;
+  }, [draft, saved]);
 
   // Leaving the page with unsaved edits asks first: useSyncEdits, where the edits are held.
 
@@ -257,7 +270,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const needsResync = statusNeedsResync(status);
   const compareStrips = compare.data && comparedAt !== null ? compare.data.status.strips : null;
   const statusStrips = compare.data?.status.strips ?? status.strips;
-  const problemList = syncProblems(draft);
+  const problemList = syncProblems(draft, consoleA);
+  // A new Console B typed but not saved: Live sync cannot start toward the saved one meanwhile.
+  const peerUnsaved = !saved.enabled ? livePeerUnsavedReason(draft, saved) : null;
   const problems = problemList.map((p) => p.message);
   const peerState = status.peer.state;
   // The display notion of busy: false while the "Turn live sync on?" dialog is open (the gate, liveRef.current.running, is up).
@@ -304,7 +319,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     mutation: typeof save,
     config: SaveWingSyncConfigRequest["config"],
     lines: readonly string[],
-    labels: { title: string; confirmLabel: string },
+    labels: { title: string; confirmLabel: string; intro?: string },
   ): Promise<WingSyncConfig | null> {
     let confirmed = false;
     if (lines.length > 0) {
@@ -312,7 +327,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         title: labels.title,
         message: confirmBody(
           lines,
-          undefined,
+          labels.intro,
           "Sync is live: the next change on a strip may overwrite values on the other console.",
           riskShowModeNote(showMode, labels.confirmLabel),
         ),
@@ -436,6 +451,11 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       return;
     }
     setNotice(null);
+    // Never toward the saved Console B while another one is typed (the switch says so; a tap is refused).
+    if (enabled && peerUnsavedRef.current) {
+      setNotice(peerUnsavedRef.current);
+      return;
+    }
     try {
       let next: LiveStep | null = enabled ? "on" : "off";
       while (next !== null) {
@@ -507,12 +527,17 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     // Likewise for an OFF tapped while the settings were read again.
     if (liveRef.current.offWanted) return;
     const next = { ...base, enabled: true };
-    const bad = syncProblems(next);
+    const bad = syncProblems(next, consoleA);
     if (bad.length > 0) {
       setNotice(bad[0]?.message ?? "Fix the connection settings first.");
       return;
     }
-    const answered = await persist(live, next, riskySyncChanges(base, next), { title: "Turn live sync on?", confirmLabel: "Turn live sync on" });
+    const answered = await persist(live, next, riskySyncChanges(base, next), {
+      title: "Turn live sync on?",
+      confirmLabel: "Turn live sync on",
+      // The console it starts toward, always named: the one saved, which the page shows.
+      intro: `Console B: ${next.peerHost.trim()}:${next.peerOscPort}.`,
+    });
     abandonedRef.current = false; // an ON the queued OFF cancelled is not "edits that were not saved"
     if (!answered) return;
     resetCompare();
@@ -565,8 +590,12 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage, reason: status.resyncReason, actionable: canAct });
   const issue = configIssueText(status.configIssue);
 
-  const liveError = live.isError ? plainError(live.error) : null;
-  const saveError = save.isError ? plainError(save.error) : null;
+  // A refusal naming Console B's fields: by label, and under each field (as the Config tab does).
+  const saveRefusal = save.isError ? syncSaveProblems(save.error.message) : null;
+  const liveRefusal = live.isError ? syncSaveProblems(live.error.message) : null;
+  const fieldErrors = { ...(liveRefusal?.byField ?? {}), ...(saveRefusal?.byField ?? {}) };
+  const saveError = save.isError ? plainError(new Error(saveRefusal?.text ?? save.error.message)) : null;
+  const liveError = live.isError ? plainError(new Error(liveRefusal?.text ?? live.error.message)) : null;
   const compareError = compare.isError ? plainError(compare.error) : null;
   // A short sentence first; the detail (often a long server message) follows in smaller type. It wraps, never cut.
   const alert = liveError
@@ -688,7 +717,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
           </ul>
         </section>
       )}
-      <ConnectionCard repair={repair} draft={draft} status={status} stale={stale} needsResync={needsResync} resyncHint={resyncHint} onChange={change} />
+      <ConnectionCard repair={repair} draft={draft} status={status} stale={stale} needsResync={needsResync} resyncHint={resyncHint} fieldErrors={fieldErrors} onChange={change} />
       <SettingsCard draft={draft} onChange={change} />
       <StripsCard
         draft={draft}
@@ -735,8 +764,13 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
           <SignInCheckingStatus id={checkingId} shown={checkingSignIn && (dirty || issue !== null) && !save.isPending} className="sync-bar__checking" />
         </div>
         <AnnouncedStatus text={alert ? "" : announce} />
+        {peerUnsaved && !liveOn && (
+          <p id={liveBlockedId} className="sync-bar__line card-hint">
+            {peerUnsaved}
+          </p>
+        )}
         <div className="sync-actions__row">
-          <Switch checked={liveOn} label="Live sync" busy={liveBusy} panic onChange={(next) => void setLive(next)} />
+          <Switch checked={liveOn} label="Live sync" busy={liveBusy} panic blockedOnId={peerUnsaved && !liveOn ? liveBlockedId : undefined} onChange={(next) => void setLive(next)} />
           {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
           <button
             type="button"
@@ -834,6 +868,7 @@ function Switch({
   busy,
   panic,
   buttonRef,
+  blockedOnId,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
@@ -843,6 +878,8 @@ function Switch({
   /** An OFF tap is accepted even while busy (it queues behind the change under way): the panic button. */
   panic?: boolean;
   buttonRef?: React.Ref<HTMLButtonElement>;
+  /** It cannot be turned on now: the id of the line saying why (aria-disabled, the tap still says why). An OFF is never blocked. */
+  blockedOnId?: string | undefined;
 }): JSX.Element {
   // The label is fixed; aria-checked carries the state (a changing label would be announced as a new control).
   // A panic switch is never locked: every tap is the operator's newest intent and the caller queues it.
@@ -853,7 +890,8 @@ function Switch({
       role="switch"
       ref={buttonRef}
       aria-checked={checked}
-      aria-disabled={locked ? true : undefined}
+      aria-disabled={locked || (blockedOnId !== undefined && !checked) ? true : undefined}
+      aria-describedby={blockedOnId !== undefined && !checked ? blockedOnId : undefined}
       className="sync-switch"
       aria-busy={busy ? true : undefined}
       onClick={() => {
@@ -886,6 +924,7 @@ function ConnectionCard({
   stale,
   needsResync,
   resyncHint,
+  fieldErrors = {},
   onChange,
 }: {
   repair: { at: number; issue: string } | null;
@@ -894,6 +933,8 @@ function ConnectionCard({
   stale: boolean;
   needsResync: boolean;
   resyncHint: string;
+  /** The server's refusal by field (syncSaveProblems), shown under each input. */
+  fieldErrors?: Partial<Record<"host" | "port", string>>;
   onChange: (next: WingSyncConfig) => void;
 }): JSX.Element {
   const hostId = useId();
@@ -918,6 +959,10 @@ function ConnectionCard({
   const paused = pausedKeysParts(status.pausedKeys, now);
   const portErrorId = `${portId}-err`;
   const portBad = !Number.isInteger(draft.peerOscPort) || draft.peerOscPort < 1 || draft.peerOscPort > 65535;
+  const hostErrorId = `${hostId}-err`;
+  const hostRefused = fieldErrors.host;
+  const portRefused = portBad ? undefined : fieldErrors.port;
+  const pill = stale ? null : peerPillState(peer);
   const [portText, setPortText] = useState<string | null>(null);
   // Raw text is kept while it is not a valid number (the config holds NaN, validation flags it).
   const shownPort = portText !== null && Object.is(parseWhole(portText), draft.peerOscPort) ? portText : showNum(draft.peerOscPort);
@@ -929,9 +974,10 @@ function ConnectionCard({
         <span className="sync-pills">
           {needsResync && <span className="sync-badge sync-badge--warn">Needs resync</span>}
           {/* A failed refetch: the last known state is not the state any more, so it is not coloured as if it were. */}
-          <span className={"status-pill" + (stale ? "" : STATE_PILL[peer.state])} role="status">
+          {/* "Connected" only once Console B has answered: an open client that never heard it is still connecting. */}
+          <span className={"status-pill" + (pill === null ? "" : STATE_PILL[pill])} role="status">
             <span className="status-pill__dot" />
-            {stale ? "Unknown (stale)" : STATE_TEXT[peer.state]}
+            {pill === null ? "Unknown (stale)" : STATE_TEXT[pill]}
           </span>
         </span>
       </div>
@@ -960,6 +1006,8 @@ function ConnectionCard({
             autoCorrect="off"
             spellCheck={false}
             inputMode="url"
+            aria-invalid={hostRefused ? true : undefined}
+            aria-describedby={hostRefused ? hostErrorId : undefined}
             onChange={(event) => onChange({ ...draft, peerHost: event.target.value })}
           />
         </label>
@@ -970,8 +1018,8 @@ function ConnectionCard({
             data-sync-field="port"
             inputMode="numeric"
             value={shownPort}
-            aria-invalid={portBad}
-            aria-describedby={portBad ? portErrorId : undefined}
+            aria-invalid={portBad || portRefused !== undefined}
+            aria-describedby={portBad || portRefused !== undefined ? portErrorId : undefined}
             onChange={(event) => {
               setPortText(event.target.value);
               onChange({ ...draft, peerOscPort: parseWhole(event.target.value) });
@@ -979,9 +1027,14 @@ function ConnectionCard({
           />
         </label>
       </div>
-      {portBad && (
+      {hostRefused && (
+        <p id={hostErrorId} className="sync-field-error">
+          {hostRefused}
+        </p>
+      )}
+      {(portBad || portRefused !== undefined) && (
         <p id={portErrorId} className="sync-field-error">
-          The OSC port must be a whole number between 1 and 65535.
+          {portBad ? "The OSC port must be a whole number between 1 and 65535." : portRefused}
         </p>
       )}
       <dl className="kv-list">

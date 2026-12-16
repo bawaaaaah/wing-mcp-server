@@ -321,13 +321,39 @@ export interface SyncProblem {
   field: string;
 }
 
-/** Problems the server would refuse the config for, found before sending it, each with the field to fix. */
-export function syncProblems(config: WingSyncConfig): SyncProblem[] {
+/** Every spelling of this machine, as the server reads them in its clash check (canonicalHost's LOOPBACK). */
+const THIS_MACHINE = new Set(["localhost", "localhost.localdomain", "localhost6", "localhost6.localdomain6", "ip6-localhost", "ip6-loopback", "::1", "0.0.0.0", "::"]);
+
+/** A host as the server's clash check compares it, as far as the page can tell without resolving: trimmed, lower-cased, no brackets or trailing dot, this machine as one. */
+function clashHost(host: string): string {
+  const name = host.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
+  return THIS_MACHINE.has(name) || name.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(name) ? "<this machine>" : name;
+}
+
+/**
+ * Console B at console A's own host and OSC port (sync with itself): what the server refuses
+ * (syncPeerHostClash) when sync is on, known here before the show-mode question is asked. A name that
+ * only resolves to A is not known here: the server's refusal stays the safety net.
+ */
+export function peerIsConsoleA(config: Pick<WingSyncConfig, "peerHost" | "peerOscPort">, consoleA: { host: string; oscPort: number } | null | undefined): boolean {
+  if (!consoleA || !config.peerHost.trim() || config.peerOscPort !== consoleA.oscPort) return false;
+  return clashHost(config.peerHost) === clashHost(consoleA.host);
+}
+
+/**
+ * Problems the server would refuse the config for, found before sending it, each with the field to fix.
+ * `consoleA`: console A's address (the plugin config), when known: B the same console is refused here
+ * when sync is on.
+ */
+export function syncProblems(config: WingSyncConfig, consoleA?: { host: string; oscPort: number } | null): SyncProblem[] {
   const problems: SyncProblem[] = [];
   if (!Number.isInteger(config.peerOscPort) || config.peerOscPort < 1 || config.peerOscPort > 65535) {
     problems.push({ message: "The OSC port must be a whole number between 1 and 65535.", field: "port" });
   }
   if (config.enabled && !config.peerHost.trim()) problems.push({ message: "Console B's host is required to turn sync on.", field: "host" });
+  if (config.enabled && peerIsConsoleA(config, consoleA)) {
+    problems.push({ message: "Console B is Console A itself (same address and OSC port): enter the second console's address.", field: "host" });
+  }
   const seenA = new Set<string>();
   const seenB = new Set<string>();
   for (const strip of config.strips) {
@@ -496,6 +522,48 @@ export function humaniseSyncText(text: string): string {
     .trim();
 }
 
+/** The peer fields of the Console B card, by the key a server refusal names them with. */
+const SYNC_FIELD_OF: Readonly<Record<string, { field: "host" | "port"; label: string }>> = {
+  peerHost: { field: "host", label: "Host or IP address" },
+  peerOscPort: { field: "port", label: "OSC port" },
+};
+
+/**
+ * A refusal's message ("peerHost: peerHost must not contain spaces", "sync.peerOscPort: ...") as the
+ * Sync tab says it: each field by its label, its key not repeated, and by field (`byField`) for the
+ * Console B card to show under its input, as the Config tab does. Parts naming no such field are kept.
+ */
+export function syncSaveProblems(message: string): { text: string; byField: Partial<Record<"host" | "port", string>> } {
+  const byField: Partial<Record<"host" | "port", string>> = {};
+  const parts = message.split(/;\s+/).map((part) => {
+    const match = /^(?:sync\.)?([A-Za-z]\w*):\s*(.*)$/s.exec(part.trim());
+    const key = match?.[1];
+    const own = key === undefined ? undefined : SYNC_FIELD_OF[key];
+    if (!match || key === undefined || own === undefined) return part.trim();
+    let said = (match[2] ?? "").trim();
+    if (said.startsWith(`${key} `)) said = said.slice(key.length + 1);
+    said = said.charAt(0).toUpperCase() + said.slice(1);
+    byField[own.field] = byField[own.field] ? `${byField[own.field]} ${said}` : said;
+    return `${own.label}: ${said}`;
+  });
+  return { text: parts.join(" "), byField };
+}
+
+/** The Console B pill: "connected" before B ever answered is still connecting (the client is open, nothing heard). */
+export function peerPillState(peer: { state: "disabled" | "connecting" | "connected" | "error"; lastActivityAt: string | null }): "disabled" | "connecting" | "connected" | "error" {
+  return peer.state === "connected" && !peer.lastActivityAt ? "connecting" : peer.state;
+}
+
+/**
+ * Console B typed but not saved: Live sync would start toward the SAVED console B, so it cannot be
+ * turned on until the new address is saved (null: nothing in the way). Names both addresses.
+ */
+export function livePeerUnsavedReason(draft: Pick<WingSyncConfig, "peerHost" | "peerOscPort">, saved: Pick<WingSyncConfig, "peerHost" | "peerOscPort">): string | null {
+  if (draft.peerHost.trim() === saved.peerHost.trim() && draft.peerOscPort === saved.peerOscPort) return null;
+  const savedAt = saved.peerHost.trim() ? `${saved.peerHost.trim()}:${saved.peerOscPort}` : "none";
+  return `Save the new Console B address first: Live sync would start toward the saved one (${savedAt}).`;
+}
+
 export interface FriendlyError {
   /** What to show. */
   text: string;
@@ -513,6 +581,12 @@ export function friendlyError(message: string): FriendlyError {
   if (dns) return { text: `The address ${dns[1]} cannot be found. Check the host name.`, raw };
   if (/ECONNREFUSED/.test(raw)) return { text: "The console refused the connection. Check the address and port.", raw };
   if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(raw)) return { text: "The console cannot be reached on the network.", raw };
+  // "WING OSC request timed out after 1000ms": the client's words, not the operator's.
+  const timedOut = /request timed out after (\d+)\s*ms/i.exec(raw);
+  if (timedOut) {
+    const secs = Number(timedOut[1]) / 1000;
+    return { text: `The console did not answer within ${secs} s: check that it is on, and its address and OSC port.`, raw };
+  }
   // "WingTimeoutError: console B did not answer…": the class name is the developer's, not the operator's.
   return { text: humaniseSyncText(raw.replace(/^(?:[A-Za-z]+\.)?[A-Z][A-Za-z]*(?:Error|Exception):\s+/, "")).replace(/\bconsole ([AB])\b/g, "Console $1"), raw: null };
 }
