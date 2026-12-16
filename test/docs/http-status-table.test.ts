@@ -5,7 +5,6 @@
 import { expect } from "chai";
 import type { Response } from "express";
 import fs from "node:fs";
-import path from "node:path";
 import { INTERNAL_ERROR_MESSAGE } from "../../src/core/http-errors.js";
 import { sendRouteError } from "../../src/plugins/wing/http-routes/shared.js";
 import {
@@ -18,7 +17,7 @@ import {
 } from "../../src/plugins/wing/wing-errors.js";
 
 function statusTable(): Map<number, string> {
-  const doc = fs.readFileSync(path.join(process.cwd(), "docs", "configuration.md"), "utf8");
+  const doc = fs.readFileSync(new URL("../../docs/configuration.md", import.meta.url), "utf8");
   const section = doc.split("## HTTP status codes")[1]?.split("\n## ")[0] ?? "";
   const rows = new Map<number, string>();
   for (const line of section.split("\n")) {
