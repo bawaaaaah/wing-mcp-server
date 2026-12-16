@@ -34,6 +34,22 @@ describe("statusOf: one scale for routes and config saves", () => {
     expect(isNetworkError(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))).to.equal(false);
   });
 
+  // Review of 4345fe8: EADDRNOTAVAIL / EAFNOSUPPORT on a bind (an interface that is not this
+  // machine's) answered 502, "the console did not answer", for a setting of this server's own.
+  it("this server's own socket failing on its side (a bind) is a 500 in its own words, not the console's 502", () => {
+    const bind = Object.assign(new Error("bind EADDRNOTAVAIL 203.0.113.9"), { code: "EADDRNOTAVAIL", syscall: "bind" });
+    expect(isNetworkError(bind)).to.equal(false);
+    expect(statusOf(bind)).to.deep.include({ status: 500, internal: false });
+    expect(statusOf(bind).message).to.include("bind EADDRNOTAVAIL 203.0.113.9");
+    const family = new AggregateError([Object.assign(new Error("bind EAFNOSUPPORT ::1"), { code: "EAFNOSUPPORT", syscall: "bind" })], "x");
+    expect(statusOf(family).status).to.equal(500);
+    expect(statusOf(family).internal).to.equal(false);
+    // The same codes on a connect or a send stay the console out of reach.
+    const connect = Object.assign(new Error("connect EADDRNOTAVAIL 10.0.0.2:2223"), { code: "EADDRNOTAVAIL", syscall: "connect" });
+    expect(statusOf(connect).status).to.equal(502);
+    expect(statusOf(dualStackFailure()).status).to.equal(502);
+  });
+
   it("a listen failure wrapped in an AggregateError is said in words", () => {
     const wrapped = new AggregateError([Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE", syscall: "listen" })]);
     expect(listenFailure("OSC bridge", 2223, wrapped)).to.match(/port 2223 is already in use/);

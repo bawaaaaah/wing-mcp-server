@@ -51,13 +51,30 @@ export function errnoCode(err: unknown): string | null {
   return null;
 }
 
+/** The system calls that open a socket on this machine's side: what fails there is no console's doing. */
+const LOCAL_SOCKET_SYSCALLS = new Set(["bind", "listen"]);
+
+/** The codes a socket of this server's own fails with on its side (an interface, a port, a family it cannot have). */
+const LOCAL_SOCKET_CODES = new Set(["EADDRNOTAVAIL", "EAFNOSUPPORT", "EADDRINUSE", "EACCES"]);
+
+/**
+ * `err` is this server failing to open a socket of its own (a bind or listen: an interface address
+ * that is not this machine's, a family it lacks, a port taken or not allowed), on it or on one it holds:
+ * the server's setting, not the console. EADDRNOTAVAIL and EAFNOSUPPORT are network codes on a connect
+ * or a send (the console out of reach); on a bind they are local.
+ */
+export function isLocalSocketError(err: unknown): err is Error {
+  return err instanceof Error && errorAndCauses(err).some((e) => typeof e.syscall === "string" && LOCAL_SOCKET_SYSCALLS.has(e.syscall) && typeof e.code === "string" && LOCAL_SOCKET_CODES.has(e.code));
+}
+
 /**
  * `err` is a socket error towards the console (see NETWORK_ERROR_CODES): 502, as a WingUnavailableError.
  * A system error (a `syscall` on it or on one it holds), with a network code on it or on one it holds:
  * a dual-stack connect's AggregateError carries a code but its syscalls are on the errors inside.
+ * Never this server's own socket failing on its side (isLocalSocketError).
  */
 export function isNetworkError(err: unknown): err is Error {
-  if (!(err instanceof Error)) {
+  if (!(err instanceof Error) || isLocalSocketError(err)) {
     return false;
   }
   const all = errorAndCauses(err);
@@ -79,7 +96,9 @@ export interface ErrorStatus {
  * The one scale: 403 and `reasons` for a show-mode confirmation (WingConfirmRequiredError), 403 without
  * them for show mode's refusal on a path with no confirm (WingShowModeGateError); 400 a request that
  * cannot be read (WingRequestError); 422 a value refused (WingValueError, a ZodError); 503 the plugin
- * stopping; 502 a socket error towards the console (isNetworkError); `otherStatus` for any other
+ * stopping; 500 with its own words this server's socket failing on its side (isLocalSocketError: a
+ * bind address that is not this machine's, not "the console did not answer"); 502 a socket error
+ * towards the console (isNetworkError); `otherStatus` for any other
  * WingError (502 by default: the console could not be reached or did not answer in time); 500 with a
  * generic message for anything else (`internal`: logged, never shown).
  */
@@ -95,6 +114,9 @@ export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatu
   }
   if (err instanceof WingPluginStoppingError) {
     return { status: 503, message: err.message, internal: false };
+  }
+  if (isLocalSocketError(err)) {
+    return { status: 500, message: `This server could not open its own socket (check its interface and port settings): ${err.message}`, internal: false };
   }
   if (isNetworkError(err)) {
     return { status: 502, message: err.message, internal: false };
