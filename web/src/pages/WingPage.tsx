@@ -443,7 +443,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     // the last one too (the refusal is kept until the next Save). Any other error (a 502, no answer)
     // no longer describes the form.
     if (status.state === "error" && !status.conflict) {
-      if (!isValueRefusal(status)) held.dismiss();
+      if (!isValueRefusal(status, fields)) held.dismiss();
       else {
         setCorrected(new Set(configFieldsChanged(refusedForm.current ?? mounted.value, value, fields)));
         setEditedSince(true);
@@ -544,7 +544,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
   // A 422 whose every refused value is corrected: nothing left to say (the bar says what is unsaved),
   // until one is typed back.
-  const refusalCorrected = isValueRefusal(status) && problems === null;
+  const refusalCorrected = isValueRefusal(status, fields) && problems === null;
   const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
 

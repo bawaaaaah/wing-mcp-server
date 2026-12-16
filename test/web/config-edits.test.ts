@@ -11,6 +11,7 @@ import { expect } from "chai";
 import { createDraftStore } from "../../web/src/components/draft-store.js";
 import { resetUnsaved } from "../../web/src/components/unsaved.js";
 import {
+  isValueRefusal,
   configConflicts,
   configDraftAfterChange,
   configDraftSettled,
@@ -433,9 +434,25 @@ describe("Config tab: what the bar and the show-mode question say", () => {
   it("puts only a 422 under the fields: a 400, a 502, a 500 or a network error is said as it is", () => {
     const error = (httpStatus: number | undefined) => ({ state: "error" as const, message: "host: the console did not answer", conflict: false, ...(httpStatus === undefined ? {} : { httpStatus }) });
     expect(configSaveFieldProblems(error(422), 0, FIELDS, label)).to.deep.equal({ text: "Console IP address: The console did not answer", byField: { host: "The console did not answer" } });
-    for (const httpStatus of [400, 502, 500, 503, 403, undefined]) expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
+    for (const httpStatus of [502, 500, 503, 403, undefined]) expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
     expect(configSaveFieldProblems({ ...error(409), conflict: true }, 1, FIELDS, label)).to.equal(null);
     expect(configSaveFieldProblems({ state: "saved" }, 0, FIELDS, label)).to.equal(null);
+  });
+
+  // A tab open across a server update: a server from before the harmonised statuses refuses a value
+  // with 400. Read as a value refused when it names a setting of the form; otherwise said as it is.
+  it("takes a 400 naming a setting of the form as a value refused too (an older server), not one naming none", () => {
+    const error = (httpStatus: number, message: string) => ({ state: "error" as const, message, conflict: false, httpStatus });
+    expect(isValueRefusal(error(400, "oscPort: oscPort must be an integer between 1 and 65535"), FIELDS)).to.equal(true);
+    expect(isValueRefusal(error(422, "oscPort: must be an integer"), FIELDS)).to.equal(true);
+    expect(configSaveFieldProblems(error(400, "oscPort: oscPort must be an integer between 1 and 65535"), 0, FIELDS, label)).to.deep.equal({
+      text: "OSC port: Must be an integer between 1 and 65535",
+      byField: { oscPort: "Must be an integer between 1 and 65535" },
+    });
+    expect(isValueRefusal(error(400, "config: the body must be a JSON object (the whole config)."), FIELDS)).to.equal(false);
+    expect(isValueRefusal(error(400, "nope is not a setting this route edits"), FIELDS)).to.equal(false);
+    expect(configSaveFieldProblems(error(400, "Bad Request"), 0, FIELDS, label)).to.equal(null);
+    expect(isValueRefusal(error(502, "oscPort: no answer"), FIELDS)).to.equal(false);
   });
 
   it("counts the edits, and says when a save reconnects to the console", () => {

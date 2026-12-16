@@ -202,14 +202,36 @@ export type ConfigSaveStatus =
 
 /**
  * The status the server refuses a well-formed save's value with (each setting named in its message):
- * 422, as every route answers a value refused. A 400 is a request the server could not read, a 403
- * show mode, a 409 a conflict, a 500 or 502 a failure: none of them is about a value of the form.
+ * 422, as every route answers a value refused. A 403 is show mode, a 409 a conflict, a 500 or 502 a
+ * failure: none of them is about a value of the form.
  */
 export const VALUE_REFUSED_STATUS = 422;
 
-/** Whether a Save's error is the server refusing a value of the form (VALUE_REFUSED_STATUS). */
-export function isValueRefusal(status: ConfigSaveStatus): boolean {
-  return status.state === "error" && !status.conflict && status.httpStatus === VALUE_REFUSED_STATUS;
+/**
+ * The status a server from before the statuses were harmonised refused a value with: 400. Read as a
+ * value refused only when its message names a setting ("oscPort: ..."), so a tab open across a
+ * server update (or a server not updated yet) still shows it under the field; a 400 naming no setting
+ * (a body the server could not read) is said as it is.
+ */
+export const LEGACY_VALUE_REFUSED_STATUS = 400;
+
+/** A part of a refusal's message that names a setting ("oscPort: ...", "boxPresets.x: ..."). */
+const NAMES_A_SETTING = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:/;
+
+/**
+ * Whether a Save's error is the server refusing a value of the form: a 422 (VALUE_REFUSED_STATUS), or
+ * a 400 whose message names a setting (LEGACY_VALUE_REFUSED_STATUS). `fields`: the form's settings;
+ * given, the 400 must name one of them.
+ */
+export function isValueRefusal(status: ConfigSaveStatus, fields?: readonly string[]): boolean {
+  if (status.state !== "error" || status.conflict) return false;
+  if (status.httpStatus === VALUE_REFUSED_STATUS) return true;
+  if (status.httpStatus !== LEGACY_VALUE_REFUSED_STATUS) return false;
+  const own = fields ? new Set(fields) : null;
+  return status.message.split(/;\s+/).some((part) => {
+    const key = NAMES_A_SETTING.exec(part.trim())?.[1];
+    return key !== undefined && (own === null || own.has(key));
+  });
 }
 
 /**
@@ -274,7 +296,7 @@ export function configSaveFieldProblems(
   corrected: ReadonlySet<string> = new Set(),
   editedSince = corrected.size > 0,
 ): { text: string; byField: Record<string, string> } | null {
-  if (status.state !== "error" || status.conflict || !isValueRefusal(status) || !configSaveErrorShown(status, listed)) return null;
+  if (status.state !== "error" || status.conflict || !isValueRefusal(status, fields) || !configSaveErrorShown(status, listed)) return null;
   // The settings corrected since (`corrected`: their value differs from the one refused) are out: the
   // others' errors stay, under their fields too. A part that names no setting of the form describes
   // the form as it was: out at the next edit (`editedSince`), whatever was edited.
