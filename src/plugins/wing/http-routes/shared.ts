@@ -3,7 +3,7 @@
 
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingValueError } from "../wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingRequestError, WingShowModeGateError, WingValueError } from "../wing-errors.js";
 import { AUX_COUNT, CHANNEL_COUNT, resolveBusMainMatrixPath } from "../wing-node-paths.js";
 
 /** Number formatting helper for values pulled out of a `dump()` flat map. */
@@ -73,26 +73,47 @@ export function parseBodyOr400<Shape extends z.ZodRawShape>(
   return null;
 }
 
+/** What a 500 says: the error itself (a path on the server, a stack's TypeError) goes to the log only. */
+export const INTERNAL_ERROR_MESSAGE = "Internal error: the server could not complete the request (see the server's log).";
+
 /**
- * Answers a route with what `run` returns, or with its error: 403 and `reasons` for a show-mode
- * confirmation, `valueStatus` for a WingValueError, `otherStatus` for anything else, with the
- * error's `code` when it has one (WingError.code: PUT /sync/config's OFF in force but not saved).
- * The defaults are the bridge's and POST /sync/now's (422, 502); PUT /sync/config passes its own.
+ * Answers a route with what `run` returns, or with its error (sendRouteError).
  */
-export async function respond(
-  res: Response,
-  run: () => Promise<unknown>,
-  statuses: { valueStatus?: 400 | 422; otherStatus?: 500 | 502 } = {},
-): Promise<void> {
+export async function respond(res: Response, run: () => Promise<unknown>, statuses: { otherStatus?: 500 | 502 } = {}): Promise<void> {
   try {
     res.json(await run());
   } catch (err) {
-    if (err instanceof WingConfirmRequiredError) {
-      res.status(403).json({ error: err.message, reasons: err.reasons });
-      return;
-    }
-    const status = err instanceof WingValueError ? (statuses.valueStatus ?? 422) : (statuses.otherStatus ?? 502);
-    const code = err instanceof WingError ? err.code : undefined;
-    res.status(status).json(code === undefined ? { error: errorMessage(err) } : { error: errorMessage(err), code });
+    sendRouteError(res, err, statuses.otherStatus);
   }
+}
+
+/**
+ * A route's error, with the statuses every dashboard route uses: 403 and `reasons` for a show-mode
+ * confirmation (WingConfirmRequiredError), 403 without them for show mode's refusal on a path with no
+ * confirm (WingShowModeGateError); 400 a request that cannot be read (WingRequestError); 422 a value
+ * refused (WingValueError, a config's ZodError); `otherStatus` for any other WingError (502 by
+ * default: the console could not be reached; PUT /sync/config passes 500, its other failures being
+ * the server's); 500 with a generic message for anything else (logged). The error's `code` rides
+ * along when it has one (WingError.code: PUT /sync/config's OFF in force but not saved).
+ */
+export function sendRouteError(res: Response, err: unknown, otherStatus: 500 | 502 = 502): void {
+  if (err instanceof WingConfirmRequiredError) {
+    res.status(403).json({ error: err.message, reasons: err.reasons });
+    return;
+  }
+  if (err instanceof WingShowModeGateError) {
+    res.status(403).json({ error: err.message });
+    return;
+  }
+  if (err instanceof z.ZodError) {
+    res.status(422).json({ error: formatZodIssues(err.issues, "config") });
+    return;
+  }
+  if (!(err instanceof WingError)) {
+    console.error("[wing-routes] request failed:", err);
+    res.status(500).json({ error: INTERNAL_ERROR_MESSAGE });
+    return;
+  }
+  const status = err instanceof WingRequestError ? 400 : err instanceof WingValueError ? 422 : otherStatus;
+  res.status(status).json(err.code === undefined ? { error: errorMessage(err) } : { error: errorMessage(err), code: err.code });
 }

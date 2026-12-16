@@ -1,11 +1,11 @@
-// The Config tab mounted for real (mount-dashboard.ts), a Save refused (400) by the server: what the
+// The Config tab mounted for real (mount-dashboard.ts), a Save refused (422) by the server: what the
 // refusal still says while the operator corrects the form.
 
 import { expect } from "chai";
 import { fakeEvent, mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
 
-describe("Config tab, mounted: a Save refused (400)", function () {
+describe("Config tab, mounted: a Save refused (422)", function () {
   this.timeout(10000);
   let WingConfigTab: unknown;
   let drafts: { configDraftStore: { discard: () => void } };
@@ -28,7 +28,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
       seed: [[["plugin-config", "wing"], { config: { host: "bad host", meterUdpPort: 70000 }, schema }]],
       answer: () => new Promise(() => undefined),
     });
-    await page.setProps({ held: held({ state: "error", conflict: false, httpStatus: 400, message }) });
+    await page.setProps({ held: held({ state: "error", conflict: false, httpStatus: 422, message }) });
     return page;
   }
   const input = (p: Mounted, key: string): FakeElement => {
@@ -59,13 +59,13 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     const p = page;
     await p.type(input(p, "meterUdpPort"), "14136");
     const sent = { meterUdpPort: { value: 70000, base: 14135 } };
-    await p.setProps({ held: held({ state: "error", conflict: false, httpStatus: 400, message: "meterUdpPort: meterUdpPort must be between 1 and 65535", sent }) });
+    await p.setProps({ held: held({ state: "error", conflict: false, httpStatus: 422, message: "meterUdpPort: meterUdpPort must be between 1 and 65535", sent }) });
     expect(p.container.textContent).to.not.include("Must be between 1 and 65535");
     await p.type(input(p, "meterUdpPort"), "70000");
     expect(p.container.textContent, "typed back to the value sent").to.include("Must be between 1 and 65535");
   });
 
-  it("wired through the page's Save (useConfigEdits): the draft it sent is what the 400 refused", async () => {
+  it("wired through the page's Save (useConfigEdits): the draft it sent is what the 422 refused", async () => {
     const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
     const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
     function Page(): unknown {
@@ -87,7 +87,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     // Corrected while the Save is on its way.
     await p.type(input(p, "meterUdpPort"), "14136");
     await p.act(async () => {
-      refuse({ status: 400, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65535" } });
+      refuse({ status: 422, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65535" } });
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(p.container.textContent).to.not.include("Must be between 1 and 65535");
@@ -120,7 +120,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
       form.dispatchEvent(fakeEvent("submit", form));
     });
     await p.act(async () => {
-      refuse({ status: 400, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65535" } });
+      refuse({ status: 422, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65535" } });
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(p.container.textContent).to.include("Must be between 1 and 65535");
@@ -142,7 +142,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     });
     await p.act(() => show(false));
     await p.act(async () => {
-      refuse({ status: 400, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65530" } });
+      refuse({ status: 422, body: { error: "meterUdpPort: meterUdpPort must be between 1 and 65530" } });
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await p.act(() => show(true));
@@ -157,7 +157,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
   // refused, the error did not come back.
   it("the last error corrected, then typed back: shown again", async () => {
     const React = (globalThis as unknown as { React: { useState: <T>(v: T) => [T, (v: T) => void]; createElement: (...a: unknown[]) => unknown } }).React;
-    const refusal = { state: "error", conflict: false, httpStatus: 400, message: "meterUdpPort: meterUdpPort must be between 1 and 65535" };
+    const refusal = { state: "error", conflict: false, httpStatus: 422, message: "meterUdpPort: meterUdpPort must be between 1 and 65535" };
     function Holder(): unknown {
       const [status, setStatus] = React.useState<object>(refusal);
       return React.createElement(WingConfigTab, { held: { draft: null, dirty: true, status, save: () => undefined, dismiss: () => setStatus({ state: "idle" }) } });
@@ -176,7 +176,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
 
   // UI review of c543a94..d110e4e: on a phone the refused field stayed off-screen, far above the bar
   // whose message took the focus.
-  it("a 400: the message takes the focus, the first field refused is scrolled to the middle of the page", async () => {
+  it("a 422: the message takes the focus, the first field refused is scrolled to the middle of the page", async () => {
     page = await mountPage(WingConfigTab, { held: held({ state: "saving", reconnects: false }) }, {
       seed: [[["plugin-config", "wing"], { config: { host: "bad host", meterUdpPort: 70000 }, schema }]],
       answer: () => new Promise(() => undefined),
@@ -186,7 +186,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     for (const key of ["host", "meterUdpPort"]) {
       Object.assign(input(p, key), { scrollIntoView: (options: unknown) => void scrolled.push({ field: key, options }) });
     }
-    await p.setProps({ held: held({ state: "error", conflict: false, httpStatus: 400, message: "meterUdpPort: meterUdpPort must be between 1 and 65535" }) });
+    await p.setProps({ held: held({ state: "error", conflict: false, httpStatus: 422, message: "meterUdpPort: meterUdpPort must be between 1 and 65535" }) });
     expect(scrolled).to.deep.equal([{ field: "meterUdpPort", options: { block: "center" } }]);
     expect(p.doc.activeElement.textContent, "the message focused").to.include("Not saved: Meter UDP port");
   });

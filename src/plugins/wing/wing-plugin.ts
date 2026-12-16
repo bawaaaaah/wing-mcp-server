@@ -32,7 +32,7 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
-import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingShowModeGateError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
 import { consoleAddress } from "./wing-console-address.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { WingStateCache } from "./wing-state-cache.js";
@@ -515,20 +515,23 @@ type ConfigBuild = (current: WingConfig | null) => { config: unknown; patch?: Pa
 class WingPluginStoppingError extends WingUnavailableError {}
 
 /**
- * A PATCH refusal as the route answers it (ConfigPatchError): the conflict as it is (409); show mode's
- * question 403 with its reasons; an invalid change 400, a ZodError's issues spelled out; the plugin
- * stopping 503; the console out of reach 502; anything else (the config not written) 500, with a
- * message that says nothing of the server's internals (the error itself is logged).
+ * A config save's refusal as the routes answer it (PATCH and PUT /api/plugins/wing/config,
+ * ConfigPatchError): the conflict as it is (409); show mode's question 403 with its reasons, and show
+ * mode's refusal on a save without a confirm (WingShowModeGateError: the whole-config PUT) 403 without
+ * them; an invalid change 422, a ZodError's issues spelled out; the plugin stopping 503; the console
+ * out of reach 502; anything else (the config not written) 500, with a message that says nothing of
+ * the server's internals (the error itself is logged).
  */
 function patchRefusal(err: unknown): unknown {
   if (err instanceof ConfigConflictError || err instanceof ConfigPatchError) return err;
   if (err instanceof WingConfirmRequiredError) return new ConfigPatchError(err.message, 403, { reasons: err.reasons });
-  if (err instanceof z.ZodError) return new ConfigPatchError(formatZodIssues(err.issues, "config"), 400);
-  if (err instanceof WingValueError) return new ConfigPatchError(err.message, 400);
+  if (err instanceof WingShowModeGateError) return new ConfigPatchError(err.message, 403);
+  if (err instanceof z.ZodError) return new ConfigPatchError(formatZodIssues(err.issues, "config"), 422);
+  if (err instanceof WingValueError) return new ConfigPatchError(err.message, 422);
   if (err instanceof WingPluginStoppingError) return new ConfigPatchError(err.message, 503);
   if (err instanceof WingError) return new ConfigPatchError(errorMessage(err), 502);
   // Not the error's own words (a path on the server, a stack's TypeError): those go to the log.
-  console.error("[wing-plugin] PATCH config: the change could not be saved:", err);
+  console.error("[wing-plugin] config: the change could not be saved:", err);
   return new ConfigPatchError("The change could not be saved: the server failed to write it (see the server's log).", 500);
 }
 
@@ -997,6 +1000,16 @@ export class WingPlugin implements McpPlugin {
     } catch (err) {
       throw patchRefusal(err);
     }
+  }
+
+  /**
+   * How the config routes answer what setConfig threw (the whole-config PUT): as PATCH answers it
+   * (patchRefusal), so both routes use the same statuses. setConfig itself throws the plugin's own
+   * errors, which its other callers (tools, tests) read by class.
+   */
+  configRefusal(err: unknown): ConfigPatchError | undefined {
+    const refusal = patchRefusal(err);
+    return refusal instanceof ConfigPatchError ? refusal : undefined;
   }
 
   /**

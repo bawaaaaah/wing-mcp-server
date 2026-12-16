@@ -15,7 +15,7 @@
 //   The Config tab's PATCH (WingPlugin.patchConfig) gets its clearance in the queue itself, on the
 //   change it applies: refused with WingConfigPatchConfirmRequiredError (403) unless confirmed.
 //   Without a clearance (the whole-config PUT, other updateConfig callers) no confirm exists:
-//   the first gate that finds something refuses with its WingShowModeGateError (400).
+//   the first gate that finds something refuses with its WingShowModeGateError (403 on the PUT, no reasons).
 //
 // Values are imported only from modules below the plugin (wing-errors, wing-config, wing-sync,
 // wing-bridge-identity): wing-bridge.ts, wing-sync-ops.ts and wing-plugin.ts import this file.

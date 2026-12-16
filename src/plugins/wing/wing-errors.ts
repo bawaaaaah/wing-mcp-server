@@ -55,6 +55,13 @@ export class WingQueueWaitTimeoutError extends WingTimeoutError {}
 export class WingValueError extends WingError {}
 
 /**
+ * A request that cannot be read as what it asks for (a body that is not an object, a required field
+ * missing), rather than a value refused: the dashboard routes answer it 400 where a WingValueError is
+ * 422. A tool sees a value error like any other.
+ */
+export class WingRequestError extends WingValueError {}
+
+/**
  * A change show mode refuses without `confirm: true`; `reasons` lists what it would do. The
  * dashboard routes answer it with 403 and the reasons.
  */
@@ -72,7 +79,7 @@ export class WingConfirmRequiredError extends WingValueError {
 
 /**
  * A change show mode refuses on a path that has no `confirm`: the whole-config route (PUT
- * /api/plugins/wing/config), which answers it 400, and the other saves without a clearance (PATCH
+ * /api/plugins/wing/config), which answers it 403 without `reasons`, and the other saves without a clearance (PATCH
  * has its own confirmable refusal, WingConfigPatchConfirmRequiredError: 403). The sibling of WingConfirmRequiredError,
  * never a subclass: a client that follows the 403 contract ("send it again with confirm: true")
  * would loop on a route where confirm does not exist.

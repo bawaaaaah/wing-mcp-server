@@ -283,8 +283,8 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > show mode a change a gate finds something in (console A moved while sync is on, the bridge's
 > routing) is refused with 403 and its `reasons`, as the Sync and Bridge routes answer it: send it
 > again with `"confirm": true` once the operator has agreed (the Config tab asks). Other refusals:
-> 400 an invalid value (each issue named), 503 the plugin is stopping, 500 the config could not be
-> written (the reason is in the server's log, not the answer). The answer is the config in force, as the server reads it (normalised). In the Config
+> 400 a body that is not a list of edits, 422 an invalid value (each issue named), 503 the plugin is
+> stopping, 500 the config could not be written (the reason is in the server's log, not the answer). The answer is the config in force, as the server reads it (normalised). In the Config
 > tab each edited field is marked "edited" until saved (an edit made while a save is under way is
 > kept); a setting changed elsewhere since you edited it holds Save behind a note naming it, with
 > "Keep my edits" or "Use the new values". The sync settings are edited on the Sync tab only.
@@ -298,7 +298,8 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > body was built from is not known, though: a body built from an older copy (read before another
 > client's save) puts that save's fields back, and a body without `showMode` turns show mode off (its
 > default). Prefer the PATCH above, or the narrower routes and tools (Sync, Bridge, `wing_*`), which
-> change only what they name.
+> change only what they name. Its refusals have the PATCH's statuses (below); a change show mode
+> would ask about is refused with 403 and no `reasons`, since this route has no `confirm`.
 
 All port fields (`sync.peerOscPort` included) are validated as integers in 1–65535; enabling the
 mirror requires a host and a valid port. With the bridge on, `bridgeOscPort` and `bridgeNativePort` must
@@ -325,6 +326,28 @@ side, or firewall the console; otherwise the bridge is a convenience, not a guar
 ### Patch sheet (PDF)
 
 `wing_patch_pdf` (tool) and the dashboard's "Patch PDF" button (`GET /api/plugins/wing/io/patch.pdf?naming=`) render the stage patch from the live console and `boxMap`: an overview page, then one page per box listing its inputs and outputs (stereo pairs and L/R bus outputs are merged). `naming` picks the labels: `io` the input's/output's own name, `channel` (default) the channel's name first then the input's then the output's, `full` input + channel(s) + output. Only table rendering exists so far.
+
+## HTTP status codes
+
+Every route of the HTTP API (`/api/...`: the gateway's own and the plugin's dashboard routes)
+answers an error with the same status for the same kind of failure, the body being
+`{ "error": "..." }` plus what the status lists:
+
+| Status | When | Body adds |
+| --- | --- | --- |
+| 400 | The request cannot be read as what the route takes: not JSON, a body or path parameter of the wrong shape, a required field missing. | |
+| 401 | No valid token or session. | |
+| 403 | Show mode asks the operator first: send the same request again with `"confirm": true` once agreed. On a route that has no `confirm` (the whole-config PUT, a real `POST .../sync/now` aside), show mode's refusal, without `reasons`. | `reasons: string[]` (confirmable only) |
+| 404 | The thing named does not exist (a plugin, a preset, a passkey). | |
+| 409 | A conflict: a setting changed since it was read (`PATCH .../config`). | `code: "config_conflict"`, `conflicts` |
+| 413 | Too large: a body over the limit, a config that would grow past what a save takes. | |
+| 422 | The request is well-formed but a value is refused (out of range, not a host, an unknown profile, console B the same as console A...), each issue named. | |
+| 502 | The console could not be reached, or did not answer in time. | |
+| 503 | The plugin is stopping. | |
+| 500 | The server's own failure (a file it could not write, a bug): a generic message, the error itself in the server's log. | `code` when the route names the case (`sync_off_not_saved`) |
+
+The dashboard reads them so: a 422 on the Config tab's Save is shown under the settings it names; a
+403 with `reasons` is asked as a question; a 409 opens the conflict note; anything else is said as it is.
 
 ## Secrets
 

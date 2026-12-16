@@ -3,7 +3,7 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
-import { WingUnavailableError, WingValueError } from "../wing-errors.js";
+import { WingValueError } from "../wing-errors.js";
 import {
   getUsbPlayerState,
   runUsbPlayAction,
@@ -45,10 +45,6 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     try {
       res.json(await getUsbPlayerState(ctx));
     } catch (err) {
-      if (err instanceof WingUnavailableError) {
-        res.status(504).json({ error: err.message });
-        return;
-      }
       res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
     }
   });
@@ -86,7 +82,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
   router.post("/media/repeat", express.json(), async (req: Request, res: Response) => {
     const { on } = (req.body ?? {}) as { on?: unknown };
     if (typeof on !== "boolean") {
-      res.status(422).json({ error: "expected { on: boolean }" });
+      res.status(400).json({ error: "expected { on: boolean }" });
       return;
     }
     try {

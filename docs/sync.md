@@ -123,10 +123,13 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
 | `wing_sync_strip_set` | via `PUT .../sync/config` | per-strip override |
 | `wing_sync_now` | `POST /api/plugins/wing/sync/now` | initial sync / diff |
 
-Route statuses: `GET .../sync` answers `{ config, status }` (`502` if it cannot be read). `400` for a body
-that does not fit; `403` when show mode needs `confirm: true` (see below; `PUT .../sync/config` adds
-`reasons: string[]`); `422` for a value `POST .../sync/now` refuses; `500` for any other failure of
-`PUT .../sync/config`, `502` for any other failure of `POST .../sync/now`.
+Route statuses (the same rules as every route, see [configuration.md](configuration.md#http-status-codes)):
+`GET .../sync` answers `{ config, status }` (`502` if it cannot be read). `400` for a body that does
+not fit (not a JSON object, a setting missing); `422` for a value refused (an invalid setting, console
+B being console A, the whole settings turning sync off with other changes); `403` when show mode needs
+`confirm: true` (see below; `PUT .../sync/config` adds `reasons: string[]`); `500` for any other
+failure of `PUT .../sync/config`, `502` for any other failure of `POST .../sync/now` (the console); an
+unexpected error is `500` with a generic message.
 
 The tools and the route do not take the same shape:
 
@@ -141,7 +144,7 @@ The tools and the route do not take the same shape:
   off the settings in force when it applies, as they are, the peer, the scopes and the strips kept,
   an ON saved after it was sent included (the answer is the settings saved, off). The whole
   settings with `"enabled": false` while sync is on are the same OFF when that is all they change;
-  when they change anything else they are refused with `400`, nothing saved, sync left on (see
+  when they change anything else they are refused with `422`, nothing saved, sync left on (see
   [Show mode](#show-mode) for why): send `{ "enabled": false }` alone to turn sync off, and the
   settings without `enabled` to change them. With `confirm: true` (what an older Sync tab's OFF
   button sends: the whole settings it last read, turned off), `"enabled": false` is the OFF while
@@ -234,7 +237,7 @@ with `confirm: true`) and `wing_sync_configure` with `enabled: false` are an OFF
 when they arrive: an ON saved meanwhile (another client, a tool, the plugin config) is turned off
 too, and the other fields given to the tool are not saved. The whole settings with `enabled: false`
 are an OFF only while sync is on as they arrive, and only when that is all they change. With other
-changes they are refused (`400`), nothing saved: they may be a copy of the settings made before sync
+changes they are refused (`422`), nothing saved: they may be a copy of the settings made before sync
 was turned on, a page's Save made while sync was off arriving after an ON was confirmed and saved
 elsewhere, and turning sync off would cancel that ON and answer "saved"; saving the rest would move
 console B back where it was, under the devices routed to it, or drop a strip saved meanwhile.
@@ -273,7 +276,7 @@ landed first) says so.
 - a body **without** `sync` keeps the current sync settings (and an invalid stored section as it
   was): a client that does not know about sync cannot delete them;
 - while show mode is on (before or after the save), a `sync` section that would need `confirm` on
-  the sync route (above) is refused with `400` and a message pointing to `PUT .../sync/config`:
+  the sync route (above) is refused with `403` (no `reasons`) and a message pointing to `PUT .../sync/config`:
   this route has no `confirm`. Narrowing still works here;
 - changing console A's `host` or `oscPort` while sync is on is a show-mode reason too (`console A host
   changed`, `console A OSC port changed (2223 -> 2224)`):

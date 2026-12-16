@@ -384,7 +384,7 @@ describe("show mode gate registry", () => {
     });
   });
 
-  it("keeps the two refusals apart: confirmable (403, send again with confirm) and generic-route (400), siblings under WingValueError", () => {
+  it("keeps the two refusals apart: confirmable (403, send again with confirm) and generic-route (403 without reasons), siblings under WingValueError", () => {
     const confirmable = [new WingSyncConfirmRequiredError(["r"]), new WingConfigChangedMeanwhileError(["r"])];
     const generic = [new WingSyncShowModeGateError(["r"]), new WingBridgeShowModeGateError(["r"])];
     for (const err of confirmable) {

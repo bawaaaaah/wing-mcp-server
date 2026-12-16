@@ -224,10 +224,10 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
-    it("checks a box map as the PUT does: an unsound one is a 400, not a 500", async () => {
+    it("checks a box map as the PUT does: an unsound one is a 422, not a 500", async () => {
       await withPlugin({}, async ({ plugin, writes }) => {
         const bad = await rejection(plugin.patchConfig([{ path: ["boxMap"], value: { A: [{ range: [40, 60], device: "DL16" }] } }]));
-        expect((bad as ConfigPatchError).status).to.equal(400);
+        expect((bad as ConfigPatchError).status).to.equal(422);
         for (const [path, value] of [
           [["boxMap"], "x"],
           [["boxMap"], [1]],
@@ -235,7 +235,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
           [["boxPresets"], {}],
           [["boxMap", "A"], []],
         ] as [string[], unknown][]) {
-          expect((await rejection(plugin.patchConfig([{ path, value }])) as ConfigPatchError).status, path.join(".")).to.equal(400);
+          expect((await rejection(plugin.patchConfig([{ path, value }])) as ConfigPatchError).status, path.join(".")).to.equal(422);
         }
         expect(writes()).to.equal(0);
       });
@@ -244,7 +244,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
 
   // Review of 151fefc..e919178: `expect` and `value` went through normalizeBoxMap before any
   // check, so a malformed one was a 500 with the TypeError's own words.
-  describe("the box map and presets: malformed input is a 400 or a conflict, never a 500", () => {
+  describe("the box map and presets: malformed input is a 422 or a conflict, never a 500", () => {
     const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
 
     const status = async (plugin: WingPlugin, edits: Parameters<WingPlugin["patchConfig"]>[0]): Promise<number | string> => {
@@ -254,12 +254,12 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       return (err as ConfigPatchError).status;
     };
 
-    it("a value the input schema refuses (not boxes, a device over 60 characters, over 64 boxes in a group) is a 400", async () => {
+    it("a value the input schema refuses (not boxes, a device over 60 characters, over 64 boxes in a group) is a 422", async () => {
       await withPlugin({ boxMap: MAP }, async ({ plugin, writes }) => {
         const many = Array.from({ length: 65 }, (_, i) => ({ range: [1, 1], device: `D${i}` }));
         for (const value of [{ A: 7 }, { A: [null] }, { A: [{ range: [1, 8], device: "x".repeat(61) }] }, { A: many }]) {
-          expect(await status(plugin, [{ path: ["boxMap"], value, expect: {} }]), JSON.stringify(value).slice(0, 60)).to.equal(400);
-          expect(await status(plugin, [{ path: ["boxPresets", "P"], value, expect: null }]), JSON.stringify(value).slice(0, 60)).to.equal(400);
+          expect(await status(plugin, [{ path: ["boxMap"], value, expect: {} }]), JSON.stringify(value).slice(0, 60)).to.equal(422);
+          expect(await status(plugin, [{ path: ["boxPresets", "P"], value, expect: null }]), JSON.stringify(value).slice(0, 60)).to.equal(422);
         }
         expect(writes()).to.equal(0);
       });
@@ -275,11 +275,11 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
-    it("a group named __proto__ is refused by name (400), not dropped", async () => {
+    it("a group named __proto__ is refused by name (422), not dropped", async () => {
       await withPlugin({}, async ({ plugin, writes }) => {
         const value = JSON.parse('{"__proto__":[{"range":[1,8],"device":"DL16"}],"A":[{"range":[1,8],"device":"DL16"}]}') as unknown;
         const err = await rejection(plugin.patchConfig([{ path: ["boxMap"], value }]));
-        expect((err as ConfigPatchError).status).to.equal(400);
+        expect((err as ConfigPatchError).status).to.equal(422);
         expect((err as Error).message).to.match(/__proto__/);
         expect(writes()).to.equal(0);
       });
@@ -302,7 +302,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       const presets = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`P${i}`, {}]));
       await withPlugin({ boxPresets: presets }, async ({ plugin }) => {
         const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", "One more"], value: MAP }]));
-        expect((err as ConfigPatchError).status).to.equal(400);
+        expect((err as ConfigPatchError).status).to.equal(422);
         expect((err as Error).message).to.match(/64/);
         // Replacing one of them is no new preset.
         await plugin.patchConfig([{ path: ["boxPresets", "P3"], value: MAP }]);
@@ -349,7 +349,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["prototype"]);
         for (const name of ["__proto__", " ", "\t "]) {
           const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", name], value: MAP }]));
-          expect((err as ConfigPatchError).status, JSON.stringify(name)).to.equal(400);
+          expect((err as ConfigPatchError).status, JSON.stringify(name)).to.equal(422);
           expect((err as Error).message, JSON.stringify(name)).to.match(name === "__proto__" ? /__proto__/ : /name/);
         }
         // The last one deleted: no empty boxPresets left behind.
@@ -359,11 +359,11 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
     // Review of e919178..5d5afe7: "A" and " A " were two presets, and a name of 61 to 64
     // characters got the stored schema's "Invalid key in record".
-    it("a preset's name is at most 60 characters with no whitespace around it, said plainly (400); a stored one can still be deleted", async () => {
+    it("a preset's name is at most 60 characters with no whitespace around it, said plainly (422); a stored one can still be deleted", async () => {
       await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk, writes }) => {
         for (const name of [" A", "A ", "x".repeat(61), "x".repeat(64)]) {
           const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", name], value: MAP, expect: null }]));
-          expect((err as ConfigPatchError).status, JSON.stringify(name)).to.equal(400);
+          expect((err as ConfigPatchError).status, JSON.stringify(name)).to.equal(422);
           expect((err as Error).message, JSON.stringify(name)).to.match(name.length > 60 ? /at most 60 characters/ : /whitespace/);
           expect((err as Error).message).to.not.match(/Invalid key/);
         }
@@ -491,7 +491,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     it("a new name that reads as a stored one's (\"A\" next to \" A \") is refused by either route; renamed, it is saved", async () => {
       await withPlugin({ boxPresets: { " A ": MAP } }, async ({ plugin, disk }) => {
         const patched = await rejection(plugin.patchConfig([{ path: ["boxPresets", "A"], value: OTHER, expect: null }]));
-        expect((patched as ConfigPatchError).status).to.equal(400);
+        expect((patched as ConfigPatchError).status).to.equal(422);
         expect((patched as Error).message).to.match(/may not read as another's: "A" and " A "/);
         const put = await rejection(plugin.setConfig({ ...disk(), boxPresets: { " A ": MAP, A: OTHER } }));
         expect((put as Error).message).to.match(/may not read as another's: "A" and " A "/);
@@ -579,22 +579,22 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
-  it("says why it refused, as a status the client can act on: 400, 503, 500", async () => {
+  it("says why it refused, as a status the client can act on: 422, 503, 500", async () => {
     await withPlugin({}, async ({ plugin }) => {
       const status = async (edits: Parameters<WingPlugin["patchConfig"]>[0]) => {
         const err = await rejection(plugin.patchConfig(edits));
         expect(err, JSON.stringify(edits)).to.be.instanceOf(ConfigPatchError);
         return [(err as ConfigPatchError).status, (err as Error).message] as const;
       };
-      // A validation failure: 400, its issues spelled out (not a ZodError's JSON).
+      // A validation failure: 422, its issues spelled out (not a ZodError's JSON).
       const [invalid, said] = await status([{ path: ["oscMirrorPort"], value: 1.5 }]);
-      expect(invalid).to.equal(400);
+      expect(invalid).to.equal(422);
       expect(said).to.match(/^oscMirrorPort: /).and.not.match(/[[{]\s*"/);
       // host has no default: null is refused, by name.
       const [noDefault, hostSaid] = await status([{ path: ["host"], value: null }]);
-      expect(noDefault).to.equal(400);
+      expect(noDefault).to.equal(422);
       expect(hostSaid).to.match(/host has no default/);
-      expect((await status([{ path: ["nope"], value: 1 }]))[0]).to.equal(400);
+      expect((await status([{ path: ["nope"], value: 1 }]))[0]).to.equal(422);
     });
     // The config could not be written: 500.
     await withPlugin({}, async ({ plugin }) => {

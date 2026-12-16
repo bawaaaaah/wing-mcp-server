@@ -117,7 +117,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     );
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(504).json({ error: "Timed out reading group membership from the console." });
+      res.status(502).json({ error: "Timed out reading group membership from the console." });
       return;
     }
     const dca: Record<string, { type: string; index: number }[]> = {};

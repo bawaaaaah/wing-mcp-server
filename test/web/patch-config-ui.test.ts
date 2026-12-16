@@ -154,7 +154,7 @@ describe("Patch tab (UI review)", () => {
 describe("Config tab (UI review)", () => {
   const FIELDS = ["host", "meterUdpPort", "oscPort"];
   const label = (key: string) => ({ host: "Console IP address", meterUdpPort: "Meter UDP port" })[key] ?? key;
-  const refused = { state: "error" as const, conflict: false, httpStatus: 400, message: "meterUdpPort: meterUdpPort must be between 1 and 65535; host: not a host name" };
+  const refused = { state: "error" as const, conflict: false, httpStatus: 422, message: "meterUdpPort: meterUdpPort must be between 1 and 65535; host: not a host name" };
 
   // U4: correcting one field cleared every field's refusal (and aria-invalid), the others still wrong.
   it("a corrected setting's refusal goes; the others' stay, under their fields and in the bar", () => {

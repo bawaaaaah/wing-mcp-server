@@ -6,6 +6,7 @@ import { expect } from "chai";
 import express from "express";
 import type { Server } from "node:http";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
+import { INTERNAL_ERROR_MESSAGE } from "../../../src/plugins/wing/http-routes/shared.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingSyncOffNotSavedError, WingUnavailableError } from "../../../src/plugins/wing/wing-errors.js";
@@ -324,14 +325,15 @@ describe("wing sync routes", () => {
     expect(without.body.status.strips[0]?.outOfSync).to.equal(undefined);
   });
 
-  it("PUT /sync/config validates with the schema and answers 400 with the message", async () => {
+  // The status harmonisation: a value refused is 422 (400 is a body that is not the whole settings).
+  it("PUT /sync/config validates with the schema and answers 422 with the message", async () => {
     await start(false);
     const bad = await send("PUT", "/sync/config", syncBody({ peerHost: "  " }));
-    expect(bad.status).to.equal(400);
+    expect(bad.status).to.equal(422);
     expect(bad.body.error).to.match(/peerHost/);
     for (const peerOscPort of [99999, 0, -1]) {
       const badPort = await send("PUT", "/sync/config", syncBody({ peerOscPort }));
-      expect(badPort.status).to.equal(400);
+      expect(badPort.status).to.equal(422);
       expect(badPort.body.error).to.include("peerOscPort must be an integer between 1 and 65535");
     }
     const ok = await send("PUT", "/sync/config", syncBody());
@@ -355,17 +357,17 @@ describe("wing sync routes", () => {
     expect((await send("PUT", "/sync/config", syncBody({ strips: [] }))).status).to.equal(200);
     expect((await send("PUT", "/sync/config", syncBody({ scopes: ["eq", "fader"] }))).status).to.equal(403);
     // Validation comes first.
-    expect((await send("PUT", "/sync/config", syncBody({ peerHost: "127.0.0.1" }))).status).to.equal(400);
-    expect((await send("PUT", "/sync/config", syncBody({ scopes: [] }))).status).to.equal(400);
+    expect((await send("PUT", "/sync/config", syncBody({ peerHost: "127.0.0.1" }))).status).to.equal(422);
+    expect((await send("PUT", "/sync/config", syncBody({ scopes: [] }))).status).to.equal(422);
   });
 
-  it("PUT /sync/config with sync off: invalid settings (two strips fed into one strip of B, with syncAll) are refused with 400, nothing saved", async () => {
+  it("PUT /sync/config with sync off: invalid settings (two strips fed into one strip of B, with syncAll) are refused with 422, nothing saved", async () => {
     await start(false);
     expect((await send("PUT", "/sync/config", syncBody({ enabled: false }))).status).to.equal(200);
     const saved = rig.config().sync;
     const strips = [1, 2].map((a) => ({ kind: "ch", a, b: 3, direction: "inherit", scopes: "inherit" }));
     const bad = await send("PUT", "/sync/config", syncBody({ enabled: false, syncAll: true, strips }));
-    expect([bad.status, bad.body.error]).to.deep.equal([400, "strips.1.b: ch 3 on console B is listed twice."]);
+    expect([bad.status, bad.body.error]).to.deep.equal([422, "strips.1.b: ch 3 on console B is listed twice."]);
     expect(rig.config().sync, "nothing saved").to.deep.equal(saved);
   });
 
@@ -434,11 +436,11 @@ describe("wing sync routes", () => {
     }
   });
 
-  it("PUT /sync/config: the whole settings turning sync off are the OFF when that is all they change, refused with 400 when they change anything else", async () => {
+  it("PUT /sync/config: the whole settings turning sync off are the OFF when that is all they change, refused with 422 when they change anything else", async () => {
     await start(false);
     expect((await send("PUT", "/sync/config", syncBody())).status).to.equal(200);
     const mixed = await send("PUT", "/sync/config", syncBody({ enabled: false, syncAll: true }));
-    expect(mixed.status).to.equal(400);
+    expect(mixed.status).to.equal(422);
     expect(mixed.body.error).to.equal(
       "enabled: false with other changes (syncAll): refused, as these may be settings copied before sync was turned on. " +
         'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
@@ -478,7 +480,7 @@ describe("wing sync routes", () => {
     ]);
   });
 
-  it("PUT /sync/config: an OFF in force but not saved answers 500 with code sync_off_not_saved; another failure with no code", async () => {
+  it("PUT /sync/config: an OFF in force but not saved answers 500 with code sync_off_not_saved; another failure with no code, and a generic message", async () => {
     await start(false);
     expect((await send("PUT", "/sync/config", syncBody())).status).to.equal(200);
     (rig.ctx as { turnSyncOff: unknown }).turnSyncOff = async () => {
@@ -490,7 +492,8 @@ describe("wing sync routes", () => {
       throw new Error("disk full");
     };
     const other = await send("PUT", "/sync/config", { enabled: false });
-    expect([other.status, other.body]).to.deep.equal([500, { error: "disk full" }]);
+    // Not a WingError: the server's own failure, its words kept for the log (the status harmonisation).
+    expect([other.status, other.body]).to.deep.equal([500, { error: INTERNAL_ERROR_MESSAGE }]);
   });
 
   it("a WingError's code is a plain property: one its thrower sets is answered too; none by default", async () => {
@@ -506,13 +509,13 @@ describe("wing sync routes", () => {
     expect({ ...new WingSyncOffNotSavedError("disk full") }).to.include({ code: "sync_off_not_saved" });
   });
 
-  it("PUT /sync/config answers 400 with the issues when the plugin config refuses the change", async () => {
+  it("PUT /sync/config answers 422 with the issues when the plugin config refuses the change", async () => {
     await start(false);
     (rig.ctx as { updateConfig: unknown }).updateConfig = async () => {
       throw new z.ZodError([{ code: "custom", path: ["sync", "peerHost"], message: "refused by the whole config", input: undefined }]);
     };
     const res = await send("PUT", "/sync/config", syncBody());
-    expect(res.status).to.equal(400);
+    expect(res.status).to.equal(422);
     expect(res.body.error).to.equal("sync.peerHost: refused by the whole config");
   });
 
