@@ -130,6 +130,12 @@ export default tseslint.config(
       ],
       complexity: "off",
       "constructor-super": "error",
+      // Braces on every control statement (if / else / for / while / do), one statement per line,
+      // and `} else {` on the closing brace's line: a body can never be added beside a braceless
+      // `if` by mistake, and each statement gets its own line in diffs and coverage reports.
+      curly: ["error", "all"],
+      "@stylistic/brace-style": ["error", "1tbs", { allowSingleLine: false }],
+      "@stylistic/max-statements-per-line": ["error", { max: 1 }],
       "dot-notation": "off",
       eqeqeq: ["error", "smart"],
       "guard-for-in": "off",
