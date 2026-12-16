@@ -1,10 +1,27 @@
 import type { JSX } from "react";
 import { Link } from "react-router-dom";
 import { useMediaState, usePlayAction, useStepScene, useWingScenes, type WingPlayAction } from "../api/queries.js";
+import { ApiError } from "../api/api-error.js";
 import { useConfirmSceneRecall } from "./ConfirmDialog.js";
 
 /** What a card says while the console does not answer: its last state is not known, not "none". */
 export const CONSOLE_UNKNOWN = "Unknown (console not answering)";
+
+/**
+ * Why a card's state is unknown, from the error its read failed with. Only the server saying the
+ * console did not answer (502, 504) blames the console; a sign-in refused, a server failure or the
+ * server itself out of reach each say what they are.
+ */
+export function unknownText(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.status === 502 || err.status === 504) return CONSOLE_UNKNOWN;
+    if (err.status === 401) return "Unknown (sign in again)";
+    if (err.status === 403) return "Unknown (not allowed for this sign-in)";
+    if (err.status === 503) return "Unknown (the server is restarting)";
+    return "Unknown (server error)";
+  }
+  return "Unknown (server not reachable)";
+}
 
 /**
  * What matters during a service, at a glance: the active scene, the USB player and the recorder,
@@ -26,10 +43,12 @@ export function ConsoleSummary(): JSX.Element {
     const label = neighbour ? `scene ${neighbour.index} “${neighbour.name}”` : direction === "prev" ? "the previous scene" : "the next scene";
     if (await confirmRecall(label)) stepScene.mutate(direction);
   }
-  // A query in error (the console not answering): what was read before may be stale, so nothing of it
+  // A query in error (the console not answering, or another failure, said as such): what was read before may be stale, so nothing of it
   // is shown as the console's state. "No show loaded" or "Not recording" there would be a guess.
   const scenesUnknown = scenes.isError;
   const mediaUnknown = media.isError;
+  const scenesUnknownText = unknownText(scenes.error);
+  const mediaUnknownText = unknownText(media.error);
   const play = mediaUnknown ? undefined : media.data?.play;
   const rec = mediaUnknown ? undefined : media.data?.rec;
   const playing = play?.state === "PLAY";
@@ -41,13 +60,13 @@ export function ConsoleSummary(): JSX.Element {
         <span className="stat__label">Scene</span>
         <span className="stat__value">{scenesUnknown ? "—" : current?.name || (scenes.isLoading ? "…" : "—")}</span>
         <span className="stat__hint">
-          {scenesUnknown ? CONSOLE_UNKNOWN : scenes.isLoading ? "…" : current?.show ? `Show: ${current.show}` : "No show loaded"}
+          {scenesUnknown ? scenesUnknownText : scenes.isLoading ? "…" : current?.show ? `Show: ${current.show}` : "No show loaded"}
         </span>
         <div className="stat__actions">
-          <button type="button" disabled={stepScene.isPending || !scenes.data} onClick={() => void step("prev")}>
+          <button type="button" disabled={stepScene.isPending || !scenes.data || scenesUnknown} onClick={() => void step("prev")}>
             ← Prev
           </button>
-          <button type="button" disabled={stepScene.isPending || !scenes.data} onClick={() => void step("next")}>
+          <button type="button" disabled={stepScene.isPending || !scenes.data || scenesUnknown} onClick={() => void step("next")}>
             Next →
           </button>
           <Link to="/wing?tab=scenes" className="stat__link">
@@ -68,7 +87,7 @@ export function ConsoleSummary(): JSX.Element {
           )}
         </span>
         <span className="stat__hint" title={play?.file}>
-          {mediaUnknown ? CONSOLE_UNKNOWN : media.isLoading ? "…" : play?.song || play?.file || "No track"}
+          {mediaUnknown ? mediaUnknownText : media.isLoading ? "…" : play?.song || play?.file || "No track"}
         </span>
         <div className="stat__actions">
           <button
@@ -94,7 +113,7 @@ export function ConsoleSummary(): JSX.Element {
         </span>
         <span className="stat__hint">
           {mediaUnknown
-            ? CONSOLE_UNKNOWN
+            ? mediaUnknownText
             : media.isLoading
               ? "…"
               : recording

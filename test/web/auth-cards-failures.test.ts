@@ -65,6 +65,11 @@ describe("OAuth clients and passkeys: failures say what failed", function () {
     mounted = card;
     const table = card.container.querySelectorAll("table")[0] as FakeElement;
     expect(table.getAttribute("class")).to.include("oauth-clients");
+    // Its display changed on a phone, every level keeps its table role: rowgroups included.
+    expect(table.getAttribute("role")).to.equal("table");
+    expect(["thead", "tbody"].map((tag) => card.container.querySelectorAll(tag)[0]?.getAttribute("role"))).to.deep.equal(["rowgroup", "rowgroup"]);
+    expect(card.container.querySelectorAll("tr").every((row) => row.getAttribute("role") === "row")).to.equal(true);
+    expect(card.container.querySelectorAll("td").every((cell) => cell.getAttribute("role") === "cell")).to.equal(true);
     const cells = card.container.querySelectorAll("td");
     expect(cells[0]?.getAttribute("class")).to.equal("oauth-clients__name");
     expect(cells.map((c) => c.getAttribute("data-label"))).to.deep.equal([null, "Redirects to", "Registered", "Active grants", "Last token", null]);

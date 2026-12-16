@@ -360,6 +360,11 @@ export function ToolsPage(): JSX.Element {
 
       {isDirty && (
         <div className="save-bar" role="region" aria-label="Unsaved changes">
+          {/* Mounted with the bar (a live region present before it fills): a failed Save is read out with
+              its reason, where the operator pressed it; the reason itself sits at the top of the page. */}
+          <span className="visually-hidden" role="alert" id="tools-save-announce">
+            {mutation.isError && !mutation.isPending ? `Not saved. ${toolsSaveErrorText(mutation.error)}` : ""}
+          </span>
           <span>
             {/* A failed save is said here too, where Save was pressed: its reason sits at the top of the page. */}
             {mutation.isError && !mutation.isPending && (

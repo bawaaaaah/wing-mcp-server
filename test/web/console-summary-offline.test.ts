@@ -53,4 +53,44 @@ describe("Overview console cards while the console does not answer", function ()
     });
     expect(hints(m)).to.deep.equal(["Unknown (console not answering)", "Unknown (console not answering)", "Unknown (console not answering)"]);
   });
+
+  // Review of 827e518..3087362: every failure said "console not answering", a sign-in refused or a
+  // server bug included, and Prev/Next stayed live over a scene list that was no longer known.
+  for (const [status, said] of [
+    [401, "Unknown (sign in again)"],
+    [403, "Unknown (not allowed for this sign-in)"],
+    [500, "Unknown (server error)"],
+    [503, "Unknown (the server is restarting)"],
+  ] as const) {
+    it(`a ${status} says what it is, not that the console is not answering`, async () => {
+      const { ConsoleSummary } = await loadDashboard<{ ConsoleSummary: unknown }>("components/ConsoleSummary.js");
+      mounted = await mountPage(ConsoleSummary, {}, { answer: () => ({ status, body: { error: "refused" } }) });
+      await settle(mounted, 600);
+      expect(hints(mounted)).to.deep.equal([said, said, said]);
+    });
+  }
+
+  it("Prev and Next are disabled while the scene list is stale (its refetch failed)", async () => {
+    const { ConsoleSummary } = await loadDashboard<{ ConsoleSummary: unknown }>("components/ConsoleSummary.js");
+    let online = true;
+    const m = await mountPage(ConsoleSummary, {}, {
+      seed: [
+        [["wing-scenes"], { current: { index: 1, name: "Opening", show: "" }, scenes: [{ index: 0, name: "Pre" }, { index: 1, name: "Opening" }, { index: 2, name: "Next" }] }],
+        [["wing-media"], MEDIA],
+      ],
+      answer: () => (online ? undefined : { status: 502, body: { error: "The console did not answer." } }),
+    });
+    mounted = m;
+    const button = (label: string) => m.container.querySelectorAll("button").find((e) => (e.textContent ?? "").includes(label));
+    expect(button("Prev")?.hasAttribute("disabled")).to.equal(false);
+    online = false;
+    type Client = { refetchQueries: (f: object) => Promise<unknown> };
+    await m.act(async () => {
+      await (m.client as unknown as Client).refetchQueries({}).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(button("Prev")?.hasAttribute("disabled")).to.equal(true);
+    expect(button("Next")?.hasAttribute("disabled")).to.equal(true);
+  });
 });
+

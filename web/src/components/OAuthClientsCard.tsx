@@ -58,7 +58,7 @@ export function OAuthClientsCard(): JSX.Element {
               the table scrolled sideways with the name column off-screen. The roles keep it a table to
               screen readers once its display is no longer one. */}
           <table className="plugin-table oauth-clients" role="table">
-            <thead>
+            <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader">Client</th>
                 <th role="columnheader">Redirects to</th>
@@ -70,7 +70,7 @@ export function OAuthClientsCard(): JSX.Element {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {clientsQuery.data.clients.map((client) => (
                 <tr key={client.clientId} role="row">
                   <td role="cell" className="oauth-clients__name">

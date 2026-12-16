@@ -98,6 +98,12 @@ describe("Bridge tab at rest", () => {
     expect(html).to.not.match(/EADDRINUSE/);
   });
 
+  it("says the discovery responder's failure as an alert, as the two port errors are", async () => {
+    const said = "The discovery responder (UDP) could not listen: port 2222 is already in use.";
+    const html = await render(serverStatus((s) => ({ ...s, enabled: true, native: { ...s.native, enabled: true }, listenErrors: { osc: null, native: null, discovery: said } })));
+    expect(html).to.include(`<p class="error" role="alert">${said}</p>`);
+  });
+
   it("shows nothing once the server clears the failure (listener started, turned off)", async () => {
     const html = await render(serverStatus((s) => ({ ...s, enabled: true, native: { ...s.native, enabled: true }, listenErrors: { osc: null, native: null, discovery: null } })));
     expect(html).to.not.include("bridge-native-port-error");

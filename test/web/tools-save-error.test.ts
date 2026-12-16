@@ -46,9 +46,15 @@ describe("Tools page: a Save that fails is said in the Save bar", function () {
     await m.click(m.byText("Read only").find((e) => e.tagName === "BUTTON") as FakeElement);
     const bar = () => m.container.querySelectorAll("*").find((e) => e.getAttribute("aria-label") === "Unsaved changes");
     expect(bar()?.textContent).to.not.include("Not saved.");
+    // The live region is there before the Save fails (one added with its text is not read out).
+    const region = m.container.querySelectorAll("*").find((e) => e.id === "tools-save-announce") as FakeElement;
+    expect(region?.getAttribute("role")).to.equal("alert");
+    expect(region.textContent).to.equal("");
     await m.click(m.byText("Save").find((e) => e.tagName === "BUTTON") as FakeElement, 50);
     expect(m.requests.some((r) => r.method === "PUT")).to.equal(true);
     expect(bar()?.textContent).to.include("Not saved.");
+    expect(region.isConnected, "the same region").to.equal(true);
+    expect(region.textContent).to.equal("Not saved. Could not save the tool selection: The tool selection file could not be written.");
     const show = m.byText("Show what went wrong").find((e) => e.tagName === "BUTTON") as FakeElement;
     expect(show, "the bar's button").to.not.equal(undefined);
     expect(show.getAttribute("aria-controls")).to.equal("tools-save-error");

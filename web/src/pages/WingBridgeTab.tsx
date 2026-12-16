@@ -706,7 +706,11 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
           {nativePortError}
         </p>
       )}
-      {status.listenErrors?.discovery && <p className="error">{status.listenErrors.discovery}</p>}
+      {status.listenErrors?.discovery && (
+        <p className="error" role="alert">
+          {status.listenErrors.discovery}
+        </p>
+      )}
       {configure.isError && refusedPortField(configure.error) !== "native" && <p className="error">{friendlyError(configure.error)}</p>}
       {status.enabled && status.native.enabled && (
         <dl className="kv-list">
