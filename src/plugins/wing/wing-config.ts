@@ -771,21 +771,43 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   };
 }
 
-/** This server's own HTTP/MCP port (TCP), once it serves HTTP: the native bridge may not take it. */
-let serverHttpPort: number | null = null;
+/**
+ * Where this server's own HTTP/MCP endpoint listens (TCP), handed to the plugin by whoever starts it
+ * (index.ts, when HTTP is served; null: stdio only, or a test). `host` is its bind address, "" for every
+ * interface (MCP_BIND_HOST unset).
+ */
+export interface HttpListen {
+  port: number;
+  host: string;
+}
 
-/** Sets the port the gateway listens on (index.ts, when HTTP is served); null: none (stdio only, tests). */
-export function setServerHttpPort(port: number | null): void {
-  serverHttpPort = port;
+/** An address a listener binds, as compared: "*" for every interface, "loopback" for this machine's loopback names. */
+function bindScope(address: string): string {
+  const name = resolverSpelling(address);
+  if (name === "" || name === "0.0.0.0" || name === "::") return "*";
+  return LOCAL_HOSTS.has(name) ? "loopback" : name;
+}
+
+/** Whether two listeners on one TCP port would meet: either binds every interface, or both bind the same address. */
+function bindsOverlap(a: string, b: string): boolean {
+  const x = bindScope(a);
+  const y = bindScope(b);
+  return x === "*" || y === "*" || x === y;
 }
 
 /**
- * The native bridge (TCP) on this server's own HTTP/MCP port: it could never listen (EADDRINUSE), and
- * the save would look accepted. The message names the setting, as a schema issue does; null when fine.
+ * The native bridge (TCP) on this server's own HTTP/MCP port and an interface it listens on: it could
+ * never listen (EADDRINUSE) once HTTP is up, and at startup (the plugins start before the HTTP server
+ * listens) it would take the port from the dashboard. Distinct interfaces (bridgeBindAddress and the
+ * HTTP bind host) are fine. The message names the setting, as a schema issue does; null when fine.
  */
-export function bridgeHttpPortClash(config: Pick<WingConfig, "bridgeEnabled" | "bridgeNative" | "bridgeNativePort">): string | null {
-  if (serverHttpPort === null || !config.bridgeEnabled || !config.bridgeNative || config.bridgeNativePort !== serverHttpPort) return null;
-  return `bridgeNativePort: port ${serverHttpPort} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
+export function bridgeHttpPortClash(
+  config: Pick<WingConfig, "bridgeEnabled" | "bridgeNative" | "bridgeNativePort" | "bridgeBindAddress">,
+  http: HttpListen | null,
+): string | null {
+  if (!http || !config.bridgeEnabled || !config.bridgeNative || config.bridgeNativePort !== http.port) return null;
+  if (!bindsOverlap(config.bridgeBindAddress, http.host)) return null;
+  return `bridgeNativePort: port ${http.port} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
 }
 
 /**

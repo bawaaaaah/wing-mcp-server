@@ -1,3 +1,5 @@
+import dgram from "node:dgram";
+import net from "node:net";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
@@ -21,7 +23,7 @@ import {
 } from "./wing-bridge-route.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
-import { BRIDGE_CONSOLES, bridgeHttpPortClash, BridgeProfileSchema, emptyBridgeSafes, WingConfigSchema, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
+import { BRIDGE_CONSOLES, bridgeHttpPortClash, BridgeProfileSchema, emptyBridgeSafes, WingConfigSchema, type BridgeConsole, type BridgeProfile, type BridgeSafes, type HttpListen, type WingConfig } from "./wing-config.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { errorMessage, exhaustive, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
@@ -65,6 +67,11 @@ export interface BridgeSettings {
   peerHost?: string;
   peerOscPort?: number;
   peerNativePort?: number;
+  /**
+   * Why the native listener must not bind (it is this server's own HTTP port, see bridgeHttpPortClash):
+   * reported as its listen error, the port never taken. Absent or null: it binds.
+   */
+  nativeRefusal?: string | null;
 }
 
 /** One console as the bridge sees it: where it is, and what of the bridge is on it. */
@@ -127,7 +134,9 @@ export interface BridgeStatus {
    * when it listens or is off. Cleared when it starts, is turned off, or its settings change.
    */
   listenErrors: BridgeListenErrors;
-  /** The last other failure (console B's meters); cleared when the bridge's settings change. */
+  /** listenErrors in one line (WingBridge.listenErrorSummary), for a reader that shows one: null when every listener that should listen does. */
+  listenError: string | null;
+  /** The last other failure (console B's meters, a console's subscription); cleared when the consoles move. */
   lastError: string | null;
 }
 
@@ -143,16 +152,40 @@ export interface BridgeListenErrors {
  * (which names the address) after it.
  */
 export function listenFailure(what: string, port: number, err: unknown): string {
+  return `The ${what} could not listen: ${listenFailureReason(port, err)}.`;
+}
+
+/** listenFailure's reason alone (a dry run says it as "would not listen"). */
+function listenFailureReason(port: number, err: unknown): string {
   const code = (err as NodeJS.ErrnoException | null)?.code;
-  const reason =
+  return (
     code === "EADDRINUSE"
       ? `port ${port} is already in use (by another program, or by this server itself): pick another port`
       : code === "EACCES"
         ? `this server may not use port ${port} (ports under 1024 need administrator rights): pick a port above 1024`
         : code === "EADDRNOTAVAIL"
           ? "the bridge's interface address is not one of this machine's: check the bridge interface"
-          : errorMessage(err);
-  return `The ${what} could not listen: ${reason}.`;
+          : errorMessage(err)
+  );
+}
+
+/** Binds a throwaway socket on `port` and closes it at once: null when it could bind, the error otherwise. */
+async function probeBind(protocol: "tcp" | "udp", port: number, host: string): Promise<unknown> {
+  if (protocol === "tcp") {
+    const server = net.createServer();
+    return new Promise<unknown>((resolve) => {
+      server.once("error", (err) => resolve(err));
+      server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(null)));
+    });
+  }
+  const socket = dgram.createSocket({ type: "udp4", reuseAddr: false });
+  return new Promise<unknown>((resolve) => {
+    socket.once("error", (err) => {
+      socket.close();
+      resolve(err);
+    });
+    socket.bind({ port, address: host, exclusive: true }, () => socket.close(() => resolve(null)));
+  });
 }
 
 /** Who a client is, as far as the bridge can tell, and which profile that gives it. */
@@ -163,7 +196,8 @@ export interface BridgeClientIdentityStatus {
   profile: string | null | undefined;
 }
 
-export function bridgeSettingsFromConfig(config: WingConfig): BridgeSettings {
+/** `http`: where this server's own HTTP endpoint listens (null: not served), so the native bridge never takes its port. */
+export function bridgeSettingsFromConfig(config: WingConfig, http: HttpListen | null = null): BridgeSettings {
   return {
     enabled: config.bridgeEnabled,
     osc: config.bridgeOsc,
@@ -192,6 +226,7 @@ export function bridgeSettingsFromConfig(config: WingConfig): BridgeSettings {
     peerOscPort: config.sync?.peerOscPort ?? 2223,
     // Console B's native port is not configurable: the WING serves it where console A does.
     peerNativePort: config.meterTcpPort,
+    nativeRefusal: bridgeHttpPortClash(config, http),
   };
 }
 
@@ -238,7 +273,7 @@ function listenerKey(s: BridgeSettings): string {
 }
 
 function nativeKey(s: BridgeSettings): string {
-  return JSON.stringify([s.enabled && s.native, s.nativePort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleNativePort)]);
+  return JSON.stringify([s.enabled && s.native, s.nativePort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleNativePort), s.nativeRefusal ?? null]);
 }
 
 function discoveryKey(s: BridgeSettings): string {
@@ -250,6 +285,14 @@ function discoveryKey(s: BridgeSettings): string {
     s.advertiseHost,
     s.serialMode,
   ]);
+}
+
+/**
+ * What the bridge's `lastError` (console B's meters, a console's subscription or I/O sizes) is about:
+ * only a change here makes it history; a safe or a profile name edited does not.
+ */
+function consolesKey(s: BridgeSettings | null): string {
+  return s ? JSON.stringify([s.enabled, s.osc, s.native, consoleAddress(s.consoleHost, s.consoleOscPort), s.consoleNativePort, peerEndpointKey(s)]) : "";
 }
 
 /** What decides which console each device reaches: a change re-points (or lets go) connected ones. */
@@ -426,8 +469,8 @@ export class WingBridge {
   configure(next: BridgeSettings): Promise<void> {
     const previous = this.settings;
     this.settings = next;
-    // An earlier failure describes the settings it happened under: changed, it is history.
-    if (JSON.stringify(previous) !== JSON.stringify(next)) this.lastError = null;
+    // An earlier failure describes the consoles it happened with: moved (or the bridge turned off or on), it is history.
+    if (consolesKey(previous) !== consolesKey(next)) this.lastError = null;
     const macs = this.profileMacs();
     for (const mac of [...this.profileMacAt.keys()]) if (!macs.has(mac)) this.profileMacAt.delete(mac);
     for (const mac of [...this.lostProfileMacs.keys()]) if (!macs.has(mac)) this.lostProfileMacs.delete(mac);
@@ -467,18 +510,23 @@ export class WingBridge {
       this.native?.recheckRoutes();
     }
     const steps: (() => Promise<void>)[] = [];
+    // A listener that failed to bind is tried again at the next save, its settings unchanged or not
+    // (the port may have been freed meanwhile); one refused (nativeRefusal) only says so again.
     const key = listenerKey(next);
-    if (key !== this.oscKey) {
+    if (key !== this.oscKey || this.listenErrors.osc !== null) {
       this.oscKey = key;
       steps.push(() => this.restartOsc(next));
-    } else this.osc?.retype(next.consoleHost, this.peerOscEndpoint());
+    } else {
+      // In the queue: behind a restart still running, it retypes the listener that restart starts.
+      steps.push(async () => this.osc?.retype(next.consoleHost, this.peerOscEndpoint()));
+    }
     const nKey = nativeKey(next);
-    if (nKey !== this.nativeKeyInUse) {
+    if (nKey !== this.nativeKeyInUse || this.listenErrors.native !== null) {
       this.nativeKeyInUse = nKey;
       steps.push(() => this.restartNative(next));
     }
     const dKey = discoveryKey(next);
-    if (dKey !== this.discoveryKeyInUse) {
+    if (dKey !== this.discoveryKeyInUse || this.listenErrors.discovery !== null) {
       this.discoveryKeyInUse = dKey;
       steps.push(() => this.restartDiscovery(next));
     }
@@ -487,6 +535,39 @@ export class WingBridge {
       this.chain = run.catch(() => undefined);
     }
     return this.chain;
+  }
+
+  /**
+   * Whether `next`'s listeners could bind (a dry run): each one the save would start is tried on a
+   * throwaway socket, closed at once. A port one of the bridge's own live listeners holds (the same
+   * protocol) is taken as free: the save stops that listener before starting the new one. Null when
+   * all could; otherwise why the first could not, naming its setting.
+   */
+  async probeListeners(next: BridgeSettings): Promise<string | null> {
+    if (!next.enabled) return null;
+    const udpOurs = new Set([this.osc?.port, this.discovery?.port].filter((p): p is number => typeof p === "number" && p > 0));
+    const tcpOurs = new Set([this.native?.port].filter((p): p is number => typeof p === "number" && p > 0));
+    const checks: { field: string; what: string; protocol: "tcp" | "udp"; port: number; host: string }[] = [];
+    if (next.osc) checks.push({ field: "bridgeOscPort", what: "OSC bridge", protocol: "udp", port: next.oscPort, host: next.bindAddress || "0.0.0.0" });
+    if (next.native && next.consoleHost && !next.nativeRefusal) {
+      checks.push({ field: "bridgeNativePort", what: "native bridge", protocol: "tcp", port: next.nativePort, host: next.bindAddress || "0.0.0.0" });
+      if (next.discovery) checks.push({ field: "bridgeNativePort", what: "discovery responder (UDP)", protocol: "udp", port: next.nativePort, host: "0.0.0.0" });
+    }
+    for (const check of checks) {
+      if ((check.protocol === "tcp" ? tcpOurs : udpOurs).has(check.port)) continue;
+      const err = await probeBind(check.protocol, check.port, check.host);
+      if (err) return `${check.field}: the ${check.what} would not listen: ${listenFailureReason(check.port, err)}.`;
+    }
+    return null;
+  }
+
+  /**
+   * Why the listeners that should listen do not, in one line (their listen errors, OSC first); null
+   * when they all do. The one reading for every summary: the status tool, the health check, the status.
+   */
+  listenErrorSummary(): string | null {
+    const errors = [this.listenErrors.osc, this.listenErrors.native, this.listenErrors.discovery].filter((e): e is string => e !== null);
+    return errors.length > 0 ? errors.join(" ") : null;
   }
 
   /** The plugin's current meter client (null while disconnected): tablets on console A get their meters from it. */
@@ -984,6 +1065,7 @@ export class WingBridge {
       recentBlocks: [...this.recentBlocks].reverse(),
       warnings: [...bridgeWarnings(s), ...this.macWarnings()],
       listenErrors: { ...this.listenErrors },
+      listenError: this.listenErrorSummary(),
       lastError: this.lastError,
     };
   }
@@ -1089,6 +1171,12 @@ export class WingBridge {
     await this.stopNative();
     this.listenErrors.native = null;
     if (!settings.enabled || !settings.native || !settings.consoleHost) return;
+    if (settings.nativeRefusal) {
+      // Never bound: at startup the HTTP server is not listening yet, and the bridge would take its port.
+      this.listenErrors.native = `The native bridge was not started: ${settings.nativeRefusal.replace(/^bridgeNativePort: /, "")}`;
+      console.error(`[wing-bridge] native bridge not started on port ${settings.nativePort}: it is this server's own HTTP port`);
+      return;
+    }
     const native = new WingNativeProxy({
       // As typed now when it is still the same console (a case retyped restarts nothing): the status shows it.
       consoleHost: () => sameConsole(settings, this.settings)?.consoleHost ?? settings.consoleHost,
@@ -1300,7 +1388,10 @@ export const BRIDGE_CONFIGURE_SHAPE = {
   dryRun: z
     .boolean()
     .optional()
-    .describe("Only check the change (the same refusals as a save: a port taken, console B unset...) and answer the status as it is: nothing saved, no show-mode question."),
+    .describe(
+      "Only check the change (the same refusals as a save: the native port on this server's own HTTP port, console B unset...; " +
+        "and each listener it would start tried on a throwaway socket, closed at once: a port taken) and answer the status as it is: nothing saved, no show-mode question.",
+    ),
 };
 
 const indexList = (max: number) => z.array(z.number().int().min(1).max(max)).optional();
@@ -1387,8 +1478,11 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
     // What the save would refuse, before the dashboard asks the operator anything (a port move drops apps).
     const parsed = WingConfigSchema.safeParse(next);
     if (!parsed.success) throw new WingValueError(formatZodIssues(parsed.error.issues, "config"));
-    const httpClash = bridgeHttpPortClash(parsed.data);
-    if (httpClash && bridgeHttpPortClash(current) === null) throw new WingValueError(httpClash);
+    // The save's own checks beyond the schema (hosts, the HTTP port), over the config in force.
+    ctx.validateConfigChange(parsed.data);
+    // A port taken (by another program): tried for real, as the save would, on a socket closed at once.
+    const taken = await ctx.bridge.probeListeners(bridgeSettingsFromConfig(parsed.data, ctx.httpListen));
+    if (taken) throw new WingValueError(taken);
     return ctx.bridge.getStatus();
   }
   // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds routing reasons.
@@ -1426,7 +1520,7 @@ export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureIn
   if (input.safesScope !== undefined) patch.bridgeSafesScope = input.safesScope;
   if (input.defaultConsole !== undefined) patch.bridgeDefaultConsole = input.defaultConsole;
   if (Object.keys(patch).length === 0) {
-    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => k !== "confirm").join(", ")}.`);
+    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => k !== "confirm" && k !== "dryRun").join(", ")}.`);
   }
   return persist(ctx, patch, { confirm: input.confirm, dryRun: input.dryRun });
 }

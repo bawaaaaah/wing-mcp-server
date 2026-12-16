@@ -36,8 +36,10 @@ function formatConsoles(status: BridgeStatus): string {
 function formatStatus(status: BridgeStatus): string {
   if (!status.enabled) return `Bridge is OFF (${formatSafes(status)})`;
   const osc = status.osc;
-  const oscText = osc?.listening ? `OSC on port ${osc.port}` : `OSC not listening${status.lastError ? ` (${status.lastError})` : ""}`;
-  return `Bridge ON: ${oscText}, ${status.clients.length} client(s), ${osc?.blocked ?? 0} write(s) blocked; ${formatSafes(status)}${formatConsoles(status)}`;
+  const oscText = osc?.listening ? `OSC on port ${osc.port}` : `OSC not listening${status.listenErrors.osc ? ` (${status.listenErrors.osc})` : ""}`;
+  // Every listener that should listen and does not says why (the native one too), then any other failure.
+  const problems = [status.listenError, status.lastError].filter((e): e is string => e !== null);
+  return `Bridge ON: ${oscText}, ${status.clients.length} client(s), ${osc?.blocked ?? 0} write(s) blocked; ${formatSafes(status)}${formatConsoles(status)}${problems.length > 0 ? `. ${problems.join(" ")}` : ""}`;
 }
 
 function result(status: BridgeStatus) {

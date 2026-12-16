@@ -21,7 +21,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { bridgeHttpPortClash, configLeafSettings, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { bridgeHttpPortClash, configLeafSettings, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -364,6 +364,10 @@ export interface WingPluginContext {
   oscMirror: WingOscMirror;
   /** Tablets and OSC apps connected through this server, and the strips they may not change. */
   bridge: WingBridge;
+  /** Where this server's own HTTP endpoint listens (null: not served): the native bridge may not take its port. */
+  httpListen: HttpListen | null;
+  /** validateConfigChange over the config in force: what a save of `next` would refuse beyond the schema (throws WingValueError). */
+  validateConfigChange(next: WingConfig): void;
   /**
    * Two-console sync (wing-sync.ts). Always present; inert while `sync.enabled` is off. Only what
    * the sync tools and routes call (wing-sync-ops.ts); the plugin drives the rest.
@@ -447,6 +451,11 @@ export interface WingPluginOptions {
   offSaveRetryDelaysMs?: readonly [number, ...number[]];
   /** How long stop() waits for its last try to save such an OFF (default 2 s), see saveOffAtStop. */
   offSaveAtStopMs?: number;
+  /**
+   * Where this server's own HTTP endpoint listens (index.ts, when HTTP is served): the native bridge
+   * never takes that port (refused at save time, not bound at startup). Absent or null: not served.
+   */
+  httpListen?: HttpListen | null;
 }
 
 /**
@@ -511,6 +520,27 @@ function parseWingConfig(config: unknown): WingConfig {
   parsed.boxMap = normalizeBoxMap(parsed.boxMap);
   if (parsed.boxPresets) parsed.boxPresets = Object.fromEntries(Object.entries(parsed.boxPresets).map(([n, m]) => [n, normalizeBoxMap(m)]));
   return parsed;
+}
+
+/**
+ * What a config change is refused for beyond the schema, the same for a save (saveInQueue) and a
+ * bridge dry run (configureBridge's `dryRun`), so that a check never passes where the save refuses.
+ * Throws WingValueError. Each refuses only what the change brings: a value already saved stays, so
+ * that an unrelated save still goes through.
+ */
+export function validateConfigChange(previous: WingConfig | null, next: WingConfig, http: HttpListen | null): void {
+  // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.
+  const hostFormat = hostFormatProblem(next.host, "host");
+  if (hostFormat && !sameHost(next.host, previous?.host)) throw new WingValueError(hostFormat);
+  // The same for console B's host, from this route too (the sync routes and tools check it in
+  // validateSyncConfig): only a new one, so a stored one (a resolver may know it) never blocks a save.
+  const peerHost = next.sync?.peerHost;
+  const peerFormat = peerHost === undefined ? null : peerHostFormatProblem(peerHost);
+  if (peerFormat && !sameHost(peerHost, previous?.sync?.peerHost)) throw new WingValueError(peerFormat);
+  // The native bridge on this server's own HTTP port: refused when this change brings it (a stored one
+  // stays, its listener not started, see bridgeSettingsFromConfig).
+  const httpClash = bridgeHttpPortClash(next, http);
+  if (httpClash && (!previous || bridgeHttpPortClash(previous, http) === null)) throw new WingValueError(httpClash);
 }
 
 /**
@@ -1047,18 +1077,7 @@ export class WingPlugin implements McpPlugin {
     const previous = this.config;
     const { config, patch, panicOff, clearance: built } = build(previous);
     const parsed = parseWingConfig(config);
-    // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.
-    const hostFormat = hostFormatProblem(parsed.host, "host");
-    if (hostFormat && !sameHost(parsed.host, previous?.host)) throw new WingValueError(hostFormat);
-    // The same for console B's host, from this route too (the sync routes and tools check it in
-    // validateSyncConfig): only a new one, so a stored one (a resolver may know it) never blocks a save.
-    const peerHost = parsed.sync?.peerHost;
-    const peerFormat = peerHost === undefined ? null : peerHostFormatProblem(peerHost);
-    if (peerFormat && !sameHost(peerHost, previous?.sync?.peerHost)) throw new WingValueError(peerFormat);
-    // The native bridge on this server's own HTTP port: refused when this save brings it (a stored one
-    // stays, its listener failing as before, so that an unrelated save still goes through).
-    const httpClash = bridgeHttpPortClash(parsed);
-    if (httpClash && (!previous || bridgeHttpPortClash(previous) === null)) throw new WingValueError(httpClash);
+    validateConfigChange(previous, parsed, this.opts.httpListen ?? null);
     const syncSaved = patch !== undefined && "sync" in patch;
     const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
     if (!hasSync && !syncSaved) {
@@ -1264,7 +1283,7 @@ export class WingPlugin implements McpPlugin {
    */
   private async applyBridgeConfig(config: WingConfig): Promise<void> {
     try {
-      await this.bridge.configure(bridgeSettingsFromConfig(config));
+      await this.bridge.configure(bridgeSettingsFromConfig(config, this.opts.httpListen ?? null));
     } catch (err) {
       console.error("[wing-plugin] failed to apply bridge config:", err);
     }
@@ -1439,7 +1458,9 @@ export class WingPlugin implements McpPlugin {
       safes: status.safeCount,
       safesState: status.safesState,
       blocked: status.osc?.blocked ?? 0,
-      lastError: status.lastError,
+      // A listener that should listen and does not (its port taken), then any other failure.
+      lastError: [this.bridge.listenErrorSummary(), status.lastError].filter((e): e is string => e !== null).join(" ") || null,
+      listenError: this.bridge.listenErrorSummary(),
     };
   }
 
@@ -1686,6 +1707,8 @@ export class WingPlugin implements McpPlugin {
       micCalibrationStore: this.micCalibrationStore,
       oscMirror: this.oscMirror,
       bridge: this.bridge,
+      httpListen: this.opts.httpListen ?? null,
+      validateConfigChange: (next) => validateConfigChange(this.config, next, this.opts.httpListen ?? null),
       sync: this.syncEngine,
     };
   }

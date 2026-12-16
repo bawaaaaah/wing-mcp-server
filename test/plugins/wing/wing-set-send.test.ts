@@ -96,6 +96,8 @@ describe("wing_set_send (real client, mock console)", () => {
       micCalibrationStore: new WingMicCalibrationStore({ dir: `${tmp}-mics` }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      httpListen: null,
+      validateConfigChange: () => undefined,
       sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });
@@ -329,6 +331,8 @@ describe("wing_bulk_set on a write the console rejects part-way (real client, mo
       micCalibrationStore: new WingMicCalibrationStore({ dir: `${tmp}-mics` }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      httpListen: null,
+      validateConfigChange: () => undefined,
       sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });

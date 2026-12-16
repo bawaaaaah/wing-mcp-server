@@ -82,6 +82,8 @@ describe("WING REST routes", () => {
       micCalibrationStore: new WingMicCalibrationStore({ dir: path.join(tmp, "mics") }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      httpListen: null,
+      validateConfigChange: () => undefined,
       sync: new WingSyncEngine(),
     };
     const app = express();

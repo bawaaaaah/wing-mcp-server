@@ -237,6 +237,8 @@ function createFakeContext(
     micCalibrationStore: new WingMicCalibrationStore({ dir: presetDir + "-mics" }),
     oscMirror: new WingOscMirror(),
     bridge: new WingBridge(new WingStateCache()),
+    httpListen: null,
+    validateConfigChange: () => undefined,
     sync: new WingSyncEngine(),
   };
   return { ctx, handle };

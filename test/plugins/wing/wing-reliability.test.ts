@@ -310,6 +310,8 @@ describe("verified writes and undo (real client, mock console)", () => {
       micCalibrationStore: new WingMicCalibrationStore({ dir: `${tmp}-mics` }),
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
+      httpListen: null,
+      validateConfigChange: () => undefined,
       sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });

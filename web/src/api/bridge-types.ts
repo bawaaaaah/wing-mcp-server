@@ -139,6 +139,8 @@ export interface BridgeStatus {
   recentBlocks: BridgeBlockedWrite[];
   /** Why each listener is not listening although it should, in words; absent from an older server. */
   listenErrors?: { osc: string | null; native: string | null; discovery: string | null };
+  /** listenErrors in one line (null: every listener that should listen does). */
+  listenError?: string | null;
   lastError: string | null;
   /** Configuration problems the server noticed (a profile that matches by model only, …); plain text. */
   warnings: string[];
