@@ -170,6 +170,20 @@ function listenFailureReason(port: number, err: unknown): string {
   );
 }
 
+/** The bridge's three listeners. */
+type ListenerKind = "osc" | "native" | "discovery";
+
+/** Where a listener binds: its protocol, port (as configured: 0 is any) and interface address. */
+interface ListenerEndpoint {
+  protocol: "tcp" | "udp";
+  port: number;
+  host: string;
+}
+
+function sameEndpoint(a: ListenerEndpoint, b: ListenerEndpoint): boolean {
+  return a.protocol === b.protocol && a.port === b.port && a.host === b.host;
+}
+
 /** Binds a throwaway socket on `port` and closes it at once: null when it could bind, the error otherwise. */
 async function probeBind(protocol: "tcp" | "udp", port: number, host: string): Promise<unknown> {
   if (protocol === "tcp") {
@@ -438,7 +452,12 @@ export class WingBridge {
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
   private readonly listenErrors: BridgeListenErrors = { osc: null, native: null, discovery: null };
-  /** Serializes listener restarts: two quick config saves must not race to bind the same port. */
+  /**
+   * Where each listener was last started (live or failed: its listen error then says why), null while
+   * it is off or was not tried: a dry run only tries what a save changes against these (probeListeners).
+   */
+  private readonly endpoints: Record<ListenerKind, ListenerEndpoint | null> = { osc: null, native: null, discovery: null };
+  /** Serializes listener restarts (and dry runs): two quick config saves must not race to bind the same port. */
   private chain: Promise<void> = Promise.resolve();
 
   /** `now`: the clock identity ages are on (identityClock; a test's own). */
@@ -527,25 +546,39 @@ export class WingBridge {
     }
     const steps: (() => Promise<void>)[] = [];
     // A listener that failed to bind is tried again at the next save, its settings unchanged or not
-    // (the port may have been freed meanwhile); one refused (nativeRefusal) only says so again.
+    // (the port may have been freed meanwhile); one refused (nativeRefusal) only says so again. Its
+    // listen error is read in the queue, not here: a restart queued ahead (an earlier save) may clear
+    // it first, and two quick saves would otherwise restart the listener twice.
     const key = listenerKey(next);
-    if (key !== this.oscKey || this.listenErrors.osc !== null) {
-      this.oscKey = key;
-      steps.push(() => this.restartOsc(next));
-    } else {
-      // In the queue: behind a restart still running, it retypes the listener that restart starts.
-      steps.push(async () => this.osc?.retype(next.consoleHost, this.peerOscEndpoint()));
-    }
+    const oscChanged = key !== this.oscKey;
+    this.oscKey = key;
+    steps.push(async () => {
+      if (oscChanged || this.listenErrors.osc !== null) {
+        await this.restartOsc(next);
+      } else {
+        // Behind a restart still running, it retypes the listener that restart starts.
+        this.osc?.retype(next.consoleHost, this.peerOscEndpoint());
+      }
+    });
     const nKey = nativeKey(next);
-    if (nKey !== this.nativeKeyInUse || this.listenErrors.native !== null) {
-      this.nativeKeyInUse = nKey;
-      steps.push(() => this.restartNative(next));
-    }
+    const nativeChanged = nKey !== this.nativeKeyInUse;
+    this.nativeKeyInUse = nKey;
+    let nativeRestarted = false;
+    steps.push(async () => {
+      if (nativeChanged || this.listenErrors.native !== null) {
+        nativeRestarted = true;
+        await this.restartNative(next);
+      }
+    });
     const dKey = discoveryKey(next);
-    if (dKey !== this.discoveryKeyInUse || this.listenErrors.discovery !== null) {
-      this.discoveryKeyInUse = dKey;
-      steps.push(() => this.restartDiscovery(next));
-    }
+    const discoveryChanged = dKey !== this.discoveryKeyInUse;
+    this.discoveryKeyInUse = dKey;
+    // The responder announces the native port: it follows the native listener (restartDiscovery).
+    steps.push(async () => {
+      if (discoveryChanged || nativeRestarted || this.listenErrors.discovery !== null) {
+        await this.restartDiscovery(next);
+      }
+    });
     for (const step of steps) {
       const run = this.chain.then(step);
       this.chain = run.catch(() => undefined);
@@ -554,34 +587,62 @@ export class WingBridge {
   }
 
   /**
-   * Whether `next`'s listeners could bind (a dry run): each one the save would start is tried on a
-   * throwaway socket, closed at once. A port one of the bridge's own live listeners holds (the same
-   * protocol) is taken as free: the save stops that listener before starting the new one. Null when
-   * all could; otherwise why the first could not, naming its setting.
+   * Whether `next`'s listeners could bind (a dry run), judged only on what the save changes: a listener
+   * whose endpoint (protocol, port, interface) is the one it was last started on is not tried (live,
+   * the save restarts it as is; failed, its listen error already says why, and refusing every other
+   * change for it would leave the dashboard no way out). A changed one is tried on a throwaway socket,
+   * closed at once: its port on its interface, or, when the port is one the save frees first (this
+   * listener's own, or a live listener's of the same protocol on the same interface), port 0 on the new
+   * interface (it exists on this machine). Run in the restart queue: a restart still running has its
+   * listeners as they will be, never half-stopped. Null when all could; otherwise why the first could
+   * not, naming its setting.
    */
-  async probeListeners(next: BridgeSettings): Promise<string | null> {
+  probeListeners(next: BridgeSettings): Promise<string | null> {
+    const run = this.chain.then(() => this.probeChanged(next));
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async probeChanged(next: BridgeSettings): Promise<string | null> {
     if (!next.enabled) {
       return null;
     }
-    const udpOurs = new Set([this.osc?.port, this.discovery?.port].filter((p): p is number => typeof p === "number" && p > 0));
-    const tcpOurs = new Set([this.native?.port].filter((p): p is number => typeof p === "number" && p > 0));
-    const checks: { field: string; what: string; protocol: "tcp" | "udp"; port: number; host: string }[] = [];
+    const host = next.bindAddress || "0.0.0.0";
+    const checks: { kind: ListenerKind; field: string; what: string; endpoint: ListenerEndpoint }[] = [];
     if (next.osc) {
-      checks.push({ field: "bridgeOscPort", what: "OSC bridge", protocol: "udp", port: next.oscPort, host: next.bindAddress || "0.0.0.0" });
+      checks.push({ kind: "osc", field: "bridgeOscPort", what: "OSC bridge", endpoint: { protocol: "udp", port: next.oscPort, host } });
     }
     if (next.native && next.consoleHost && !next.nativeRefusal) {
-      checks.push({ field: "bridgeNativePort", what: "native bridge", protocol: "tcp", port: next.nativePort, host: next.bindAddress || "0.0.0.0" });
+      checks.push({ kind: "native", field: "bridgeNativePort", what: "native bridge", endpoint: { protocol: "tcp", port: next.nativePort, host } });
       if (next.discovery) {
-        checks.push({ field: "bridgeNativePort", what: "discovery responder (UDP)", protocol: "udp", port: next.nativePort, host: "0.0.0.0" });
+        checks.push({ kind: "discovery", field: "bridgeNativePort", what: "discovery responder (UDP)", endpoint: { protocol: "udp", port: next.nativePort, host: "0.0.0.0" } });
       }
     }
+    const live = { osc: this.osc !== null, native: this.native !== null, discovery: this.discovery !== null };
     for (const check of checks) {
-      if ((check.protocol === "tcp" ? tcpOurs : udpOurs).has(check.port)) {
+      const wanted = check.endpoint;
+      const current = this.endpoints[check.kind];
+      if (current && sameEndpoint(current, wanted)) {
         continue;
       }
-      const err = await probeBind(check.protocol, check.port, check.host);
+      // A port the save frees before binding it again: this listener's own (live, it is stopped first),
+      // or a live listener's of the same protocol on the same interface.
+      const freed =
+        (current && live[check.kind] && current.port === wanted.port ? current : null) ??
+        (Object.keys(this.endpoints) as ListenerKind[])
+          .map((kind) => (live[kind] ? this.endpoints[kind] : null))
+          .find((e) => e !== null && e.protocol === wanted.protocol && e.port === wanted.port && e.host === wanted.host) ??
+        null;
+      if (freed && freed.host === wanted.host) {
+        continue;
+      }
+      // Freed on another interface: only that the new interface is one of this machine's is tried.
+      const err = await probeBind(wanted.protocol, freed ? 0 : wanted.port, wanted.host);
       if (err) {
-        return `${check.field}: the ${check.what} would not listen: ${listenFailureReason(check.port, err)}.`;
+        return `${check.field}: the ${check.what} would not listen: ${listenFailureReason(wanted.port, err)}.`;
       }
     }
     return null;
@@ -1189,6 +1250,9 @@ export class WingBridge {
       await this.stopOsc();
       await this.stopNative();
       await this.stopDiscovery();
+      this.endpoints.osc = null;
+      this.endpoints.native = null;
+      this.endpoints.discovery = null;
     });
     this.chain = run.catch(() => undefined);
     await this.chain;
@@ -1273,6 +1337,7 @@ export class WingBridge {
   private async restartNative(settings: BridgeSettings): Promise<void> {
     await this.stopNative();
     this.listenErrors.native = null;
+    this.endpoints.native = null;
     if (!settings.enabled || !settings.native || !settings.consoleHost) {
       return;
     }
@@ -1323,6 +1388,7 @@ export class WingBridge {
         console: entry.console,
       }),
     );
+    this.endpoints.native = { protocol: "tcp", port: settings.nativePort, host: settings.bindAddress || "0.0.0.0" };
     try {
       await native.start();
       this.native = native;
@@ -1344,7 +1410,13 @@ export class WingBridge {
   private async restartDiscovery(settings: BridgeSettings): Promise<void> {
     await this.stopDiscovery();
     this.listenErrors.discovery = null;
+    this.endpoints.discovery = null;
     if (!settings.enabled || !settings.native || !settings.discovery || !settings.consoleHost) {
+      return;
+    }
+    // It announces the native port: not while the native listener is not listening (refused as this
+    // server's own HTTP port, or failed to bind), whose listen error says why. Restarted with it.
+    if (this.native === null) {
       return;
     }
     // One advertised bridge, whichever consoles its tablets end up on: it answers as console A.
@@ -1356,6 +1428,7 @@ export class WingBridge {
       advertiseHost: settings.advertiseHost,
       serialMode: settings.serialMode,
     });
+    this.endpoints.discovery = { protocol: "udp", port: settings.nativePort, host: "0.0.0.0" };
     try {
       await discovery.start();
       this.discovery = discovery;
@@ -1383,9 +1456,11 @@ export class WingBridge {
   private async restartOsc(settings: BridgeSettings): Promise<void> {
     await this.stopOsc();
     this.listenErrors.osc = null;
+    this.endpoints.osc = null;
     if (!settings.enabled || !settings.osc) {
       return;
     }
+    this.endpoints.osc = { protocol: "udp", port: settings.oscPort, host: settings.bindAddress || "0.0.0.0" };
     const osc = new WingBridgeOsc({
       port: settings.oscPort,
       bindAddress: settings.bindAddress,

@@ -329,3 +329,139 @@ describe("A listener's failure, wherever the bridge is summed up", () => {
     }
   });
 });
+
+/** A port free right now (bound on port 0, released): `protocol` "udp" or "tcp". */
+async function freePort(protocol: "tcp" | "udp"): Promise<number> {
+  if (protocol === "tcp") {
+    const t = await takenTcpPort();
+    await t.release();
+    return t.port;
+  }
+  const udp = dgram.createSocket("udp4");
+  await new Promise<void>((resolve) => udp.bind(0, "127.0.0.1", () => resolve()));
+  const port = udp.address().port;
+  await new Promise<void>((resolve) => udp.close(() => resolve()));
+  return port;
+}
+
+// Review of 4345fe8: the dry run tried every listener of the target config, so one already failing
+// (another program on the native port) refused any dry run, even a name; a new interface at the same
+// port was never tried; it ran beside a restart, binding the port the restart was about to take.
+describe("The bridge's dry run, judged on what the save changes", () => {
+  let bridge: WingBridge;
+  const original = console.error;
+  const held: { release: () => Promise<void> }[] = [];
+  beforeEach(() => {
+    console.error = () => {};
+    bridge = new WingBridge(new WingStateCache());
+  });
+  afterEach(async () => {
+    console.error = original;
+    await bridge.close();
+    for (const h of held.splice(0)) {
+      await h.release();
+    }
+  });
+
+  it("with the native listener failing, another change passes; a changed native port that is taken is refused", async () => {
+    const taken = await takenTcpPort();
+    const other = await takenTcpPort();
+    held.push(taken, other);
+    const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: taken.port });
+    await bridge.configure(base);
+    expect(bridge.getStatus().listenErrors.native).to.not.equal(null);
+    expect(await bridge.probeListeners({ ...base, name: "FOH" })).to.equal(null);
+    expect(await bridge.probeListeners({ ...base, oscPort: await freePort("udp") })).to.equal(null);
+    expect(await bridge.probeListeners({ ...base, nativePort: other.port })).to.match(new RegExp(`^bridgeNativePort: the native bridge would not listen: port ${other.port} is already in use`));
+  });
+
+  it("a new interface at the same ports is tried: one that is not this machine's is refused", async () => {
+    const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: await freePort("tcp") });
+    await bridge.configure(base);
+    expect(bridge.getStatus().listenError).to.equal(null);
+    expect(await bridge.probeListeners({ ...base, bindAddress: "203.0.113.9" })).to.match(/would not listen: the bridge's interface address is not one of this machine's/);
+    expect(await bridge.probeListeners({ ...base, bindAddress: "0.0.0.0" })).to.equal(null);
+  });
+
+  it("a dry run sent while a restart runs waits for it (never binds the port the restart takes)", async () => {
+    const first = settings({ native: false, osc: true, oscPort: await freePort("udp") });
+    await bridge.configure(first);
+    // Another console: the listener restarts on the same port; the dry run is sent once it is stopped.
+    // A slow restart: stopped, then started 50 ms later (the window a real one has while it closes and binds).
+    const inner = bridge as unknown as { osc: unknown; restartOsc(s: BridgeSettings): Promise<void>; stopOsc(): Promise<void> };
+    const restart = inner.restartOsc.bind(bridge);
+    inner.restartOsc = async (next) => {
+      await inner.stopOsc();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return restart(next);
+    };
+    const s = { ...first, consoleHost: "127.0.0.2" };
+    let restarted = false;
+    const saving = bridge.configure(s).then(() => (restarted = true));
+    for (let i = 0; i < 100 && inner.osc !== null; i++) {
+      await Promise.resolve();
+    }
+    expect(inner.osc).to.equal(null);
+    expect(await bridge.probeListeners(s)).to.equal(null);
+    // Answered once the restart is done, never while the listener is down.
+    expect(restarted).to.equal(true);
+    await saving;
+    expect(bridge.getStatus().listenErrors.osc).to.equal(null);
+    expect(bridge.getStatus().osc?.enabled).to.equal(true);
+  });
+
+  it("two quick saves after a failure restart the listener once (the error is read in the queue)", async () => {
+    const udp = dgram.createSocket("udp4");
+    await new Promise<void>((resolve) => udp.bind(0, "127.0.0.1", () => resolve()));
+    const port = udp.address().port;
+    const s = settings({ native: false, osc: true, oscPort: port });
+    await bridge.configure(s);
+    expect(bridge.getStatus().listenErrors.osc).to.not.equal(null);
+    await new Promise<void>((resolve) => udp.close(() => resolve()));
+    const inner = bridge as unknown as { restartOsc(s: BridgeSettings): Promise<void> };
+    const restart = inner.restartOsc.bind(bridge);
+    let restarts = 0;
+    inner.restartOsc = (next) => {
+      restarts++;
+      return restart(next);
+    };
+    await Promise.all([bridge.configure(s), bridge.configure(s)]);
+    expect(restarts).to.equal(1);
+    expect(bridge.getStatus().listenErrors.osc).to.equal(null);
+  });
+});
+
+// Review of 4345fe8: the WING? responder announced the native port while the native listener was
+// refused (this server's own HTTP port) or could not listen: tablets were sent to nothing, or to
+// whatever holds the port.
+describe("The discovery responder and the native listener", () => {
+  let bridge: WingBridge;
+  const original = console.error;
+  beforeEach(() => {
+    console.error = () => {};
+    bridge = new WingBridge(new WingStateCache());
+  });
+  afterEach(async () => {
+    console.error = original;
+    await bridge.close();
+  });
+
+  it("does not announce while the native listener is refused", async () => {
+    const port = await freePort("tcp");
+    await bridge.configure(settings({ discovery: true, consoleDiscoveryPort: await freePort("udp"), nativePort: port, nativeRefusal: `bridgeNativePort: port ${port} is this server's own web and MCP port` }));
+    expect(bridge.getStatus().listenErrors.native).to.match(/^The native bridge was not started/);
+    expect(bridge.getStatus().discovery.responder).to.equal(null);
+  });
+
+  it("does not announce while the native listener cannot listen, and does once it listens", async () => {
+    const taken = await takenTcpPort();
+    const s = settings({ discovery: true, nativePort: taken.port, consoleDiscoveryPort: await freePort("udp") });
+    await bridge.configure(s);
+    expect(bridge.getStatus().listenErrors.native).to.not.equal(null);
+    expect(bridge.getStatus().discovery.responder).to.equal(null);
+    await taken.release();
+    await bridge.configure(s);
+    expect(bridge.getStatus().listenErrors.native).to.equal(null);
+    expect(bridge.getStatus().discovery.responder).to.not.equal(null);
+  });
+});
