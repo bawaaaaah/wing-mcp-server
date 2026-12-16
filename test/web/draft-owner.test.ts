@@ -68,7 +68,7 @@ describe("drafts and who signed in", () => {
     expect(store.get()).to.deep.equal({ n: 1 });
   });
 
-  // Fable review: the token changed by another tab (or a #token link opened there) while this page
+  // Review: the token changed by another tab (or a #token link opened there) while this page
   // stayed open kept the drafts, whoever it was; only a sign-in through this page's gate judged them.
   it("a token set elsewhere while the page is open: judged once the server accepts it", async () => {
     const store = createDraftStore<{ n: number }>("Things");
@@ -93,7 +93,7 @@ describe("drafts and who signed in", () => {
     expect(store.get()).to.equal(null);
   });
 
-  // Fable review of e919178..5d5afe7: another tab stores the token, then who it stands for; this tab
+  // Review of e919178..5d5afe7: another tab stores the token, then who it stands for; this tab
   // heard of the token first and read the principal then (the previous operator's passkey), found it
   // changed after the check, and judged nothing: Bob kept Alice's drafts.
   it("judges who is signed in once the check is done, not when the token was heard of", async () => {
@@ -115,7 +115,7 @@ describe("drafts and who signed in", () => {
     expect(store.get()).to.deep.equal({ n: 2 });
   });
 
-  // Fable review of 6e471ee..c543a94: the guard changed only once /api/auth/verify answered; meanwhile
+  // Review of 6e471ee..c543a94: the guard changed only once /api/auth/verify answered; meanwhile
   // a "yes" on Alice's dialog went out with Bob's token, and a verify that failed (no answer, a 5xx)
   // returned without a word: Alice's drafts stayed, offered to Bob.
   describe("a token set elsewhere, while the server has not answered for it", () => {
@@ -189,7 +189,7 @@ describe("drafts and who signed in", () => {
     });
   });
 
-  // Fable review of d110e4e..e389a7d: 5 s a check, four tries: about 27 s without an answer (a slow
+  // Review of d110e4e..e389a7d: 5 s a check, four tries: about 27 s without an answer (a slow
   // link, a laptop waking up, the network gone) dropped the same operator's drafts; and a check left
   // early (the token cleared or changed meanwhile) kept signInUnconfirmed() set, the Saves held.
   describe("a check that cannot be answered for now, and every way a check ends", () => {
@@ -294,7 +294,7 @@ describe("drafts and who signed in", () => {
     });
   });
 
-  // Fable review: a second change of operator with nothing new dropped erased the notice of the first
+  // Review: a second change of operator with nothing new dropped erased the notice of the first
   // one before it was read.
   it("a notice not read yet stays when the next change drops nothing", () => {
     const store = createDraftStore<{ n: number }>("Patch");
@@ -321,7 +321,7 @@ describe("drafts and who signed in", () => {
     }
   });
 
-  // Fable review: the drafts were emptied, but the Wing page's tabs kept their own copies (the Patch
+  // Review: the drafts were emptied, but the Wing page's tabs kept their own copies (the Patch
   // tab's rows, read once at mount, Save still active; the Config form showing the abandoned values
   // with "No unsaved changes"). The pages now mount again for each owner: proved by mounting them
   // (OwnerScoped) in owner-change.test.ts.

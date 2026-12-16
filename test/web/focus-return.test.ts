@@ -152,7 +152,7 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
     expect(doc.activeElement).to.equal(elsewhere);
   });
 
-  // Fable reviews and UI review of 6e471ee..c543a94, reproduced in Chrome (focus-return-chrome.test.ts):
+  // Reviews of 6e471ee..c543a94, reproduced in Chrome (focus-return-chrome.test.ts):
   // close() gives the focus back to the control, still enabled; at the frame it was on the control,
   // nobody's "idle" focus, and nothing was watched: disabled a moment later, the focus fell to <body>.
   it("already back on the control (the dialog's close()), disabled a moment later: the section holds the focus, not <body>", () => {
@@ -241,7 +241,7 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
     expect(section.hasAttribute("aria-label")).to.equal(false);
   });
 
-  // Fable review of d110e4e..e389a7d: the control placed while the window was not focused (the step
+  // Review of d110e4e..e389a7d: the control placed while the window was not focused (the step
   // runs on a timer, the operator in another window): Chrome fires no blur then, and the section kept
   // its tabindex and name until it was focused and left again.
   it("the control placed while the window is not focused (no blur): the section's tabindex and name taken back all the same", () => {

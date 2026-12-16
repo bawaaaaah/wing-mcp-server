@@ -37,7 +37,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     return found;
   };
 
-  // Fable review of 5d5afe7..6e471ee: a setting corrected, then typed back to the value refused,
+  // Review of 5d5afe7..6e471ee: a setting corrected, then typed back to the value refused,
   // stayed "corrected": its error did not come back.
   it("a setting typed back to the value refused shows its error again", async () => {
     const p = await refused("meterUdpPort: meterUdpPort must be between 1 and 65535; host: not a host name");
@@ -49,7 +49,7 @@ describe("Config tab, mounted: a Save refused (400)", function () {
     expect(p.container.textContent).to.include("Must be between 1 and 65535");
   });
 
-  // Fable review of 6e471ee..c543a94: the value refused was read from the form when the 400 came
+  // Review of 6e471ee..c543a94: the value refused was read from the form when the 400 came
   // back, not as the Save sent it: a setting corrected while the Save was on its way kept its error.
   it("the value refused is the one sent: corrected while the Save was on its way, no error under it", async () => {
     page = await mountPage(WingConfigTab, { held: held({ state: "saving", reconnects: false }) }, {

@@ -187,7 +187,7 @@ type LauncherChild = import("node:events").EventEmitter & {
   kill: (signal: string) => boolean;
 };
 
-// Fable review of e919178..5d5afe7: scripts/dev.mjs.
+// Review of e919178..5d5afe7: scripts/dev.mjs.
 describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
   const loadDev = async () => (await import(pathToFileURL(path.join(root, "scripts", "dev.mjs")).href)) as DevLauncher;
 
@@ -247,7 +247,7 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
     expect(exits).to.deep.equal([1]);
   });
 
-  // Fable review of 5d5afe7..6e471ee: Vite dies of the relayed SIGINT/SIGTERM (130/143): a normal
+  // Review of 5d5afe7..6e471ee: Vite dies of the relayed SIGINT/SIGTERM (130/143): a normal
   // stop made `npm run dev` exit 130.
   it("a half killed by the stop that was asked for is not a failure: Ctrl+C exits 0", async () => {
     const { devExitCode } = await loadDev();
@@ -271,7 +271,7 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
     expect(webDied.exits, "the dashboard ended on its own first").to.deep.equal([143]);
   });
 
-  // Fable review of 6e471ee..c543a94: after a stop every code of 128 or more read as the stop itself:
+  // Review of 6e471ee..c543a94: after a stop every code of 128 or more read as the stop itself:
   // a server killed (SIGKILL, 137: its state not saved) or crashed (139) during the stop exited 0.
   it("after a stop, only the stop signal's own codes are no failure: killed or crashed still is", async () => {
     const { devExitCode } = await loadDev();
@@ -310,7 +310,7 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
   });
 });
 
-// Fable review: under `npm run dev`, concurrently -k killed the tree (tree-kill) on top of the
+// Review: under `npm run dev`, concurrently -k killed the tree (tree-kill) on top of the
 // terminal's Ctrl+C: the server got SIGINT, SIGINT, SIGTERM and tsx force-killed it before its
 // graceful stop finished; a SIGKILLed wrapper left the server running. Real processes here: dev.mjs,
 // its two wrappers, and a stand-in for each child that logs its signals and takes 1.5 s to stop.

@@ -3,7 +3,7 @@
 // focus-return.ts bundled in (esbuild), wired as ConfirmProvider wires it: the control asks, a modal
 // <dialog> is answered, close() gives the focus back, rememberFocus runs at the next frame.
 //
-// Fable reviews and UI review of 6e471ee..c543a94, reproduced in Chrome: close() gives the focus back
+// Reviews of 6e471ee..c543a94, reproduced in Chrome: close() gives the focus back
 // to the control at once (still enabled), so at the frame it is on the control, nobody's "idle" focus:
 // rememberFocus stopped there. The control was disabled a moment later (what the answer started), then
 // its row removed: the focus fell to <body> (a mic's Delete, an OAuth client's Revoke).

@@ -2,7 +2,7 @@
 // real Chrome (Playwright): where the focus goes is the browser's to say (focus fixup on an element
 // removed), which the stand-in DOM of mount-dashboard.ts only imitates.
 //
-// Fable review of d110e4e..e389a7d: the yes focused the "Checking who is signed in…" line; once the
+// Review of d110e4e..e389a7d: the yes focused the "Checking who is signed in…" line; once the
 // check ended, the line unmounted with the focus in it: the focus fell to <body>, and nothing said a
 // yes works again.
 //

@@ -26,7 +26,7 @@ describe("JsonSchemaForm: a boolean absent from the value", () => {
   });
 });
 
-// Opus UI review (W4-W6): names from the label alone, help and refusals as descriptions, Save kept
+// UI review (W4-W6): names from the label alone, help and refusals as descriptions, Save kept
 // focusable while it does nothing, numbers bounded and their default said.
 describe("JsonSchemaForm: accessible fields", () => {
   let JsonSchemaForm: unknown;

@@ -1,7 +1,7 @@
 // While a token set in another tab waits for the server's answer (draftsFollowToken), who it stands
 // for is not known: nothing is sent with it, and the page says so.
 //
-// Fable review of c543a94..d110e4e: a Save without a dialog (Config, Save boxes, Tools) still went out
+// Review of c543a94..d110e4e: a Save without a dialog (Config, Save boxes, Tools) still went out
 // under the new token during those seconds (7 s of retries, plus each request's own time, unbounded:
 // a verify that never answered kept them forever), though a comment said "a save begun for them is not
 // sent"; a yes on a dialog closed it without a word.
@@ -103,7 +103,7 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
   });
 
   it("a check that never answers is given up (aborted), tried again, then the drafts dropped: never held forever", async () => {
-    // Fable review of d110e4e..e389a7d: "then the drafts dropped" was not checked, nor what the notice says.
+    // Review of d110e4e..e389a7d: "then the drafts dropped" was not checked, nor what the notice says.
     const { createDraftStore } = await loadDashboard<{ createDraftStore: <T>(what: string) => { set: (value: T) => void; get: () => T | null } }>("components/draft-store.js");
     const held = createDraftStore<{ n: number }>("Things");
     held.set({ n: 1 });
@@ -155,7 +155,7 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
         await judged;
       });
       expect(m.byText(line)).to.have.length(0);
-      // Fable review of d110e4e..e389a7d: the line unmounted with the focus in it (to <body>), and
+      // Review of d110e4e..e389a7d: the line unmounted with the focus in it (to <body>), and
       // nothing said a yes works again. It stays mounted (empty), and the yes takes the focus.
       expect(said.isConnected, "the live region kept").to.equal(true);
       expect(m.doc.activeElement, "the yes, which can be answered now").to.equal(m.byText("Replace")[0]);
@@ -246,7 +246,7 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       expect(p.requests.filter((r) => r.method === "PATCH"), "sent once confirmed").to.have.length(1);
     });
 
-    // Fable review of d110e4e..e389a7d: the Config test above went through the form's submit, which
+    // Review of d110e4e..e389a7d: the Config test above went through the form's submit, which
     // JsonSchemaForm blocks while Save is aria-disabled: the guard in useConfigEdits.save() itself
     // was never proved. Called directly here (what a Save finishing in another tab's mount, or any
     // other caller, does).
@@ -312,7 +312,7 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       expect(p.container.textContent).to.include("Not saved: Checking the sign-in… Try again in a moment.");
     });
 
-    // Fable review of d110e4e..e389a7d: signInUnconfirmed() was read when the save was asked, but a
+    // Review of d110e4e..e389a7d: signInUnconfirmed() was read when the save was asked, but a
     // save queued behind another (saveChain) went out later, with whatever token was set by then.
     it("Patch: a save queued behind another is refused when its turn comes while the sign-in is checked", async () => {
       const { WingPatchTab } = await loadDashboard<{ WingPatchTab: Component }>("pages/WingPatchTab.js");
@@ -381,7 +381,7 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       expect(p.requests.filter((r) => r.method !== "GET"), "nothing sent").to.have.length(0);
     });
 
-    // Fable review of d110e4e..e389a7d: the Sync tab's Save went straight to the server when no line of
+    // Review of d110e4e..e389a7d: the Sync tab's Save went straight to the server when no line of
     // the edit was risky (no dialog to hold it).
     it("Sync: Save changes aria-disabled with the line, and a press sends nothing; once confirmed, it saves", async () => {
       const { WingSyncTab } = await loadDashboard<{ WingSyncTab: Component }>("pages/WingSyncTab.js");

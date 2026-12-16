@@ -155,7 +155,7 @@ describe("Config tab: when the form mounts again", () => {
   });
 });
 
-// Opus UI review W1: a config read back that did not mount the form again left the value it was
+// UI review W1: a config read back that did not mount the form again left the value it was
 // mounted with as it was; a setting saved since then came back into the draft, with a stale base, as
 // soon as another field changed, and a later Save put it back over a value changed elsewhere.
 describe("Config tab: saved, then another field edited", () => {
@@ -410,7 +410,7 @@ describe("Config tab: Save", () => {
   });
 });
 
-// Opus UI review W5 and Fable item 9-10: what the bar and the dialogs say.
+// UI review W5 and Review item 9-10: what the bar and the dialogs say.
 describe("Config tab: what the bar and the show-mode question say", () => {
   const label = (key: string) => ({ oscPort: "OSC port", host: "Console IP address" })[key] ?? key;
 
@@ -426,7 +426,7 @@ describe("Config tab: what the bar and the show-mode question say", () => {
     expect(configSaveProblems("The change could not be saved.", FIELDS, label).byField).to.deep.equal({});
   });
 
-  // Fable review of e919178..5d5afe7: every error was rewritten by setting, a 502 or a network error
+  // Review of e919178..5d5afe7: every error was rewritten by setting, a 502 or a network error
   // starting with "host:" too, shown under the field as if the value were refused.
   it("puts only a 400 under the fields: a 502, a 500 or a network error is said as it is", () => {
     const error = (httpStatus: number | undefined) => ({ state: "error" as const, message: "host: the console did not answer", conflict: false, ...(httpStatus === undefined ? {} : { httpStatus }) });
@@ -457,7 +457,7 @@ describe("Config tab: what the bar and the show-mode question say", () => {
   });
 });
 
-// Opus UI review W2/W6: Save, what is edited and Discard stay on screen in a sticky bar (as on the
+// UI review W2/W6: Save, what is edited and Discard stay on screen in a sticky bar (as on the
 // Sync tab); "Saving…" is the button's alone, a screen reader hears it from a status region.
 describe("Config tab: the action bar", () => {
   it("holds Save (form=, aria-disabled), the edit count and Discard, under the form", async () => {

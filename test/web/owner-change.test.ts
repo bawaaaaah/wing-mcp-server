@@ -331,7 +331,7 @@ describe("another operator signs in: what the one before left", () => {
       expect(mounted.container.textContent, "the page kept").to.equal("the app");
     });
 
-    // Fable review of d110e4e..e389a7d: a token set in another tab while the gate was loading was
+    // Review of d110e4e..e389a7d: a token set in another tab while the gate was loading was
     // ignored: the check under way answered for the old token, then the drafts went to the new one's
     // operator, never checked.
     it("loading, another tab's token: once the check under way is answered, the new token is checked in turn", async () => {

@@ -204,7 +204,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
-    // Fable review of e919178..5d5afe7: the guard counted UTF-16 units, not the bytes the PUT's body
+    // Review of e919178..5d5afe7: the guard counted UTF-16 units, not the bytes the PUT's body
     // limit counts: names in CJK (3 bytes a character in UTF-8) grew the config past what can be
     // saved whole while the guard saw a third of it.
     it("bounds the config's size in UTF-8 bytes: presets of CJK-named boxes are refused (413) before the PUT's limit", async () => {
@@ -242,7 +242,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
-  // Fable review of 151fefc..e919178: `expect` and `value` went through normalizeBoxMap before any
+  // Review of 151fefc..e919178: `expect` and `value` went through normalizeBoxMap before any
   // check, so a malformed one was a 500 with the TypeError's own words.
   describe("the box map and presets: malformed input is a 400 or a conflict, never a 500", () => {
     const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
@@ -357,7 +357,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         expect(disk()).to.not.have.property("boxPresets");
       });
     });
-    // Fable review of e919178..5d5afe7: "A" and " A " were two presets, and a name of 61 to 64
+    // Review of e919178..5d5afe7: "A" and " A " were two presets, and a name of 61 to 64
     // characters got the stored schema's "Invalid key in record".
     it("a preset's name is at most 60 characters with no whitespace around it, said plainly (400); a stored one can still be deleted", async () => {
       await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk, writes }) => {
@@ -375,7 +375,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
-  // Fable review of 5d5afe7..6e471ee: a stored preset named " " (the stored schema allows it) could
+  // Review of 5d5afe7..6e471ee: a stored preset named " " (the stored schema allows it) could
   // not be deleted (the blank test came before the exemption for deletions); "space" was said for a
   // tab or a no-break space; the whole-config PUT took a new name the PATCH refused.
   describe("a preset's name, by whichever route", () => {
@@ -402,7 +402,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
-    // Fable review of 6e471ee..c543a94: the PUT dropped a "__proto__" preset without a word (the
+    // Review of 6e471ee..c543a94: the PUT dropped a "__proto__" preset without a word (the
     // schema's parse) and said "Invalid key in record" for a long name; a stored " Old " was replaced
     // by the PUT, refused by the PATCH; "A" could be saved next to a stored " A ".
     const OTHER = { B: [{ range: [1, 16], device: "DL16" }] };
@@ -418,7 +418,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
-    // Fable review of d110e4e..e389a7d: laid over the config in force (bodyOverConfigInForce), a body's
+    // Review of d110e4e..e389a7d: laid over the config in force (bodyOverConfigInForce), a body's
     // presets sent as they were when it arrived are taken from the config in force: with a save landing
     // in between, a "__proto__" preset (dropped by the parse, so the rest read as unchanged) would be
     // dropped there too, without a word. Reproduced: still refused (the check made over the config of
@@ -456,7 +456,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
-    // Fable review of c543a94..d110e4e: the PUT checked the names as sent against the config in force
+    // Review of c543a94..d110e4e: the PUT checked the names as sent against the config in force
     // before laying the body over it: a legacy " Old " sent unchanged (the body read before) while a
     // save in the queue deleted it was refused as a new name (400), though the PUT would keep the
     // deletion.

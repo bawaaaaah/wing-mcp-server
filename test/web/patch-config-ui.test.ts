@@ -1,4 +1,4 @@
-// Opus UI review at 5d5afe7: the Patch and Config tabs (U1-U8), as the operator meets them.
+// UI review at 5d5afe7: the Patch and Config tabs (U1-U8), as the operator meets them.
 
 import { expect } from "chai";
 import fs from "node:fs";
@@ -55,7 +55,7 @@ describe("Patch tab (UI review)", () => {
     expect(boxMapChanges({ A: "broken" }, base, mine).lines).to.have.length(2);
   });
 
-  // Fable review of 5d5afe7..6e471ee: boxMapChanges followed a box by its name alone. Two groups
+  // Review of 5d5afe7..6e471ee: boxMapChanges followed a box by its name alone. Two groups
   // holding a box of the same name mixed them up; boxes that only changed order made a note with no
   // list; a box renamed elsewhere was "removed" and "new", yours "not in your boxes".
   it("the conflict note follows a box within its group, by name, or by its ports when renamed", () => {
@@ -76,7 +76,7 @@ describe("Patch tab (UI review)", () => {
     ]);
   });
 
-  // Fable review of d110e4e..e389a7d: two boxes renamed in place, one taking the other's old name
+  // Review of d110e4e..e389a7d: two boxes renamed in place, one taking the other's old name
   // ("DL16" -> "Stage" on A 1-8, "Stage" -> "FOH" on A 9-16), read as "Stage" moved, "DL16" removed
   // and "FOH" new. When both sides of a pairing by name are renames on the same ports (the name left
   // by one box and the one taken by the other are on no box of the other map), the boxes are followed
@@ -90,7 +90,7 @@ describe("Patch tab (UI review)", () => {
     expect(boxMapChanges(base, moved, base).lines).to.deep.equal(["Stage: now A 1-8 (it was A 9-16); yours: A 9-16", "DL16: removed (it was A 1-8); yours: A 1-8"]);
   });
 
-  // Fable review of 6e471ee..c543a94: a box was followed within its group only. Moved to another group
+  // Review of 6e471ee..c543a94: a box was followed within its group only. Moved to another group
   // in your rows while changed elsewhere, it read "not in your boxes"; moved elsewhere, it read as one
   // box removed and another new. And "yours" did not say a box renamed in your rows.
   it("follows a box moved to another group by its name, and says a rename in your rows", () => {

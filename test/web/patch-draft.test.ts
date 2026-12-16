@@ -150,7 +150,7 @@ describe("Patch tab: what a save sends", () => {
   });
 });
 
-// Fable review: a draft picked up again (another tab looked at, an expired session) took the map in
+// Review: a draft picked up again (another tab looked at, an expired session) took the map in
 // force at that moment as what Save expects, not the map its rows were loaded from: a map saved
 // elsewhere meanwhile was overwritten without a 409.
 describe("Patch draft: resumed with the map its rows came from", () => {
@@ -218,7 +218,7 @@ describe("Patch draft: resumed with the map its rows came from", () => {
   });
 });
 
-// Fable review of e919178..5d5afe7: a resumed draft whose only edit was an output mode read as
+// Review of e919178..5d5afe7: a resumed draft whose only edit was an output mode read as
 // untouched until the catalogue arrived (fetched on each mount): the rows were replaced by a map saved
 // elsewhere meanwhile, and the draft dropped, with no conflict note.
 describe("Patch draft: nothing reloaded or dropped before the catalogue is read", () => {
@@ -246,7 +246,7 @@ describe("Patch draft: nothing reloaded or dropped before the catalogue is read"
   });
 });
 
-// Fable review: Save boxes refused (409) with a map in the answer that compares as the rows' own (a
+// Review: Save boxes refused (409) with a map in the answer that compares as the rows' own (a
 // stored map the server cannot read as boxes is refused as changed whatever is sent): no conflict note
 // appeared, the focus went to it, and nothing was said.
 describe("Patch tab: a refused Save boxes is always said", () => {
@@ -287,7 +287,7 @@ describe("Patch tab: a refused Save boxes is always said", () => {
   });
 });
 
-// Fable review: presets were looked up with presets[name]: "toString" or "constructor" found
+// Review: presets were looked up with presets[name]: "toString" or "constructor" found
 // Object.prototype's, asked "Replace?" for a preset that does not exist and sent a function as `expect`.
 describe("Patch tab: presets by name", () => {
   const MAP = { A: [{ range: [1, 8], device: "DL16" }] };
@@ -319,7 +319,7 @@ describe("Patch tab: presets by name", () => {
   });
 });
 
-// Fable review: Remove (and Save as preset) used the rows of the click after their dialog was
+// Review: Remove (and Save as preset) used the rows of the click after their dialog was
 // answered: an edit made meanwhile (ranges tidied once the catalogue came, the saved map reloaded) was
 // lost, or a row already gone removed again.
 describe("Patch tab: removing a box from the rows as they are now", () => {

@@ -71,7 +71,7 @@ describe("Patch tab, mounted", function () {
     return found;
   };
 
-  // Fable review of 5d5afe7..6e471ee: before the catalogue arrived, the draft store kept its draft
+  // Review of 5d5afe7..6e471ee: before the catalogue arrived, the draft store kept its draft
   // whatever the rows (patchDraftHeld), so Discard left it held: "Patch •" stayed, and the rows came
   // back on the next visit.
   it("Discard before the catalogue arrives drops the draft held, for good", async () => {
@@ -139,7 +139,7 @@ describe("Patch tab, mounted", function () {
     expect(p.container.textContent).to.not.match(/would go past port 48/);
   });
 
-  // Fable review of d110e4e..e389a7d: the Save cleared the note also when it was born from an edit
+  // Review of d110e4e..e389a7d: the Save cleared the note also when it was born from an edit
   // made while the Save was on its way (a range not saved).
   it("a note born from an edit made during the save stays once it is answered", async () => {
     let answer: (value: unknown) => void = () => undefined;
@@ -168,7 +168,7 @@ describe("Patch tab, mounted", function () {
     expect(p.container.textContent).to.match(/8 channels from port 45 would go past port 48/);
   });
 
-  // Fable review of 6e471ee..c543a94: a rename that made the box another model (its name decides it,
+  // Review of 6e471ee..c543a94: a rename that made the box another model (its name decides it,
   // no model typed) tidied its range to that model, but the note told of the range before.
   it("a rename that makes it another model: the range is decided again, the note goes", async () => {
     const models = {
@@ -236,7 +236,7 @@ describe("Patch tab, mounted", function () {
     expect(button(p, "Save boxes").disabled).to.equal(false);
   });
 
-  // Fable review of 5d5afe7..6e471ee: a preset's `expect` was read once the dialog was answered, so a
+  // Review of 5d5afe7..6e471ee: a preset's `expect` was read once the dialog was answered, so a
   // preset changed elsewhere during the question was deleted or replaced without a 409.
   describe("a preset deleted or replaced: expected as the operator saw it when asked", () => {
     const sunday = { A: [{ range: [1, 8], device: "DL16" }] };

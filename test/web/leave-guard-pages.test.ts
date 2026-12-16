@@ -2,7 +2,7 @@
 // saved) and a passkey's name typed and not added. Mounted for real (mount-dashboard.ts), the Tools
 // page under a data router as main.tsx sets it up, so its LeaveGuard is the one the app runs.
 //
-// Fable review of 6e471ee..c543a94: a menu link (or Back) from the Tools page lost its choices without a
+// Review of 6e471ee..c543a94: a menu link (or Back) from the Tools page lost its choices without a
 // word, where the Wing page asks; a passkey name typed was dropped for another operator without the
 // notice naming it.
 

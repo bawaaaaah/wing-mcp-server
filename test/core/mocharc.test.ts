@@ -29,7 +29,7 @@ describe("mocha's settings", () => {
     expect(syncPeerHostClash("127.0.0.1", peer, 2223)).to.match(/must differ/);
   });
 
-  // Fable review of e919178..5d5afe7: .mocharc.cjs required mocha's internal run-option-metadata.cjs
+  // Review of e919178..5d5afe7: .mocharc.cjs required mocha's internal run-option-metadata.cjs
   // (not part of its API): a mocha that moves it would fail every run before any test.
   describe("without mocha's internal list of options", () => {
     const named = createRequire(import.meta.url)(path.join(root, "test", "setup", "files-named.cjs")) as {
