@@ -180,6 +180,11 @@ function listBoxes(map: unknown): ListedBox[] {
  * Its name before its ports: "DL16" on A 1-8 that is now "DL16" on B 1-8, another box "Stage" now on
  * A 1-8, was moved (the name is how the operator knows a box; the ports it left are free for another
  * one), not renamed "Stage" with a new "DL16" added.
+ *
+ * Except when both ends of such a pairing are renames in place: "Stage" on A 9-16 now on A 1-8, where
+ * "DL16" was, while A 9-16 now holds "FOH", a name `from` does not have, and "DL16" is a name `to`
+ * does not have. That is two boxes renamed on their ports ("DL16" -> "Stage", "Stage" -> "FOH"), not
+ * a move, a removal and a new box: followed by their ports.
  */
 function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, ListedBox][]; gone: ListedBox[]; added: ListedBox[] } {
   const left = new Set(to);
@@ -199,6 +204,27 @@ function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, Lis
   pass((box, other) => other.group === box.group && other.name === box.name);
   const once = (boxes: Iterable<ListedBox>, name: string): boolean => [...boxes].filter((b) => b.name === name).length === 1;
   pass((box, other) => box.name !== "" && other.name === box.name && once(unmatched, box.name) && once(left, box.name));
+  // Renames in place mistaken for a move (see above): the pair undone, each box paired on its ports.
+  const fromNames = new Set(from.map((box) => box.name));
+  const toNames = new Set(to.map((box) => box.name));
+  const samePorts = (a: ListedBox, b: ListedBox): boolean => a.group === b.group && a.range === b.range;
+  for (const pair of [...pairs]) {
+    const [box, other] = pair;
+    if (samePorts(box, other)) continue;
+    // What was on the ports it moved to (renamed away), and what is now on those it left (renamed to).
+    const was = unmatched.find((x) => samePorts(x, other) && !toNames.has(x.name));
+    const now = [...left].find((y) => samePorts(y, box) && !fromNames.has(y.name));
+    if (!was || !now) continue;
+    // In the order of `from`, where the pair was: the note lists the boxes as the map had them.
+    const renames: [ListedBox, ListedBox][] = [
+      [box, now],
+      [was, other],
+    ];
+    renames.sort(([a], [b]) => from.indexOf(a) - from.indexOf(b));
+    pairs.splice(pairs.indexOf(pair), 1, ...renames);
+    left.delete(now);
+    unmatched = unmatched.filter((x) => x !== was);
+  }
   pass((box, other) => other.group === box.group && other.range === box.range);
   return { pairs, gone: unmatched, added: [...left] };
 }

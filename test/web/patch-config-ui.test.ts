@@ -76,6 +76,20 @@ describe("Patch tab (UI review)", () => {
     ]);
   });
 
+  // Fable review of d110e4e..e389a7d: two boxes renamed in place, one taking the other's old name
+  // ("DL16" -> "Stage" on A 1-8, "Stage" -> "FOH" on A 9-16), read as "Stage" moved, "DL16" removed
+  // and "FOH" new. When both sides of a pairing by name are renames on the same ports (the name left
+  // by one box and the one taken by the other are on no box of the other map), the boxes are followed
+  // by their ports: two renames.
+  it("two boxes renamed in place, one to the other's old name: two renames, not a move, a removal and a new box", () => {
+    const base = { A: [{ range: [1, 8], device: "DL16" }, { range: [9, 16], device: "Stage" }] };
+    const now = { A: [{ range: [1, 8], device: "Stage" }, { range: [9, 16], device: "FOH" }] };
+    expect(boxMapChanges(base, now, base).lines).to.deep.equal(["DL16 renamed “Stage” (A 1-8); yours: as it was", "Stage renamed “FOH” (A 9-16); yours: as it was"]);
+    // Only one side a rename ("Stage" moved onto ports left free, nothing new on its own): still a move.
+    const moved = { A: [{ range: [1, 8], device: "Stage" }] };
+    expect(boxMapChanges(base, moved, base).lines).to.deep.equal(["Stage: now A 1-8 (it was A 9-16); yours: A 9-16", "DL16: removed (it was A 1-8); yours: A 1-8"]);
+  });
+
   // Fable review of 6e471ee..c543a94: a box was followed within its group only. Moved to another group
   // in your rows while changed elsewhere, it read "not in your boxes"; moved elsewhere, it read as one
   // box removed and another new. And "yours" did not say a box renamed in your rows.
