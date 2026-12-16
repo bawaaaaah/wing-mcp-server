@@ -29,6 +29,8 @@ export interface FocusDocument {
   readonly body: unknown;
   getElementById(id: string): unknown;
   querySelectorAll(selector: string): ArrayLike<unknown>;
+  addEventListener?: (type: "focusin", listener: () => void, options?: { capture?: boolean }) => void;
+  removeEventListener?: (type: "focusin", listener: () => void, options?: { capture?: boolean }) => void;
 }
 
 export interface FocusReturnOptions {
@@ -109,8 +111,9 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
    * (tabindex -1: never in the Tab order), and named after its heading when it has no name (a
    * screen reader then says where the focus is, not only "section"): both taken back once it loses
    * the focus, so nothing is left on the page (a click in the section would otherwise focus it).
+   * Returns what takes them back, once the section no longer has the focus (nothing while it has).
    */
-  const lend = (holder: FocusElement): void => {
+  const lend = (holder: FocusElement): (() => void) => {
     const lent: string[] = [];
     if (!holder.hasAttribute("tabindex")) {
       holder.setAttribute("tabindex", "-1");
@@ -124,7 +127,12 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
         lent.push("aria-label");
       }
     }
-    if (lent.length === 0 || !holder.removeAttribute || !holder.addEventListener) return;
+    if (lent.length === 0 || !holder.removeAttribute) return () => undefined;
+    const release = (): void => {
+      if (lent.length === 0 || doc.activeElement === holder) return;
+      for (const attribute of lent.splice(0)) holder.removeAttribute?.(attribute);
+      doc.removeEventListener?.("focusin", release, { capture: true });
+    };
     const retake = (): void => {
       // The window (the tab) lost the focus, not the section: Alt-Tab, another tab, a click in the
       // browser's own bar fire a blur too, the section still the document's activeElement. Taken back
@@ -134,9 +142,13 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
         holder.addEventListener?.("blur", retake, { once: true });
         return;
       }
-      for (const attribute of lent) holder.removeAttribute?.(attribute);
+      release();
     };
-    holder.addEventListener("blur", retake, { once: true });
+    holder.addEventListener?.("blur", retake, { once: true });
+    // The focus moved on while the window was not focused (the control placed by a step meanwhile):
+    // Chrome fires no blur then. Taken back at the next focus anywhere, or by the step that moved it.
+    doc.addEventListener?.("focusin", release, { capture: true });
+    return release;
   };
 
   return () => {
@@ -144,15 +156,22 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
     // Where this put the focus last (the control, or what holds it meanwhile), and when.
     let placed: FocusElement | null = null;
     let placedAt = start;
+    // The section lent a tabindex (and a name) while it holds the focus, and what takes them back.
+    let lentTo: { holder: FocusElement; release: () => void } | null = null;
     const place = (to: FocusElement): void => {
       if (doc.activeElement !== to) to.focus({ preventScroll: true });
       if (placed !== to) placedAt = now();
       placed = to;
+      // Moved on from the section: taken back now, blur or not (none while the window is not focused).
+      if (lentTo !== null && lentTo.holder !== to) {
+        lentTo.release();
+        lentTo = null;
+      }
     };
     const hold = (): void => {
       const holder = holders.find((h) => h.isConnected);
       if (!holder) return;
-      if (holder.tagName !== "SUMMARY") lend(holder);
+      if (holder.tagName !== "SUMMARY" && lentTo?.holder !== holder) lentTo = { holder, release: lend(holder) };
       place(holder);
     };
     const step = (): void => {

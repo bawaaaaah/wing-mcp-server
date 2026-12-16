@@ -241,6 +241,46 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
     expect(section.hasAttribute("aria-label")).to.equal(false);
   });
 
+  // Fable review of d110e4e..e389a7d: the control placed while the window was not focused (the step
+  // runs on a timer, the operator in another window): Chrome fires no blur then, and the section kept
+  // its tabindex and name until it was focused and left again.
+  it("the control placed while the window is not focused (no blur): the section's tabindex and name taken back all the same", () => {
+    const { doc, section, button } = page();
+    const heading = doc.createElement("h3");
+    heading.textContent = "OAuth clients";
+    section.insertBefore(heading, section.firstChild);
+    const clock = manualTime();
+    const back = rememberFocus(button, doc, clock);
+    button.disabled = true;
+    back();
+    expect(doc.activeElement).to.equal(section);
+    doc.windowBlur();
+    button.disabled = false;
+    clock.advance(100);
+    expect(doc.activeElement, "placed meanwhile").to.equal(button);
+    expect(section.hasAttribute("tabindex"), "no tabindex left").to.equal(false);
+    expect(section.hasAttribute("aria-label")).to.equal(false);
+    doc.windowFocus();
+    expect(doc.activeElement).to.equal(button);
+  });
+
+  it("the focus moved by someone else while the window is not focused: taken back at the next focus anywhere", () => {
+    const { doc, section, row, button } = page();
+    const other = doc.createElement("button");
+    other.textContent = "Other";
+    row.appendChild(other);
+    const clock = manualTime();
+    const back = rememberFocus(button, doc, clock);
+    button.disabled = true;
+    back();
+    expect(doc.activeElement).to.equal(section);
+    doc.windowBlur();
+    // A script of the page moves it (no blur), then the window is focused again (focusin).
+    other.focus();
+    doc.windowFocus();
+    expect(section.hasAttribute("tabindex"), "no tabindex left").to.equal(false);
+  });
+
   it("a section that cannot take the focus by itself is not focused without its tabindex (the stand-in as a browser)", () => {
     const { doc, section } = page();
     section.focus();

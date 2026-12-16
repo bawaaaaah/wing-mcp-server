@@ -314,6 +314,8 @@ export class FakeDocument extends FakeNode {
   readonly documentElement: FakeElement;
   readonly body: FakeElement;
   focused: FakeElement | null = null;
+  /** Whether the window (the tab) has the focus: while it has not (windowBlur), a focus moved fires no blur (Chrome). */
+  windowFocused = true;
   /**
    * When a focused element that can no longer take the focus loses it: "chrome", at the next frame
    * (the focus fixup); "firefox", a disabled one keeps it (removed or hidden, it is lost all the same).
@@ -359,7 +361,7 @@ export class FakeDocument extends FakeNode {
     const from = this.focused;
     if (from === to) return;
     this.focused = to;
-    if (from) from.dispatchEvent({ ...fakeEvent("blur", from), bubbles: false });
+    if (from && this.windowFocused) from.dispatchEvent({ ...fakeEvent("blur", from), bubbles: false });
   }
   /**
    * The window (the tab) lost the focus: Alt-Tab, another tab. The focused element gets a blur event
@@ -367,8 +369,18 @@ export class FakeDocument extends FakeNode {
    * window has).
    */
   windowBlur(): void {
+    this.windowFocused = false;
     const focused = this.focused;
     if (focused?.isConnected) focused.dispatchEvent({ ...fakeEvent("blur", focused), bubbles: false });
+  }
+  /** The window has the focus again (back from Alt-Tab): the focused element gets a focus event, as in the browser. */
+  windowFocus(): void {
+    this.windowFocused = true;
+    const focused = this.focused;
+    if (focused?.isConnected) {
+      focused.dispatchEvent({ ...fakeEvent("focus", focused), bubbles: false });
+      focused.dispatchEvent(fakeEvent("focusin", focused));
+    }
   }
   /** requestAnimationFrame: `run` at the next frame. */
   requestFrame(run: () => void): number {
