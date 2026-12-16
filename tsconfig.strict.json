@@ -12,6 +12,8 @@
     "src/plugins/wing/wing-sync-ops.ts",
     "src/plugins/wing/wing-show-mode.ts",
     "src/plugins/wing/wing-config.ts",
+    "src/plugins/wing/wing-bridge-side.ts",
+    "src/plugins/wing/osc.d.ts",
     "src/plugins/wing/tools/sync.ts",
     "src/plugins/wing/http-routes/sync.ts"
   ]

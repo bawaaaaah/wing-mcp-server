@@ -1,9 +1,9 @@
-import type { OscArgument } from "osc";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
-import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, countSafes, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
+import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
+import { BridgeConsoleSide, type BridgeSideHost, type MixStrip } from "./wing-bridge-side.js";
 import { clock as identityClock, GroupedLruMap, IDENTITIES_PER_ADDRESS, IDENTITY_CACHE_LIMIT, MAC_CACHE_MS, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
-import { WingBridgeMeters, type BridgeMeterStatus } from "./wing-bridge-meters.js";
+import type { BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
 import {
@@ -25,7 +25,7 @@ import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeCons
 import { errorMessage, exhaustive, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import type { WingOscClient, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
+import type { WingOscClient, WingParamChange } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
 import { clearConfigChange, parseRoutingView, type BridgeRoutingGateOptions, type BridgeRoutingView } from "./wing-show-mode.js";
 
@@ -194,9 +194,6 @@ interface IdentityEntry {
 }
 /** A push on one of these, for a safe strip, means its input patch changed: resolve it again. */
 const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
-/** Backoff for reading a console's safe strips' input patches again while some are unknown. */
-const SOURCES_RETRY_MIN_MS = 1000;
-const SOURCES_RETRY_MAX_MS = 30_000;
 /** How long console B's meter connection stays open after its last tablet stops metering. */
 const PEER_METER_LINGER_MS = 30_000;
 
@@ -261,68 +258,11 @@ const INSERT_PATH_RE = /^\/(bus|main|mtx)\/(\d+)\/(preins|postins)\/ins$/;
 const MODEL_PATH_RE = /^(.*)\/\$?mdl$/i;
 
 /**
- * One console's side of the bridge: the OSC client the bridge reads it through, what its safe
- * strips are patched from and which FX its mix strips hold (both differ between consoles), the
- * policies built from them, and the meter fan-out for its tablets.
- */
-interface ConsoleSide {
-  readonly id: BridgeConsole;
-  client: WingOscClient | null;
-  /** When `client` was attached (Date.now()): a client that never answered is unreachable only after a while. */
-  clientSince: number;
-  sources: Map<string, StripSources>;
-  inserts: Map<string, number[]>;
-  insertGeneration: number;
-  resolveGeneration: number;
-  rules: SafeRules;
-  globalPolicy: ClientPolicy;
-  /** Profiles routed to this console only. */
-  profilePolicies: Map<string, ClientPolicy>;
-  meters: WingBridgeMeters;
-  ioSizesReading: Promise<void> | null;
-  /** Reading the safe strips' input patches again after some could not be read (the console not answering yet). */
-  sourcesRetry: NodeJS.Timeout | null;
-  sourcesRetryMs: number;
-}
-
-function newSide(id: BridgeConsole): ConsoleSide {
-  const rules = buildSafeRules(emptyBridgeSafes(), () => undefined);
-  return {
-    id,
-    client: null,
-    clientSince: 0,
-    sources: new Map(),
-    inserts: new Map(),
-    insertGeneration: 0,
-    resolveGeneration: 0,
-    rules,
-    globalPolicy: policyFromRules(rules),
-    profilePolicies: new Map(),
-    meters: new WingBridgeMeters(),
-    ioSizesReading: null,
-    sourcesRetry: null,
-    sourcesRetryMs: SOURCES_RETRY_MIN_MS,
-  };
-}
-
-/**
  * How long a device whose console depends on its MAC address is held while that MAC is unknown
  * (ARP not answering yet) before it is refused. The native proxy holds a tablet as long.
  */
 export const IDENTIFY_HOLD_MS = 5000;
-/**
- * A console that sent nothing to the server's OSC client for this long is reported unreachable: two
- * heartbeats (7 s apart) missed, as the plugin's own health check counts it.
- */
-export const BRIDGE_OSC_ANSWER_WITHIN_MS = 15_000;
-
-/** BridgeConsoleStatus.oscReachable of a side, at `now` (Date.now()). Exported for its unit test. */
-export function oscReachability(side: Pick<ConsoleSide, "client" | "clientSince">, now: number): Pick<BridgeConsoleStatus, "oscReachable" | "oscLastAnswerAt"> {
-  if (!side.client) return { oscReachable: "unknown", oscLastAnswerAt: null };
-  const last = side.client.getLastActivityAt();
-  if (last !== null && now - last <= BRIDGE_OSC_ANSWER_WITHIN_MS) return { oscReachable: "reachable", oscLastAnswerAt: last };
-  return { oscReachable: now - side.clientSince < BRIDGE_OSC_ANSWER_WITHIN_MS ? "unknown" : "unreachable", oscLastAnswerAt: last };
-}
+export { BRIDGE_OSC_ANSWER_WITHIN_MS, oscReachability } from "./wing-bridge-side.js";
 
 /** While a needed MAC is unknown, the ARP table is asked again this often (it is a minute otherwise). */
 const MAC_RETRY_MS = 1000;
@@ -376,11 +316,10 @@ export class WingBridge {
   private routingKeyInUse = "";
   /** How devices were routed when the bridge was last on (in this process): see bridgeRoutingChangesNeedingConfirm. */
   private lastActiveRouting: BridgeRoutingView | null = null;
-  private readonly sides: Record<BridgeConsole, ConsoleSide> = { A: newSide("A"), B: newSide("B") };
+  private readonly sides: Record<BridgeConsole, BridgeConsoleSide>;
   /** Console B's meter connection, opened for the first tablet on B that asks for meters. */
   private peerMeterClient: WingMeterClient | null = null;
   private peerMeterLinger: NodeJS.Timeout | null = null;
-  private peerSubscription: WingSubscriptionHandle | null = null;
   private readonly macResolver = new MacResolver();
   /** Looks up again the clients whose MAC a profile needs and is not known (see updateMacRecheck). */
   private macRecheck: NodeJS.Timeout | null = null;
@@ -409,56 +348,29 @@ export class WingBridge {
   /** Serializes listener restarts: two quick config saves must not race to bind the same port. */
   private chain: Promise<void> = Promise.resolve();
 
-  private readonly onPush = (msg: { address: string; args: OscArgument[] }): void => {
-    this.osc?.handleConsolePush(msg.address, msg.args, "A");
-  };
-
-  private readonly onPeerPush = (msg: { address: string; args: OscArgument[] }): void => {
-    this.osc?.handleConsolePush(msg.address, msg.args, "B");
-  };
-
-  private readonly onPeerChange = (change: WingParamChange): void => this.onConsoleChange("B", change);
-
   /** `now`: the clock identity ages are on (identityClock; a test's own). */
   constructor(
     private readonly cache: WingStateCache,
     private readonly now: () => number = identityClock,
   ) {
-    for (const side of Object.values(this.sides)) {
-      side.meters.onNeedIoSizes = (meterClient) => {
-        side.ioSizesReading ??= this.readIoSizes(side, meterClient).finally(() => (side.ioSizesReading = null));
-      };
-    }
+    const host: BridgeSideHost = {
+      configured: () => this.settings !== null,
+      enabled: () => !!this.settings?.enabled,
+      usesB: () => this.usesB(),
+      safeStrips: (kind) => this.safeStrips(kind),
+      mixStrips: () => this.mixStrips(),
+      rulesChanged: () => this.rebuildRules(),
+      noteError: (message) => (this.lastError = message),
+      onPush: (consoleId, msg) => this.osc?.handleConsolePush(msg.address, msg.args, consoleId),
+      onChange: (consoleId, change) => this.onConsoleChange(consoleId, change),
+    };
+    // Console A's changes come from the plugin's own subscription (onParamChange); B's from the side's.
+    this.sides = { A: new BridgeConsoleSide("A", host, { cache: this.cache, subscribes: false }), B: new BridgeConsoleSide("B", host, { cache: null, subscribes: true }) };
   }
 
   /** Console A's side (the single-console bridge, as before). */
   private get rules(): SafeRules {
     return this.sides.A.rules;
-  }
-
-  /**
-   * Reads how many inputs/outputs each I/O group has (`/io/in`, `/io/out`, in the console's order),
-   * from that console: a tablet's `source`/`output` meters are that long, and are held back until
-   * it is known.
-   */
-  private async readIoSizes(side: ConsoleSide, meterClient: WingMeterClient): Promise<void> {
-    const client = side.client;
-    if (!client) return;
-    try {
-      const sizesOf = async (direction: "in" | "out"): Promise<number[]> => {
-        const groups = await client.get(`/io/${direction}`);
-        if (groups.kind !== "branch") throw new Error(`/io/${direction} is not a branch`);
-        const sizes: number[] = [];
-        for (const group of groups.children) {
-          const entries = await client.get(`/io/${direction}/${group}`);
-          sizes.push(entries.kind === "branch" ? entries.children.length : 0);
-        }
-        return sizes;
-      };
-      meterClient.setIoSizes({ source: await sizesOf("in"), output: await sizesOf("out") });
-    } catch (err) {
-      this.lastError = `could not read console ${side.id}'s I/O group sizes for tablet meters: ${errorMessage(err)}`;
-    }
   }
 
   /** Applies `next`; restarts the OSC listener only when its port, interface or console changed. Never throws. */
@@ -491,7 +403,7 @@ export class WingBridge {
     else {
       // Off since the process started: the routing it last ran with is the one saved (a restart).
       this.lastActiveRouting ??= next.lastActiveRouting ?? null;
-      for (const side of Object.values(this.sides)) this.cancelSourcesRetry(side);
+      for (const side of Object.values(this.sides)) side.cancelSourcesRetry();
     }
     this.updateMacRecheck();
     const route = routingKey(next);
@@ -538,33 +450,7 @@ export class WingBridge {
 
   /** The plugin's current OSC client (or null while disconnected): its pushes feed subscribed clients on A. */
   attachClient(client: WingOscClient | null): void {
-    const side = this.sides.A;
-    if (side.client === client) return;
-    side.client?.off("push", this.onPush);
-    side.client = client;
-    this.forgetConsoleState(side);
-    client?.on("push", this.onPush);
-    if (client) {
-      void this.resolveSources("A");
-      void this.resolveInserts("A");
-    }
-  }
-
-  /**
-   * A side's client changed (gone, or another console behind it): what was read from the previous one
-   * must not land now, nor its retry fire, and its patches and FX slots say nothing about the new one
-   * (all of /io/in protected, no FX writable, until they are read from it).
-   */
-  private forgetConsoleState(side: ConsoleSide): void {
-    side.clientSince = Date.now();
-    side.resolveGeneration += 1;
-    side.insertGeneration += 1;
-    this.clearSourcesRetry(side);
-    // A new client starts afresh: the backoff earned by the previous one says nothing about it.
-    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
-    side.sources.clear();
-    side.inserts.clear();
-    this.rebuildRules();
+    this.sides.A.attach(client);
   }
 
   /**
@@ -573,28 +459,7 @@ export class WingBridge {
    * B's pushes and a re-patch of a safe strip on B is followed, with sync on or off.
    */
   attachPeerClient(client: WingOscClient | null): void {
-    const side = this.sides.B;
-    if (side.client === client) return;
-    if (side.client) {
-      side.client.off("push", this.onPeerPush);
-      this.peerSubscription?.off("change", this.onPeerChange);
-      this.peerSubscription?.close();
-      this.peerSubscription = null;
-    }
-    side.client = client;
-    // Nothing known of B any more: its input patches are unknown (all of /io/in protected).
-    this.forgetConsoleState(side);
-    if (client) {
-      client.on("push", this.onPeerPush);
-      try {
-        this.peerSubscription = client.subscribe();
-        this.peerSubscription.on("change", this.onPeerChange);
-      } catch (err) {
-        this.lastError = `could not subscribe to console B: ${errorMessage(err)}`;
-      }
-      void this.resolveSources("B");
-      void this.resolveInserts("B");
-    }
+    this.sides.B.attach(client);
   }
 
   /** Every subscription push of console A, so a re-patch of a safe strip moves its protected source with it. */
@@ -630,8 +495,8 @@ export class WingBridge {
   }
 
   /** Buses/mains/matrices a "mix" profile allows: the FX inserted in them is followed (resolveInserts). */
-  private mixStrips(): { kind: "bus" | "main" | "mtx"; index: number }[] {
-    const strips = new Map<string, { kind: "bus" | "main" | "mtx"; index: number }>();
+  private mixStrips(): MixStrip[] {
+    const strips = new Map<string, MixStrip>();
     const s = this.settings;
     if (s?.safesMode === "whitelist" && s.safesScope === "mix") {
       for (const kind of ["bus", "main", "mtx"] as const) {
@@ -653,40 +518,7 @@ export class WingBridge {
    * FX writable rather than guessing.
    */
   private async resolveInserts(only?: BridgeConsole): Promise<void> {
-    await Promise.all((only ? [only] : BRIDGE_CONSOLES).map((id) => this.resolveInsertsOn(this.sides[id])));
-  }
-
-  private async resolveInsertsOn(side: ConsoleSide): Promise<void> {
-    const generation = ++side.insertGeneration;
-    const resolved = new Map<string, number[]>();
-    if (side.id === "A" || this.usesB()) {
-      for (const { kind, index } of this.mixStrips()) {
-        const slots: number[] = [];
-        let known = true;
-        for (const insert of ["preins", "postins"]) {
-          const path = `/${kind}/${index}/${insert}/ins`;
-          // The state cache mirrors console A only.
-          let value = side.id === "A" ? this.cache.get(path)?.value : undefined;
-          if (value === undefined && side.client) {
-            try {
-              const result = await side.client.get(path);
-              if (result.kind === "leaf") value = result.value;
-            } catch {
-              // Unknown: no FX writable for this strip.
-            }
-          }
-          if (value === undefined) known = false;
-          const slot = /^FX(\d+)$/i.exec(String(value ?? ""));
-          if (slot) slots.push(Number(slot[1]));
-        }
-        if (generation !== side.insertGeneration) return;
-        if (known) resolved.set(`${kind}:${index}`, slots);
-      }
-    }
-    if (generation !== side.insertGeneration) return;
-    side.inserts.clear();
-    for (const [key, value] of resolved) side.inserts.set(key, value);
-    this.rebuildRules();
+    await Promise.all((only ? [only] : BRIDGE_CONSOLES).map((id) => this.sides[id].resolveInserts()));
   }
 
   /** Channels/auxes made safe globally or by a profile: their input patch decides what /io/in protects. */
@@ -772,7 +604,7 @@ export class WingBridge {
         return side.globalPolicy;
       case "profile":
         // A profile with no policy built (yet): nothing passes, never the global safes instead.
-        return side.profilePolicies.get(given.id) ?? null;
+        return side.profilePolicy(given.id) ?? null;
       default:
         exhaustive(given);
         return null;
@@ -1040,10 +872,6 @@ export class WingBridge {
     return s?.peerHost ? { host: s.peerHost, port: s.peerNativePort ?? s.consoleNativePort } : null;
   }
 
-  private safesStateOf(side: ConsoleSide, safeCount: number): "none" | "resolving" | "ready" {
-    return safeCount === 0 ? "none" : side.rules.sourcesReady ? "ready" : "resolving";
-  }
-
   getStatus(): BridgeStatus {
     const s = this.settings;
     const safes = s?.safes ?? emptyBridgeSafes();
@@ -1081,8 +909,8 @@ export class WingBridge {
         native: nativeStatus?.consoles[id] ?? null,
         oscUpstreamSockets: this.osc?.getStats().consoles?.[id].upstreamSockets ?? 0,
         oscClient: this.sides[id].client ? "attached" : "none",
-        ...oscReachability(this.sides[id], Date.now()),
-        safesState: this.safesStateOf(this.sides[id], safeCount),
+        ...this.sides[id].reachability(Date.now()),
+        safesState: this.sides[id].safesState(safeCount),
       };
     };
     return {
@@ -1096,7 +924,7 @@ export class WingBridge {
       safesMode: s?.safesMode ?? "blacklist",
       safesScope: s?.safesScope ?? "mix",
       safeCount,
-      safesState: this.safesStateOf(this.sides.A, safeCount),
+      safesState: this.sides.A.safesState(safeCount),
       protectedRoots: this.rules.walkTargets(),
       profiles: s?.profiles ?? [],
       defaultConsole,
@@ -1131,10 +959,7 @@ export class WingBridge {
     this.attachPeerClient(null);
     this.stopMacRecheck();
     // A patch read still running (or a retry due) must not land, nor schedule another, once closed.
-    for (const side of Object.values(this.sides)) {
-      side.resolveGeneration += 1;
-      this.cancelSourcesRetry(side);
-    }
+    for (const side of Object.values(this.sides)) side.abandonSourceReads();
     this.oscKey = "";
     this.nativeKeyInUse = "";
     this.discoveryKeyInUse = "";
@@ -1146,10 +971,7 @@ export class WingBridge {
     });
     this.chain = run.catch(() => undefined);
     await this.chain;
-    for (const side of Object.values(this.sides)) {
-      side.meters.close();
-      this.clearSourcesRetry(side);
-    }
+    for (const side of Object.values(this.sides)) side.close();
     this.closePeerMeters();
   }
 
@@ -1228,8 +1050,7 @@ export class WingBridge {
         isKnown: (client) => this.isKnownDevice(client),
         walkTargets: (consoleId) => {
           if (!isConsoleId(consoleId)) return [];
-          const side = this.sides[consoleId];
-          return [...new Set([side.globalPolicy, ...side.profilePolicies.values()].flatMap((policy) => policy.walkPatterns()))];
+          return this.sides[consoleId].walkTargets();
         },
       },
       createMeterSession: (peer, consoleId) => this.createMeterSession(peer, consoleId),
@@ -1239,11 +1060,7 @@ export class WingBridge {
     // A console's native link just opened: it answers, so patches it did not give earlier may come now.
     native.on("connected", (consoleId) => {
       if (!isConsoleId(consoleId)) return;
-      const side = this.sides[consoleId];
-      if (!side.rules.sourcesReady) {
-        this.clearSourcesRetry(side);
-        void this.resolveSources(consoleId);
-      }
+      this.sides[consoleId].retryUnresolvedSources();
     });
     native.on("blocked", (entry) =>
       this.noteBlocked({
@@ -1344,18 +1161,7 @@ export class WingBridge {
   private rebuildRules(): void {
     const s = this.settings;
     if (!s) return;
-    const opts = { protectGlobal: s.protectGlobal, mode: s.safesMode, scope: s.safesScope };
-    for (const side of Object.values(this.sides)) {
-      const lookup = (kind: "ch" | "aux", index: number) => side.sources.get(`${kind}:${index}`);
-      const inserts = (kind: "bus" | "main" | "mtx", index: number) => side.inserts.get(`${kind}:${index}`);
-      side.rules = s.safesMode === "blacklist" ? buildSafeRules(s.safes, lookup, opts) : buildSafeRules(emptyBridgeSafes(), lookup, opts);
-      side.globalPolicy = buildGlobalPolicy(s.safes, lookup, opts, inserts);
-      side.profilePolicies.clear();
-      for (const profile of s.profiles) {
-        if (profile.console !== side.id) continue;
-        side.profilePolicies.set(profile.id, buildClientPolicy(profile, side.globalPolicy, lookup, opts, inserts));
-      }
-    }
+    for (const side of Object.values(this.sides)) side.rebuild(s);
     // What is protected moved: native writes wait until the node map covers it again.
     this.native?.markMapStale();
   }
@@ -1366,89 +1172,7 @@ export class WingBridge {
    * read stays unknown, which keeps all of `/io/in` protected rather than guessing.
    */
   private async resolveSources(only?: BridgeConsole): Promise<void> {
-    await Promise.all((only ? [only] : BRIDGE_CONSOLES).map((id) => this.resolveSourcesOn(this.sides[id])));
-  }
-
-  private async resolveSourcesOn(side: ConsoleSide): Promise<void> {
-    const s = this.settings;
-    if (!s) return;
-    const generation = ++side.resolveGeneration;
-    const wanted = side.id === "A" || this.usesB() ? (["ch", "aux"] as const).flatMap((kind) => this.safeStrips(kind).map((index) => ({ kind, index }))) : [];
-    const resolved = new Map<string, StripSources>();
-    for (const { kind, index } of wanted) {
-      const sources = await this.readSources(side, kind, index);
-      if (generation !== side.resolveGeneration) return;
-      if (sources) resolved.set(`${kind}:${index}`, sources);
-    }
-    side.sources.clear();
-    for (const [key, value] of resolved) side.sources.set(key, value);
-    this.rebuildRules();
-    // The console booted after the server, or did not answer a read (a timeout): its whole /io/in
-    // stays refused until every patch is known, so ask again (backing off) rather than wait for a
-    // re-patch. Console A as console B. Only while the bridge is on and the console's client is
-    // there: off (or closed, or the client gone), nothing would use what the retries read.
-    const inUse = side.id === "A" || this.usesB();
-    if (resolved.size < wanted.length && inUse && side.client && this.settings?.enabled) this.scheduleSourcesRetry(side);
-    else {
-      this.clearSourcesRetry(side);
-      side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
-    }
-  }
-
-  private scheduleSourcesRetry(side: ConsoleSide): void {
-    if (side.sourcesRetry) return;
-    const delay = side.sourcesRetryMs;
-    side.sourcesRetryMs = Math.min(delay * 2, SOURCES_RETRY_MAX_MS);
-    side.sourcesRetry = setTimeout(() => {
-      side.sourcesRetry = null;
-      if (!this.settings?.enabled) {
-        side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
-        return;
-      }
-      void this.resolveSources(side.id);
-    }, delay);
-    side.sourcesRetry.unref?.();
-  }
-
-  private clearSourcesRetry(side: ConsoleSide): void {
-    if (side.sourcesRetry) clearTimeout(side.sourcesRetry);
-    side.sourcesRetry = null;
-  }
-
-  /**
-   * The retries given up (the bridge turned off, or closed): the backoff they earned goes too, so
-   * turned back on they start again from the shortest delay.
-   */
-  private cancelSourcesRetry(side: ConsoleSide): void {
-    this.clearSourcesRetry(side);
-    side.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
-  }
-
-  private async readSources(side: ConsoleSide, kind: "ch" | "aux", index: number): Promise<StripSources | undefined> {
-    const base = `/${kind}/${index}/in/conn`;
-    const values: Record<string, number | string> = {};
-    for (const leaf of ["grp", "in", "altgrp", "altin"]) {
-      // The state cache mirrors console A only.
-      const cached = side.id === "A" ? this.cache.get(`${base}/${leaf}`) : undefined;
-      if (cached) {
-        values[leaf] = cached.value;
-        continue;
-      }
-      if (!side.client) return undefined;
-      try {
-        const result = await side.client.get(`${base}/${leaf}`);
-        if (result.kind !== "leaf") return undefined;
-        values[leaf] = result.value;
-      } catch {
-        return undefined;
-      }
-    }
-    const ref = (group: number | string | undefined, input: number | string | undefined) => {
-      const g = String(group ?? "");
-      const n = Number(input);
-      return !g || g === "OFF" || !Number.isInteger(n) ? null : { group: g, index: n };
-    };
-    return { main: ref(values.grp, values.in), alt: ref(values.altgrp, values.altin) };
+    await Promise.all((only ? [only] : BRIDGE_CONSOLES).map((id) => this.sides[id].resolveSources()));
   }
 }
 

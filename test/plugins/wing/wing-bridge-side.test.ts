@@ -1,0 +1,259 @@
+// BridgeConsoleSide: one console's side of the bridge on its own, behind a fake bridge (its host)
+// and a fake OSC client: attaching, reading the safe strips' patches and the mix strips' FX, the
+// retries while some patch is unknown, and the policies built from what was read.
+
+import { expect } from "chai";
+import { EventEmitter } from "node:events";
+import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type MixStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
+import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole } from "../../../src/plugins/wing/wing-config.js";
+import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "../../../src/plugins/wing/wing-osc-client.js";
+import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class FakeSubscription extends EventEmitter implements WingSubscriptionHandle {
+  closed = false;
+  close(): void {
+    this.closed = true;
+  }
+}
+
+class FakeClient extends EventEmitter implements BridgeSideClient {
+  readonly reads: string[] = [];
+  readonly subscriptions: FakeSubscription[] = [];
+  failSubscribe = false;
+  constructor(private readonly answer: (path: string) => WingGetResult | WingBranchResult | Error) {
+    super();
+  }
+  async get(path: string): Promise<WingGetResult | WingBranchResult> {
+    this.reads.push(path);
+    const result = this.answer(path);
+    if (result instanceof Error) throw result;
+    return result;
+  }
+  subscribe(): WingSubscriptionHandle {
+    if (this.failSubscribe) throw new Error("no socket");
+    const subscription = new FakeSubscription();
+    this.subscriptions.push(subscription);
+    return subscription;
+  }
+  getLastActivityAt(): number | null {
+    return null;
+  }
+}
+
+const leaf = (path: string, value: number | string): WingGetResult => ({ path, kind: "leaf", valueKind: typeof value === "number" ? "int" : "string", value });
+
+/** Channel 1 patched from A:7 (no alt), FX3 inserted pre on bus 2. */
+const patched = (path: string): WingGetResult | Error => {
+  if (path.endsWith("/in/conn/grp")) return leaf(path, "A");
+  if (path.endsWith("/in/conn/in")) return leaf(path, 7);
+  if (path.endsWith("/in/conn/altgrp")) return leaf(path, "OFF");
+  if (path.endsWith("/in/conn/altin")) return leaf(path, 1);
+  if (path === "/bus/2/preins/ins") return leaf(path, "FX3");
+  if (path === "/bus/2/postins/ins") return leaf(path, "NONE");
+  return new Error(`unexpected read ${path}`);
+};
+
+class FakeHost implements BridgeSideHost {
+  settings: SideRuleSettings | null = { safes: { ...emptyBridgeSafes(), ch: [1] }, safesMode: "blacklist", safesScope: "mix", protectGlobal: true, profiles: [] };
+  on = true;
+  routesToB = false;
+  mix: MixStrip[] = [];
+  rebuilds = 0;
+  readonly errors: string[] = [];
+  readonly pushes: [BridgeConsole, ConsolePush][] = [];
+  readonly changes: [BridgeConsole, WingParamChange][] = [];
+  side: BridgeConsoleSide | null = null;
+  configured(): boolean {
+    return this.settings !== null;
+  }
+  enabled(): boolean {
+    return this.on;
+  }
+  usesB(): boolean {
+    return this.routesToB;
+  }
+  safeStrips(kind: "ch" | "aux"): number[] {
+    return this.settings?.safes[kind] ?? [];
+  }
+  mixStrips(): MixStrip[] {
+    return this.mix;
+  }
+  rulesChanged(): void {
+    this.rebuilds += 1;
+    if (this.settings) this.side?.rebuild(this.settings);
+  }
+  noteError(message: string): void {
+    this.errors.push(message);
+  }
+  onPush(consoleId: BridgeConsole, msg: ConsolePush): void {
+    this.pushes.push([consoleId, msg]);
+  }
+  onChange(consoleId: BridgeConsole, change: WingParamChange): void {
+    this.changes.push([consoleId, change]);
+  }
+}
+
+function sideOf(id: BridgeConsole, host: FakeHost, cache: WingStateCache | null = null): BridgeConsoleSide {
+  const side = new BridgeConsoleSide(id, host, { cache, subscribes: id === "B" });
+  host.side = side;
+  return side;
+}
+
+describe("BridgeConsoleSide", () => {
+  it("starts with nothing attached, nothing protected and its reachability unknown", () => {
+    const side = sideOf("A", new FakeHost());
+    expect(side.client).to.equal(null);
+    expect(side.globalPolicy.empty).to.equal(true);
+    expect(side.reachability(Date.now())).to.deep.equal({ oscReachable: "unknown", oscLastAnswerAt: null });
+    expect(side.safesState(0)).to.equal("none");
+    side.close();
+  });
+
+  it("reads its safe strips' patches from its client, then the policy protects that input", async () => {
+    const host = new FakeHost();
+    const side = sideOf("A", host);
+    const client = new FakeClient(patched);
+    side.attach(client);
+    expect(side.safesState(1), "until the patch is read").to.equal("resolving");
+    await sleep(10);
+    expect(side.safesState(1)).to.equal("ready");
+    expect(client.reads).to.deep.equal(["/ch/1/in/conn/grp", "/ch/1/in/conn/in", "/ch/1/in/conn/altgrp", "/ch/1/in/conn/altin"]);
+    expect(side.rules.walkTargets()).to.include("/io/in/A/7");
+    side.close();
+  });
+
+  it("reads console A's patches from the state cache first, never console B's", async () => {
+    const cache = new WingStateCache();
+    for (const [leafName, value] of [["grp", "A"], ["in", 7], ["altgrp", "OFF"], ["altin", 1]] as const) cache.applyChange({ path: `/ch/1/in/conn/${leafName}`, value });
+    const hostA = new FakeHost();
+    const a = sideOf("A", hostA, cache);
+    const clientA = new FakeClient(patched);
+    a.attach(clientA);
+    await sleep(10);
+    expect(clientA.reads, "A: all from the cache").to.deep.equal([]);
+    expect(a.safesState(1)).to.equal("ready");
+    const hostB = new FakeHost();
+    hostB.routesToB = true;
+    const b = sideOf("B", hostB);
+    const clientB = new FakeClient(patched);
+    b.attach(clientB);
+    await sleep(10);
+    expect(clientB.reads).to.have.length(4);
+    a.close();
+    b.close();
+  });
+
+  it("console B reads nothing while no device is routed there", async () => {
+    const host = new FakeHost();
+    const side = sideOf("B", host);
+    const client = new FakeClient(patched);
+    side.attach(client);
+    await sleep(10);
+    expect(client.reads).to.deep.equal([]);
+    side.close();
+  });
+
+  it("follows the FX inserted in the mix strips", async () => {
+    const host = new FakeHost();
+    host.settings = { safes: { ...emptyBridgeSafes(), bus: [2] }, safesMode: "whitelist", safesScope: "mix", protectGlobal: true, profiles: [] };
+    host.mix = [{ kind: "bus", index: 2 }];
+    const side = sideOf("A", host);
+    const client = new FakeClient(patched);
+    side.attach(client);
+    await sleep(10);
+    expect(client.reads).to.include.members(["/bus/2/preins/ins", "/bus/2/postins/ins"]);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.equal(null);
+    expect(side.globalPolicy.refusalFor("/fx/4/mix")).to.not.equal(null);
+    side.close();
+  });
+
+  it("forwards its client's pushes, and on B its own subscription's changes, until another client replaces it", () => {
+    const host = new FakeHost();
+    const side = sideOf("B", host);
+    const first = new FakeClient(patched);
+    side.attach(first);
+    first.emit("push", { address: "/ch/1/fdr", args: [] });
+    const subscription = first.subscriptions[0];
+    expect(subscription, "B subscribes").to.not.equal(undefined);
+    subscription?.emit("change", { path: "/ch/1/fdr", value: -6 });
+    side.attach(new FakeClient(patched));
+    first.emit("push", { address: "/ch/2/fdr", args: [] });
+    subscription?.emit("change", { path: "/ch/2/fdr", value: -6 });
+    expect(subscription?.closed).to.equal(true);
+    expect(host.pushes.map(([id, msg]) => `${id}${msg.address}`)).to.deep.equal(["B/ch/1/fdr"]);
+    expect(host.changes.map(([id, change]) => `${id}${change.path}`)).to.deep.equal(["B/ch/1/fdr"]);
+    side.close();
+  });
+
+  it("console A keeps no subscription of its own; a subscription that fails is reported", () => {
+    const hostA = new FakeHost();
+    const a = sideOf("A", hostA);
+    const clientA = new FakeClient(patched);
+    a.attach(clientA);
+    expect(clientA.subscriptions).to.deep.equal([]);
+    const hostB = new FakeHost();
+    const b = sideOf("B", hostB);
+    const clientB = new FakeClient(patched);
+    clientB.failSubscribe = true;
+    b.attach(clientB);
+    expect(hostB.errors).to.deep.equal(["could not subscribe to console B: no socket"]);
+    a.close();
+    b.close();
+  });
+
+  it("reads an unknown patch again after a second, until the console answers", async () => {
+    const host = new FakeHost();
+    const side = sideOf("A", host);
+    let up = false;
+    const client = new FakeClient((path) => (up ? patched(path) : new Error("timeout")));
+    side.attach(client);
+    await sleep(10);
+    expect(side.safesState(1)).to.equal("resolving");
+    const reads = client.reads.length;
+    // The first retry is due after a second.
+    await sleep(1100);
+    expect(client.reads.length, "read again").to.be.above(reads);
+    up = true;
+    await sleep(2100);
+    expect(side.safesState(1)).to.equal("ready");
+    side.close();
+  }).timeout(5000);
+
+  it("does not retry while the bridge is off, nor once its reads are abandoned", async () => {
+    const host = new FakeHost();
+    host.on = false;
+    const side = sideOf("A", host);
+    const client = new FakeClient(() => new Error("timeout"));
+    side.attach(client);
+    await sleep(10);
+    const whileOff = client.reads.length;
+    await sleep(1100);
+    expect(client.reads.length, "off: no retry").to.equal(whileOff);
+    host.on = true;
+    void side.resolveSources();
+    await sleep(10);
+    const reads = client.reads.length;
+    side.abandonSourceReads();
+    await sleep(1100);
+    expect(client.reads.length, "abandoned: no retry").to.equal(reads);
+    side.close();
+  }).timeout(4000);
+
+  it("builds a policy for the profiles routed to its console only", () => {
+    const host = new FakeHost();
+    const side = sideOf("B", host);
+    const onB = BridgeProfileSchema.parse({ id: "mon", name: "mon", mode: "safes", console: "B", match: { ip: "10.0.0.2" } });
+    const onA = BridgeProfileSchema.parse({ id: "foh", name: "foh", mode: "safes", console: "A", match: { ip: "10.0.0.3" } });
+    side.rebuild({ safes: emptyBridgeSafes(), safesMode: "blacklist", safesScope: "mix", protectGlobal: true, profiles: [onB, onA] });
+    expect(side.profilePolicy("mon")).to.not.equal(undefined);
+    expect(side.profilePolicy("foh")).to.equal(undefined);
+    side.close();
+  });
+
+  it("reads reachability from its client's last answer", () => {
+    const now = 1_000_000;
+    expect(oscReachability({ client: { getLastActivityAt: () => now - 1000 }, clientSince: 0 }, now)).to.deep.equal({ oscReachable: "reachable", oscLastAnswerAt: now - 1000 });
+  });
+});
