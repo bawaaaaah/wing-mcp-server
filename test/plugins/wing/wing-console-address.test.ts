@@ -3,6 +3,8 @@
 // a client, re-key the bridge, reset a native lane or ask show mode for a confirmation.
 
 import { expect } from "chai";
+import dgram from "node:dgram";
+import type { AddressInfo } from "node:net";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
@@ -10,8 +12,9 @@ import { WingBridgeOsc } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import { WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
-import { consoleAddress, consoleHost, consoleLabel } from "../../../src/plugins/wing/wing-console-address.js";
-import { BridgeProfileSchema, bridgeConfigDefaults, emptyBridgeSafes, syncPeerHostClash, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { consoleAddress, consoleHost, consoleLabel, resolverSpelling } from "../../../src/plugins/wing/wing-console-address.js";
+import { BridgeProfileSchema, bridgeConfigDefaults, emptyBridgeSafes, hostFormatProblem, syncPeerHostClash, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
@@ -29,6 +32,14 @@ async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condi
   }
 }
 
+async function freeUdpPort(): Promise<number> {
+  const socket = dgram.createSocket("udp4");
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
+  const { port } = socket.address() as AddressInfo;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
+
 const emptyPolicy = { profile: null, empty: true, refusalFor: () => null, allowsUnmapped: true, walkPatterns: () => [] } as unknown as ClientPolicy;
 
 describe("consoleAddress: one console whatever the case of its host", () => {
@@ -39,14 +50,22 @@ describe("consoleAddress: one console whatever the case of its host", () => {
     expect(consoleHost("")).to.equal("");
   });
 
-  it("reads a host as canonicalHost does: trailing dot, IPv6 and legacy IPv4 spellings are one host", () => {
-    expect(consoleHost("wing.local.")).to.equal("wing.local");
-    expect(consoleHost("[FE80::0001]")).to.equal("fe80::1");
-    expect(consoleHost("::ffff:10.0.0.2")).to.equal("10.0.0.2");
-    expect(consoleHost("10.1")).to.equal("10.0.0.1");
+  it("keys a host trimmed and lower-cased only: a spelling that may resolve or be refused differently is another key", () => {
+    expect(consoleHost("wing.local.")).to.not.equal(consoleHost("wing.local"));
+    expect(consoleHost("::ffff:127.0.0.1")).to.not.equal(consoleHost("127.0.0.1"));
+    expect(consoleHost("127.1")).to.not.equal(consoleHost("127.0.0.1"));
+    expect(consoleHost("0x7f.1")).to.not.equal(consoleHost("127.0.0.1"));
     for (const host of ["WING.local.", "[FE80::0001]", "::FFFF:7F00:1", "0x7f.1", " Wing-B.Local "]) {
       expect(consoleHost(consoleHost(host)), host).to.equal(consoleHost(host));
     }
+  });
+
+  it("resolverSpelling (the clash rules' layer) still reads trailing dot, IPv6 and legacy IPv4 spellings as one host", () => {
+    expect(resolverSpelling("wing.local.")).to.equal("wing.local");
+    expect(resolverSpelling("[FE80::0001]")).to.equal("fe80::1");
+    expect(resolverSpelling("::ffff:10.0.0.2")).to.equal("10.0.0.2");
+    expect(resolverSpelling("10.1")).to.equal("10.0.0.1");
+    expect(syncPeerHostClash("10.0.0.2", { enabled: true, peerHost: "::ffff:10.0.0.2", peerOscPort: 2223 }, 2223)).to.not.equal(null);
   });
 
   it("keeps this machine's spellings apart (another socket), where the sync clash check reads them as one", () => {
@@ -134,6 +153,63 @@ describe("WingPlugin: a host retyped in another case is the same console", () =>
       await plugin.setConfig({ ...current, sync: { ...current.sync!, peerHost: "127.0.0.1" } });
       expect(peerOf(), "another host").to.not.equal(first);
     });
+  });
+});
+
+describe("WingPlugin: another spelling of the stored host is a new host", () => {
+  let mock: WingMockServer;
+  let meters: WingMeterSimulator;
+  let plugin: WingPlugin | null = null;
+  const original = console.error;
+
+  beforeEach(() => {
+    console.error = () => {};
+    mock = new WingMockServer();
+    meters = new WingMeterSimulator();
+  });
+
+  afterEach(async () => {
+    console.error = original;
+    await plugin?.stop();
+    plugin = null;
+    await meters.stop();
+    await mock.stop();
+  });
+
+  it("refuses ::ffff:127.0.0.1 and 127.1 for a stored 127.0.0.1 with the format message, as for any new host", async () => {
+    const { oscPort } = await mock.start();
+    const { tcpPort } = await meters.start();
+    let stored: unknown = { host: "127.0.0.1", oscPort, meterTcpPort: tcpPort, warmCacheOnConnect: false };
+    plugin = new WingPlugin({ get: () => stored, set: async (c: unknown) => void (stored = c) }, new EventBus());
+    await plugin.start();
+    for (const host of ["::ffff:127.0.0.1", "127.1"]) {
+      const refused = await plugin.setConfig({ ...(stored as WingConfig), host }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(refused, host).to.be.instanceOf(WingValueError);
+      expect((refused as Error).message, host).to.equal(hostFormatProblem(host, "host"));
+      expect((stored as WingConfig).host).to.equal("127.0.0.1");
+    }
+    // Another case is still the same host (the stored one kept, nothing refused).
+    await plugin.setConfig({ ...(stored as WingConfig), host: " 127.0.0.1 " });
+  });
+
+  it("correcting a stored ::ffff:127.0.0.1 to 127.0.0.1 reconnects the client and restarts the bridge's OSC listener on the new host", async () => {
+    const { oscPort } = await mock.start();
+    const { tcpPort } = await meters.start();
+    let stored: unknown = { host: "::ffff:127.0.0.1", oscPort, meterTcpPort: tcpPort, warmCacheOnConnect: false, bridgeEnabled: true, bridgeOscPort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1" };
+    plugin = new WingPlugin({ get: () => stored, set: async (c: unknown) => void (stored = c) }, new EventBus());
+    await plugin.start();
+    const internals = plugin as unknown as { client: WingOscClient | null; bridge: { osc: { endpoints: { A: { host: string } | null } } | null } };
+    const clientBefore = internals.client;
+    const oscBefore = internals.bridge.osc;
+    await plugin.setConfig({ ...(stored as WingConfig), host: "127.0.0.1" });
+    await waitFor(() => internals.bridge.osc !== oscBefore && internals.bridge.osc !== null, 3000, "bridge OSC restarted");
+    expect(internals.client, "client reopened").to.not.equal(clientBefore);
+    expect(internals.client).to.not.equal(null);
+    expect(internals.bridge.osc?.endpoints.A?.host).to.equal("127.0.0.1");
+    expect(internals.client === null ? null : "client").to.equal("client");
   });
 });
 

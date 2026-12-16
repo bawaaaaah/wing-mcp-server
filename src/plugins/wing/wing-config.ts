@@ -3,7 +3,7 @@ import os from "node:os";
 import { z } from "zod";
 import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
 import type { KeyedChannelScope } from "./wing-channel-copy.js";
-import { consoleHost, normalizePeerHost } from "./wing-console-address.js";
+import { normalizePeerHost, resolverSpelling } from "./wing-console-address.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import { formatZodIssues } from "./wing-errors.js";
 
@@ -279,12 +279,14 @@ export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 const LOOPBACK = "<this machine>";
 
 /**
- * consoleHost's reading of a host (normalised like peerHost, lower-cased, no trailing dot, one IPv6
- * and one IPv4 spelling) with every spelling of this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1" and
- * "localhost.localdomain" included) as one: a clash check fails closed, a key (consoleAddress) does not.
+ * resolverSpelling's reading of a host (normalised like peerHost, lower-cased, no trailing dot, one
+ * IPv6 and one IPv4 spelling) with every spelling of this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1" and
+ * "localhost.localdomain" included) as one. The wider of the two layers (wing-console-address.ts): a
+ * clash check fails closed, so it merges what may resolve alike; a key (consoleAddress, trimmed and
+ * lower-cased only) does not, since a different spelling may reach another socket.
  */
 function canonicalHost(host: string): string {
-  const name = consoleHost(host);
+  const name = resolverSpelling(host);
   return LOCAL_HOSTS.has(name) || name.endsWith(".localhost") ? LOOPBACK : name;
 }
 

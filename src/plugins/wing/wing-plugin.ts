@@ -140,7 +140,10 @@ function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, cu
  */
 type PatchTarget = { kind: "leaf"; key: string } | { kind: "boxMap"; value: WingBoxMap | null } | { kind: "boxPreset"; name: string; value: WingBoxMap | null };
 
-/** One console host either way (consoleHost): a stored host retyped in another case is not new. */
+/**
+ * One console host either way (consoleHost): a stored host retyped in another case is not new. Any
+ * other spelling ("::ffff:127.0.0.1", "127.1" for a stored 127.0.0.1) is, and meets the format checks.
+ */
 const sameHost = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && consoleHost(a) === consoleHost(b);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

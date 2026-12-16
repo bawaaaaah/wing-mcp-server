@@ -1,10 +1,17 @@
 // How a console's address is compared and keyed. The stored config keeps what the operator typed;
-// only comparisons and keys go through here. One spelling rule for both: consoleHost reads a host
-// the way canonicalHost (wing-config.ts, the sync clash rules) does, so "WING.local", "wing.local."
-// and "wing.local" are one console, and so are "[FE80::0001]" and "fe80::1". canonicalHost goes one
-// step further and reads every spelling of this machine (localhost, 127.0.0.1, ::1, 0.0.0.0) as one
-// host: right for a clash (fail closed), wrong for a key, since "localhost" may resolve to ::1 while
-// 127.0.0.1 is IPv4, so a change between them really is another socket and must reconnect.
+// only comparisons and keys go through here. Two layers:
+//
+// - consoleHost / consoleAddress (keys: a client to reopen, a bridge listener or lane to restart, a
+//   show-mode gate, "is this host new" before the format checks): the host trimmed and lower-cased,
+//   nothing more. DNS is case-insensitive, so "WING.local" and "wing.local" are one console; any other
+//   difference may reach another socket or be refused where the other is not ("::ffff:127.0.0.1" is
+//   an IPv6 address to a udp4 socket, "127.1" is refused by hostFormatProblem, "wing." and "wing" go
+//   through different resolver searches), so it is another key: a change reconnects, a new spelling
+//   meets the format checks.
+// - resolverSpelling (canonicalHost in wing-config.ts, the sync clash rules; matching a discovery
+//   reply): every spelling a resolver reads as one address is one host (trailing dot, brackets, IPv6
+//   compressed form, IPv4-mapped and legacy IPv4). canonicalHost then also reads every spelling of
+//   this machine as one: right for a clash (fail closed), never for a key.
 
 import net from "node:net";
 import { domainToASCII } from "node:url";
@@ -52,12 +59,13 @@ function legacyIPv4(name: string): string | null {
 }
 
 /**
- * A console host as compared ("" stays ""): normalised like peerHost (trimmed, punycode, no
- * brackets), lower-cased (DNS is case-insensitive), no trailing dot, an IPv6 address in its one
- * compressed form, "::ffff:a.b.c.d" (as URL spells it, ::ffff:7f00:1, too) as "a.b.c.d", and a
- * legacy IPv4 spelling ("127.1", "0x7f.1") as its dotted quad. Idempotent.
+ * A host as a resolver reads it, for the clash rules and for matching an address seen on the wire
+ * ("" stays ""): normalised like peerHost (trimmed, punycode, no brackets), lower-cased, no trailing
+ * dot, an IPv6 address in its one compressed form, "::ffff:a.b.c.d" (as URL spells it, ::ffff:7f00:1,
+ * too) as "a.b.c.d", and a legacy IPv4 spelling ("127.1", "0x7f.1") as its dotted quad. Idempotent.
+ * Never a key (see the header): two spellings it merges may still open different sockets.
  */
-export function consoleHost(host: string): string {
+export function resolverSpelling(host: string): string {
   let name = normalizePeerHost(host).toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
   if (net.isIPv6(name)) {
     try {
@@ -74,6 +82,15 @@ export function consoleHost(host: string): string {
     name = `${Math.floor(hi / 256)}.${hi % 256}.${Math.floor(lo / 256)}.${lo % 256}`;
   }
   return legacyIPv4(name) ?? name;
+}
+
+/**
+ * A console host as compared and keyed ("" stays ""): trimmed and lower-cased (DNS is case-insensitive),
+ * nothing else, so a host retyped in another case is the same console and every other spelling is
+ * another one (see the header). Idempotent.
+ */
+export function consoleHost(host: string): string {
+  return host.trim().toLowerCase();
 }
 
 /** A console's "host:port" as compared and keyed (peer keys, endpoint keys, the show-mode gates). */
