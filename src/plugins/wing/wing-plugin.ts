@@ -902,6 +902,12 @@ export class WingPlugin implements McpPlugin {
    * known here: a body built from an older one still puts back what was saved since.
    */
   async setConfig(config: unknown): Promise<void> {
+    // A "__proto__" preset, by the body as sent: the parse drops it, so laid over the config in force
+    // the presets could read as sent unchanged and be taken from that config, the name gone without a
+    // word. Refused here, whatever save lands before this one's turn.
+    if (isPlainObject(config) && isPlainObject(config.boxPresets) && Object.hasOwn(config.boxPresets, "__proto__")) {
+      throw new WingValueError(`boxPresets: ${presetNameRefusal("__proto__", null, undefined, []) ?? ""}`);
+    }
     const arrivedOver = this.config;
     await this.applyConfig((current) => {
       // The body as it will be saved: laid over the config in force first, so presets sent as they

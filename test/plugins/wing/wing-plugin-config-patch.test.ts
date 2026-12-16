@@ -418,6 +418,28 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       });
     });
 
+    // Fable review of d110e4e..e389a7d: laid over the config in force (bodyOverConfigInForce), a body's
+    // presets sent as they were when it arrived are taken from the config in force: with a save landing
+    // in between, a "__proto__" preset (dropped by the parse, so the rest read as unchanged) would be
+    // dropped there too, without a word. Reproduced: still refused (the check made over the config of
+    // the moment, before queueing); the refusal now made on the body as sent too, whatever lands meanwhile.
+    it("PUT: a __proto__ preset is refused also while a save in the queue changes the config, nothing of it saved", async () => {
+      await withPlugin({ boxPresets: { Keep: MAP } }, async ({ plugin, disk, holdNextWrite, writes }) => {
+        const held = holdNextWrite();
+        const changed = plugin.patchConfig([{ path: ["oscPort"], value: 2226 }]);
+        await held.started;
+        const body = JSON.parse(`{"boxPresets":{"__proto__":${JSON.stringify(OTHER)},"Keep":${JSON.stringify(MAP)}}}`) as Record<string, unknown>;
+        const put = rejection(plugin.setConfig({ ...disk(), ...body, bridgeOscPort: disk().bridgeOscPort }));
+        held.release();
+        await changed;
+        const err = await put;
+        expect((err as Error).message).to.match(/boxPresets: a preset may not be named __proto__/);
+        expect(writes(), "the PATCH alone").to.equal(1);
+        expect(disk().oscPort).to.equal(2226);
+        expect(Object.keys(disk().boxPresets ?? {})).to.deep.equal(["Keep"]);
+      });
+    });
+
     it("a preset stored under a name the rule refuses: kept or deleted by either route, replaced by neither", async () => {
       await withPlugin({ boxPresets: { " Old ": MAP } }, async ({ plugin, disk, writes }) => {
         const patched = await rejection(plugin.patchConfig([{ path: ["boxPresets", " Old "], value: OTHER, expect: MAP }]));
