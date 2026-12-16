@@ -114,5 +114,33 @@ describe("Overview console cards while the console does not answer", function ()
     expect(button("Prev")?.hasAttribute("disabled")).to.equal(true);
     expect(button("Next")?.hasAttribute("disabled")).to.equal(true);
   });
-});
 
+  // Review of 4345fe8: Play/Stop were disabled offline only because `play` was blanked while the
+  // media read failed; their own guard on the unknown state, as Prev/Next have.
+  it("Play and Stop are disabled while the player's state is unknown, whatever was read before", async () => {
+    const { ConsoleSummary, playerActionsDisabled } = await loadDashboard<{ ConsoleSummary: unknown; playerActionsDisabled: (s: { mediaUnknown: boolean; hasPlayer: boolean; pending: boolean }) => boolean }>("components/ConsoleSummary.js");
+    expect(playerActionsDisabled({ mediaUnknown: true, hasPlayer: true, pending: false })).to.equal(true);
+    expect(playerActionsDisabled({ mediaUnknown: false, hasPlayer: true, pending: false })).to.equal(false);
+    expect(playerActionsDisabled({ mediaUnknown: false, hasPlayer: false, pending: false })).to.equal(true);
+    expect(playerActionsDisabled({ mediaUnknown: false, hasPlayer: true, pending: true })).to.equal(true);
+    let online = true;
+    const m = await mountPage(ConsoleSummary, {}, {
+      seed: [
+        [["wing-scenes"], { current: { index: 1, name: "Opening", show: "" }, scenes: [] }],
+        [["wing-media"], MEDIA],
+      ],
+      answer: () => (online ? undefined : { status: 502, body: { error: "The console did not answer." } }),
+    });
+    mounted = m;
+    const button = (label: string) => m.container.querySelectorAll("button").find((e) => (e.textContent ?? "").includes(label));
+    expect(button("Play")?.hasAttribute("disabled")).to.equal(false);
+    online = false;
+    type Client = { refetchQueries: (f: object) => Promise<unknown> };
+    await m.act(async () => {
+      await (m.client as unknown as Client).refetchQueries({}).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(button("Play")?.hasAttribute("disabled")).to.equal(true);
+    expect(button("Stop")?.hasAttribute("disabled")).to.equal(true);
+  });
+});

@@ -50,6 +50,15 @@ export function useLastFailure(query: Pick<UseQueryResult, "error" | "isSuccess"
 }
 
 /**
+ * Whether the USB player's Play/Pause and Stop are disabled: while its state is unknown (the media read
+ * failed, `mediaUnknown`) whatever was read before, as Prev/Next are while the scenes are unknown; with
+ * no player read yet; while an action is in flight.
+ */
+export function playerActionsDisabled(state: { mediaUnknown: boolean; hasPlayer: boolean; pending: boolean }): boolean {
+  return state.mediaUnknown || !state.hasPlayer || state.pending;
+}
+
+/**
  * What matters during a service, at a glance: the active scene, the USB player and the recorder,
  * each with the one or two actions you'd reach for, and a link to its full tab.
  */
@@ -84,6 +93,7 @@ export function ConsoleSummary(): JSX.Element {
   const rec = mediaUnknown ? undefined : media.data?.rec;
   const playing = play?.state === "PLAY";
   const recording = rec?.state === "REC";
+  const playerDisabled = playerActionsDisabled({ mediaUnknown, hasPlayer: !!play, pending: playAction.isPending });
 
   return (
     <div className="stat-grid console-summary">
@@ -123,12 +133,12 @@ export function ConsoleSummary(): JSX.Element {
         <div className="stat__actions">
           <button
             type="button"
-            disabled={!play || playAction.isPending}
+            disabled={playerDisabled}
             onClick={() => playAction.mutate({ action: (playing ? "PAUSE" : "PLAY") as WingPlayAction })}
           >
             {playing ? "Pause" : "Play"}
           </button>
-          <button type="button" disabled={!play || playAction.isPending} onClick={() => playAction.mutate({ action: "STOP" as WingPlayAction })}>
+          <button type="button" disabled={playerDisabled} onClick={() => playAction.mutate({ action: "STOP" as WingPlayAction })}>
             Stop
           </button>
           <Link to="/wing?tab=media" className="stat__link">
