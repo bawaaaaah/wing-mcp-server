@@ -39,7 +39,7 @@ export class TimerSet {
 
   /** Whether `timer` is pending in this set (a timeout not fired yet, an interval not cleared). */
   has(timer: NodeJS.Timeout | null | undefined): boolean {
-    return !!timer && this.live.has(timer);
+    return timer !== null && timer !== undefined && this.live.has(timer);
   }
 
   /** How many timers are pending. */

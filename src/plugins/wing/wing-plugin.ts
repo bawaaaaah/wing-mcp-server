@@ -774,6 +774,9 @@ export class WingPlugin implements McpPlugin {
     });
     this.oscMirror.close();
     await this.bridge.close();
+    // Whatever timer of the plugin's own is still pending (the heartbeat, a background try): none outlives stop().
+    this.timers.clearAll();
+    this.heartbeatTimer = null;
   }
 
   async getHealth(): Promise<PluginHealth> {

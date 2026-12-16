@@ -1,3 +1,4 @@
+import { TimerSet } from "../../core/timer-set.js";
 import { errorMessage } from "./wing-errors.js";
 import type { SyncPeerState } from "./wing-sync.js";
 
@@ -38,7 +39,9 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
   private current: C | null = null;
   /** "host:port" `client` was made for, to reconnect only when that changes. */
   private key = "";
-  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private heartbeat: NodeJS.Timeout | null = null;
+  /** The heartbeat, cleared with the client (disconnect). */
+  private readonly timers = new TimerSet();
   /** Whether the sync engine is attached to `client` (sync on), not only the bridge. */
   private syncAttached = false;
   /** Why `client` failed to connect, null when it did. */
@@ -52,7 +55,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
   }
 
   /** The heartbeat's interval, while the client is open. */
-  get heartbeatTimer(): ReturnType<typeof setInterval> | null {
+  get heartbeatTimer(): NodeJS.Timeout | null {
     return this.heartbeat;
   }
 
@@ -123,7 +126,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
    */
   private startHeartbeat(peer: C): void {
     const forSync = (): boolean => this.current === peer && this.syncAttached;
-    this.heartbeat = setInterval(() => {
+    this.heartbeat = this.timers.interval(() => {
       peer.get(this.options.heartbeatPath).then(
         () => {
           if (forSync()) this.options.sync.noteHeartbeat("B", true);
@@ -135,15 +138,12 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
         },
       );
     }, this.options.heartbeatIntervalMs);
-    this.heartbeat.unref?.();
   }
 
   /** Closes the client: sync and the bridge let go of it first, and its heartbeat stops. */
   async disconnect(): Promise<void> {
-    if (this.heartbeat) {
-      clearInterval(this.heartbeat);
-      this.heartbeat = null;
-    }
+    this.timers.clear(this.heartbeat);
+    this.heartbeat = null;
     this.options.sync.attach("B", null);
     this.options.bridge.attachPeerClient(null);
     this.syncAttached = false;

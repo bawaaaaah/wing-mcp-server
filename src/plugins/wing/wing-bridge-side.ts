@@ -1,4 +1,5 @@
 import type { OscArgument } from "osc";
+import { TimerSet } from "../../core/timer-set.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
 import { WingBridgeMeters } from "./wing-bridge-meters.js";
 import { emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes } from "./wing-config.js";
@@ -113,6 +114,8 @@ export class BridgeConsoleSide {
   private ioSizesReading: Promise<void> | null = null;
   /** Reading the safe strips' input patches again after some could not be read (the console not answering yet). */
   private sourcesRetry: NodeJS.Timeout | null = null;
+  /** The patch-read retry (sourcesRetry): cleared with it. */
+  private readonly timers = new TimerSet();
   private sourcesRetryMs = SOURCES_RETRY_MIN_MS;
 
   private readonly onPush = (msg: ConsolePush): void => this.host.onPush(this.id, msg);
@@ -306,7 +309,7 @@ export class BridgeConsoleSide {
     if (this.sourcesRetry) return;
     const delay = this.sourcesRetryMs;
     this.sourcesRetryMs = Math.min(delay * 2, SOURCES_RETRY_MAX_MS);
-    this.sourcesRetry = setTimeout(() => {
+    this.sourcesRetry = this.timers.timeout(() => {
       this.sourcesRetry = null;
       if (!this.host.enabled()) {
         this.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
@@ -314,11 +317,10 @@ export class BridgeConsoleSide {
       }
       void this.resolveSources();
     }, delay);
-    this.sourcesRetry.unref?.();
   }
 
   private clearSourcesRetry(): void {
-    if (this.sourcesRetry) clearTimeout(this.sourcesRetry);
+    this.timers.clear(this.sourcesRetry);
     this.sourcesRetry = null;
   }
 
