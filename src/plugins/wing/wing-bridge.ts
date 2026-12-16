@@ -25,6 +25,7 @@ import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { BRIDGE_CONSOLES, bridgeHttpPortClash, BridgeProfileSchema, emptyBridgeSafes, WingConfigSchema, type BridgeConsole, type BridgeProfile, type BridgeSafes, type HttpListen, type WingConfig } from "./wing-config.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
+import { errnoCode } from "./wing-error-status.js";
 import { errorMessage, exhaustive, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
@@ -157,7 +158,7 @@ export function listenFailure(what: string, port: number, err: unknown): string 
 
 /** listenFailure's reason alone (a dry run says it as "would not listen"). */
 function listenFailureReason(port: number, err: unknown): string {
-  const code = (err as NodeJS.ErrnoException | null)?.code;
+  const code = errnoCode(err);
   return (
     code === "EADDRINUSE"
       ? `port ${port} is already in use (by another program, or by this server itself): pick another port`

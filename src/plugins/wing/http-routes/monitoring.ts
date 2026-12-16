@@ -18,6 +18,7 @@ import {
 import type { WingPluginContext } from "../wing-plugin.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT, resolveStripPath } from "../wing-node-paths.js";
 import { boundedReads } from "../wing-read-budget.js";
+import { WingTimeoutError } from "../wing-errors.js";
 import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 /** Same shape as the `wing_set_strip_solo` tool (tools/solo-monitor.ts). */
@@ -111,7 +112,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     );
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out reading solo states from the console." });
+      sendRouteError(res, new WingTimeoutError("Timed out reading solo states from the console."));
       return;
     }
     const soloed: Record<SoloStripType, number[]> = { channel: [], aux: [], bus: [], main: [], matrix: [], dca: [] };

@@ -22,6 +22,7 @@ import { boundedReads } from "../wing-read-budget.js";
 import { fadeShape } from "../wing-input-schemas.js";
 import { assertBulkSetKey, validateNodeValue } from "../wing-value-codec.js";
 import type { WingPluginContext } from "../wing-plugin.js";
+import { WingTimeoutError } from "../wing-errors.js";
 import { channelIndexOrNull, auxIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 export function registerWritesRoutes(router: Router, ctx: WingPluginContext): void {
@@ -112,7 +113,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     );
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out reading group membership from the console." });
+      sendRouteError(res, new WingTimeoutError("Timed out reading group membership from the console."));
       return;
     }
     const dca: Record<string, { type: string; index: number }[]> = {};

@@ -5,7 +5,7 @@ import type { OscArgument, OscMessage, OscRemoteInfo, UDPPort } from "osc";
 import { discoverWingConsoles, type WingDiscoveryResult } from "./wing-discovery.js";
 import { createDropReporter, createPortDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { isAudiblePath, isAudibleWrite, type WingJournalEntry, type WingWriteJournal } from "./wing-write-journal.js";
-import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError, WingUnavailableError } from "./wing-errors.js";
+import { errorMessage, WingError, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError, WingUnavailableError } from "./wing-errors.js";
 import {
   assertBulkSetKey,
   assertStringFits,
@@ -597,7 +597,13 @@ export class WingOscClient extends EventEmitter {
     if (!this.udpPort) {
       throw new WingUnavailableError("WING OSC client is not connected");
     }
-    this.udpPort.send({ address, args });
+    try {
+      this.udpPort.send({ address, args });
+    } catch (err) {
+      // The socket refused it at once (closed under us: ERR_SOCKET_DGRAM_NOT_RUNNING; EINVAL, EPERM...):
+      // the console cannot be reached through it, as a route says (502), never a server failure (500).
+      throw err instanceof WingError ? err : new WingUnavailableError(`WING OSC send failed: ${errorMessage(err)}`);
+    }
   }
 
   /**
@@ -679,7 +685,7 @@ export class WingOscClient extends EventEmitter {
     try {
       head.send();
     } catch (err) {
-      this.failHead(err instanceof Error ? err : new WingUnavailableError(String(err)));
+      this.failHead(err instanceof WingError ? err : new WingUnavailableError(`WING OSC send failed: ${errorMessage(err)}`));
     }
   }
 

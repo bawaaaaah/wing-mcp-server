@@ -30,7 +30,8 @@ import {
 } from "../wing-node-paths.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { boundedReads, type BoundedReads } from "../wing-read-budget.js";
-import { asNumber } from "./shared.js";
+import { WingTimeoutError } from "../wing-errors.js";
+import { asNumber, sendRouteError } from "./shared.js";
 
 interface ChannelStrip {
   index: number;
@@ -177,7 +178,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
 
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out loading the full mixer state from the console." });
+      sendRouteError(res, new WingTimeoutError("Timed out loading the full mixer state from the console."));
       return;
     }
 
@@ -260,7 +261,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
       (n) => sendToMainPath(channel, n),
     );
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out loading this channel's sends from the console." });
+      sendRouteError(res, new WingTimeoutError("Timed out loading this channel's sends from the console."));
       return;
     }
     res.json(result);
@@ -279,7 +280,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
       (n) => sendToAuxMainPath(aux, n),
     );
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out loading this aux's sends from the console." });
+      sendRouteError(res, new WingTimeoutError("Timed out loading this aux's sends from the console."));
       return;
     }
     res.json(result);
@@ -314,7 +315,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
     ]);
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out loading this bus's sends from the console." });
+      sendRouteError(res, new WingTimeoutError("Timed out loading this bus's sends from the console."));
       return;
     }
     const [busSends, mtxSends, mainSends] = result;
@@ -346,7 +347,7 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
     );
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out loading this main's sends from the console." });
+      sendRouteError(res, new WingTimeoutError("Timed out loading this main's sends from the console."));
       return;
     }
     res.json({ mtx: result.filter((s): s is MainSendState => s !== null) });

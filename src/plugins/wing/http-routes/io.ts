@@ -26,6 +26,7 @@ import { detectBoxMap } from "../patch-sheet/detect-box-map.js";
 import { generatePatchSheet } from "../patch-sheet/index.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { boundedReads } from "../wing-read-budget.js";
+import { WingTimeoutError } from "../wing-errors.js";
 import { channelIndexOrNull, auxIndexOrNull, ioGroupOrNull, ioIndexOrNull, parseBodyOr400, sendRouteError } from "./shared.js";
 
 export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
@@ -321,7 +322,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     ]);
     const result = await reads.within(loadAll);
     if (result === "timeout") {
-      res.status(502).json({ error: "Timed out looking up which channels/aux use this input." });
+      sendRouteError(res, new WingTimeoutError("Timed out looking up which channels/aux use this input."));
       return;
     }
     const [channels, auxes] = result;

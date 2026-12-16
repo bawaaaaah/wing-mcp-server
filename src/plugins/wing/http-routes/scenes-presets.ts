@@ -13,17 +13,28 @@ import {
   type PresetSectionKey,
 } from "../wing-preset-engine.js";
 import { STRIP_TYPES, type StripType } from "../wing-node-paths.js";
+import { statusOf } from "../wing-error-status.js";
+import { WingUnavailableError } from "../wing-errors.js";
 import { sendRouteError } from "./shared.js";
 
 export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginContext): void {
   /** Mirrors the `wing_scene_list`/`wing_scene_get_current`/`wing_scene_recall`/`wing_scene_next`/
    * `wing_scene_prev` MCP tools — see wing-scenes.ts for the scene-enumeration quirk this wraps. */
   router.get("/scenes", async (_req: Request, res: Response) => {
-    const [scenes, current] = await Promise.all([getSceneList(ctx).catch(() => null), getCurrentScene(ctx).catch(() => null)]);
+    // Each read may fail alone (the other is still answered); both failing is answered as the first
+    // failure reads (statusOf): the console out of reach 502, a server bug a 500, logged, never a
+    // "console not answering". A bug in one read alone is logged too.
+    const failures: unknown[] = [];
+    const failed = (err: unknown): null => {
+      failures.push(err);
+      return null;
+    };
+    const [scenes, current] = await Promise.all([getSceneList(ctx).catch(failed), getCurrentScene(ctx).catch(failed)]);
     if (scenes === null && current === null) {
-      res.status(502).json({ error: "Failed to reach the console for scene/library state." });
+      sendRouteError(res, failures[0] ?? new WingUnavailableError("Failed to reach the console for scene/library state."));
       return;
     }
+    for (const err of failures) if (statusOf(err).internal) console.error("[wing-routes] scenes: a read failed:", err);
     res.json({
       scenes: scenes ?? [],
       current: current ?? { index: null, name: "", show: "", tagId: null },

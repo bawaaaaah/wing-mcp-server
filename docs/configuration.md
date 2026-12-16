@@ -336,7 +336,8 @@ side, or firewall the console; otherwise the bridge is a convenience, not a guar
 ## HTTP status codes
 
 Every route of the HTTP API (`/api/...`: the gateway's own and the plugin's dashboard routes)
-answers an error with the same status for the same kind of failure, the body being
+answers an error with the same status for the same kind of failure (a config save's refusal included:
+one reading of the error for both), the body being
 `{ "error": "..." }` plus what the status lists:
 
 | Status | When | Body adds |
