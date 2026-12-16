@@ -867,20 +867,79 @@ export interface HttpListen {
   host: string;
 }
 
-/** An address a listener binds, as compared: "*" for every interface, "loopback" for this machine's loopback names. */
-function bindScope(address: string): string {
+/**
+ * An address a listener binds, as compared: every interface of both families ("" and "::": an
+ * IPv6 wildcard socket is dual-stack by default, so it is taken as covering IPv4 too, failing closed),
+ * every IPv4 interface ("0.0.0.0"), one address of a family, or a name (its family unknown). Loopback
+ * is two addresses, 127.0.0.1 and ::1, which do not meet; "localhost" (either, by the resolver's
+ * order) is both.
+ */
+type BindScope = { kind: "any" } | { kind: "v4-any" } | { kind: "address"; family: 4 | 6; address: string } | { kind: "name"; name: string; families: readonly (4 | 6)[] };
+
+/** The names a resolver reads as IPv6 loopback only, and as either loopback. */
+const V6_LOOPBACK_NAMES = new Set(["localhost6", "localhost6.localdomain6", "ip6-localhost", "ip6-loopback"]);
+const EITHER_LOOPBACK_NAMES = new Set(["localhost", "localhost.localdomain"]);
+
+function bindScope(address: string): BindScope {
   const name = resolverSpelling(address);
-  if (name === "" || name === "0.0.0.0" || name === "::") {
-    return "*";
+  if (name === "" || name === "::") {
+    return { kind: "any" };
   }
-  return LOCAL_HOSTS.has(name) ? "loopback" : name;
+  if (name === "0.0.0.0") {
+    return { kind: "v4-any" };
+  }
+  if (V6_LOOPBACK_NAMES.has(name)) {
+    return { kind: "address", family: 6, address: "::1" };
+  }
+  if (EITHER_LOOPBACK_NAMES.has(name) || name.endsWith(".localhost")) {
+    return { kind: "name", name: "localhost", families: [4, 6] };
+  }
+  const family = net.isIP(name);
+  if (family === 4 || family === 6) {
+    return { kind: "address", family, address: name };
+  }
+  return { kind: "name", name, families: [4, 6] };
 }
 
-/** Whether two listeners on one TCP port would meet: either binds every interface, or both bind the same address. */
+/** The address families a scope may bind in. */
+function scopeFamilies(scope: BindScope): readonly (4 | 6)[] {
+  switch (scope.kind) {
+    case "any":
+      return [4, 6];
+    case "v4-any":
+      return [4];
+    case "address":
+      return [scope.family];
+    case "name":
+      return scope.families;
+  }
+}
+
+/**
+ * Whether two listeners on one TCP port would meet: either binds every interface of a family the other
+ * may bind in, or both bind the same address. 127.0.0.1 and ::1 do not meet (another family); a name is
+ * taken as meeting any address of its families it may resolve to ("localhost" either loopback; any
+ * other name only the same name or a wildcard), so a doubtful case is refused.
+ */
 function bindsOverlap(a: string, b: string): boolean {
   const x = bindScope(a);
   const y = bindScope(b);
-  return x === "*" || y === "*" || x === y;
+  const shareFamily = scopeFamilies(x).some((f) => scopeFamilies(y).includes(f));
+  if (!shareFamily) {
+    return false;
+  }
+  if (x.kind === "any" || y.kind === "any" || x.kind === "v4-any" || y.kind === "v4-any") {
+    return true;
+  }
+  if (x.kind === "name" && y.kind === "name") {
+    return x.name === y.name;
+  }
+  if (x.kind === "name" || y.kind === "name") {
+    const named = x.kind === "name" ? x : (y as Extract<BindScope, { kind: "name" }>);
+    const other = x.kind === "address" ? x : (y as Extract<BindScope, { kind: "address" }>);
+    return named.name === "localhost" && (other.address === "127.0.0.1" || other.address === "::1");
+  }
+  return x.family === y.family && x.address === y.address;
 }
 
 /**

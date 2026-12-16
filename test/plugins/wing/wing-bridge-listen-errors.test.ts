@@ -167,6 +167,24 @@ describe("The native bridge on this server's own HTTP port", () => {
     expect(() => validateConfigChange(null, config("10.0.0.5"), { port: 8970, host: "127.0.0.1" })).to.not.throw();
   });
 
+  // Review of 4345fe8: 127.0.0.1 and ::1 were both "loopback", refused on one port though two
+  // sockets there never meet.
+  it("IPv4 and IPv6 loopback do not meet; a wildcard meets its own family (\"::\" dual-stack: both)", () => {
+    const config = (bind: string) => WingConfigSchema.parse({ host: "", bridgeEnabled: true, bridgeNative: true, bridgeNativePort: 8970, bridgeBindAddress: bind });
+    const clash = (bind: string, httpHost: string) => () => validateConfigChange(null, config(bind), { port: 8970, host: httpHost });
+    expect(clash("127.0.0.1", "::1")).to.not.throw();
+    expect(clash("::1", "127.0.0.1")).to.not.throw();
+    expect(clash("0.0.0.0", "::1")).to.not.throw();
+    expect(clash("ip6-localhost", "127.0.0.1")).to.not.throw();
+    expect(clash("::1", "::1")).to.throw(WingValueError);
+    expect(clash("0:0:0:0:0:0:0:1", "::1")).to.throw(WingValueError);
+    expect(clash("::", "127.0.0.1")).to.throw(WingValueError);
+    expect(clash("0.0.0.0", "127.0.0.1")).to.throw(WingValueError);
+    expect(clash("localhost", "::1")).to.throw(WingValueError);
+    expect(clash("localhost", "127.0.0.1")).to.throw(WingValueError);
+    expect(clash("ip6-localhost", "")).to.throw(WingValueError);
+  });
+
   it("stored on it, is not bound at startup (the dashboard's port is left free) and says why in its listen error", async () => {
     const taken = await takenTcpPort();
     const port = taken.port;
