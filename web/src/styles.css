@@ -6203,6 +6203,13 @@ html {
   font-weight: 500;
 }
 
+/* On a touch screen a checkbox's label grows to 44px and centres what it holds (label:has(> input), in
+   "Touch screens"), while the checkbox keeps to the first line: its text sat lower than the box (Bridge
+   tab, portrait tablet). Both keep to the first line. */
+.json-schema-form__field.json-schema-form__field--checkbox {
+  align-items: flex-start;
+}
+
 .json-schema-form__error {
   font-size: 0.78rem;
 }
