@@ -35,6 +35,7 @@ import {
 import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
+import { PeerConsoleLink } from "./wing-peer-link.js";
 import { WingSyncEngine } from "./wing-sync.js";
 import { assertConfigChangeAllowed, clearConfigChange, lastActiveRoutingFor, WingConfigPatchConfirmRequiredError, type ShowModeClearance } from "./wing-show-mode.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
@@ -552,14 +553,12 @@ export class WingPlugin implements McpPlugin {
   private subscriptionHandle: WingSubscriptionHandle | null = null;
   private readonly syncEngine = new WingSyncEngine();
   /** Console B's OSC client, while sync is on or the bridge routes a device to B (shared). No journal: undo is A's. */
-  private peerClient: WingOscClient | null = null;
-  /** "host:port" `peerClient` was made for, to reconnect only when that changes. */
-  private peerKey = "";
-  private peerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  /** Whether the sync engine is attached to `peerClient` (sync on), not only the bridge. */
-  private peerSyncAttached = false;
-  /** Why `peerClient` failed to connect, null when it did. */
-  private peerConnectError: string | null = null;
+  private readonly peer = new PeerConsoleLink<WingOscClient>({
+    sync: this.syncEngine,
+    bridge: this.bridge,
+    heartbeatPath: OSC_HEARTBEAT_PATH,
+    heartbeatIntervalMs: OSC_HEARTBEAT_INTERVAL_MS,
+  });
   /** Saves turning sync off that have not landed or failed yet: sync stays off meanwhile (see withSyncStopped). */
   private syncOffsWaiting = 0;
   /** Why the panic OFF in force could not be saved (see writeOffAgain), null when nothing is pending. */
@@ -1255,70 +1254,30 @@ export class WingPlugin implements McpPlugin {
     const forBridge = bridgeNeedsPeer(config);
     // The source-port check is part of the key: turning it on or off reopens B's client, as it does A's.
     const wanted = (syncOn || forBridge) && sync ? `${sync.peerHost}:${sync.peerOscPort}:${String(effectiveStrictSourcePort(config))}` : "";
-    if (wanted !== this.peerKey) {
-      await this.disconnectPeer();
-      if (!wanted || !sync) {
-        this.syncEngine.setPeerState("disabled");
-        return;
-      }
-      this.peerKey = wanted;
-      const created = new WingOscClient({
-        host: sync.peerHost,
-        port: sync.peerOscPort,
-        strictSourcePort: effectiveStrictSourcePort(config),
-        subscriptionMode: "/*s",
-      });
-      this.peerClient = created;
-      if (syncOn) this.syncEngine.setPeerState("connecting");
-      try {
-        await created.connect();
-        this.peerConnectError = null;
-      } catch (err) {
-        console.error("[wing-plugin] failed to connect the console B (sync peer) client:", err);
-        this.peerConnectError = errorMessage(err);
-      }
-      this.bridge.attachPeerClient(created);
-      this.startPeerHeartbeat(created);
-    }
-    const peer = this.peerClient;
+    const create =
+      wanted && sync
+        ? () =>
+            new WingOscClient({
+              host: sync.peerHost,
+              port: sync.peerOscPort,
+              strictSourcePort: effectiveStrictSourcePort(config),
+              subscriptionMode: "/*s",
+            })
+        : null;
+    if (!(await this.peer.follow(wanted, create, syncOn))) return;
     // Decided after the connect: a panic OFF arriving while it ran has stopped sync (withSyncStopped
     // halts the engine; it stays off while that OFF waits, as every configure() meanwhile is off).
-    const attach = syncOn && this.syncEngine.getConfig()?.enabled === true;
-    if (attach && peer && !this.peerSyncAttached) this.attachSyncPeer(peer);
-    else if (!attach && this.peerSyncAttached) this.detachSyncPeer();
-    else if (!attach) this.syncEngine.setPeerState("disabled");
+    this.peer.settleSync(syncOn && this.syncEngine.getConfig()?.enabled === true);
   }
 
-  private attachSyncPeer(peer: WingOscClient): void {
-    this.peerSyncAttached = true;
-    if (this.peerConnectError === null) this.syncEngine.setPeerState("connected");
-    else this.syncEngine.setPeerState("error", this.peerConnectError);
-    this.syncEngine.attach("B", peer, { subscribe: true });
+  /** Console B's client (see PeerConsoleLink), or null. Not used here: the tests read it, as they did the field it was. */
+  protected get peerClient(): WingOscClient | null {
+    return this.peer.client;
   }
 
-  /**
-   * Console B's heartbeat, for as long as its client is open (sync on, or the bridge routing a device
-   * to B). The subscription only pushes on a change, so an idle B would look silent: the same cheap
-   * read as console A's keeps its last-activity time meaningful, in the sync status and in the
-   * bridge's (BridgeConsoleStatus.oscReachable). Sync hears it only while attached: a read still in
-   * flight when sync lets go of B (detachSyncPeer) or B's client is replaced (disconnectPeer)
-   * answers for a peer sync no longer watches, and must not count for the next one.
-   */
-  private startPeerHeartbeat(peer: WingOscClient): void {
-    const forSync = (): boolean => this.peerClient === peer && this.peerSyncAttached;
-    this.peerHeartbeatTimer = setInterval(() => {
-      peer.get(OSC_HEARTBEAT_PATH).then(
-        () => {
-          if (forSync()) this.syncEngine.noteHeartbeat("B", true);
-        },
-        // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
-        // requests (one per strip at most), so a full one means B is not keeping up.
-        (err: unknown) => {
-          if (forSync()) this.syncEngine.noteHeartbeat("B", false, errorMessage(err));
-        },
-      );
-    }, OSC_HEARTBEAT_INTERVAL_MS);
-    this.peerHeartbeatTimer.unref?.();
+  /** Console B's heartbeat, while its client is open. Not used here: the tests drive it, as they did the field it was. */
+  protected get peerHeartbeatTimer(): ReturnType<typeof setInterval> | null {
+    return this.peer.heartbeatTimer;
   }
 
   /**
@@ -1329,7 +1288,7 @@ export class WingPlugin implements McpPlugin {
    */
   private async withSyncStopped<T>(save: () => Promise<T>): Promise<T> {
     this.syncOffsWaiting++;
-    if (this.syncEngine.halt() && this.peerSyncAttached) this.detachSyncPeer();
+    if (this.syncEngine.halt() && this.peer.syncIsAttached) this.detachSyncPeer();
     try {
       return await save();
     } finally {
@@ -1442,29 +1401,11 @@ export class WingPlugin implements McpPlugin {
 
   /** Sync turned off while the bridge still uses console B: the client (and its heartbeat) stays, sync lets go of it. */
   private detachSyncPeer(): void {
-    this.syncEngine.attach("B", null);
-    this.peerSyncAttached = false;
-    this.syncEngine.setPeerState("disabled");
+    this.peer.detachSync();
   }
 
-  private async disconnectPeer(): Promise<void> {
-    if (this.peerHeartbeatTimer) {
-      clearInterval(this.peerHeartbeatTimer);
-      this.peerHeartbeatTimer = null;
-    }
-    this.syncEngine.attach("B", null);
-    this.bridge.attachPeerClient(null);
-    this.peerSyncAttached = false;
-    this.peerConnectError = null;
-    this.peerKey = "";
-    const peer = this.peerClient;
-    this.peerClient = null;
-    if (!peer) return;
-    try {
-      await peer.close();
-    } catch (err) {
-      console.error("[wing-plugin] error closing the sync peer client:", err);
-    }
+  private disconnectPeer(): Promise<void> {
+    return this.peer.disconnect();
   }
 
   private bridgeHealth(): Record<string, unknown> {

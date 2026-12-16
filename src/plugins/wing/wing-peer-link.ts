@@ -1,0 +1,161 @@
+import { errorMessage } from "./wing-errors.js";
+import type { SyncPeerState } from "./wing-sync.js";
+
+/** What the link uses of console B's OSC client (WingOscClient is one). */
+export interface PeerLinkClient {
+  connect(): Promise<void>;
+  close(): Promise<void>;
+  get(path: string): Promise<unknown>;
+}
+
+/** What the link tells the sync engine (WingSyncEngine is one): which client it has for B, and how B is doing. */
+export interface PeerLinkSync<C> {
+  attach(side: "B", client: C | null, opts?: { subscribe?: boolean }): void;
+  setPeerState(state: SyncPeerState, error?: string): void;
+  noteHeartbeat(side: "B", ok: boolean, error?: string): void;
+}
+
+/** What the link tells the bridge (WingBridge is one): the client it reads console B through. */
+export interface PeerLinkBridge<C> {
+  attachPeerClient(client: C | null): void;
+}
+
+export interface PeerConsoleLinkOptions<C> {
+  sync: PeerLinkSync<C>;
+  bridge: PeerLinkBridge<C>;
+  /** The cheap read that keeps B's last-activity time meaningful while its subscription is idle. */
+  heartbeatPath: string;
+  heartbeatIntervalMs: number;
+}
+
+/**
+ * Console B's OSC client, shared by sync and the bridge: open while sync is on or the bridge routes
+ * a device to B (the console takes one OSC subscriber, so the two must not each open their own),
+ * reopened only when its endpoint (`key`) changes, with its heartbeat. Sync is attached to it only
+ * while sync is on.
+ */
+export class PeerConsoleLink<C extends PeerLinkClient> {
+  private current: C | null = null;
+  /** "host:port" `client` was made for, to reconnect only when that changes. */
+  private key = "";
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  /** Whether the sync engine is attached to `client` (sync on), not only the bridge. */
+  private syncAttached = false;
+  /** Why `client` failed to connect, null when it did. */
+  private connectError: string | null = null;
+
+  constructor(private readonly options: PeerConsoleLinkOptions<C>) {}
+
+  /** Console B's client, or null while neither sync nor the bridge needs it. */
+  get client(): C | null {
+    return this.current;
+  }
+
+  /** The heartbeat's interval, while the client is open. */
+  get heartbeatTimer(): ReturnType<typeof setInterval> | null {
+    return this.heartbeat;
+  }
+
+  /** Whether the sync engine is attached to the client. */
+  get syncIsAttached(): boolean {
+    return this.syncAttached;
+  }
+
+  /**
+   * Makes the client the one for `wanted` (its key; empty: none wanted): when that changed, the
+   * previous one is closed and, when `create` is given, a new one is opened, connected (a failure is
+   * kept for the sync status), handed to the bridge and given its heartbeat. False when the link was
+   * just closed (nothing wanted any more): sync is then disabled and nothing else is to be done.
+   * `syncOn`: sync is on, so its peer state says it is connecting meanwhile.
+   */
+  async follow(wanted: string, create: (() => C) | null, syncOn: boolean): Promise<boolean> {
+    if (wanted === this.key) return true;
+    await this.disconnect();
+    if (!create) {
+      this.options.sync.setPeerState("disabled");
+      return false;
+    }
+    this.key = wanted;
+    const created = create();
+    this.current = created;
+    if (syncOn) this.options.sync.setPeerState("connecting");
+    try {
+      await created.connect();
+      this.connectError = null;
+    } catch (err) {
+      console.error("[wing-plugin] failed to connect the console B (sync peer) client:", err);
+      this.connectError = errorMessage(err);
+    }
+    this.options.bridge.attachPeerClient(created);
+    this.startHeartbeat(created);
+    return true;
+  }
+
+  /** Sync attached to the client when `attach` (and there is one), let go of it otherwise. */
+  settleSync(attach: boolean): void {
+    const peer = this.current;
+    if (attach && peer && !this.syncAttached) this.attachSync(peer);
+    else if (!attach && this.syncAttached) this.detachSync();
+    else if (!attach) this.options.sync.setPeerState("disabled");
+  }
+
+  private attachSync(peer: C): void {
+    this.syncAttached = true;
+    if (this.connectError === null) this.options.sync.setPeerState("connected");
+    else this.options.sync.setPeerState("error", this.connectError);
+    this.options.sync.attach("B", peer, { subscribe: true });
+  }
+
+  /** Sync turned off while the bridge still uses console B: the client (and its heartbeat) stays, sync lets go of it. */
+  detachSync(): void {
+    this.options.sync.attach("B", null);
+    this.syncAttached = false;
+    this.options.sync.setPeerState("disabled");
+  }
+
+  /**
+   * Console B's heartbeat, for as long as its client is open (sync on, or the bridge routing a device
+   * to B). The subscription only pushes on a change, so an idle B would look silent: the same cheap
+   * read as console A's keeps its last-activity time meaningful, in the sync status and in the
+   * bridge's (BridgeConsoleStatus.oscReachable). Sync hears it only while attached: a read still in
+   * flight when sync lets go of B (detachSync) or B's client is replaced (disconnect) answers for a
+   * peer sync no longer watches, and must not count for the next one.
+   */
+  private startHeartbeat(peer: C): void {
+    const forSync = (): boolean => this.current === peer && this.syncAttached;
+    this.heartbeat = setInterval(() => {
+      peer.get(this.options.heartbeatPath).then(
+        () => {
+          if (forSync()) this.options.sync.noteHeartbeat("B", true);
+        },
+        // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
+        // requests (one per strip at most), so a full one means B is not keeping up.
+        (err: unknown) => {
+          if (forSync()) this.options.sync.noteHeartbeat("B", false, errorMessage(err));
+        },
+      );
+    }, this.options.heartbeatIntervalMs);
+    this.heartbeat.unref?.();
+  }
+
+  /** Closes the client: sync and the bridge let go of it first, and its heartbeat stops. */
+  async disconnect(): Promise<void> {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+    this.options.sync.attach("B", null);
+    this.options.bridge.attachPeerClient(null);
+    this.syncAttached = false;
+    this.connectError = null;
+    this.key = "";
+    const peer = this.current;
+    this.current = null;
+    if (!peer) return;
+    try {
+      await peer.close();
+    } catch (err) {
+      console.error("[wing-plugin] error closing the sync peer client:", err);
+    }
+  }
+}
