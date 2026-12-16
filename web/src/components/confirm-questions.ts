@@ -30,7 +30,9 @@ export function createQuestions<O>(): Questions<O> {
   let pending: { options: O; resolve: (ok: boolean) => void; stillOwner: () => boolean; generation: number } | null = null;
   const listeners = new Set<() => void>();
   const notify = (): void => {
-    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) {
+      listener();
+    }
   };
   const questions: Questions<O> = {
     ask: (options) =>
@@ -40,9 +42,13 @@ export function createQuestions<O>(): Questions<O> {
         notify();
       }),
     answer: (ok) => {
-      if (!pending) return "none";
+      if (!pending) {
+        return "none";
+      }
       const { resolve, stillOwner, generation } = pending;
-      if (ok && generation === draftOwnerGeneration() && signInUnconfirmed()) return "checking";
+      if (ok && generation === draftOwnerGeneration() && signInUnconfirmed()) {
+        return "checking";
+      }
       pending = null;
       resolve(ok && stillOwner());
       notify();
@@ -56,7 +62,9 @@ export function createQuestions<O>(): Questions<O> {
     followOwner: () =>
       onDraftOwnerChange(() => {
         // Another operator's now: answered no. Only checked (signInUnconfirmed): left open.
-        if (pending && pending.generation !== draftOwnerGeneration()) questions.answer(false);
+        if (pending && pending.generation !== draftOwnerGeneration()) {
+          questions.answer(false);
+        }
       }),
   };
   return questions;

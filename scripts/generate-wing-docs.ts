@@ -93,7 +93,9 @@ function formatRangeOrEnum(meta: WingParamMeta): string {
     return meta.enumValues && meta.enumValues.length > 0 ? meta.enumValues.join(", ") : "";
   }
   if (meta.type === "float" || meta.type === "int") {
-    if (meta.min === undefined && meta.max === undefined) return "";
+    if (meta.min === undefined && meta.max === undefined) {
+      return "";
+    }
     const min = meta.min ?? "?";
     const max = meta.max ?? "?";
     const range = `${min}..${max}`;
@@ -132,7 +134,9 @@ export function renderNodeTreeDocs(catalog: readonly WingParamMeta[]): Record<st
   const files: Record<string, string> = {};
 
   for (const [file, { title, entries }] of groups) {
-    if (entries.length === 0) continue; // never emit an empty category file (e.g. an unused misc.md)
+    if (entries.length === 0) {
+      continue; // never emit an empty category file (e.g. an unused misc.md)
+    }
     const lines = [
       GENERATED_BANNER,
       "",

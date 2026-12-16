@@ -17,8 +17,11 @@ function pushFrom(sourceAddress: string, targetPort: number, address: string, so
       );
       socket.send(Buffer.from(packet), targetPort, "127.0.0.1", (err) => {
         socket.close();
-        if (err) reject(err);
-        else resolve();
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
       });
     });
   });
@@ -47,7 +50,9 @@ describe("console source filtering", () => {
   it("strict source port: drops an OSC push from another host or another port, and keeps one from the console", async function () {
     // The "other host" is 127.0.0.2. Linux answers on all of 127.0.0.0/8; macOS only on 127.0.0.1
     // unless an alias is configured, so binding it fails (EADDRNOTAVAIL) and the test can't run.
-    if (process.platform === "darwin") this.skip();
+    if (process.platform === "darwin") {
+      this.skip();
+    }
     const consolePort = await freePort();
     const client = new WingOscClient({ host: "127.0.0.1", port: consolePort, strictSourcePort: true, subscriptionRenewalIntervalMs: 60_000 });
     await client.connect();
@@ -101,10 +106,14 @@ describe("console source filtering", () => {
     try {
       const reportPort = createPortDropReporter("t", "10.0.0.1", 2223);
       const reportAddress = createDropReporter("t", "10.0.0.1");
-      for (let port = 40000; port < 40100; port++) reportPort("10.0.0.1", port);
+      for (let port = 40000; port < 40100; port++) {
+        reportPort("10.0.0.1", port);
+      }
       expect(lines, "100 ports of one address: one line").to.have.length(1);
       expect(lines[0]).to.include("OSC port 2223").and.include("10.0.0.1:40000");
-      for (let host = 2; host < 60; host++) reportPort(`10.0.1.${host}`, 5000);
+      for (let host = 2; host < 60; host++) {
+        reportPort(`10.0.1.${host}`, 5000);
+      }
       expect(lines, "20 addresses at most").to.have.length(20);
       reportAddress("10.0.0.9");
       expect(lines.some((l) => l.includes("10.0.0.9"))).to.equal(true);

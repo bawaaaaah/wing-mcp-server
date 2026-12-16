@@ -52,7 +52,9 @@ function readOneMessage(stream: PassThrough): Promise<Record<string, unknown>> {
     const onData = (chunk: Buffer): void => {
       buffer += chunk.toString("utf8");
       const newlineAt = buffer.indexOf("\n");
-      if (newlineAt === -1) return;
+      if (newlineAt === -1) {
+        return;
+      }
       stream.off("data", onData);
       stream.off("error", onError);
       resolve(JSON.parse(buffer.slice(0, newlineAt)) as Record<string, unknown>);

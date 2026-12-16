@@ -177,7 +177,11 @@ describe("WING REST routes", () => {
     it("inverts every strip's #D/#M tags into each group's member list", async () => {
       // Every strip has a tags field on the console; the mock only answers those it was given.
       const counts: [string, number][] = [["ch", CHANNEL_COUNT], ["aux", AUX_COUNT], ["bus", BUS_COUNT], ["main", MAIN_COUNT], ["mtx", MATRIX_COUNT]];
-      for (const [prefix, count] of counts) for (let n = 1; n <= count; n++) mock.setParam(`/${prefix}/${n}/tags`, "");
+      for (const [prefix, count] of counts) {
+        for (let n = 1; n <= count; n++) {
+          mock.setParam(`/${prefix}/${n}/tags`, "");
+        }
+      }
       mock.setParam("/ch/1/tags", "#D1,#M2");
       mock.setParam("/ch/3/tags", "vocal,#D1");
       mock.setParam("/aux/2/tags", "#M2");
@@ -202,7 +206,11 @@ describe("WING REST routes", () => {
   describe("GET /solo-states", () => {
     it("lists the soloed strips of each type", async () => {
       const counts: [string, number][] = [["ch", CHANNEL_COUNT], ["aux", AUX_COUNT], ["bus", BUS_COUNT], ["main", MAIN_COUNT], ["mtx", MATRIX_COUNT], ["dca", DCA_COUNT]];
-      for (const [prefix, count] of counts) for (let n = 1; n <= count; n++) mock.setParam(`/${prefix}/${n}/$solo`, 0);
+      for (const [prefix, count] of counts) {
+        for (let n = 1; n <= count; n++) {
+          mock.setParam(`/${prefix}/${n}/$solo`, 0);
+        }
+      }
       mock.setParam("/ch/5/$solo", 1);
       mock.setParam("/ch/12/$solo", 1);
       mock.setParam("/bus/3/$solo", 1);

@@ -471,12 +471,24 @@ export class WingBridge {
     const previous = this.settings;
     this.settings = next;
     // An earlier failure describes the consoles it happened with: moved (or the bridge turned off or on), it is history.
-    if (consolesKey(previous) !== consolesKey(next)) this.lastError = null;
+    if (consolesKey(previous) !== consolesKey(next)) {
+      this.lastError = null;
+    }
     const macs = this.profileMacs();
-    for (const mac of [...this.profileMacAt.keys()]) if (!macs.has(mac)) this.profileMacAt.delete(mac);
-    for (const mac of [...this.lostProfileMacs.keys()]) if (!macs.has(mac)) this.lostProfileMacs.delete(mac);
+    for (const mac of [...this.profileMacAt.keys()]) {
+      if (!macs.has(mac)) {
+        this.profileMacAt.delete(mac);
+      }
+    }
+    for (const mac of [...this.lostProfileMacs.keys()]) {
+      if (!macs.has(mac)) {
+        this.lostProfileMacs.delete(mac);
+      }
+    }
     const peerMoved = peerEndpointKey(previous) !== peerEndpointKey(next);
-    if (peerMoved) this.closePeerMeters();
+    if (peerMoved) {
+      this.closePeerMeters();
+    }
     if (
       !previous ||
       peerMoved ||
@@ -494,11 +506,14 @@ export class WingBridge {
       void this.resolveSources();
       void this.resolveInserts();
     }
-    if (next.enabled) this.lastActiveRouting = routingViewOfSettings(next);
-    else {
+    if (next.enabled) {
+      this.lastActiveRouting = routingViewOfSettings(next);
+    } else {
       // Off since the process started: the routing it last ran with is the one saved (a restart).
       this.lastActiveRouting ??= next.lastActiveRouting ?? null;
-      for (const side of Object.values(this.sides)) side.cancelSourcesRetry();
+      for (const side of Object.values(this.sides)) {
+        side.cancelSourcesRetry();
+      }
     }
     this.updateMacRecheck();
     const route = routingKey(next);
@@ -545,19 +560,29 @@ export class WingBridge {
    * all could; otherwise why the first could not, naming its setting.
    */
   async probeListeners(next: BridgeSettings): Promise<string | null> {
-    if (!next.enabled) return null;
+    if (!next.enabled) {
+      return null;
+    }
     const udpOurs = new Set([this.osc?.port, this.discovery?.port].filter((p): p is number => typeof p === "number" && p > 0));
     const tcpOurs = new Set([this.native?.port].filter((p): p is number => typeof p === "number" && p > 0));
     const checks: { field: string; what: string; protocol: "tcp" | "udp"; port: number; host: string }[] = [];
-    if (next.osc) checks.push({ field: "bridgeOscPort", what: "OSC bridge", protocol: "udp", port: next.oscPort, host: next.bindAddress || "0.0.0.0" });
+    if (next.osc) {
+      checks.push({ field: "bridgeOscPort", what: "OSC bridge", protocol: "udp", port: next.oscPort, host: next.bindAddress || "0.0.0.0" });
+    }
     if (next.native && next.consoleHost && !next.nativeRefusal) {
       checks.push({ field: "bridgeNativePort", what: "native bridge", protocol: "tcp", port: next.nativePort, host: next.bindAddress || "0.0.0.0" });
-      if (next.discovery) checks.push({ field: "bridgeNativePort", what: "discovery responder (UDP)", protocol: "udp", port: next.nativePort, host: "0.0.0.0" });
+      if (next.discovery) {
+        checks.push({ field: "bridgeNativePort", what: "discovery responder (UDP)", protocol: "udp", port: next.nativePort, host: "0.0.0.0" });
+      }
     }
     for (const check of checks) {
-      if ((check.protocol === "tcp" ? tcpOurs : udpOurs).has(check.port)) continue;
+      if ((check.protocol === "tcp" ? tcpOurs : udpOurs).has(check.port)) {
+        continue;
+      }
       const err = await probeBind(check.protocol, check.port, check.host);
-      if (err) return `${check.field}: the ${check.what} would not listen: ${listenFailureReason(check.port, err)}.`;
+      if (err) {
+        return `${check.field}: the ${check.what} would not listen: ${listenFailureReason(check.port, err)}.`;
+      }
     }
     return null;
   }
@@ -610,9 +635,13 @@ export class WingBridge {
       void this.resolveInserts(consoleId);
     }
     const match = CONN_PATH_RE.exec(change.path);
-    if (!match || !this.settings) return;
+    if (!match || !this.settings) {
+      return;
+    }
     const kind = match[1] as "ch" | "aux";
-    if (!this.safeStrips(kind).includes(Number(match[2]))) return;
+    if (!this.safeStrips(kind).includes(Number(match[2]))) {
+      return;
+    }
     void this.resolveSources(consoleId);
   }
 
@@ -633,13 +662,19 @@ export class WingBridge {
     const s = this.settings;
     if (s?.safesMode === "whitelist" && s.safesScope === "mix") {
       for (const kind of ["bus", "main", "mtx"] as const) {
-        for (const index of s.safes[kind]) strips.set(`${kind}:${index}`, { kind, index });
+        for (const index of s.safes[kind]) {
+          strips.set(`${kind}:${index}`, { kind, index });
+        }
       }
     }
     for (const profile of this.settings?.profiles ?? []) {
-      if (profile.mode !== "allow" || profile.scope !== "mix") continue;
+      if (profile.mode !== "allow" || profile.scope !== "mix") {
+        continue;
+      }
       for (const kind of ["bus", "main", "mtx"] as const) {
-        for (const index of profile.allow[kind]) strips.set(`${kind}:${index}`, { kind, index });
+        for (const index of profile.allow[kind]) {
+          strips.set(`${kind}:${index}`, { kind, index });
+        }
       }
     }
     return [...strips.values()];
@@ -657,7 +692,9 @@ export class WingBridge {
   /** Channels/auxes made safe globally or by a profile: their input patch decides what /io/in protects. */
   private safeStrips(kind: "ch" | "aux"): number[] {
     const s = this.settings;
-    if (!s) return [];
+    if (!s) {
+      return [];
+    }
     // A whitelist lists writable strips, not safe ones: no input to protect for them.
     const global = s.safesMode === "blacklist" ? s.safes[kind] : [];
     return [...new Set([...global, ...s.profiles.flatMap((p) => (p.mode === "safes" ? p.safes[kind] : []))])];
@@ -679,13 +716,19 @@ export class WingBridge {
   decideRoute(client: { address: string; userAgent?: string }): RouteDecision {
     const profiles = this.settings?.profiles ?? [];
     const fallback = this.settings?.defaultConsole ?? "A";
-    if (profiles.length === 0) return routedTo(fallback, POLICY_GLOBAL);
+    if (profiles.length === 0) {
+      return routedTo(fallback, POLICY_GLOBAL);
+    }
     const routed = this.usesB();
     const identity = this.identify(client);
-    if (!identity && !routed) return routedTo(fallback, POLICY_PENDING);
+    if (!identity && !routed) {
+      return routedTo(fallback, POLICY_PENDING);
+    }
     if (!identity || (routed && identity.mac === null && this.needsMac())) {
       const since = this.identities.get(identityKey(client))?.since ?? this.now();
-      if (this.now() - since < IDENTIFY_HOLD_MS) return ROUTE_IDENTIFYING;
+      if (this.now() - since < IDENTIFY_HOLD_MS) {
+        return ROUTE_IDENTIFYING;
+      }
       if (identity === null) {
         return refusedRoute(
           "MAC address not looked up yet (too many ARP lookups waiting: a crowd of new addresses) while a profile keyed on MAC decides its console: " +
@@ -714,7 +757,9 @@ export class WingBridge {
       case "refused":
         return null;
       case "routed":
-        if (consoleId && route.console !== consoleId) return null;
+        if (consoleId && route.console !== consoleId) {
+          return null;
+        }
         return this.routedPolicy(route.console, route.policy);
       default:
         exhaustive(route);
@@ -727,7 +772,9 @@ export class WingBridge {
     // A routed decision built without a policy (plain JS, a cast) has none to read: no policy.
     const given = policy as RoutePolicy | undefined | null;
     // A console that is neither A nor B (a cast, plain JS, a prototype key) has no side: no policy.
-    if (!isConsoleId(consoleId)) return null;
+    if (!isConsoleId(consoleId)) {
+      return null;
+    }
     const side = this.sides[consoleId];
     switch (given?.kind) {
       case undefined:
@@ -783,7 +830,9 @@ export class WingBridge {
     const due = (!entry || this.now() - entry.at > refreshMs) && !entry?.looking;
     const lookup = due ? this.macResolver.tryLookup(client.address, lane === "reserved" || this.profileIps().has(client.address)) : null;
     // Refused (the resolver's caps): first seen now all the same, so the hold counts from here.
-    if (due && lookup === null && !entry) this.identities.set(key, { identity: null, at: NEVER, looking: false, since: this.now(), macFoundAt: NEVER });
+    if (due && lookup === null && !entry) {
+      this.identities.set(key, { identity: null, at: NEVER, looking: false, since: this.now(), macFoundAt: NEVER });
+    }
     if (lookup !== null) {
       const since = entry?.since ?? this.now();
       this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? NEVER, looking: true, since, macFoundAt: entry?.macFoundAt ?? NEVER, lostMac: entry?.lostMac });
@@ -799,20 +848,34 @@ export class WingBridge {
         // Seen there only when ARP found it now (not a MAC kept from an earlier answer): only the MAC
         // found stays pinned to that IP (another one found there: DHCP gave it to another device).
         if (found !== null) {
-          for (const [pinned, pin] of this.profileMacAt) if (pin.ip === client.address) this.profileMacAt.delete(pinned);
-          if (this.profileMacs().has(found)) this.profileMacAt.set(found, { ip: client.address, at: this.now() });
-          for (const [lost, seen] of this.lostProfileMacs) if (lost === found || seen.ip === client.address) this.lostProfileMacs.delete(lost);
+          for (const [pinned, pin] of this.profileMacAt) {
+            if (pin.ip === client.address) {
+              this.profileMacAt.delete(pinned);
+            }
+          }
+          if (this.profileMacs().has(found)) {
+            this.profileMacAt.set(found, { ip: client.address, at: this.now() });
+          }
+          for (const [lost, seen] of this.lostProfileMacs) {
+            if (lost === found || seen.ip === client.address) {
+              this.lostProfileMacs.delete(lost);
+            }
+          }
         } else if (lostMac && this.profileMacs().has(lostMac)) {
           // A profile's MAC ARP no longer finds there: what is at that IP is served as unknown, said in the status.
           this.lostProfileMacs.set(lostMac, { ip: client.address, at: this.now() });
         }
         // What identify() answered meanwhile: being identified while a profile needs the MAC, else no MAC.
         const answered = previous ?? fallback ?? (needsMac ? null : { mac: null, model });
-        if (!answered || answered.mac !== mac || answered.model !== model) this.recheckRoutes(client.address);
+        if (!answered || answered.mac !== mac || answered.model !== model) {
+          this.recheckRoutes(client.address);
+        }
       });
     }
     const known = liveIdentity(this.identities.get(key), this.now()) ?? fallback;
-    if (known) return known;
+    if (known) {
+      return known;
+    }
     return needsMac ? null : { ip: client.address, mac: null, model };
   }
 
@@ -848,13 +911,17 @@ export class WingBridge {
       this.stopMacRecheck();
       return;
     }
-    if (this.macRecheck) return;
+    if (this.macRecheck) {
+      return;
+    }
     this.macRecheck = setInterval(() => this.recheckUnknownMacs(), MAC_RETRY_MS);
     this.macRecheck.unref?.();
   }
 
   private stopMacRecheck(): void {
-    if (this.macRecheck) clearInterval(this.macRecheck);
+    if (this.macRecheck) {
+      clearInterval(this.macRecheck);
+    }
     this.macRecheck = null;
   }
 
@@ -871,7 +938,9 @@ export class WingBridge {
     // identify() asks ARP again once the last answer is older than MAC_RETRY_MS (a minute for a MAC
     // known: a device still connected, idle maybe, keeps its profile's MAC pinned there while ARP
     // finds it). A tablet holding a TCP session is no forgery: it may use the lookups kept in reserve.
-    for (const { client } of order) this.identify(client, client.session ? "reserved" : "normal");
+    for (const { client } of order) {
+      this.identify(client, client.session ? "reserved" : "normal");
+    }
   }
 
   /**
@@ -879,7 +948,9 @@ export class WingBridge {
    * profiles' MACs ARP no longer finds where a client was known by them (see lostProfileMacs).
    */
   private macWarnings(): string[] {
-    if (!this.needsMac()) return [];
+    if (!this.needsMac()) {
+      return [];
+    }
     const lost: string[] = [];
     for (const [mac, seen] of this.lostProfileMacs) {
       if (this.now() - seen.at > PROFILE_MAC_TTL_MS) {
@@ -893,7 +964,9 @@ export class WingBridge {
       );
     }
     const { lookups, found } = this.macResolver.stats;
-    if (lookups < MAC_LOOKUPS_BEFORE_WARNING || found > 0) return lost;
+    if (lookups < MAC_LOOKUPS_BEFORE_WARNING || found > 0) {
+      return lost;
+    }
     return [
       ...lost,
       `a profile is keyed on MAC address, but none of this server's ${lookups} ARP lookups found one: the devices may be on another subnet, behind NAT, ` +
@@ -909,14 +982,19 @@ export class WingBridge {
    */
   isKnownDevice(client: { address: string; userAgent?: string }): boolean {
     const naming = (this.settings?.profiles ?? []).filter((p) => p.match.ip || p.match.mac);
-    if (naming.length === 0) return false;
+    if (naming.length === 0) {
+      return false;
+    }
     const cached = this.cachedIdentity(client, PROFILE_MAC_TTL_MS);
     const model = cached?.model ?? parseDeviceModel(client.userAgent);
     const identities = [cached ?? { ip: client.address, mac: null, model }];
     // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
     for (const [mac, seen] of this.profileMacAt) {
-      if (this.now() - seen.at > PROFILE_MAC_TTL_MS) this.profileMacAt.delete(mac);
-      else if (seen.ip === client.address) identities.push({ ip: client.address, mac, model });
+      if (this.now() - seen.at > PROFILE_MAC_TTL_MS) {
+        this.profileMacAt.delete(mac);
+      } else if (seen.ip === client.address) {
+        identities.push({ ip: client.address, mac, model });
+      }
     }
     return identities.some((identity) => naming.some((profile) => matchProfile([profile], identity) !== null));
   }
@@ -930,7 +1008,9 @@ export class WingBridge {
    * there is nothing to wait for (no profile keys on MAC, or no lookup is due or could start).
    */
   private whenIdentified(client: { address: string }): Promise<void> | null {
-    if (!this.needsMac()) return null;
+    if (!this.needsMac()) {
+      return null;
+    }
     if (this.profileIps().has(client.address)) {
       this.identify(client, "reserved");
       // Once it settles, the resolver holds the answer: cachedIdentity reads it (see lastFoundIdentity).
@@ -949,7 +1029,9 @@ export class WingBridge {
     const macs = new Set<string>();
     for (const profile of this.settings?.profiles ?? []) {
       const mac = normalizeMac(profile.match.mac);
-      if (mac) macs.add(mac);
+      if (mac) {
+        macs.add(mac);
+      }
     }
     return macs;
   }
@@ -984,7 +1066,9 @@ export class WingBridge {
           const identity = this.cachedIdentity(client, PROFILE_MAC_TTL_MS) ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
           const from = consoleUnder(before, identity);
           const to = consoleUnder(after, identity);
-          if (from !== to) moved.add(`${client.address}${identity.model ? ` (${identity.model})` : ""}: ${from} -> ${to}`);
+          if (from !== to) {
+            moved.add(`${client.address}${identity.model ? ` (${identity.model})` : ""}: ${from} -> ${to}`);
+          }
         }
         return [...moved];
       },
@@ -1094,7 +1178,9 @@ export class WingBridge {
     this.attachPeerClient(null);
     this.stopMacRecheck();
     // A patch read still running (or a retry due) must not land, nor schedule another, once closed.
-    for (const side of Object.values(this.sides)) side.abandonSourceReads();
+    for (const side of Object.values(this.sides)) {
+      side.abandonSourceReads();
+    }
     this.oscKey = "";
     this.nativeKeyInUse = "";
     this.discoveryKeyInUse = "";
@@ -1106,20 +1192,28 @@ export class WingBridge {
     });
     this.chain = run.catch(() => undefined);
     await this.chain;
-    for (const side of Object.values(this.sides)) side.close();
+    for (const side of Object.values(this.sides)) {
+      side.close();
+    }
     this.closePeerMeters();
   }
 
   /** A tablet's meter session, fed from the meter stream of the console it is routed to. */
   private createMeterSession(peer: { address: string; port: number }, consoleId: BridgeConsole): NativeMeterSession {
-    if (consoleId === "B") this.ensurePeerMeters();
+    if (consoleId === "B") {
+      this.ensurePeerMeters();
+    }
     const session = this.sides[consoleId].meters.createSession(peer);
-    if (consoleId !== "B") return session;
+    if (consoleId !== "B") {
+      return session;
+    }
     return {
       feedByte: (byte) => session.feedByte(byte),
       close: () => {
         session.close();
-        if (this.sides.B.meters.getStatus().tablets === 0) this.schedulePeerMetersClose();
+        if (this.sides.B.meters.getStatus().tablets === 0) {
+          this.schedulePeerMetersClose();
+        }
       },
     };
   }
@@ -1131,7 +1225,9 @@ export class WingBridge {
       this.peerMeterLinger = null;
     }
     const endpoint = this.peerNativeEndpoint();
-    if (this.peerMeterClient || !endpoint) return;
+    if (this.peerMeterClient || !endpoint) {
+      return;
+    }
     // UDP port 0: any free port, announced to the console (the server's own meter port is A's).
     const client = new WingMeterClient({ host: endpoint.host, tcpPort: endpoint.port, udpListenPort: 0 });
     client.on("error", (err: Error) => (this.lastError = `console B meters: ${err.message}`));
@@ -1146,16 +1242,22 @@ export class WingBridge {
   }
 
   private schedulePeerMetersClose(): void {
-    if (this.peerMeterLinger || !this.peerMeterClient) return;
+    if (this.peerMeterLinger || !this.peerMeterClient) {
+      return;
+    }
     this.peerMeterLinger = setTimeout(() => {
       this.peerMeterLinger = null;
-      if (this.sides.B.meters.getStatus().tablets === 0) this.closePeerMeters();
+      if (this.sides.B.meters.getStatus().tablets === 0) {
+        this.closePeerMeters();
+      }
     }, PEER_METER_LINGER_MS);
     this.peerMeterLinger.unref?.();
   }
 
   private closePeerMeters(): void {
-    if (this.peerMeterLinger) clearTimeout(this.peerMeterLinger);
+    if (this.peerMeterLinger) {
+      clearTimeout(this.peerMeterLinger);
+    }
     this.peerMeterLinger = null;
     const client = this.peerMeterClient;
     this.peerMeterClient = null;
@@ -1171,7 +1273,9 @@ export class WingBridge {
   private async restartNative(settings: BridgeSettings): Promise<void> {
     await this.stopNative();
     this.listenErrors.native = null;
-    if (!settings.enabled || !settings.native || !settings.consoleHost) return;
+    if (!settings.enabled || !settings.native || !settings.consoleHost) {
+      return;
+    }
     if (settings.nativeRefusal) {
       // Never bound: at startup the HTTP server is not listening yet, and the bridge would take its port.
       this.listenErrors.native = `The native bridge was not started: ${settings.nativeRefusal.replace(/^bridgeNativePort: /, "")}`;
@@ -1192,7 +1296,9 @@ export class WingBridge {
         routeFor: (client) => this.decideRoute(client),
         isKnown: (client) => this.isKnownDevice(client),
         walkTargets: (consoleId) => {
-          if (!isConsoleId(consoleId)) return [];
+          if (!isConsoleId(consoleId)) {
+            return [];
+          }
           return this.sides[consoleId].walkTargets();
         },
       },
@@ -1202,7 +1308,9 @@ export class WingBridge {
     });
     // A console's native link just opened: it answers, so patches it did not give earlier may come now.
     native.on("connected", (consoleId) => {
-      if (!isConsoleId(consoleId)) return;
+      if (!isConsoleId(consoleId)) {
+        return;
+      }
       this.sides[consoleId].retryUnresolvedSources();
     });
     native.on("blocked", (entry) =>
@@ -1228,13 +1336,17 @@ export class WingBridge {
   private async stopNative(): Promise<void> {
     const native = this.native;
     this.native = null;
-    if (native) await native.stop();
+    if (native) {
+      await native.stop();
+    }
   }
 
   private async restartDiscovery(settings: BridgeSettings): Promise<void> {
     await this.stopDiscovery();
     this.listenErrors.discovery = null;
-    if (!settings.enabled || !settings.native || !settings.discovery || !settings.consoleHost) return;
+    if (!settings.enabled || !settings.native || !settings.discovery || !settings.consoleHost) {
+      return;
+    }
     // One advertised bridge, whichever consoles its tablets end up on: it answers as console A.
     const discovery = new WingDiscoveryResponder({
       port: settings.nativePort,
@@ -1247,7 +1359,9 @@ export class WingBridge {
     try {
       await discovery.start();
       this.discovery = discovery;
-      for (const side of Object.values(this.sides)) side.meters.setSender((packet, port, address) => discovery.send(packet, port, address));
+      for (const side of Object.values(this.sides)) {
+        side.meters.setSender((packet, port, address) => discovery.send(packet, port, address));
+      }
     } catch (err) {
       await discovery.close().catch(() => undefined);
       this.listenErrors.discovery = listenFailure("discovery responder (UDP)", settings.nativePort, err);
@@ -1258,14 +1372,20 @@ export class WingBridge {
   private async stopDiscovery(): Promise<void> {
     const discovery = this.discovery;
     this.discovery = null;
-    for (const side of Object.values(this.sides)) side.meters.setSender(null);
-    if (discovery) await discovery.close();
+    for (const side of Object.values(this.sides)) {
+      side.meters.setSender(null);
+    }
+    if (discovery) {
+      await discovery.close();
+    }
   }
 
   private async restartOsc(settings: BridgeSettings): Promise<void> {
     await this.stopOsc();
     this.listenErrors.osc = null;
-    if (!settings.enabled || !settings.osc) return;
+    if (!settings.enabled || !settings.osc) {
+      return;
+    }
     const osc = new WingBridgeOsc({
       port: settings.oscPort,
       bindAddress: settings.bindAddress,
@@ -1293,19 +1413,27 @@ export class WingBridge {
   private async stopOsc(): Promise<void> {
     const osc = this.osc;
     this.osc = null;
-    if (osc) await osc.close();
+    if (osc) {
+      await osc.close();
+    }
   }
 
   private noteBlocked(blocked: BridgeBlockedWrite): void {
     this.recentBlocks.push(blocked);
-    if (this.recentBlocks.length > MAX_RECENT_BLOCKS) this.recentBlocks.shift();
+    if (this.recentBlocks.length > MAX_RECENT_BLOCKS) {
+      this.recentBlocks.shift();
+    }
   }
 
   /** Builds each console's rules and policies from its own input patches and inserted FX. */
   private rebuildRules(): void {
     const s = this.settings;
-    if (!s) return;
-    for (const side of Object.values(this.sides)) side.rebuild(s);
+    if (!s) {
+      return;
+    }
+    for (const side of Object.values(this.sides)) {
+      side.rebuild(s);
+    }
     // What is protected moved: native writes wait until the node map covers it again.
     this.native?.markMapStale();
   }
@@ -1322,7 +1450,9 @@ export class WingBridge {
 
 /** See BridgeStatus.warnings. */
 function bridgeWarnings(s: BridgeSettings | null): string[] {
-  if (!s) return [];
+  if (!s) {
+    return [];
+  }
   const warnings: string[] = [];
   // An "allow" profile restricts only the devices it recognises; with nothing restricted globally,
   // the same tablet unrecognised (an OSC app or WING Edit on it, no user agent, another model sent)
@@ -1337,7 +1467,9 @@ function bridgeWarnings(s: BridgeSettings | null): string[] {
     );
   }
   for (const profile of s.profiles) {
-    if ((profile.console ?? "A") === (s.defaultConsole ?? "A")) continue;
+    if ((profile.console ?? "A") === (s.defaultConsole ?? "A")) {
+      continue;
+    }
     const { ip, mac, model } = profile.match;
     if (model && !ip && !mac) {
       warnings.push(
@@ -1421,9 +1553,13 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
     const given = change[kind];
     const have = current[kind] ?? [];
     let values: number[];
-    if (mode === "replace") values = given ?? [];
-    else if (mode === "add") values = [...have, ...(given ?? [])];
-    else values = have.filter((n) => !(given ?? []).includes(n));
+    if (mode === "replace") {
+      values = given ?? [];
+    } else if (mode === "add") {
+      values = [...have, ...(given ?? [])];
+    } else {
+      values = have.filter((n) => !(given ?? []).includes(n));
+    }
     next[kind] = [...new Set(values)].sort((a, b) => a - b);
   }
   return next;
@@ -1460,7 +1596,9 @@ export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
  * off (as sync allows an empty peer while off), and refused at run time either way (fail closed).
  */
 export function bridgeRoutingIssue(config: WingConfig): string | null {
-  if (!config.bridgeEnabled || !bridgeRoutesToB(config) || config.sync?.peerHost) return null;
+  if (!config.bridgeEnabled || !bridgeRoutesToB(config) || config.sync?.peerHost) {
+    return null;
+  }
   const where = [
     ...(config.bridgeDefaultConsole === "B" ? ["the default console"] : []),
     ...config.bridgeProfiles.filter((p) => p.console === "B").map((p) => `profile "${p.name}"`),
@@ -1474,16 +1612,22 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
   const next = { ...current, ...fields } as WingConfig;
   const routingIssue = bridgeRoutingIssue(next);
   // Only when this change brings it on: an unrelated save does not trip over a state saved while off.
-  if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in fields || "bridgeDefaultConsole" in fields)) throw new WingValueError(routingIssue);
+  if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in fields || "bridgeDefaultConsole" in fields)) {
+    throw new WingValueError(routingIssue);
+  }
   if (opts.dryRun) {
     // What the save would refuse, before the dashboard asks the operator anything (a port move drops apps).
     const parsed = WingConfigSchema.safeParse(next);
-    if (!parsed.success) throw new WingValueError(formatZodIssues(parsed.error.issues, "config"));
+    if (!parsed.success) {
+      throw new WingValueError(formatZodIssues(parsed.error.issues, "config"));
+    }
     // The save's own checks beyond the schema (hosts, the HTTP port), over the config in force.
     ctx.validateConfigChange(parsed.data);
     // A port taken (by another program): tried for real, as the save would, on a socket closed at once.
     const taken = await ctx.bridge.probeListeners(bridgeSettingsFromConfig(parsed.data, ctx.httpListen));
-    if (taken) throw new WingValueError(taken);
+    if (taken) {
+      throw new WingValueError(taken);
+    }
     return ctx.bridge.getStatus();
   }
   // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds routing reasons.
@@ -1506,20 +1650,48 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
 
 export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureInput): Promise<BridgeStatus> {
   const patch: Partial<WingConfig> = {};
-  if (input.enabled !== undefined) patch.bridgeEnabled = input.enabled;
-  if (input.osc !== undefined) patch.bridgeOsc = input.osc;
-  if (input.oscPort !== undefined) patch.bridgeOscPort = input.oscPort;
-  if (input.native !== undefined) patch.bridgeNative = input.native;
-  if (input.nativePort !== undefined) patch.bridgeNativePort = input.nativePort;
-  if (input.discovery !== undefined) patch.bridgeDiscovery = input.discovery;
-  if (input.name !== undefined) patch.bridgeName = input.name.trim();
-  if (input.advertiseHost !== undefined) patch.bridgeAdvertiseHost = input.advertiseHost.trim();
-  if (input.serialMode !== undefined) patch.bridgeSerialMode = input.serialMode;
-  if (input.bindAddress !== undefined) patch.bridgeBindAddress = input.bindAddress.trim();
-  if (input.protectGlobal !== undefined) patch.bridgeProtectGlobal = input.protectGlobal;
-  if (input.safesMode !== undefined) patch.bridgeSafesMode = input.safesMode;
-  if (input.safesScope !== undefined) patch.bridgeSafesScope = input.safesScope;
-  if (input.defaultConsole !== undefined) patch.bridgeDefaultConsole = input.defaultConsole;
+  if (input.enabled !== undefined) {
+    patch.bridgeEnabled = input.enabled;
+  }
+  if (input.osc !== undefined) {
+    patch.bridgeOsc = input.osc;
+  }
+  if (input.oscPort !== undefined) {
+    patch.bridgeOscPort = input.oscPort;
+  }
+  if (input.native !== undefined) {
+    patch.bridgeNative = input.native;
+  }
+  if (input.nativePort !== undefined) {
+    patch.bridgeNativePort = input.nativePort;
+  }
+  if (input.discovery !== undefined) {
+    patch.bridgeDiscovery = input.discovery;
+  }
+  if (input.name !== undefined) {
+    patch.bridgeName = input.name.trim();
+  }
+  if (input.advertiseHost !== undefined) {
+    patch.bridgeAdvertiseHost = input.advertiseHost.trim();
+  }
+  if (input.serialMode !== undefined) {
+    patch.bridgeSerialMode = input.serialMode;
+  }
+  if (input.bindAddress !== undefined) {
+    patch.bridgeBindAddress = input.bindAddress.trim();
+  }
+  if (input.protectGlobal !== undefined) {
+    patch.bridgeProtectGlobal = input.protectGlobal;
+  }
+  if (input.safesMode !== undefined) {
+    patch.bridgeSafesMode = input.safesMode;
+  }
+  if (input.safesScope !== undefined) {
+    patch.bridgeSafesScope = input.safesScope;
+  }
+  if (input.defaultConsole !== undefined) {
+    patch.bridgeDefaultConsole = input.defaultConsole;
+  }
   if (Object.keys(patch).length === 0) {
     throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => k !== "confirm" && k !== "dryRun").join(", ")}.`);
   }
@@ -1540,13 +1712,20 @@ export const BRIDGE_PROFILES_SHAPE = {
 export type BridgeProfilesMode = "replace" | "upsert" | "remove";
 
 export function applyProfilesChange(current: BridgeProfile[], mode: BridgeProfilesMode, profiles: BridgeProfile[] = [], ids: string[] = []): BridgeProfile[] {
-  if (mode === "replace") return profiles;
-  if (mode === "remove") return current.filter((p) => !ids.includes(p.id));
+  if (mode === "replace") {
+    return profiles;
+  }
+  if (mode === "remove") {
+    return current.filter((p) => !ids.includes(p.id));
+  }
   const next = [...current];
   for (const profile of profiles) {
     const at = next.findIndex((p) => p.id === profile.id);
-    if (at >= 0) next[at] = profile;
-    else next.push(profile);
+    if (at >= 0) {
+      next[at] = profile;
+    } else {
+      next.push(profile);
+    }
   }
   return next;
 }
@@ -1558,8 +1737,12 @@ export function setBridgeProfiles(
   ids?: string[],
   opts: { confirm?: boolean | undefined } = {},
 ): Promise<BridgeStatus> {
-  if (mode === "remove" && !ids?.length) throw new WingValueError("remove needs `ids`.");
-  if (mode !== "remove" && !profiles) throw new WingValueError(`${mode} needs \`profiles\`.`);
+  if (mode === "remove" && !ids?.length) {
+    throw new WingValueError("remove needs `ids`.");
+  }
+  if (mode !== "remove" && !profiles) {
+    throw new WingValueError(`${mode} needs \`profiles\`.`);
+  }
   // From the list in force when the plugin saves it: a profile saved meanwhile is kept.
   return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);
 }

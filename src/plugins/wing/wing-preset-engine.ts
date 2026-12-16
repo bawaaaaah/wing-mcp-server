@@ -79,13 +79,27 @@ function effectiveNameLivePath(type: StripType, index: number): string {
  * contains keys for sections it doesn't support.
  */
 export function classifyRawKey(key: string): RawSection {
-  if (key === "pan" || key === "wid") return "pan";
-  if (key === "fdr") return "fader";
-  if (key === "mute") return "mute";
-  if (key.startsWith("eq.") || key.startsWith("flt.") || key.startsWith("peq.")) return "eq";
-  if (key.startsWith("gate.")) return "gate";
-  if (key.startsWith("dyn.")) return "dyn";
-  if (key.startsWith("send.") || key.startsWith("main.")) return "sends";
+  if (key === "pan" || key === "wid") {
+    return "pan";
+  }
+  if (key === "fdr") {
+    return "fader";
+  }
+  if (key === "mute") {
+    return "mute";
+  }
+  if (key.startsWith("eq.") || key.startsWith("flt.") || key.startsWith("peq.")) {
+    return "eq";
+  }
+  if (key.startsWith("gate.")) {
+    return "gate";
+  }
+  if (key.startsWith("dyn.")) {
+    return "dyn";
+  }
+  if (key.startsWith("send.") || key.startsWith("main.")) {
+    return "sends";
+  }
   return "uncategorized";
 }
 
@@ -101,10 +115,18 @@ export function filterRawDumpForCapture(dump: Record<string, string | number>): 
   const out: Record<string, string | number> = {};
   for (const [key, value] of Object.entries(dump)) {
     const lastSegment = key.split(".").pop() ?? key;
-    if (lastSegment.startsWith("$")) continue;
-    if (key === "tags" || key === ".tags") continue;
-    if (key === "name") continue;
-    if (key.startsWith("in.")) continue;
+    if (lastSegment.startsWith("$")) {
+      continue;
+    }
+    if (key === "tags" || key === ".tags") {
+      continue;
+    }
+    if (key === "name") {
+      continue;
+    }
+    if (key.startsWith("in.")) {
+      continue;
+    }
     out[key] = value;
   }
   return out;
@@ -241,12 +263,18 @@ export async function restoreSlot(
   for (const [key, value] of Object.entries(slot.raw)) {
     const section = classifyRawKey(key);
     const include = wanted === null || (section !== "uncategorized" && wanted.has(section));
-    if (!include) continue;
-    if (!bySection.has(section)) bySection.set(section, {});
+    if (!include) {
+      continue;
+    }
+    if (!bySection.has(section)) {
+      bySection.set(section, {});
+    }
     bySection.get(section)![key] = value;
   }
   for (const [section, assignments] of bySection) {
-    if (Object.keys(assignments).length === 0) continue;
+    if (Object.keys(assignments).length === 0) {
+      continue;
+    }
     const ack = await ctx.client.bulkSet(targetPath, assignments);
     outcomes.push({ section, status: ack.ok ? "applied" : "error", detail: ack.ok ? undefined : ack.status });
   }
@@ -436,7 +464,9 @@ export interface PresetLoadResult {
 
 async function findPresetOrThrow(ctx: WingPluginContext, name: string): Promise<PresetFile> {
   const file = await ctx.presetStore.get(name);
-  if (file) return file;
+  if (file) {
+    return file;
+  }
   const known = (await ctx.presetStore.list()).map((p) => p.name);
   throw new WingValueError(`No preset named "${name}" exists. Known presets: ${known.join(", ") || "(none)"}`);
 }

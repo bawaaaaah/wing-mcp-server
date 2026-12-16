@@ -111,9 +111,15 @@ export function isValueToken(token: NativeToken): boolean {
  */
 function tokenLength(bytes: readonly number[]): number | null {
   const first = bytes[0];
-  if (first <= 0x7f) return 1;
-  if (first <= 0xbf) return 1 + (first - 0x80 + 1);
-  if (first <= 0xcf) return 1 + (first - 0xc0 + 1);
+  if (first <= 0x7f) {
+    return 1;
+  }
+  if (first <= 0xbf) {
+    return 1 + (first - 0x80 + 1);
+  }
+  if (first <= 0xcf) {
+    return 1 + (first - 0xc0 + 1);
+  }
   switch (first) {
     case TOKEN_EMPTY_STRING:
       return 1;
@@ -130,10 +136,16 @@ function tokenLength(bytes: readonly number[]): number | null {
     case TOKEN_STEP:
       return 2;
     case TOKEN_NODE_DEF: {
-      if (bytes.length < 3) return null;
+      if (bytes.length < 3) {
+        return null;
+      }
       const short = (bytes[1] << 8) | bytes[2];
-      if (short !== 0) return 3 + short;
-      if (bytes.length < 7) return null;
+      if (short !== 0) {
+        return 3 + short;
+      }
+      if (bytes.length < 7) {
+        return null;
+      }
       return 7 + (((bytes[3] << 24) | (bytes[4] << 16) | (bytes[5] << 8) | bytes[6]) >>> 0);
     }
     default:
@@ -146,10 +158,18 @@ const utf8 = (buf: Buffer): string => buf.toString("utf8");
 
 function decodeToken(bytes: Buffer): NativeToken {
   const first = bytes[0];
-  if (first <= 0x3f) return { kind: "int", value: first, bytes };
-  if (first <= 0x7f) return { kind: "navIndex", index: first - 0x40 + 1, bytes };
-  if (first <= 0xbf) return { kind: "string", value: utf8(bytes.subarray(1)), bytes };
-  if (first <= 0xcf) return { kind: "navName", name: utf8(bytes.subarray(1)), bytes };
+  if (first <= 0x3f) {
+    return { kind: "int", value: first, bytes };
+  }
+  if (first <= 0x7f) {
+    return { kind: "navIndex", index: first - 0x40 + 1, bytes };
+  }
+  if (first <= 0xbf) {
+    return { kind: "string", value: utf8(bytes.subarray(1)), bytes };
+  }
+  if (first <= 0xcf) {
+    return { kind: "navName", name: utf8(bytes.subarray(1)), bytes };
+  }
   switch (first) {
     case TOKEN_EMPTY_STRING:
       return { kind: "string", value: "", bytes };
@@ -202,7 +222,9 @@ class Reader {
     return this.buf.length - this.offset;
   }
   private take(n: number): Buffer {
-    if (this.offset + n > this.buf.length) throw new RangeError(`record ends after ${this.buf.length} bytes, needed ${this.offset + n}`);
+    if (this.offset + n > this.buf.length) {
+      throw new RangeError(`record ends after ${this.buf.length} bytes, needed ${this.offset + n}`);
+    }
     const out = this.buf.subarray(this.offset, this.offset + n);
     this.offset += n;
     return out;
@@ -313,7 +335,9 @@ export class NativeTokenizer {
   }
 
   feed(bytes: Iterable<number>, onToken: (token: NativeToken) => void): void {
-    for (const byte of bytes) this.feedByte(byte, onToken);
+    for (const byte of bytes) {
+      this.feedByte(byte, onToken);
+    }
   }
 }
 
@@ -322,7 +346,9 @@ export function decodeNativeTokens(bytes: Iterable<number>): NativeToken[] {
   const tokenizer = new NativeTokenizer();
   const tokens: NativeToken[] = [];
   tokenizer.feed(bytes, (token) => tokens.push(token));
-  if (tokenizer.pendingLength > 0) throw new RangeError(`stream ends mid-token (${tokenizer.pendingLength} bytes pending)`);
+  if (tokenizer.pendingLength > 0) {
+    throw new RangeError(`stream ends mid-token (${tokenizer.pendingLength} bytes pending)`);
+  }
   return tokens;
 }
 
@@ -336,8 +362,12 @@ export function encodeNodeId(id: number): Buffer {
 }
 
 export function encodeInt(value: number): Buffer {
-  if (!Number.isInteger(value)) throw new RangeError(`not an integer: ${value}`);
-  if (value >= 0 && value <= 0x3f) return Buffer.from([value]);
+  if (!Number.isInteger(value)) {
+    throw new RangeError(`not an integer: ${value}`);
+  }
+  if (value >= 0 && value <= 0x3f) {
+    return Buffer.from([value]);
+  }
   if (value >= -0x8000 && value <= 0x7fff) {
     const int16 = Buffer.alloc(3);
     int16[0] = TOKEN_INT16;
@@ -359,20 +389,30 @@ export function encodeFloat(value: number, raw = false): Buffer {
 
 export function encodeString(value: string): Buffer {
   const text = Buffer.from(value, "utf8");
-  if (text.length === 0) return Buffer.from([TOKEN_EMPTY_STRING]);
-  if (text.length <= 64) return Buffer.concat([Buffer.from([0x80 + text.length - 1]), text]);
-  if (text.length <= 256) return Buffer.concat([Buffer.from([TOKEN_LONG_STRING, text.length - 1]), text]);
+  if (text.length === 0) {
+    return Buffer.from([TOKEN_EMPTY_STRING]);
+  }
+  if (text.length <= 64) {
+    return Buffer.concat([Buffer.from([0x80 + text.length - 1]), text]);
+  }
+  if (text.length <= 256) {
+    return Buffer.concat([Buffer.from([TOKEN_LONG_STRING, text.length - 1]), text]);
+  }
   throw new RangeError(`string too long for the native protocol (${text.length} bytes, max 256)`);
 }
 
 export function encodeNodeName(name: string): Buffer {
   const text = Buffer.from(name, "utf8");
-  if (text.length < 1 || text.length > 16) throw new RangeError(`node name must be 1..16 bytes: "${name}"`);
+  if (text.length < 1 || text.length > 16) {
+    throw new RangeError(`node name must be 1..16 bytes: "${name}"`);
+  }
   return Buffer.concat([Buffer.from([0xc0 + text.length - 1]), text]);
 }
 
 export function encodeNodeIndex(index: number): Buffer {
-  if (index >= 1 && index <= 64) return Buffer.from([0x40 + index - 1]);
+  if (index >= 1 && index <= 64) {
+    return Buffer.from([0x40 + index - 1]);
+  }
   if (index >= 1 && index <= 65536) {
     const buf = Buffer.alloc(3);
     buf[0] = TOKEN_WORD_INDEX;
@@ -384,7 +424,9 @@ export function encodeNodeIndex(index: number): Buffer {
 
 function lengthPrefixed(text: string): Buffer {
   const bytes = Buffer.from(text, "utf8");
-  if (bytes.length > 255) throw new RangeError(`name too long for a definition record: "${text}"`);
+  if (bytes.length > 255) {
+    throw new RangeError(`name too long for a definition record: "${text}"`);
+  }
   return Buffer.concat([Buffer.from([bytes.length]), bytes]);
 }
 
@@ -394,7 +436,9 @@ function lengthPrefixed(text: string): Buffer {
  */
 export function encodeNodeDef(def: Omit<NativeNodeDef, "flags" | "readOnly"> & { readOnly?: boolean }): Buffer {
   const typeCode = NODE_TYPES.indexOf(def.type);
-  if (typeCode < 0) throw new RangeError(`cannot encode node type "${def.type}"`);
+  if (typeCode < 0) {
+    throw new RangeError(`cannot encode node type "${def.type}"`);
+  }
   const unitCode = Math.max(0, UNITS.indexOf(def.unit));
   const head = Buffer.alloc(10);
   head.writeUInt32BE(def.parent >>> 0, 0);
@@ -428,11 +472,15 @@ export function encodeNodeDef(def: Omit<NativeNodeDef, "flags" | "readOnly"> & {
       break;
     case "enum":
       parts.push(u16(def.items?.length ?? 0));
-      for (const item of def.items ?? []) parts.push(lengthPrefixed(String(item.value)), lengthPrefixed(item.label));
+      for (const item of def.items ?? []) {
+        parts.push(lengthPrefixed(String(item.value)), lengthPrefixed(item.label));
+      }
       break;
     case "fenum":
       parts.push(u16(def.items?.length ?? 0));
-      for (const item of def.items ?? []) parts.push(f32(Number(item.value)), lengthPrefixed(item.label));
+      for (const item of def.items ?? []) {
+        parts.push(f32(Number(item.value)), lengthPrefixed(item.label));
+      }
       break;
     case "string":
       parts.push(u16(def.maxLength ?? 16));
@@ -441,7 +489,9 @@ export function encodeNodeDef(def: Omit<NativeNodeDef, "flags" | "readOnly"> & {
       break;
   }
   const body = Buffer.concat(parts);
-  if (body.length <= 0xffff) return Buffer.concat([Buffer.from([TOKEN_NODE_DEF]), u16(body.length), body]);
+  if (body.length <= 0xffff) {
+    return Buffer.concat([Buffer.from([TOKEN_NODE_DEF]), u16(body.length), body]);
+  }
   const long = Buffer.alloc(4);
   long.writeUInt32BE(body.length, 0);
   return Buffer.concat([Buffer.from([TOKEN_NODE_DEF, 0, 0]), long, body]);

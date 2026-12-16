@@ -31,14 +31,19 @@ export function createDraftStore<T>(what: string): DraftStore<T> {
   const store: DraftStore<T> = {
     get: () => value,
     set: (next) => {
-      if (next === value) return;
+      if (next === value) {
+        return;
+      }
       value = next;
-      if (next !== null) unregister ??= markUnsaved(what);
-      else if (unregister) {
+      if (next !== null) {
+        unregister ??= markUnsaved(what);
+      } else if (unregister) {
         unregister();
         unregister = null;
       }
-      for (const listener of [...listeners]) listener();
+      for (const listener of [...listeners]) {
+        listener();
+      }
     },
     pending: () => value !== null,
     subscribe: (listener) => {
@@ -53,5 +58,7 @@ export function createDraftStore<T>(what: string): DraftStore<T> {
 
 /** Every draft dropped: the operator left the page in its dialog, or signed out. */
 export function discardAllDrafts(): void {
-  for (const store of stores) store.discard();
+  for (const store of stores) {
+    store.discard();
+  }
 }

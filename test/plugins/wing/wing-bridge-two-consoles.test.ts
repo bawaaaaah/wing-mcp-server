@@ -16,7 +16,9 @@ import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -86,7 +88,9 @@ describe("WingBridge with two consoles (devices routed per profile)", () => {
       mock.defineLeaf("/ch/1/in/conn/in", "i", input);
       mock.defineLeaf("/ch/1/in/conn/altgrp", "s", "OFF");
       mock.defineLeaf("/ch/1/in/conn/altin", "i", 1);
-      for (const n of [3, 7]) mock.defineLeaf(`/io/in/A/${n}/g`, "f", 10);
+      for (const n of [3, 7]) {
+        mock.defineLeaf(`/io/in/A/${n}/g`, "f", 10);
+      }
     }
     oscB.setParam("/ch/2/name", "B-Snare");
     const { oscPort: oscPortA } = await oscA.start();
@@ -127,8 +131,12 @@ describe("WingBridge with two consoles (devices routed per profile)", () => {
   });
 
   afterEach(async () => {
-    for (const t of tablets.splice(0)) t.close();
-    for (const a of apps.splice(0)) a.close();
+    for (const t of tablets.splice(0)) {
+      t.close();
+    }
+    for (const a of apps.splice(0)) {
+      a.close();
+    }
     await bridge.close();
     await clientA.close();
     await clientB.close();
@@ -140,7 +148,9 @@ describe("WingBridge with two consoles (devices routed per profile)", () => {
 
   async function tablet(from: string): Promise<NativeTestClient> {
     const port = bridge.getStatus().native.proxy?.listenPort;
-    if (!port) throw new Error("native proxy not listening");
+    if (!port) {
+      throw new Error("native proxy not listening");
+    }
     const t = await new NativeTestClient().connect(port, "127.0.0.1", from);
     tablets.push(t);
     return t;

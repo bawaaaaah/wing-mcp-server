@@ -150,7 +150,9 @@ export async function setSourceProps(ctx: WingPluginContext, opts: SetSourceProp
   assertColIconInRange(col, icon);
   // The types are only a promise: a caller that cast a JSON body instead of parsing it could pass a
   // string here, and "false" is truthy — `vph` would go to 1. Refuse anything that isn't what it says.
-  if (name !== undefined && typeof name !== "string") throw new WingValueError("name must be a string.");
+  if (name !== undefined && typeof name !== "string") {
+    throw new WingValueError("name must be a string.");
+  }
   if (gain !== undefined && (typeof gain !== "number" || !Number.isFinite(gain))) {
     throw new WingValueError(`gain must be a finite number (dB) — got ${JSON.stringify(gain)}.`);
   }
@@ -165,13 +167,27 @@ export async function setSourceProps(ctx: WingPluginContext, opts: SetSourceProp
   }
 
   const assignments: Record<string, number | string> = {};
-  if (name !== undefined) assignments.name = name;
-  if (col !== undefined) assignments.col = col;
-  if (icon !== undefined) assignments.icon = icon;
-  if (gain !== undefined) assignments.g = gain;
-  if (phantom48v !== undefined) assignments.vph = phantom48v ? 1 : 0;
-  if (polarityInverted !== undefined) assignments.pol = polarityInverted ? 1 : 0;
-  if (mute !== undefined) assignments.mute = mute ? 1 : 0;
+  if (name !== undefined) {
+    assignments.name = name;
+  }
+  if (col !== undefined) {
+    assignments.col = col;
+  }
+  if (icon !== undefined) {
+    assignments.icon = icon;
+  }
+  if (gain !== undefined) {
+    assignments.g = gain;
+  }
+  if (phantom48v !== undefined) {
+    assignments.vph = phantom48v ? 1 : 0;
+  }
+  if (polarityInverted !== undefined) {
+    assignments.pol = polarityInverted ? 1 : 0;
+  }
+  if (mute !== undefined) {
+    assignments.mute = mute ? 1 : 0;
+  }
 
   const ack = await ctx.client.bulkSet(ioInPath(group, index), assignments);
   return { group, index, ack };

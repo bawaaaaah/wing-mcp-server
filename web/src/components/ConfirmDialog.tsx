@@ -58,7 +58,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog) {
+      return;
+    }
     if (!pending) {
       // Answered elsewhere (another operator signed in): nothing left to show. The control that asked
       // belongs to the page as it was before, mounted again: the focus is placed by OwnerScoped once
@@ -69,7 +71,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
       }
       return;
     }
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+    }
     // A long message scrolls inside its own region: start at its top, and never let focusing the
     // button scroll the dialog to the bottom (Cancel sits below the text).
     dialog.scrollTop = 0;
@@ -87,13 +91,19 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
   // (read out as such), before the line's text goes. The line itself stays mounted, empty: had it
   // gone with the focus in it, the focus would fall to <body> and nothing would say a yes works again.
   useLayoutEffect(() => {
-    if (checking) return;
+    if (checking) {
+      return;
+    }
     const line = checkingRef.current;
-    if (line !== null && line.ownerDocument.activeElement === line) confirmRef.current?.focus({ preventScroll: true });
+    if (line !== null && line.ownerDocument.activeElement === line) {
+      confirmRef.current?.focus({ preventScroll: true });
+    }
   }, [checking]);
 
   function settle(ok: boolean): void {
-    if (!pending) return;
+    if (!pending) {
+      return;
+    }
     if (questions.answer(ok) === "checking") {
       // Still asked: the line that says why takes the focus (read out), the dialog stays.
       checkingRef.current?.focus({ preventScroll: true });
@@ -122,7 +132,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }): JSX.Elem
         }}
         onClick={(event) => {
           // A click on the backdrop (the dialog element itself, outside its box) cancels.
-          if (event.target === event.currentTarget) settle(false);
+          if (event.target === event.currentTarget) {
+            settle(false);
+          }
         }}
       >
         {pending && (

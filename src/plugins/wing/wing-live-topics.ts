@@ -63,8 +63,12 @@ const stripKey = (type: string, index: number): string => `${type}:${index}`;
 const frameIndex = (frame: MeterFrame): number => ("index" in frame ? frame.index : 0);
 
 function toWire(value: unknown): number | null {
-  if (typeof value === "boolean") return value ? 1 : 0;
-  if (typeof value === "number" && Number.isFinite(value)) return Math.round(value * METER_WIRE_SCALE);
+  if (typeof value === "boolean") {
+    return value ? 1 : 0;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.round(value * METER_WIRE_SCALE);
+  }
   return null;
 }
 
@@ -74,7 +78,9 @@ function subscribeMeters(params: unknown): { key: string; params: MetersFilter; 
     throw new Error('expected { strips: "all" | [{ type, index }] } — ' + (parsed.error.issues[0]?.message ?? "invalid"));
   }
   const ack = { columns: METER_COLUMNS, scale: METER_WIRE_SCALE };
-  if (parsed.data.strips === "all") return { key: "all", params: null, ack };
+  if (parsed.data.strips === "all") {
+    return { key: "all", params: null, ack };
+  }
   const wanted = new Set(parsed.data.strips.map((s) => stripKey(s.type, s.index)));
   // Subscribers asking for the same set share one group, whatever order they listed it in.
   return { key: [...wanted].sort().join(","), params: wanted, ack };
@@ -85,15 +91,23 @@ function encodeMeters(payload: unknown, filter: unknown): unknown {
   const wanted = filter as MetersFilter;
   const frames: (string | number | null)[][] = [];
   for (const frame of snapshot.frames) {
-    if (frame.type === "rta") continue;
+    if (frame.type === "rta") {
+      continue;
+    }
     const index = frameIndex(frame);
-    if (wanted && !wanted.has(stripKey(frame.type, index))) continue;
+    if (wanted && !wanted.has(stripKey(frame.type, index))) {
+      continue;
+    }
     const record = frame as unknown as Record<string, unknown>;
     const tuple: (string | number | null)[] = [frame.type, index];
-    for (const column of METER_COLUMNS[frame.type]) tuple.push(toWire(record[column]));
+    for (const column of METER_COLUMNS[frame.type]) {
+      tuple.push(toWire(record[column]));
+    }
     frames.push(tuple);
   }
-  if (frames.length === 0) return null;
+  if (frames.length === 0) {
+    return null;
+  }
   return { receivedAt: snapshot.receivedAt, frames };
 }
 

@@ -99,7 +99,9 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
     latestOnChange.current = onChange;
   });
   useEffect(() => {
-    if (state !== initialState.current) latestOnChange.current?.(state);
+    if (state !== initialState.current) {
+      latestOnChange.current?.(state);
+    }
   }, [state]);
 
   const properties: Record<string, JsonSchemaProperty> = schema?.properties ?? {};
@@ -117,7 +119,9 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
       const next = cloneValue(prev);
       const key = path.at(-1);
       // An empty path names no field: nothing to write (callers always pass at least one segment).
-      if (key === undefined) return prev;
+      if (key === undefined) {
+        return prev;
+      }
       let target: FormObject = next;
       for (const segment of path.slice(0, -1)) {
         const child = target[segment];
@@ -139,7 +143,9 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
     const fieldId = path.join(".");
     const currentValue = getFieldValue(path);
     const hint = hints?.[fieldId];
-    if (hint?.shownWith && !getFieldValue(hint.shownWith.split("."))) return null;
+    if (hint?.shownWith && !getFieldValue(hint.shownWith.split("."))) {
+      return null;
+    }
     const label = hint?.label ?? propSchema.title ?? humanizeKey(key);
     const isNumber = propSchema.type === "number" || propSchema.type === "integer";
     const defaultNote = !isNumber ? null : hint?.emptyMeans !== undefined ? `Empty: ${hint.emptyMeans}.` : typeof propSchema.default === "number" ? `Empty: the default, ${propSchema.default}.` : null;
@@ -195,7 +201,9 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
         .map(([childKey, childSchema]) => renderField(childKey, childSchema, path))
         .filter((child) => child !== null);
       // Nothing editable inside (e.g. the bridge safes, all lists): no empty box with only a title.
-      if (children.length === 0) return null;
+      if (children.length === 0) {
+        return null;
+      }
       return (
         <fieldset key={fieldId} className="json-schema-form__group">
           <legend>{label}</legend>
@@ -264,7 +272,9 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (submitDisabled) return;
+        if (submitDisabled) {
+          return;
+        }
         onSubmit(state);
       }}
     >

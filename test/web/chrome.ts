@@ -55,7 +55,9 @@ export async function launchChrome({ launcher, builds = discovered }: ChromeSour
   const failures: string[] = [];
   const attempts: (string | undefined)[] = [undefined];
   const named = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  if (named) attempts.push(named);
+  if (named) {
+    attempts.push(named);
+  }
   attempts.push(...builds().filter((file) => file !== named));
   for (const executablePath of attempts) {
     try {
@@ -73,8 +75,12 @@ export async function launchChrome({ launcher, builds = discovered }: ChromeSour
  */
 export async function chromeOrSkip(context: Pick<Mocha.Context, "skip">, sources?: ChromeSources): Promise<BrowserLike> {
   const started = await launchChrome(sources);
-  if ("browser" in started) return started.browser;
-  if (process.env.REQUIRE_CHROME === "1") throw new Error(`REQUIRE_CHROME=1: ${started.reason}`);
+  if ("browser" in started) {
+    return started.browser;
+  }
+  if (process.env.REQUIRE_CHROME === "1") {
+    throw new Error(`REQUIRE_CHROME=1: ${started.reason}`);
+  }
   console.warn(`      (skipped: ${started.reason}; set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, or REQUIRE_CHROME=1 to fail instead)`);
   context.skip();
   throw new Error("unreachable: skipped");

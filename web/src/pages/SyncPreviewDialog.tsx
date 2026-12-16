@@ -68,7 +68,9 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   // previous one was closed behind our back.
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
     cancelRef.current?.focus();
   }, [request]);
 
@@ -80,8 +82,11 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   // The Apply button has just gone away (or failed): put the focus on what happened, not on <body>.
   const settledKind = written !== null ? "done" : apply.isError ? "failed" : null;
   useEffect(() => {
-    if (settledKind === "done") (summaryRef.current ?? reportRef.current)?.focus({ preventScroll: true });
-    else if (settledKind === "failed") failureRef.current?.focus({ preventScroll: true });
+    if (settledKind === "done") {
+      (summaryRef.current ?? reportRef.current)?.focus({ preventScroll: true });
+    } else if (settledKind === "failed") {
+      failureRef.current?.focus({ preventScroll: true });
+    }
   }, [settledKind]);
 
   const report = written ?? preview.data;
@@ -89,19 +94,27 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const reading = preview.isPending;
 
   function finish(): void {
-    if (doneRef.current) return;
+    if (doneRef.current) {
+      return;
+    }
     doneRef.current = true;
     onClose({ applied: writtenRef.current, failed: failedRef.current });
   }
 
   function close(): void {
-    if (applyingRef.current || applying) return;
-    if (Date.now() - settledAtRef.current < CLOSE_GRACE_MS) return;
+    if (applyingRef.current || applying) {
+      return;
+    }
+    if (Date.now() - settledAtRef.current < CLOSE_GRACE_MS) {
+      return;
+    }
     finish();
   }
 
   function doApply(): void {
-    if (applyingRef.current || applying) return;
+    if (applyingRef.current || applying) {
+      return;
+    }
     applyingRef.current = true;
     apply.mutate(
       { dryRun: false, confirm: true, edge: edge === "default" ? undefined : edge, strips: request.strips },
@@ -136,14 +149,18 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
       onClose={(event) => {
         // Closed by the browser although an apply is pending (a repeated Escape, Android back): put it back.
         if (applyingRef.current) {
-          if (!event.currentTarget.open) event.currentTarget.showModal();
+          if (!event.currentTarget.open) {
+            event.currentTarget.showModal();
+          }
           return;
         }
         // Closed behind our back with nothing running: tidy the parent's state too.
         finish();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) close();
+        if (event.target === event.currentTarget) {
+          close();
+        }
       }}
     >
       <div className="confirm-dialog__body">
@@ -228,7 +245,9 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
 }
 
 function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; applied: boolean; summaryRef: React.Ref<HTMLParagraphElement> }): JSX.Element {
-  if (report.strips.length === 0) return <p>No strip is set to sync. Add strips or turn on “Sync all channels and aux”.</p>;
+  if (report.strips.length === 0) {
+    return <p>No strip is set to sync. Add strips or turn on “Sync all channels and aux”.</p>;
+  }
   return (
     <>
       <p ref={summaryRef} tabIndex={-1} className="sync-dialog__summary">

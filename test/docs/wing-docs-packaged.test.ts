@@ -77,7 +77,9 @@ function packedFilePaths(): Set<string> {
     maxBuffer: 32 * 1024 * 1024,
   });
   const [pkg] = JSON.parse(stdout) as PackListing[];
-  if (!pkg) throw new Error("npm pack --json returned no package entry");
+  if (!pkg) {
+    throw new Error("npm pack --json returned no package entry");
+  }
   return new Set(pkg.files.map((file) => file.path));
 }
 

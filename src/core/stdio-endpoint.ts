@@ -73,7 +73,9 @@ export class StdioEndpoint {
 
   async start(): Promise<void> {
     const visibility = this.opts.toolVisibility;
-    if (visibility) await visibility.load();
+    if (visibility) {
+      await visibility.load();
+    }
     const { mcpServer, toolHandles } = createMcpServer(
       this.opts.plugins,
       visibility
@@ -82,7 +84,9 @@ export class StdioEndpoint {
     );
     this.mcpServer = mcpServer;
     this.unsubscribeVisibility = visibility?.onChange(() => {
-      if (!visibility.applyTo(toolHandles)) return false;
+      if (!visibility.applyTo(toolHandles)) {
+        return false;
+      }
       if (mcpServer.isConnected()) {
         // Not awaited by the SDK either; a write failure on a closing pipe must not become an
         // unhandled rejection.
@@ -118,7 +122,9 @@ export class StdioEndpoint {
   };
 
   private notifyDisconnect(): void {
-    if (this.notifiedDisconnect) return;
+    if (this.notifiedDisconnect) {
+      return;
+    }
     this.notifiedDisconnect = true;
     this.opts.onClientDisconnect();
   }
@@ -143,7 +149,9 @@ export class StdioEndpoint {
 
     const mcpServer = this.mcpServer;
     this.mcpServer = undefined;
-    if (!mcpServer) return;
+    if (!mcpServer) {
+      return;
+    }
     try {
       await mcpServer.close();
     } catch (err) {

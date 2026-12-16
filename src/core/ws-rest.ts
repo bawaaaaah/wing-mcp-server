@@ -21,7 +21,9 @@ export function replayThroughServer(server: HttpServer, req: WsRestRequest): Pro
 
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(req.query ?? {})) {
-      for (const item of Array.isArray(value) ? value : [value]) search.append(key, item);
+      for (const item of Array.isArray(value) ? value : [value]) {
+        search.append(key, item);
+      }
     }
     const body = req.body === undefined ? undefined : JSON.stringify(req.body);
 

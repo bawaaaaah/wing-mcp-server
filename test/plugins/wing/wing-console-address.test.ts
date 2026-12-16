@@ -27,7 +27,9 @@ import { WingMeterSimulator } from "./wing-meter-simulator.js";
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`timed out waiting for ${what}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -142,7 +144,9 @@ describe("WingPlugin: a host retyped in another case is the same console", () =>
         warmCacheOnConnect: false,
         sync: { enabled: true, peerHost: "localhost", peerOscPort },
       };
-      plugin = new WingPlugin({ get: () => stored, set: async (c: unknown) => { stored = c; } }, new EventBus());
+      plugin = new WingPlugin({ get: () => stored, set: async (c: unknown) => {
+        stored = c;
+      } }, new EventBus());
       await plugin.start();
       const peerOf = () => (plugin as unknown as { peer: { client: WingOscClient | null } }).peer.client;
       const first = peerOf();
@@ -341,7 +345,9 @@ describe("WingBridge: a console host retyped in another case restarts nothing", 
   });
 
   afterEach(async () => {
-    for (const t of tablets.splice(0)) t.close();
+    for (const t of tablets.splice(0)) {
+      t.close();
+    }
     await bridge.close();
     await clientA.close();
     await clientB.close();
@@ -353,7 +359,9 @@ describe("WingBridge: a console host retyped in another case restarts nothing", 
 
   async function tablet(from: string, mock: WingNativeMock): Promise<NativeTestClient> {
     const port = bridge.getStatus().native.proxy?.listenPort;
-    if (!port) throw new Error("native proxy not listening");
+    if (!port) {
+      throw new Error("native proxy not listening");
+    }
     const t = await new NativeTestClient().connect(port, "127.0.0.1", from);
     tablets.push(t);
     const fdr = mock.idOf("ch/2/fdr");

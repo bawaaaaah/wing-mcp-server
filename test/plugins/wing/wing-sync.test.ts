@@ -40,7 +40,9 @@ class FakeConsole implements WingSyncEndpoint {
   storeAs: (value: number) => number = (value) => value;
 
   constructor(initial: Record<string, Value> = {}) {
-    for (const [p, v] of Object.entries(initial)) this.state.set(p, v);
+    for (const [p, v] of Object.entries(initial)) {
+      this.state.set(p, v);
+    }
   }
 
   private push(path: string, value: Value): void {
@@ -51,26 +53,38 @@ class FakeConsole implements WingSyncEndpoint {
   }
 
   async dump(base: string): Promise<Record<string, Value>> {
-    if (this.dumpGate) await this.dumpGate;
+    if (this.dumpGate) {
+      await this.dumpGate;
+    }
     const out: Record<string, Value> = {};
     for (const [p, v] of this.state) {
-      if (p.startsWith(`${base}/`)) out[p.slice(base.length + 1).replace(/\//g, ".")] = v;
+      if (p.startsWith(`${base}/`)) {
+        out[p.slice(base.length + 1).replace(/\//g, ".")] = v;
+      }
     }
     return out;
   }
 
   async bulkSet(base: string, assignments: Record<string, Value>, opts?: Record<string, unknown>): Promise<{ ok: boolean; status: string }> {
-    if (this.bulkSetGate) await this.bulkSetGate;
+    if (this.bulkSetGate) {
+      await this.bulkSetGate;
+    }
     const failure = this.failures.shift();
-    if (failure instanceof Error) throw failure;
-    if (failure) return failure;
+    if (failure instanceof Error) {
+      throw failure;
+    }
+    if (failure) {
+      return failure;
+    }
     this.bulkSets.push({ base, assignments: { ...assignments }, ...(opts ? { opts } : {}) });
     for (const [k, sent] of Object.entries(assignments)) {
       const path = `${base}/${k.replace(/\./g, "/")}`;
       const v = typeof sent === "number" ? this.storeAs(sent) : sent;
       this.state.set(path, v);
       // The console pushes every change, ours included — the echo the engine must recognise.
-      if (this.echo) setImmediate(() => this.push(path, v));
+      if (this.echo) {
+        setImmediate(() => this.push(path, v));
+      }
     }
     return { ok: true, status: "OK" };
   }
@@ -300,7 +314,9 @@ describe("wing sync: live engine", () => {
 
   it("coalesces a burst on one strip into one write with the latest values", async () => {
     const { engine, A, B } = setup({ strips: [{ kind: "ch", a: 1 }] });
-    for (let i = 1; i <= 10; i++) A.operator("/ch/1/eq/1g", i);
+    for (let i = 1; i <= 10; i++) {
+      A.operator("/ch/1/eq/1g", i);
+    }
     A.operator("/ch/1/eq/1f", 1000);
     await wait(30);
     expect(B.bulkSets.map(({ base, assignments }) => ({ base, assignments }))).to.deep.equal([{ base: "/ch/1", assignments: { "eq.1g": 10, "eq.1f": 1000 } }]);
@@ -921,7 +937,9 @@ describe("wing sync: second review regressions", () => {
     const bulkSet = B.bulkSet.bind(B);
     let n = 0;
     B.bulkSet = async (base, assignments, opts) => {
-      if (++n === 2) throw new Error("timeout");
+      if (++n === 2) {
+        throw new Error("timeout");
+      }
       return bulkSet(base, assignments, opts);
     };
     const report = await engine.initialSync();

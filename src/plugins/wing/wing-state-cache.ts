@@ -84,7 +84,9 @@ export class WingStateCache {
   stats(): { entries: number; oldestAt: number | null; clearedAt: number | null } {
     let oldestAt: number | null = null;
     for (const entry of this.entries.values()) {
-      if (oldestAt === null || entry.updatedAt < oldestAt) oldestAt = entry.updatedAt;
+      if (oldestAt === null || entry.updatedAt < oldestAt) {
+        oldestAt = entry.updatedAt;
+      }
     }
     return { entries: this.entries.size, oldestAt, clearedAt: this.clearedAt };
   }

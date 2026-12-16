@@ -31,7 +31,9 @@ describe("wing-eq-math", () => {
 
   it("aggregates a flat RTA spectrum into flat third octaves at the same level", () => {
     const thirds = rtaToThirdOctaves(new Array(RTA_BAND_COUNT).fill(-40));
-    for (let i = 1; i < 30; i++) expect(thirds[i]).to.be.closeTo(-40, 1e-9);
+    for (let i = 1; i < 30; i++) {
+      expect(thirds[i]).to.be.closeTo(-40, 1e-9);
+    }
   });
 
   it("puts a single-band peak into the third octave containing its frequency", () => {

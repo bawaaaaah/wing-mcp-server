@@ -45,7 +45,9 @@ class TestApp {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const found = this.received.find(predicate);
-      if (found) return found;
+      if (found) {
+        return found;
+      }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     throw new Error(`timed out; received: ${JSON.stringify(this.received.map((r) => r.address))}`);
@@ -249,7 +251,9 @@ describe("WingBridgeOsc (against the mock console)", () => {
     await capped.start();
     try {
       // One host, ever-new /%port/ reply targets, none in use (one read each): its oldest gives way.
-      for (const replyPort of [40001, 40002, 40003, 40004]) appA.send(capped.port, `/%${replyPort}/ch/2/name`);
+      for (const replyPort of [40001, 40002, 40003, 40004]) {
+        appA.send(capped.port, `/%${replyPort}/ch/2/name`);
+      }
       await sleep(80);
       expect(capped.getClients().map((c) => c.port)).to.deep.equal([40003, 40004]);
       expect(capped.getStats().upstreamSockets).to.equal(2);
@@ -268,7 +272,9 @@ describe("WingBridgeOsc (against the mock console)", () => {
       });
       await roomy.start();
       try {
-        for (const replyPort of [40001, 40002, 40003, 40004]) appA.send(roomy.port, `/%${replyPort}/ch/2/name`);
+        for (const replyPort of [40001, 40002, 40003, 40004]) {
+          appA.send(roomy.port, `/%${replyPort}/ch/2/name`);
+        }
         await sleep(80);
         expect(roomy.getClients().map((c) => c.port)).to.deep.equal([40002, 40003, 40004]);
         expect(roomy.getStats().dropped).to.equal(0);
@@ -302,7 +308,9 @@ describe("WingBridgeOsc (against the mock console)", () => {
       ["/ch", "1.send.zz=0,$5.fdr=-144"],
       ["/$ch", "2.send.1.lvl=0,.zz=0,5.fdr=-90"],
     ];
-    for (const [address, text] of sent) appA.send(bridge.port, address, [{ type: "s", value: text }]);
+    for (const [address, text] of sent) {
+      appA.send(bridge.port, address, [{ type: "s", value: text }]);
+    }
     await sleep(120);
     expect(mock.getParam("/ch/5/fdr")).to.equal(before);
     expect(blocked, blocked.map((b) => b.path).join(" | ")).to.have.length(sent.length);

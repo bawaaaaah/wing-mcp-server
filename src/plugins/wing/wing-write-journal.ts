@@ -71,8 +71,12 @@ export function isAudibleWrite(
   previous: number | string | null | undefined,
   next: number | string,
 ): boolean {
-  if (leafOf(path) !== "tags") return isAudiblePath(path);
-  if (previous === null || previous === undefined) return true;
+  if (leafOf(path) !== "tags") {
+    return isAudiblePath(path);
+  }
+  if (previous === null || previous === undefined) {
+    return true;
+  }
   return groupTokens(String(previous)) !== groupTokens(String(next));
 }
 
@@ -136,14 +140,18 @@ export class WingWriteJournal {
   /** Runs `fn` with a fresh batch open; the batch is kept only if something was written. */
   async runBatch<T>(origin: string, fn: () => Promise<T>, opts: { undoOf?: string } = {}): Promise<T> {
     const batch: WingJournalBatch = { batchId: randomUUID().slice(0, 8), origin, startedAt: Date.now(), entries: [] };
-    if (opts.undoOf) batch.undoOf = opts.undoOf;
+    if (opts.undoOf) {
+      batch.undoOf = opts.undoOf;
+    }
     try {
       return await this.scope.run(batch, fn);
     } finally {
       if (batch.entries.length > 0) {
         this.batches.push(batch);
         this.ownBatchIds.add(batch.batchId);
-        if (this.batches.length > MAX_BATCHES) this.batches.shift();
+        if (this.batches.length > MAX_BATCHES) {
+          this.batches.shift();
+        }
         this.persist();
       }
     }
@@ -166,7 +174,9 @@ export class WingWriteJournal {
   record(entries: WingJournalEntry[]): void {
     this.noteChanged(entries.filter((e) => !e.context).map((e) => e.path));
     const batch = this.scope.getStore();
-    if (batch) batch.entries.push(...entries);
+    if (batch) {
+      batch.entries.push(...entries);
+    }
   }
 
   /**
@@ -174,7 +184,9 @@ export class WingWriteJournal {
    * Pass canonical paths (no `$` shadow segment), so a write and its pushes count once.
    */
   noteChanged(paths: readonly string[]): void {
-    for (const path of paths) this.changedSinceScene.add(path);
+    for (const path of paths) {
+      this.changedSinceScene.add(path);
+    }
   }
 
   noteSceneEvent(kind: "load" | "save", detail?: string): void {
@@ -205,8 +217,12 @@ export class WingWriteJournal {
   lastUndoable(opts: { includeOtherSessions?: boolean } = {}): WingJournalBatch | undefined {
     for (let i = this.batches.length - 1; i >= 0; i--) {
       const batch = this.batches[i] as WingJournalBatch;
-      if (batch.undoneAt || batch.undoOf) continue;
-      if (opts.includeOtherSessions || this.ownBatchIds.has(batch.batchId)) return batch;
+      if (batch.undoneAt || batch.undoOf) {
+        continue;
+      }
+      if (opts.includeOtherSessions || this.ownBatchIds.has(batch.batchId)) {
+        return batch;
+      }
     }
     return undefined;
   }
@@ -231,7 +247,9 @@ export class WingWriteJournal {
   /** Marks a batch as restored by `wing_undo`, so it is never restored twice, even after a restart. */
   markUndone(batchId: string): void {
     const batch = this.find(batchId);
-    if (!batch) return;
+    if (!batch) {
+      return;
+    }
     batch.undoneAt = Date.now();
     this.persist();
   }
@@ -248,10 +266,16 @@ export class WingWriteJournal {
    * two saves at the very same moment can still race, and the later one wins.
    */
   private persist(opts: { merge?: boolean } = {}): void {
-    if (!this.file) return;
+    if (!this.file) {
+      return;
+    }
     try {
-      if (opts.merge !== false) this.merge(this.readIfChanged());
-      if (!this.file) return;
+      if (opts.merge !== false) {
+        this.merge(this.readIfChanged());
+      }
+      if (!this.file) {
+        return;
+      }
       const body = this.serialize();
       fs.mkdirSync(nodePath.dirname(this.file), { recursive: true, mode: 0o700 });
       const tmp = `${this.file}.${process.pid}.tmp`;
@@ -266,14 +290,21 @@ export class WingWriteJournal {
 
   /** New batches are added in start order, and an undo another process recorded is kept. */
   private merge(incoming: WingJournalBatch[]): void {
-    if (incoming.length === 0) return;
+    if (incoming.length === 0) {
+      return;
+    }
     for (const batch of incoming) {
       const known = this.find(batch.batchId);
-      if (!known) this.batches.push(batch);
-      else if (batch.undoneAt && !known.undoneAt) known.undoneAt = batch.undoneAt;
+      if (!known) {
+        this.batches.push(batch);
+      } else if (batch.undoneAt && !known.undoneAt) {
+        known.undoneAt = batch.undoneAt;
+      }
     }
     this.batches.sort((a, b) => a.startedAt - b.startedAt);
-    if (this.batches.length > MAX_BATCHES) this.batches.splice(0, this.batches.length - MAX_BATCHES);
+    if (this.batches.length > MAX_BATCHES) {
+      this.batches.splice(0, this.batches.length - MAX_BATCHES);
+    }
   }
 
   /** The file's JSON, dropping the oldest batches (here too) until it fits `MAX_FILE_BYTES`. */
@@ -294,16 +325,22 @@ export class WingWriteJournal {
   }
 
   private readIfChanged(): WingJournalBatch[] {
-    if (!this.file) return [];
+    if (!this.file) {
+      return [];
+    }
     let stat: fs.Stats;
     try {
       stat = fs.statSync(this.file);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return [];
+      }
       throw err;
     }
     const seen = this.seen;
-    if (seen?.ino === stat.ino && seen.size === stat.size && seen.mtimeMs === stat.mtimeMs) return [];
+    if (seen?.ino === stat.ino && seen.size === stat.size && seen.mtimeMs === stat.mtimeMs) {
+      return [];
+    }
     const batches = this.load(this.file);
     this.seen = { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs };
     return batches;
@@ -318,7 +355,9 @@ export class WingWriteJournal {
     try {
       parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return [];
+      }
       setAside(file, err instanceof Error ? err.message : String(err));
       return [];
     }
@@ -362,7 +401,9 @@ function isScalar(value: unknown): value is number | string {
 }
 
 function isEntry(value: unknown): value is WingJournalEntry {
-  if (typeof value !== "object" || value === null) return false;
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
   const e = value as Partial<Record<keyof WingJournalEntry, unknown>>;
   return (
     typeof e.path === "string" &&
@@ -376,7 +417,9 @@ function isEntry(value: unknown): value is WingJournalEntry {
 
 /** Every field `wing_history` and `wing_undo` read, so a damaged batch is dropped, not tripped over. */
 function isBatch(value: unknown): value is WingJournalBatch {
-  if (typeof value !== "object" || value === null) return false;
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
   const b = value as Partial<Record<keyof WingJournalBatch, unknown>>;
   return (
     typeof b.batchId === "string" &&

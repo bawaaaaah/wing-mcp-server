@@ -46,7 +46,9 @@ const BLOCK_METER_FIELDS: Record<AutoGateBlock, { keyField: string }> = {
 };
 
 function asNumber(value: string | number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -123,7 +125,9 @@ export async function runAutoGate(ctx: WingPluginContext, opts: AutoGateOptions)
   let thrMax = thrParam.max ?? 0;
   // Some describe()/appendix lines print the bounds reversed (e.g. D241's `thr` as "[0 .. -60]") —
   // same normalisation as wing-auto-compress.ts, or the clamp below pins every result to one end.
-  if (thrMin > thrMax) [thrMin, thrMax] = [thrMax, thrMin];
+  if (thrMin > thrMax) {
+    [thrMin, thrMax] = [thrMax, thrMin];
+  }
 
   const wasOn = asNumber(values.on, 0) === 1;
   const oldThreshold = asNumber(values.thr, 0);

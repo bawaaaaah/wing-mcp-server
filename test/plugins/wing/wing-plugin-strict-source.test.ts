@@ -59,8 +59,11 @@ describe("WingPlugin oscStrictSourcePort wiring", () => {
     await meters.stop();
     await mock.stop();
     await consoleB.stop();
-    if (saved === undefined) delete process.env[KEY];
-    else process.env[KEY] = saved;
+    if (saved === undefined) {
+      delete process.env[KEY];
+    } else {
+      process.env[KEY] = saved;
+    }
   });
 
   async function startPlugin(extra: Record<string, unknown>): Promise<{ store: ReturnType<typeof memoryStore>; internals: Internals }> {
@@ -111,8 +114,11 @@ describe("WingPlugin oscStrictSourcePort wiring", () => {
 
   it("does not reopen A or B when the setting is saved at the value already in force (absent = the environment's)", async () => {
     for (const env of [undefined, "true"]) {
-      if (env === undefined) delete process.env[KEY];
-      else process.env[KEY] = env;
+      if (env === undefined) {
+        delete process.env[KEY];
+      } else {
+        process.env[KEY] = env;
+      }
       const { oscPort: peerOscPort } = await consoleB.start();
       const { store, internals } = await startPlugin({ sync: { enabled: true, peerHost: "127.0.0.1", peerOscPort } });
       expect(store.stored().oscStrictSourcePort, "absent from the stored config").to.equal(undefined);

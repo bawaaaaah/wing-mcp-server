@@ -61,7 +61,9 @@ function insertBasePath(type: InsertStripType, index: number, slot: InsertSlot):
 }
 
 function asNumber(value: string | number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -94,10 +96,18 @@ export async function setInsert(ctx: WingPluginContext, opts: SetInsertOptions):
   }
 
   const assignments: Record<string, number | string> = {};
-  if (on !== undefined) assignments.on = on ? 1 : 0;
-  if (fx !== undefined) assignments.ins = fx;
-  if (mode !== undefined) assignments.mode = mode;
-  if (w !== undefined) assignments.w = w;
+  if (on !== undefined) {
+    assignments.on = on ? 1 : 0;
+  }
+  if (fx !== undefined) {
+    assignments.ins = fx;
+  }
+  if (mode !== undefined) {
+    assignments.mode = mode;
+  }
+  if (w !== undefined) {
+    assignments.w = w;
+  }
 
   if (Object.keys(assignments).length === 0) {
     throw new WingValueError("Nothing to set — pass at least one of on/fx/mode/w.");

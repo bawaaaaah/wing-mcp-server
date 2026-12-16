@@ -11,7 +11,9 @@ import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -56,7 +58,9 @@ describe("WingBridge with the native proxy and discovery on", () => {
   });
 
   afterEach(async () => {
-    for (const t of tablets.splice(0)) t.close();
+    for (const t of tablets.splice(0)) {
+      t.close();
+    }
     await bridge.close();
     await native.stop();
     await oscMock.stop();
@@ -64,7 +68,9 @@ describe("WingBridge with the native proxy and discovery on", () => {
 
   async function tablet(): Promise<NativeTestClient> {
     const port = bridge.getStatus().native.proxy?.listenPort;
-    if (!port) throw new Error("native proxy not listening");
+    if (!port) {
+      throw new Error("native proxy not listening");
+    }
     const t = await new NativeTestClient().connect(port);
     tablets.push(t);
     return t;

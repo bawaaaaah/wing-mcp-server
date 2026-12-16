@@ -66,7 +66,9 @@ function statefulConsole(startingThreshold: number): FakeConsole {
 
   const client = {
     async dump(path: string) {
-      if (path === DYN_PATH) return { ...state };
+      if (path === DYN_PATH) {
+        return { ...state };
+      }
       return {};
     },
     async describe(path: string) {
@@ -79,7 +81,9 @@ function statefulConsole(startingThreshold: number): FakeConsole {
       return { path, raw: lines.join("~"), lines };
     },
     async bulkSet(baseNode: string, assignments: Record<string, number | string>) {
-      if (baseNode === DYN_PATH) Object.assign(state, assignments);
+      if (baseNode === DYN_PATH) {
+        Object.assign(state, assignments);
+      }
       return { status: "OK", ok: true, raw: "OK" };
     },
     async get(path: string) {

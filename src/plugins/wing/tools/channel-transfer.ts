@@ -31,20 +31,30 @@ function describeReport(r: TransferReport): string {
   if (r.dryRun) {
     for (const [strip, keys] of Object.entries(r.diffs ?? {})) {
       lines.push(`${strip}: ${keys.length} key(s) would change`);
-      for (const k of keys.slice(0, 40)) lines.push(`  ${k.key}: ${JSON.stringify(k.current)} -> ${JSON.stringify(k.next)}`);
-      if (keys.length > 40) lines.push(`  … ${keys.length - 40} more (see structuredContent.diffs)`);
+      for (const k of keys.slice(0, 40)) {
+        lines.push(`  ${k.key}: ${JSON.stringify(k.current)} -> ${JSON.stringify(k.next)}`);
+      }
+      if (keys.length > 40) {
+        lines.push(`  … ${keys.length - 40} more (see structuredContent.diffs)`);
+      }
     }
   } else {
     for (const s of r.strips) {
       lines.push(`${s.strip}: ${s.status} — ${s.changed.length} key(s) written, ${s.planned} checked`);
-      for (const m of s.mismatches.slice(0, 20)) lines.push(`  ✗ ${m.key}: expected ${JSON.stringify(m.expected)}, stored ${JSON.stringify(m.stored)}`);
+      for (const m of s.mismatches.slice(0, 20)) {
+        lines.push(`  ✗ ${m.key}: expected ${JSON.stringify(m.expected)}, stored ${JSON.stringify(m.stored)}`);
+      }
     }
   }
   if (r.references.length) {
     lines.push(`References ${r.referencesUpdated ? "updated" : r.dryRun ? "that would be updated" : "(not updated)"}:`);
-    for (const ref of r.references) lines.push(`  ${ref.what}: ${JSON.stringify(ref.current)} -> ${JSON.stringify(ref.next)}`);
+    for (const ref of r.references) {
+      lines.push(`  ${ref.what}: ${JSON.stringify(ref.current)} -> ${JSON.stringify(ref.next)}`);
+    }
   }
-  for (const w of r.warnings) lines.push(`⚠ ${w}`);
+  for (const w of r.warnings) {
+    lines.push(`⚠ ${w}`);
+  }
   return lines.join("\n");
 }
 
@@ -68,7 +78,9 @@ export function registerChannelTransferTools(server: McpServer, ctx: WingPluginC
     },
     ({ from, to, kind, scope, dryRun, muteDuring, confirm }) =>
       wrapWingTool(async () => {
-        if (!dryRun) assertShowModeAllows(ctx, [`/${kind ?? "ch"}/${to}`], confirm);
+        if (!dryRun) {
+          assertShowModeAllows(ctx, [`/${kind ?? "ch"}/${to}`], confirm);
+        }
         const report = await transferChannel(ctx, kind ?? "ch", "copy", from, to, { scopes: scope ?? ["all"], dryRun, muteDuring });
         return {
           content: [textResult(`Copy ${kind ?? "ch"} ${from} -> ${to}${dryRun ? " (dry run)" : ""}\n${describeReport(report)}`)],
@@ -98,7 +110,9 @@ export function registerChannelTransferTools(server: McpServer, ctx: WingPluginC
     },
     ({ a, b, kind, scope, dryRun, muteDuring, confirm, updateReferences }) =>
       wrapWingTool(async () => {
-        if (!dryRun) assertShowModeAllows(ctx, [`/${kind ?? "ch"}/${a}`, `/${kind ?? "ch"}/${b}`], confirm);
+        if (!dryRun) {
+          assertShowModeAllows(ctx, [`/${kind ?? "ch"}/${a}`, `/${kind ?? "ch"}/${b}`], confirm);
+        }
         const report = await transferChannel(ctx, kind ?? "ch", "swap", a, b, {
           scopes: scope ?? ["all"],
           dryRun,

@@ -63,7 +63,9 @@ export function createMcpServer(plugins: readonly McpPlugin[], opts: CreateMcpSe
     // found" instead of an empty list — a difference well-behaved clients treat very differently.
     // Free regardless of which caller this is, since nothing is connected to a transport yet.
     for (const [name, tool] of toolHandles) {
-      if (opts.isToolHidden(name)) tool.enabled = false;
+      if (opts.isToolHidden(name)) {
+        tool.enabled = false;
+      }
     }
   }
 

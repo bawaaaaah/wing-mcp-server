@@ -79,9 +79,15 @@ export async function setScribble(ctx: WingPluginContext, opts: SetScribbleOptio
   assertColIconInRange(col, icon);
   const basePath = resolveStripPath(type, index);
   const assignments: Record<string, number> = {};
-  if (led !== undefined) assignments.led = led;
-  if (col !== undefined) assignments.col = col;
-  if (icon !== undefined) assignments.icon = icon;
+  if (led !== undefined) {
+    assignments.led = led;
+  }
+  if (col !== undefined) {
+    assignments.col = col;
+  }
+  if (icon !== undefined) {
+    assignments.icon = icon;
+  }
   const ack = await ctx.client.bulkSet(basePath, assignments);
   return { type, index, ack };
 }

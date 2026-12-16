@@ -58,19 +58,29 @@ export function syncChangesNeedingConfirm(
   next: WingSyncConfig,
   consoleA?: { before: ConsoleAAddress; after: ConsoleAAddress },
 ): string[] {
-  if (!next.enabled) return [];
+  if (!next.enabled) {
+    return [];
+  }
   const before = previous ?? defaultSyncConfig();
   const reasons: string[] = [];
-  if (!before.enabled) reasons.push("turns sync on");
-  else {
+  if (!before.enabled) {
+    reasons.push("turns sync on");
+  } else {
     if (consoleA) {
       const was = consoleAAddress(consoleA.before);
       const now = consoleAAddress(consoleA.after);
-      if (was.host !== now.host) reasons.push(CONSOLE_A_HOST_CHANGED);
-      else if (was.oscPort !== now.oscPort) reasons.push(`console A OSC port changed (${was.oscPort} -> ${now.oscPort})`);
+      if (was.host !== now.host) {
+        reasons.push(CONSOLE_A_HOST_CHANGED);
+      } else if (was.oscPort !== now.oscPort) {
+        reasons.push(`console A OSC port changed (${was.oscPort} -> ${now.oscPort})`);
+      }
     }
-    if (before.master !== next.master) reasons.push(`master ${before.master} -> ${next.master}`);
-    if (before.direction !== next.direction) reasons.push(`direction ${before.direction} -> ${next.direction}`);
+    if (before.master !== next.master) {
+      reasons.push(`master ${before.master} -> ${next.master}`);
+    }
+    if (before.direction !== next.direction) {
+      reasons.push(`direction ${before.direction} -> ${next.direction}`);
+    }
     if (peerAddress(before) !== peerAddress(next)) {
       reasons.push(`peer changed (${before.peerHost}:${before.peerOscPort} -> ${next.peerHost}:${next.peerOscPort})`);
     }
@@ -84,9 +94,13 @@ export function syncChangesNeedingConfirm(
       continue;
     }
     const edges = s.edges.filter((e) => !was.edges.includes(e));
-    if (edges.length > 0) reasons.push(`${label} gains ${edges.join(", ")}`);
+    if (edges.length > 0) {
+      reasons.push(`${label} gains ${edges.join(", ")}`);
+    }
     const scopes = s.scopes.filter((sc) => !was.scopes.includes(sc));
-    if (scopes.length > 0) reasons.push(`${label} gains ${scopes.join(", ")}`);
+    if (scopes.length > 0) {
+      reasons.push(`${label} gains ${scopes.join(", ")}`);
+    }
   }
   return reasons;
 }
@@ -175,7 +189,9 @@ export function parseRoutingView(saved: unknown): BridgeRoutingView | null {
  */
 export function lastActiveRoutingFor(previous: WingConfig | null | undefined, next: WingConfig): Record<string, unknown> | undefined {
   const view = next.bridgeEnabled ? routingViewOfConfig(next) : previous?.bridgeEnabled ? routingViewOfConfig(previous) : parseRoutingView(previous?.bridgeLastActiveRouting);
-  if (!view) return undefined;
+  if (!view) {
+    return undefined;
+  }
   // The native bridge off: the port it last ran with is carried over, save after save.
   const lastNativePort = view.nativePort === undefined && previous ? recordedNativePort(previous) : undefined;
   const rest: Record<string, unknown> = { ...view };
@@ -189,7 +205,9 @@ export function lastActiveRoutingFor(previous: WingConfig | null | undefined, ne
  * else undefined.
  */
 function recordedNativePort(config: WingConfig): number | undefined {
-  if (config.bridgeEnabled && config.bridgeNative) return config.meterTcpPort;
+  if (config.bridgeEnabled && config.bridgeNative) {
+    return config.meterTcpPort;
+  }
   const recorded = parseRoutingView(config.bridgeLastActiveRouting);
   return recorded?.nativePort ?? recorded?.lastNativePort;
 }
@@ -271,11 +289,15 @@ export function bridgeRoutingChangesNeedingConfirm(
   next: WingConfig,
   gate: BridgeRoutingGateOptions | (() => BridgeRoutingGateOptions) = {},
 ): string[] {
-  if (!previous || !next.bridgeEnabled) return [];
+  if (!previous || !next.bridgeEnabled) {
+    return [];
+  }
   // Read from the running bridge only when it matters (a check that refuses nothing touches nothing).
   const opts = typeof gate === "function" ? gate() : gate;
   const ran = previous.bridgeEnabled ? routingViewOfConfig(previous) : (opts.lastActive ?? null);
-  if (!ran) return [];
+  if (!ran) {
+    return [];
+  }
   // The native port the native bridge last ran with, when it is off now (kept in the config's record).
   const before: BridgeRoutingView = { ...ran, lastNativePort: ran.nativePort ?? recordedNativePort(previous) };
   const after = routingViewOfConfig(next);
@@ -283,7 +305,9 @@ export function bridgeRoutingChangesNeedingConfirm(
   const turnedOn = !previous.bridgeEnabled;
   const twoConsoles = viewRoutesToB(before) || viewRoutesToB(after);
   if (twoConsoles) {
-    if (before.defaultConsole !== after.defaultConsole) reasons.push(`default console ${before.defaultConsole} -> ${after.defaultConsole}`);
+    if (before.defaultConsole !== after.defaultConsole) {
+      reasons.push(`default console ${before.defaultConsole} -> ${after.defaultConsole}`);
+    }
     const was = new Map(before.profiles.map((p) => [p.id, p]));
     const now = new Map(after.profiles.map((p) => [p.id, p]));
     for (const profile of after.profiles) {
@@ -292,19 +316,28 @@ export function bridgeRoutingChangesNeedingConfirm(
         reasons.push(`new profile "${profile.name}" on console ${profile.console}`);
         continue;
       }
-      if (old.console !== profile.console) reasons.push(`profile "${profile.name}" console ${old.console} -> ${profile.console}`);
-      if (matchKey(old.match) !== matchKey(profile.match)) reasons.push(`profile "${profile.name}" now matches other devices (console ${profile.console})`);
+      if (old.console !== profile.console) {
+        reasons.push(`profile "${profile.name}" console ${old.console} -> ${profile.console}`);
+      }
+      if (matchKey(old.match) !== matchKey(profile.match)) {
+        reasons.push(`profile "${profile.name}" now matches other devices (console ${profile.console})`);
+      }
     }
     for (const profile of before.profiles) {
-      if (!now.has(profile.id)) reasons.push(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`);
+      if (!now.has(profile.id)) {
+        reasons.push(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`);
+      }
     }
     const order = (v: BridgeRoutingView) => v.profiles.filter((p) => was.has(p.id) && now.has(p.id)).map((p) => p.id).join("\u0000");
-    if (order(before) !== order(after)) reasons.push("profiles reordered: a tie between equally specific profiles may now go the other way");
+    if (order(before) !== order(after)) {
+      reasons.push("profiles reordered: a tie between equally specific profiles may now go the other way");
+    }
   }
   if (before.host && viewRoutesToA(before) && viewRoutesToA(after)) {
-    if (before.host !== after.host) reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
-    // A port missing on either side (a record saved by an older server) is not compared.
-    else if (before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
+    if (before.host !== after.host) {
+      reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
+    } else if (before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
+      // A port missing on either side (a record saved by an older server) is not compared.
       reasons.push(`console A moved (${before.host}:${before.oscPort} -> ${after.host}:${after.oscPort}) while devices are routed to it`);
     }
     if (before.host === after.host && nativePortMoved(before, after)) {
@@ -320,10 +353,16 @@ export function bridgeRoutingChangesNeedingConfirm(
   } else if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && nativePortMoved(before, after)) {
     reasons.push(`console B moved (${before.peerHost} native port ${nativePortChange(before, after)}) while devices are routed to it`);
   }
-  if (reasons.length === 0) return [];
-  if (turnedOn) reasons.unshift("bridge turned on with a routing other than the one it last ran with");
+  if (reasons.length === 0) {
+    return [];
+  }
+  if (turnedOn) {
+    reasons.unshift("bridge turned on with a routing other than the one it last ran with");
+  }
   const moved = opts.movedClients?.(before, after) ?? [];
-  if (moved.length > 0) reasons.push(`connected now and moving: ${moved.join(", ")}`);
+  if (moved.length > 0) {
+    reasons.push(`connected now and moving: ${moved.join(", ")}`);
+  }
   return reasons;
 }
 
@@ -398,7 +437,9 @@ const SYNC_GATE: ConfigGate = Object.freeze({
   id: "sync",
   inputs: (config: WingConfig): unknown => ({ consoleA: consoleAAddress(config), sync: config.sync ?? null }),
   reasons({ previous, next }: ConfigChange): string[] {
-    if (!next.sync) return [];
+    if (!next.sync) {
+      return [];
+    }
     // Console A replaced (its host or OSC port, both of which this gate reads) while sync stays on:
     // neither console is known to match the other any more.
     return syncChangesNeedingConfirm(previous?.sync, next.sync, previous ? { before: previous, after: next } : undefined);
@@ -488,7 +529,9 @@ export function isShowModeClearance(value: unknown): value is ShowModeClearance 
 
 /** The change `value` was issued for, taken out of the registry: a clearance serves one save. */
 function spend(value: unknown): ClearedChange | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
   const cleared = issued.get(value);
   issued.delete(value);
   return cleared;
@@ -523,7 +566,9 @@ function gateInputs(config: WingConfig): unknown {
  * was: what the gates read the same before it and after it. Then they find what was confirmed.
  */
 function sameForTheGates(confirmed: ConfigPatchChange, previous: WingConfig | null, patch: Partial<WingConfig>): boolean {
-  if (previous === null) return false;
+  if (previous === null) {
+    return false;
+  }
   return (
     isDeepStrictEqual(gateInputs(confirmed.previous), gateInputs(previous)) &&
     isDeepStrictEqual(gateInputs({ ...confirmed.previous, ...confirmed.patch }), gateInputs({ ...previous, ...patch }))
@@ -575,7 +620,9 @@ export function clearConfigChange(
   const gated = changeOf(change);
   if (showModeApplies(gated) && !confirmed) {
     const reasons = reasonsOf(gated, sources);
-    if (reasons.length > 0) throw opts.refuse(reasons);
+    if (reasons.length > 0) {
+      throw opts.refuse(reasons);
+    }
   }
   // The one place a clearance is made.
   const clearance = Object.freeze({ confirmed }) as unknown as ShowModeClearance;
@@ -603,16 +650,26 @@ export function assertConfigChangeAllowed(
   cleared?: { readonly clearance: ShowModeClearance | undefined; readonly patch: Partial<WingConfig> },
 ): void {
   const issuedFor = spend(cleared?.clearance);
-  if (issuedFor !== undefined && isDeepStrictEqual(issuedFor.previous, change.previous) && isDeepStrictEqual(issuedFor.patch, cleared?.patch)) return;
-  if (!showModeApplies(change)) return;
+  if (issuedFor !== undefined && isDeepStrictEqual(issuedFor.previous, change.previous) && isDeepStrictEqual(issuedFor.patch, cleared?.patch)) {
+    return;
+  }
+  if (!showModeApplies(change)) {
+    return;
+  }
   if (issuedFor !== undefined) {
-    if (issuedFor.confirmed && sameForTheGates(issuedFor, change.previous, cleared?.patch ?? {})) return;
+    if (issuedFor.confirmed && sameForTheGates(issuedFor, change.previous, cleared?.patch ?? {})) {
+      return;
+    }
     const reasons = reasonsOf(change, sources);
-    if (reasons.length === 0) return;
+    if (reasons.length === 0) {
+      return;
+    }
     throw issuedFor.confirmed ? new WingConfigChangedMeanwhileError(reasons) : issuedFor.refuse(reasons);
   }
   for (const gate of CONFIG_GATES) {
     const reasons = gate.reasons(change, sources);
-    if (reasons.length > 0) throw gate.refusal(reasons);
+    if (reasons.length > 0) {
+      throw gate.refusal(reasons);
+    }
   }
 }

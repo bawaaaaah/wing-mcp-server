@@ -17,7 +17,9 @@ export interface MatrixDirectInputStatus {
 }
 
 function asNumber(value: string | number | undefined, fallback = 0): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -60,10 +62,18 @@ export async function setMatrixDirectInput(ctx: WingPluginContext, opts: SetMatr
     throw new WingValueError(`input must be one of ${MATRIX_DIR_IN_VALUES.join(", ")} (got ${input}).`);
   }
   const assignments: Record<string, number | string> = {};
-  if (on !== undefined) assignments.on = on ? 1 : 0;
-  if (levelDb !== undefined) assignments.lvl = levelDb;
-  if (invert !== undefined) assignments.inv = invert ? 1 : 0;
-  if (input !== undefined) assignments.in = input;
+  if (on !== undefined) {
+    assignments.on = on ? 1 : 0;
+  }
+  if (levelDb !== undefined) {
+    assignments.lvl = levelDb;
+  }
+  if (invert !== undefined) {
+    assignments.inv = invert ? 1 : 0;
+  }
+  if (input !== undefined) {
+    assignments.in = input;
+  }
   const ack = await ctx.client.bulkSet(matrixPath(index, "dir"), assignments);
   return { index, ack };
 }

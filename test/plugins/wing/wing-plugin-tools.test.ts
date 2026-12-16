@@ -201,10 +201,16 @@ function createFakeWingClient(): FakeClientHandle {
   const fakeClient = {
     async get(path: string): Promise<WingGetResult | WingBranchResult> {
       const flipped = toggled.get(path);
-      if (flipped !== undefined) return { path, kind: "leaf", valueKind: "int", value: flipped };
+      if (flipped !== undefined) {
+        return { path, kind: "leaf", valueKind: "int", value: flipped };
+      }
       if (path.startsWith("/$ctl/lib/")) {
-        if (currentSceneUnavailable) throw new Error("scene GET timed out");
-        if (path.endsWith("/$actshow")) return { path, kind: "leaf", valueKind: "string", value: currentShow };
+        if (currentSceneUnavailable) {
+          throw new Error("scene GET timed out");
+        }
+        if (path.endsWith("/$actshow")) {
+          return { path, kind: "leaf", valueKind: "string", value: currentShow };
+        }
       }
       // "/tags" is the one leaf this fake makes stateful: wing_set_group_membership reads it back
       // after a set() to verify the console applied the change, so it needs to see its own write.
@@ -217,7 +223,9 @@ function createFakeWingClient(): FakeClientHandle {
       for (const call of [...bulkSetCalls].reverse()) {
         for (const [key, value] of Object.entries(call.assignments)) {
           // The mute=-1 toggle convention is rejected below (VALUE ERROR): nothing was stored.
-          if (key === "mute" && value === -1) continue;
+          if (key === "mute" && value === -1) {
+            continue;
+          }
           if (`${call.baseNode}/${key.replace(/\./g, "/")}` === path) {
             return { path, kind: "leaf", valueKind: typeof value === "number" ? "float" : "string", value };
           }
@@ -591,9 +599,13 @@ function createFakeWingClient(): FakeClientHandle {
     },
     async toggle(path: string): Promise<void> {
       toggleCalls.push(path);
-      if (toggleIgnored) return;
+      if (toggleIgnored) {
+        return;
+      }
       const current = await fakeClient.get(path);
-      if (current.kind === "leaf") toggled.set(path, Number(current.value) === 1 ? 0 : 1);
+      if (current.kind === "leaf") {
+        toggled.set(path, Number(current.value) === 1 ? 0 : 1);
+      }
     },
   };
 
@@ -703,8 +715,11 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
   });
   after(() => {
     for (const key of settleEnvKeys) {
-      if (savedSettleEnv[key] === undefined) delete process.env[key];
-      else process.env[key] = savedSettleEnv[key];
+      if (savedSettleEnv[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = savedSettleEnv[key];
+      }
     }
   });
 
@@ -867,7 +882,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
   it("wing_bridge_status says what each console's side reports: whether it answers OSC, its safes' state", async () => {
     const { tools } = await client.listTools();
     const description = tools.find((tool) => tool.name === "wing_bridge_status")?.description ?? "";
-    for (const word of ["`consoles.A`", "oscReachable", "oscLastAnswerAt", "safesState", "resolving"]) expect(description, word).to.include(word);
+    for (const word of ["`consoles.A`", "oscReachable", "oscLastAnswerAt", "safesState", "resolving"]) {
+      expect(description, word).to.include(word);
+    }
   });
 
   it("tells MCP clients that a gate/dyn ratio's values come from wing_describe on the slot", async () => {
@@ -2035,7 +2052,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     const start = Date.now();
     const until = async (condition: () => boolean): Promise<void> => {
       while (!condition()) {
-        if (Date.now() - start > 5000) throw new Error("condition not met in time");
+        if (Date.now() - start > 5000) {
+          throw new Error("condition not met in time");
+        }
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
     };
@@ -2135,7 +2154,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentIn(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const c = handle.bulkSetCalls[i];
-        if (c.baseNode === "/ch/22/dyn" && typeof c.assignments.in === "number") return c.assignments.in as number;
+        if (c.baseNode === "/ch/22/dyn" && typeof c.assignments.in === "number") {
+          return c.assignments.in as number;
+        }
       }
       return -26.5; // dump fixture's starting "in"
     }
@@ -2271,7 +2292,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentCthr(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const c = handle.bulkSetCalls[i];
-        if (c.baseNode === "/ch/28/dyn" && typeof c.assignments.cthr === "number") return c.assignments.cthr as number;
+        if (c.baseNode === "/ch/28/dyn" && typeof c.assignments.cthr === "number") {
+          return c.assignments.cthr as number;
+        }
       }
       return -20; // dump fixture's starting "cthr"
     }
@@ -2360,7 +2383,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentIn(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const c = handle.bulkSetCalls[i];
-        if (c.baseNode === "/ch/29/dyn" && typeof c.assignments.in === "number") return c.assignments.in as number;
+        if (c.baseNode === "/ch/29/dyn" && typeof c.assignments.in === "number") {
+          return c.assignments.in as number;
+        }
       }
       return 3; // dump fixture's starting "in"
     }
@@ -2414,7 +2439,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentPeak(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const c = handle.bulkSetCalls[i];
-        if (c.baseNode === "/ch/30/dyn" && typeof c.assignments.peak === "number") return c.assignments.peak as number;
+        if (c.baseNode === "/ch/30/dyn" && typeof c.assignments.peak === "number") {
+          return c.assignments.peak as number;
+        }
       }
       return 50; // dump fixture's starting "peak"
     }
@@ -2470,7 +2497,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentThr1(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const c = handle.bulkSetCalls[i];
-        if (c.baseNode === "/ch/31/dyn" && typeof c.assignments["1-thr"] === "number") return c.assignments["1-thr"] as number;
+        if (c.baseNode === "/ch/31/dyn" && typeof c.assignments["1-thr"] === "number") {
+          return c.assignments["1-thr"] as number;
+        }
       }
       return -30;
     }
@@ -2523,7 +2552,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentGr(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const c = handle.bulkSetCalls[i];
-        if (c.baseNode === "/ch/32/dyn" && typeof c.assignments.gr === "number") return c.assignments.gr as number;
+        if (c.baseNode === "/ch/32/dyn" && typeof c.assignments.gr === "number") {
+          return c.assignments.gr as number;
+        }
       }
       return 2;
     }
@@ -2653,7 +2684,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentThr(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const call = handle.bulkSetCalls[i];
-        if (call.baseNode === "/ch/26/gate" && typeof call.assignments.thr === "number") return call.assignments.thr as number;
+        if (call.baseNode === "/ch/26/gate" && typeof call.assignments.thr === "number") {
+          return call.assignments.thr as number;
+        }
       }
       return -40; // the generic "/gate" fixture's starting thr
     }
@@ -2736,7 +2769,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentThr(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const call = handle.bulkSetCalls[i];
-        if (call.baseNode === "/ch/21/gate" && typeof call.assignments.thr === "number") return call.assignments.thr as number;
+        if (call.baseNode === "/ch/21/gate" && typeof call.assignments.thr === "number") {
+          return call.assignments.thr as number;
+        }
       }
       return 0;
     }
@@ -2787,7 +2822,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function currentThr(): number {
       for (let i = handle.bulkSetCalls.length - 1; i >= 0; i--) {
         const call = handle.bulkSetCalls[i];
-        if (call.baseNode === "/ch/27/dyn" && typeof call.assignments.thr === "number") return call.assignments.thr as number;
+        if (call.baseNode === "/ch/27/dyn" && typeof call.assignments.thr === "number") {
+          return call.assignments.thr as number;
+        }
       }
       return -20; // the generic "/dyn" fixture's starting thr
     }
@@ -2797,7 +2834,9 @@ describe("wing plugin MCP tools (end-to-end via a real McpServer/Client pair)", 
     function frame() {
       const thr = currentThr();
       let reduction = thr < signalLevel ? -(signalLevel - thr) * 0.5 : 0;
-      if (roundIndex() === 1) reduction -= 6; // one-off content-driven spike, only during round 2
+      if (roundIndex() === 1) {
+        reduction -= 6; // one-off content-driven spike, only during round 2
+      }
       return {
         type: "channel",
         index: 27,

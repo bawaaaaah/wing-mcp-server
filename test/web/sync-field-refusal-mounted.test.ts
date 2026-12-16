@@ -51,7 +51,9 @@ describe("Sync tab (mounted): Console B's fields and the server's refusals", fun
         if (path.endsWith("/sync/config") && init.method === "PUT") {
           return { status: 422, body: { error: "peerHost: must not contain spaces, control or non-ASCII characters; peerOscPort: is reserved by console A" } };
         }
-        if (path.includes("/sync")) return overview;
+        if (path.includes("/sync")) {
+          return overview;
+        }
         return undefined;
       },
     });

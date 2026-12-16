@@ -42,7 +42,9 @@ function summarizeGroups(groups: FlattenedGroup[]): string {
   const byType = new Map<string, number[]>();
   for (const group of groups) {
     const list = byType.get(group.type) ?? [];
-    if (group.index !== undefined) list.push(group.index);
+    if (group.index !== undefined) {
+      list.push(group.index);
+    }
     byType.set(group.type, list);
   }
   return [...byType]
@@ -95,7 +97,9 @@ export class WingBridgeMeters {
 
   /** The plugin's current meter client (null while disconnected). */
   attachMeterClient(client: WingMeterClient | null): void {
-    if (this.meterClient === client) return;
+    if (this.meterClient === client) {
+      return;
+    }
     this.meterClient?.off("frame", this.onFrame);
     this.meterClient?.setExtraRequests([]);
     this.meterClient = client;
@@ -125,13 +129,19 @@ export class WingBridgeMeters {
           break;
         }
         case "collection": {
-          if (tablet.current === null) break;
+          if (tablet.current === null) {
+            break;
+          }
           const subscription = tablet.subscriptions.get(tablet.current) ?? { groups: [], lastKeepaliveAt: Date.now() };
           subscription.groups = event.groups;
           tablet.subscriptions.set(tablet.current, subscription);
           const needsIo = event.groups.some((g) => g.type === "source" || g.type === "output");
-          if (needsIo && this.meterClient && !this.meterClient.getIoSizes()) this.onNeedIoSizes?.(this.meterClient);
-          if (event.unknownTokens.length > 0) tablet.unknownTokens = [...new Set([...tablet.unknownTokens, ...event.unknownTokens])].slice(0, 16);
+          if (needsIo && this.meterClient && !this.meterClient.getIoSizes()) {
+            this.onNeedIoSizes?.(this.meterClient);
+          }
+          if (event.unknownTokens.length > 0) {
+            tablet.unknownTokens = [...new Set([...tablet.unknownTokens, ...event.unknownTokens])].slice(0, 16);
+          }
           this.scheduleUnion(this.timing.addDebounceMs);
           break;
         }
@@ -173,9 +183,13 @@ export class WingBridgeMeters {
   }
 
   close(): void {
-    for (const tablet of this.tablets) tablet.closed = true;
+    for (const tablet of this.tablets) {
+      tablet.closed = true;
+    }
     this.tablets.clear();
-    if (this.unionTimer) clearTimeout(this.unionTimer);
+    if (this.unionTimer) {
+      clearTimeout(this.unionTimer);
+    }
     this.unionTimer = null;
     this.attachMeterClient(null);
     this.socket?.close();
@@ -187,8 +201,12 @@ export class WingBridgeMeters {
   }
 
   private scheduleUnion(delayMs: number): void {
-    if (this.unionTimer && delayMs > 0) return;
-    if (this.unionTimer) clearTimeout(this.unionTimer);
+    if (this.unionTimer && delayMs > 0) {
+      return;
+    }
+    if (this.unionTimer) {
+      clearTimeout(this.unionTimer);
+    }
     this.unionTimer = setTimeout(() => {
       this.unionTimer = null;
       this.applyUnion();
@@ -201,11 +219,15 @@ export class WingBridgeMeters {
     const keys = new Map<string, FlattenedGroup>();
     for (const tablet of this.tablets) {
       for (const subscription of tablet.subscriptions.values()) {
-        for (const group of subscription.groups) keys.set(meterGroupKey(group), group);
+        for (const group of subscription.groups) {
+          keys.set(meterGroupKey(group), group);
+        }
       }
     }
     const signature = [...keys.keys()].sort().join(" ");
-    if (signature === this.appliedUnion || !this.meterClient) return;
+    if (signature === this.appliedUnion || !this.meterClient) {
+      return;
+    }
     this.appliedUnion = signature;
     const requests: MeterRequest[] = [...keys.values()].map((g) => (g.index === undefined ? { type: g.type } : { type: g.type, indices: [g.index] }));
     this.meterClient.setExtraRequests(requests);
@@ -222,11 +244,15 @@ export class WingBridgeMeters {
           dropped = true;
           continue;
         }
-        if (!this.isLive(tablet, subscription, now)) continue;
+        if (!this.isLive(tablet, subscription, now)) {
+          continue;
+        }
         const sizes = subscription.groups.map((group) => meterGroupWordCount(group, this.meterClient?.getIoSizes() ?? null));
         // A group of unknown size (I/O sizes not read yet): a packet of the wrong length would shift
         // everything after it in the app — the RTA showed garbage that way. Send nothing until known.
-        if (sizes.some((count) => count === null)) continue;
+        if (sizes.some((count) => count === null)) {
+          continue;
+        }
         const words: number[] = [];
         for (const [g, group] of subscription.groups.entries()) {
           const slot = frame.layout.get(meterGroupKey(group));
@@ -239,7 +265,9 @@ export class WingBridgeMeters {
         this.send(encodeMeterPacket(reportId, words), tablet.peer.address, tablet.udpPort as number);
       }
     }
-    if (dropped) this.scheduleUnion(this.timing.removeDebounceMs);
+    if (dropped) {
+      this.scheduleUnion(this.timing.removeDebounceMs);
+    }
   }
 
   private send(packet: Buffer, address: string, port: number): void {
@@ -255,8 +283,11 @@ export class WingBridgeMeters {
     }
     try {
       this.socket.send(packet, port, address, (err) => {
-        if (err) this.lastError = err.message;
-        else this.packetsSent += 1;
+        if (err) {
+          this.lastError = err.message;
+        } else {
+          this.packetsSent += 1;
+        }
       });
     } catch (err) {
       this.lastError = errorMessage(err);

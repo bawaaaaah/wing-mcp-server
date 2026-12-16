@@ -38,9 +38,15 @@ class LeafPlugin implements McpPlugin {
   }
   async setConfig(config: unknown): Promise<void> {
     const kind = (config as Record<string, unknown> | null)?.kind;
-    if (kind === "crash") throw new Error("ENOENT: /srv/secret/path/config.json");
-    if (kind === "own") throw new OwnRefusal("not a greeting");
-    if (kind === "gated") throw new ConfigPatchError("Show mode is on.", 403);
+    if (kind === "crash") {
+      throw new Error("ENOENT: /srv/secret/path/config.json");
+    }
+    if (kind === "own") {
+      throw new OwnRefusal("not a greeting");
+    }
+    if (kind === "gated") {
+      throw new ConfigPatchError("Show mode is on.", 403);
+    }
     this.config = config as Record<string, unknown>;
   }
   /** The plugin's own errors as the config routes answer them (McpPlugin.configRefusal). */
@@ -51,16 +57,26 @@ class LeafPlugin implements McpPlugin {
     this.received.push([...edits]);
     this.confirms.push(opts.confirm);
     const first = edits[0]?.path[0];
-    if (first === "gated" && opts.confirm !== true) throw new ConfigPatchError("Show mode is on: send it again with confirm: true.", 403, { reasons: ["it moves things"] });
-    if (first === "stopping") throw new ConfigPatchError("The plugin is stopping.", 503);
-    if (first === "huge") throw new ConfigPatchError("The config would grow too large.", 413);
+    if (first === "gated" && opts.confirm !== true) {
+      throw new ConfigPatchError("Show mode is on: send it again with confirm: true.", 403, { reasons: ["it moves things"] });
+    }
+    if (first === "stopping") {
+      throw new ConfigPatchError("The plugin is stopping.", 503);
+    }
+    if (first === "huge") {
+      throw new ConfigPatchError("The config would grow too large.", 413);
+    }
     const conflicts = edits.filter((e) => e.expect !== undefined && this.config[e.path[0] as string] !== e.expect);
     if (conflicts.length > 0) {
       throw new ConfigConflictError(conflicts.map((e) => ({ path: e.path, expected: e.expect, actual: this.config[e.path[0] as string] })));
     }
     for (const edit of edits) {
-      if (edit.path[0] === "refused") throw new ConfigPatchError("refused: not a setting", 422);
-      if (edit.path[0] === "crashes") throw new Error("ENOENT: /srv/secret/path/config.json");
+      if (edit.path[0] === "refused") {
+        throw new ConfigPatchError("refused: not a setting", 422);
+      }
+      if (edit.path[0] === "crashes") {
+        throw new Error("ENOENT: /srv/secret/path/config.json");
+      }
       this.config = { ...this.config, [edit.path[0] as string]: edit.value };
     }
   }
@@ -74,7 +90,9 @@ class BarePlugin extends LeafPlugin {
     Object.defineProperty(this, "configRefusal", { value: undefined });
   }
   override async setConfig(config: unknown): Promise<void> {
-    if ((config as Record<string, unknown> | null)?.kind === "plain") throw new Error("bad greeting: /srv/secret/path");
+    if ((config as Record<string, unknown> | null)?.kind === "plain") {
+      throw new Error("bad greeting: /srv/secret/path");
+    }
     await super.setConfig(config);
   }
 }

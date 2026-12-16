@@ -44,15 +44,20 @@ export class ParamEdits {
    */
   answered(key: string, seq: number, error?: string): void {
     const left = (this.inFlight.get(key) ?? 1) - 1;
-    if (left > 0) this.inFlight.set(key, left);
-    else this.inFlight.delete(key);
+    if (left > 0) {
+      this.inFlight.set(key, left);
+    } else {
+      this.inFlight.delete(key);
+    }
     this.answeredUpTo.set(key, Math.max(this.answeredUpTo.get(key) ?? 0, seq));
     if (error === undefined) {
       this.errors.delete(key);
       return;
     }
     this.errors.set(key, error);
-    if (this.isSettled(key)) this.edits.delete(key);
+    if (this.isSettled(key)) {
+      this.edits.delete(key);
+    }
   }
 
   /** Whether a write is still on its way. */
@@ -78,14 +83,24 @@ export class ParamEdits {
 
   /** Forgets every other field's edit and error: they were set under a model no longer loaded. */
   keepOnly(key: string): void {
-    for (const other of [...this.edits.keys()]) if (other !== key) this.edits.delete(other);
-    for (const other of [...this.errors.keys()]) if (other !== key) this.errors.delete(other);
+    for (const other of [...this.edits.keys()]) {
+      if (other !== key) {
+        this.edits.delete(other);
+      }
+    }
+    for (const other of [...this.errors.keys()]) {
+      if (other !== key) {
+        this.errors.delete(other);
+      }
+    }
   }
 
   /** The panel's values as shown: the console's, with the user's edits over them. */
   shown(values: Readonly<Record<string, ParamValue>>): Record<string, ParamValue> {
     const result = { ...values };
-    for (const [key, edit] of this.edits) result[key] = edit.value;
+    for (const [key, edit] of this.edits) {
+      result[key] = edit.value;
+    }
     return result;
   }
 

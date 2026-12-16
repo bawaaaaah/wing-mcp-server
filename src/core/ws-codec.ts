@@ -44,7 +44,9 @@ export const msgpackCodec: WsCodec = {
   binary: true,
   encode: (message) => msgpackEncode(message),
   decode: (data, isBinary) => {
-    if (!isBinary) throw new Error("expected a binary frame on a msgpack connection");
+    if (!isBinary) {
+      throw new Error("expected a binary frame on a msgpack connection");
+    }
     return msgpackDecode(data);
   },
 };
@@ -54,7 +56,9 @@ export const jsonCodec: WsCodec = {
   binary: false,
   encode: (message) => JSON.stringify(message, jsonReplacer),
   decode: (data, isBinary) => {
-    if (isBinary) throw new Error("expected a text frame on a json connection");
+    if (isBinary) {
+      throw new Error("expected a text frame on a json connection");
+    }
     return JSON.parse(data.toString("utf8"), jsonReviver) as unknown;
   },
 };

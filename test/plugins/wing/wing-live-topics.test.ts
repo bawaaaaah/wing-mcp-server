@@ -33,14 +33,18 @@ function stripFrame(type: "channel" | "bus" | "aux" | "main" | "matrix", index: 
 function fullSnapshot(level = -20): MeterSnapshot {
   const frames: MeterFrame[] = [];
   const add = (type: "channel" | "bus" | "aux" | "main" | "matrix", count: number) => {
-    for (let i = 1; i <= count; i++) frames.push(stripFrame(type, i, level - i / 10));
+    for (let i = 1; i <= count; i++) {
+      frames.push(stripFrame(type, i, level - i / 10));
+    }
   };
   add("channel", 40);
   add("aux", 8);
   add("bus", 16);
   add("main", 4);
   add("matrix", 8);
-  for (let i = 1; i <= 16; i++) frames.push({ type: "dca", index: i, preFaderL_dB: -10, preFaderR_dB: -11, postFaderL_dB: -12, postFaderR_dB: -13 });
+  for (let i = 1; i <= 16; i++) {
+    frames.push({ type: "dca", index: i, preFaderL_dB: -10, preFaderR_dB: -11, postFaderL_dB: -12, postFaderR_dB: -13 });
+  }
   frames.push({ type: "monitor", soloL_dB: -30, soloR_dB: -31, mon1L_dB: -32, mon1R_dB: -33, mon2L_dB: -34, mon2R_dB: -35 });
   frames.push({ type: "rta", bands_dB: Array.from({ length: 120 }, (_, i) => -90 + i / 2) });
   return { reportId: 1, receivedAt: 1234, frames };

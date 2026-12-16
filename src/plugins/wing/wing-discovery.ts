@@ -38,7 +38,9 @@ export async function discoverWingConsoles(opts?: WingDiscoveryOptions): Promise
     let finished = false;
 
     const finish = () => {
-      if (finished) return;
+      if (finished) {
+        return;
+      }
       finished = true;
       try {
         socket.close();

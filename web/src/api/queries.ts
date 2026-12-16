@@ -320,8 +320,11 @@ export function usePatchConfig(id: string): UseMutationResult<Record<string, unk
  */
 export async function storeSavedConfig(queryClient: QueryClient, id: string, config: unknown): Promise<void> {
   await queryClient.cancelQueries({ queryKey: ["plugin-config", id] });
-  if (queryClient.getQueryData(["plugin-config", id]) === undefined) void queryClient.invalidateQueries({ queryKey: ["plugin-config", id] });
-  else queryClient.setQueryData<PluginConfig>(["plugin-config", id], (old) => (old ? { ...old, config } : old));
+  if (queryClient.getQueryData(["plugin-config", id]) === undefined) {
+    void queryClient.invalidateQueries({ queryKey: ["plugin-config", id] });
+  } else {
+    queryClient.setQueryData<PluginConfig>(["plugin-config", id], (old) => (old ? { ...old, config } : old));
+  }
   invalidatePluginQueries(queryClient, id);
 }
 
@@ -588,7 +591,9 @@ function withStripGroups(members: WingGroupMembers, strip: WingGroupMember, grou
     for (const key of keys) {
       const others = (byGroup[key] ?? []).filter((m) => m.type !== strip.type || m.index !== strip.index);
       const list = inGroups.includes(Number(key)) ? [...others, strip].sort(byStripOrder) : others;
-      if (list.length > 0) next[key] = list;
+      if (list.length > 0) {
+        next[key] = list;
+      }
     }
     return next;
   };
@@ -824,8 +829,12 @@ export interface WingInsertStatus {
 }
 
 function insertPath(kind: "channel" | "aux" | "bus" | "main" | "mtx", index: number, slot: "pre" | "post"): string {
-  if (kind === "channel") return `/api/plugins/wing/channels/${index}/insert/${slot}`;
-  if (kind === "aux") return `/api/plugins/wing/aux/${index}/insert/${slot}`;
+  if (kind === "channel") {
+    return `/api/plugins/wing/channels/${index}/insert/${slot}`;
+  }
+  if (kind === "aux") {
+    return `/api/plugins/wing/aux/${index}/insert/${slot}`;
+  }
   return `/api/plugins/wing/strips/${kind}/${index}/insert/${slot}`;
 }
 
@@ -875,8 +884,12 @@ export interface WingDelayStatus {
 }
 
 function delayPath(kind: "channel" | "aux" | "bus" | "main" | "mtx", index: number): string {
-  if (kind === "channel") return `/api/plugins/wing/channels/${index}/delay`;
-  if (kind === "aux") return `/api/plugins/wing/aux/${index}/delay`;
+  if (kind === "channel") {
+    return `/api/plugins/wing/channels/${index}/delay`;
+  }
+  if (kind === "aux") {
+    return `/api/plugins/wing/aux/${index}/delay`;
+  }
   return `/api/plugins/wing/strips/${kind}/${index}/delay`;
 }
 
@@ -1993,7 +2006,9 @@ export function useWingSyncNow(): UseMutationResult<WingSyncReport, Error, WingS
     mutationFn: (body: WingSyncNowRequest) =>
       apiFetch<WingSyncReport>("/api/plugins/wing/sync/now", { method: "POST", body: JSON.stringify(body) }),
     onSuccess: (_report, body) => {
-      if (!body.dryRun) void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY });
+      if (!body.dryRun) {
+        void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY });
+      }
     },
   });
 }

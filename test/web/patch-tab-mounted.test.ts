@@ -51,9 +51,15 @@ describe("Patch tab, mounted", function () {
     page = await mountPage(WingPatchTab, {}, {
       seed: [[["plugin-config", "wing"], config(options.boxMap, options.boxPresets)]],
       answer: (path, init) => {
-        if (path.endsWith("/io/boxmap/models")) return options.models ? options.models() : never;
-        if (path.endsWith("/link-status")) return never;
-        if (path.endsWith("/config") && init.method === "PATCH") return options.patch?.(init.body);
+        if (path.endsWith("/io/boxmap/models")) {
+          return options.models ? options.models() : never;
+        }
+        if (path.endsWith("/link-status")) {
+          return never;
+        }
+        if (path.endsWith("/config") && init.method === "PATCH") {
+          return options.patch?.(init.body);
+        }
         return undefined;
       },
     });
@@ -62,12 +68,16 @@ describe("Patch tab, mounted", function () {
   }
   const button = (p: Mounted, text: string) => {
     const found = p.byText(text).find((e) => e.tagName === "BUTTON");
-    if (!found) throw new Error(`no button "${text}"`);
+    if (!found) {
+      throw new Error(`no button "${text}"`);
+    }
     return found;
   };
   const field = (p: Mounted, label: string) => {
     const found = p.byLabel(label);
-    if (!found) throw new Error(`no field "${label}"`);
+    if (!found) {
+      throw new Error(`no field "${label}"`);
+    }
     return found;
   };
 

@@ -120,8 +120,11 @@ describe("runAutoCompress", () => {
       saved = process.env[AUTO_COMPRESS_SETTLE_MS_ENV];
     });
     afterEach(() => {
-      if (saved === undefined) delete process.env[AUTO_COMPRESS_SETTLE_MS_ENV];
-      else process.env[AUTO_COMPRESS_SETTLE_MS_ENV] = saved;
+      if (saved === undefined) {
+        delete process.env[AUTO_COMPRESS_SETTLE_MS_ENV];
+      } else {
+        process.env[AUTO_COMPRESS_SETTLE_MS_ENV] = saved;
+      }
     });
 
     it("defaults to AUTO_COMPRESS_SETTLE_MS, follows the env override, and an explicit option wins", () => {

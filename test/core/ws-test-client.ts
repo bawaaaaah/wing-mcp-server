@@ -109,7 +109,9 @@ export function openSocket(port: number, opts: OpenOptions): Promise<TestSocket>
         },
         closed,
         async close() {
-          if (ws.readyState === WebSocket.CLOSED) return;
+          if (ws.readyState === WebSocket.CLOSED) {
+            return;
+          }
           ws.close();
           // A peer that stopped reading never completes the closing handshake.
           const timer = setTimeout(() => ws.terminate(), 500);
@@ -123,7 +125,9 @@ export function openSocket(port: number, opts: OpenOptions): Promise<TestSocket>
 
 function buildUrl(port: number, opts: OpenOptions): string {
   const url = new URL(`ws://127.0.0.1:${port}${opts.path ?? "/api/ws"}`);
-  if (opts.ticket !== undefined) url.searchParams.set("ticket", opts.ticket);
+  if (opts.ticket !== undefined) {
+    url.searchParams.set("ticket", opts.ticket);
+  }
   return url.toString();
 }
 

@@ -50,7 +50,9 @@ function blockPath(type: ProcessingToggleType, index: number, block: ProcessingB
 }
 
 function asNumber(value: string | number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }

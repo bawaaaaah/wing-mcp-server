@@ -29,11 +29,16 @@ const CATALOGUE = {
 function browserGlobals(values: Record<string, unknown>): () => void {
   const host = globalThis as Record<string, unknown>;
   const saved = Object.keys(values).map((key) => [key, Object.getOwnPropertyDescriptor(host, key)] as const);
-  for (const [key, value] of Object.entries(values)) Object.defineProperty(host, key, { value, configurable: true, writable: true });
+  for (const [key, value] of Object.entries(values)) {
+    Object.defineProperty(host, key, { value, configurable: true, writable: true });
+  }
   return () => {
     for (const [key, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(host, key, descriptor);
-      else delete host[key];
+      if (descriptor) {
+        Object.defineProperty(host, key, descriptor);
+      } else {
+        delete host[key];
+      }
     }
   };
 }

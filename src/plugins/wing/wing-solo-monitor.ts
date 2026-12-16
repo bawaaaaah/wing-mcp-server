@@ -33,7 +33,9 @@ export const SOLO_STRIP_TYPES: readonly SoloStripType[] = ["channel", "aux", "bu
 const SOLO_SAFE_STRIP_TYPES: readonly SoloStripType[] = ["channel", "aux"];
 
 function asNumber(value: string | number | undefined, fallback = 0): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -99,8 +101,12 @@ export async function setStripSolo(ctx: WingPluginContext, opts: SetStripSoloOpt
   }
   const basePath = resolveStripPath(type, index);
   const assignments: Record<string, number> = {};
-  if (solo !== undefined) assignments.$solo = solo ? 1 : 0;
-  if (soloSafe !== undefined) assignments.solosafe = soloSafe ? 1 : 0;
+  if (solo !== undefined) {
+    assignments.$solo = solo ? 1 : 0;
+  }
+  if (soloSafe !== undefined) {
+    assignments.solosafe = soloSafe ? 1 : 0;
+  }
   const ack = await ctx.client.bulkSet(basePath, assignments);
   return { type, index, ack };
 }
@@ -209,20 +215,48 @@ export async function setSoloConfig(ctx: WingPluginContext, opts: SetSoloConfigO
     throw new WingValueError(`sourceSoloIn must be an integer between 1 and 64 (got ${sourceSoloIn}).`);
   }
   const assignments: Record<string, number | string> = {};
-  if (mode !== undefined) assignments.mode = mode;
-  if (monitor !== undefined) assignments.mon = monitor;
-  if (mute !== undefined) assignments.mute = mute ? 1 : 0;
-  if (dim !== undefined) assignments.$dim = dim ? 1 : 0;
-  if (mono !== undefined) assignments.$mono = mono ? 1 : 0;
-  if (flip !== undefined) assignments.$flip = flip ? 1 : 0;
-  if (channelTap !== undefined) assignments.chtap = channelTap;
-  if (busTap !== undefined) assignments.bustap = busTap;
-  if (mainTap !== undefined) assignments.maintap = mainTap;
-  if (matrixTap !== undefined) assignments.mtxtap = matrixTap;
-  if (sourceSoloAssign !== undefined) assignments.srcsolo = sourceSoloAssign;
-  if (sourceSoloOn !== undefined) assignments.$srcsolo = sourceSoloOn ? 1 : 0;
-  if (sourceSoloGroup !== undefined) assignments.$srcsgrp = sourceSoloGroup;
-  if (sourceSoloIn !== undefined) assignments.$srcsin = sourceSoloIn;
+  if (mode !== undefined) {
+    assignments.mode = mode;
+  }
+  if (monitor !== undefined) {
+    assignments.mon = monitor;
+  }
+  if (mute !== undefined) {
+    assignments.mute = mute ? 1 : 0;
+  }
+  if (dim !== undefined) {
+    assignments.$dim = dim ? 1 : 0;
+  }
+  if (mono !== undefined) {
+    assignments.$mono = mono ? 1 : 0;
+  }
+  if (flip !== undefined) {
+    assignments.$flip = flip ? 1 : 0;
+  }
+  if (channelTap !== undefined) {
+    assignments.chtap = channelTap;
+  }
+  if (busTap !== undefined) {
+    assignments.bustap = busTap;
+  }
+  if (mainTap !== undefined) {
+    assignments.maintap = mainTap;
+  }
+  if (matrixTap !== undefined) {
+    assignments.mtxtap = matrixTap;
+  }
+  if (sourceSoloAssign !== undefined) {
+    assignments.srcsolo = sourceSoloAssign;
+  }
+  if (sourceSoloOn !== undefined) {
+    assignments.$srcsolo = sourceSoloOn ? 1 : 0;
+  }
+  if (sourceSoloGroup !== undefined) {
+    assignments.$srcsgrp = sourceSoloGroup;
+  }
+  if (sourceSoloIn !== undefined) {
+    assignments.$srcsin = sourceSoloIn;
+  }
   const ack = await ctx.client.bulkSet("/cfg/solo", assignments);
   return { ack };
 }
@@ -392,20 +426,48 @@ export async function setMonitorBus(ctx: WingPluginContext, opts: SetMonitorBusO
     throw new WingValueError(`tags must be at most 80 characters (got ${tags.length}).`);
   }
   const assignments: Record<string, number | string> = {};
-  if (invert !== undefined) assignments.inv = invert ? 1 : 0;
-  if (pan !== undefined) assignments.pan = pan;
-  if (width !== undefined) assignments.wid = width;
-  if (limiterDb !== undefined) assignments.lim = limiterDb;
-  if (delayOn !== undefined) assignments["dly.on"] = delayOn ? 1 : 0;
-  if (delayMeters !== undefined) assignments["dly.m"] = delayMeters;
-  if (dimLevelDb !== undefined) assignments.dim = dimLevelDb;
-  if (pflDimDb !== undefined) assignments.pfldim = pflDimDb;
-  if (bandSoloTrimDb !== undefined) assignments.eqbdtrim = bandSoloTrimDb;
-  if (sourceLevelDb !== undefined) assignments.srclvl = sourceLevelDb;
-  if (sourceMixDb !== undefined) assignments.srcmix = sourceMixDb;
-  if (source !== undefined) assignments.src = source;
-  if (directIn !== undefined) assignments.dirin = directIn;
-  if (tags !== undefined) assignments.tags = tags;
+  if (invert !== undefined) {
+    assignments.inv = invert ? 1 : 0;
+  }
+  if (pan !== undefined) {
+    assignments.pan = pan;
+  }
+  if (width !== undefined) {
+    assignments.wid = width;
+  }
+  if (limiterDb !== undefined) {
+    assignments.lim = limiterDb;
+  }
+  if (delayOn !== undefined) {
+    assignments["dly.on"] = delayOn ? 1 : 0;
+  }
+  if (delayMeters !== undefined) {
+    assignments["dly.m"] = delayMeters;
+  }
+  if (dimLevelDb !== undefined) {
+    assignments.dim = dimLevelDb;
+  }
+  if (pflDimDb !== undefined) {
+    assignments.pfldim = pflDimDb;
+  }
+  if (bandSoloTrimDb !== undefined) {
+    assignments.eqbdtrim = bandSoloTrimDb;
+  }
+  if (sourceLevelDb !== undefined) {
+    assignments.srclvl = sourceLevelDb;
+  }
+  if (sourceMixDb !== undefined) {
+    assignments.srcmix = sourceMixDb;
+  }
+  if (source !== undefined) {
+    assignments.src = source;
+  }
+  if (directIn !== undefined) {
+    assignments.dirin = directIn;
+  }
+  if (tags !== undefined) {
+    assignments.tags = tags;
+  }
   const ack = await ctx.client.bulkSet(`/cfg/mon/${bus}`, assignments);
   return { bus, ack };
 }

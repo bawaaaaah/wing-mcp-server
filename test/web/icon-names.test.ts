@@ -23,6 +23,8 @@ describe("strip icon names", () => {
     const names = WING_ICON_CATEGORIES.flatMap((c) => c.names);
     const french = names.filter((name) => /[àâçéèêëîïôûùüÿœ]|\b(?:Micro|Enceintes?|Guitare|Caisse|Clé|Vide|Casque|Clavier|Ampli|Violon|Batterie)\b/iu.test(name));
     expect(french).to.deep.equal([]);
-    for (const c of WING_ICON_CATEGORIES) expect(c.names, c.label).to.have.length(c.max - c.min + 1);
+    for (const c of WING_ICON_CATEGORIES) {
+      expect(c.names, c.label).to.have.length(c.max - c.min + 1);
+    }
   });
 });

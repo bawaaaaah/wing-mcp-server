@@ -58,10 +58,18 @@ export const otherSide = (side: SyncSide): SyncSide => (side === "A" ? "B" : "A"
 /** "A → B" for master A and toSlave; "A ⇄ B" for both; direction is relative to the master. */
 export function directionArrow(direction: SyncStripDirection, master: SyncSide): string {
   const slave = otherSide(master);
-  if (direction === "toSlave") return `${master} → ${slave}`;
-  if (direction === "toMaster") return `${slave} → ${master}`;
-  if (direction === "both") return `${master} ⇄ ${slave}`;
-  if (direction === "off") return "off";
+  if (direction === "toSlave") {
+    return `${master} → ${slave}`;
+  }
+  if (direction === "toMaster") {
+    return `${slave} → ${master}`;
+  }
+  if (direction === "both") {
+    return `${master} ⇄ ${slave}`;
+  }
+  if (direction === "off") {
+    return "off";
+  }
   // Compile-time exhaustiveness: a new direction fails the build here. At run time, as before, "off".
   exhaustive(direction);
   return "off";
@@ -70,8 +78,11 @@ export function directionArrow(direction: SyncStripDirection, master: SyncSide):
 /** Toggle one scope, keeping the canonical order so equal sets compare equal. */
 export function toggleScope(scopes: readonly SyncScope[], scope: SyncScope): SyncScope[] {
   const next = new Set(scopes);
-  if (next.has(scope)) next.delete(scope);
-  else next.add(scope);
+  if (next.has(scope)) {
+    next.delete(scope);
+  } else {
+    next.add(scope);
+  }
   return ALL_SCOPES.filter((s) => next.has(s));
 }
 
@@ -84,8 +95,12 @@ export function stripLabel(kind: SyncStripKind, index: number): string {
 
 /** Add a strip mapped to the same index on both consoles; the config unchanged if A already has it. */
 export function addStrip(config: WingSyncConfig, kind: SyncStripKind, a: number): WingSyncConfig {
-  if (!Number.isInteger(a) || a < 1 || a > STRIP_COUNTS[kind]) return config;
-  if (config.strips.some((s) => s.kind === kind && s.a === a)) return config;
+  if (!Number.isInteger(a) || a < 1 || a > STRIP_COUNTS[kind]) {
+    return config;
+  }
+  if (config.strips.some((s) => s.kind === kind && s.a === a)) {
+    return config;
+  }
   const strip: WingSyncStrip = { kind, a, direction: "inherit", scopes: "inherit" };
   return { ...config, strips: [...config.strips, strip] };
 }
@@ -129,8 +144,12 @@ export const edgeText = (edge: SyncEdge): string => edge.replace("->", " → ");
 /** The edges a direction produces for a master ("toSlave" with master A feeds A → B; "both" feeds both; "off" none). */
 export function edgesFor(direction: "inherit" | SyncStripDirection, master: SyncSide, globalDirection: SyncDirection): SyncEdge[] {
   const effective = direction === "inherit" ? globalDirection : direction;
-  if (effective === "off") return [];
-  if (effective === "both") return ["A->B", "B->A"];
+  if (effective === "off") {
+    return [];
+  }
+  if (effective === "both") {
+    return ["A->B", "B->A"];
+  }
   return (effective === "toSlave") === (master === "A") ? ["A->B"] : ["B->A"];
 }
 
@@ -156,7 +175,9 @@ export function effectiveStrips(config: WingSyncConfig): EffectiveStrip[] {
   const out: EffectiveStrip[] = [];
   const listedKeys = new Set(config.strips.map((s) => stripKey(s.kind, s.a)));
   for (const s of config.strips) {
-    if (s.enabled === false || s.direction === "off") continue;
+    if (s.enabled === false || s.direction === "off") {
+      continue;
+    }
     out.push({
       key: stripKey(s.kind, s.a),
       kind: s.kind,
@@ -172,7 +193,9 @@ export function effectiveStrips(config: WingSyncConfig): EffectiveStrip[] {
     const usedB = new Set(out.map((s) => stripKey(s.kind, s.b)));
     for (const kind of ["ch", "aux"] as const) {
       for (let a = 1; a <= STRIP_COUNTS[kind]; a++) {
-        if (listedKeys.has(stripKey(kind, a)) || usedB.has(stripKey(kind, a))) continue;
+        if (listedKeys.has(stripKey(kind, a)) || usedB.has(stripKey(kind, a))) {
+          continue;
+        }
         out.push({ key: stripKey(kind, a), kind, a, b: a, edges: edgesFor("inherit", config.master, config.direction), scopes: [...config.scopes], listed: false, inherits: true });
       }
     }
@@ -214,7 +237,9 @@ const edgesLabel = (edges: readonly SyncEdge[]): string =>
  * and the strips whose physical direction reverses (a "both" strip does not).
  */
 export function masterFlipLines(saved: WingSyncConfig, next: WingSyncConfig): string[] {
-  if (saved.master === next.master) return [];
+  if (saved.master === next.master) {
+    return [];
+  }
   const before = effectiveStrips(saved);
   const after = effectiveStrips(next);
   const lines = [`Console ${next.master} becomes master (it was ${saved.master}).`];
@@ -239,7 +264,9 @@ export function masterFlipLines(saved: WingSyncConfig, next: WingSyncConfig): st
 function defaultDirectionLine(saved: WingSyncConfig, next: WingSyncConfig, after: readonly EffectiveStrip[]): string {
   const change = `Default direction changes from ${directionArrow(saved.direction, saved.master)} to ${directionArrow(next.direction, next.master)}`;
   const followers = after.filter((s) => s.inherits);
-  if (followers.length === 0) return `${change}: no strip follows it (each strip has its own direction).`;
+  if (followers.length === 0) {
+    return `${change}: no strip follows it (each strip has its own direction).`;
+  }
   const follow = followers.length === 1 ? "1 strip follows it" : `${followers.length} strips follow it`;
   return `${change}: ${follow} (${nameList(followers.map((s) => stripLabel(s.kind, s.a)))}). After saving: ${edgeCounts(after)}.`;
 }
@@ -255,7 +282,9 @@ export const AUDIBLE_SCOPES: readonly SyncScope[] = ["fader", "mute", "sends", "
  * (syncChangesNeedingConfirm); the server's 403 stays the safety net.
  */
 export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): string[] {
-  if (!next.enabled) return [];
+  if (!next.enabled) {
+    return [];
+  }
   const lines: string[] = [];
   const after = effectiveStrips(next);
   const strips = plural(after.length, "strip");
@@ -336,7 +365,9 @@ function clashHost(host: string): string {
  * only resolves to A is not known here: the server's refusal stays the safety net.
  */
 export function peerIsConsoleA(config: Pick<WingSyncConfig, "peerHost" | "peerOscPort">, consoleA: { host: string; oscPort: number } | null | undefined): boolean {
-  if (!consoleA || !config.peerHost.trim() || config.peerOscPort !== consoleA.oscPort) return false;
+  if (!consoleA || !config.peerHost.trim() || config.peerOscPort !== consoleA.oscPort) {
+    return false;
+  }
   return clashHost(config.peerHost) === clashHost(consoleA.host);
 }
 
@@ -350,7 +381,9 @@ export function syncProblems(config: WingSyncConfig, consoleA?: { host: string; 
   if (!Number.isInteger(config.peerOscPort) || config.peerOscPort < 1 || config.peerOscPort > 65535) {
     problems.push({ message: "The OSC port must be a whole number between 1 and 65535.", field: "port" });
   }
-  if (config.enabled && !config.peerHost.trim()) problems.push({ message: "Console B's host is required to turn sync on.", field: "host" });
+  if (config.enabled && !config.peerHost.trim()) {
+    problems.push({ message: "Console B's host is required to turn sync on.", field: "host" });
+  }
   if (config.enabled && peerIsConsoleA(config, consoleA)) {
     problems.push({ message: "Console B is Console A itself (same address and OSC port): enter the second console's address.", field: "host" });
   }
@@ -361,10 +394,18 @@ export function syncProblems(config: WingSyncConfig, consoleA?: { host: string; 
     const b = effectiveB(strip);
     const name = stripLabel(strip.kind, strip.a);
     const field = `b:${stripKey(strip.kind, strip.a)}`;
-    if (!Number.isInteger(strip.a) || strip.a < 1 || strip.a > max) problems.push({ message: `${name}: the index on A must be 1 to ${max}.`, field });
-    if (!Number.isInteger(b) || b < 1 || b > max) problems.push({ message: `${name}: the index on B must be 1 to ${max}.`, field });
-    if (seenA.has(stripKey(strip.kind, strip.a))) problems.push({ message: `${name} is listed twice on Console A.`, field });
-    if (seenB.has(stripKey(strip.kind, b))) problems.push({ message: `${stripLabel(strip.kind, b)} is the target of two rows on Console B.`, field });
+    if (!Number.isInteger(strip.a) || strip.a < 1 || strip.a > max) {
+      problems.push({ message: `${name}: the index on A must be 1 to ${max}.`, field });
+    }
+    if (!Number.isInteger(b) || b < 1 || b > max) {
+      problems.push({ message: `${name}: the index on B must be 1 to ${max}.`, field });
+    }
+    if (seenA.has(stripKey(strip.kind, strip.a))) {
+      problems.push({ message: `${name} is listed twice on Console A.`, field });
+    }
+    if (seenB.has(stripKey(strip.kind, b))) {
+      problems.push({ message: `${stripLabel(strip.kind, b)} is the target of two rows on Console B.`, field });
+    }
     seenA.add(stripKey(strip.kind, strip.a));
     seenB.add(stripKey(strip.kind, b));
   }
@@ -398,8 +439,12 @@ const RESYNC_REASON_TEXT: Record<WingSyncResyncReason, string> = {
  */
 export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean; reason?: WingSyncResyncReason | null; actionable?: boolean }): string {
   const act = opts.actionable !== false;
-  if (opts.differs) return act ? "The compare found differences: use Sync now… to bring Console B back in step." : "The compare found differences.";
-  if (opts.compared) return act ? "Compared: the consoles match. Sync now only if you want to write A over B anyway." : "Compared: the consoles match.";
+  if (opts.differs) {
+    return act ? "The compare found differences: use Sync now… to bring Console B back in step." : "The compare found differences.";
+  }
+  if (opts.compared) {
+    return act ? "Compared: the consoles match. Sync now only if you want to write A over B anyway." : "Compared: the consoles match.";
+  }
   const cause =
     (opts.reason ? RESYNC_REASON_TEXT[opts.reason] : undefined) ??
     (opts.afterOutage ? "A console changed while disconnected" : "Consoles have not been compared yet");
@@ -413,7 +458,9 @@ export function resyncHint(opts: { compared: boolean; differs: boolean; afterOut
  */
 export function consoleLinkText(status: Pick<WingSyncStatus, "consoleAttached" | "peerAttached" | "consoles" | "peer">, side: SyncSide): string {
   const attached = side === "A" ? status.consoleAttached : status.peerAttached;
-  if (!attached) return "not attached";
+  if (!attached) {
+    return "not attached";
+  }
   return consoleDown(status, side) ? "not answering" : "attached";
 }
 
@@ -428,10 +475,18 @@ function consoleDown(status: Pick<WingSyncStatus, "consoles" | "peer">, side: Sy
 export function consoleBlockReason(status: Pick<WingSyncStatus, "consoles" | "peer">, peerStateText: string): string {
   const aDown = consoleDown(status, "A");
   const bDown = consoleDown(status, "B");
-  if (aDown && bDown) return "Consoles A and B are not answering: wait for them before comparing or syncing.";
-  if (aDown) return "Console A is not answering: wait for it before comparing or syncing.";
-  if (bDown) return "Console B is not answering: wait for it before comparing or syncing.";
-  if (status.peer.state !== "connected") return `Console B is not connected (${peerStateText}): connect it before comparing or syncing.`;
+  if (aDown && bDown) {
+    return "Consoles A and B are not answering: wait for them before comparing or syncing.";
+  }
+  if (aDown) {
+    return "Console A is not answering: wait for it before comparing or syncing.";
+  }
+  if (bDown) {
+    return "Console B is not answering: wait for it before comparing or syncing.";
+  }
+  if (status.peer.state !== "connected") {
+    return `Console B is not connected (${peerStateText}): connect it before comparing or syncing.`;
+  }
   return "";
 }
 
@@ -459,7 +514,9 @@ export function secondsLeft(until: string, now: number): number {
 export function pausedKeysLine(paused: readonly WingSyncPausedKey[], now: number): string | null {
   const live = paused.filter((p) => secondsLeft(p.until, now) > 0);
   const first = live[0];
-  if (!first) return null;
+  if (!first) {
+    return null;
+  }
   const secs = Math.max(...live.map((p) => secondsLeft(p.until, now)));
   const more = live.length > 1 ? ` + ${live.length - 1} more` : "";
   return `Paused ${secs} s: ${first.strip} ${first.key}${more} (loop detected)`;
@@ -472,7 +529,9 @@ export function pausedKeysLine(paused: readonly WingSyncPausedKey[], now: number
 export function pausedKeysParts(paused: readonly WingSyncPausedKey[], now: number): { label: string; secs: number } | null {
   const live = paused.filter((p) => secondsLeft(p.until, now) > 0);
   const first = live[0];
-  if (!first) return null;
+  if (!first) {
+    return null;
+  }
   const secs = Math.max(...live.map((p) => secondsLeft(p.until, now)));
   const more = live.length > 1 ? ` + ${live.length - 1} more` : "";
   return { label: `Paused: ${first.strip} ${first.key}${more} (loop detected)`, secs };
@@ -539,9 +598,13 @@ export function syncSaveProblems(message: string): { text: string; byField: Part
     const match = /^(?:sync\.)?([A-Za-z]\w*):\s*(.*)$/s.exec(part.trim());
     const key = match?.[1];
     const own = key === undefined ? undefined : SYNC_FIELD_OF[key];
-    if (!match || key === undefined || own === undefined) return part.trim();
+    if (!match || key === undefined || own === undefined) {
+      return part.trim();
+    }
     let said = (match[2] ?? "").trim();
-    if (said.startsWith(`${key} `)) said = said.slice(key.length + 1);
+    if (said.startsWith(`${key} `)) {
+      said = said.slice(key.length + 1);
+    }
     said = said.charAt(0).toUpperCase() + said.slice(1);
     byField[own.field] = byField[own.field] ? `${byField[own.field]} ${said}` : said;
     return `${own.label}: ${said}`;
@@ -559,8 +622,12 @@ export function peerPillState(peer: { state: "disabled" | "connecting" | "connec
  * turned on until the new address is saved (null: nothing in the way). Names both addresses.
  */
 export function livePeerUnsavedReason(draft: Pick<WingSyncConfig, "peerHost" | "peerOscPort">, saved: Pick<WingSyncConfig, "peerHost" | "peerOscPort">): string | null {
-  if (draft.peerHost.trim() === saved.peerHost.trim() && draft.peerOscPort === saved.peerOscPort) return null;
-  if (!saved.peerHost.trim()) return "No Console B address is saved yet: save this one first (Live sync starts toward the saved address).";
+  if (draft.peerHost.trim() === saved.peerHost.trim() && draft.peerOscPort === saved.peerOscPort) {
+    return null;
+  }
+  if (!saved.peerHost.trim()) {
+    return "No Console B address is saved yet: save this one first (Live sync starts toward the saved address).";
+  }
   return `Save the new Console B address first: Live sync would start toward the saved one (${saved.peerHost.trim()}:${saved.peerOscPort}).`;
 }
 
@@ -578,8 +645,12 @@ export function refusalStillShown(
   // A request without the field (an OFF: `{ enabled: false }`) refused it as it is typed.
   const host = sent && "peerHost" in sent && typeof sent.peerHost === "string" ? sent.peerHost : undefined;
   const port = sent && "peerOscPort" in sent && typeof sent.peerOscPort === "number" ? sent.peerOscPort : undefined;
-  if (byField.host !== undefined && (host === undefined || host.trim() === draft.peerHost.trim())) shown.host = byField.host;
-  if (byField.port !== undefined && (port === undefined || Object.is(port, draft.peerOscPort))) shown.port = byField.port;
+  if (byField.host !== undefined && (host === undefined || host.trim() === draft.peerHost.trim())) {
+    shown.host = byField.host;
+  }
+  if (byField.port !== undefined && (port === undefined || Object.is(port, draft.peerOscPort))) {
+    shown.port = byField.port;
+  }
   return shown;
 }
 
@@ -597,9 +668,15 @@ export function friendlyError(message: string): FriendlyError {
     return { text: "The dashboard cannot reach the server. Check the network.", raw };
   }
   const dns = /getaddrinfo\s+(?:ENOTFOUND|EAI_AGAIN)\s+(\S+)/.exec(raw);
-  if (dns) return { text: `The address ${dns[1]} cannot be found. Check the host name.`, raw };
-  if (/ECONNREFUSED/.test(raw)) return { text: "The console refused the connection. Check the address and port.", raw };
-  if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(raw)) return { text: "The console cannot be reached on the network.", raw };
+  if (dns) {
+    return { text: `The address ${dns[1]} cannot be found. Check the host name.`, raw };
+  }
+  if (/ECONNREFUSED/.test(raw)) {
+    return { text: "The console refused the connection. Check the address and port.", raw };
+  }
+  if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(raw)) {
+    return { text: "The console cannot be reached on the network.", raw };
+  }
   // "WING OSC request timed out after 1000ms": the client's words, not the operator's.
   const timedOut = /request timed out after (\d+)\s*ms/i.exec(raw);
   if (timedOut) {
@@ -612,7 +689,9 @@ export function friendlyError(message: string): FriendlyError {
 
 /** One clock format for every time on the tab: the device's own, with seconds. */
 export function formatClock(value: number | string | null | undefined): string {
-  if (value === null || value === undefined || value === "") return "never";
+  if (value === null || value === undefined || value === "") {
+    return "never";
+  }
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
@@ -635,13 +714,23 @@ export interface SyncBadge {
 
 /** The in-sync badge of a row: from a compare when there is one, else what the status says. */
 export function syncBadge(row: WingSyncStrip, status: WingSyncStripStatus | undefined, configEnabled: boolean): SyncBadge {
-  if (row.enabled === false || row.direction === "off") return { tone: "idle", text: "Off" };
+  if (row.enabled === false || row.direction === "off") {
+    return { tone: "idle", text: "Off" };
+  }
   // Empty text: no badge. A row says nothing until there is something to say (a compare, a new row).
-  if (!configEnabled) return { tone: "idle", text: "" };
-  if (!status) return { tone: "idle", text: "New" };
-  if (status.error) return { tone: "error", text: "Error" };
+  if (!configEnabled) {
+    return { tone: "idle", text: "" };
+  }
+  if (!status) {
+    return { tone: "idle", text: "New" };
+  }
+  if (status.error) {
+    return { tone: "error", text: "Error" };
+  }
   if (status.outOfSync !== undefined) {
-    if (status.outOfSync > 0) return { tone: "warn", text: differPhrase(status.outOfSync) };
+    if (status.outOfSync > 0) {
+      return { tone: "warn", text: differPhrase(status.outOfSync) };
+    }
     return { tone: "ok", text: "In sync" };
   }
   return { tone: "idle", text: "" };
@@ -653,7 +742,9 @@ export function compareTotals(strips: readonly WingSyncStripStatus[]): { inSync:
   let outOfSync = 0;
   let compared = 0;
   for (const s of strips) {
-    if (s.outOfSync === undefined) continue;
+    if (s.outOfSync === undefined) {
+      continue;
+    }
     compared += 1;
     inSync += s.inSync ?? 0;
     outOfSync += s.outOfSync;
@@ -674,7 +765,9 @@ export function compareHeadline(strips: readonly WingSyncStripStatus[]): string 
   const totals = compareTotals(strips);
   const failed = strips.filter((s) => s.error).length;
   const parts: string[] = [];
-  if (failed > 0) parts.push(`${failed} not read`);
+  if (failed > 0) {
+    parts.push(`${failed} not read`);
+  }
   parts.push(totals.outOfSync === 0 ? "everything in sync" : differPhrase(totals.outOfSync));
   return parts.join(" · ");
 }
@@ -692,7 +785,9 @@ export function syncableSelection<T extends Pick<WingSyncStrip, "direction" | "e
 
 /** The button text for a partial sync: counts only rows that sync (the skipped ones are said in the status line). */
 export function syncSelectedLabel(syncable: number, off: number): string {
-  if (syncable === 0 && off === 0) return "Sync now…";
+  if (syncable === 0 && off === 0) {
+    return "Sync now…";
+  }
   return `Sync ${syncable} selected…`;
 }
 
@@ -709,16 +804,24 @@ export function reportSummary(report: Pick<WingSyncReport, "totalChanged" | "str
 
 /** Format a key value of a diff for display. */
 export function formatDiffValue(value: number | string | null): string {
-  if (value === null) return "—";
-  if (typeof value === "number") return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+  if (value === null) {
+    return "—";
+  }
+  if (typeof value === "number") {
+    return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+  }
   return value === "" ? "(empty)" : value;
 }
 
 /** The short arrow of a row between its A and B mapping: → (A feeds B), ← (B feeds A), ⇄, or a dot when off. */
 export function edgeArrow(direction: "inherit" | SyncStripDirection, master: SyncSide, globalDirection: SyncDirection): string {
   const effective = direction === "inherit" ? globalDirection : direction;
-  if (effective === "off") return "·";
-  if (effective === "both") return "⇄";
+  if (effective === "off") {
+    return "·";
+  }
+  if (effective === "both") {
+    return "⇄";
+  }
   const aFeedsB = (effective === "toSlave") === (master === "A");
   return aFeedsB ? "→" : "←";
 }
@@ -783,10 +886,14 @@ function assertNeverLiveEvent(event: never): never {
 export function reduceLiveToggle(state: LiveToggleState, event: LiveToggleEvent): LiveToggleState {
   switch (event.type) {
     case "tap":
-      if (state.running === "off") return { ...state, onQueued: event.enabled };
+      if (state.running === "off") {
+        return { ...state, onQueued: event.enabled };
+      }
       return { ...state, offWanted: !event.enabled, offAfterSave: event.saving };
     case "step":
-      if (event.step === "on") return { ...state, running: "on", onWaitsForSave: event.saving ? true : state.onWaitsForSave };
+      if (event.step === "on") {
+        return { ...state, running: "on", onWaitsForSave: event.saving ? true : state.onWaitsForSave };
+      }
       return { ...state, running: "off", offWanted: true, offAfterSave: false };
     case "save-awaited":
     case "on-settled":
@@ -808,7 +915,9 @@ export function reduceLiveToggle(state: LiveToggleState, event: LiveToggleEvent)
  * settings read again (see onBase in sync-actions.ts).
  */
 export function queuedLiveStep(state: LiveToggleState, settled: LiveStep): LiveStep | null {
-  if (settled === "on") return state.offWanted ? "off" : null;
+  if (settled === "on") {
+    return state.offWanted ? "off" : null;
+  }
   return state.onQueued ? "on" : null;
 }
 
@@ -822,16 +931,28 @@ export function liveBusy(state: LiveToggleState, requestPending: boolean): boole
  * `pendingEnabled`: what the request in flight sets, null when none.
  */
 export function liveShownOn(state: LiveToggleState, pendingEnabled: boolean | null, savedEnabled: boolean): boolean {
-  if (state.onQueued) return true;
-  if (state.offWanted) return false;
-  if (state.onWaitsForSave) return true;
+  if (state.onQueued) {
+    return true;
+  }
+  if (state.offWanted) {
+    return false;
+  }
+  if (state.onWaitsForSave) {
+    return true;
+  }
   return pendingEnabled ?? savedEnabled;
 }
 
 /** The bar's line while the switch is working; null when it has nothing to say (the notice and the rest follow). */
 export function liveToggleLine(state: LiveToggleState, turningOn: boolean): string | null {
-  if (state.onQueued) return "Turning live sync off, then on again…";
-  if (state.offWanted) return state.offAfterSave ? "Turning live sync off after the save…" : "Turning live sync off…";
-  if (state.onWaitsForSave) return "Turning live sync on after the save…";
+  if (state.onQueued) {
+    return "Turning live sync off, then on again…";
+  }
+  if (state.offWanted) {
+    return state.offAfterSave ? "Turning live sync off after the save…" : "Turning live sync off…";
+  }
+  if (state.onWaitsForSave) {
+    return "Turning live sync on after the save…";
+  }
   return turningOn ? "Turning live sync on…" : null;
 }

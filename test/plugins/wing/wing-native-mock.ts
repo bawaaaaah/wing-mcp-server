@@ -69,13 +69,17 @@ export function defaultNativeTree(): Record<string, LeafSpec> {
   }
   for (let aux = 1; aux <= 2; aux++) {
     leaves[`aux/${aux}/fdr`] = "fader=-144";
-    for (const send of ["1", "2", "MX1"]) leaves[`aux/${aux}/send/${send}/lvl`] = "fader=-144";
+    for (const send of ["1", "2", "MX1"]) {
+      leaves[`aux/${aux}/send/${send}/lvl`] = "fader=-144";
+    }
   }
   for (let bus = 1; bus <= 2; bus++) {
     leaves[`bus/${bus}/fdr`] = "fader=0";
     leaves[`bus/${bus}/mute`] = "int=0";
     leaves[`bus/${bus}/name`] = "string=";
-    for (const send of ["1", "2", "MX1"]) leaves[`bus/${bus}/send/${send}/lvl`] = "fader=-144";
+    for (const send of ["1", "2", "MX1"]) {
+      leaves[`bus/${bus}/send/${send}/lvl`] = "fader=-144";
+    }
     for (const insert of ["preins", "postins"]) {
       leaves[`bus/${bus}/${insert}/on`] = "int=0";
       leaves[`bus/${bus}/${insert}/ins`] = "enum:NONE,FX1,FX2=NONE";
@@ -195,13 +199,17 @@ export class WingNativeMock {
 
   pathOf(node: MockNode): string {
     const segments: string[] = [];
-    for (let n: MockNode | null = node; n && n !== this.root; n = n.parent) segments.unshift(n.name || String(n.index));
+    for (let n: MockNode | null = node; n && n !== this.root; n = n.parent) {
+      segments.unshift(n.name || String(n.index));
+    }
     return segments.join("/");
   }
 
   node(path: string): MockNode {
     const node = this.byPath.get(path.replace(/^\//, ""));
-    if (!node) throw new Error(`no node ${path}`);
+    if (!node) {
+      throw new Error(`no node ${path}`);
+    }
     return node;
   }
 
@@ -228,7 +236,9 @@ export class WingNativeMock {
     const prefix = path.replace(/^\//, "");
     this.salt.set(prefix, (this.salt.get(prefix) ?? 0) + 1);
     for (const [sub, node] of this.byPath) {
-      if (!sub.startsWith(prefix + "/")) continue;
+      if (!sub.startsWith(prefix + "/")) {
+        continue;
+      }
       this.byId.delete(node.id);
       node.id = this.idFor(sub);
       this.byId.set(node.id, node);
@@ -243,16 +253,22 @@ export class WingNativeMock {
   }
 
   async stop(): Promise<void> {
-    for (const session of this.sessions) session.socket.destroy();
+    for (const session of this.sessions) {
+      session.socket.destroy();
+    }
     this.sessions.clear();
     const server = this.server;
     this.server = null;
-    if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (server) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   }
 
   /** Drops every connection, as a console reboot would. */
   dropConnections(): void {
-    for (const session of this.sessions) session.socket.destroy();
+    for (const session of this.sessions) {
+      session.socket.destroy();
+    }
   }
 
   /** Feeds a connection's raw bytes; exposed so fake-wing can route ChID 1 of a shared socket here. */
@@ -264,7 +280,9 @@ export class WingNativeMock {
     socket.on("error", () => this.sessions.delete(session));
     return (chunk) =>
       session.demuxer.feed(chunk, (ch, byte) => {
-        if (ch !== CONTROL_CHANNEL_ID) return;
+        if (ch !== CONTROL_CHANNEL_ID) {
+          return;
+        }
         session.tokenizer.feedByte(byte, (token) => {
           this.received.push({ conn, token });
           this.handle(session, token);
@@ -278,25 +296,35 @@ export class WingNativeMock {
   }
 
   private send(session: Session, logical: Buffer[]): void {
-    if (!session.socket.destroyed) session.socket.write(frameControl(Buffer.concat(logical)));
+    if (!session.socket.destroyed) {
+      session.socket.write(frameControl(Buffer.concat(logical)));
+    }
   }
 
   private encodeValue(node: MockNode): Buffer {
-    if (node.type === "string" || node.type === "enum") return encodeString(String(node.value));
-    if (node.type === "int") return encodeInt(Number(node.value));
+    if (node.type === "string" || node.type === "enum") {
+      return encodeString(String(node.value));
+    }
+    if (node.type === "int") {
+      return encodeInt(Number(node.value));
+    }
     return encodeFloat(Number(node.value));
   }
 
   private push(node: MockNode, from: Session | null): void {
     for (const session of this.sessions) {
-      if (session === from && !this.opts.echoToSender) continue;
+      if (session === from && !this.opts.echoToSender) {
+        continue;
+      }
       this.send(session, [encodeNodeId(node.id), this.encodeValue(node)]);
     }
   }
 
   private write(session: Session, token: NativeToken): void {
     const node = session.current;
-    if (!node || node.type === "node") return;
+    if (!node || node.type === "node") {
+      return;
+    }
     let value: number | string;
     switch (token.kind) {
       case "int":
@@ -344,9 +372,13 @@ export class WingNativeMock {
         const out: Buffer[] = [];
         if (current) {
           const nodes = current.type === "node" ? current.children.filter((c) => c.type !== "node") : [current];
-          for (const node of nodes) out.push(encodeNodeId(node.id), this.encodeValue(node));
+          for (const node of nodes) {
+            out.push(encodeNodeId(node.id), this.encodeValue(node));
+          }
         }
-        if (this.opts.dataReplyEnd !== false) out.push(Buffer.from([TOKEN_REQUEST_END]));
+        if (this.opts.dataReplyEnd !== false) {
+          out.push(Buffer.from([TOKEN_REQUEST_END]));
+        }
         this.send(session, out);
         return;
       }
@@ -369,9 +401,13 @@ export class WingNativeMock {
               maxLength: child.type === "string" ? 16 : undefined,
             }),
           );
-          if (truncate) break;
+          if (truncate) {
+            break;
+          }
         }
-        if (!truncate) out.push(Buffer.from([TOKEN_REQUEST_END]));
+        if (!truncate) {
+          out.push(Buffer.from([TOKEN_REQUEST_END]));
+        }
         this.send(session, out);
         return;
       }
@@ -392,7 +428,9 @@ export class NativeTestClient {
 
   private receive(chunk: Buffer): void {
     this.demuxer.feed(chunk, (ch, byte) => {
-      if (ch === CONTROL_CHANNEL_ID) this.tokenizer.feedByte(byte, (token) => this.tokens.push(token));
+      if (ch === CONTROL_CHANNEL_ID) {
+        this.tokenizer.feedByte(byte, (token) => this.tokens.push(token));
+      }
     });
   }
 
@@ -434,8 +472,11 @@ export class NativeTestClient {
 
   /** Raw bytes as-is (e.g. a channel-3 meter request). */
   sendRaw(bytes: Buffer): void {
-    if (this.ws) this.ws.send(bytes, { binary: true });
-    else this.socket?.write(bytes);
+    if (this.ws) {
+      this.ws.send(bytes, { binary: true });
+    } else {
+      this.socket?.write(bytes);
+    }
   }
 
   /** Values received for `id` (a value token right after `0xd7 id`), in order. */
@@ -443,8 +484,11 @@ export class NativeTestClient {
     const values: (number | string)[] = [];
     let current: number | null = null;
     for (const token of this.tokens) {
-      if (token.kind === "navId") current = token.id;
-      else if ((token.kind === "int" || token.kind === "float" || token.kind === "rawFloat" || token.kind === "string") && current === id) values.push(token.value);
+      if (token.kind === "navId") {
+        current = token.id;
+      } else if ((token.kind === "int" || token.kind === "float" || token.kind === "rawFloat" || token.kind === "string") && current === id) {
+        values.push(token.value);
+      }
     }
     return values;
   }

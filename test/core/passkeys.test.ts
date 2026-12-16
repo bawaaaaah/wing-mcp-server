@@ -30,7 +30,9 @@ function onConfigRename(stub: (n: number, rename: () => Promise<void>) => Promis
   const rename = fs.promises.rename;
   let calls = 0;
   fs.promises.rename = async (from, to) => {
-    if (path.resolve(String(to)) !== path.resolve(renameTarget)) return rename(from, to);
+    if (path.resolve(String(to)) !== path.resolve(renameTarget)) {
+      return rename(from, to);
+    }
     calls += 1;
     return stub(calls, () => rename(from, to));
   };
@@ -41,7 +43,9 @@ function onConfigRename(stub: (n: number, rename: () => Promise<void>) => Promis
 async function until(condition: () => boolean | Promise<boolean>, what: string, timeoutMs = 5000): Promise<void> {
   const start = Date.now();
   while (!(await condition())) {
-    if (Date.now() - start > timeoutMs) throw new Error(`Not met within ${timeoutMs} ms: ${what}`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`Not met within ${timeoutMs} ms: ${what}`);
+    }
     await sleep(5);
   }
 }
@@ -49,7 +53,9 @@ async function until(condition: () => boolean | Promise<boolean>, what: string, 
 /** Makes the renames (the last step of each config write) numbered `failing`, from now on, fail. */
 function failRenames(...failing: number[]): { restore: () => void } {
   return onConfigRename(async (n, rename) => {
-    if (failing.includes(n)) throw new Error("disk full");
+    if (failing.includes(n)) {
+      throw new Error("disk full");
+    }
     return rename();
   });
 }
@@ -91,9 +97,15 @@ describe("Passkey authentication", () => {
 
   function call(url: string, opts: CallOpts = {}): Promise<Response> {
     const headers: Record<string, string> = {};
-    if (opts.token) headers.Authorization = "Bearer " + opts.token;
-    if (opts.origin) headers.Origin = opts.origin;
-    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    if (opts.token) {
+      headers.Authorization = "Bearer " + opts.token;
+    }
+    if (opts.origin) {
+      headers.Origin = opts.origin;
+    }
+    if (opts.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
     return fetch(url.startsWith("http") ? url : baseUrl + url, {
       method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
       headers,
@@ -246,8 +258,11 @@ describe("Passkey authentication", () => {
       server = await startServer();
       baseUrl = "http://127.0.0.1:" + (server.port as number);
     } finally {
-      if (saved === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = saved;
+      if (saved === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = saved;
+      }
     }
     const otherPort = "http://localhost:" + (((server.port as number) % 60000) + 1);
     expect(
@@ -645,7 +660,9 @@ describe("PasskeyService: a write that fails", () => {
   ): Promise<{ id: string; registering: Promise<unknown>; restore: () => void; fail: () => void }> {
     const origin = "http://localhost:4321";
     const rp = passkeys.resolveRelyingParty(origin);
-    if (!rp) throw new Error("no relying party for " + origin);
+    if (!rp) {
+      throw new Error("no relying party for " + origin);
+    }
     const authenticator = new SoftAuthenticator();
     const response = authenticator.create(await passkeys.registrationOptions(rp), origin);
     const failing = failNextWriteWhenTold();

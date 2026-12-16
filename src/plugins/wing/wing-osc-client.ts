@@ -210,7 +210,9 @@ function isPermanentShadowOnly(address: string): boolean {
  * must never be treated as a shadow of a (nonexistent) plain sibling.
  */
 function isShadowAddress(address: string): boolean {
-  if (isPermanentShadowOnly(address)) return false;
+  if (isPermanentShadowOnly(address)) {
+    return false;
+  }
   const segments = address.split("/").filter(Boolean);
   const last = segments[segments.length - 1];
   return last !== undefined && last.startsWith("$");
@@ -226,7 +228,9 @@ function isShadowAddress(address: string): boolean {
  * Leaves a permanent-$-only address (see above) unchanged instead.
  */
 function canonicalizeShadowAddress(address: string): string {
-  if (isPermanentShadowOnly(address)) return address;
+  if (isPermanentShadowOnly(address)) {
+    return address;
+  }
   const idx = address.lastIndexOf("/$");
   return idx < 0 ? address : `${address.slice(0, idx + 1)}${address.slice(idx + 2)}`;
 }
@@ -422,7 +426,9 @@ export class WingOscClient extends EventEmitter {
     assignments: Record<string, number | string>,
     opts: WingBulkSetOptions = {},
   ): Promise<WingBulkSetResult> {
-    for (const key of Object.keys(assignments)) assertBulkSetKey(key);
+    for (const key of Object.keys(assignments)) {
+      assertBulkSetKey(key);
+    }
     const textKeys = Object.entries(assignments).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string" && stringLeafMaxBytes(entry[0]) !== undefined,
     );
@@ -434,8 +440,11 @@ export class WingOscClient extends EventEmitter {
       : null;
     const ack = await this.sendBulkSet(baseNode, assignments);
     if (ack.ok) {
-      if (journalEntries) this.journal?.record(journalEntries);
-      else this.journal?.noteChanged(Object.keys(assignments).map((key) => joinNodePath(baseNode, key)));
+      if (journalEntries) {
+        this.journal?.record(journalEntries);
+      } else {
+        this.journal?.noteChanged(Object.keys(assignments).map((key) => joinNodePath(baseNode, key)));
+      }
     }
     if (!ack.ok || opts.verifyText === false || textKeys.length === 0) {
       return ack;
@@ -481,12 +490,16 @@ export class WingOscClient extends EventEmitter {
     // too (one dump of the section), so undoing the switch restores them rather than the new
     // model's defaults. Appended after the written keys, so an undo writes `mdl` before them.
     for (const entry of [...entries]) {
-      if (!entry.path.endsWith("/mdl") || entry.previous === null || String(entry.previous) === String(entry.next)) continue;
+      if (!entry.path.endsWith("/mdl") || entry.previous === null || String(entry.previous) === String(entry.next)) {
+        continue;
+      }
       const section = entry.path.slice(0, -"/mdl".length);
       const dumped = await this.dump(section).catch(() => null);
       for (const [key, value] of Object.entries(dumped ?? {})) {
         const path = joinNodePath(section, key);
-        if (key === "mdl" || entries.some((e) => e.path === path)) continue;
+        if (key === "mdl" || entries.some((e) => e.path === path)) {
+          continue;
+        }
         entries.push({ path, previous: value, next: value, audible: isAudiblePath(path), context: true });
       }
     }

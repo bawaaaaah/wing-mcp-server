@@ -47,7 +47,9 @@ function fakeChild(): FakeChild & { killed: string[]; forced: boolean } {
     forced: false,
     kill: (signal: string) => {
       killed.push(signal);
-      if (killed.length > 1) child.forced = true;
+      if (killed.length > 1) {
+        child.forced = true;
+      }
       return true;
     },
   };
@@ -218,7 +220,9 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
           },
         });
         children[command] = child;
-        if (spawnFails.includes(command)) setImmediate(() => child.emit("error", new Error("spawn EAGAIN")));
+        if (spawnFails.includes(command)) {
+          setImmediate(() => child.emit("error", new Error("spawn EAGAIN")));
+        }
         return child;
       },
     });
@@ -276,7 +280,9 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
   it("after a stop, only the stop signal's own codes are no failure: killed or crashed still is", async () => {
     const { devExitCode } = await loadDev();
     const stopped = (code: number) => ({ code, afterStop: true });
-    for (const code of [129, 130, 131, 143]) expect(devExitCode(stopped(0), stopped(code)), String(code)).to.equal(0);
+    for (const code of [129, 130, 131, 143]) {
+      expect(devExitCode(stopped(0), stopped(code)), String(code)).to.equal(0);
+    }
     expect(devExitCode(stopped(137), stopped(130)), "the server killed").to.equal(137);
     expect(devExitCode(stopped(139), stopped(0)), "the server crashed").to.equal(139);
     expect(devExitCode(stopped(0), stopped(137)), "the dashboard killed").to.equal(137);
@@ -305,8 +311,12 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
 
   it("tells the wrappers their stdin is its pipe only when it is (not on Windows, where it is the terminal)", async () => {
     const { devParts } = await loadDev();
-    for (const part of devParts([], { PATH: "/bin" }, true)) expect(part.env.DEV_STDIN_IS_PARENT, part.name).to.equal("1");
-    for (const part of devParts([], { PATH: "/bin", DEV_STDIN_IS_PARENT: "1" }, false)) expect(part.env, part.name).to.not.have.property("DEV_STDIN_IS_PARENT");
+    for (const part of devParts([], { PATH: "/bin" }, true)) {
+      expect(part.env.DEV_STDIN_IS_PARENT, part.name).to.equal("1");
+    }
+    for (const part of devParts([], { PATH: "/bin", DEV_STDIN_IS_PARENT: "1" }, false)) {
+      expect(part.env, part.name).to.not.have.property("DEV_STDIN_IS_PARENT");
+    }
   });
 });
 
@@ -316,7 +326,9 @@ describe("npm run dev: the launcher (scripts/dev.mjs)", () => {
 // its two wrappers, and a stand-in for each child that logs its signals and takes 1.5 s to stop.
 describe("npm run dev: stopping, with real processes", function () {
   this.timeout(30000);
-  if (process.platform === "win32") return;
+  if (process.platform === "win32") {
+    return;
+  }
 
   const dev = path.join(root, "scripts", "dev.mjs");
   const fake = path.join(root, "test", "core", "fixtures", "dev-fake-child.mjs");
@@ -353,7 +365,9 @@ describe("npm run dev: stopping, with real processes", function () {
   const until = async (check: () => boolean, ms: number): Promise<boolean> => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
-      if (check()) return true;
+      if (check()) {
+        return true;
+      }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     return check();
@@ -380,7 +394,9 @@ describe("npm run dev: stopping, with real processes", function () {
     const npm = process.env.npm_execpath;
     const [command, args] = viaNpm && npm ? [process.execPath, [npm, "run", "--silent", "dev"]] : [process.execPath, [dev]];
     const child = spawn(command, args, { cwd: root, env, detached: true, stdio: ["pipe", "ignore", "ignore"] });
-    if (child.pid !== undefined) groups.push(child.pid);
+    if (child.pid !== undefined) {
+      groups.push(child.pid);
+    }
     const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
     expect(await until(() => events(log).filter((e) => e.event === "start").length === 2, 10000), "both children started").to.equal(true);
     return { child, log, exited };
@@ -406,7 +422,9 @@ describe("npm run dev: stopping, with real processes", function () {
 
   // npm forwards the terminal's SIGINT to dev.mjs too: dev.mjs gets it twice, relays it once.
   it("through npm run dev (when the suite runs under npm): Ctrl+C still one signal each, graceful stop finished", async function () {
-    if (!process.env.npm_execpath) this.skip();
+    if (!process.env.npm_execpath) {
+      this.skip();
+    }
     const { child, log, exited } = await start(true);
     process.kill(-(child.pid as number), "SIGINT");
     await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10000))]);

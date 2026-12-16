@@ -24,8 +24,12 @@ export function normalizeAddress(address: string): string {
  * is answering. The warning says so.
  */
 export async function resolveConsoleSources(host: string): Promise<ConsoleSources> {
-  if (!host) return null;
-  if (net.isIP(host)) return new Set([normalizeAddress(host)]);
+  if (!host) {
+    return null;
+  }
+  if (net.isIP(host)) {
+    return new Set([normalizeAddress(host)]);
+  }
   try {
     const addresses = await dns.promises.lookup(host, { all: true, family: 4 });
     return new Set(addresses.map((entry) => normalizeAddress(entry.address)));
@@ -36,7 +40,9 @@ export async function resolveConsoleSources(host: string): Promise<ConsoleSource
 }
 
 export function isFromConsole(sources: ConsoleSources, address: string | undefined): boolean {
-  if (sources === null) return true;
+  if (sources === null) {
+    return true;
+  }
   return address !== undefined && sources.has(normalizeAddress(address));
 }
 
@@ -45,7 +51,9 @@ export function createDropReporter(label: string, host: string): (address: strin
   const reported = new Set<string>();
   return (address) => {
     const key = address ?? "unknown";
-    if (reported.has(key) || reported.size >= 20) return;
+    if (reported.has(key) || reported.size >= 20) {
+      return;
+    }
     reported.add(key);
     console.warn(`[${label}] ignoring UDP from ${key}: not the console (${host})`);
   };
@@ -60,7 +68,9 @@ export function createPortDropReporter(label: string, host: string, expectedPort
   const reported = new Set<string>();
   return (address, port) => {
     const key = address ?? "unknown";
-    if (reported.has(key) || reported.size >= 20) return;
+    if (reported.has(key) || reported.size >= 20) {
+      return;
+    }
     reported.add(key);
     console.warn(
       `[${label}] ignoring UDP from ${key}:${port}: the console (${host}) answers from OSC port ${expectedPort} (oscStrictSourcePort / WING_OSC_STRICT_SOURCE_PORT is on; turn it off if this console answers from another port)`,

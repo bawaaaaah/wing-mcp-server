@@ -12,23 +12,35 @@ export { ApiError, readableError };
  */
 export async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const live = await tryOverLiveConnection(path, opts);
-  if (live) return handleResponse<T>(live.status, live.body);
+  if (live) {
+    return handleResponse<T>(live.status, live.body);
+  }
   return httpFetch<T>(path, opts);
 }
 
 /** Auth routes stay on HTTP: they mint the very tickets the socket is opened with. */
 function liveEligible(path: string, opts: RequestInit): boolean {
-  if (!path.startsWith("/api/") || path.startsWith("/api/auth/")) return false;
-  if (opts.body !== undefined && opts.body !== null && typeof opts.body !== "string") return false;
+  if (!path.startsWith("/api/") || path.startsWith("/api/auth/")) {
+    return false;
+  }
+  if (opts.body !== undefined && opts.body !== null && typeof opts.body !== "string") {
+    return false;
+  }
   const headers = new Headers(opts.headers);
   const type = headers.get("Content-Type");
-  if (type !== null && !type.includes("json")) return false;
-  if (opts.signal) return false;
+  if (type !== null && !type.includes("json")) {
+    return false;
+  }
+  if (opts.signal) {
+    return false;
+  }
   return liveConnection("control").getStatus() === "open";
 }
 
 async function tryOverLiveConnection(path: string, opts: RequestInit): Promise<LiveResponse | undefined> {
-  if (!liveEligible(path, opts)) return undefined;
+  if (!liveEligible(path, opts)) {
+    return undefined;
+  }
   const url = new URL(path, location.origin);
   const query = url.search ? Object.fromEntries(url.searchParams) : undefined;
   let body: unknown;
@@ -45,20 +57,26 @@ async function tryOverLiveConnection(path: string, opts: RequestInit): Promise<L
   } catch (err) {
     // Refused before it ran, or a read that can simply be asked again: fall back to HTTP. A write
     // whose fate is unknown must not be sent twice.
-    if (err instanceof LiveRequestError && (err.notSent || method === "GET")) return undefined;
+    if (err instanceof LiveRequestError && (err.notSent || method === "GET")) {
+      return undefined;
+    }
     throw new ApiError(err instanceof Error ? err.message : String(err), 0);
   }
 }
 
 /** A failed response as an ApiError, from its body (null: none, or not JSON); a 401 also signs the browser out (the token is no longer good). */
 function failure(status: number, body: unknown, fallback = ""): ApiError {
-  if (status === 401) clearToken();
+  if (status === 401) {
+    clearToken();
+  }
   const message = errorMessage(body) || fallback;
   return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, errorReasons(body), errorCode(body), body ?? null);
 }
 
 function handleResponse<T>(status: number, body: unknown): T {
-  if (status < 200 || status >= 300) throw failure(status, body);
+  if (status < 200 || status >= 300) {
+    throw failure(status, body);
+  }
   return (status === 204 ? undefined : body) as T;
 }
 

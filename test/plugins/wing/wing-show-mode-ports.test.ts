@@ -36,8 +36,12 @@ function outcome(base: WingConfig, port: Partial<WingConfig>): "saved" | { gate:
     assertConfigChangeAllowed({ previous: base, next: { ...base, ...port } }, sources);
     return "saved";
   } catch (err) {
-    if (err instanceof WingSyncShowModeGateError) return { gate: "sync", reasons: err.reasons };
-    if (err instanceof WingBridgeShowModeGateError) return { gate: "bridge", reasons: err.reasons };
+    if (err instanceof WingSyncShowModeGateError) {
+      return { gate: "sync", reasons: err.reasons };
+    }
+    if (err instanceof WingBridgeShowModeGateError) {
+      return { gate: "bridge", reasons: err.reasons };
+    }
     throw err;
   }
 }

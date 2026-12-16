@@ -42,10 +42,14 @@ export function OwnerScoped({ children }: { children: ReactNode }): JSX.Element 
   // nothing there), then its close() gives the focus back to the control that asked, gone by then.
   const first = useRef(generation);
   useEffect(() => {
-    if (generation === first.current) return;
+    if (generation === first.current) {
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (active !== null && active !== document.body) return;
+      if (active !== null && active !== document.body) {
+        return;
+      }
       // The notice only when it tells of this change: one left from a change before (not read yet,
       // kept until dismissed) has nothing new to say, and the focus is not taken to it.
       const notice = draftsDropped()?.generation === generation ? document.querySelector<HTMLElement>(".drafts-dropped") : null;

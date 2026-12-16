@@ -47,7 +47,9 @@ class OldLive {
 
   /** setLive, first lines: a tap while the loop runs. (When idle, the tap starts the loop: see stepOn / stepOff.) */
   tap(enabled: boolean, saving: boolean): void {
-    if (!this.busy) throw new Error("a tap on an idle switch starts the loop, it is not a queued tap");
+    if (!this.busy) {
+      throw new Error("a tap on an idle switch starts the loop, it is not a queued tap");
+    }
     if (this.inFlight === "off") {
       this.onQueuedRef = enabled;
       this.onQueued = enabled;
@@ -62,7 +64,9 @@ class OldLive {
   stepOn(saving: boolean): void {
     this.busy = true;
     this.inFlight = "on";
-    if (saving) this.onWait = true;
+    if (saving) {
+      this.onWait = true;
+    }
   }
 
   /** turnOn: `await savingRef.current; setOnWait(false);` */
@@ -274,7 +278,9 @@ const isTurningOn = (r: RequestView): boolean => r.isPending && r.variables?.con
 
 /** A cheap assertion for the hot loop (chai is too slow for millions of checks); `message` is built only on failure. */
 function check(condition: boolean, message: () => string): void {
-  if (!condition) throw new Error(message());
+  if (!condition) {
+    throw new Error(message());
+  }
 }
 
 /** Every read the render makes, on the oracle and on the reducer's state, must agree. */
@@ -366,7 +372,9 @@ describe("live toggle: the reducer equals the oracle on every reachable sequence
   let events = 0;
 
   function explore(o: OldLive, state: LiveToggleState, phase: Phase, next: Step | null, trail: string[]): void {
-    if (trail.length >= MAX_LENGTH) return;
+    if (trail.length >= MAX_LENGTH) {
+      return;
+    }
     for (const { move, to } of movesFrom(phase, next)) {
       const o2 = o.clone();
       const path = [...trail, move.label];
@@ -374,12 +382,16 @@ describe("live toggle: the reducer equals the oracle on every reachable sequence
       // What runs next is read on the state as it is when the step settles, before the settle event.
       const expectedNext = move.settled ? queuedLiveStep(state, move.settled) : undefined;
       const oldNext = move.old(o2);
-      if (move.settled) check(expectedNext === oldNext, () => `queuedLiveStep after ${where()}: ${String(expectedNext)} vs ${String(oldNext)}`);
+      if (move.settled) {
+        check(expectedNext === oldNext, () => `queuedLiveStep after ${where()}: ${String(expectedNext)} vs ${String(oldNext)}`);
+      }
       const state2 = reduceLiveToggle(state, move.event);
       check(sameState(state2, project(o2)), () => `state after ${where()}: ${JSON.stringify(state2)} vs ${JSON.stringify(project(o2))}`);
       expectSameReads(o2, state2, where());
       // The gate: true for the whole sequence (the one moment it is not is the synchronous gap after off-settled).
-      if (to !== "off-settled") check((state2.running !== null) === o2.busy, () => `gate after ${where()}`);
+      if (to !== "off-settled") {
+        check((state2.running !== null) === o2.busy, () => `gate after ${where()}`);
+      }
       // Two refs and two state flags were one value each.
       check(o2.offQueuedRef === o2.offQueued && o2.onQueuedRef === o2.onQueued, () => `refs and state apart after ${where()}`);
       sequences += 1;
@@ -501,21 +513,27 @@ describe("live toggle: scenarios", () => {
 
   it("the gate stays up across a whole sequence, including the dialog (display not busy)", () => {
     const states = run(stepOf("on"), { type: "save-awaited" });
-    for (const state of states) expect(state.running).to.equal("on");
+    for (const state of states) {
+      expect(state.running).to.equal("on");
+    }
     expect(liveBusy(last(states), false)).to.equal(false);
     expect(liveBusy(last(states), true)).to.equal(true); // the request itself in flight
   });
 
   it("finished from every one of the 48 states gives LIVE_IDLE", () => {
     let count = 0;
-    for (const running of [null, "on", "off"] as const)
-      for (const onWaitsForSave of BOOLS)
-        for (const offWanted of BOOLS)
-          for (const offAfterSave of BOOLS)
+    for (const running of [null, "on", "off"] as const) {
+      for (const onWaitsForSave of BOOLS) {
+        for (const offWanted of BOOLS) {
+          for (const offAfterSave of BOOLS) {
             for (const onQueued of BOOLS) {
               count += 1;
               expect(reduceLiveToggle({ running, onWaitsForSave, offWanted, offAfterSave, onQueued }, { type: "finished" })).to.equal(LIVE_IDLE);
             }
+          }
+        }
+      }
+    }
     expect(count).to.equal(48);
     expect(Object.isFrozen(LIVE_IDLE)).to.equal(true);
   });
@@ -547,7 +565,9 @@ describe("live toggle: precedence of what the switch shows and says", () => {
   it("liveBusy: any queued thing or a request in flight", () => {
     expect(liveBusy(base, false)).to.equal(false);
     expect(liveBusy(base, true)).to.equal(true);
-    for (const key of ["offWanted", "onWaitsForSave", "onQueued"] as const) expect(liveBusy({ ...base, [key]: true }, false), key).to.equal(true);
+    for (const key of ["offWanted", "onWaitsForSave", "onQueued"] as const) {
+      expect(liveBusy({ ...base, [key]: true }, false), key).to.equal(true);
+    }
     // offAfterSave alone, or the running step alone, is not "busy" for the display
     expect(liveBusy({ ...base, offAfterSave: true }, false)).to.equal(false);
     expect(liveBusy({ ...base, running: "on" }, false)).to.equal(false);

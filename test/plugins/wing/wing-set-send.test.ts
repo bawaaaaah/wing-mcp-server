@@ -50,7 +50,9 @@ function baseConfig(overrides: Partial<WingConfig> = {}): WingConfig {
 function defineTapSend(mock: WingMockServer, base: string, opts: { withPon?: boolean; plink?: number; pan?: number } = {}): void {
   mock.defineLeaf(`${base}/on`, "i", 0);
   mock.defineLeaf(`${base}/lvl`, "f", -144);
-  if (opts.withPon !== false) mock.defineLeaf(`${base}/pon`, "i", 0);
+  if (opts.withPon !== false) {
+    mock.defineLeaf(`${base}/pon`, "i", 0);
+  }
   mock.defineLeaf(`${base}/mode`, "s", "POST");
   mock.defineLeaf(`${base}/plink`, "i", opts.plink ?? 0);
   mock.defineLeaf(`${base}/pan`, "f", opts.pan ?? 0);

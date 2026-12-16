@@ -120,7 +120,9 @@ describe("wing-native-codec", () => {
       const whole = decodeNativeTokens(stream).map(describeNativeToken);
       const tokenizer = new NativeTokenizer();
       const oneByOne: NativeToken[] = [];
-      for (const byte of stream) tokenizer.feedByte(byte, (t) => oneByOne.push(t));
+      for (const byte of stream) {
+        tokenizer.feedByte(byte, (t) => oneByOne.push(t));
+      }
       expect(oneByOne.map(describeNativeToken)).to.deep.equal(whole);
       expect(tokenizer.pendingLength).to.equal(0);
     });
@@ -140,7 +142,9 @@ describe("wing-native-codec", () => {
         defRecord({ parent: 0x11111111, id: 0x22222222, index: 4, name: "trim", longName: "Trim", flags: 0x0211, extra: [...f32(-18), ...f32(18), ...i32(73)] }),
       );
       expect(token.kind).to.equal("def");
-      if (token.kind !== "def") return;
+      if (token.kind !== "def") {
+        return;
+      }
       expect(token.def).to.deep.include({
         parent: 0x11111111,
         id: 0x22222222,
@@ -193,7 +197,9 @@ describe("wing-native-codec", () => {
         { parent: 2, id: 7, index: 6, name: "name", longName: "Name", type: "string" as const, unit: "", maxLength: 16, readOnly: true },
       ];
       const decoded = decodeNativeTokens(Buffer.concat(defs.map(encodeNodeDef))).map((t) => {
-        if (t.kind !== "def" || !t.def) throw new Error(`not a parsed definition: ${describeNativeToken(t)}`);
+        if (t.kind !== "def" || !t.def) {
+          throw new Error(`not a parsed definition: ${describeNativeToken(t)}`);
+        }
         const rest: Partial<typeof t.def> = { ...t.def };
         delete rest.flags;
         return rest;

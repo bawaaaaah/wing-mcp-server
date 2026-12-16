@@ -44,7 +44,9 @@ describe("WING tool annotations", () => {
 
   const find = (name: string): ListedTool => {
     const tool = tools.find((t) => t.name === name);
-    if (!tool) throw new Error(`no such tool: ${name}`);
+    if (!tool) {
+      throw new Error(`no such tool: ${name}`);
+    }
     return tool;
   };
 

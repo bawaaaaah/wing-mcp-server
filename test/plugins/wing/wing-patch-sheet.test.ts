@@ -675,7 +675,9 @@ describe("generatePatchSheet — one sheet at a time", () => {
     expect(second).to.equal(first);
     const other = generatePatchSheet(ctx, { render: "visual" });
     expect(other).to.not.equal(first);
-    for (const p of [first, second, other]) await p.then(() => expect.fail("the map has two boxes called DL8"), (e: Error) => expect(e.message).to.contain("cannot be drawn"));
+    for (const p of [first, second, other]) {
+      await p.then(() => expect.fail("the map has two boxes called DL8"), (e: Error) => expect(e.message).to.contain("cannot be drawn"));
+    }
   });
 
   it("frees the slot once the run has ended", async () => {

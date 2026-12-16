@@ -195,7 +195,9 @@ const CARD_GROUPS = new Set(["CRD", "MOD"]);
 export function findDeviceSpec(device: string, model: string | undefined, rangeLength: number, group?: string): DeviceSpec {
   // The model decides; the name only when the model matches nothing (a "DL8-1" set to a DL16 is a DL16).
   const known = (model ? DEVICE_CATALOG.find((d) => d.match.test(model)) : undefined) ?? DEVICE_CATALOG.find((d) => d.match.test(device));
-  if (known) return known;
+  if (known) {
+    return known;
+  }
   return genericSpec(device, model, rangeLength, group && CARD_GROUPS.has(group) ? "card" : "generic");
 }
 
@@ -213,9 +215,15 @@ export function resolveFeed(
 ): { group: string; range: [number, number] } {
   // Without an explicit group the tracks are the host's own: a DN4816U on StageConnect plays SC 1-16.
   const hostGroup = host?.group ?? group;
-  if (box.feed) return { group: box.feed.group ?? hostGroup, range: box.feed.range };
-  if (host && P16_HOSTS_33_48.has(host.spec.id)) return { group: hostGroup, range: [33, 48] };
-  if (host) return { group: hostGroup, range: [host.range[0], Math.min(host.range[1], host.range[0] + 15)] };
+  if (box.feed) {
+    return { group: box.feed.group ?? hostGroup, range: box.feed.range };
+  }
+  if (host && P16_HOSTS_33_48.has(host.spec.id)) {
+    return { group: hostGroup, range: [33, 48] };
+  }
+  if (host) {
+    return { group: hostGroup, range: [host.range[0], Math.min(host.range[1], host.range[0] + 15)] };
+  }
   return { group, range: box.range };
 }
 

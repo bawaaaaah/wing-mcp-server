@@ -129,7 +129,9 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
      * showed until the first push replaced it. Read the shadows for the linked strips only.
      */
     async function withShownIdentity(base: string, strip: ChannelStrip | null): Promise<ChannelStrip | null> {
-      if (!strip?.srcAuto) return strip;
+      if (!strip?.srcAuto) {
+        return strip;
+      }
       const shown = await Promise.all(
         LINKED_IDENTITY_LEAVES.map((leaf) =>
           reads.run(() => ctx.client.get(`${base}/$${leaf}`)).then(
@@ -239,7 +241,9 @@ export function registerMixerRoutes(router: Router, ctx: WingPluginContext): voi
     ]);
 
     const result = await reads.within(loadAll);
-    if (result === "timeout") return "timeout";
+    if (result === "timeout") {
+      return "timeout";
+    }
     const [bus, mtx, main] = result;
     return {
       bus: bus.filter((s): s is BusMtxSendState => s !== null),

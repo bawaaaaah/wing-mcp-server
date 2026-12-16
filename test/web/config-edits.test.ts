@@ -236,7 +236,9 @@ describe("Config tab: a Save refused with 409", () => {
     const draft: ConfigDraft = { host: { value: "10.0.0.9", base: "10.0.0.1" } };
     expect(configConflicts(draft, { ...saved, ...refusedSettingValues(body) })).to.deep.equal([{ key: "host", base: "10.0.0.1", current: "10.0.0.5", mine: "10.0.0.9" }]);
     // Nothing usable: nothing to list.
-    for (const odd of [null, "x", {}, { conflicts: "x" }, { conflicts: [{ path: ["sync", "enabled"], actual: 1 }, { path: [] }, 3] }]) expect(refusedSettingValues(odd)).to.deep.equal({});
+    for (const odd of [null, "x", {}, { conflicts: "x" }, { conflicts: [{ path: ["sync", "enabled"], actual: 1 }, { path: [] }, 3] }]) {
+      expect(refusedSettingValues(odd)).to.deep.equal({});
+    }
   });
 
   it("shows the error whenever no conflict is listed", () => {
@@ -269,7 +271,9 @@ describe("Config tab: Save in show mode", () => {
     const answer = await patchConfirmingShowMode(edits, {
       patch: async (e, confirm) => {
         sent.push([e, confirm]);
-        if (!confirm) throw refusal;
+        if (!confirm) {
+          throw refusal;
+        }
         return { ...saved0, host: "10.0.0.9" };
       },
       ask: async (question) => (asked.push(question), true),
@@ -308,7 +312,9 @@ describe("Config tab: one rule for \"unchanged\", page and server", () => {
       [true, "true"],
       [2223, "2223"],
     ];
-    for (const [a, b] of cases) expect(sameSetting(a, b), `${String(a)} / ${String(b)}`).to.equal(sameSettingValue(a, b));
+    for (const [a, b] of cases) {
+      expect(sameSetting(a, b), `${String(a)} / ${String(b)}`).to.equal(sameSettingValue(a, b));
+    }
     expect(sameSettingValue(-0, 0)).to.equal(true);
   });
 });
@@ -318,7 +324,9 @@ describe("Config tab: Save", () => {
 
   const savedOver = (config: Record<string, unknown>, edits: readonly ConfigPatchEdit[]) => {
     const next = { ...config };
-    for (const edit of edits) next[edit.path[0] as string] = edit.value ?? 2223;
+    for (const edit of edits) {
+      next[edit.path[0] as string] = edit.value ?? 2223;
+    }
     return next;
   };
 
@@ -434,7 +442,9 @@ describe("Config tab: what the bar and the show-mode question say", () => {
   it("puts only a 422 under the fields: a 400, a 502, a 500 or a network error is said as it is", () => {
     const error = (httpStatus: number | undefined) => ({ state: "error" as const, message: "host: the console did not answer", conflict: false, ...(httpStatus === undefined ? {} : { httpStatus }) });
     expect(configSaveFieldProblems(error(422), 0, FIELDS, label)).to.deep.equal({ text: "Console IP address: The console did not answer", byField: { host: "The console did not answer" } });
-    for (const httpStatus of [502, 500, 503, 403, undefined]) expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
+    for (const httpStatus of [502, 500, 503, 403, undefined]) {
+      expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
+    }
     expect(configSaveFieldProblems({ ...error(409), conflict: true }, 1, FIELDS, label)).to.equal(null);
     expect(configSaveFieldProblems({ state: "saved" }, 0, FIELDS, label)).to.equal(null);
   });

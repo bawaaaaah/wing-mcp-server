@@ -15,7 +15,9 @@ import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -62,7 +64,9 @@ function routing(opts: { safeOn?: NativeConsoleId[] } = {}) {
     policyFor: (client, console) => {
       state.policyAsked.push({ address: client.address, console });
       const route = routeOf(client);
-      if (route.kind !== "routed" || route.console !== console) return null;
+      if (route.kind !== "routed" || route.console !== console) {
+        return null;
+      }
       return policy(state.safeOn.has(console));
     },
     walkTargets: (console) => (state.safeOn.has(console) ? ["/ch/1/**"] : []),
@@ -104,12 +108,16 @@ describe("WingNativeProxy with two consoles (tablets routed to A or B)", () => {
   async function tablet(from: "127.0.0.1" | "127.0.0.2", expectRouted = true): Promise<NativeTestClient> {
     const c = await new NativeTestClient().connect(proxy.port, "127.0.0.1", from);
     clients.push(c);
-    if (expectRouted) await waitFor(() => proxy.getStatus().sessions.some((s) => s.address.startsWith(from) && s.console !== null), 2000, `${from} routed`);
+    if (expectRouted) {
+      await waitFor(() => proxy.getStatus().sessions.some((s) => s.address.startsWith(from) && s.console !== null), 2000, `${from} routed`);
+    }
     return c;
   }
 
   afterEach(async () => {
-    for (const c of clients.splice(0)) c.close();
+    for (const c of clients.splice(0)) {
+      c.close();
+    }
     await proxy?.stop();
     await mockA?.stop();
     await mockB?.stop();

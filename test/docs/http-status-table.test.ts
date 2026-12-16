@@ -20,7 +20,9 @@ import {
 
 function zodError(): z.ZodError {
   const parsed = z.object({ port: z.number() }).safeParse({ port: "x" });
-  if (parsed.success) throw new Error("expected a refusal");
+  if (parsed.success) {
+    throw new Error("expected a refusal");
+  }
   return parsed.error;
 }
 
@@ -30,7 +32,9 @@ function statusTable(): Map<number, string> {
   const rows = new Map<number, string>();
   for (const line of section.split("\n")) {
     const match = /^\| (\d{3}) \| (.*) \|$/.exec(line);
-    if (match) rows.set(Number(match[1]), match[2] as string);
+    if (match) {
+      rows.set(Number(match[1]), match[2] as string);
+    }
   }
   return rows;
 }
@@ -74,7 +78,9 @@ describe("docs/configuration.md: the HTTP status table matches the routes", () =
       zodError(),
     ];
     expect(errors.map((err) => statusOf(err))).to.deep.equal([400, 422, 403, 502, 502, 502, 503, 500, 403, 422]);
-    for (const err of errors) expect(table.has(statusOf(err)), String(statusOf(err))).to.equal(true);
+    for (const err of errors) {
+      expect(table.has(statusOf(err)), String(statusOf(err))).to.equal(true);
+    }
   });
 
   it("otherStatus 500 (PUT .../sync/config) turns only a WingError of no other kind into a 500", () => {

@@ -31,7 +31,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 /** `err` and, for an AggregateError (a dual-stack connect: one error per address tried), the errors it holds. */
 function errorAndCauses(err: unknown): Record<string, unknown>[] {
-  if (!isRecord(err)) return [];
+  if (!isRecord(err)) {
+    return [];
+  }
   const inner = Array.isArray(err.errors) ? err.errors.filter(isRecord) : [];
   return [err, ...inner];
 }
@@ -41,7 +43,11 @@ function errorAndCauses(err: unknown): Record<string, unknown>[] {
  * AggregateError holds (a dual-stack connect sets one on each address tried). Null when none.
  */
 export function errnoCode(err: unknown): string | null {
-  for (const e of errorAndCauses(err)) if (typeof e.code === "string") return e.code;
+  for (const e of errorAndCauses(err)) {
+    if (typeof e.code === "string") {
+      return e.code;
+    }
+  }
   return null;
 }
 
@@ -51,7 +57,9 @@ export function errnoCode(err: unknown): string | null {
  * a dual-stack connect's AggregateError carries a code but its syscalls are on the errors inside.
  */
 export function isNetworkError(err: unknown): err is Error {
-  if (!(err instanceof Error)) return false;
+  if (!(err instanceof Error)) {
+    return false;
+  }
   const all = errorAndCauses(err);
   return all.some((e) => typeof e.syscall === "string") && all.some((e) => typeof e.code === "string" && NETWORK_ERROR_CODES.has(e.code));
 }
@@ -76,12 +84,24 @@ export interface ErrorStatus {
  * generic message for anything else (`internal`: logged, never shown).
  */
 export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatus {
-  if (err instanceof WingConfirmRequiredError) return { status: 403, message: err.message, reasons: err.reasons, internal: false };
-  if (err instanceof WingShowModeGateError) return { status: 403, message: err.message, internal: false };
-  if (err instanceof z.ZodError) return { status: 422, message: formatZodIssues(err.issues, "config"), internal: false };
-  if (err instanceof WingPluginStoppingError) return { status: 503, message: err.message, internal: false };
-  if (isNetworkError(err)) return { status: 502, message: err.message, internal: false };
-  if (!(err instanceof WingError)) return { status: 500, message: INTERNAL_ERROR_MESSAGE, internal: true };
+  if (err instanceof WingConfirmRequiredError) {
+    return { status: 403, message: err.message, reasons: err.reasons, internal: false };
+  }
+  if (err instanceof WingShowModeGateError) {
+    return { status: 403, message: err.message, internal: false };
+  }
+  if (err instanceof z.ZodError) {
+    return { status: 422, message: formatZodIssues(err.issues, "config"), internal: false };
+  }
+  if (err instanceof WingPluginStoppingError) {
+    return { status: 503, message: err.message, internal: false };
+  }
+  if (isNetworkError(err)) {
+    return { status: 502, message: err.message, internal: false };
+  }
+  if (!(err instanceof WingError)) {
+    return { status: 500, message: INTERNAL_ERROR_MESSAGE, internal: true };
+  }
   const status = err instanceof WingRequestError ? 400 : err instanceof WingValueError ? 422 : otherStatus;
   return { status, message: errorMessage(err), ...(err.code === undefined ? {} : { code: err.code }), internal: false };
 }

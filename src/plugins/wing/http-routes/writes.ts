@@ -119,9 +119,15 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     const dca: Record<string, { type: string; index: number }[]> = {};
     const mutegroups: Record<string, { type: string; index: number }[]> = {};
     for (const entry of result) {
-      if (!entry) continue;
-      for (const n of entry.groups.dca) (dca[n] ??= []).push({ type: entry.type, index: entry.index });
-      for (const n of entry.groups.mutegroups) (mutegroups[n] ??= []).push({ type: entry.type, index: entry.index });
+      if (!entry) {
+        continue;
+      }
+      for (const n of entry.groups.dca) {
+        (dca[n] ??= []).push({ type: entry.type, index: entry.index });
+      }
+      for (const n of entry.groups.mutegroups) {
+        (mutegroups[n] ??= []).push({ type: entry.type, index: entry.index });
+      }
     }
     res.json({ dca, mutegroups });
   });
@@ -213,7 +219,9 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
    * schema parses the body here too) — see wing-fade.ts for the actual ramp logic. */
   router.post("/fade", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(fadeShape, req, res);
-    if (body === null) return;
+    if (body === null) {
+      return;
+    }
     try {
       const result = await startFade(ctx, body);
       res.json({ status: "started", ...result });

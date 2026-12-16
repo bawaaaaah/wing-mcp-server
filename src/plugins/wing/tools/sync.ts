@@ -20,7 +20,9 @@ const DIRECTION_HELP =
   '"toSlave" = master -> slave (default), "toMaster" = slave -> master, "both" = either way (a key moved on both consoles at once: the master wins).';
 
 function describeConfig(sync: WingSyncConfig | null): string {
-  if (!sync) return "Sync is not configured (off).";
+  if (!sync) {
+    return "Sync is not configured (off).";
+  }
   const lines = [
     `Sync ${sync.enabled ? "ON" : "off"}: master console ${sync.master}, peer ${sync.peerHost || "(no host)"}:${sync.peerOscPort}`,
     `Global: direction ${sync.direction}, scopes [${sync.scopes.join(", ")}], syncAll ${sync.syncAll}`,
@@ -56,20 +58,30 @@ function describeStatus(st: WingSyncStatus): string {
     `${c.pushesBack ? "pushes back" : "not seen to push back"}${c.silent ? ", left a write unanswered" : ""}` +
     `${c.lastEchoLagMs === null ? "" : `, last echo ${c.lastEchoLagMs} ms ${c.lastEchoBeforeAck ? "after send, before the ack" : "after the ack"}`}`;
   lines.push(`Echo: A ${echo(st.consoles.A)}; B ${echo(st.consoles.B)}`);
-  if (st.configIssue) lines.push(`Settings issue: ${st.configIssue}`);
+  if (st.configIssue) {
+    lines.push(`Settings issue: ${st.configIssue}`);
+  }
   if (st.offNotSaved) {
     lines.push(
       `OFF not saved (${st.offNotSaved}): sync is off, but the saved settings still say on (a restart would turn it back on). ` +
         "The server keeps trying to save it; call wing_sync_configure with enabled: false again to try now.",
     );
   }
-  if (st.configWarning) lines.push(`Settings warning: ${st.configWarning}`);
-  if (st.lastError) lines.push(`Last error: ${st.lastError.message}${st.lastError.repeated ? ` (+${st.lastError.repeated} more)` : ""}`);
-  for (const p of st.pausedKeys) lines.push(`Loop breaker: ${p.strip} ${p.key} paused until ${p.until}`);
+  if (st.configWarning) {
+    lines.push(`Settings warning: ${st.configWarning}`);
+  }
+  if (st.lastError) {
+    lines.push(`Last error: ${st.lastError.message}${st.lastError.repeated ? ` (+${st.lastError.repeated} more)` : ""}`);
+  }
+  for (const p of st.pausedKeys) {
+    lines.push(`Loop breaker: ${p.strip} ${p.key} paused until ${p.until}`);
+  }
   for (const s of st.strips) {
     const cmp = s.outOfSync === undefined ? "" : `, ${s.inSync} in sync / ${s.outOfSync} differ`;
     lines.push(`  ${s.kind} ${s.a} <-> ${s.b}: ${s.direction} [${s.scopes.join(", ")}]${cmp}${s.error ? ` ERROR ${s.error}` : ""}`);
-    for (const k of (s.differing ?? []).slice(0, 10)) lines.push(`    differs: ${k}`);
+    for (const k of (s.differing ?? []).slice(0, 10)) {
+      lines.push(`    differs: ${k}`);
+    }
   }
   return lines.join("\n");
 }
@@ -78,8 +90,12 @@ function describeReport(r: WingSyncReport): string {
   const lines = [`${r.dryRun ? "Dry run: " : ""}${r.totalChanged} key(s) ${r.dryRun ? "would change" : "written"}${r.ok ? "" : " — with errors"}`];
   for (const s of r.strips) {
     lines.push(`${s.kind} ${s.a} -> ${s.kind} ${s.b} (${s.edge ?? "no edge"}): ${s.status}, ${s.changed.length} key(s)${s.error ? ` — ${s.error}` : ""}`);
-    for (const k of s.changed.slice(0, 20)) lines.push(`  ${k.key}: ${JSON.stringify(k.current)} -> ${JSON.stringify(k.next)}`);
-    if (s.changed.length > 20) lines.push(`  … ${s.changed.length - 20} more (see structuredContent)`);
+    for (const k of s.changed.slice(0, 20)) {
+      lines.push(`  ${k.key}: ${JSON.stringify(k.current)} -> ${JSON.stringify(k.next)}`);
+    }
+    if (s.changed.length > 20) {
+      lines.push(`  … ${s.changed.length - 20} more (see structuredContent)`);
+    }
   }
   return lines.join("\n");
 }

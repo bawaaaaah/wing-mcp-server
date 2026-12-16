@@ -15,7 +15,9 @@ class FakePeer implements PeerLinkClient {
     private readonly read: () => Promise<unknown> = async () => "WING",
   ) {}
   async connect(): Promise<void> {
-    if (this.connectError) throw this.connectError;
+    if (this.connectError) {
+      throw this.connectError;
+    }
   }
   async close(): Promise<void> {
     this.closed = true;
@@ -61,7 +63,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: not met within ${timeoutMs}ms`);
+    }
     await sleep(5);
   }
 }
@@ -128,7 +132,9 @@ describe("PeerConsoleLink", () => {
     const { link, sync } = linkOf(20);
     let fail = false;
     const peer = new FakePeer("b1", null, async () => {
-      if (fail) throw new Error("timeout");
+      if (fail) {
+        throw new Error("timeout");
+      }
       return "WING";
     });
     await link.follow("10.0.0.2:2223", () => peer, true);

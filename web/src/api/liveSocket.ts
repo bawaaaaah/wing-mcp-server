@@ -109,7 +109,9 @@ class LiveConnection {
     return () => {
       state.subscribers.delete(subscriber);
       this.queueFlush();
-      if (this.subscriberCount() === 0) this.scheduleIdleClose();
+      if (this.subscriberCount() === 0) {
+        this.scheduleIdleClose();
+      }
     };
   }
 
@@ -122,10 +124,14 @@ class LiveConnection {
     this.ensureOpen();
     let released = false;
     return () => {
-      if (released) return;
+      if (released) {
+        return;
+      }
       released = true;
       this.holds -= 1;
-      if (this.subscriberCount() === 0) this.scheduleIdleClose();
+      if (this.subscriberCount() === 0) {
+        this.scheduleIdleClose();
+      }
     };
   }
 
@@ -146,19 +152,28 @@ class LiveConnection {
       }, REQUEST_TIMEOUT_MS);
       this.pending.set(id, { resolve, reject, timer });
       const message: WireMessage = { t: "req", id, method, path };
-      if (query) message.query = query;
-      if (body !== undefined) message.body = body;
+      if (query) {
+        message.query = query;
+      }
+      if (body !== undefined) {
+        message.body = body;
+      }
       this.send(message);
     });
   }
 
   private settle(id: unknown, outcome: { response: LiveResponse } | { error: LiveRequestError }): boolean {
     const pending = typeof id === "number" ? this.pending.get(id) : undefined;
-    if (!pending) return false;
+    if (!pending) {
+      return false;
+    }
     this.pending.delete(id as number);
     clearTimeout(pending.timer);
-    if ("response" in outcome) pending.resolve(outcome.response);
-    else pending.reject(outcome.error);
+    if ("response" in outcome) {
+      pending.resolve(outcome.response);
+    } else {
+      pending.reject(outcome.error);
+    }
     return true;
   }
 
@@ -173,13 +188,17 @@ class LiveConnection {
 
   private subscriberCount(): number {
     let count = this.holds;
-    for (const state of this.topics.values()) count += state.subscribers.size;
+    for (const state of this.topics.values()) {
+      count += state.subscribers.size;
+    }
     return count;
   }
 
   /** Many components mount in the same tick (a strip row, a meter grid): send one `sub` for all. */
   private queueFlush(): void {
-    if (this.flushQueued) return;
+    if (this.flushQueued) {
+      return;
+    }
     this.flushQueued = true;
     queueMicrotask(() => {
       this.flushQueued = false;
@@ -188,25 +207,35 @@ class LiveConnection {
   }
 
   private flush(): void {
-    if (this.status !== "open") return;
+    if (this.status !== "open") {
+      return;
+    }
     for (const [topic, state] of this.topics) {
       if (state.subscribers.size === 0) {
-        if (state.sentParams !== undefined) this.send({ t: "unsub", id: this.nextId++, topic });
+        if (state.sentParams !== undefined) {
+          this.send({ t: "unsub", id: this.nextId++, topic });
+        }
         this.topics.delete(topic);
         continue;
       }
       const params = state.merge ? state.merge([...state.subscribers].map((s) => s.params)) : undefined;
       const serialized = JSON.stringify(params ?? null);
-      if (serialized === state.sentParams) continue;
+      if (serialized === state.sentParams) {
+        continue;
+      }
       state.sentParams = serialized;
       this.send(params === undefined ? { t: "sub", id: this.nextId++, topic } : { t: "sub", id: this.nextId++, topic, params });
     }
   }
 
   private setStatus(status: LiveStatus): void {
-    if (this.status === status) return;
+    if (this.status === status) {
+      return;
+    }
     this.status = status;
-    for (const listener of this.statusListeners) listener(status);
+    for (const listener of this.statusListeners) {
+      listener(status);
+    }
   }
 
   private ensureOpen(): void {
@@ -214,22 +243,30 @@ class LiveConnection {
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;
     }
-    if (this.status !== "idle") return;
+    if (this.status !== "idle") {
+      return;
+    }
     void this.connect();
   }
 
   private scheduleIdleClose(): void {
-    if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+    }
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
-      if (this.subscriberCount() > 0) return;
+      if (this.subscriberCount() > 0) {
+        return;
+      }
       this.shutdown();
     }, IDLE_CLOSE_MS);
   }
 
   private shutdown(): void {
     this.generation += 1;
-    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+    }
     this.retryTimer = undefined;
     const ws = this.ws;
     this.ws = undefined;
@@ -261,7 +298,9 @@ class LiveConnection {
     try {
       ({ ticket } = await apiFetch<{ ticket: string }>("/api/auth/ws-ticket", { method: "POST" }));
     } catch (err) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) {
+        return;
+      }
       if (err instanceof ApiError && err.status === 401) {
         // Signed out (apiFetch cleared the token): retrying cannot succeed. The sign-in form takes
         // over, and signing in again re-opens the connection through a fresh hold/subscribe.
@@ -273,7 +312,9 @@ class LiveConnection {
       return;
     }
     // Shut down (idle close) or superseded by another connect() while the ticket was on its way.
-    if (generation !== this.generation || this.status !== "connecting") return;
+    if (generation !== this.generation || this.status !== "connecting") {
+      return;
+    }
 
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${scheme}//${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}`;
@@ -289,7 +330,9 @@ class LiveConnection {
     this.ws = ws;
 
     ws.onmessage = (event: MessageEvent) => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws) {
+        return;
+      }
       let decoded: unknown;
       try {
         decoded = decode(new Uint8Array(event.data as ArrayBuffer));
@@ -305,10 +348,14 @@ class LiveConnection {
       this.onMessage(message);
     };
     ws.onclose = () => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws) {
+        return;
+      }
       this.ws = undefined;
       this.failPending();
-      for (const state of this.topics.values()) state.sentParams = undefined;
+      for (const state of this.topics.values()) {
+        state.sentParams = undefined;
+      }
       this.scheduleReconnect();
     };
     // Followed by onclose, which handles the retry.
@@ -323,17 +370,25 @@ class LiveConnection {
         const reopened = this.everOpened;
         this.everOpened = true;
         this.flush();
-        if (reopened) for (const listener of this.reconnectListeners) listener();
+        if (reopened) {
+          for (const listener of this.reconnectListeners) {
+            listener();
+          }
+        }
         return;
       }
       case "ack": {
         const state = this.topics.get(String(message.topic));
-        if (state && message.data !== undefined) state.ack = message.data;
+        if (state && message.data !== undefined) {
+          state.ack = message.data;
+        }
         return;
       }
       case "evt": {
         const state = this.topics.get(String(message.topic));
-        if (!state) return;
+        if (!state) {
+          return;
+        }
         for (const subscriber of state.subscribers) {
           try {
             subscriber.onEvent(message.data, state.ack);
@@ -367,7 +422,9 @@ class LiveConnection {
   }
 
   private send(message: WireMessage): void {
-    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      return;
+    }
     this.ws.send(encode(message));
   }
 }

@@ -30,13 +30,18 @@ describe("resolveSecurityConfig", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-security-"));
     filePath = path.join(dir, "config.json");
     saved = Object.fromEntries(SECURITY_ENV_VARS.map((name) => [name, process.env[name]]));
-    for (const name of SECURITY_ENV_VARS) delete process.env[name];
+    for (const name of SECURITY_ENV_VARS) {
+      delete process.env[name];
+    }
   });
 
   afterEach(() => {
     for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -130,11 +135,15 @@ describe("createRateLimit", () => {
         return this;
       },
       finish() {
-        for (const listener of listeners) listener();
+        for (const listener of listeners) {
+          listener();
+        }
       },
     };
     handler({ ip: "203.0.113.1", socket: {} } as unknown as Request, res as unknown as Response, () => undefined);
-    if (!blocked) res.finish();
+    if (!blocked) {
+      res.finish();
+    }
     return { blocked, res: res as unknown as FakeRes };
   }
 

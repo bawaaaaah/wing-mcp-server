@@ -40,13 +40,17 @@ export function throttleMerge<T>(
 
   return (value: T) => {
     pending.push(value);
-    if (timer) return;
+    if (timer) {
+      return;
+    }
     const wait = lastEmitAt + intervalMs - now();
     if (wait <= 0) {
       flush();
       return;
     }
     timer = setTimeout(flush, wait);
-    if (typeof timer.unref === "function") timer.unref();
+    if (typeof timer.unref === "function") {
+      timer.unref();
+    }
   };
 }

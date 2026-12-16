@@ -79,7 +79,9 @@ describe("wing-bridge-identity", () => {
       ["Mozilla/5.0 (Linux; Android 14; (x) Build/AP2A)", null],
       ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", "iPhone"],
     ];
-    for (const [ua, model] of cases) expect(parseDeviceModel(ua), ua).to.equal(model);
+    for (const [ua, model] of cases) {
+      expect(parseDeviceModel(ua), ua).to.equal(model);
+    }
   });
 
   it("normalises MAC addresses and reads them from arp output on macOS and Linux", () => {
@@ -164,7 +166,9 @@ describe("wing-bridge-identity", () => {
       },
     );
     const settleAll = async () => {
-      for (const settle of pending.splice(0)) settle();
+      for (const settle of pending.splice(0)) {
+        settle();
+      }
       await sleep(5);
     };
     const first = resolver.tryHeldLookup("10.9.0.1");
@@ -174,9 +178,13 @@ describe("wing-bridge-identity", () => {
     await sleep(5);
     expect(reads.map((read) => read.ips.length)).to.deep.equal([1]);
     // The other lanes are untouched by it: 4 lookups, and 2 more for reserved addresses.
-    for (let n = 1; n <= 4; n += 1) expect(resolver.tryLookup(`10.9.1.${n}`), `normal ${n}`).to.not.equal(null);
+    for (let n = 1; n <= 4; n += 1) {
+      expect(resolver.tryLookup(`10.9.1.${n}`), `normal ${n}`).to.not.equal(null);
+    }
     expect(resolver.tryLookup("10.9.1.5")).to.equal(null);
-    for (let n = 1; n <= 2; n += 1) expect(resolver.tryLookup(`10.9.2.${n}`, true), `reserved ${n}`).to.not.equal(null);
+    for (let n = 1; n <= 2; n += 1) {
+      expect(resolver.tryLookup(`10.9.2.${n}`, true), `reserved ${n}`).to.not.equal(null);
+    }
     expect(arpCalls).to.have.length(6);
     await settleAll();
     // The second read, 200 ms after the first, answers the 9 that waited, at once.
@@ -198,16 +206,22 @@ describe("wing-bridge-identity", () => {
       void resolver.tryHeldLookup(`10.9.3.${n}`);
       await settleAll();
     }
-    while (reads.length < 3) await settleAll();
+    while (reads.length < 3) {
+      await settleAll();
+    }
     expect(reads.slice(2).map((read) => read.ips)).to.deep.equal([["10.9.3.10", "10.9.3.11", "10.9.3.12", "10.9.3.13", "10.9.3.14", "10.9.3.15", "10.9.3.16"]]);
-    for (let i = 1; i < reads.length; i += 1) expect((reads[i] as { at: number }).at - (reads[i - 1] as { at: number }).at).to.be.at.least(TABLE_READ_INTERVAL_MS - 5);
+    for (let i = 1; i < reads.length; i += 1) {
+      expect((reads[i] as { at: number }).at - (reads[i - 1] as { at: number }).at).to.be.at.least(TABLE_READ_INTERVAL_MS - 5);
+    }
     await settleAll();
     expect(most).to.equal(1);
   });
 
   it("MacResolver: no more than 1024 addresses wait for the next table read", () => {
     const resolver = new MacResolver(async () => "", undefined, () => new Promise(() => undefined));
-    for (let n = 0; n <= 1024; n += 1) expect(resolver.tryHeldLookup(`10.8.${Math.floor(n / 256)}.${n % 256}`), String(n)).to.not.equal(null);
+    for (let n = 0; n <= 1024; n += 1) {
+      expect(resolver.tryHeldLookup(`10.8.${Math.floor(n / 256)}.${n % 256}`), String(n)).to.not.equal(null);
+    }
     expect(resolver.tryHeldLookup("10.8.9.9")).to.equal(null);
   });
 
@@ -237,7 +251,9 @@ describe("wing-bridge-identity", () => {
       const flood = (async () => {
         while (flooding) {
           const due = Math.floor(((performance.now() - started) / 1000) * rate);
-          for (; sent < due; sent += 1) void resolver.tryHeldLookup(`11.${Math.floor(sent / 65536) % 256}.${Math.floor(sent / 256) % 256}.${sent % 256}`);
+          for (; sent < due; sent += 1) {
+            void resolver.tryHeldLookup(`11.${Math.floor(sent / 65536) % 256}.${Math.floor(sent / 256) % 256}.${sent % 256}`);
+          }
           await sleep(2);
         }
       })();
@@ -261,9 +277,13 @@ describe("wing-bridge-identity", () => {
       expect(answeredAfter, "the app answered").to.not.equal(null);
       expect(answeredAfter as number).to.be.below(500);
       expect(most).to.equal(1);
-      for (let i = 1; i < reads.length; i += 1) expect((reads[i] as number) - (reads[i - 1] as number), `read ${i}`).to.be.at.least(TABLE_READ_INTERVAL_MS - 5);
+      for (let i = 1; i < reads.length; i += 1) {
+        expect((reads[i] as number) - (reads[i - 1] as number), `read ${i}`).to.be.at.least(TABLE_READ_INTERVAL_MS - 5);
+      }
       // Evenly paced: no second-long gap while newcomers wait.
-      for (let i = 1; i < reads.length; i += 1) expect((reads[i] as number) - (reads[i - 1] as number), `gap ${i}`).to.be.below(TABLE_READ_INTERVAL_MS + 150);
+      for (let i = 1; i < reads.length; i += 1) {
+        expect((reads[i] as number) - (reads[i - 1] as number), `gap ${i}`).to.be.below(TABLE_READ_INTERVAL_MS + 150);
+      }
     });
   }
 
@@ -442,7 +462,9 @@ describe("wing-bridge-identity", () => {
     Date.now = () => realNow() + skew;
     const restore = stepClock(() => step);
     try {
-      for (let i = 0; i < 10; i += 1) await resolver.tryLookup(`10.8.1.${i}`);
+      for (let i = 0; i < 10; i += 1) {
+        await resolver.tryLookup(`10.8.1.${i}`);
+      }
       expect(resolver.tryLookup("10.8.1.100"), "the second's budget spent").to.equal(null);
       skew = 3_600_000;
       expect(resolver.tryLookup("10.8.1.101"), "an hour ahead on the wall: still spent").to.equal(null);
@@ -534,7 +556,9 @@ describe("wing-bridge-identity", () => {
     releases.shift()?.();
     expect(await found).to.equal("aa:bb:cc:00:08:41");
     // 10.8.4.2 came during the first read, which found nothing for it: its own read, asked again during it.
-    while (reads.length < 2) await sleep(10);
+    while (reads.length < 2) {
+      await sleep(10);
+    }
     expect(resolver.tryHeldLookup("10.8.4.2")).to.equal(none);
     releases.shift()?.();
     expect(await none).to.equal(null);
@@ -611,9 +635,15 @@ describe("wing-bridge-identity", () => {
     let reads = 0;
     const resolver = new MacResolver(async () => "", undefined, (ips) => {
       reads += 1;
-      if (mode === "hang") return new Promise(() => undefined);
-      if (mode === "throw") throw new Error("spawn failed");
-      if (mode === "reject") return Promise.reject(new Error("EIO"));
+      if (mode === "hang") {
+        return new Promise(() => undefined);
+      }
+      if (mode === "throw") {
+        throw new Error("spawn failed");
+      }
+      if (mode === "reject") {
+        return Promise.reject(new Error("EIO"));
+      }
       return Promise.resolve(new Map(ips.map((ip) => [ip, "aa:bb:cc:00:05:01"])));
     });
     const t0 = performance.now();
@@ -713,7 +743,9 @@ describe("wing-bridge-identity", () => {
     const same = await Promise.all([1, 2, 3].map(() => resolver.lookup("10.0.0.2")));
     expect(same).to.deep.equal(["01:02:03:04:05:06", "01:02:03:04:05:06", "01:02:03:04:05:06"]);
     expect(calls).to.equal(1);
-    for (let n = 1; n <= 20; n += 1) await resolver.lookup(`10.0.1.${n}`);
+    for (let n = 1; n <= 20; n += 1) {
+      await resolver.lookup(`10.0.1.${n}`);
+    }
     expect(resolver.cacheSize).to.equal(4);
   });
 
@@ -733,14 +765,18 @@ describe("wing-bridge-identity", () => {
     const again = resolver.tryLookup("10.0.2.0");
     expect(again).to.not.equal(null);
     expect(calls).to.equal(4);
-    for (const r of release.splice(0)) r();
+    for (const r of release.splice(0)) {
+      r();
+    }
     await Promise.all([...started.filter((p) => p !== null), again]);
     // Answered from the cache: no slot needed, even with every slot taken.
     const busy = ["10.0.2.4", "10.0.2.5", "10.0.2.6", "10.0.2.7"].map((ip) => resolver.tryLookup(ip));
     expect(busy.every((p) => p !== null)).to.equal(true);
     expect(await resolver.tryLookup("10.0.2.0")).to.equal("01:02:03:04:05:06");
     expect(calls).to.equal(8);
-    for (const r of release.splice(0)) r();
+    for (const r of release.splice(0)) {
+      r();
+    }
     await Promise.all(busy.filter((p) => p !== null));
 
     const realNow = Date.now;
@@ -750,13 +786,19 @@ describe("wing-bridge-identity", () => {
       const fast = new MacResolver(async () => "");
       const look = async (ip: string): Promise<boolean> => {
         const p = fast.tryLookup(ip);
-        if (p) await p;
+        if (p) {
+          await p;
+        }
         return p !== null;
       };
       expect(await look("10.0.3.0")).to.equal(true);
       offset = 500;
       let lookedUp = 1;
-      for (let n = 1; n < 30; n += 1) if (await look(`10.0.3.${n}`)) lookedUp += 1;
+      for (let n = 1; n < 30; n += 1) {
+        if (await look(`10.0.3.${n}`)) {
+          lookedUp += 1;
+        }
+      }
       expect(lookedUp).to.equal(10);
       expect(fast.stats.lookups).to.equal(10);
       // A second on: the first one's slot is free again, and its "none found" is stale.
@@ -791,7 +833,9 @@ describe("wing-bridge-identity", () => {
     const rechecked: (string | undefined)[] = [];
     internals.osc = { recheckRoutes: (address) => rechecked.push(address) };
     internals.native = { recheckRoutes: (address) => rechecked.push(address) };
-    for (let n = 1; n <= 200; n += 1) internals.identify({ address: `10.0.4.${n}` });
+    for (let n = 1; n <= 200; n += 1) {
+      internals.identify({ address: `10.0.4.${n}` });
+    }
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(arpCalls).to.be.at.most(10);
     // Each identity resolved re-routed the clients at its own address, OSC and native: never everyone.
@@ -908,7 +952,9 @@ describe("wing-bridge-identity", () => {
       return "";
     });
     internals.identify({ address: "10.0.0.6", userAgent: "tablet" });
-    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 100; n += 1) internals.identify({ address: "10.0.0.7", userAgent: `flood ${n}` });
+    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 100; n += 1) {
+      internals.identify({ address: "10.0.0.7", userAgent: `flood ${n}` });
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
     // A few user agents per address: the flood churns its own address's entries, never another's.
     expect(internals.identities.size).to.equal(IDENTITIES_PER_ADDRESS + 1);
@@ -916,7 +962,9 @@ describe("wing-bridge-identity", () => {
     expect(internals.identities.has(`10.0.0.7|flood ${IDENTITY_CACHE_LIMIT + 99}`)).to.equal(true);
     expect(arpCalls).to.equal(2);
     // Addresses are capped too, least recently used dropped.
-    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 10; n += 1) internals.identities.set(`10.1.${Math.floor(n / 256)}.${n % 256}|`, { identity: null, at: 0, looking: false, since: 0 });
+    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 10; n += 1) {
+      internals.identities.set(`10.1.${Math.floor(n / 256)}.${n % 256}|`, { identity: null, at: 0, looking: false, since: 0 });
+    }
     expect(internals.identities.size).to.equal(IDENTITY_CACHE_LIMIT);
     expect(internals.identities.has("10.0.0.6|tablet")).to.equal(false);
     await bridge.close();
@@ -936,7 +984,9 @@ describe("wing-bridge-identity", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(bridge.decideRoute(tablet)).to.deep.include({ kind: "routed" });
     // Many user agents from the same address push the tablet's own entry out.
-    for (let n = 0; n < 2 * IDENTITIES_PER_ADDRESS; n += 1) internals.identify({ address: "10.0.0.6", userAgent: `other ${n}` });
+    for (let n = 0; n < 2 * IDENTITIES_PER_ADDRESS; n += 1) {
+      internals.identify({ address: "10.0.0.6", userAgent: `other ${n}` });
+    }
     expect(internals.identities.has("10.0.0.6|tablet")).to.equal(false);
     // Its writes are judged by its profile at once, not held as being identified (nor refused).
     expect(internals.identify(tablet)).to.deep.equal({ ip: "10.0.0.6", mac: "aa:bb:cc:dd:ee:ff", model: null });
@@ -1249,7 +1299,9 @@ describe("wing-bridge-identity", () => {
     let slow = false;
     let answer = (): void => undefined;
     internals.macResolver = new MacResolver(async (ip) => {
-      if (slow) await new Promise<void>((resolve) => (answer = resolve));
+      if (slow) {
+        await new Promise<void>((resolve) => (answer = resolve));
+      }
       return present ? `? (${ip}) at aa:bb:cc:dd:ee:ff [ether] on eth0` : "";
     });
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("foh", { mac: "AA:BB:CC:DD:EE:FF" })] })));
@@ -1267,7 +1319,9 @@ describe("wing-bridge-identity", () => {
         offset = s * 1000;
         internals.identify({ address: "10.0.0.6" });
         await tick();
-        if (s > 5 * 60 + 20) states.push(internals.macWarnings().some((w) => /"foh"/.test(w)) ? "warned" : `silent at ${s} s`);
+        if (s > 5 * 60 + 20) {
+          states.push(internals.macWarnings().some((w) => /"foh"/.test(w)) ? "warned" : `silent at ${s} s`);
+        }
       }
       expect(states.filter((state) => state !== "warned")).to.deep.equal([]);
       // Another device found there (DHCP gave the IP away), then none: the profile's MAC is not said lost there any more.
@@ -1282,7 +1336,9 @@ describe("wing-bridge-identity", () => {
       await tick();
       expect(internals.macWarnings().join("\n")).to.not.match(/"foh"/);
       internals.macResolver = new MacResolver(async (ip) => {
-        if (slow) await new Promise<void>((resolve) => (answer = resolve));
+        if (slow) {
+          await new Promise<void>((resolve) => (answer = resolve));
+        }
         return present ? `? (${ip}) at aa:bb:cc:dd:ee:ff [ether] on eth0` : "";
       });
       // S2: a lookup started before the MAC aged answers none after: warned too.
@@ -1379,7 +1435,9 @@ describe("wing-bridge-identity", () => {
     internals.identify({ address: "10.0.0.6" });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(bridge.isKnownDevice({ address: "10.0.0.6" })).to.equal(true);
-    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 44; n += 1) internals.identify({ address: "10.0.0.7", userAgent: `churn ${n}` });
+    for (let n = 0; n < IDENTITY_CACHE_LIMIT + 44; n += 1) {
+      internals.identify({ address: "10.0.0.7", userAgent: `churn ${n}` });
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
     // Another address's user agents never push its entry out.
     expect(internals.identities.has("10.0.0.6|")).to.equal(true);
@@ -1555,7 +1613,9 @@ describe("wing-bridge-identity", () => {
     internals.macResolver = new MacResolver(() => new Promise<string>(() => undefined));
     const toB = BridgeProfileSchema.parse({ id: "mon", name: "mon", match: { mac: "AA:BB:CC:DD:EE:FF" }, mode: "allow", console: "B" });
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [toB] })));
-    for (let n = 1; n <= 4; n += 1) internals.identify({ address: `10.0.7.${n}` });
+    for (let n = 1; n <= 4; n += 1) {
+      internals.identify({ address: `10.0.7.${n}` });
+    }
     const target = { address: "10.0.7.99" };
     expect(bridge.decideRoute(target)).to.deep.equal({ kind: "identifying" });
     const realNow = Date.now;

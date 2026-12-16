@@ -26,7 +26,9 @@ export const patchDraftStore: DraftStore<PatchDraft> = createDraftStore<PatchDra
  * (another array by then) are kept.
  */
 export function clearSavedPatchDraft(savedRows: BoxRow[] | null): void {
-  if (patchDraftStore.get()?.rows === savedRows) patchDraftStore.set(null);
+  if (patchDraftStore.get()?.rows === savedRows) {
+    patchDraftStore.set(null);
+  }
 }
 
 /**
@@ -34,7 +36,9 @@ export function clearSavedPatchDraft(savedRows: BoxRow[] | null): void {
  * none yet (loaded from the saved map once it is read). `key`: that map compared (stableKey).
  */
 export function patchRowsAtMount(draft: PatchDraft | null, stableKey: (map: unknown) => string): { rows: BoxRow[] | null; source: { base: unknown; key: string } | null } {
-  if (draft === null) return { rows: null, source: null };
+  if (draft === null) {
+    return { rows: null, source: null };
+  }
   return { rows: draft.rows, source: { base: draft.base, key: stableKey(draft.base ?? {}) } };
 }
 
@@ -84,9 +88,15 @@ export function presetEdits(name: string, map: unknown, shown: unknown): PatchTa
  * would be lost without the conflict note.
  */
 export function patchRowsFollow(s: { rowsLoaded: boolean; dirty: boolean; sourceKey: string | null; savedKey: string; catalogueReady: boolean }): "load" | "adopt" | "keep" {
-  if (!s.rowsLoaded) return "load";
-  if (s.sourceKey === null) return "adopt";
-  if (!s.dirty && s.catalogueReady && s.sourceKey !== s.savedKey) return "load";
+  if (!s.rowsLoaded) {
+    return "load";
+  }
+  if (s.sourceKey === null) {
+    return "adopt";
+  }
+  if (!s.dirty && s.catalogueReady && s.sourceKey !== s.savedKey) {
+    return "load";
+  }
   return "keep";
 }
 
@@ -96,7 +106,9 @@ export function patchRowsFollow(s: { rowsLoaded: boolean; dirty: boolean; source
  * before, the draft held (`held`) stays.
  */
 export function patchDraftHeld(dirty: boolean, rows: BoxRow[] | null, base: unknown, catalogueReady: boolean, held: PatchDraft | null): PatchDraft | null {
-  if (dirty && rows !== null) return held !== null && held.rows === rows && held.base === base ? held : { rows, base };
+  if (dirty && rows !== null) {
+    return held !== null && held.rows === rows && held.base === base ? held : { rows, base };
+  }
   return catalogueReady ? null : held;
 }
 
@@ -107,7 +119,9 @@ export function patchDraftHeld(dirty: boolean, rows: BoxRow[] | null, base: unkn
  * refused as changed whatever is sent). Never silently.
  */
 export function boxSaveRefusal(refused: Record<string, unknown>, dirty: boolean, sourceKey: string | null, stableKey: (map: unknown) => string): "conflict-note" | "fallback" {
-  if (!Object.hasOwn(refused, "boxMap")) return "fallback";
+  if (!Object.hasOwn(refused, "boxMap")) {
+    return "fallback";
+  }
   return patchMapConflict(dirty, sourceKey, stableKey(refused.boxMap ?? {})) ? "conflict-note" : "fallback";
 }
 
@@ -122,11 +136,17 @@ export const PRESET_NAME_MAX = 60;
 /** The name a preset is saved under (typed, spaces around it dropped), or why it cannot be. */
 export function presetNameChecked(typed: string): { name: string } | { problem: string } {
   const name = typed.trim();
-  if (!name) return { problem: "Give the setup a name first." };
+  if (!name) {
+    return { problem: "Give the setup a name first." };
+  }
   // The server refuses it (the presets are stored in an object, whose prototype it would name): said
   // here in the operator's words, not as the server's "boxPresets: ..." path.
-  if (name === "__proto__") return { problem: "“__proto__” cannot name a preset: choose another name." };
-  if (name.length > PRESET_NAME_MAX) return { problem: `A preset's name is at most ${PRESET_NAME_MAX} characters (this one has ${name.length}).` };
+  if (name === "__proto__") {
+    return { problem: "“__proto__” cannot name a preset: choose another name." };
+  }
+  if (name.length > PRESET_NAME_MAX) {
+    return { problem: `A preset's name is at most ${PRESET_NAME_MAX} characters (this one has ${name.length}).` };
+  }
   return { name };
 }
 
@@ -153,17 +173,27 @@ interface ListedBox {
 /** The boxes of a map, in order: "A 1-8, Midas DL8, on HUB4" is how one is said. */
 function listBoxes(map: unknown): ListedBox[] {
   const out: ListedBox[] = [];
-  if (map === null || typeof map !== "object") return out;
+  if (map === null || typeof map !== "object") {
+    return out;
+  }
   for (const [group, boxes] of Object.entries(map as Record<string, unknown>)) {
-    if (!Array.isArray(boxes)) continue;
+    if (!Array.isArray(boxes)) {
+      continue;
+    }
     for (const box of boxes as unknown[]) {
-      if (!isNamedBox(box)) continue;
+      if (!isNamedBox(box)) {
+        continue;
+      }
       const bounds: unknown[] = Array.isArray(box.range) ? (box.range as unknown[]) : [];
       const range = portRange(group, String(bounds[0]), String(bounds[1]));
       const parts = [range];
-      if (typeof box.model === "string" && box.model) parts.push(box.model);
+      if (typeof box.model === "string" && box.model) {
+        parts.push(box.model);
+      }
       const on = typeof box.via === "string" && box.via ? box.via : typeof box.hub === "string" ? box.hub : "";
-      if (on) parts.push(`on ${on}`);
+      if (on) {
+        parts.push(`on ${on}`);
+      }
       out.push({ group, name: box.device.trim(), range, said: parts.join(", "), key: JSON.stringify([group, box]) });
     }
   }
@@ -197,7 +227,9 @@ function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, Lis
       if (found) {
         left.delete(found);
         pairs.push([box, found]);
-      } else still.push(box);
+      } else {
+        still.push(box);
+      }
     }
     unmatched = still;
   };
@@ -210,11 +242,15 @@ function pairBoxes(from: ListedBox[], to: ListedBox[]): { pairs: [ListedBox, Lis
   const samePorts = (a: ListedBox, b: ListedBox): boolean => a.group === b.group && a.range === b.range;
   for (const pair of [...pairs]) {
     const [box, other] = pair;
-    if (samePorts(box, other)) continue;
+    if (samePorts(box, other)) {
+      continue;
+    }
     // What was on the ports it moved to (renamed away), and what is now on those it left (renamed to).
     const was = unmatched.find((x) => samePorts(x, other) && !toNames.has(x.name));
     const now = [...left].find((y) => samePorts(y, box) && !fromNames.has(y.name));
-    if (!was || !now) continue;
+    if (!was || !now) {
+      continue;
+    }
     // In the order of `from`, where the pair was: the note lists the boxes as the map had them.
     const renames: [ListedBox, ListedBox][] = [
       [box, now],
@@ -234,7 +270,9 @@ const named = (box: ListedBox): string => box.name || "(unnamed box)";
 
 /** What the rows have for `box` (`own`, paired with it), as the note says it: renamed in the rows, their name first. */
 const yoursSaid = (box: ListedBox, own: ListedBox | undefined): string => {
-  if (!own) return "not in your boxes";
+  if (!own) {
+    return "not in your boxes";
+  }
   return own.name === box.name ? own.said : `“${named(own)}”, ${own.said}`;
 };
 
@@ -256,7 +294,9 @@ export function boxMapChanges(base: unknown, now: unknown, mine: unknown, max = 
   const { pairs, gone, added } = pairBoxes(was, is);
   const lines: string[] = [];
   for (const [before, after] of pairs) {
-    if (before.key === after.key) continue;
+    if (before.key === after.key) {
+      continue;
+    }
     // Only renamed (the same ports, model, host): said once, not as "now X (it was X); yours: X".
     if (before.said === after.said && before.name !== after.name) {
       const own = fromBase.pairs.find(([box]) => box === before)?.[1];
@@ -267,8 +307,12 @@ export function boxMapChanges(base: unknown, now: unknown, mine: unknown, max = 
     const label = before.name === after.name ? named(after) : `${named(before)}, renamed “${named(after)}”`;
     lines.push(`${label}: now ${after.said} (it was ${before.said}); yours: ${yoursOf(before, "base")}`);
   }
-  for (const box of gone) lines.push(`${named(box)}: removed (it was ${box.said}); yours: ${yoursOf(box, "base")}`);
-  for (const box of added) lines.push(`${named(box)}: now ${box.said} (new); yours: ${yoursOf(box, "now")}`);
+  for (const box of gone) {
+    lines.push(`${named(box)}: removed (it was ${box.said}); yours: ${yoursOf(box, "base")}`);
+  }
+  for (const box of added) {
+    lines.push(`${named(box)}: now ${box.said} (new); yours: ${yoursOf(box, "now")}`);
+  }
   // The same boxes, in another order (it is the order of the box pages in the PDF).
   if (lines.length === 0 && was.map((box) => box.key).join("\n") !== is.map((box) => box.key).join("\n")) {
     lines.push(`The same boxes in another order: now ${is.map(named).join(", ")} (it was ${was.map(named).join(", ")}).`);

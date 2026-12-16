@@ -235,7 +235,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
 
   // Compare badges expire: a minute later they no longer say anything reliable about the consoles.
   useEffect(() => {
-    if (comparedAt === null) return;
+    if (comparedAt === null) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       resetCompare();
       setComparedAt(null);
@@ -248,7 +250,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   // that scrolls into view is never left hidden under it.
   useEffect(() => {
     const bar = barRef.current;
-    if (!bar) return;
+    if (!bar) {
+      return;
+    }
     const root = document.documentElement;
     const publish = (): void => root.style.setProperty("--sync-bar-h", `${Math.ceil(bar.getBoundingClientRect().height)}px`);
     publish();
@@ -260,8 +264,12 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     };
   }, [hasData]);
 
-  if (overview.isLoading) return <p>Loading sync…</p>;
-  if (!overview.data) return overview.isError ? <p className="error">{plainError(overview.error).text}</p> : <></>;
+  if (overview.isLoading) {
+    return <p>Loading sync…</p>;
+  }
+  if (!overview.data) {
+    return overview.isError ? <p className="error">{plainError(overview.error).text}</p> : <></>;
+  }
 
   const status = overview.data.status;
   // A failed refetch keeps the last data on screen; say how old it is.
@@ -282,7 +290,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
 
   function change(next: WingSyncConfig): void {
     setNotice(null);
-    if (edits === null) setEditsFrom(saved);
+    if (edits === null) {
+      setEditsFrom(saved);
+    }
     setEdits(next);
   }
 
@@ -334,7 +344,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         confirmLabel: labels.confirmLabel,
         danger: true,
       });
-      if (!ok) return null;
+      if (!ok) {
+        return null;
+      }
       confirmed = true;
     }
     let answered: WingSyncConfig | null = null;
@@ -367,14 +379,18 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         });
       },
     });
-    if (outcome === "failed" && mutation === save) saveFailedRef.current = true;
+    if (outcome === "failed" && mutation === save) {
+      saveFailedRef.current = true;
+    }
     return outcome === "saved" ? answered : null;
   }
 
   async function commit(): Promise<void> {
     // Who a token set in another tab stands for is not known yet: nothing goes out with it (the bar
     // says so, Save held), with a dialog to answer or without.
-    if (problems.length > 0 || savingRef.current || liveRef.current.running !== null || signInUnconfirmed()) return;
+    if (problems.length > 0 || savingRef.current || liveRef.current.running !== null || signInUnconfirmed()) {
+      return;
+    }
     abandonedRef.current = false;
     saveFailedRef.current = false;
     // The settings without `enabled`: the server keeps sync as it is when the Save lands (an ON or an
@@ -394,11 +410,15 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     } finally {
       savingRef.current = null;
     }
-    if (!answered) return;
+    if (!answered) {
+      return;
+    }
     const outcome = saveOutcome(sent, base, answered, started);
     // Edits typed while the save was in flight stay: only an exact match with what was saved from is dropped.
     // Another change that landed first made the server's settings differ from the screen: the edits stay as well.
-    if (!outcome.keepEdits) setEdits((current) => (current !== null && !sameSettings(current, draft) ? current : null));
+    if (!outcome.keepEdits) {
+      setEdits((current) => (current !== null && !sameSettings(current, draft) ? current : null));
+    }
     // Edits that stay now start from what this Save saved (none left: the next edit starts afresh).
     setEditsFrom(editsFromAfterSave(started, draft, answered));
     resetCompare();
@@ -413,10 +433,14 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       } catch {
         issueAfter = issueBefore;
       }
-      if (issueAfter === null) setRepair({ at: Date.now(), issue: issueBefore });
+      if (issueAfter === null) {
+        setRepair({ at: Date.now(), issue: issueBefore });
+      }
     }
     // An OFF sent while this save ran says what became of it ("Your changes were saved."): its line stays.
-    if (offsSentRef.current === offsBefore) setNotice(issueAfter !== null ? stillRejectedText(issueAfter) : outcome.notice);
+    if (offsSentRef.current === offsBefore) {
+      setNotice(issueAfter !== null ? stillRejectedText(issueAfter) : outcome.notice);
+    }
     // Focus never falls to <body>. Still rejected: on the warning card, which says why. Otherwise on Save (it is
     // aria-disabled now): never hand it to a control that acts without asking, such as the Live sync switch, where a
     // stray Enter would turn the sync off. The line below says "Saved.".
@@ -426,7 +450,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         return;
       }
       const active = document.activeElement;
-      if (!active || active === document.body || !active.isConnected) saveRef.current?.focus({ preventScroll: true });
+      if (!active || active === document.body || !active.isConnected) {
+        saveRef.current?.focus({ preventScroll: true });
+      }
     }, 30);
   }
 
@@ -496,7 +522,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       }),
     });
     offFailedRef.current = !result.ok;
-    if (!result.ok) return; // the error is shown in the bar; the switch goes back to what the server has
+    if (!result.ok) {
+      return; // the error is shown in the bar; the switch goes back to what the server has
+    }
     resetCompare();
     setComparedAt(null);
     abandonedRef.current = false; // said once: an OFF sent again later (the "not saved" card's) gave up no save
@@ -512,7 +540,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     await savingRef.current;
     sendLive({ type: "save-awaited" });
     // An OFF tapped while this waited for the save wins: no question is asked for an ON nobody wants any more.
-    if (liveRef.current.offWanted) return;
+    if (liveRef.current.offWanted) {
+      return;
+    }
     const afterFailedOff = offFailedRef.current;
     offFailedRef.current = false;
     const base = await onBase({
@@ -524,7 +554,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       },
     });
     // Likewise for an OFF tapped while the settings were read again.
-    if (liveRef.current.offWanted) return;
+    if (liveRef.current.offWanted) {
+      return;
+    }
     // Never toward the saved Console B while another one is typed (the switch says so; a tap is refused):
     // read here, over the settings it would start from, after the Save in flight settled. The edits as
     // last rendered: a Save that just saved them leaves the same Console B in `base`.
@@ -538,8 +570,11 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     const bad = syncProblems(next, consoleA);
     const firstBad = bad[0];
     if (firstBad) {
-      if (firstBad.field === "host" || firstBad.field === "port") setOnRefusal({ message: firstBad.message, field: firstBad.field, peerHost: next.peerHost, peerOscPort: next.peerOscPort });
-      else setNotice(firstBad.message);
+      if (firstBad.field === "host" || firstBad.field === "port") {
+        setOnRefusal({ message: firstBad.message, field: firstBad.field, peerHost: next.peerHost, peerOscPort: next.peerOscPort });
+      } else {
+        setNotice(firstBad.message);
+      }
       return;
     }
     const answered = await persist(live, next, riskySyncChanges(base, next), {
@@ -549,7 +584,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       intro: `Console B: ${next.peerHost.trim()}:${next.peerOscPort}.`,
     });
     abandonedRef.current = false; // an ON the queued OFF cancelled is not "edits that were not saved"
-    if (!answered) return;
+    if (!answered) {
+      return;
+    }
     resetCompare();
     setComparedAt(null);
     // Saved is not on: an OFF sent elsewhere before this ON landed wins over it (the server says which).
@@ -691,7 +728,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             className="sync-issue__save"
             aria-disabled={liveBusy}
             onClick={() => {
-              if (!liveBusy) void setLive(false);
+              if (!liveBusy) {
+                void setLive(false);
+              }
             }}
           >
             Send the OFF again
@@ -715,7 +754,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             aria-disabled={problems.length > 0 || save.isPending || liveBusy || checkingSignIn}
             aria-describedby={checkingSignIn ? checkingId : undefined}
             onClick={() => {
-              if (problems.length === 0 && !save.isPending && !liveBusy && !checkingSignIn) void commit();
+              if (problems.length === 0 && !save.isPending && !liveBusy && !checkingSignIn) {
+                void commit();
+              }
             }}
           >
             {save.isPending ? "Saving…" : "Save repaired settings"}
@@ -801,7 +842,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             aria-disabled={!dirty || problems.length > 0 || save.isPending || liveBusy || checkingSignIn}
             aria-describedby={checkingSignIn && dirty ? checkingId : undefined}
             onClick={() => {
-              if (dirty && problems.length === 0 && !save.isPending && !liveBusy && !checkingSignIn) void commit();
+              if (dirty && problems.length === 0 && !save.isPending && !liveBusy && !checkingSignIn) {
+                void commit();
+              }
             }}
           >
             {save.isPending ? "Saving…" : "Save changes"}
@@ -811,7 +854,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             className="sync-actions__discard"
             aria-disabled={!dirty || save.isPending || liveBusy}
             onClick={() => {
-              if (!dirty || save.isPending || liveBusy) return;
+              if (!dirty || save.isPending || liveBusy) {
+                return;
+              }
               setEdits(null);
               setEditsFrom(null);
               setNotice(null);
@@ -826,7 +871,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             data-pending={compare.isPending || undefined}
             aria-disabled={!canAct || compare.isPending}
             onClick={() => {
-              if (!canAct || compare.isPending) return;
+              if (!canAct || compare.isPending) {
+                return;
+              }
               setNotice(null);
               compare.mutate(undefined, { onSuccess: () => setComparedAt(Date.now()) });
             }}
@@ -839,7 +886,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             className={emphasiseSync && !nothingSelectedToSync ? "button--primary" : undefined}
             aria-disabled={!canAct || nothingSelectedToSync}
             onClick={() => {
-              if (!canAct || nothingSelectedToSync) return;
+              if (!canAct || nothingSelectedToSync) {
+                return;
+              }
               setPreview({ strips: syncList.length > 0 ? syncList.map((s) => ({ kind: s.kind, a: s.a })) : undefined });
             }}
           >
@@ -871,7 +920,9 @@ function AnnouncedStatus({ text }: { text: string }): JSX.Element {
     };
   }, []);
   useEffect(() => {
-    if (typing) return;
+    if (typing) {
+      return;
+    }
     const timer = window.setTimeout(() => setAnnounced(text), 600);
     return () => window.clearTimeout(timer);
   }, [text, typing]);
@@ -916,7 +967,9 @@ function Switch({
       className="sync-switch"
       aria-busy={busy ? true : undefined}
       onClick={() => {
-        if (!locked) onChange(!checked);
+        if (!locked) {
+          onChange(!checked);
+        }
       }}
     >
       <span className="sync-switch__track" aria-hidden="true">
@@ -972,7 +1025,9 @@ function ConnectionCard({
   const pausedAny = status.pausedKeys.length > 0;
   // A pause lasts seconds: tick while one is listed so the countdown (and its end) shows without a refetch.
   useEffect(() => {
-    if (!pausedAny) return;
+    if (!pausedAny) {
+      return;
+    }
     setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
@@ -1222,7 +1277,11 @@ function SettingsCard({ draft, onChange }: { draft: WingSyncConfig; onChange: (n
 
 /** The lowest index of `kind` not yet listed on console A (1 when all are taken). */
 function firstFree(strips: readonly WingSyncStrip[], kind: SyncStripKind): number {
-  for (let i = 1; i <= STRIP_COUNTS[kind]; i++) if (!strips.some((s) => s.kind === kind && s.a === i)) return i;
+  for (let i = 1; i <= STRIP_COUNTS[kind]; i++) {
+    if (!strips.some((s) => s.kind === kind && s.a === i)) {
+      return i;
+    }
+  }
   return 1;
 }
 
@@ -1256,7 +1315,9 @@ function StripsCard({
   const addRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const target = focusAfterRemove.current;
-    if (target === null) return;
+    if (target === null) {
+      return;
+    }
     focusAfterRemove.current = null;
     const button = target === "" ? addRef.current : document.querySelector<HTMLElement>(`[data-sync-remove="${CSS.escape(target)}"]`);
     button?.focus({ preventScroll: true });
@@ -1274,8 +1335,11 @@ function StripsCard({
 
   function toggle(key: string): void {
     const next = new Set(selected);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+    }
     setSelected(next);
   }
 
@@ -1286,9 +1350,13 @@ function StripsCard({
       confirmLabel: "Remove",
       danger: true,
     });
-    if (!ok) return;
+    if (!ok) {
+      return;
+    }
     // The bulk bar goes away with the last row: the focus then moves to "Add" instead of falling to <body>.
-    if (draft.strips.every((s) => selected.has(stripKey(s.kind, s.a)))) focusAfterRemove.current = "";
+    if (draft.strips.every((s) => selected.has(stripKey(s.kind, s.a)))) {
+      focusAfterRemove.current = "";
+    }
     onChange(removeStrips(draft, selected));
     setSelected(new Set());
   }
@@ -1333,7 +1401,9 @@ function StripsCard({
             type="button"
             aria-disabled={selected.size === 0}
             onClick={() => {
-              if (selected.size > 0) onChange(applyDirection(draft, selected, bulk));
+              if (selected.size > 0) {
+                onChange(applyDirection(draft, selected, bulk));
+              }
             }}
           >
             Apply to selected
@@ -1343,7 +1413,9 @@ function StripsCard({
             className="sync-bulk__remove"
             aria-disabled={selected.size === 0}
             onClick={() => {
-              if (selected.size > 0) void removeSelected();
+              if (selected.size > 0) {
+                void removeSelected();
+              }
             }}
           >
             Remove selected
@@ -1389,7 +1461,9 @@ function StripsCard({
         className="sync-add"
         onSubmit={(event) => {
           event.preventDefault();
-          if (addError) return;
+          if (addError) {
+            return;
+          }
           onChange(addStrip(draft, newKind, index));
           setNewIndex(String(firstFree([...draft.strips, { kind: newKind, a: index, direction: "inherit", scopes: "inherit" }], newKind)));
         }}

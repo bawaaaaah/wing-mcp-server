@@ -31,14 +31,18 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
 
   router.post("/bridge", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_CONFIGURE_SHAPE, req, res);
-    if (!body) return;
+    if (!body) {
+      return;
+    }
     await respond(res, () => configureBridge(ctx, body));
   });
 
   /** PUT replaces the whole set (kinds left out are cleared); POST adds or removes, per `mode`. */
   const safesRoute = (defaultMode: BridgeSafesMode) => async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_SAFES_SHAPE, req, res);
-    if (!body) return;
+    if (!body) {
+      return;
+    }
     const { mode, ...change } = body;
     await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change));
   };
@@ -52,7 +56,9 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
    */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_PROFILES_SHAPE, req, res);
-    if (!body) return;
+    if (!body) {
+      return;
+    }
     await respond(res, () => setBridgeProfiles(ctx, (body.mode ?? "replace") as BridgeProfilesMode, body.profiles, body.ids, { confirm: body.confirm }));
   });
   router.post("/bridge/profiles", express.json(), async (req: Request, res: Response) => {

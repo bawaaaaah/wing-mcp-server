@@ -47,7 +47,9 @@ export function summarizeMicCalibration(file: MicCalibrationFile): MicCalibratio
   const ranges: MicCalibrationSummary["ranges"] = {};
   for (const orientation of MIC_ORIENTATIONS) {
     const curve = file.curves[curveKey(orientation)];
-    if (curve) ranges[curveKey(orientation)] = { minHz: curve.points[0].hz, maxHz: curve.points[curve.points.length - 1].hz, pointCount: curve.points.length };
+    if (curve) {
+      ranges[curveKey(orientation)] = { minHz: curve.points[0].hz, maxHz: curve.points[curve.points.length - 1].hz, pointCount: curve.points.length };
+    }
   }
   return {
     name: file.name,
@@ -89,7 +91,9 @@ export class WingMicCalibrationStore {
     },
     opts: { overwrite?: boolean } = {},
   ): Promise<MicCalibrationFile> {
-    if (!input.name.trim()) throw new WingValueError("A mic needs a name.");
+    if (!input.name.trim()) {
+      throw new WingValueError("A mic needs a name.");
+    }
     if (!input.curves.deg0 && !input.curves.deg90) {
       throw new WingValueError(`Mic "${input.name}" needs at least one calibration curve (0° or 90°).`);
     }

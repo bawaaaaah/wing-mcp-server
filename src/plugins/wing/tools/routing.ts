@@ -104,8 +104,12 @@ const FIELD_KEYS: Record<SendField, string> = {
 
 /** A `plink` value as read from the console (a number, or possibly its display name) -> 0/1/2. */
 function panLinkIndex(value: number | string | null | undefined): number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "number") return value;
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "number") {
+    return value;
+  }
   const named = (PAN_LINKS as readonly string[]).indexOf(value.trim().toUpperCase());
   return named >= 0 ? named : parseDumpNumber(value);
 }
@@ -211,18 +215,30 @@ function resolveSendPath(
   }
 
   if (source === "channel") {
-    if (destination === "bus") return sendToBusPath(sourceIndex, destinationIndex, suffix);
-    if (destination === "mtx") return sendToMatrixPath(sourceIndex, destinationIndex, suffix);
+    if (destination === "bus") {
+      return sendToBusPath(sourceIndex, destinationIndex, suffix);
+    }
+    if (destination === "mtx") {
+      return sendToMatrixPath(sourceIndex, destinationIndex, suffix);
+    }
     return sendToMainPath(sourceIndex, destinationIndex, suffix);
   }
   if (source === "aux") {
-    if (destination === "bus") return sendToAuxBusPath(sourceIndex, destinationIndex, suffix);
-    if (destination === "mtx") return sendToAuxMatrixPath(sourceIndex, destinationIndex, suffix);
+    if (destination === "bus") {
+      return sendToAuxBusPath(sourceIndex, destinationIndex, suffix);
+    }
+    if (destination === "mtx") {
+      return sendToAuxMatrixPath(sourceIndex, destinationIndex, suffix);
+    }
     return sendToAuxMainPath(sourceIndex, destinationIndex, suffix);
   }
   if (source === "bus") {
-    if (destination === "bus") return sendBusToBusPath(sourceIndex, destinationIndex, suffix);
-    if (destination === "mtx") return sendBusToMatrixPath(sourceIndex, destinationIndex, suffix);
+    if (destination === "bus") {
+      return sendBusToBusPath(sourceIndex, destinationIndex, suffix);
+    }
+    if (destination === "mtx") {
+      return sendBusToMatrixPath(sourceIndex, destinationIndex, suffix);
+    }
     return sendBusToMainPath(sourceIndex, destinationIndex, suffix);
   }
   // source === "main": SOURCE_ALLOWED_DESTINATIONS already restricted this to "mtx" above.
@@ -283,7 +299,9 @@ export function registerRoutingTools(server: McpServer, ctx: WingPluginContext):
         const assignments: Record<string, number | string> = {};
         for (const field of allowed) {
           const value = fields[field];
-          if (value === undefined) continue;
+          if (value === undefined) {
+            continue;
+          }
           assignments[FIELD_KEYS[field]] =
             field === "plink" ? PAN_LINKS.indexOf(value as (typeof PAN_LINKS)[number]) : typeof value === "boolean" ? (value ? 1 : 0) : value;
         }

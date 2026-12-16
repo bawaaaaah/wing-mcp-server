@@ -218,7 +218,9 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         // Eight presets: 103 KB, 46 K characters.
         for (let i = 0; i < 8 && refused === null; i++) {
           const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", `P${i}`], value: preset(i), expect: null }]));
-          if (err !== "resolved") refused = err;
+          if (err !== "resolved") {
+            refused = err;
+          }
         }
         expect(refused, "a preset past the limit").to.be.instanceOf(ConfigPatchError);
         expect((refused as ConfigPatchError).status).to.equal(413);
@@ -252,8 +254,12 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
 
     const status = async (plugin: WingPlugin, edits: Parameters<WingPlugin["patchConfig"]>[0]): Promise<number | string> => {
       const err = await rejection(plugin.patchConfig(edits));
-      if (err === "resolved") return "resolved";
-      if (err instanceof ConfigConflictError) return 409;
+      if (err === "resolved") {
+        return "resolved";
+      }
+      if (err instanceof ConfigConflictError) {
+        return 409;
+      }
       return (err as ConfigPatchError).status;
     };
 
@@ -295,7 +301,9 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         let refused: unknown = null;
         for (let n = 0; n < 6 && refused === null; n++) {
           const err = await rejection(plugin.patchConfig([{ path: ["boxPresets", `Big ${n}`], value: big(n), expect: null }]));
-          if (err !== "resolved") refused = err;
+          if (err !== "resolved") {
+            refused = err;
+          }
         }
         expect((refused as ConfigPatchError).status, String(refused)).to.equal(413);
         expect(JSON.stringify(disk()).length).to.be.below(100 * 1024);

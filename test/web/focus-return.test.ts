@@ -22,7 +22,9 @@ function manualTime() {
       for (;;) {
         queue.sort((a, b) => a.at - b.at);
         const next = queue[0];
-        if (!next || next.at > end) break;
+        if (!next || next.at > end) {
+          break;
+        }
         queue = queue.slice(1);
         time = next.at;
         next.run();
@@ -315,7 +317,9 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
               disabled: pending,
               onClick: () =>
                 void confirm({ title: "Revoke “claude.ai”?", confirmLabel: "Revoke" }).then((ok) => {
-                  if (!ok) return;
+                  if (!ok) {
+                    return;
+                  }
                   setPending(true);
                   finish = () => setPending(false);
                 }),
@@ -421,7 +425,9 @@ describe("focus back to the control that asked (focus-return.ts)", () => {
               };
             });
           }
-          if (path === "/api/auth/oauth-clients") return { clients };
+          if (path === "/api/auth/oauth-clients") {
+            return { clients };
+          }
           return undefined;
         },
       });

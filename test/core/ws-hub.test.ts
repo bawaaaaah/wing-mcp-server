@@ -42,12 +42,16 @@ async function startHarness(
       source: "meters",
       subscribe: (params) => {
         const { only } = (params ?? {}) as { only?: unknown };
-        if (only !== undefined && typeof only !== "number") throw new Error("only must be a number");
+        if (only !== undefined && typeof only !== "number") {
+          throw new Error("only must be a number");
+        }
         return { key: String(only ?? "all"), params: only, ack: { columns: ["level"] } };
       },
       encode: (payload, only) => {
         const levels = payload as number[];
-        if (only === undefined) return levels;
+        if (only === undefined) {
+          return levels;
+        }
         return levels[only as number] === undefined ? null : [levels[only as number]];
       },
     },
@@ -262,7 +266,9 @@ describe("WsHub", () => {
       const bytes = new Uint8Array([1, 2, 254, 255]);
       const msgpack = await open(STREAM_MSGPACK);
       const json = await open(STREAM);
-      for (const s of [msgpack, json]) s.send({ t: "sub", id: 1, topic: "wing:bulk" });
+      for (const s of [msgpack, json]) {
+        s.send({ t: "sub", id: 1, topic: "wing:bulk" });
+      }
       await msgpack.next((m) => m.t === "ack");
       await json.next((m) => m.t === "ack");
       h.publish("bulk", { bytes });
@@ -305,7 +311,9 @@ describe("WsHub", () => {
 
     it("closes 4429 on a flood of messages", async () => {
       const socket = await open(STREAM);
-      for (let i = 0; i < 200; i++) socket.send({ t: "unsub", id: i, topic: "wing:levels" });
+      for (let i = 0; i < 200; i++) {
+        socket.send({ t: "unsub", id: i, topic: "wing:levels" });
+      }
       expect((await socket.closed).code).to.equal(WS_CLOSE.tooManyMessages);
     });
 
@@ -327,7 +335,9 @@ describe("WsHub", () => {
     it("keeps delivering to the other subscribers when sending to one socket throws", async () => {
       const broken = await open(CONTROL);
       const healthy = await open(CONTROL);
-      for (const s of [broken, healthy]) s.send({ t: "sub", id: 1, topic: "wing:param-change" });
+      for (const s of [broken, healthy]) {
+        s.send({ t: "sub", id: 1, topic: "wing:param-change" });
+      }
       await broken.next((m) => m.t === "ack");
       await healthy.next((m) => m.t === "ack");
 

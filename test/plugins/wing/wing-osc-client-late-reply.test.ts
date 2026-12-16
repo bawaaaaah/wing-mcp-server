@@ -130,7 +130,9 @@ describe("WingOscClient late replies (a reply that arrives after its request tim
     ]);
 
     const result = await second;
-    if (result.kind !== "leaf") throw new Error("expected a leaf result");
+    if (result.kind !== "leaf") {
+      throw new Error("expected a leaf result");
+    }
     expect(result.value).to.equal(-6);
   });
 

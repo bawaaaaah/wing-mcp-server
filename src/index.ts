@@ -39,7 +39,9 @@ export async function bootstrap(): Promise<McpRuntime> {
   assertAtLeastOneTransport(transports);
   // The server alone removes the temp files of writes whose process died: a stdio-only run is
   // normally started beside it (a desktop client's), and could take one of its writes for one.
-  if (transports.http) await configStore.removeOrphanedTempFiles();
+  if (transports.http) {
+    await configStore.removeOrphanedTempFiles();
+  }
 
   const eventBus = new EventBus();
 
@@ -125,7 +127,9 @@ export async function runServer(): Promise<void> {
  * realpath matches what Node itself resolved `import.meta.url` from, symlinks included.
  */
 export function isMainModule(entry: string | undefined, moduleUrl: string): boolean {
-  if (!entry) return false;
+  if (!entry) {
+    return false;
+  }
   try {
     return pathToFileURL(fs.realpathSync(entry)).href === moduleUrl;
   } catch {

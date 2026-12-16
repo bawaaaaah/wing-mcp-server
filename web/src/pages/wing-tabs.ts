@@ -34,7 +34,9 @@ export const UNSAVED_SPOKEN = ", unsaved changes";
  * marked "Sync •", with an accessible name that says it in words ("Sync, unsaved changes").
  */
 export function wingTabsShown(unsaved: ReadonlySet<WingTabId>): readonly (readonly [WingTabId, string, string?])[] {
-  if (unsaved.size === 0) return WING_TABS;
+  if (unsaved.size === 0) {
+    return WING_TABS;
+  }
   return WING_TABS.map(([id, label]) => (unsaved.has(id) ? [id, `${label}${UNSAVED_MARK}`, `${label}${UNSAVED_SPOKEN}`] : [id, label]));
 }
 
@@ -47,7 +49,9 @@ export function isWingTab(value: string): value is WingTabId {
 
 /** A tab as typed in an address: any case ("Sync" is the sync tab); null when it names no tab. */
 export function wingTabFromAddress(value: string | null | undefined): WingTabId | null {
-  if (value === null || value === undefined) return null;
+  if (value === null || value === undefined) {
+    return null;
+  }
   const lower = value.toLowerCase();
   return isWingTab(lower) ? lower : null;
 }
@@ -59,8 +63,11 @@ export function wingTabFromAddress(value: string | null | undefined): WingTabId 
 export function canonicalWingSearch(search: string): string {
   const params = new URLSearchParams(search);
   const tab = wingTabFromAddress(params.get("tab"));
-  if (tab === null || tab === DEFAULT_WING_TAB) params.delete("tab");
-  else params.set("tab", tab);
+  if (tab === null || tab === DEFAULT_WING_TAB) {
+    params.delete("tab");
+  } else {
+    params.set("tab", tab);
+  }
   const text = params.toString();
   return text === "" ? "" : `?${text}`;
 }
@@ -73,6 +80,8 @@ export function wingTabRedirect(tab: string | undefined, search = ""): string {
   const params = new URLSearchParams(search);
   params.delete("tab");
   const id = wingTabFromAddress(tab);
-  if (id !== null) params.set("tab", id);
+  if (id !== null) {
+    params.set("tab", id);
+  }
   return `/wing${canonicalWingSearch(params.toString())}`;
 }

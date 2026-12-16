@@ -29,7 +29,9 @@ describe("resolveTransportConfig", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-transports-"));
     filePath = path.join(dir, "config.json");
     saved = Object.fromEntries(TRANSPORT_ENV_VARS.map((name) => [name, process.env[name]]));
-    for (const name of TRANSPORT_ENV_VARS) delete process.env[name];
+    for (const name of TRANSPORT_ENV_VARS) {
+      delete process.env[name];
+    }
 
     errors = [];
     const original = console.error;
@@ -44,8 +46,11 @@ describe("resolveTransportConfig", () => {
   afterEach(() => {
     restoreConsoleError();
     for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });

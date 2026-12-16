@@ -98,28 +98,40 @@ function cut(kind: "low" | "high", type: string, f0: number): (f: number) => num
 
 function edgeBand(values: Values, prefix: "l" | "h"): Band | null {
   const freq = num(values, `${prefix}f`);
-  if (freq === undefined) return null;
+  if (freq === undefined) {
+    return null;
+  }
   const gain = num(values, `${prefix}g`) ?? 0;
   const q = num(values, `${prefix}q`) ?? 0.707;
   const type = String(values[`${prefix}eq`] ?? "SHV");
   const kind = prefix === "l" ? "low" : "high";
   const label = prefix === "l" ? "Low" : "High";
-  if (type === "PEQ") return { label, freq, response: peaking(gain, freq, q) };
-  if (type === "SHV") return { label, freq, response: shelf(kind, gain, freq, q) };
+  if (type === "PEQ") {
+    return { label, freq, response: peaking(gain, freq, q) };
+  }
+  if (type === "SHV") {
+    return { label, freq, response: shelf(kind, gain, freq, q) };
+  }
   return { label: `${label} cut`, freq, response: cut(kind, type, freq) };
 }
 
 function bandsOf(values: Values): Band[] {
   const bands: Band[] = [];
   const low = edgeBand(values, "l");
-  if (low) bands.push(low);
+  if (low) {
+    bands.push(low);
+  }
   for (let n = 1; n <= 8; n++) {
     const freq = num(values, `${n}f`);
-    if (freq === undefined) break;
+    if (freq === undefined) {
+      break;
+    }
     bands.push({ label: `Band ${n}`, freq, response: peaking(num(values, `${n}g`) ?? 0, freq, num(values, `${n}q`) ?? 1) });
   }
   const high = edgeBand(values, "h");
-  if (high) bands.push(high);
+  if (high) {
+    bands.push(high);
+  }
   return bands;
 }
 

@@ -35,10 +35,14 @@ function rowFor(cell: PortCell, naming: NamingMode, t: Strings): string[] {
 
 function boxSections(box: BoxPage, naming: NamingMode, t: Strings): TablePage["sections"] {
   // A 64-channel card lists only the channels in use.
-  if (box.spec.kind === "card") box = { ...box, inputs: box.inputs.filter((c) => c.used), outputs: box.outputs.filter((c) => c.used) };
+  if (box.spec.kind === "card") {
+    box = { ...box, inputs: box.inputs.filter((c) => c.used), outputs: box.outputs.filter((c) => c.used) };
+  }
   const cols = ["Port", "Patch", "Mode", ...namingColumns(naming, t)];
   const sections: TablePage["sections"] = [];
-  if (box.inputs.length > 0) sections.push({ heading: t.tableInputs, columns: cols, rows: box.inputs.map((c) => rowFor(c, naming, t)), rowColors: box.inputs.map(cellColor) });
+  if (box.inputs.length > 0) {
+    sections.push({ heading: t.tableInputs, columns: cols, rows: box.inputs.map((c) => rowFor(c, naming, t)), rowColors: box.inputs.map(cellColor) });
+  }
   if (box.outputs.length > 0) {
     const heading = box.spec.kind === "personal-mixer" ? t.tableChannels : t.tableOutputs;
     sections.push({ heading, columns: cols, rows: box.outputs.map((c) => rowFor(c, naming, t)), rowColors: box.outputs.map(cellColor) });
@@ -50,8 +54,11 @@ function boxSections(box: BoxPage, naming: NamingMode, t: Strings): TablePage["s
 function portSummary(lines: PortLine[]): string {
   const out: string[] = [];
   for (const l of lines) {
-    if (l.indent === 0) out.push(`${l.name} (${l.detail})`);
-    else out[out.length - 1] += `${out[out.length - 1]?.includes(":") ? ", " : ": "}${l.name} (${l.detail})`;
+    if (l.indent === 0) {
+      out.push(`${l.name} (${l.detail})`);
+    } else {
+      out[out.length - 1] += `${out[out.length - 1]?.includes(":") ? ", " : ": "}${l.name} (${l.detail})`;
+    }
   }
   return out.join(" · ");
 }

@@ -9,7 +9,9 @@ import { WingMeterSimulator } from "./wing-meter-simulator.js";
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -46,7 +48,9 @@ describe("WingBridgeMeters (tablet meters from the server's own subscription)", 
   });
 
   afterEach(async () => {
-    for (const s of sockets.splice(0)) s.close();
+    for (const s of sockets.splice(0)) {
+      s.close();
+    }
     meters.close();
     await client.disconnect();
     await simulator.stop();
@@ -108,7 +112,9 @@ describe("WingBridgeMeters (tablet meters from the server's own subscription)", 
     const frames: Buffer[] = [];
     client.on("frame", (frame: { packet: Buffer; layout: ReadonlyMap<string, { offset: number }> }) => {
       const rta = frame.layout.get("rta");
-      if (rta) frames.push(frame.packet.subarray(4 + rta.offset * 2, 4 + (rta.offset + 120) * 2));
+      if (rta) {
+        frames.push(frame.packet.subarray(4 + rta.offset * 2, 4 + (rta.offset + 120) * 2));
+      }
     });
     // As WING Edit asks: strips, sources, then the RTA last.
     const a = await tablet(meters, 30, [{ type: "channel", indices: [1] }, { type: "source", indices: [1, 3] }, { type: "rta" }]);

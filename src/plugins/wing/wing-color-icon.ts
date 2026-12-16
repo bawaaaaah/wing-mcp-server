@@ -114,7 +114,9 @@ export interface IconMatch {
 /** Ranks every known icon against a free-text query (FR or EN), best first. */
 export function searchIcons(query: string, limit = 10): IconMatch[] {
   const words = normalizeWord(query).split(" ").filter(Boolean);
-  if (words.length === 0) return [];
+  if (words.length === 0) {
+    return [];
+  }
   const matches: IconMatch[] = [];
   for (const category of WING_ICON_CATEGORIES) {
     category.names.forEach((name, i) => {
@@ -123,10 +125,15 @@ export function searchIcons(query: string, limit = 10): IconMatch[] {
       const tokens = new Set(haystack.split(" "));
       let score = 0;
       for (const w of words) {
-        if (tokens.has(w)) score += 3;
-        else if (haystack.includes(w)) score += 1;
+        if (tokens.has(w)) {
+          score += 3;
+        } else if (haystack.includes(w)) {
+          score += 1;
+        }
       }
-      if (score > 0) matches.push({ id, name, category: category.label, score });
+      if (score > 0) {
+        matches.push({ id, name, category: category.label, score });
+      }
     });
   }
   return matches.sort((a, b) => b.score - a.score || a.id - b.id).slice(0, limit);

@@ -9,7 +9,9 @@ describe("sync status: a console taken as down", () => {
     it(`console ${side}: down after the misses that make it down, up again at its first answer`, async () => {
       const engine = new WingSyncEngine();
       expect((await engine.status()).consoles[side].down).to.equal(false);
-      for (let i = 1; i < SYNC_HEARTBEAT_FAILURES_FOR_DOWN; i++) engine.noteHeartbeat(side, false, "timeout");
+      for (let i = 1; i < SYNC_HEARTBEAT_FAILURES_FOR_DOWN; i++) {
+        engine.noteHeartbeat(side, false, "timeout");
+      }
       expect((await engine.status()).consoles[side].down, "one miss short").to.equal(false);
       engine.noteHeartbeat(side, false, "timeout");
       const status = await engine.status();

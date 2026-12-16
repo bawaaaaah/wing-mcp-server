@@ -4,7 +4,9 @@ import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 describe("wing tab addresses", () => {
   it("sends /wing/<tab> to the query form for every tab but the default one", () => {
-    for (const id of WING_TAB_IDS) expect(wingTabRedirect(id)).to.equal(id === "mixer" ? "/wing" : `/wing?tab=${id}`);
+    for (const id of WING_TAB_IDS) {
+      expect(wingTabRedirect(id)).to.equal(id === "mixer" ? "/wing" : `/wing?tab=${id}`);
+    }
   });
 
   it("sends an unknown or missing tab to the page itself", () => {
@@ -38,7 +40,9 @@ describe("wing tab addresses", () => {
     expect(canonicalWingSearch("?tab=nope&section=eq")).to.equal("?section=eq");
     expect(canonicalWingSearch("?tab=mixer")).to.equal("");
     // already canonical: unchanged, so the page does not rewrite its own address in a loop
-    for (const search of ["?tab=sync&x=1", "?section=eq&strip=ch3"]) expect(canonicalWingSearch(search)).to.equal(search);
+    for (const search of ["?tab=sync&x=1", "?section=eq&strip=ch3"]) {
+      expect(canonicalWingSearch(search)).to.equal(search);
+    }
   });
 
   it("keeps the tab ids and their labels in one list, in display order", () => {

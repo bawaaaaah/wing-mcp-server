@@ -277,7 +277,9 @@ export class WsHub {
 
   /** Closes every connection (1001) and stops listening to the bus. Idempotent. */
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed) {
+      return;
+    }
     this.closed = true;
     clearInterval(this.heartbeatTimer);
     this.unsubscribeBus();
@@ -291,7 +293,9 @@ export class WsHub {
     // Whatever has not finished its closing handshake shortly after is cut, so shutdown never waits
     // on a client.
     const deadline = setTimeout(() => {
-      for (const conn of this.connections) conn.ws.terminate();
+      for (const conn of this.connections) {
+        conn.ws.terminate();
+      }
     }, 1000);
     deadline.unref?.();
     await Promise.all(
@@ -299,7 +303,9 @@ export class WsHub {
         (server) => new Promise<void>((resolve) => server.close(() => resolve())),
       ),
     );
-    for (const conn of this.connections) conn.ws.terminate();
+    for (const conn of this.connections) {
+      conn.ws.terminate();
+    }
     clearTimeout(deadline);
   }
 
@@ -311,7 +317,9 @@ export class WsHub {
       // The protocol was already chosen (and validated) in upgrade(); this only echoes it.
       handleProtocols: (protocols) => {
         for (const protocol of protocols) {
-          if (WS_SUBPROTOCOLS[protocol]?.channel === channel) return protocol;
+          if (WS_SUBPROTOCOLS[protocol]?.channel === channel) {
+            return protocol;
+          }
         }
         return false;
       },
@@ -371,9 +379,15 @@ export class WsHub {
    */
   private originAllowed(req: IncomingMessage): boolean {
     const origin = req.headers.origin;
-    if (!origin) return true;
-    if (this.opts.allowedOrigins?.includes(origin)) return true;
-    if (this.opts.publicUrl && origin === this.opts.publicUrl.origin) return true;
+    if (!origin) {
+      return true;
+    }
+    if (this.opts.allowedOrigins?.includes(origin)) {
+      return true;
+    }
+    if (this.opts.publicUrl && origin === this.opts.publicUrl.origin) {
+      return true;
+    }
     try {
       return new URL(origin).host === req.headers.host;
     } catch {
@@ -424,7 +438,9 @@ export class WsHub {
   }
 
   private dropConnection(conn: Connection): void {
-    if (!this.connections.delete(conn)) return;
+    if (!this.connections.delete(conn)) {
+      return;
+    }
     conn.gone.abort();
     for (const [topicId, group] of conn.subscriptions) {
       this.leaveGroup(topicId, group, conn);
@@ -447,13 +463,17 @@ export class WsHub {
     const bucket = conn.bucket;
     bucket.tokens = Math.min(limits.burst, bucket.tokens + ((now - bucket.updatedAt) / 1000) * limits.ratePerSecond);
     bucket.updatedAt = now;
-    if (bucket.tokens < 1) return false;
+    if (bucket.tokens < 1) {
+      return false;
+    }
     bucket.tokens -= 1;
     return true;
   }
 
   private onMessage(conn: Connection, data: RawData, isBinary: boolean): void {
-    if (!this.connections.has(conn)) return;
+    if (!this.connections.has(conn)) {
+      return;
+    }
     if (!this.takeToken(conn)) {
       this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
       return;
@@ -529,7 +549,9 @@ export class WsHub {
         }),
       )
       .catch((err: unknown): WsRestResponse => {
-        if (!signal.aborted) console.error(`[ws] ${message.method} ${message.path} failed:`, err);
+        if (!signal.aborted) {
+          console.error(`[ws] ${message.method} ${message.path} failed:`, err);
+        }
         return { status: 500, body: { error: "internal error" } };
       });
 
@@ -574,7 +596,9 @@ export class WsHub {
     // A second `sub` on the same topic replaces the first — that is how a client changes which
     // strips it watches without a gap.
     const previous = conn.subscriptions.get(topicId);
-    if (previous) this.leaveGroup(topicId, previous, conn);
+    if (previous) {
+      this.leaveGroup(topicId, previous, conn);
+    }
 
     let group = entry.groups.get(resolved.key);
     if (!group) {
@@ -598,7 +622,9 @@ export class WsHub {
 
   private leaveGroup(topicId: string, group: SubscriberGroup, conn: Connection): void {
     group.members.delete(conn);
-    if (group.members.size === 0) this.topics.get(topicId)?.groups.delete(group.key);
+    if (group.members.size === 0) {
+      this.topics.get(topicId)?.groups.delete(group.key);
+    }
   }
 
   /**
@@ -608,10 +634,14 @@ export class WsHub {
    */
   private onBusEvent(event: PluginEvent): void {
     const entries = this.topicsBySource.get(`${event.pluginId}:${event.type}`);
-    if (!entries) return;
+    if (!entries) {
+      return;
+    }
     for (const entry of entries) {
       for (const group of entry.groups.values()) {
-        if (group.members.size === 0) continue;
+        if (group.members.size === 0) {
+          continue;
+        }
         let data: unknown;
         try {
           data = entry.topic.encode ? entry.topic.encode(event.payload, group.params) : event.payload;
@@ -622,13 +652,17 @@ export class WsHub {
           }
           continue;
         }
-        if (data === null || data === undefined) continue;
+        if (data === null || data === undefined) {
+          continue;
+        }
 
         const message = { t: "evt", topic: entry.id, ts: event.timestamp, data };
         const serialized = new Map<WsCodecName, Uint8Array | string>();
         for (const conn of group.members) {
           try {
-            if (conn.channel === "stream" && this.congested(conn)) continue;
+            if (conn.channel === "stream" && this.congested(conn)) {
+              continue;
+            }
             let frame = serialized.get(conn.codec.name);
             if (frame === undefined) {
               frame = conn.codec.encode(message);
@@ -686,8 +720,12 @@ export class WsHub {
 
   private sendError(conn: Connection, id: number | undefined, error: WsErrorCode, detail?: string): void {
     const message: Record<string, unknown> = { t: "err", error };
-    if (id !== undefined) message.id = id;
-    if (detail !== undefined) message.detail = detail;
+    if (id !== undefined) {
+      message.id = id;
+    }
+    if (detail !== undefined) {
+      message.detail = detail;
+    }
     this.send(conn, message);
   }
 
@@ -697,13 +735,17 @@ export class WsHub {
 
   /** Never throws for a socket that went away meanwhile; a reply to a departed client is dropped. */
   private sendRaw(conn: Connection, frame: Uint8Array | string, compress: boolean): void {
-    if (conn.ws.readyState !== conn.ws.OPEN) return;
+    if (conn.ws.readyState !== conn.ws.OPEN) {
+      return;
+    }
     if (conn.ws.bufferedAmount > WS_HARD_LIMIT_BYTES) {
       this.terminate(conn);
       return;
     }
     conn.ws.send(frame, { binary: conn.codec.binary, compress }, (err) => {
-      if (err) this.dropConnection(conn);
+      if (err) {
+        this.dropConnection(conn);
+      }
     });
   }
 }
@@ -718,15 +760,22 @@ function pickHeaders(req: IncomingMessage, names: string[]): Record<string, stri
   const picked: Record<string, string> = {};
   for (const name of names) {
     const value = req.headers[name];
-    if (typeof value === "string") picked[name] = value;
-    else if (Array.isArray(value)) picked[name] = value.join(", ");
+    if (typeof value === "string") {
+      picked[name] = value;
+    } else if (Array.isArray(value)) {
+      picked[name] = value.join(", ");
+    }
   }
   return picked;
 }
 
 function toBuffer(data: RawData): Buffer {
-  if (Buffer.isBuffer(data)) return data;
-  if (Array.isArray(data)) return Buffer.concat(data);
+  if (Buffer.isBuffer(data)) {
+    return data;
+  }
+  if (Array.isArray(data)) {
+    return Buffer.concat(data);
+  }
   return Buffer.from(data);
 }
 

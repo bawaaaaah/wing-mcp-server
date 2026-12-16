@@ -25,7 +25,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await sleep(10);
   }
 }
@@ -329,7 +331,9 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
         expect(app.got).to.deep.equal(["/ch/1/$fdr"]);
       } finally {
         await bridge.close();
-        for (const s of [A, B, app]) s.sock.close();
+        for (const s of [A, B, app]) {
+          s.sock.close();
+        }
       }
     });
 
@@ -362,7 +366,9 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
         expect(bridge.getClients()[0].console).to.equal(null);
       } finally {
         await bridge.close();
-        for (const s of [A, B, app]) s.sock.close();
+        for (const s of [A, B, app]) {
+          s.sock.close();
+        }
       }
     });
   });
@@ -401,7 +407,9 @@ while True:
 `;
 
     it("refuses a tablet whose console B does not answer within 2.5 s, and never sends its writes late", async function () {
-      if (!hasPython) this.skip();
+      if (!hasPython) {
+        this.skip();
+      }
       this.timeout(20_000);
       const py = spawn("python3", ["-I", "-c", BLACKHOLE, "4"]);
       let out = "";
@@ -484,7 +492,9 @@ while True:
         t.close();
       } finally {
         await proxy.stop();
-        for (const m of [A, B1, B2]) await m.stop();
+        for (const m of [A, B1, B2]) {
+          await m.stop();
+        }
       }
     });
 
@@ -501,7 +511,9 @@ while True:
       await proxy.start();
       const clients: NativeTestClient[] = [];
       try {
-        for (let i = 0; i < MAX_SESSIONS_PER_ADDRESS + 1; i += 1) clients.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3"));
+        for (let i = 0; i < MAX_SESSIONS_PER_ADDRESS + 1; i += 1) {
+          clients.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3"));
+        }
         await waitFor(() => clients.filter((c) => c.closed).length === 1, 2000, "one over the cap let go");
         // The one let go may be closed while still being sniffed (the handshake cap is per address too).
         await waitFor(() => proxy.getStatus().sessions.length === MAX_SESSIONS_PER_ADDRESS, 2000, "the others served");
@@ -510,7 +522,9 @@ while True:
         await waitFor(() => proxy.getStatus().sessions.length === MAX_SESSIONS_PER_ADDRESS + 1, 2000, "another address served");
         expect(other.closed).to.equal(false);
       } finally {
-        for (const c of clients) c.close();
+        for (const c of clients) {
+          c.close();
+        }
         await proxy.stop();
         await mockA.stop();
       }
@@ -558,7 +572,9 @@ while True:
       bridge.attachPeerClient(
         fakeClient(async (path) => {
           gets += 1;
-          if (!up) throw new Error("timeout");
+          if (!up) {
+            throw new Error("timeout");
+          }
           return leaf(path);
         }),
       );
@@ -583,7 +599,9 @@ while True:
       bridge.attachPeerClient(
         fakeClient(async (path) => {
           // The last leaf of the patch is still being read when the client goes.
-          if (path.endsWith("/altin")) await gate;
+          if (path.endsWith("/altin")) {
+            await gate;
+          }
           return leaf(path);
         }),
       );

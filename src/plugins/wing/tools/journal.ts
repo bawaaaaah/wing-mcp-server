@@ -20,7 +20,9 @@ function summarizeBatch(batch: WingJournalBatch, otherSession: boolean): string 
   const lines = batch.entries
     .slice(0, 12)
     .map((e) => `    ${e.path}: ${JSON.stringify(e.previous)} -> ${JSON.stringify(e.next)}${e.audible ? " (audible)" : ""}`);
-  if (batch.entries.length > 12) lines.push(`    … ${batch.entries.length - 12} more`);
+  if (batch.entries.length > 12) {
+    lines.push(`    … ${batch.entries.length - 12} more`);
+  }
   return [head, ...lines].join("\n");
 }
 
@@ -32,7 +34,9 @@ function summarizeBatch(batch: WingJournalBatch, otherSession: boolean): string 
 function planRestore(batch: WingJournalBatch): { byNode: Map<string, Record<string, number | string>>; skipped: string[] } {
   const firstPrevious = new Map<string, number | string | null>();
   for (const entry of batch.entries) {
-    if (!firstPrevious.has(entry.path)) firstPrevious.set(entry.path, entry.previous);
+    if (!firstPrevious.has(entry.path)) {
+      firstPrevious.set(entry.path, entry.previous);
+    }
   }
   const byNode = new Map<string, Record<string, number | string>>();
   const skipped: string[] = [];
@@ -105,7 +109,9 @@ export function registerJournalTools(server: McpServer, ctx: WingPluginContext):
         ctx.journal.refresh();
         const batch = batchId ? ctx.journal.find(batchId) : ctx.journal.lastUndoable();
         if (!batch) {
-          if (batchId) throw new WingValueError(`No journaled batch "${batchId}" (see wing_history).`);
+          if (batchId) {
+            throw new WingValueError(`No journaled batch "${batchId}" (see wing_history).`);
+          }
           const other = ctx.journal.lastUndoable({ includeOtherSessions: true });
           throw new WingValueError(
             other
@@ -122,7 +128,9 @@ export function registerJournalTools(server: McpServer, ctx: WingPluginContext):
         // Validate the whole restore before writing any of it, so a value the catalog rejects cannot
         // leave the batch half undone.
         for (const [baseNode, assignments] of byNode) {
-          for (const [key, value] of Object.entries(assignments)) validateNodeValue(joinNodePath(baseNode, key), value);
+          for (const [key, value] of Object.entries(assignments)) {
+            validateNodeValue(joinNodePath(baseNode, key), value);
+          }
         }
         if (!dryRun) {
           // Re-derived rather than trusted alone: a batch journaled before `tags` counted as audible
@@ -140,7 +148,9 @@ export function registerJournalTools(server: McpServer, ctx: WingPluginContext):
         };
         const results = dryRun ? await run() : await ctx.journal.runBatch("wing_undo", run, { undoOf: batch.batchId });
         const ok = results.every((r) => r.ok);
-        if (!dryRun && ok) ctx.journal.markUndone(batch.batchId);
+        if (!dryRun && ok) {
+          ctx.journal.markUndone(batch.batchId);
+        }
         const text =
           `${dryRun ? "Would restore" : ok ? "Restored" : "Partially restored"} batch ${batch.batchId} (${batch.origin}):\n` +
           results.map(describeWriteResult).join("\n") +
@@ -178,8 +188,12 @@ export function registerJournalTools(server: McpServer, ctx: WingPluginContext):
             ["firmware", "/$syscfg/$firmware"],
           ] as const) {
             const result = await ctx.client.get(path);
-            if (latencyMs === null) latencyMs = Date.now() - started;
-            if (result.kind === "leaf") info[key] = String(result.value);
+            if (latencyMs === null) {
+              latencyMs = Date.now() - started;
+            }
+            if (result.kind === "leaf") {
+              info[key] = String(result.value);
+            }
           }
         } catch {
           reachable = latencyMs !== null;

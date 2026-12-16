@@ -104,10 +104,16 @@ describe("dashboard fallback", () => {
 
 describe("isDashboardRoute", () => {
   it("takes a path with no extension and no dot segment as a route", () => {
-    for (const p of ["/", "/wing", "/wing/", "/wing/sync", "/v1.2/route", "/a..b/c", "/wing/%20x"]) expect(isDashboardRoute(p), p).to.equal(true);
+    for (const p of ["/", "/wing", "/wing/", "/wing/sync", "/v1.2/route", "/a..b/c", "/wing/%20x"]) {
+      expect(isDashboardRoute(p), p).to.equal(true);
+    }
     // An empty segment names no file: the app answers it (its 404 page, or /wing for an unknown tab), whatever its last segment.
-    for (const p of ["//evil.com", "/wing//evil.com", "/wing/%2F%2Fevil.com", "/wing/%2f%2fevil.com"]) expect(isDashboardRoute(p), p).to.equal(true);
-    for (const p of ["//.env", "/wing//.git/config"]) expect(isDashboardRoute(p), p).to.equal(false);
+    for (const p of ["//evil.com", "/wing//evil.com", "/wing/%2F%2Fevil.com", "/wing/%2f%2fevil.com"]) {
+      expect(isDashboardRoute(p), p).to.equal(true);
+    }
+    for (const p of ["//.env", "/wing//.git/config"]) {
+      expect(isDashboardRoute(p), p).to.equal(false);
+    }
   });
 
   it("takes a file name, a dot segment or a bad escape as no route", () => {

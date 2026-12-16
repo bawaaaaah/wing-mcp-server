@@ -43,18 +43,25 @@ function Blocker({ when, title, message, onLeave }: LeaveGuardProps): null {
     latest.current = { blocker, confirm, title, message, onLeave };
   });
   useEffect(() => {
-    if (blocker.state !== "blocked") return;
+    if (blocker.state !== "blocked") {
+      return;
+    }
     let current = true;
     const { confirm: ask, title: askTitle, message: askMessage } = latest.current;
     void ask({ title: askTitle, message: askMessage, ...LEAVE_DIALOG_LABELS, danger: true }).then((leave) => {
-      if (!current) return;
+      if (!current) {
+        return;
+      }
       const pending = latest.current.blocker;
-      if (pending.state !== "blocked") return;
+      if (pending.state !== "blocked") {
+        return;
+      }
       if (leave) {
         latest.current.onLeave?.();
         pending.proceed();
+      } else {
+        pending.reset();
       }
-      else pending.reset();
     });
     return () => {
       current = false;

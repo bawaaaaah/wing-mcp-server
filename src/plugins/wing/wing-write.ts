@@ -65,14 +65,20 @@ export function valuesMatch(
   stored: number | string | null | undefined,
   path?: string,
 ): boolean {
-  if (stored === null || stored === undefined) return false;
-  if (String(sent) === String(stored)) return true;
+  if (stored === null || stored === undefined) {
+    return false;
+  }
+  if (String(sent) === String(stored)) {
+    return true;
+  }
   // Dumps use the console's shorthand ("1k50", "-oo"), GETs plain numbers — compare as numbers
   // whenever both sides read as one.
   const sentNum = parseDumpNumber(sent);
   const storedNum = parseDumpNumber(stored);
   if (sentNum !== null && storedNum !== null) {
-    if (path !== undefined && findParamMeta(pathToTemplate(path))?.type === "int") return sentNum === storedNum;
+    if (path !== undefined && findParamMeta(pathToTemplate(path))?.type === "int") {
+      return sentNum === storedNum;
+    }
     return Math.abs(sentNum - storedNum) <= Math.max(0.06, Math.abs(sentNum) * 0.02);
   }
   return String(sent) === String(stored);
@@ -88,7 +94,9 @@ async function readLeaf(ctx: WingPluginContext, path: string): Promise<number | 
 }
 
 export function assertShowModeAllows(ctx: WingPluginContext, audiblePaths: string[], confirm: boolean | undefined): void {
-  if (!ctx.getConfig().showMode || confirm || audiblePaths.length === 0) return;
+  if (!ctx.getConfig().showMode || confirm || audiblePaths.length === 0) {
+    return;
+  }
   throw new WingValueError(
     `Show mode is on and this write is audible (${audiblePaths.slice(0, 5).join(", ")}` +
       `${audiblePaths.length > 5 ? ", …" : ""}). Confirm with the operator, then call again with confirm: true.`,
@@ -133,7 +141,9 @@ export async function writeAssignments(
     // A direct fader/send-level write supersedes a running fade on that path, which would
     // otherwise overwrite it within a step or two.
     for (const p of planned) {
-      if (/(?:^|\/)(?:fdr|lvl)$/.test(p.path)) cancelFade(p.path);
+      if (/(?:^|\/)(?:fdr|lvl)$/.test(p.path)) {
+        cancelFade(p.path);
+      }
     }
   }
   if (opts.dryRun) {
@@ -182,10 +192,14 @@ async function recordRejectedWrite(
 ): Promise<Pick<WingWriteResult, "results" | "applied" | "batchId">> {
   const changed: WingWriteKeyResult[] = [];
   for (const r of results) {
-    if (r.previous === null) continue;
+    if (r.previous === null) {
+      continue;
+    }
     r.stored = await readLeaf(ctx, r.path);
     r.match = valuesMatch(r.sent, r.stored, r.path);
-    if (r.stored !== null && !valuesMatch(r.previous, r.stored, r.path)) changed.push(r);
+    if (r.stored !== null && !valuesMatch(r.previous, r.stored, r.path)) {
+      changed.push(r);
+    }
   }
   ctx.journal.record(changed.map((r) => ({ path: r.path, previous: r.previous, next: r.sent, audible: r.audible })));
   const batchId = changed.length > 0 ? ctx.journal.currentBatch()?.batchId : undefined;
@@ -196,7 +210,9 @@ async function recordRejectedWrite(
 export function describeWriteResult(result: WingWriteResult): string {
   const lines = result.results.map((r) => {
     const fmt = (v: number | string | null | undefined) => (v === undefined ? "?" : JSON.stringify(v));
-    if (result.dryRun) return `  ${r.path}: ${fmt(r.previous)} -> ${fmt(r.sent)}${r.audible ? " (audible)" : ""}`;
+    if (result.dryRun) {
+      return `  ${r.path}: ${fmt(r.previous)} -> ${fmt(r.sent)}${r.audible ? " (audible)" : ""}`;
+    }
     const check = r.match === undefined ? "" : r.match ? " ✓" : ` ✗ stored ${fmt(r.stored)}`;
     return `  ${r.path}: ${fmt(r.previous)} -> ${fmt(r.sent)}${check}`;
   });

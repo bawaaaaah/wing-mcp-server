@@ -167,7 +167,9 @@ describe("Sync tab model", () => {
   it("parses typed numbers strictly", () => {
     expect(parseWhole("12")).to.equal(12);
     expect(parseWhole(" 7 ")).to.equal(7);
-    for (const bad of ["", "1e3", "-1", "1.5", "abc", "0x10"]) expect(parseWhole(bad)).to.be.NaN;
+    for (const bad of ["", "1e3", "-1", "1.5", "abc", "0x10"]) {
+      expect(parseWhole(bad)).to.be.NaN;
+    }
     expect(parseOptionalIndex("")).to.equal(undefined);
     expect(parseOptionalIndex("  ")).to.equal(undefined);
     expect(parseOptionalIndex("5")).to.equal(5);
@@ -353,7 +355,9 @@ describe("Sync tab model", () => {
     const at = new Date(2026, 0, 1, 9, 5, 3).getTime();
     // numeric hour: "9:05:03 AM" in en-US, never "09:05:03 AM"; other locales follow their own habit.
     expect(formatClock(at)).to.equal(new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
-    if (new Intl.DateTimeFormat().resolvedOptions().locale.startsWith("en-US")) expect(formatClock(at)).to.match(/^9:05:03/u);
+    if (new Intl.DateTimeFormat().resolvedOptions().locale.startsWith("en-US")) {
+      expect(formatClock(at)).to.match(/^9:05:03/u);
+    }
   });
 });
 
@@ -518,13 +522,19 @@ describe("Sync tab model: effectiveStrips matches the server", () => {
         const kind = pick(kinds);
         const a = 1 + rand(Math.min(counts[kind], 6));
         const strip: WingSyncConfig["strips"][number] = { kind, a, direction: pick(directions), scopes: rand(2) ? "inherit" : [pick(["eq", "fader", "mute"] as const)] };
-        if (rand(2)) strip.b = 1 + rand(Math.min(counts[kind], 6));
-        if (rand(4) === 0) strip.enabled = rand(2) === 0;
+        if (rand(2)) {
+          strip.b = 1 + rand(Math.min(counts[kind], 6));
+        }
+        if (rand(4) === 0) {
+          strip.enabled = rand(2) === 0;
+        }
         strips.push(strip);
       }
       const candidate = { ...CONFIG, master: pick(["A", "B"] as const), direction: pick(["toSlave", "toMaster", "both"] as const), syncAll: rand(2) === 0, strips };
       const parsed = WingSyncConfigSchema.safeParse(candidate);
-      if (!parsed.success) continue;
+      if (!parsed.success) {
+        continue;
+      }
       compared++;
       const norm = (s: { kind: string; a: number; b: number; edges: readonly string[]; scopes: readonly string[] }) =>
         `${s.kind}:${s.a}->${s.b} [${[...s.edges].sort().join(",")}] (${[...s.scopes].join(",")})`;

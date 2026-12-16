@@ -15,10 +15,18 @@ export const CONSOLE_UNKNOWN = "Unknown (console not answering)";
  */
 export function unknownText(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 502 || err.status === 504) return CONSOLE_UNKNOWN;
-    if (err.status === 401) return "Unknown (sign in again)";
-    if (err.status === 403) return "Unknown (not allowed for this sign-in)";
-    if (err.status === 503) return "Unknown (the server is restarting)";
+    if (err.status === 502 || err.status === 504) {
+      return CONSOLE_UNKNOWN;
+    }
+    if (err.status === 401) {
+      return "Unknown (sign in again)";
+    }
+    if (err.status === 403) {
+      return "Unknown (not allowed for this sign-in)";
+    }
+    if (err.status === 503) {
+      return "Unknown (the server is restarting)";
+    }
     return "Unknown (server error)";
   }
   return "Unknown (server not reachable)";
@@ -32,8 +40,12 @@ export function unknownText(err: unknown): string {
 export function useLastFailure(query: Pick<UseQueryResult, "error" | "isSuccess">): unknown {
   const [last, setLast] = useState<unknown>(null);
   // Set while rendering (React's pattern for state that follows a prop): no frame shows "…" first.
-  if (query.error && query.error !== last) setLast(query.error);
-  if (query.isSuccess && last !== null) setLast(null);
+  if (query.error && query.error !== last) {
+    setLast(query.error);
+  }
+  if (query.isSuccess && last !== null) {
+    setLast(null);
+  }
   return query.error ?? (query.isSuccess ? null : last);
 }
 
@@ -55,7 +67,9 @@ export function ConsoleSummary(): JSX.Element {
     const at = list.findIndex((scene) => scene.index === current?.index);
     const neighbour = at < 0 ? undefined : list[direction === "prev" ? at - 1 : at + 1];
     const label = neighbour ? `scene ${neighbour.index} “${neighbour.name}”` : direction === "prev" ? "the previous scene" : "the next scene";
-    if (await confirmRecall(label)) stepScene.mutate(direction);
+    if (await confirmRecall(label)) {
+      stepScene.mutate(direction);
+    }
   }
   // A query in error (the console not answering, or another failure, said as such): what was read before may be stale, so nothing of it
   // is shown as the console's state. "No show loaded" or "Not recording" there would be a guess.

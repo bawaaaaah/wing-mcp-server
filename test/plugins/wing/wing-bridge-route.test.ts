@@ -34,7 +34,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await sleep(10);
   }
 }
@@ -84,10 +86,18 @@ interface Sides {
 
 /** Which policy object it is: none, a console's global safes, or a console's profile. */
 function policyName(bridge: WingBridge, policy: ClientPolicy | null): string {
-  if (policy === null) return "none";
+  if (policy === null) {
+    return "none";
+  }
   for (const [id, side] of Object.entries((bridge as unknown as Sides).sides)) {
-    if (side.globalPolicy === policy) return `global:${id}`;
-    for (const [profileId, p] of side.profilePolicies) if (p === policy) return `profile:${id}:${profileId}`;
+    if (side.globalPolicy === policy) {
+      return `global:${id}`;
+    }
+    for (const [profileId, p] of side.profilePolicies) {
+      if (p === policy) {
+        return `profile:${id}:${profileId}`;
+      }
+    }
   }
   return "unknown";
 }
@@ -385,7 +395,9 @@ describe("Bridge route decision (characterization)", () => {
       Object.assign(bridge, { decideRoute: () => ({ kind: "routed", console: "A", policy }) });
       let clients: ReturnType<WingBridge["getStatus"]>["clients"] = [];
       expect(() => (clients = bridge.getStatus().clients), JSON.stringify(policy)).not.to.throw();
-      for (const client of clients) expect(client.identity?.profile, `${client.transport} ${JSON.stringify(policy)}`).to.equal(undefined);
+      for (const client of clients) {
+        expect(client.identity?.profile, `${client.transport} ${JSON.stringify(policy)}`).to.equal(undefined);
+      }
     }
   });
 
@@ -449,7 +461,9 @@ describe("Transport refusals (characterization)", () => {
         expect(bridge.getStats()).to.deep.include({ lastError: `127.0.0.1:${app.port}: ${expected}`, upstreamSockets: 0 });
       } finally {
         await bridge.close();
-        for (const s of [A, app]) s.sock.close();
+        for (const s of [A, app]) {
+          s.sock.close();
+        }
       }
     }
 
@@ -600,27 +614,37 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
         peer: null,
         snapBackDelayMs: 10,
         routeFor: () => {
-          if (failing) throw new Error("lookup broke");
+          if (failing) {
+            throw new Error("lookup broke");
+          }
           return routedTo("A");
         },
         getPolicy: () => emptyPolicy,
       });
       await bridge.start();
       try {
-        for (const app of apps) app.sock.send(msg("/ch/2/name"), bridge.port, "127.0.0.1");
+        for (const app of apps) {
+          app.sock.send(msg("/ch/2/name"), bridge.port, "127.0.0.1");
+        }
         await waitFor(() => A.got.length === 2, 1000, "both apps reach console A");
         failing = true;
         expect(() => bridge.recheckRoutes()).not.to.throw();
         const clients = bridge.getClients();
         expect(clients).to.have.length(2);
-        for (const client of clients) expect(client).to.deep.include({ console: null, routeError: "route lookup failed: lookup broke" });
+        for (const client of clients) {
+          expect(client).to.deep.include({ console: null, routeError: "route lookup failed: lookup broke" });
+        }
         expect(bridge.getStats()).to.deep.include({ upstreamSockets: 0 });
-        for (const app of apps) app.sock.send(msg("/ch/3/fdr", [{ type: "f", value: -9 }]), bridge.port, "127.0.0.1");
+        for (const app of apps) {
+          app.sock.send(msg("/ch/3/fdr", [{ type: "f", value: -9 }]), bridge.port, "127.0.0.1");
+        }
         await sleep(100);
         expect(A.got).to.deep.equal(["/ch/2/name", "/ch/2/name"]);
       } finally {
         await bridge.close();
-        for (const s of [A, ...apps]) s.sock.close();
+        for (const s of [A, ...apps]) {
+          s.sock.close();
+        }
       }
     });
 
@@ -654,7 +678,9 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
         return { blocked: blocked[0], client: bridge.getClients()[0], lastError: bridge.getStats().lastError };
       } finally {
         await bridge.close();
-        for (const s of [A, B, app]) s.sock.close();
+        for (const s of [A, B, app]) {
+          s.sock.close();
+        }
       }
     }
 
@@ -704,7 +730,9 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
     });
 
     afterEach(async () => {
-      for (const t of tablets.splice(0)) t.close();
+      for (const t of tablets.splice(0)) {
+        t.close();
+      }
       await proxy.stop();
       await mockA.stop();
       await mockB.stop();

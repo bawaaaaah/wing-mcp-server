@@ -33,8 +33,12 @@ function laggyConsole(startTrim: number) {
       return { path, kind: "leaf" as const, valueKind: "float" as const, value: values[path] ?? 0 };
     },
     async dump(path: string) {
-      if (path === PREAMP) return { g: applied.g };
-      if (path === `${STRIP}/in/set`) return { trim: applied.trim };
+      if (path === PREAMP) {
+        return { g: applied.g };
+      }
+      if (path === `${STRIP}/in/set`) {
+        return { trim: applied.trim };
+      }
       return {};
     },
     async describe(path: string) {
@@ -44,8 +48,12 @@ function laggyConsole(startTrim: number) {
     async bulkSet(baseNode: string, assignments: Record<string, number | string>) {
       writes.push({ baseNode, assignments });
       setTimeout(() => {
-        if (baseNode === PREAMP && assignments.g !== undefined) applied.g = Number(assignments.g);
-        if (baseNode === `${STRIP}/in/set` && assignments.trim !== undefined) applied.trim = Number(assignments.trim);
+        if (baseNode === PREAMP && assignments.g !== undefined) {
+          applied.g = Number(assignments.g);
+        }
+        if (baseNode === `${STRIP}/in/set` && assignments.trim !== undefined) {
+          applied.trim = Number(assignments.trim);
+        }
       }, APPLY_LAG_MS);
       return { status: "OK", ok: true, raw: "OK" };
     },

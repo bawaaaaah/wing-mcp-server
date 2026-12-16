@@ -110,7 +110,9 @@ export interface SetRtaSourceResult {
 export async function setRtaSource(ctx: WingPluginContext, source: RtaSource, tap?: RtaTap): Promise<SetRtaSourceResult> {
   const rawIndex = encodeRtaSource(source);
   const assignments: Record<string, number | string> = { rtasrc: rawIndex };
-  if (tap) assignments.rtatap = tap;
+  if (tap) {
+    assignments.rtatap = tap;
+  }
   const ack = await ctx.client.bulkSet("/cfg/rta", assignments);
   return { type: source.type, index: source.index, rawIndex, tap: tap ?? null, ...ack };
 }

@@ -34,18 +34,26 @@ const ANDROID_MODEL = /;\s*([^;()\s]+(?:\s+[^;()\s]+)*?)\s+Build\//;
 
 /** "SM-X700" from an Android WebView user agent; "iPad"/"iPhone" from an Apple one; else null. */
 export function parseDeviceModel(userAgent: string | undefined): string | null {
-  if (!userAgent) return null;
+  if (!userAgent) {
+    return null;
+  }
   const android = ANDROID_MODEL.exec(userAgent);
-  if (android) return android[1].trim();
+  if (android) {
+    return android[1].trim();
+  }
   const apple = /\((iPad|iPhone|iPod)\b/.exec(userAgent);
   return apple ? apple[1] : null;
 }
 
 /** "A:b:C:1:2:3" or "0a-0b-0c-01-02-03" -> "0a:0b:0c:01:02:03"; null when it is not a MAC address. */
 export function normalizeMac(text: string | null | undefined): string | null {
-  if (!text) return null;
+  if (!text) {
+    return null;
+  }
   const parts = text.trim().toLowerCase().split(/[:-]/);
-  if (parts.length !== 6 || !parts.every((p) => /^[0-9a-f]{1,2}$/.test(p))) return null;
+  if (parts.length !== 6 || !parts.every((p) => /^[0-9a-f]{1,2}$/.test(p))) {
+    return null;
+  }
   return parts.map((p) => p.padStart(2, "0")).join(":");
 }
 
@@ -54,7 +62,9 @@ export function parseArpOutput(output: string): string | null {
   for (const match of output.matchAll(/\b([0-9a-f]{1,2}(?:[:-][0-9a-f]{1,2}){5})\b/gi)) {
     const mac = normalizeMac(match[1]);
     // "(incomplete)" entries and broadcast addresses are not a device.
-    if (mac && mac !== "ff:ff:ff:ff:ff:ff" && mac !== "00:00:00:00:00:00") return mac;
+    if (mac && mac !== "ff:ff:ff:ff:ff:ff" && mac !== "00:00:00:00:00:00") {
+      return mac;
+    }
   }
   return null;
 }
@@ -68,7 +78,9 @@ export type ArpLookup = (ip: string) => Promise<string>;
  */
 export function procNetArpLine(table: string, ip: string): string {
   for (const line of table.split("\n").slice(1)) {
-    if (line.trim().split(/\s+/)[0] === ip) return line;
+    if (line.trim().split(/\s+/)[0] === ip) {
+      return line;
+    }
   }
   return "";
 }
@@ -83,7 +95,9 @@ export type RunArp = (args: string[]) => Promise<string>;
  */
 export function arpCommand(platform: NodeJS.Platform = process.platform, exists: (file: string) => boolean = existsSync, env: NodeJS.ProcessEnv = process.env): string | null {
   // An empty SystemRoot is unset: never a path relative to the working directory.
-  if (platform === "win32") return path.win32.join(env.SystemRoot || "C:\\Windows", "System32", "ARP.EXE");
+  if (platform === "win32") {
+    return path.win32.join(env.SystemRoot || "C:\\Windows", "System32", "ARP.EXE");
+  }
   return ["/usr/sbin/arp", "/sbin/arp", "/usr/bin/arp"].find((file) => exists(file)) ?? null;
 }
 
@@ -129,7 +143,9 @@ export function systemArpLookup(deps: { platform?: NodeJS.Platform; readTable?: 
       } catch {
         table = null;
       }
-      if (table !== null) return procNetArpLine(table, ip);
+      if (table !== null) {
+        return procNetArpLine(table, ip);
+      }
     }
     return exec(ip);
   };
@@ -153,7 +169,9 @@ export function parseArpTable(table: string): Map<string, string> {
   for (const line of table.split("\n")) {
     const ip = /^\s*(\d{1,3}(?:\.\d{1,3}){3})\s/.exec(line)?.[1] ?? /^\S+ \((\d{1,3}(?:\.\d{1,3}){3})\) at /.exec(line)?.[1];
     const mac = parseArpOutput(line);
-    if (ip && mac && !macs.has(ip)) macs.set(ip, mac);
+    if (ip && mac && !macs.has(ip)) {
+      macs.set(ip, mac);
+    }
   }
   return macs;
 }
@@ -179,7 +197,11 @@ export function systemArpTable(deps: { platform?: NodeJS.Platform; readTable?: (
   };
   return async (ips) => {
     const macs: Map<string, string | null> = parseArpTable(await read());
-    for (const ip of ips) if (!macs.has(ip)) macs.set(ip, null);
+    for (const ip of ips) {
+      if (!macs.has(ip)) {
+        macs.set(ip, null);
+      }
+    }
     return macs;
   };
 }
@@ -188,7 +210,9 @@ export function systemArpTable(deps: { platform?: NodeJS.Platform; readTable?: (
 function eachAddress(arp: ArpLookup): ArpTableLookup {
   return async (ips) => {
     const macs = new Map<string, string | null>();
-    for (const ip of ips) macs.set(ip, parseArpOutput(await arp(ip).catch(() => "")));
+    for (const ip of ips) {
+      macs.set(ip, parseArpOutput(await arp(ip).catch(() => "")));
+    }
     return macs;
   };
 }
@@ -237,15 +261,21 @@ export function crowdVictim<T>(
 ): T | null {
   const list = [...candidates];
   const counts = new Map<string, number>();
-  for (const c of list) counts.set(of.address(c), (counts.get(of.address(c)) ?? 0) + 1);
+  for (const c of list) {
+    counts.set(of.address(c), (counts.get(of.address(c)) ?? 0) + 1);
+  }
   const own = (counts.get(address) ?? 0) + 1;
   counts.set(address, own);
   let victim: T | null = null;
   let victimCount = 0;
   for (const c of list) {
-    if (of.eligible && !of.eligible(c)) continue;
+    if (of.eligible && !of.eligible(c)) {
+      continue;
+    }
     const n = counts.get(of.address(c)) ?? 0;
-    if (!of.breakTies && (n < own || (n === own && of.address(c) !== address))) continue;
+    if (!of.breakTies && (n < own || (n === own && of.address(c) !== address))) {
+      continue;
+    }
     if (victim === null || n > victimCount || (n === victimCount && of.lastActive(c) < of.lastActive(victim))) {
       victim = c;
       victimCount = n;
@@ -262,7 +292,9 @@ export class LruMap<K, V> {
   private readonly map = new Map<K, V>();
 
   constructor(readonly limit: number) {
-    if (!Number.isInteger(limit) || limit < 1) throw new RangeError(`LruMap limit must be a positive integer, got ${limit}`);
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new RangeError(`LruMap limit must be a positive integer, got ${limit}`);
+    }
   }
 
   get size(): number {
@@ -283,7 +315,9 @@ export class LruMap<K, V> {
   }
 
   get(key: K): V | undefined {
-    if (!this.map.has(key)) return undefined;
+    if (!this.map.has(key)) {
+      return undefined;
+    }
     const value = this.map.get(key) as V;
     // Map keeps insertion order: re-inserting makes it the most recent.
     this.map.delete(key);
@@ -296,7 +330,9 @@ export class LruMap<K, V> {
     this.map.set(key, value);
     while (this.map.size > this.limit) {
       const oldest = this.map.keys().next();
-      if (oldest.done) break;
+      if (oldest.done) {
+        break;
+      }
       this.map.delete(oldest.value);
     }
     return this;
@@ -325,12 +361,16 @@ export class GroupedLruMap<K, V> {
     private readonly groupOf: (key: K) => string,
   ) {
     this.groups = new LruMap(groupLimit);
-    if (!Number.isInteger(perGroupLimit) || perGroupLimit < 1) throw new RangeError(`GroupedLruMap perGroupLimit must be a positive integer, got ${perGroupLimit}`);
+    if (!Number.isInteger(perGroupLimit) || perGroupLimit < 1) {
+      throw new RangeError(`GroupedLruMap perGroupLimit must be a positive integer, got ${perGroupLimit}`);
+    }
   }
 
   get size(): number {
     let n = 0;
-    for (const group of this.groups.values()) n += group.size;
+    for (const group of this.groups.values()) {
+      n += group.size;
+    }
     return n;
   }
 
@@ -354,8 +394,12 @@ export class GroupedLruMap<K, V> {
   delete(key: K): boolean {
     const name = this.groupOf(key);
     const group = this.groups.peek(name);
-    if (!group?.delete(key)) return false;
-    if (group.size === 0) this.groups.delete(name);
+    if (!group?.delete(key)) {
+      return false;
+    }
+    if (group.size === 0) {
+      this.groups.delete(name);
+    }
     return true;
   }
 
@@ -388,15 +432,18 @@ let ageClockLeadCounted = 0;
 export function clock(): number {
   const now = monotonic();
   if (Number.isFinite(now)) {
-    if (now > ageClockMonotonic) ageClockRan += now - ageClockMonotonic;
+    if (now > ageClockMonotonic) {
+      ageClockRan += now - ageClockMonotonic;
+    }
     ageClockMonotonic = now;
   }
   const wall = Date.now();
   if (Number.isFinite(wall)) {
     // How far the wall clock ran ahead of the monotonic one since the start.
     const lead = wall - ageClockWallStart - ageClockRan;
-    if (lead < ageClockLeadBase) ageClockLeadBase = lead;
-    else if (lead - ageClockLeadBase > 1000) {
+    if (lead < ageClockLeadBase) {
+      ageClockLeadBase = lead;
+    } else if (lead - ageClockLeadBase > 1000) {
       ageClockLeadCounted += lead - ageClockLeadBase;
       ageClockLeadBase = lead;
     }
@@ -474,14 +521,22 @@ export class MacResolver {
    */
   tryLookup(ip: string, reserved = false): Promise<string | null> | null {
     const cached = this.cache.get(ip);
-    if (cached && fresh(cached)) return this.lookup(ip);
+    if (cached && fresh(cached)) {
+      return this.lookup(ip);
+    }
     const running = this.inFlight.get(ip);
-    if (running) return running;
-    if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) return null;
+    if (running) {
+      return running;
+    }
+    if (this.inFlight.size >= MAX_CONCURRENT_ARP_LOOKUPS + (reserved ? RESERVED_ARP_LOOKUPS : 0)) {
+      return null;
+    }
     if (!cached && !reserved) {
       const now = monotonic();
       this.newAddressLookups = this.newAddressLookups.filter((at) => within(at, 1000, now));
-      if (this.newAddressLookups.length >= NEW_ADDRESS_LOOKUPS_PER_SECOND) return null;
+      if (this.newAddressLookups.length >= NEW_ADDRESS_LOOKUPS_PER_SECOND) {
+        return null;
+      }
       this.newAddressLookups.push(now);
     }
     return this.lookup(ip);
@@ -500,17 +555,25 @@ export class MacResolver {
    */
   tryHeldLookup(ip: string): Promise<string | null> | null {
     const cached = this.cache.get(ip);
-    if (cached && fresh(cached)) return Promise.resolve(cached.mac);
+    if (cached && fresh(cached)) {
+      return Promise.resolve(cached.mac);
+    }
     const running = this.inFlight.get(ip) ?? this.heldWaiting.get(ip)?.answer ?? this.beingRead.get(ip);
-    if (running) return running;
+    if (running) {
+      return running;
+    }
     const seen = this.snapshot && within(this.snapshot.at, TABLE_SNAPSHOT_MS) ? this.snapshot.macs.get(ip) : null;
     if (seen) {
       this.found(ip, seen);
       return Promise.resolve(seen);
     }
     const none = this.heldNone.get(ip);
-    if (none !== undefined && within(none, NO_MAC_CACHE_MS)) return Promise.resolve(null);
-    if (this.heldWaiting.size >= MAX_HELD_WAITING) return null;
+    if (none !== undefined && within(none, NO_MAC_CACHE_MS)) {
+      return Promise.resolve(null);
+    }
+    if (this.heldWaiting.size >= MAX_HELD_WAITING) {
+      return null;
+    }
     let settle: (mac: string | null) => void = () => undefined;
     const answer = new Promise<string | null>((resolve) => (settle = resolve));
     this.heldWaiting.set(ip, { answer, settle });
@@ -529,7 +592,9 @@ export class MacResolver {
    * started (one read at a time; one not answered within TABLE_READ_TIMEOUT_MS is given up).
    */
   private readTableSoon(): void {
-    if (this.readingTable || this.tableTimer || this.heldWaiting.size === 0) return;
+    if (this.readingTable || this.tableTimer || this.heldWaiting.size === 0) {
+      return;
+    }
     // Paced on the monotonic clock: a wall clock stepped back would hold every newcomer for as long.
     const wait = this.lastReadAt + TABLE_READ_INTERVAL_MS - monotonic();
     if (wait > 0) {
@@ -544,7 +609,9 @@ export class MacResolver {
     this.readingTable = true;
     const waiting = [...this.heldWaiting.entries()];
     this.heldWaiting.clear();
-    for (const [ip, { answer }] of waiting) this.beingRead.set(ip, answer);
+    for (const [ip, { answer }] of waiting) {
+      this.beingRead.set(ip, answer);
+    }
     let giveUp: NodeJS.Timeout | undefined;
     const timedOut = new Promise<ReadonlyMap<string, string | null>>((resolve) => {
       giveUp = setTimeout(() => resolve(new Map()), TABLE_READ_TIMEOUT_MS);
@@ -559,7 +626,13 @@ export class MacResolver {
       .then((answer) => {
         const macs = new Map<string, string | null>();
         try {
-          if (answer instanceof Map) for (const [ip, mac] of answer as Map<unknown, unknown>) if (typeof ip === "string") macs.set(ip, typeof mac === "string" ? mac : null);
+          if (answer instanceof Map) {
+            for (const [ip, mac] of answer as Map<unknown, unknown>) {
+              if (typeof ip === "string") {
+                macs.set(ip, typeof mac === "string" ? mac : null);
+              }
+            }
+          }
         } catch {
           macs.clear();
         }
@@ -583,7 +656,9 @@ export class MacResolver {
           // of their own (a slow read after another could outlast their hold, see HOLD_TIMEOUT_MS).
           for (const [ip, { settle }] of this.heldWaiting) {
             const mac = macs.get(ip);
-            if (!mac) continue;
+            if (!mac) {
+              continue;
+            }
             this.heldWaiting.delete(ip);
             this.stats.lookups += 1;
             this.stats.found += 1;
@@ -592,7 +667,9 @@ export class MacResolver {
           }
         } finally {
           // Every address the read was for is answered, whatever failed above (none: nothing found).
-          for (const [, { settle }] of waiting) settle(null);
+          for (const [, { settle }] of waiting) {
+            settle(null);
+          }
         }
       })
       .finally(() => {
@@ -605,10 +682,14 @@ export class MacResolver {
 
   async lookup(ip: string): Promise<string | null> {
     const cached = this.cache.get(ip);
-    if (cached && fresh(cached)) return cached.mac;
+    if (cached && fresh(cached)) {
+      return cached.mac;
+    }
     // One `arp` per IP at a time, however many clients (user agents) from it ask meanwhile.
     const running = this.inFlight.get(ip);
-    if (running) return running;
+    if (running) {
+      return running;
+    }
     const lookup = (async () => {
       let mac: string | null = null;
       try {
@@ -619,7 +700,9 @@ export class MacResolver {
       const at = clock();
       this.cache.set(ip, { mac, at, found: mac ? { mac, at } : (this.cache.peek(ip)?.found ?? null) });
       this.stats.lookups += 1;
-      if (mac) this.stats.found += 1;
+      if (mac) {
+        this.stats.found += 1;
+      }
       return mac;
     })().finally(() => this.inFlight.delete(ip));
     this.inFlight.set(ip, lookup);
@@ -639,9 +722,15 @@ export function matchProfile<P extends Pick<BridgeProfile, "match">>(profiles: r
   let bestScore = -1;
   for (const profile of profiles) {
     const { ip, mac, model } = profile.match;
-    if (ip && ip !== identity.ip) continue;
-    if (mac && normalizeMac(mac) !== identity.mac) continue;
-    if (model && model.toLowerCase() !== identity.model?.toLowerCase()) continue;
+    if (ip && ip !== identity.ip) {
+      continue;
+    }
+    if (mac && normalizeMac(mac) !== identity.mac) {
+      continue;
+    }
+    if (model && model.toLowerCase() !== identity.model?.toLowerCase()) {
+      continue;
+    }
     const score = Number(Boolean(ip)) + Number(Boolean(mac)) + Number(Boolean(model));
     if (score > bestScore) {
       best = profile;

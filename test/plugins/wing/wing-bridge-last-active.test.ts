@@ -22,7 +22,9 @@ async function freeUdpPort(): Promise<number> {
 async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await check()) return;
+    if (await check()) {
+      return;
+    }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("condition not met in time");
@@ -35,7 +37,9 @@ function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => Reco
   return {
     get: () => stored,
     set: async (config: unknown) => {
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (delay > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
       stored = JSON.parse(JSON.stringify(config)) as unknown;
     },
     stored: () => stored as Record<string, unknown>,

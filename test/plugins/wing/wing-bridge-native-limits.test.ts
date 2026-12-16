@@ -19,7 +19,9 @@ import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -57,7 +59,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
   }
 
   afterEach(async () => {
-    for (const c of clients.splice(0)) c.close();
+    for (const c of clients.splice(0)) {
+      c.close();
+    }
     await proxy?.stop();
     await mock?.stop();
   });
@@ -283,7 +287,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       const before = proxy.getStatus().sessions.length;
       const made: NativeTestClient[] = [];
       for (const host of hosts) {
-        for (let i = 0; i < perAddress; i += 1) made.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+        for (let i = 0; i < perAddress; i += 1) {
+          made.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+        }
       }
       clients.push(...made);
       await waitFor(() => proxy.getStatus().sessions.length === before + made.length, 3000, "crowd served");
@@ -346,21 +352,27 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       const tablets = await crowd([50, 51, 52], 1);
       const flood: NativeTestClient[] = [];
       for (const host of [2, 3]) {
-        for (let i = 0; i < 16; i += 1) flood.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+        for (let i = 0; i < 16; i += 1) {
+          flood.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+        }
       }
       clients.push(...flood);
       await waitFor(() => flood.filter((c) => c.closed).length === 3, 3000, "three of the crowd let go");
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(tablets.map((c) => c.closed)).to.deep.equal([false, false, false]);
       expect(proxy.getStatus().sessions).to.have.length(32);
-      for (const tablet of tablets) await served(tablet);
+      for (const tablet of tablets) {
+        await served(tablet);
+      }
     });
 
     it("3 idle tablets, then 32 connections from 32 addresses: no tablet is let go, the last newcomers are refused", async () => {
       await setup();
       const tablets = await crowd([250, 251, 252], 1);
       const flood: NativeTestClient[] = [];
-      for (let host = 2; host <= 33; host += 1) flood.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      for (let host = 2; host <= 33; host += 1) {
+        flood.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      }
       clients.push(...flood);
       await waitFor(() => flood.filter((c) => c.closed).length === 3, 3000, "three newcomers refused");
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -368,7 +380,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect(flood.slice(29).map((c) => c.closed)).to.deep.equal([true, true, true]);
       expect(proxy.getStatus().sessions).to.have.length(32);
       expect(proxy.getStatus().lastError).to.match(/already serves 32 tablets/);
-      for (const tablet of tablets) await served(tablet);
+      for (const tablet of tablets) {
+        await served(tablet);
+      }
     });
 
     it("a newcomer from a crowded address makes room from that address, never from a smaller one", async () => {
@@ -410,7 +424,11 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         // silent: past 64, each one lets an older handshake go, never the newcomer's.
         for (let round = 0; round < 3; round += 1) {
           const opened: Promise<void>[] = [];
-          for (let host = 2; host <= 9; host += 1) for (let i = 0; i < 4; i += 1) opened.push(halfOpen(host));
+          for (let host = 2; host <= 9; host += 1) {
+            for (let i = 0; i < 4; i += 1) {
+              opened.push(halfOpen(host));
+            }
+          }
           await Promise.all(opened);
         }
         await waitFor(() => handled === 1 + churn.length, 2000, "every churn connection taken on");
@@ -418,7 +436,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         expect(raw.closed, String(proxy.getStatus().lastError)).to.equal(false);
         await served(raw);
       } finally {
-        for (const s of churn) s.destroy();
+        for (const s of churn) {
+          s.destroy();
+        }
       }
     });
 
@@ -439,7 +459,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       const hosts = Array.from({ length: 32 }, (_, i) => i + 2);
       const all = await crowd(hosts, 1);
       // .2 (known) is the least recently active; .3 the least recently active unknown one.
-      for (const c of all.slice(2)) await served(c);
+      for (const c of all.slice(2)) {
+        await served(c);
+      }
       const known = await newcomer();
       await served(known);
       expect(all[0]?.closed).to.equal(false);
@@ -450,7 +472,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
     it("a known device's further connections make room from its own, never from more unknown tablets", async () => {
       await setup({ safety: { ...openSafety, isKnown: (c) => c.address === "127.0.0.100" } });
       const all = await crowd(Array.from({ length: 32 }, (_, i) => i + 2), 1);
-      for (const c of all) await served(c);
+      for (const c of all) {
+        await served(c);
+      }
       // Its first connection gets in at the tie, for the least recently active unknown tablet.
       await served(await newcomer());
       expect(all.filter((c) => c.closed)).to.have.length(1);
@@ -512,7 +536,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         await served(await newcomer());
         expect(proxy.getStatus().sessions.length).to.be.at.most(64);
       } finally {
-        for (const c of clients.splice(0)) c.close();
+        for (const c of clients.splice(0)) {
+          c.close();
+        }
         await mockB.stop();
       }
     });
@@ -545,7 +571,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
           expect(all.filter((c) => c.closed)).to.have.length(0);
           expect(proxy.getStatus().sessions).to.have.length(64);
         } finally {
-          for (const c of clients.splice(0)) c.close();
+          for (const c of clients.splice(0)) {
+            c.close();
+          }
           await stopB();
         }
       });
@@ -564,7 +592,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         expect(late.closed).to.equal(false);
       } finally {
         internals.sessionClosed = sessionClosed;
-        for (const c of clients.splice(0)) c.close();
+        for (const c of clients.splice(0)) {
+          c.close();
+        }
         await stopB();
       }
     });
@@ -597,7 +627,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         expect(all.filter((c) => c.closed)).to.have.length(0);
         expect(proxy.blocked.at(-1)?.reason).to.match(/cannot reach console B: console B is down/);
       } finally {
-        for (const c of clients.splice(0)) c.close();
+        for (const c of clients.splice(0)) {
+          c.close();
+        }
         await stopB();
       }
     });
@@ -606,7 +638,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       await setup({ safety: { ...openSafety, routeFor: () => ROUTE_IDENTIFYING }, timing: { identifyTimeoutMs: 10_000 } });
       const waiting: NativeTestClient[] = [];
       for (const host of [2, 3, 4, 5]) {
-        for (let i = 0; i < 16; i += 1) waiting.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+        for (let i = 0; i < 16; i += 1) {
+          waiting.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+        }
       }
       clients.push(...waiting);
       await waitFor(() => proxy.getStatus().sessions.length === 64, 3000, "64 waiting");
@@ -638,14 +672,18 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         expect(half.filter((s) => s.destroyed || s.closed)).to.have.length(0);
         expect(proxy.getStatus().lastError).to.match(/64 connections from as many addresses/);
       } finally {
-        for (const s of half) s.destroy();
+        for (const s of half) {
+          s.destroy();
+        }
       }
     });
 
     it("64 tablets being identified from 64 addresses: a 65th is refused, none of them let go", async () => {
       await setup({ safety: { ...openSafety, routeFor: () => ROUTE_IDENTIFYING }, timing: { identifyTimeoutMs: 10_000 } });
       const waiting: NativeTestClient[] = [];
-      for (let host = 2; host <= 65; host += 1) waiting.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      for (let host = 2; host <= 65; host += 1) {
+        waiting.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", `127.0.0.${host}`));
+      }
       clients.push(...waiting);
       await waitFor(() => proxy.getStatus().sessions.length === 64, 3000, "64 waiting");
       const late = await newcomer();
@@ -662,7 +700,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       try {
         await waitFor(() => handshakes.size === 1, 1000, "handshake started");
         const [serverSide] = [...handshakes.keys()];
-        if (!serverSide) throw new Error("no handshake");
+        if (!serverSide) {
+          throw new Error("no handshake");
+        }
         // Its "close" (which would also stop the sniff) comes late, as it may under load.
         serverSide.removeAllListeners("close");
         (proxy as unknown as { dropHandshake(socket: net.Socket): void }).dropHandshake(serverSide);
@@ -706,7 +746,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         expect((proxy as unknown as { handshakes: Map<unknown, unknown> }).handshakes.size).to.equal(MAX_HANDSHAKES_PER_ADDRESS);
         expect(await connections()).to.equal(MAX_HANDSHAKES_PER_ADDRESS);
       } finally {
-        for (const s of half) s.destroy();
+        for (const s of half) {
+          s.destroy();
+        }
       }
     });
 
@@ -734,7 +776,9 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
         await waitFor(() => half.every((s) => s.destroyed || s.closed), 2000, "half-open connections closed");
         expect(await connections()).to.equal(1);
       } finally {
-        for (const s of half) s.destroy();
+        for (const s of half) {
+          s.destroy();
+        }
       }
     });
   });

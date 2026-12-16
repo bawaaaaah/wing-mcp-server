@@ -14,8 +14,11 @@ export function useUrlChoice<T extends string>(key: string, options: readonly T[
     setParams(
       (prev) => {
         const updated = new URLSearchParams(prev);
-        if (next === fallback) updated.delete(key);
-        else updated.set(key, next);
+        if (next === fallback) {
+          updated.delete(key);
+        } else {
+          updated.set(key, next);
+        }
         return updated;
       },
       { replace: true },

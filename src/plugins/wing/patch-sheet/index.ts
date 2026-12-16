@@ -35,7 +35,9 @@ const inFlight = new Map<string, Promise<PatchSheetResult>>();
 export function generatePatchSheet(ctx: WingPluginContext, opts: PatchSheetOptions = {}): Promise<PatchSheetResult> {
   const key = stableStringify({ opts, saved: ctx.getConfig().boxMap ?? {} });
   const running = inFlight.get(key);
-  if (running) return running;
+  if (running) {
+    return running;
+  }
   // The slot is freed when the real work settles (not at the timeout), so a retry cannot pile a second
   // collection onto the console while the first is still reading.
   const real = makePatchSheet(ctx, opts);
@@ -67,7 +69,9 @@ async function makePatchSheet(ctx: WingPluginContext, opts: PatchSheetOptions): 
   const boxMap = normalizeBoxMap({ ...normalizeBoxMap(ctx.getConfig().boxMap ?? {}), ...normalizeBoxMap(opts.boxes ?? {}) });
   {
     const problems = validateBoxMap(boxMap);
-    if (problems.length > 0) throw new WingValueError(`The box map cannot be drawn (fix it in the Patch tab or with wing_set_box_map): ${problems.join(" ")}`);
+    if (problems.length > 0) {
+      throw new WingValueError(`The box map cannot be drawn (fix it in the Patch tab or with wing_set_box_map): ${problems.join(" ")}`);
+    }
   }
   const data = await collectPatch(ctx, {
     boxes: boxMap,

@@ -257,10 +257,16 @@ const CATALOG_PATHS = WING_PARAM_CATALOG.map((meta) => normalizeBridgePath(meta.
 const KNOWN_BRANCHES: ReadonlySet<string> = (() => {
   const branches = new Set<string>([""]);
   const add = (segments: string[]) => {
-    for (let i = 1; i <= segments.length; i += 1) branches.add(shapeOf(segments.slice(0, i)));
+    for (let i = 1; i <= segments.length; i += 1) {
+      branches.add(shapeOf(segments.slice(0, i)));
+    }
   };
-  for (const segments of CATALOG_PATHS) add(segments.slice(0, -1));
-  for (const section of DUMP_SECTIONS) add(section);
+  for (const segments of CATALOG_PATHS) {
+    add(segments.slice(0, -1));
+  }
+  for (const section of DUMP_SECTIONS) {
+    add(section);
+  }
   return branches;
 })();
 /** Every leaf shape the catalog or a captured channel dump shows (see KNOWN_LEAVES). */
@@ -308,10 +314,18 @@ const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,5})(?:\.\d{1,22})?$/;
 /** Its digits from the first that is not zero (`-0.0029` 2, `100.0` 4). */
 const significantDigits = (raw: string): number => raw.replace(/^-?[0.]*/, "").replace(".", "").length;
 function numberAs(raw: string, kind: NumberKind): number | null {
-  if (kind === "flag") return raw === "0" || raw === "1" ? Number(raw) : null;
-  if (kind === "index") return /^(?:0|[1-9]\d{0,5})$/.test(raw) ? Number(raw) : null;
-  if (kind === "level" && raw === "-oo") return -144;
-  if (!PLAIN_NUMBER.test(raw) || significantDigits(raw) > 17 || /^-0(?:\.0*)?$/.test(raw)) return null;
+  if (kind === "flag") {
+    return raw === "0" || raw === "1" ? Number(raw) : null;
+  }
+  if (kind === "index") {
+    return /^(?:0|[1-9]\d{0,5})$/.test(raw) ? Number(raw) : null;
+  }
+  if (kind === "level" && raw === "-oo") {
+    return -144;
+  }
+  if (!PLAIN_NUMBER.test(raw) || significantDigits(raw) > 17 || /^-0(?:\.0*)?$/.test(raw)) {
+    return null;
+  }
   // Past the console's 6 decimals: only the shortest text of a double (String(number)'s), so no
   // digit lies beyond what the value holds.
   return /\.\d{7}/.test(raw) && String(Number(raw)) !== raw ? null : Number(raw);
@@ -335,7 +349,9 @@ const DYNAMICS_MODEL_IDS: ReadonlySet<string> = new Set(WING_DYNAMICS_MODELS.map
 const nameRule = (pathTemplate: string): ((raw: string) => boolean) => {
   const max = /^\/(?:dca|mgrp)\//.test(pathTemplate) ? 8 : 16;
   return (raw) => {
-    if (/^[A-Za-z0-9_.+\-/]+$/.test(raw)) return raw.length <= max;
+    if (/^[A-Za-z0-9_.+\-/]+$/.test(raw)) {
+      return raw.length <= max;
+    }
     const quoted = /^'((?:[\x20-\x26\x28-\x5b\x5d-\x7e]|\\['\\])+)'$/.exec(raw);
     return quoted !== null && (quoted[1] as string).replace(/\\(['\\])/g, "$1").length <= max;
   };
@@ -358,10 +374,14 @@ function catalogValueRule(meta: WingParamMeta): (raw: string) => boolean {
       return (raw) => (meta.enumValues ?? []).includes(raw);
     case "string": {
       const [section, leaf] = meta.pathTemplate.split("/").slice(-2);
-      if (leaf === "name") return nameRule(meta.pathTemplate);
+      if (leaf === "name") {
+        return nameRule(meta.pathTemplate);
+      }
       // `tags` (free text, 80 bytes, quoted when it holds a comma): no form on record the console surely takes.
       // A gate or dyn slot's model: one of the 32 the console enumerates (wing-plugin-catalog.ts).
-      if (leaf === "mdl" && (section === "gate" || section === "dyn")) return (raw) => DYNAMICS_MODEL_IDS.has(raw);
+      if (leaf === "mdl" && (section === "gate" || section === "dyn")) {
+        return (raw) => DYNAMICS_MODEL_IDS.has(raw);
+      }
       // An envelope mode and the like: only the console knows which it takes.
       return () => false;
     }
@@ -412,7 +432,9 @@ const VALUE_RULES: ReadonlyMap<string, (raw: string) => boolean> = (() => {
     rules.set(shape, names ? (raw) => names.includes(raw) : (DUMP_NUMBER_RULES.get(leaf) ?? (() => false)));
   }
   // The catalog's own, where it lists the parameter (its range, its names).
-  for (const meta of WING_PARAM_CATALOG) rules.set(shapeOf(normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1"))), catalogValueRule(meta));
+  for (const meta of WING_PARAM_CATALOG) {
+    rules.set(shapeOf(normalizeBridgePath(meta.pathTemplate.replace(/\{n\}/g, "1"))), catalogValueRule(meta));
+  }
   return rules;
 })();
 
@@ -424,7 +446,9 @@ const VALUE_RULES: ReadonlyMap<string, (raw: string) => boolean> = (() => {
  */
 function surelyThere(segments: readonly string[], path: string, value: string): boolean {
   // The spelling is the key's own (`segments`), not the path's: `lvl` sent to `/ch/1/Send/2` is spelt right.
-  if (!segments.every(canonicalSegment)) return false;
+  if (!segments.every(canonicalSegment)) {
+    return false;
+  }
   const rule = rememberedRule(path);
   return rule !== null && rule(value);
 }
@@ -437,12 +461,18 @@ export function isSurelyThere(path: string, value: string): boolean {
 /** The value rule of the leaf `path` names when the console surely has it, else null (remembered by path). */
 function rememberedRule(path: string): ((raw: string) => boolean) | null {
   // No longer path is judged (judgeBulk refuses one first), nor remembered.
-  if (path.length > MAX_JUDGED_PATH) return null;
+  if (path.length > MAX_JUDGED_PATH) {
+    return null;
+  }
   const known = surelyThereCache.get(path);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    return known;
+  }
   const shape = shapeOf(normalizeBridgePath(path));
   const rule = KNOWN_LEAVES.has(shape) && strictAddressIssue(path) === null ? (VALUE_RULES.get(shape) ?? null) : null;
-  if (surelyThereCache.size >= MAX_REMEMBERED_PATHS) surelyThereCache.clear();
+  if (surelyThereCache.size >= MAX_REMEMBERED_PATHS) {
+    surelyThereCache.clear();
+  }
   surelyThereCache.set(path, rule);
   return rule;
 }
@@ -467,11 +497,17 @@ export function rememberedPathCount(): number {
 
 /** `cache`'s verdict on `path`, worked out by `judge` if not there yet (all forgotten once full); false past MAX_JUDGED_PATH, never remembered. */
 function rememberedVerdict(cache: Map<string, boolean>, path: string, judge: () => boolean): boolean {
-  if (path.length > MAX_JUDGED_PATH) return false;
+  if (path.length > MAX_JUDGED_PATH) {
+    return false;
+  }
   const known = cache.get(path);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    return known;
+  }
   const verdict = judge();
-  if (cache.size >= MAX_REMEMBERED_PATHS) cache.clear();
+  if (cache.size >= MAX_REMEMBERED_PATHS) {
+    cache.clear();
+  }
   cache.set(path, verdict);
   return verdict;
 }
@@ -485,7 +521,11 @@ function rememberedVerdict(cache: Map<string, boolean>, path: string, judge: () 
 function keyPathPlaceable(full: string): boolean {
   return rememberedVerdict(placeableCache, full, () => {
     const segments = normalizeBridgePath(full);
-    for (let i = 1; i < segments.length; i += 1) if (!KNOWN_BRANCHES.has(shapeOf(segments.slice(0, i)))) return false;
+    for (let i = 1; i < segments.length; i += 1) {
+      if (!KNOWN_BRANCHES.has(shapeOf(segments.slice(0, i)))) {
+        return false;
+      }
+    }
     return !KNOWN_BRANCHES.has(shapeOf(segments)) && !bulkIndexIssue(segments);
   });
 }
@@ -501,7 +541,9 @@ function splitIgnoringEscapes(raw: string): string[] {
   let current = "";
   let inQuotes = false;
   for (const char of raw) {
-    if (char === "'") inQuotes = !inQuotes;
+    if (char === "'") {
+      inQuotes = !inQuotes;
+    }
     if (char === "," && !inQuotes) {
       parts.push(current);
       current = "";
@@ -509,7 +551,9 @@ function splitIgnoringEscapes(raw: string): string[] {
       current += char;
     }
   }
-  if (current.length > 0) parts.push(current);
+  if (current.length > 0) {
+    parts.push(current);
+  }
   return parts;
 }
 
@@ -520,7 +564,9 @@ function splitIgnoringEscapes(raw: string): string[] {
 function pairsTight(pairs: string[]): boolean {
   // An empty pair (`a=1,,b=2`) has no "=": the caller refuses it. The splitter drops a last empty one.
   return pairs.every((pair) => {
-    if (pair !== pair.trim()) return false;
+    if (pair !== pair.trim()) {
+      return false;
+    }
     const eq = pair.indexOf("=");
     return eq < 0 || (!/\s/.test(pair[eq - 1] ?? "") && !/\s/.test(pair[eq + 1] ?? ""));
   });
@@ -539,10 +585,16 @@ function bulkIndexIssue(segments: readonly string[]): boolean {
   for (let i = 3; i < segments.length; i += 1) {
     const [parent, segment] = [segments[i - 1], segments[i] as string];
     const n = /^\d+$/.test(segment) ? Number(segment) : null;
-    if (parent === "send" && n !== null && (n < 1 || n > BUS_COUNT)) return true;
-    if (parent === "main" && n !== null && (n < 1 || n > MAIN_COUNT)) return true;
+    if (parent === "send" && n !== null && (n < 1 || n > BUS_COUNT)) {
+      return true;
+    }
+    if (parent === "main" && n !== null && (n < 1 || n > MAIN_COUNT)) {
+      return true;
+    }
     const band = /^(\d+)[fgq]$/.exec(segment);
-    if ((parent === "eq" || parent === "peq") && band && (Number(band[1]) < 1 || Number(band[1]) > MAX_EQ_BAND)) return true;
+    if ((parent === "eq" || parent === "peq") && band && (Number(band[1]) < 1 || Number(band[1]) > MAX_EQ_BAND)) {
+      return true;
+    }
   }
   return false;
 }
@@ -575,9 +627,13 @@ const OTHER_INDEXED = new Map([
  */
 function surelyAbsent(segments: readonly string[]): boolean {
   const [kind, index] = normalizeBridgePath(segments.slice(0, 2).join("/"));
-  if (kind !== undefined && !ROOT_NODES.has(kind)) return true;
+  if (kind !== undefined && !ROOT_NODES.has(kind)) {
+    return true;
+  }
   const count = kind === undefined ? undefined : (STRIP_COUNTS.get(kind) ?? OTHER_INDEXED.get(kind));
-  if (count === undefined || index === undefined) return false;
+  if (count === undefined || index === undefined) {
+    return false;
+  }
   // Only a name that is no number at all, or a number out of range.
   return !/^\d+$/.test(index) || Number(index) < 1 || Number(index) > count;
 }
@@ -616,12 +672,18 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
   let contexts = new Map<string, BulkContext>([["", start]]);
   // Up to the first pair nobody can place: the request is refused whole then, the rest left unjudged.
   for (const { key, path, value, poppedPastStart, tooDeep } of resolved) {
-    if (!placeable) break;
+    if (!placeable) {
+      break;
+    }
     // A key that is not a plain node path, pops past `address` or nests too deep: fail closed.
-    if (poppedPastStart || tooDeep || !BULK_KEY.test(key)) placeable = false;
+    if (poppedPastStart || tooDeep || !BULK_KEY.test(key)) {
+      placeable = false;
+    }
     // A quote that does not wrap the whole value, a stray backslash, or a separator outside quotes:
     // the console may split the text elsewhere than the bridge did, and apply pairs it never saw.
-    if (!bulkValuePlaceable(value)) placeable = false;
+    if (!bulkValuePlaceable(value)) {
+      placeable = false;
+    }
     const full = joinNodePath(base, path.join("."));
     // Too long to judge cheaply (MAX_JUDGED_PATH, MAX_KEY_SEGMENT): fail closed, the rest left unjudged.
     if (full.length > MAX_JUDGED_PATH || key.split(".").some((segment) => segment.length > MAX_KEY_SEGMENT)) {
@@ -629,7 +691,9 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
       placeable = false;
       break;
     }
-    if (!keyPathPlaceable(full)) placeable = false;
+    if (!keyPathPlaceable(full)) {
+      placeable = false;
+    }
     paths.push(full);
     const dots = key.length - key.replace(/^\.+/, "").length;
     const own = key.slice(dots).split(".");
@@ -642,29 +706,41 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
       // Where the key lands: popped as written, the root when it pops past it; the node sent to as
       // well when it pops past that from a context below it.
       const landings: BulkContext[] = [{ segments: context.segments.slice(0, Math.max(0, kept)), fixed: Math.min(context.fixed, Math.max(0, kept)) }];
-      if (kept < sent.length && context.fixed === sent.length) landings.push(start);
+      if (kept < sent.length && context.fixed === sent.length) {
+        landings.push(start);
+      }
       for (const landing of landings) {
         const node = [...landing.segments, ...own];
         const judged = `/${node.join("/")}`;
-        if (judged !== full && !surelyAbsent(node)) alsoJudged.add(judged);
+        if (judged !== full && !surelyAbsent(node)) {
+          alsoJudged.add(judged);
+        }
         // The console cannot stand on a node it surely lacks (`/ch/lg`): none of those is a context.
         const reach = (stand: BulkContext): void => {
-          if (!surelyAbsent(stand.segments)) add(stand);
+          if (!surelyAbsent(stand.segments)) {
+            add(stand);
+          }
         };
         reach({ segments: node.slice(0, -1), fixed: landing.fixed });
         // Never sure past the root (`kept < 0`). A fail-safe no request reaches: a context popped past
         // the root always has the node sent to beside it, whose landing is never sure and adds the
         // same contexts (no difference in 1.2 M random bulk-sets).
-        if (kept >= 0 && landing === landings[0] && surelyThere(node.slice(landing.fixed), judged, value)) continue;
+        if (kept >= 0 && landing === landings[0] && surelyThere(node.slice(landing.fixed), judged, value)) {
+          continue;
+        }
         // Skipped: the context kept, reset to the node sent to or to the root, or left wherever the
         // console stopped descending (popped, then any node on the way down).
         add(context);
         add(start);
         add(root);
-        for (let depth = landing.segments.length; depth < node.length - 1; depth += 1) reach({ segments: node.slice(0, depth), fixed: landing.fixed });
+        for (let depth = landing.segments.length; depth < node.length - 1; depth += 1) {
+          reach({ segments: node.slice(0, depth), fixed: landing.fixed });
+        }
       }
     }
-    if (next.size > MAX_BULK_CONTEXTS || alsoJudged.size > MAX_ALSO_JUDGED) placeable = false;
+    if (next.size > MAX_BULK_CONTEXTS || alsoJudged.size > MAX_ALSO_JUDGED) {
+      placeable = false;
+    }
     contexts = next;
   }
   return { paths, alsoJudged: [...alsoJudged], placeable };
@@ -675,10 +751,16 @@ function judgeBulk(address: string, resolved: FlatAssignment[]): { paths: string
  * argument holding `key=value` pairs; a plain SET or toggle (`-1`) is any other argument.
  */
 export function classifyOscRequest(address: string, args: OscArgument[]): OscRequestKind {
-  if (address === "/*s" || address === "/*S") return { kind: "subscribe", mode: address };
+  if (address === "/*s" || address === "/*S") {
+    return { kind: "subscribe", mode: address };
+  }
   // Binary subscriptions are not served, and a bare "/*" is the console's own ack address.
-  if (address === "/*b" || address === "/*") return { kind: "ignore" };
-  if (args.length === 0) return { kind: "read" };
+  if (address === "/*b" || address === "/*") {
+    return { kind: "ignore" };
+  }
+  if (args.length === 0) {
+    return { kind: "read" };
+  }
   const unresolved = address.startsWith("/#");
   const isString = (arg: OscArgument | undefined): boolean => arg?.type === "s" || arg?.type === "S";
   if (args.length > 1) {
@@ -688,10 +770,14 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
   }
   if (isString(args[0])) {
     const text = String(args[0]?.value);
-    if (READ_ARGS.has(text)) return { kind: "read" };
+    if (READ_ARGS.has(text)) {
+      return { kind: "read" };
+    }
     if (text.includes("=")) {
       // Sent to an address too long to judge cheaply (MAX_JUDGED_PATH, MAX_KEY_SEGMENT): one write nobody can place.
-      if (address.length > MAX_JUDGED_PATH || address.split("/").some((segment) => segment.length > MAX_KEY_SEGMENT)) return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      if (address.length > MAX_JUDGED_PATH || address.split("/").some((segment) => segment.length > MAX_KEY_SEGMENT)) {
+        return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      }
       // A lone "a=b" written to a text parameter (a name) is its value: as a bulk-set it could only
       // reach a child of that leaf, which has none.
       // Not one whose key starts with "." (`..5.fdr=-90`): read as a bulk-set, that pops elsewhere.
@@ -701,9 +787,13 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
       // Judged as a bulk-set as soon as ANY pair assigns: the console may apply the pairs that do even
       // when others don't parse, so "ch.5.fdr=-144,x" must not pass as a plain write to `address`.
       // Too long to judge cheaply: one write nobody can place.
-      if (text.length > MAX_BULK_TEXT) return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      if (text.length > MAX_BULK_TEXT) {
+        return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      }
       const pairs = splitTopLevelAssignments(text);
-      if (pairs.length > MAX_BULK_PAIRS) return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      if (pairs.length > MAX_BULK_PAIRS) {
+        return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      }
       // Each key as the console resolves it: from the context the keys before it built (after
       // `ch.1.mute=0`, `send.3.lvl` is /ch/1/send/3/lvl), never joined to `address` on its own.
       const resolved = resolveFlatAssignments(text, MAX_BULK_DEPTH);
@@ -716,7 +806,9 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
         placeable = plain.length === resolved.length && plain.every((a, i) => a.path.join("/") === resolved[i]?.path.join("/"));
       }
       // Split otherwise than the encoder writes it: refused whole, no pair judged.
-      if (!placeable) return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      if (!placeable) {
+        return { kind: "write", paths: [address], bulk: true, unresolved: true };
+      }
       const judged = judgeBulk(address, resolved);
       // None judged (sent to a node no catalog or dump shows): the address itself, as logged and read back.
       return { kind: "write", paths: judged.paths.length > 0 ? judged.paths : [address], bulk: true, unresolved: unresolved || !judged.placeable, alsoJudged: judged.alsoJudged };
@@ -736,12 +828,18 @@ export function classifyOscRequest(address: string, args: OscArgument[]): OscReq
  * also splits the text as if it did not, and needs the same pairs both ways.
  */
 function bulkValuePlaceable(value: string): boolean {
-  if (value.includes('"')) return false;
-  if (!value.includes("'")) return !value.includes("\\") && /^[\x21-\x3a\x3c\x3e-\x7e]*$/.test(value);
+  if (value.includes('"')) {
+    return false;
+  }
+  if (!value.includes("'")) {
+    return !value.includes("\\") && /^[\x21-\x3a\x3c\x3e-\x7e]*$/.test(value);
+  }
   // An escaped backslash right before a quote (`'a\\'`): a console that only looks at the character
   // before a quote reads that quote as escaped, and the rest of the text otherwise. Control characters
   // (newline, NUL) are refused inside quotes as outside.
-  if (value.includes("\\\\'")) return false;
+  if (value.includes("\\\\'")) {
+    return false;
+  }
   return /^'(?:[^'\\\x00-\x1f\x7f]|\\['\\])*'$/.test(value);
 }
 
@@ -771,9 +869,15 @@ const STRIP_COUNTS = new Map([
  */
 function indexIssue(core: string, parent: string): string | null {
   if (/^[0-9-]/.test(core)) {
-    if (/^\d{1,3}$/.test(core)) return null;
-    if ((parent === "eq" || parent === "peq") && /^\d{1,2}[fgq]$/.test(core)) return null;
-    if ((parent === "dyn" || parent === "gate") && /^\d{1,2}-[a-z]+$/.test(core)) return null;
+    if (/^\d{1,3}$/.test(core)) {
+      return null;
+    }
+    if ((parent === "eq" || parent === "peq") && /^\d{1,2}[fgq]$/.test(core)) {
+      return null;
+    }
+    if ((parent === "dyn" || parent === "gate") && /^\d{1,2}-[a-z]+$/.test(core)) {
+      return null;
+    }
     return "is not a number";
   }
   if (/^mx(?![a-z])/.test(core)) {
@@ -789,17 +893,23 @@ export function strictAddressIssue(path: string): string | null {
   // Empty segments ("//", a trailing "/") are dropped as the rules drop them.
   const segments = path.split("/").filter((segment) => segment.length > 0);
   const bad = segments.find((segment) => !STRICT_SEGMENT.test(segment));
-  if (bad !== undefined) return `address segment ${JSON.stringify(bad.slice(0, 40))} is not a plain node name while strips are safe`;
+  if (bad !== undefined) {
+    return `address segment ${JSON.stringify(bad.slice(0, 40))} is not a plain node name while strips are safe`;
+  }
   const cores = segments.map((segment) => segment.replace(/^\$/, "").toLowerCase());
   for (const [i, core] of cores.entries()) {
     const issue = indexIssue(core, cores[i - 1] ?? "");
-    if (issue !== null) return `index ${JSON.stringify((segments[i] as string).slice(0, 40))} ${issue} while strips are safe`;
+    if (issue !== null) {
+      return `index ${JSON.stringify((segments[i] as string).slice(0, 40))} ${issue} while strips are safe`;
+    }
   }
   const [kind, index] = cores;
   const count = kind === undefined ? undefined : STRIP_COUNTS.get(kind);
   if (count !== undefined && index !== undefined) {
     const n = /^\d+$/.test(index) ? Number(index) : 0;
-    if (n < 1 || n > count) return `strip index ${JSON.stringify((segments[1] as string).slice(0, 40))} is not a number from 1 to ${count} while strips are safe`;
+    if (n < 1 || n > count) {
+      return `strip index ${JSON.stringify((segments[1] as string).slice(0, 40))} is not a number from 1 to ${count} while strips are safe`;
+    }
   }
   return null;
 }
@@ -815,9 +925,13 @@ function isRootPath(path: string): boolean {
 /** `/%9000/ch/1/fdr` -> port 9000 and `/ch/1/fdr`: the console's "reply to this port instead". */
 export function splitReplyPortPrefix(address: string): { replyPort: number | null; address: string } {
   const match = /^\/%(\d{1,5})(\/.*)$/.exec(address);
-  if (!match) return { replyPort: null, address };
+  if (!match) {
+    return { replyPort: null, address };
+  }
   const port = Number(match[1]);
-  if (port < 1 || port > 65535) return { replyPort: null, address };
+  if (port < 1 || port > 65535) {
+    return { replyPort: null, address };
+  }
   return { replyPort: port, address: match[2] as string };
 }
 
@@ -929,7 +1043,9 @@ export class WingBridgeOsc {
   retype(consoleHost: string, peer: OscEndpoint | null): void {
     const typed: Record<OscConsoleId, OscEndpoint | null> = { A: consoleHost ? { host: consoleHost, port: this.endpoints.A?.port ?? 0 } : null, B: peer?.host ? peer : null };
     for (const id of ["A", "B"] as const) {
-      if (endpointKey(typed[id]) === endpointKey(this.endpoints[id])) this.shown[id] = endpointLabel(typed[id]);
+      if (endpointKey(typed[id]) === endpointKey(this.endpoints[id])) {
+        this.shown[id] = endpointLabel(typed[id]);
+      }
     }
   }
 
@@ -940,15 +1056,21 @@ export class WingBridgeOsc {
    */
   async setPeer(peer: OscEndpoint | null): Promise<void> {
     const next = peer?.host ? peer : null;
-    if (endpointKey(next) === endpointKey(this.endpoints.B)) return;
+    if (endpointKey(next) === endpointKey(this.endpoints.B)) {
+      return;
+    }
     this.endpoints.B = next;
     this.shown.B = endpointLabel(next);
     const sources = next ? await resolveConsoleSources(next.host) : null;
     // A later call moved B again while this name resolved: its sources (and its closing) win.
-    if (this.endpoints.B !== next) return;
+    if (this.endpoints.B !== next) {
+      return;
+    }
     this.consoleSources.B = sources;
     for (const client of this.clients.values()) {
-      if (client.console === "B") this.closeUpstream(client);
+      if (client.console === "B") {
+        this.closeUpstream(client);
+      }
     }
   }
 
@@ -957,7 +1079,9 @@ export class WingBridgeOsc {
     const peer = this.endpoints.B;
     if (peer) {
       const sources = await resolveConsoleSources(peer.host);
-      if (this.endpoints.B === peer) this.consoleSources.B = sources;
+      if (this.endpoints.B === peer) {
+        this.consoleSources.B = sources;
+      }
     }
     const socket = dgram.createSocket("udp4");
     await new Promise<void>((resolve, reject) => {
@@ -978,12 +1102,16 @@ export class WingBridgeOsc {
 
   async close(): Promise<void> {
     this.timers.clearAll();
-    for (const client of this.clients.values()) this.closeUpstream(client);
+    for (const client of this.clients.values()) {
+      this.closeUpstream(client);
+    }
     this.clients.clear();
     this.awaitingIdentity.clear();
     const socket = this.socket;
     this.socket = null;
-    if (socket) await new Promise<void>((resolve) => socket.close(() => resolve()));
+    if (socket) {
+      await new Promise<void>((resolve) => socket.close(() => resolve()));
+    }
   }
 
   get port(): number {
@@ -1035,13 +1163,19 @@ export class WingBridgeOsc {
    * out to every client subscribed AND served by that console: an app on A never hears B's values.
    */
   handleConsolePush(address: string, args: OscArgument[], console: OscConsoleId = "A"): void {
-    if (!this.socket || address.startsWith("/*")) return;
+    if (!this.socket || address.startsWith("/*")) {
+      return;
+    }
     const now = Date.now();
     let full: Uint8Array | null = null;
     let compact: Uint8Array | null = null;
     for (const client of this.clients.values()) {
-      if (client.console !== console) continue;
-      if (!client.subscription || client.subscriptionExpiresAt <= now) continue;
+      if (client.console !== console) {
+        continue;
+      }
+      if (!client.subscription || client.subscriptionExpiresAt <= now) {
+        continue;
+      }
       try {
         let packet: Uint8Array;
         if (client.subscription === "/*s") {
@@ -1059,7 +1193,9 @@ export class WingBridgeOsc {
   }
 
   private onClientMessage(buf: Buffer, rinfo: dgram.RemoteInfo, retried = false): void {
-    if (!retried) this.stats.messagesIn += 1;
+    if (!retried) {
+      this.stats.messagesIn += 1;
+    }
     let message: { address: string; args: OscArgument[] };
     try {
       const parsed = osc.readMessage(buf, { metadata: true });
@@ -1079,14 +1215,18 @@ export class WingBridgeOsc {
     const hold = this.awaitingIdentity.get(rinfo.address);
     if (!client) {
       // Held while its address is identified (see awaitIdentity): not dropped yet.
-      if (!hold?.datagrams.some((held) => held.buf === buf)) this.stats.dropped += 1;
+      if (!hold?.datagrams.some((held) => held.buf === buf)) {
+        this.stats.dropped += 1;
+      }
       return;
     }
     // Served while datagrams of its address are held: those held for it are stale now.
     hold?.served.add(`${client.address}:${client.port}`);
     client.messages += 1;
     client.lastSeenAt = Date.now();
-    if (client.viaReplyPort) this.rememberReplyPort(client.address, client.port, client.lastSeenAt);
+    if (client.viaReplyPort) {
+      this.rememberReplyPort(client.address, client.port, client.lastSeenAt);
+    }
 
     const request = classifyOscRequest(address, message.args);
     // Routed before anything of it goes upstream; a refused or unidentified app reaches no console.
@@ -1150,7 +1290,9 @@ export class WingBridgeOsc {
     try {
       const provided = this.opts.routeFor ? this.opts.routeFor({ address: client.address, port: client.port }) : routedTo("A");
       // Nullish is held as identifying (fail closed), but shown: it is a lookup that found nothing.
-      if (provided === null || provided === undefined) this.lastError = `${client.address}:${client.port}: no route given (${String(provided)}): held as identifying`;
+      if (provided === null || provided === undefined) {
+        this.lastError = `${client.address}:${client.port}: no route given (${String(provided)}): held as identifying`;
+      }
       asked = providedRoute(provided);
     } catch (err) {
       asked = refusedRoute(`route lookup failed: ${errorMessage(err)}`);
@@ -1173,7 +1315,9 @@ export class WingBridgeOsc {
       client.console = next;
     }
     client.routeError = refusal;
-    if (refusal !== null) this.lastError = `${client.address}:${client.port}: ${refusal}`;
+    if (refusal !== null) {
+      this.lastError = `${client.address}:${client.port}: ${refusal}`;
+    }
     return next;
   }
 
@@ -1184,25 +1328,41 @@ export class WingBridgeOsc {
    */
   recheckRoutes(address?: string): void {
     // route() never throws: a lookup or a route that cannot be read is held as a refusal there.
-    for (const client of this.clients.values()) if (address === undefined || client.address === address) this.route(client);
+    for (const client of this.clients.values()) {
+      if (address === undefined || client.address === address) {
+        this.route(client);
+      }
+    }
   }
 
   private refusal(request: Extract<OscRequestKind, { kind: "write" }>, client: { address: string }, console: OscConsoleId): string | null {
     const policy = this.opts.getPolicy(client, console);
-    if (policy === null) return "identifying the device";
-    if (policy.empty) return null;
+    if (policy === null) {
+      return "identifying the device";
+    }
+    if (policy.empty) {
+      return null;
+    }
     // A `/#<hash>` address or a relative key names no path. The native proxy's node map could place a
     // hash if hashes are native ids (unverified, A7 in docs/bridge.md); until then it is refused.
-    if (request.unresolved) return "node not resolvable while strips are safe";
+    if (request.unresolved) {
+      return "node not resolvable while strips are safe";
+    }
     // Only a bulk-set's keys can be judged under the root; anything else written there is not.
-    if (request.paths.some(isRootPath)) return "write to the root not classifiable while strips are safe";
+    if (request.paths.some(isRootPath)) {
+      return "write to the root not classifiable while strips are safe";
+    }
     for (const path of request.paths) {
       const issue = strictAddressIssue(path);
-      if (issue !== null) return issue;
+      if (issue !== null) {
+        return issue;
+      }
     }
     for (const path of [...request.paths, ...(request.alsoJudged ?? [])]) {
       const reason = policy.refusalFor(path);
-      if (reason !== null) return reason;
+      if (reason !== null) {
+        return reason;
+      }
     }
     return null;
   }
@@ -1252,10 +1412,14 @@ export class WingBridgeOsc {
         }
         // The cap holds for a remembered port too: cycling through them must not push a live one out.
         const replyPorts = [...this.clients.entries()].filter(([, c]) => c.address === address && c.viaReplyPort);
-        if (!this.makeRoomAtAddress(replyPorts, this.opts.maxReplyPortsPerAddress, `${address}: ${this.opts.maxReplyPortsPerAddress} /%port/ reply ports in use`, { address, key, remembered: known, now })) return null;
+        if (!this.makeRoomAtAddress(replyPorts, this.opts.maxReplyPortsPerAddress, `${address}: ${this.opts.maxReplyPortsPerAddress} /%port/ reply ports in use`, { address, key, remembered: known, now })) {
+          return null;
+        }
       }
       const sameHost = [...this.clients.entries()].filter(([, c]) => c.address === address);
-      if (!this.makeRoomAtAddress(sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, { address, key, remembered: known, now })) return null;
+      if (!this.makeRoomAtAddress(sameHost, this.opts.maxClientsPerAddress, `${address}: ${this.opts.maxClientsPerAddress} clients from this address`, { address, key, remembered: known, now })) {
+        return null;
+      }
       if (this.clients.size >= this.opts.maxClients) {
         // Full: the least recently seen client of the address holding more than the newcomer's (or of
         // its own) makes room, so forged clients from a few addresses make room from their own; at a
@@ -1271,7 +1435,9 @@ export class WingBridgeOsc {
         const unknown = (entry: [string, ClientState]): boolean => !isKnown(entry[1]) && !ownInUse(entry);
         const newcomerKnown = isKnown({ address });
         // Not known yet: its address is identified first (a profile may name its MAC), then it is tried again.
-        if (!newcomerKnown && this.awaitIdentity(address, { ...datagram, key })) return null;
+        if (!newcomerKnown && this.awaitIdentity(address, { ...datagram, key })) {
+          return null;
+        }
         let victim = pick(unknown);
         let why = "the least recently seen of the address holding the most";
         if (victim === null && newcomerKnown) {
@@ -1291,7 +1457,9 @@ export class WingBridgeOsc {
         this.dropClient(victim);
       }
       // Charged once admitted: a newcomer held or ignored opened nothing.
-      if (viaReplyPort && !known) this.replyPortOpenings.set(address, [...recent, now]);
+      if (viaReplyPort && !known) {
+        this.replyPortOpenings.set(address, [...recent, now]);
+      }
       client = {
         viaReplyPort,
         address,
@@ -1336,7 +1504,9 @@ export class WingBridgeOsc {
     const upstream = this.upstreamFor(client, consoleId, endpoint);
     try {
       upstream.send(payload, endpoint.port, endpoint.host, (err) => {
-        if (err) this.lastError = err.message;
+        if (err) {
+          this.lastError = err.message;
+        }
       });
       this.stats.forwarded += 1;
     } catch (err) {
@@ -1347,7 +1517,9 @@ export class WingBridgeOsc {
   /** The client's socket towards `console`; one opened for another console or address is replaced. */
   private upstreamFor(client: ClientState, console: OscConsoleId, endpoint: OscEndpoint): dgram.Socket {
     const key = `${console}|${endpointKey(endpoint)}`;
-    if (client.upstream && client.upstreamKey === key) return client.upstream;
+    if (client.upstream && client.upstreamKey === key) {
+      return client.upstream;
+    }
     this.closeUpstream(client);
     const upstream = dgram.createSocket("udp4");
     upstream.on("error", (err) => {
@@ -1362,7 +1534,9 @@ export class WingBridgeOsc {
       }
       client.answeredAt = Date.now();
       this.sendToClient(client, buf);
-      if (client.snapBacks.size > 0) this.pushSnapBack(client, buf);
+      if (client.snapBacks.size > 0) {
+        this.pushSnapBack(client, buf);
+      }
     });
     upstream.bind(0);
     upstream.unref();
@@ -1381,9 +1555,13 @@ export class WingBridgeOsc {
       return;
     }
     const expiresAt = client.snapBacks.get(reply.address);
-    if (expiresAt === undefined) return;
+    if (expiresAt === undefined) {
+      return;
+    }
     client.snapBacks.delete(reply.address);
-    if (expiresAt < Date.now() || !client.subscription || client.subscriptionExpiresAt < Date.now()) return;
+    if (expiresAt < Date.now() || !client.subscription || client.subscriptionExpiresAt < Date.now()) {
+      return;
+    }
     const args = client.subscription === "/*S" && reply.args.length === 3 ? [reply.args[2] as OscArgument] : reply.args;
     try {
       this.sendToClient(client, osc.writeMessage({ address: shadowAddress(reply.address), args }, { metadata: true }));
@@ -1394,10 +1572,14 @@ export class WingBridgeOsc {
 
   private sendToClient(client: ClientState, payload: Uint8Array): void {
     const socket = this.socket;
-    if (!socket) return;
+    if (!socket) {
+      return;
+    }
     try {
       socket.send(payload, client.port, client.address, (err) => {
-        if (err) this.lastError = err.message;
+        if (err) {
+          this.lastError = err.message;
+        }
       });
     } catch (err) {
       this.lastError = errorMessage(err);
@@ -1405,7 +1587,9 @@ export class WingBridgeOsc {
   }
 
   private closeUpstream(client: ClientState): void {
-    if (!client.upstream) return;
+    if (!client.upstream) {
+      return;
+    }
     try {
       client.upstream.close();
     } catch {
@@ -1422,7 +1606,9 @@ export class WingBridgeOsc {
     used.set(port, at);
     // Insertion order is last use: the first entries are the least recently used.
     for (const [old] of used) {
-      if (used.size <= REMEMBERED_REPLY_PORTS) break;
+      if (used.size <= REMEMBERED_REPLY_PORTS) {
+        break;
+      }
       used.delete(old);
     }
     this.replyPortsUsed.set(address, used);
@@ -1456,7 +1642,9 @@ export class WingBridgeOsc {
     what: string,
     { address, key, remembered, now }: { address: string; key: string; remembered: boolean; now: number },
   ): boolean {
-    if (held.length < cap) return true;
+    if (held.length < cap) {
+      return true;
+    }
     const free = held.filter(([, c]) => !this.inUse(c, now));
     if (free.length > 0) {
       const victim = leastRecentlySeen(free);
@@ -1484,7 +1672,9 @@ export class WingBridgeOsc {
    * if identifying takes more than HOLD_TIMEOUT_MS.
    */
   private awaitIdentity(address: string, datagram: HeldDatagram): boolean {
-    if (!this.opts.identify || this.retryingIdentity === address) return false;
+    if (!this.opts.identify || this.retryingIdentity === address) {
+      return false;
+    }
     const held = this.awaitingIdentity.get(address);
     if (held) {
       if (held.datagrams.length >= MAX_HELD_DATAGRAMS) {
@@ -1510,7 +1700,9 @@ export class WingBridgeOsc {
     } catch {
       return false;
     }
-    if (identified === null) return false;
+    if (identified === null) {
+      return false;
+    }
     const timer = this.timers.timeout(() => {
       // Cleared once identified (see retry): still this hold.
       this.awaitingIdentity.delete(address);
@@ -1522,7 +1714,9 @@ export class WingBridgeOsc {
     this.lastError = `too many OSC clients (${this.opts.maxClients}): identifying ${address} before deciding`;
     const retry = () => {
       // Released meanwhile (timed out, closed): a later hold of the address is not this one's.
-      if (this.awaitingIdentity.get(address) !== hold) return;
+      if (this.awaitingIdentity.get(address) !== hold) {
+        return;
+      }
       this.awaitingIdentity.delete(address);
       this.timers.clear(hold.timer);
       this.retryingIdentity = address;
@@ -1551,10 +1745,18 @@ export class WingBridgeOsc {
   private sweep(): void {
     const now = Date.now();
     for (const [key, client] of this.clients) {
-      for (const [path, expiresAt] of client.snapBacks) if (expiresAt < now) client.snapBacks.delete(path);
-      if (now - client.lastSeenAt < this.opts.idleTimeoutMs) continue;
+      for (const [path, expiresAt] of client.snapBacks) {
+        if (expiresAt < now) {
+          client.snapBacks.delete(path);
+        }
+      }
+      if (now - client.lastSeenAt < this.opts.idleTimeoutMs) {
+        continue;
+      }
       this.closeUpstream(client);
-      if (!client.subscription || client.subscriptionExpiresAt <= now) this.clients.delete(key);
+      if (!client.subscription || client.subscriptionExpiresAt <= now) {
+        this.clients.delete(key);
+      }
     }
   }
 }

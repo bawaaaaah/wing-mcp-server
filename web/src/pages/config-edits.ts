@@ -73,7 +73,9 @@ export function configFormFields(schema: unknown): string[] {
 /** The schema the form renders: only configFormFields. */
 export function configFormSchema<S>(schema: S): S {
   const properties = (schema as { properties?: Record<string, SchemaProperty> } | undefined)?.properties;
-  if (!properties) return schema;
+  if (!properties) {
+    return schema;
+  }
   const fields = new Set(configFormFields(schema));
   return { ...schema, properties: Object.fromEntries(Object.entries(properties).filter(([key]) => fields.has(key))) };
 }
@@ -95,10 +97,14 @@ export function configDraftAfterChange(prev: ConfigDraft | null, mounted: Values
   for (const key of keys) {
     const held = prev !== null && Object.hasOwn(prev, key) ? prev[key] : undefined;
     const now = value[key];
-    if (!held && same(now, mounted[key])) continue;
+    if (!held && same(now, mounted[key])) {
+      continue;
+    }
     const base = held ? held.base : mounted[key];
     const sending = inFlight !== null && Object.hasOwn(inFlight, key) ? inFlight[key] : undefined;
-    if (same(now, base) && !(sending && !same(now, sending.value))) continue;
+    if (same(now, base) && !(sending && !same(now, sending.value))) {
+      continue;
+    }
     next[key] = { value: now, base };
   }
   return Object.keys(next).length === 0 ? null : next;
@@ -107,7 +113,9 @@ export function configDraftAfterChange(prev: ConfigDraft | null, mounted: Values
 /** What the form shows: the config as it is now, the edited settings over it. */
 export function configFormValue(current: Values, draft: ConfigDraft | null): Record<string, unknown> {
   const shown: Record<string, unknown> = { ...current };
-  for (const [key, leaf] of Object.entries(draft ?? {})) shown[key] = leaf.value;
+  for (const [key, leaf] of Object.entries(draft ?? {})) {
+    shown[key] = leaf.value;
+  }
   return shown;
 }
 
@@ -162,9 +170,13 @@ export function configConflicts(draft: ConfigDraft | null, current: Values): Con
  * set elsewhere): the very draft when there is none, null when nothing is left.
  */
 export function configDraftSettled(draft: ConfigDraft | null, current: Values): ConfigDraft | null {
-  if (draft === null) return null;
+  if (draft === null) {
+    return null;
+  }
   const left = Object.entries(draft).filter(([key, leaf]) => !same(current[key], leaf.value));
-  if (left.length === Object.keys(draft).length) return draft;
+  if (left.length === Object.keys(draft).length) {
+    return draft;
+  }
   return left.length === 0 ? null : Object.fromEntries(left);
 }
 
@@ -175,12 +187,18 @@ export function configDraftSettled(draft: ConfigDraft | null, current: Values): 
  */
 export function refusedSettingValues(body: unknown): Record<string, unknown> {
   const conflicts = typeof body === "object" && body !== null ? (body as { conflicts?: unknown }).conflicts : undefined;
-  if (!Array.isArray(conflicts)) return {};
+  if (!Array.isArray(conflicts)) {
+    return {};
+  }
   const values: Record<string, unknown> = {};
   for (const conflict of conflicts as unknown[]) {
-    if (typeof conflict !== "object" || conflict === null) continue;
+    if (typeof conflict !== "object" || conflict === null) {
+      continue;
+    }
     const { path, actual } = conflict as { path?: unknown; actual?: unknown };
-    if (!Array.isArray(path) || path.length !== 1 || typeof path[0] !== "string") continue;
+    if (!Array.isArray(path) || path.length !== 1 || typeof path[0] !== "string") {
+      continue;
+    }
     values[path[0]] = actual ?? null;
   }
   return values;
@@ -224,9 +242,15 @@ const NAMES_A_SETTING = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:/;
  * given, the 400 must name one of them.
  */
 export function isValueRefusal(status: ConfigSaveStatus, fields?: readonly string[]): boolean {
-  if (status.state !== "error" || status.conflict) return false;
-  if (status.httpStatus === VALUE_REFUSED_STATUS) return true;
-  if (status.httpStatus !== LEGACY_VALUE_REFUSED_STATUS) return false;
+  if (status.state !== "error" || status.conflict) {
+    return false;
+  }
+  if (status.httpStatus === VALUE_REFUSED_STATUS) {
+    return true;
+  }
+  if (status.httpStatus !== LEGACY_VALUE_REFUSED_STATUS) {
+    return false;
+  }
   const own = fields ? new Set(fields) : null;
   return status.message.split(/;\s+/).some((part) => {
     const key = NAMES_A_SETTING.exec(part.trim())?.[1];
@@ -273,9 +297,13 @@ export function configSaveProblems(message: string, fields: readonly string[], l
   const parts = message.split(/;\s+/).map((part) => {
     const match = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:\s*(.*)$/s.exec(part.trim());
     const key = match?.[1];
-    if (!match || key === undefined || !own.has(key)) return part.trim();
+    if (!match || key === undefined || !own.has(key)) {
+      return part.trim();
+    }
     let said = (match[2] ?? "").trim();
-    if (said.startsWith(`${key} `)) said = said.slice(key.length + 1);
+    if (said.startsWith(`${key} `)) {
+      said = said.slice(key.length + 1);
+    }
     said = said.charAt(0).toUpperCase() + said.slice(1);
     byField[key] = byField[key] ? `${byField[key]} ${said}` : said;
     return `${labelOf(key)}: ${said}`;
@@ -296,7 +324,9 @@ export function configSaveFieldProblems(
   corrected: ReadonlySet<string> = new Set(),
   editedSince = corrected.size > 0,
 ): { text: string; byField: Record<string, string> } | null {
-  if (status.state !== "error" || status.conflict || !isValueRefusal(status, fields) || !configSaveErrorShown(status, listed)) return null;
+  if (status.state !== "error" || status.conflict || !isValueRefusal(status, fields) || !configSaveErrorShown(status, listed)) {
+    return null;
+  }
   // The settings corrected since (`corrected`: their value differs from the one refused) are out: the
   // others' errors stay, under their fields too. A part that names no setting of the form describes
   // the form as it was: out at the next edit (`editedSince`), whatever was edited.
@@ -305,11 +335,15 @@ export function configSaveFieldProblems(
     .split(/;\s+/)
     .filter((part) => {
       const key = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:/.exec(part.trim())?.[1];
-      if (key === undefined || !own.has(key)) return !editedSince;
+      if (key === undefined || !own.has(key)) {
+        return !editedSince;
+      }
       return !corrected.has(key);
     })
     .join("; ");
-  if (left.trim() === "") return null;
+  if (left.trim() === "") {
+    return null;
+  }
   return configSaveProblems(left, fields, labelOf);
 }
 
@@ -339,8 +373,11 @@ export function resolveConfigConflicts(draft: ConfigDraft | null, current: Value
   const next: Record<string, ConfigLeafDraft> = { ...settled };
   for (const { key } of configConflicts(settled, current)) {
     const leaf = next[key] as ConfigLeafDraft;
-    if (choice === "theirs") delete next[key];
-    else next[key] = { value: leaf.value, base: current[key] };
+    if (choice === "theirs") {
+      delete next[key];
+    } else {
+      next[key] = { value: leaf.value, base: current[key] };
+    }
   }
   return Object.keys(next).length === 0 ? null : next;
 }
@@ -363,7 +400,9 @@ export function configDraftAfterSave(now: ConfigDraft | null, sent: ConfigDraft,
       next[key] = leaf;
       continue;
     }
-    if (same(leaf.value, out.value) || same(leaf.value, saved[key])) continue;
+    if (same(leaf.value, out.value) || same(leaf.value, saved[key])) {
+      continue;
+    }
     next[key] = { value: leaf.value, base: saved[key] };
   }
   return Object.keys(next).length === 0 ? null : next;
@@ -377,14 +416,18 @@ export function configDraftAfterSave(now: ConfigDraft | null, sent: ConfigDraft,
  */
 export async function saveConfigDraft(store: DraftStore<ConfigDraft>, send: (edits: ConfigPatchEdit[]) => Promise<Values>): Promise<Values | null> {
   const sent = store.get();
-  if (!sent) return null;
+  if (!sent) {
+    return null;
+  }
   savesInFlight.set(store, sent);
   try {
     const saved = await send(configPatchEdits(sent));
     store.set(configDraftAfterSave(store.get(), sent, saved));
     return saved;
   } finally {
-    if (savesInFlight.get(store) === sent) savesInFlight.delete(store);
+    if (savesInFlight.get(store) === sent) {
+      savesInFlight.delete(store);
+    }
   }
 }
 
@@ -429,7 +472,11 @@ export async function patchConfirmingShowMode(
     reset: () => undefined,
     ask: opts.ask,
   });
-  if (outcome === "saved" && saved !== null) return saved;
-  if (outcome === "declined") throw new ConfigSaveDeclinedError();
+  if (outcome === "saved" && saved !== null) {
+    return saved;
+  }
+  if (outcome === "declined") {
+    throw new ConfigSaveDeclinedError();
+  }
   throw failure;
 }

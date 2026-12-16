@@ -56,16 +56,24 @@ export class FakeNode {
   }
   removeChild<T extends FakeNode>(child: T): T {
     const at = this.childNodes.indexOf(child);
-    if (at >= 0) this.childNodes.splice(at, 1);
+    if (at >= 0) {
+      this.childNodes.splice(at, 1);
+    }
     child.parentNode = null;
     // The focused element removed with it: the focus fixup at the next frame (<body> at once meanwhile).
     const doc = this.ownerDocument;
-    if (doc instanceof FakeDocument && doc.focused && child.contains(doc.focused)) doc.frameSoon();
+    if (doc instanceof FakeDocument && doc.focused && child.contains(doc.focused)) {
+      doc.frameSoon();
+    }
     return child;
   }
   /** Whether `other` is this node or inside it. */
   contains(other: unknown): boolean {
-    for (let node = other as FakeNode | null; node; node = node.parentNode) if (node === this) return true;
+    for (let node = other as FakeNode | null; node; node = node.parentNode) {
+      if (node === this) {
+        return true;
+      }
+    }
     return false;
   }
   get firstChild(): FakeNode | null {
@@ -81,7 +89,9 @@ export class FakeNode {
   /** This node and its parents, up to the root. */
   ancestry(): FakeNode[] {
     const chain: FakeNode[] = [this];
-    for (let node = this.parentNode; node; node = node.parentNode) chain.push(node);
+    for (let node = this.parentNode; node; node = node.parentNode) {
+      chain.push(node);
+    }
     return chain;
   }
   get isConnected(): boolean {
@@ -95,9 +105,13 @@ export class FakeNode {
       this.nodeValue = value;
       return;
     }
-    for (const child of this.childNodes) child.parentNode = null;
+    for (const child of this.childNodes) {
+      child.parentNode = null;
+    }
     this.childNodes = [];
-    if (value) this.appendChild((this.ownerDocument as FakeDocument).createTextNode(value));
+    if (value) {
+      this.appendChild((this.ownerDocument as FakeDocument).createTextNode(value));
+    }
   }
   get data(): string | null {
     return this.nodeValue;
@@ -110,7 +124,9 @@ export class FakeNode {
     const once = typeof options === "object" && options.once === true;
     const list = this.listeners.get(type) ?? [];
     // The same listener for the same phase is added once, as the platform does.
-    if (list.some((entry) => entry.fn === fn && entry.capture === capture)) return;
+    if (list.some((entry) => entry.fn === fn && entry.capture === capture)) {
+      return;
+    }
     list.push({ fn, capture, once });
     this.listeners.set(type, list);
   }
@@ -132,11 +148,17 @@ export class FakeNode {
         // The listeners as they were when the event reached this node (one added meanwhile waits for
         // the next event, one removed meanwhile is not run); a `once` one removed before it runs.
         for (const entry of [...(node.listeners.get(event.type) ?? [])]) {
-          if (entry.capture !== phase || !(node.listeners.get(event.type) ?? []).includes(entry)) continue;
-          if (entry.once) node.listeners.set(event.type, (node.listeners.get(event.type) ?? []).filter((other) => other !== entry));
+          if (entry.capture !== phase || !(node.listeners.get(event.type) ?? []).includes(entry)) {
+            continue;
+          }
+          if (entry.once) {
+            node.listeners.set(event.type, (node.listeners.get(event.type) ?? []).filter((other) => other !== entry));
+          }
           entry.fn(event);
         }
-        if (event.propagationStopped) return !event.defaultPrevented;
+        if (event.propagationStopped) {
+          return !event.defaultPrevented;
+        }
       }
     }
     return !event.defaultPrevented;
@@ -179,7 +201,9 @@ export class FakeElement extends FakeNode {
   setAttribute(name: string, value: unknown): void {
     this.attributes.set(name, String(value));
     // A focused control disabled: the focus fixup comes at the next frame.
-    if (name === "disabled") (this.ownerDocument as FakeDocument).frameSoon();
+    if (name === "disabled") {
+      (this.ownerDocument as FakeDocument).frameSoon();
+    }
   }
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
@@ -196,7 +220,9 @@ export class FakeElement extends FakeNode {
   /** The tabindex attribute; without one, 0 for what takes the focus by itself, else -1. */
   get tabIndex(): number {
     const own = this.getAttribute("tabindex");
-    if (own !== null && own.trim() !== "" && Number.isFinite(Number(own))) return Math.trunc(Number(own));
+    if (own !== null && own.trim() !== "" && Number.isFinite(Number(own))) {
+      return Math.trunc(Number(own));
+    }
     return NATIVELY_FOCUSABLE.has(this.tagName) || (this.tagName === "A" && this.hasAttribute("href")) ? 0 : -1;
   }
   set tabIndex(value: number) {
@@ -204,19 +230,29 @@ export class FakeElement extends FakeNode {
   }
   /** Whether focus() would take: connected, enabled, not in a closed dialog, focusable by its kind or a tabindex. */
   get focusable(): boolean {
-    if (!this.isConnected || this.disabled) return false;
-    if (this.ancestry().some((node) => node instanceof FakeElement && node.tagName === "DIALOG" && !node.open)) return false;
+    if (!this.isConnected || this.disabled) {
+      return false;
+    }
+    if (this.ancestry().some((node) => node instanceof FakeElement && node.tagName === "DIALOG" && !node.open)) {
+      return false;
+    }
     return this.hasAttribute("tabindex") || NATIVELY_FOCUSABLE.has(this.tagName) || (this.tagName === "A" && this.hasAttribute("href"));
   }
   /** An <option>'s value is its text when it has no value attribute; a <select>'s, its selected option's. */
   get value(): string {
-    if (this.tagName === "OPTION") return this.getAttribute("value") ?? this.textContent;
-    if (this.tagName === "SELECT") return (this.options.find((option) => option.selected) ?? this.options[0])?.value ?? "";
+    if (this.tagName === "OPTION") {
+      return this.getAttribute("value") ?? this.textContent;
+    }
+    if (this.tagName === "SELECT") {
+      return (this.options.find((option) => option.selected) ?? this.options[0])?.value ?? "";
+    }
     return this.ownValue;
   }
   set value(next: string) {
     if (this.tagName === "SELECT") {
-      for (const option of this.options) option.selected = option.value === next;
+      for (const option of this.options) {
+        option.selected = option.value === next;
+      }
       return;
     }
     this.ownValue = String(next);
@@ -241,16 +277,23 @@ export class FakeElement extends FakeNode {
     return this.hasAttribute("disabled");
   }
   set disabled(value: boolean) {
-    if (value) this.setAttribute("disabled", "");
-    else this.removeAttribute("disabled");
+    if (value) {
+      this.setAttribute("disabled", "");
+    } else {
+      this.removeAttribute("disabled");
+    }
   }
   focus(): void {
-    if (!this.focusable) return;
+    if (!this.focusable) {
+      return;
+    }
     (this.ownerDocument as FakeDocument).moveFocus(this);
   }
   blur(): void {
     const doc = this.ownerDocument as FakeDocument;
-    if (doc.focused === this) doc.moveFocus(null);
+    if (doc.focused === this) {
+      doc.moveFocus(null);
+    }
   }
   /** No layout here: every box is empty, at the origin. */
   getBoundingClientRect(): { x: number; y: number; top: number; left: number; right: number; bottom: number; width: number; height: number } {
@@ -265,16 +308,22 @@ export class FakeElement extends FakeNode {
   }
   /** Closed: the focus goes back to what had it before showModal(), if it can still take it. */
   close(): void {
-    if (!this.open) return;
+    if (!this.open) {
+      return;
+    }
     this.open = false;
     const doc = this.ownerDocument as FakeDocument;
     const back = this.returnFocus;
     this.returnFocus = null;
-    if (back && (doc.focused === null || this.contains(doc.focused))) back.focus();
+    if (back && (doc.focused === null || this.contains(doc.focused))) {
+      back.focus();
+    }
     doc.frameSoon();
   }
   click(): void {
-    if (this.disabled) return;
+    if (this.disabled) {
+      return;
+    }
     this.dispatchEvent(fakeEvent("click", this));
   }
   querySelector(selector: string): FakeElement | null {
@@ -285,7 +334,9 @@ export class FakeElement extends FakeNode {
     const walk = (node: FakeNode) => {
       for (const child of node.childNodes) {
         if (child instanceof FakeElement) {
-          if (matches(child, selector)) found.push(child);
+          if (matches(child, selector)) {
+            found.push(child);
+          }
           walk(child);
         }
       }
@@ -302,9 +353,13 @@ const NATIVELY_FOCUSABLE = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SU
 function matches(element: FakeElement, selector: string): boolean {
   return selector.split(",").some((part) => {
     const attribute = /^\[([\w-]+)="([^"]*)"\]$/.exec(part.trim());
-    if (attribute) return element.getAttribute(attribute[1] ?? "") === attribute[2];
+    if (attribute) {
+      return element.getAttribute(attribute[1] ?? "") === attribute[2];
+    }
     const [tag, ...classes] = part.trim().split(".");
-    if (tag && tag !== "*" && element.tagName !== tag.toUpperCase()) return false;
+    if (tag && tag !== "*" && element.tagName !== tag.toUpperCase()) {
+      return false;
+    }
     const own = element.className.split(/\s+/);
     return classes.every((name) => own.includes(name));
   });
@@ -359,9 +414,13 @@ export class FakeDocument extends FakeNode {
   /** The focus moved to `to` (null: <body>): the element that had it gets a blur event (not bubbling). */
   moveFocus(to: FakeElement | null): void {
     const from = this.focused;
-    if (from === to) return;
+    if (from === to) {
+      return;
+    }
     this.focused = to;
-    if (from && this.windowFocused) from.dispatchEvent({ ...fakeEvent("blur", from), bubbles: false });
+    if (from && this.windowFocused) {
+      from.dispatchEvent({ ...fakeEvent("blur", from), bubbles: false });
+    }
   }
   /**
    * The window (the tab) lost the focus: Alt-Tab, another tab. The focused element gets a blur event
@@ -371,7 +430,9 @@ export class FakeDocument extends FakeNode {
   windowBlur(): void {
     this.windowFocused = false;
     const focused = this.focused;
-    if (focused?.isConnected) focused.dispatchEvent({ ...fakeEvent("blur", focused), bubbles: false });
+    if (focused?.isConnected) {
+      focused.dispatchEvent({ ...fakeEvent("blur", focused), bubbles: false });
+    }
   }
   /** The window has the focus again (back from Alt-Tab): the focused element gets a focus event, as in the browser. */
   windowFocus(): void {
@@ -395,16 +456,22 @@ export class FakeDocument extends FakeNode {
   }
   /** A frame within 16 ms (one already due is not pushed back). */
   frameSoon(): void {
-    if (this.frameTimer === null) this.frameTimer = setTimeout(() => this.frame(), 16);
+    if (this.frameTimer === null) {
+      this.frameTimer = setTimeout(() => this.frame(), 16);
+    }
   }
   /** A frame: the animation frame callbacks, then the focus fixup (the focused element that can no longer take the focus loses it). */
   frame(): void {
     this.frameTimer = null;
     const callbacks = [...this.frameCallbacks.values()];
     this.frameCallbacks = new Map();
-    for (const run of callbacks) run();
+    for (const run of callbacks) {
+      run();
+    }
     const focused = this.focused;
-    if (focused && !focused.focusable && !(this.focusFixup === "firefox" && focused.isConnected && focused.disabled)) this.moveFocus(null);
+    if (focused && !focused.focusable && !(this.focusFixup === "firefox" && focused.isConnected && focused.disabled)) {
+      this.moveFocus(null);
+    }
   }
   getElementById(id: string): FakeElement | null {
     return this.body.querySelectorAll("*").find((element) => element.id === id) ?? null;
@@ -535,8 +602,11 @@ export async function mountDashboard(build: (React: ReactLike) => unknown): Prom
     unmount: async () => {
       await act(() => root.unmount());
       for (const [key, descriptor] of saved) {
-        if (descriptor) Object.defineProperty(host, key, descriptor);
-        else delete host[key];
+        if (descriptor) {
+          Object.defineProperty(host, key, descriptor);
+        } else {
+          delete host[key];
+        }
       }
     },
   };
@@ -571,7 +641,9 @@ export async function mountPage(
   const { MemoryRouter } = await load<{ MemoryRouter: unknown }>("react-router-dom");
   const { ConfirmProvider } = await loadDashboard<{ ConfirmProvider: unknown }>("components/ConfirmDialog.js");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
-  for (const [key, data] of seed) client.setQueryData(key, data);
+  for (const [key, data] of seed) {
+    client.setQueryData(key, data);
+  }
   const host = globalThis as Record<string, unknown>;
   const savedFetch = Object.getOwnPropertyDescriptor(host, "fetch");
   const requests: { path: string; method: string; body: unknown }[] = [];
@@ -579,7 +651,9 @@ export async function mountPage(
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : init.body;
     requests.push({ path, method: init.method ?? "GET", body });
     let got = await answer(path, { method: init.method, body });
-    if (got === undefined) got = { status: 404, body: { error: "not found" } };
+    if (got === undefined) {
+      got = { status: 404, body: { error: "not found" } };
+    }
     const framed = got !== null && typeof got === "object" && "status" in got && "body" in got ? (got as { status: number; body: unknown }) : { status: 200, body: got };
     // A 204 has no body (Response refuses one).
     return new Response(framed.status === 204 ? null : JSON.stringify(framed.body), { status: framed.status, headers: { "Content-Type": "application/json" } });
@@ -602,8 +676,11 @@ export async function mountPage(
     setProps: (next: object) => mounted.render(tree(react as unknown as ReactLike, next)),
     unmount: async () => {
       await mounted.unmount();
-      if (savedFetch) Object.defineProperty(host, "fetch", savedFetch);
-      else delete host.fetch;
+      if (savedFetch) {
+        Object.defineProperty(host, "fetch", savedFetch);
+      } else {
+        delete host.fetch;
+      }
     },
   };
 }

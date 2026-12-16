@@ -102,7 +102,9 @@ export function isConsoleId(value: unknown): value is ConsoleId {
  * neither A nor B (a cast, plain JS) has none: `configured` is asked only about A and B.
  */
 export function requireConfigured(route: TransportRoute, configured: (consoleId: ConsoleId) => boolean): TransportRoute {
-  if (route.kind !== "routed") return route;
+  if (route.kind !== "routed") {
+    return route;
+  }
   const consoleId: unknown = route.console;
   if (!isConsoleId(consoleId)) {
     return refusedRoute(typeof consoleId === "string" ? unconfiguredConsoleRefusal(consoleId.slice(0, 40) as ConsoleId) : invalidRouteRefusal(route));

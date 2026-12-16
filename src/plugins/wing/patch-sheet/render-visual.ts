@@ -56,7 +56,9 @@ function plug(doc: Doc, kind: Connector, cx: number, cy: number, r: number, colo
     pushButton(doc, cx, cy, r);
     doc.roundedRect(cx - r * 0.62, cy - r * 0.5, r * 1.24, r * 1.0, 2).fill("#c9ccd1");
     doc.roundedRect(cx - r * 0.5, cy - r * 0.38, r * 1.0, r * 0.72, 1.5).fill("#0d0f14");
-    for (let i = 0; i < 8; i++) doc.rect(cx - r * 0.44 + i * r * 0.125, cy + r * 0.1, r * 0.055, r * 0.2).fill("#d4a72c");
+    for (let i = 0; i < 8; i++) {
+      doc.rect(cx - r * 0.44 + i * r * 0.125, cy + r * 0.1, r * 0.055, r * 0.2).fill("#d4a72c");
+    }
     return;
   }
   // The three contacts sit on one circle at 3, 6 and 9 o'clock (90, 180 and 270 degrees, the key
@@ -65,7 +67,9 @@ function plug(doc: Doc, kind: Connector, cx: number, cy: number, r: number, colo
   const holes: [number, number][] = [[-rho, 0], [rho, 0], [0, rho]];
   if (kind === "xlr-m") {
     doc.rect(cx - r * 0.2, cy - r * 0.84, r * 0.4, r * 0.22).fill("#d4a72c");
-    for (const [dx, dy] of holes) doc.circle(cx + dx * r, cy + dy * r, r * 0.13).fill("#d4a72c");
+    for (const [dx, dy] of holes) {
+      doc.circle(cx + dx * r, cy + dy * r, r * 0.13).fill("#d4a72c");
+    }
     return;
   }
   // XLR female and combo: release button above the ring, key notch, three holes with a visible rim.
@@ -73,12 +77,16 @@ function plug(doc: Doc, kind: Connector, cx: number, cy: number, r: number, colo
   if (kind === "combo") {
     // The jack hole fills the middle; the XLR holes ring it.
     const combo: [number, number][] = [[-0.68, 0], [0.68, 0], [0, 0.68]];
-    for (const [dx, dy] of combo) doc.circle(cx + dx * r, cy + dy * r, r * 0.13).fillAndStroke("#000000", "#8b919b");
+    for (const [dx, dy] of combo) {
+      doc.circle(cx + dx * r, cy + dy * r, r * 0.13).fillAndStroke("#000000", "#8b919b");
+    }
     doc.circle(cx, cy + r * 0.02, r * 0.31).lineWidth(1.2).fillAndStroke("#000000", "#d4d7dc");
     return;
   }
   doc.rect(cx - r * 0.22, cy - r * 0.62, r * 0.44, r * 0.2).fill("#1b1f27");
-  for (const [dx, dy] of holes) doc.circle(cx + dx * r, cy + dy * r, r * 0.19).fillAndStroke("#000000", "#8b919b");
+  for (const [dx, dy] of holes) {
+    doc.circle(cx + dx * r, cy + dy * r, r * 0.19).fillAndStroke("#000000", "#8b919b");
+  }
 }
 
 function text(doc: Doc, s: string, x: number, y: number, opts: { size: number; bold?: boolean; color?: string; width?: number; align?: "left" | "center" | "right"; height?: number }): void {
@@ -157,15 +165,21 @@ function overview(doc: Doc, model: PatchSheetModel, title: string): void {
   const busY = 240;
   const groupsUsed = [...new Set(hosts.map((b) => b.group))];
   link(doc, W / 2, 180, W / 2, busY);
-  if (hosts.length > 0) link(doc, x0 + bw / 2, busY, x0 + total - bw / 2, busY);
+  if (hosts.length > 0) {
+    link(doc, x0 + bw / 2, busY, x0 + total - bw / 2, busY);
+  }
   const linkLabel = groupsUsed.map((g) => (g === "SC" ? "StageConnect" : `AES50-${g}`)).join(" / ");
-  if (linkLabel) text(doc, linkLabel, W / 2 + 6, busY - 12, { size: 8, bold: true, color: MUTED, width: 160, height: 10 });
+  if (linkLabel) {
+    text(doc, linkLabel, W / 2 + 6, busY - 12, { size: 8, bold: true, color: MUTED, width: 160, height: 10 });
+  }
   // What hangs under each host (a hub's DL8s, personal mixers); what hangs off one of those follows it in the same row.
   const itemsOf = (b: BoxPage): { box: BoxPage; joined: boolean }[] => {
     const out: { box: BoxPage; joined: boolean }[] = [];
     for (const k of model.boxes.filter((m) => m.via === b.device || m.hub === b.device)) {
       out.push({ box: k, joined: false });
-      for (const g of model.boxes.filter((m) => m.via === k.device)) out.push({ box: g, joined: true });
+      for (const g of model.boxes.filter((m) => m.via === k.device)) {
+        out.push({ box: g, joined: true });
+      }
     }
     return out;
   };
@@ -217,8 +231,11 @@ function overview(doc: Doc, model: PatchSheetModel, title: string): void {
       items.forEach((it, j) => {
         const k = it.box;
         const kx = start + j * (kw + 12);
-        if (it.joined) link(doc, kx - 12, 413, kx, 413);
-        else link(doc, kx + kw / 2, 352, kx + kw / 2, 380);
+        if (it.joined) {
+          link(doc, kx - 12, 413, kx, 413);
+        } else {
+          link(doc, kx + kw / 2, 352, kx + kw / 2, 380);
+        }
         const port = k.hub ? Math.floor((k.range[0] - 1) / 8) + 1 : 0;
         card(doc, kx, 380, kw, 66, KIND_COLOR[k.spec.kind] ?? "#2d9cdb", k.device, [
           k.spec.label !== k.device ? k.spec.label : "",
@@ -250,18 +267,33 @@ function legend(doc: Doc, model: PatchSheetModel): void {
   const colours = new Set(cells.map((c) => c.color));
   const kinds = new Set(model.boxes.map((b) => b.spec.kind));
   const items: [string, string][] = [];
-  if (model.consolePorts.length > 0 && model.consoleSources.some((s) => s.channelNames.length > 0 || s.name)) items.push([COLOR_COMPUTER, L.computers]);
-  if (kinds.has("stagebox") || kinds.has("generic")) items.push([KIND_COLOR.stagebox as string, L.legendStagebox]);
-  if (kinds.has("converter") || kinds.has("personal-mixer") || kinds.has("hub") || kinds.has("card")) items.push([KIND_COLOR.converter as string, L.legendConverter]);
-  if (colours.has(COLOR_BUS)) items.push([COLOR_BUS, L.legendBus]);
-  if (colours.has(COLOR_MAIN)) items.push([COLOR_MAIN, L.legendMain]);
-  if (colours.has(COLOR_USER)) items.push([COLOR_USER, L.legendUser]);
+  if (model.consolePorts.length > 0 && model.consoleSources.some((s) => s.channelNames.length > 0 || s.name)) {
+    items.push([COLOR_COMPUTER, L.computers]);
+  }
+  if (kinds.has("stagebox") || kinds.has("generic")) {
+    items.push([KIND_COLOR.stagebox as string, L.legendStagebox]);
+  }
+  if (kinds.has("converter") || kinds.has("personal-mixer") || kinds.has("hub") || kinds.has("card")) {
+    items.push([KIND_COLOR.converter as string, L.legendConverter]);
+  }
+  if (colours.has(COLOR_BUS)) {
+    items.push([COLOR_BUS, L.legendBus]);
+  }
+  if (colours.has(COLOR_MAIN)) {
+    items.push([COLOR_MAIN, L.legendMain]);
+  }
+  if (colours.has(COLOR_USER)) {
+    items.push([COLOR_USER, L.legendUser]);
+  }
   items.push([COLOR_FREE, L.legendFree]);
   let x = M;
   let y = 556;
   for (const [color, label] of items) {
     const w = 24 + label.length * 4.4 + 14;
-    if (x + w > W - M) { x = M; y += 14; }
+    if (x + w > W - M) {
+      x = M;
+      y += 14;
+    }
     doc.roundedRect(x, y, 16, 6, 3).fill(color);
     text(doc, label, x + 22, y - 1, { size: 8, color: MUTED });
     x += w;
@@ -311,7 +343,9 @@ function strip(doc: Doc, label: string, cells: PortCell[], n: number, y: number,
       ty += Math.max(h, fs + 1.5) + 1.5;
     });
     const sub = [c.patch, c.mode && c.mode !== "M" ? c.mode : "", c.phantom48v ? "48V" : ""].filter(Boolean).join(" · ");
-    if (c.used && sub) text(doc, sub, x, ty, { size: 6.5, color: "#9ca3af", width: w, align: "center", height: 9 });
+    if (c.used && sub) {
+      text(doc, sub, x, ty, { size: 6.5, color: "#9ca3af", width: w, align: "center", height: 9 });
+    }
   }
 }
 
@@ -415,12 +449,16 @@ function wingBottomRow(doc: Doc, model: PatchSheetModel, by: number, withUsb: bo
     const cx = M + 150 + (2 - i) * 56;
     plug(doc, "ethercon", cx, by, 14, boxesOn(g) ? "#8e44ad" : "#3a4050");
     label(`AES50 ${g}`, cx, by + 19);
-    if (boxesOn(g)) label(boxesOn(g), cx, by + 28, 6);
+    if (boxesOn(g)) {
+      label(boxesOn(g), cx, by + 28, 6);
+    }
   });
   const sc = boxesOn("SC");
   plug(doc, "xlr-m", M + 330, by, 14, sc ? "#8e44ad" : "#3a4050");
   label("ST CONNECT", M + 330, by + 19);
-  if (sc) label(sc, M + 330, by + 28, 6);
+  if (sc) {
+    label(sc, M + 330, by + 28, 6);
+  }
   plug(doc, "xlr-m", M + 392, by, 14, "#3a4050");
   label("AES/EBU OUT", M + 392, by + 19);
   plug(doc, "xlr-f", M + 446, by, 14, "#3a4050");
@@ -445,7 +483,11 @@ function compactBackPanel(doc: Doc, box: BoxPage, model: PatchSheetModel): void 
   const blockW = (GRID - 12) / 2;
   const blockX = [M, M + blockW + 12] as const;
   const colW = blockW / 8;
-  for (const bx of blockX) for (const r of [0, 1]) doc.roundedRect(bx, rowY(r) - 25, blockW, 43, 6).lineWidth(0.8).strokeColor("#3a4050").stroke();
+  for (const bx of blockX) {
+    for (const r of [0, 1]) {
+      doc.roundedRect(bx, rowY(r) - 25, blockW, 43, 6).lineWidth(0.8).strokeColor("#3a4050").stroke();
+    }
+  }
   // Slot `i` (0-7) of a block, numbered from the block's right.
   const slotX = (block: 0 | 1, i: number): number => (blockX[block] as number) + (7 - i + 0.5) * colW;
   // Inputs: 1-8 right block top row, 9-16 left block top row, 17-24 right block bottom row.
@@ -454,7 +496,9 @@ function compactBackPanel(doc: Doc, box: BoxPage, model: PatchSheetModel): void 
   for (const c of box.inputs) {
     for (let k = 0; k < c.span; k++) {
       const idx = c.port - 1 + k;
-      if (idx >= 24) continue;
+      if (idx >= 24) {
+        continue;
+      }
       const { cx, cy } = inputSlot(idx);
       plug(doc, "combo", cx, cy, 11, colorOf(c));
       label(String(idx + 1), cx, cy - 22);
@@ -506,7 +550,9 @@ function fullBackPanel(doc: Doc, box: BoxPage, model: PatchSheetModel): void {
   for (const c of box.inputs) {
     for (let k = 0; k < c.span; k++) {
       const idx = c.port - 1 + k;
-      if (idx >= 8) continue;
+      if (idx >= 8) {
+        continue;
+      }
       plug(doc, "combo", slotX(rightX, idx), main, 11, colorOf(c));
       tag(String(idx + 1), slotX(rightX, idx) - 14, main - 22);
     }
@@ -524,9 +570,13 @@ function rowSize(n: number): number {
 
 function face(doc: Doc, box: BoxPage, n: number, model: PatchSheetModel): void {
   if (hasWingBackPanel(box)) {
-    if (box.spec.id === "behringer-wing-compact") compactBackPanel(doc, box, model);
-    else if (box.spec.id === "behringer-wing-full") fullBackPanel(doc, box, model);
-    else wingBackPanel(doc, box, model);
+    if (box.spec.id === "behringer-wing-compact") {
+      compactBackPanel(doc, box, model);
+    } else if (box.spec.id === "behringer-wing-full") {
+      fullBackPanel(doc, box, model);
+    } else {
+      wingBackPanel(doc, box, model);
+    }
     return;
   }
   // Wider than 16 ports: rows of 8 (a WING Rack's 24 inputs) or of 16 (a 32-input S32 / DL32).
@@ -547,8 +597,12 @@ function face(doc: Doc, box: BoxPage, n: number, model: PatchSheetModel): void {
         text(doc, label(idx), cx - 14, cy - 23, { size: 7, bold: true, color: "#e5e7eb", width: 28, align: "center" });
       }
     };
-    for (const c of box.inputs) ring(c, 0, box.spec.inConn ?? "xlr-f", (i) => String(i + 1));
-    for (const c of box.outputs) ring(c, inRows, box.spec.outConn ?? "xlr-m", (i) => `OUT ${i + 1}`);
+    for (const c of box.inputs) {
+      ring(c, 0, box.spec.inConn ?? "xlr-f", (i) => String(i + 1));
+    }
+    for (const c of box.outputs) {
+      ring(c, inRows, box.spec.outConn ?? "xlr-m", (i) => `OUT ${i + 1}`);
+    }
     return;
   }
   const rings = (cells: PortCell[], y: number, r: number, kind: Connector): void => {
@@ -583,7 +637,9 @@ function face(doc: Doc, box: BoxPage, n: number, model: PatchSheetModel): void {
         doc.roundedRect(x + 8, cy - 15, 44, 30, 3).fill("#9ea4ad");
         doc.rect(x + 25, cy - 18, 10, 5).fill("#9ea4ad");
         doc.roundedRect(x + 12, cy - 11, 36, 20, 2).fill("#0d0f14");
-        for (let c = 0; c < 8; c++) doc.rect(x + 15 + c * 4, cy + 2, 2, 6).fill("#d4a72c");
+        for (let c = 0; c < 8; c++) {
+          doc.rect(x + 15 + c * 4, cy + 2, 2, 6).fill("#d4a72c");
+        }
       } else {
         doc.roundedRect(x + 12, cy - 15, 36, 30, 2).fill("#9ea4ad");
         doc.polygon([x + 17, cy - 5], [x + 22, cy - 10], [x + 38, cy - 10], [x + 43, cy - 5], [x + 43, cy + 10], [x + 17, cy + 10]).fill("#0d0f14");
@@ -612,8 +668,12 @@ function face(doc: Doc, box: BoxPage, n: number, model: PatchSheetModel): void {
       }
     };
     const rowY = (r: number): number => y0 + 38 + r * 38;
-    for (const c of box.inputs) at(c, rowY, box.spec.inConn ?? "xlr-f");
-    for (const c of box.outputs) at(c, rowY, box.spec.outConn ?? "xlr-m", Math.ceil(Math.max(box.spec.ins, 1) / 8));
+    for (const c of box.inputs) {
+      at(c, rowY, box.spec.inConn ?? "xlr-f");
+    }
+    for (const c of box.outputs) {
+      at(c, rowY, box.spec.outConn ?? "xlr-m", Math.ceil(Math.max(box.spec.ins, 1) / 8));
+    }
   } else if (stagebox) {
     rings(box.inputs, y0 + 42, 15, box.spec.inConn ?? "xlr-f");
     rings(box.outputs, y0 + 100, 15, box.spec.outConn ?? "xlr-m");
@@ -637,7 +697,9 @@ function ultranetBar(doc: Doc, box: BoxPage, model: PatchSheetModel, y: number):
   doc.roundedRect(M, y, GRID, ULTRANET_BAR_H - 6, 6).fill("#2b2f38");
   doc.roundedRect(M + 12, y + 4, 30, 14, 2).fill("#9ea4ad");
   doc.roundedRect(M + 15, y + 6, 24, 9, 1.5).fill("#0d0f14");
-  for (let c = 0; c < 8; c++) doc.rect(M + 16.5 + c * 2.7, y + 11, 1.3, 3.5).fill("#d4a72c");
+  for (let c = 0; c < 8; c++) {
+    doc.rect(M + 16.5 + c * 2.7, y + 11, 1.3, 3.5).fill("#d4a72c");
+  }
   text(doc, L.ultranetPort, M + 50, y + 8, { size: 7.5, bold: true, color: "#c9ccd1", width: 190, height: 10 });
   const mixers = model.boxes.filter((b) => b.via === box.device);
   text(doc, mixers.length > 0 ? mixers.map((m) => `${m.device} (${m.group} ${m.range[0]}-${m.range[1]})`).join("  ·  ") : L.free, M + 250, y + 8, { size: 7.5, color: mixers.length > 0 ? "#ffffff" : "#9ca3af", width: GRID - 260, height: 10 });
@@ -668,7 +730,9 @@ function boxPage(doc: Doc, box: BoxPage, model: PatchSheetModel, naming: NamingM
     const wing = hasWingBackPanel(box);
     const outRows = outRowsOf(box, perRow);
     const faceH = wing ? WING_FACE_H : multiRowFaceHeight(inRows, outRows);
-    if (box.spec.ultranet) ultranetBar(doc, box, model, 104 + faceH + 4);
+    if (box.spec.ultranet) {
+      ultranetBar(doc, box, model, 104 + faceH + 4);
+    }
     let ry = 104 + faceH + 12 + (box.spec.ultranet ? ULTRANET_BAR_H : 0);
     // Every strip in order; what does not fit above the foot of the page goes on a continuation page.
     const strips: { label: string; cells: PortCell[]; n: number; offset: number; mirror: boolean }[] = [];
@@ -699,7 +763,9 @@ function boxPage(doc: Doc, box: BoxPage, model: PatchSheetModel, naming: NamingM
     }
     return;
   }
-  if (box.spec.ultranet && stagebox) ultranetBar(doc, box, model, 104 + 144 + 4);
+  if (box.spec.ultranet && stagebox) {
+    ultranetBar(doc, box, model, 104 + 144 + 4);
+  }
   // A WING's back panel is taller than a stage box's face, and its connectors are numbered from the right.
   const wingFace = hasWingBackPanel(box);
   let y = (wingFace ? 104 + WING_FACE_H + 12 : stagebox ? 264 : 200) + (box.spec.ultranet && stagebox ? ULTRANET_BAR_H : 0);
@@ -711,14 +777,18 @@ function boxPage(doc: Doc, box: BoxPage, model: PatchSheetModel, naming: NamingM
       strip(doc, L.inputsRange(r * 8 + 1, r * 8 + 8), chunk, 8, y, naming, r * 8, mirrored(8));
       y += 66;
     }
-    if (box.outputs.length > 0) strip(doc, L.outputs, box.outputs, 8, y, naming, 0, mirrored(8));
+    if (box.outputs.length > 0) {
+      strip(doc, L.outputs, box.outputs, 8, y, naming, 0, mirrored(8));
+    }
     return;
   }
   if (box.inputs.length > 0) {
     strip(doc, L.inputs, box.inputs, n, y, naming, 0, wingFace ? mirrored(n) : undefined);
     y += 74;
   }
-  if (box.outputs.length > 0) strip(doc, L.outputs, box.outputs, n, y, naming, 0, wingFace ? mirrored(n) : undefined);
+  if (box.outputs.length > 0) {
+    strip(doc, L.outputs, box.outputs, n, y, naming, 0, wingFace ? mirrored(n) : undefined);
+  }
 }
 
 /**
@@ -751,7 +821,9 @@ function portsPage(doc: Doc, model: PatchSheetModel): void {
       text(doc, `${l.indent ? "– " : ""}${l.name}`, lx + 8, ly, { size: 8.5, bold: l.indent === 0, color: INK, width: cw - 24 - l.indent * 12 - 60, height: 11 });
       text(doc, l.detail, x + cw - 72, ly + 1, { size: 7, color: MUTED, width: 62, align: "right", height: 10 });
     });
-    if (p.lines.length > shown.length) text(doc, `… +${p.lines.length - shown.length}`, x + 10, y + ch - 14, { size: 7, color: MUTED });
+    if (p.lines.length > shown.length) {
+      text(doc, `… +${p.lines.length - shown.length}`, x + 10, y + ch - 14, { size: 7, color: MUTED });
+    }
   });
 }
 
@@ -798,9 +870,13 @@ function hubPage(doc: Doc, box: BoxPage, model: PatchSheetModel, naming: NamingM
     const gx = M + 104 + (4 - sec) * groupW;
     const j = i % 4; // 0 A-L, 1 A-R, 2 B-L, 3 B-R
     const xlrA = sec <= 2;
-    if (j >= 2) spots[i] = { cx: gx + (xlrA ? 28 : 40), cy: by + (j === 2 ? 56 : 92), kind: "jack", r: 10, side: j === 2 ? "L" : "R" };
-    else if (xlrA) spots[i] = { cx: gx + (j === 0 ? 130 : 80), cy: by + 74, kind: "xlr-m", r: 14, below: j === 0 ? "MIX A-L" : "MIX A-R" };
-    else spots[i] = { cx: gx + 117, cy: by + (j === 0 ? 56 : 92), kind: "jack", r: 10, side: j === 0 ? "L" : "R" };
+    if (j >= 2) {
+      spots[i] = { cx: gx + (xlrA ? 28 : 40), cy: by + (j === 2 ? 56 : 92), kind: "jack", r: 10, side: j === 2 ? "L" : "R" };
+    } else if (xlrA) {
+      spots[i] = { cx: gx + (j === 0 ? 130 : 80), cy: by + 74, kind: "xlr-m", r: 14, below: j === 0 ? "MIX A-L" : "MIX A-R" };
+    } else {
+      spots[i] = { cx: gx + 117, cy: by + (j === 0 ? 56 : 92), kind: "jack", r: 10, side: j === 0 ? "L" : "R" };
+    }
   }
   for (let sec = 1; sec <= 4; sec++) {
     const gx = M + 104 + (4 - sec) * groupW;
@@ -811,20 +887,28 @@ function hubPage(doc: Doc, box: BoxPage, model: PatchSheetModel, naming: NamingM
     const cell = coveringCell(box.outputs, i + 1);
     plug(doc, sp.kind, sp.cx, sp.cy, sp.r, cell?.used ? (cell.color ?? COLOR_USER) : "#3a4050");
     text(doc, `${box.group}${box.range[0] + i}`, sp.cx - 14, sp.cy - sp.r - 9, { size: 6.5, bold: true, color: "#e5e7eb", width: 28, align: "center" });
-    if (sp.side) text(doc, sp.side, sp.cx + sp.r + 3, sp.cy - 3, { size: 5.5, color: "#9ca3af" });
-    if (sp.below) text(doc, sp.below, sp.cx - 20, sp.cy + sp.r + 4, { size: 5.5, color: "#9ca3af", width: 40, align: "center" });
+    if (sp.side) {
+      text(doc, sp.side, sp.cx + sp.r + 3, sp.cy - 3, { size: 5.5, color: "#9ca3af" });
+    }
+    if (sp.below) {
+      text(doc, sp.below, sp.cx - 20, sp.cy + sp.r + 4, { size: 5.5, color: "#9ca3af", width: 40, align: "center" });
+    }
   });
   for (let sec = 1; sec <= 4; sec++) {
     const gx = M + 104 + (4 - sec) * groupW;
     text(doc, "MIX B", gx + (sec <= 2 ? 28 : 40) - 20, by + 108, { size: 5.5, color: "#9ca3af", width: 40, align: "center" });
-    if (sec > 2) text(doc, "MIX A", gx + 117 - 20, by + 108, { size: 5.5, color: "#9ca3af", width: 40, align: "center" });
+    if (sec > 2) {
+      text(doc, "MIX A", gx + 117 - 20, by + 108, { size: 5.5, color: "#9ca3af", width: 40, align: "center" });
+    }
   }
   // The strip below writes the 16 outputs in the order of the connectors above (left to right).
   const slotOf = (i: number): number => {
     const sec = Math.floor(i / 4) + 1;
     const j = i % 4;
     const base = (4 - sec) * 4;
-    if (sec > 2) return base + (j >= 2 ? j - 2 : 2 + j); // B-L, B-R, A-L, A-R
+    if (sec > 2) {
+      return base + (j >= 2 ? j - 2 : 2 + j); // B-L, B-R, A-L, A-R
+    }
     return base + (j >= 2 ? j - 2 : 3 - j); // B-L, B-R, A-R, A-L
   };
   const slotW = (GRID - 110) / 16;
@@ -857,7 +941,9 @@ function cardPage(doc: Doc, box: BoxPage, naming: NamingMode): void {
     const out: { label: string; cells: PortCell[]; offset: number }[] = [];
     for (let r = 0; r < 4; r++) {
       const part = cells.filter((c) => c.port > r * 16 && c.port <= r * 16 + 16);
-      if (part.some((c) => c.used)) out.push({ label: `${label} ${r * 16 + 1}-${r * 16 + 16}${box.spec.id === "wing-live" ? ` · SD ${Math.floor((r * 16) / 32) + 1}` : ""}`, cells: part.map((c) => ({ ...c, port: c.port - r * 16 })), offset: r * 16 });
+      if (part.some((c) => c.used)) {
+        out.push({ label: `${label} ${r * 16 + 1}-${r * 16 + 16}${box.spec.id === "wing-live" ? ` · SD ${Math.floor((r * 16) / 32) + 1}` : ""}`, cells: part.map((c) => ({ ...c, port: c.port - r * 16 })), offset: r * 16 });
+      }
     }
     return out;
   };

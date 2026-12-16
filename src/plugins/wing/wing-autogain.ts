@@ -45,7 +45,9 @@ export function resolveAutoGainSettleMs(settleMs?: number): number {
   const fromEnv = process.env[AUTOGAIN_SETTLE_MS_ENV];
   if (fromEnv !== undefined && fromEnv.trim() !== "") {
     const n = Number(fromEnv);
-    if (Number.isFinite(n) && n >= 0) return n;
+    if (Number.isFinite(n) && n >= 0) {
+      return n;
+    }
   }
   return AUTOGAIN_SETTLE_MS;
 }
@@ -72,7 +74,9 @@ export const TRIM_FALLBACK_RANGE: readonly [number, number] = [-18, 18];
 export const GAIN_FALLBACK_RANGE: readonly [number, number] = [-2.5, 45];
 
 function asNumber(value: string | number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -107,8 +111,12 @@ export async function runAutoGain(ctx: WingPluginContext, opts: AutoGainOptions)
     ctx.client.dump(opts.targetNodePath),
   ]);
   const fieldParam = parseWingDescribeParams(description.lines).find((p) => p.key === opts.fieldKey);
-  if (fieldParam?.min !== undefined) fieldMin = fieldParam.min;
-  if (fieldParam?.max !== undefined) fieldMax = fieldParam.max;
+  if (fieldParam?.min !== undefined) {
+    fieldMin = fieldParam.min;
+  }
+  if (fieldParam?.max !== undefined) {
+    fieldMax = fieldParam.max;
+  }
   const currentValue = asNumber(values[opts.fieldKey], 0);
 
   let peakDb = -Infinity;

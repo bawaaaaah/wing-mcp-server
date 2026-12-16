@@ -195,9 +195,13 @@ describe("wing-bridge-safes", () => {
 
     it("mix scope: a plain write on an insert's branch, above which FX is loaded, is refused as that is", () => {
       const policy = policyOf(profile({ mode: "allow", scope: "mix", allow: safes({ bus: [4] }) }), emptyBridgeSafes(), noSources);
-      for (const branch of ["/bus/4/preins", "/bus/4/postins", "/bus/4/preins/"]) expect(policy.refusalFor(branch), branch).to.equal('not allowed for "Paul"');
+      for (const branch of ["/bus/4/preins", "/bus/4/postins", "/bus/4/preins/"]) {
+        expect(policy.refusalFor(branch), branch).to.equal('not allowed for "Paul"');
+      }
       // Its other leaves, and branches with nothing refused under them, stay the device's.
-      for (const ok of ["/bus/4/preins/on", "/bus/4/postins/on", "/bus/4/eq", "/bus/4/dyn"]) expect(policy.refusalFor(ok), ok).to.equal(null);
+      for (const ok of ["/bus/4/preins/on", "/bus/4/postins/on", "/bus/4/eq", "/bus/4/dyn"]) {
+        expect(policy.refusalFor(ok), ok).to.equal(null);
+      }
       // The global allow-list (whitelist mode) judges it the same way.
       const global = buildGlobalPolicy(safes({ bus: [4] }), noSources, { mode: "whitelist" });
       expect(global.refusalFor("/bus/4/preins")).to.equal("not in the allowed strips");

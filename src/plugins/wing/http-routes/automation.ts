@@ -55,7 +55,9 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
    */
   async function respondCombinedAutoGain(res: Response, type: "channel" | "aux", index: number, req: Request): Promise<void> {
     const options = parseBodyOr400(autoGainOptionsShape, req, res);
-    if (options === null) return;
+    if (options === null) {
+      return;
+    }
     try {
       const result = await runCombinedAutoGain(ctx, { type, index, ...options });
       res.json(result);
@@ -108,7 +110,9 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
         return;
       }
       const options = parseBodyOr400(autoCompressOptionsShape, req, res);
-      if (options === null) return;
+      if (options === null) {
+        return;
+      }
       await respondAutoCompress(res, { ...resolved, ...options });
     });
   }
@@ -132,9 +136,13 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
   // maps to the MCP-tool-facing/meter-protocol spelling "matrix" used by AutoCompressOptions.
   autoCompressRoute("/strips/:type/:index/dyn/auto-compress", (req) => {
     const type = req.params.type;
-    if (type !== "bus" && type !== "main" && type !== "mtx") return null;
+    if (type !== "bus" && type !== "main" && type !== "mtx") {
+      return null;
+    }
     const n = Number(req.params.index);
-    if (!Number.isInteger(n)) return null;
+    if (!Number.isInteger(n)) {
+      return null;
+    }
     return { type: type === "mtx" ? "matrix" : type, index: n, block: "dyn" };
   });
 
@@ -159,7 +167,9 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
         return;
       }
       const options = parseBodyOr400(autoGateOptionsShape, req, res);
-      if (options === null) return;
+      if (options === null) {
+        return;
+      }
       await respondAutoGate(res, { ...resolved, ...options });
     });
   }
@@ -181,9 +191,13 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
 
   autoGateRoute("/strips/:type/:index/dyn/auto-gate", (req) => {
     const type = req.params.type;
-    if (type !== "bus" && type !== "main" && type !== "mtx") return null;
+    if (type !== "bus" && type !== "main" && type !== "mtx") {
+      return null;
+    }
     const n = Number(req.params.index);
-    if (!Number.isInteger(n)) return null;
+    if (!Number.isInteger(n)) {
+      return null;
+    }
     return { type: type === "mtx" ? "matrix" : type, index: n, block: "dyn" };
   });
 
@@ -195,7 +209,9 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
       return;
     }
     const body = parseBodyOr400(ioAutoGainShape, req, res);
-    if (body === null) return;
+    if (body === null) {
+      return;
+    }
     const { meterType, meterIndex, targetDb } = body;
     const maxMeterIndex = meterType === "aux" ? AUX_COUNT : CHANNEL_COUNT;
     if (meterIndex > maxMeterIndex) {

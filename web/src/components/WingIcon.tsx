@@ -7,7 +7,9 @@ import { wingGlyph } from "../wing-icons/index.js";
  */
 export function WingIcon({ id, title, hideEmpty = false }: { id: number; title?: string; hideEmpty?: boolean }): JSX.Element | null {
   const glyph = wingGlyph(id);
-  if (!glyph) return hideEmpty ? null : <span className="wing-icon wing-icon--empty" aria-hidden="true" />;
+  if (!glyph) {
+    return hideEmpty ? null : <span className="wing-icon wing-icon--empty" aria-hidden="true" />;
+  }
   return (
     <span className="wing-icon" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true} title={title}>
       <svg viewBox="0 0 24 24" aria-hidden="true">

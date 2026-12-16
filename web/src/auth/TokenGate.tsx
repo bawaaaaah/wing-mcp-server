@@ -26,10 +26,18 @@ export type GateState = "loading" | "authenticated" | "unauthenticated" | "error
  * own form or passkey stores (`ownSignIn`) is verified by them.
  */
 export function gateOnTokenChange(token: string | null, state: GateState, ownSignIn = false): "sign-in-form" | "verify" | "judge-drafts" | "none" {
-  if (token === null) return "sign-in-form";
-  if (ownSignIn) return "none";
-  if (state === "unauthenticated" || state === "error") return "verify";
-  if (state === "authenticated") return "judge-drafts";
+  if (token === null) {
+    return "sign-in-form";
+  }
+  if (ownSignIn) {
+    return "none";
+  }
+  if (state === "unauthenticated" || state === "error") {
+    return "verify";
+  }
+  if (state === "authenticated") {
+    return "judge-drafts";
+  }
   return "none";
 }
 
@@ -46,7 +54,9 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
 
   // The sign-in form's own title, named as the app is everywhere else (Layout names each page once in).
   useEffect(() => {
-    if (state === "unauthenticated" || state === "error") document.title = "Sign in · Wing MCP";
+    if (state === "unauthenticated" || state === "error") {
+      document.title = "Sign in · Wing MCP";
+    }
   }, [state]);
 
   // A 401 anywhere (an API call, the live socket's ticket) or a sign-out in another tab clears the
@@ -71,15 +81,21 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
     () =>
       onTokenChange((token) => {
         const action = gateOnTokenChange(token, stateRef.current, ownSignIn.current);
-        if (action === "sign-in-form") setState((current) => (current === "loading" ? current : "unauthenticated"));
-        else if (action === "verify") void verify();
-        else if (action === "judge-drafts" && token !== null) void draftsFollowToken(token, (signal) => apiFetch("/api/auth/verify", { signal }));
+        if (action === "sign-in-form") {
+          setState((current) => (current === "loading" ? current : "unauthenticated"));
+        } else if (action === "verify") {
+          void verify();
+        } else if (action === "judge-drafts" && token !== null) {
+          void draftsFollowToken(token, (signal) => apiFetch("/api/auth/verify", { signal }));
+        }
       }),
     [],
   );
 
   useEffect(() => {
-    if (state === "unauthenticated") void passkeySignInAvailable().then(setPasskeyAvailable);
+    if (state === "unauthenticated") {
+      void passkeySignInAvailable().then(setPasskeyAvailable);
+    }
   }, [state]);
 
   async function handlePasskeySignIn(): Promise<void> {
@@ -113,13 +129,17 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
 
       try {
         await apiFetch("/api/auth/verify");
-        if (getToken() !== token) continue;
+        if (getToken() !== token) {
+          continue;
+        }
         // Before the page shows: drafts another operator left at this desk are dropped (draft-owner.ts).
         draftsSignedInAs(getPrincipal());
         setState("authenticated");
       } catch (err) {
         // Changed meanwhile: what failed was the old token's check (cleared: the form, above).
-        if (getToken() !== token) continue;
+        if (getToken() !== token) {
+          continue;
+        }
         // apiFetch already clears the stored token on a real 401. A network error or a
         // 5xx doesn't mean the token is invalid — don't force the user back through the
         // login form for what might be a transient blip.
@@ -133,7 +153,9 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
     event.preventDefault();
     setFormError(null);
     const trimmed = inputValue.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      return;
+    }
     storeToken(trimmed);
     void verify().then(() => {
       if (!getToken()) {

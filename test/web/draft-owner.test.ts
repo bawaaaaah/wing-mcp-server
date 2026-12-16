@@ -258,7 +258,9 @@ describe("drafts and who signed in", () => {
           await draftsFollowToken(
             "session-2",
             () => {
-              if (during === "check") clearToken();
+              if (during === "check") {
+                clearToken();
+              }
               return failing();
             },
             {

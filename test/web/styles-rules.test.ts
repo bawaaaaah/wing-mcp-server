@@ -11,18 +11,25 @@ function mediaBlock(condition: string, marker: string): string {
   let from = 0;
   for (;;) {
     const at = css.indexOf("@media", from);
-    if (at === -1) return "";
+    if (at === -1) {
+      return "";
+    }
     const open = css.indexOf("{", at);
     let depth = 1;
     let i = open + 1;
     while (depth > 0 && i < css.length) {
-      if (css[i] === "{") depth++;
-      else if (css[i] === "}") depth--;
+      if (css[i] === "{") {
+        depth++;
+      } else if (css[i] === "}") {
+        depth--;
+      }
       i++;
     }
     const head = css.slice(at, open);
     const body = css.slice(open + 1, i - 1);
-    if (head.includes(condition) && body.includes(marker)) return body;
+    if (head.includes(condition) && body.includes(marker)) {
+      return body;
+    }
     from = i;
   }
 }

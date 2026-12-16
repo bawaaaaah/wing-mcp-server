@@ -152,12 +152,18 @@ describe("another operator signs in: what the one before left", () => {
     // App's tree: TokenGate > Layout > OwnerScoped > Routes.
     type El = { type: unknown; props: { children?: unknown } };
     const find = (node: unknown, type: unknown, above: unknown[] = []): unknown[] | null => {
-      if (node === null || typeof node !== "object") return null;
+      if (node === null || typeof node !== "object") {
+        return null;
+      }
       const el = node as El;
-      if (el.type === type) return [...above, el.type];
+      if (el.type === type) {
+        return [...above, el.type];
+      }
       for (const child of ([] as unknown[]).concat(el.props?.children ?? [])) {
         const found = find(child, type, [...above, el.type]);
-        if (found) return found;
+        if (found) {
+          return found;
+        }
       }
       return null;
     };
@@ -270,13 +276,17 @@ describe("another operator signs in: what the one before left", () => {
     const saved = new Map<string, PropertyDescriptor | undefined>();
     let verified = 0;
     beforeEach(() => {
-      for (const key of ["fetch", "location", "history"]) saved.set(key, Object.getOwnPropertyDescriptor(host, key));
+      for (const key of ["fetch", "location", "history"]) {
+        saved.set(key, Object.getOwnPropertyDescriptor(host, key));
+      }
       verified = 0;
       Object.assign(host, {
         location: { hash: "", pathname: "/", search: "", hostname: "localhost" },
         history: { state: null, replaceState: () => undefined },
         fetch: async (url: string) => {
-          if (url === "/api/auth/verify") verified += 1;
+          if (url === "/api/auth/verify") {
+            verified += 1;
+          }
           return new Response(JSON.stringify(url === "/api/auth/verify" ? { ok: true } : { available: false }), { status: 200, headers: { "Content-Type": "application/json" } });
         },
       });
@@ -288,8 +298,11 @@ describe("another operator signs in: what the one before left", () => {
       const tokens = await loadDashboard<{ clearToken: () => void }>("auth/token-store.js");
       tokens.clearToken();
       for (const [key, descriptor] of saved) {
-        if (descriptor) Object.defineProperty(host, key, descriptor);
-        else delete host[key];
+        if (descriptor) {
+          Object.defineProperty(host, key, descriptor);
+        } else {
+          delete host[key];
+        }
       }
     });
 
@@ -342,7 +355,9 @@ describe("another operator signs in: what the one before left", () => {
       let answerFirst: () => void = () => undefined;
       const ok = (): Response => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
       host.fetch = (url: string, init: { headers?: Headers } = {}) => {
-        if (url !== "/api/auth/verify") return Promise.resolve(new Response(JSON.stringify({ available: false }), { status: 200, headers: { "Content-Type": "application/json" } }));
+        if (url !== "/api/auth/verify") {
+          return Promise.resolve(new Response(JSON.stringify({ available: false }), { status: 200, headers: { "Content-Type": "application/json" } }));
+        }
         checked.push(new Headers(init.headers).get("Authorization") ?? "");
         return checked.length === 1 ? new Promise<Response>((resolve) => (answerFirst = () => resolve(ok()))) : Promise.resolve(ok());
       };

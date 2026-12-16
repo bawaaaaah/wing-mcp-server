@@ -115,19 +115,25 @@ export function channelsBySource(data: Pick<PatchData, "inputs" | "userSignals">
     for (const i of indexes) {
       const key = `${group}${i}`;
       const list = out.get(key) ?? [];
-      if (name && !list.includes(name)) list.push(name);
+      if (name && !list.includes(name)) {
+        list.push(name);
+      }
       out.set(key, list);
     }
   };
   for (const r of data.inputs) {
-    if (!isSourceInput(r.source)) continue;
+    if (!isSourceInput(r.source)) {
+      continue;
+    }
     const s = r.source;
     // `ownName` first: a name linked to the source would just repeat the input's own name.
     const name = r.ownName || (r.nameLinkedToSource ? "" : r.effectiveName);
     const indexes = s.pair ? [s.pair[0], s.pair[1]] : [s.index];
     if (s.group === "USR") {
       const u = data.userSignals.find((x) => x.index === s.index);
-      if (u && u.link.kind === "source" && u.link.group && u.link.index) add(u.link.group, [u.link.index], name);
+      if (u && u.link.kind === "source" && u.link.group && u.link.index) {
+        add(u.link.group, [u.link.index], name);
+      }
       continue;
     }
     add(s.group, indexes, name);
@@ -152,7 +158,9 @@ function inputCell(port: number, src: SourceListEntry | undefined, channels: str
 
 function outputLabel(row: OutputPatchRow, usr: UserSignal | undefined): Pick<PortCell, "outputName" | "channelNames" | "patch" | "used" | "color" | "mode"> {
   const s = row.signal;
-  if (s.kind === "off") return { channelNames: [], used: false };
+  if (s.kind === "off") {
+    return { channelNames: [], used: false };
+  }
   if (s.kind === "tap") {
     const label = `${STRIP_LABEL[s.strip] ?? s.strip} ${s.stripIndex}`;
     return { outputName: label, channelNames: s.stripName ? [s.stripName] : [], patch: `${label} ${s.side}`, used: true, color: wingHex(s.col ? wingColorName(s.col) : undefined) ?? (s.strip === "bus" || s.strip === "fxsend" ? COLOR_BUS : COLOR_MAIN) };
@@ -190,7 +198,9 @@ function outputCells(rows: OutputPatchRow[], base: (row: OutputPatchRow) => numb
     ) {
       span = 2;
       i++;
-      if (info.patch) info.patch = info.patch.replace(/ L$/, " · L/R");
+      if (info.patch) {
+        info.patch = info.patch.replace(/ L$/, " · L/R");
+      }
     }
     cells.push({ port: base(row), span, ...info });
   }
@@ -199,18 +209,28 @@ function outputCells(rows: OutputPatchRow[], base: (row: OutputPatchRow) => numb
 
 export function buildPatchSheet(data: PatchData): PatchSheetModel {
   const byGroupIndex = new Map<string, SourceListEntry>();
-  for (const s of data.sources) byGroupIndex.set(`${s.group}${s.index}`, s);
+  for (const s of data.sources) {
+    byGroupIndex.set(`${s.group}${s.index}`, s);
+  }
   const channels = channelsBySource(data);
   const claimed = new Set<string>();
 
   const hosts = new Map<string, { range: [number, number]; spec: DeviceSpec; group: string; box: WingBox }>();
   for (const [g, list] of Object.entries(data.boxMap)) {
-    for (const b of list as WingBox[]) if (!b.via) hosts.set(b.device, { range: b.range, spec: findDeviceSpec(b.device, b.model, b.range[1] - b.range[0] + 1, g), group: g, box: b });
+    for (const b of list as WingBox[]) {
+      if (!b.via) {
+        hosts.set(b.device, { range: b.range, spec: findDeviceSpec(b.device, b.model, b.range[1] - b.range[0] + 1, g), group: g, box: b });
+      }
+    }
   }
 
   type Entry = { group: string; box: WingBox; list: WingBox[] };
   const entries: Entry[] = [];
-  for (const [g, list] of Object.entries(data.boxMap)) for (const b of list as WingBox[]) entries.push({ group: g, box: b, list: list as WingBox[] });
+  for (const [g, list] of Object.entries(data.boxMap)) {
+    for (const b of list as WingBox[]) {
+      entries.push({ group: g, box: b, list: list as WingBox[] });
+    }
+  }
   const built = new Map<WingBox, BoxPage>();
   const buildOne = ({ group: boxGroup, box, list }: Entry): void => {
       // A box hung off another one plays the console outputs of its `feed`, numbered 1.. on the box.
@@ -227,7 +247,9 @@ export function buildPatchSheet(data: PatchData): PatchSheetModel {
       if (!feed && (spec.kind === "stagebox" || spec.kind === "converter") && spec.ins > hi - lo + 1) {
         const wanted = Math.min(lo + spec.ins - 1, GROUP_PORT_LIMIT[group] ?? 999);
         const clash = (list as WingBox[]).some((o) => o !== box && !o.via && o.range[0] <= wanted && o.range[1] > hi);
-        if (!clash) hi = wanted;
+        if (!clash) {
+          hi = wanted;
+        }
       }
       const first = box.via ? 1 : (box.localPorts?.[0] ?? 1);
       const localOf = (consolePort: number) => first + (consolePort - lo);
@@ -241,11 +263,15 @@ export function buildPatchSheet(data: PatchData): PatchSheetModel {
           const src = byGroupIndex.get(key);
           // The odd member of a stereo pair carries the pair; the even one is covered by its span.
           const prev = byGroupIndex.get(`${group}${idx - 1}`);
-          if (prev && prev.pair && prev.pair[1] === idx && idx - 1 >= lo) continue;
+          if (prev && prev.pair && prev.pair[1] === idx && idx - 1 >= lo) {
+            continue;
+          }
           // A pair is one two-wide cell only when both members are on this box (it may start or end mid-pair).
           const pairInside = !!src && src.mode !== null && src.mode !== "M" && !!src.pair && src.pair[0] === idx && src.pair[1] <= hi;
           const cell = inputCell(localOf(idx), src, channels.get(key) ?? [], pairInside && src?.pair ? `${group}${src.pair[0]}-${src.pair[1]}` : key, pairInside);
-          if (pairInside && src?.pair) cell.channelNames = [...new Set([...(channels.get(`${group}${src.pair[0]}`) ?? []), ...(channels.get(`${group}${src.pair[1]}`) ?? [])])];
+          if (pairInside && src?.pair) {
+            cell.channelNames = [...new Set([...(channels.get(`${group}${src.pair[0]}`) ?? []), ...(channels.get(`${group}${src.pair[1]}`) ?? [])])];
+          }
           cell.used = cell.channelNames.length > 0 || !!src?.name;
           inputs.push(cell);
         }
@@ -267,7 +293,9 @@ export function buildPatchSheet(data: PatchData): PatchSheetModel {
       const outCount = modes ? spec.outs : Math.min(spec.outs, hi - lo + 1);
       for (let n = 0; n < outCount; n++) {
         const lp = first + n;
-        if (!seen.has(lp)) outs.push({ port: lp, span: 1, channelNames: [], used: false });
+        if (!seen.has(lp)) {
+          outs.push({ port: lp, span: 1, channelNames: [], used: false });
+        }
       }
       outs.sort((a, b) => a.port - b.port);
       // Splitter mode: the mixer plays the host's own inputs 1-16 (its Local In), as the host shows them.
@@ -275,11 +303,19 @@ export function buildPatchSheet(data: PatchData): PatchSheetModel {
         const hostPage = built.get(host.box);
         outs = (hostPage?.inputs ?? []).filter((c) => c.port <= 16).map((c) => ({ ...c }));
         const covered = new Set(outs.flatMap((c) => (c.span === 2 ? [c.port, c.port + 1] : [c.port])));
-        for (let p = 1; p <= 16; p++) if (!covered.has(p)) outs.push({ port: p, span: 1, channelNames: [], used: false });
+        for (let p = 1; p <= 16; p++) {
+          if (!covered.has(p)) {
+            outs.push({ port: p, span: 1, channelNames: [], used: false });
+          }
+        }
         outs.sort((a, b) => a.port - b.port);
       }
       // A HUB4 serves its outputs on its back panel: 4 ports of MIX A L/R and MIX B L/R.
-      if (spec.kind === "hub") for (const c of outs) c.patch = `P${Math.ceil(c.port / 4)} ${HUB_OUT_NAMES[(c.port - 1) % 4]} · ${group}${lo + c.port - 1}`;
+      if (spec.kind === "hub") {
+        for (const c of outs) {
+          c.patch = `P${Math.ceil(c.port / 4)} ${HUB_OUT_NAMES[(c.port - 1) % 4]} · ${group}${lo + c.port - 1}`;
+        }
+      }
       built.set(box, {
         device: box.device,
         spec,
@@ -296,18 +332,32 @@ export function buildPatchSheet(data: PatchData): PatchSheetModel {
       });
   };
   // A box that takes its data from another (a personal mixer on a splitter box) is built after it.
-  for (const e of entries) if (!e.box.via) buildOne(e);
-  for (const e of entries) if (e.box.via) buildOne(e);
+  for (const e of entries) {
+    if (!e.box.via) {
+      buildOne(e);
+    }
+  }
+  for (const e of entries) {
+    if (e.box.via) {
+      buildOne(e);
+    }
+  }
   const boxes = entries.map((e) => built.get(e.box)).filter((b): b is BoxPage => !!b);
 
   const consoleSources: ConsoleSourceRow[] = [];
   for (const s of data.sources) {
     const key = `${s.group}${s.index}`;
-    if (claimed.has(key)) continue;
+    if (claimed.has(key)) {
+      continue;
+    }
     // A stereo pair is one row: skip its second member.
-    if (s.pair && s.index !== s.pair[0]) continue;
+    if (s.pair && s.index !== s.pair[0]) {
+      continue;
+    }
     const ch = s.pair ? [...new Set([...(channels.get(`${s.group}${s.pair[0]}`) ?? []), ...(channels.get(`${s.group}${s.pair[1]}`) ?? [])])] : (channels.get(key) ?? []);
-    if (!s.name && ch.length === 0) continue;
+    if (!s.name && ch.length === 0) {
+      continue;
+    }
     consoleSources.push({ label: s.pair ? `${groupLabel(s.group)} ${s.pair[0]}-${s.pair[1]}` : `${groupLabel(s.group)} ${s.index}`, name: s.name, channelNames: ch, ...(wingHex(s.colorName) ? { color: wingHex(s.colorName) } : {}) });
   }
   return { boxes, consoleSources, consolePorts: buildConsolePorts(boxes) };
@@ -327,9 +377,13 @@ function buildConsolePorts(boxes: BoxPage[]): ConsolePort[] {
     const add = (b: BoxPage, indent: 0 | 1 | 2): void => {
       let detail = range(b);
       if (indent > 0) {
-        if (b.via) detail = "Ultranet";
-        else if (b.range[0] >= 33) detail = "StageConnect";
-        else detail = `port ${Math.floor((b.range[0] - 1) / 8) + 1}`;
+        if (b.via) {
+          detail = "Ultranet";
+        } else if (b.range[0] >= 33) {
+          detail = "StageConnect";
+        } else {
+          detail = `port ${Math.floor((b.range[0] - 1) / 8) + 1}`;
+        }
       }
       lines.push({ name: b.device, detail, indent, kind: b.spec.kind });
     };
@@ -337,7 +391,9 @@ function buildConsolePorts(boxes: BoxPage[]): ConsolePort[] {
       add(b, 0);
       for (const k of kidsOf(b)) {
         add(k, 1);
-        for (const kk of kidsOf(k)) add(kk, 2);
+        for (const kk of kidsOf(k)) {
+          add(kk, 2);
+        }
       }
     }
     // Boxes hung off a host that sits on another group still belong to that host's port.
@@ -364,7 +420,11 @@ export function cellLines(cell: PortCell, naming: NamingMode, free = "libre"): s
       return [ch || cell.inputName || cell.outputName || free];
     case "full": {
       const lines: string[] = [];
-      for (const l of [cell.inputName, ch, cell.outputName]) if (l && !lines.includes(l)) lines.push(l);
+      for (const l of [cell.inputName, ch, cell.outputName]) {
+        if (l && !lines.includes(l)) {
+          lines.push(l);
+        }
+      }
       return lines.length > 0 ? lines : [free];
     }
   }

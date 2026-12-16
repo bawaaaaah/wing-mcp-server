@@ -137,7 +137,9 @@ describe("ConfigStore", () => {
       notAWrite: "config.json.tmp-notes",
       corrupt: "config.json.corrupt-1700000000000",
     };
-    for (const name of Object.values(files)) fs.writeFileSync(path.join(dir, name), "{}");
+    for (const name of Object.values(files)) {
+      fs.writeFileSync(path.join(dir, name), "{}");
+    }
     const [aDirectory, aLink] = ["config.json.tmp-00000000000000aa", "config.json.tmp-00000000000000bb"];
     fs.mkdirSync(path.join(dir, aDirectory));
     fs.symlinkSync(path.join(dir, files.corrupt), path.join(dir, aLink));
@@ -223,7 +225,9 @@ describe("ConfigStore", () => {
       const refusal = (step: string) => Object.assign(new Error(`EPERM: operation not permitted, ${step}`), { code: "EPERM" });
       let refused: "open" | "sync" = "open";
       const watched = watchWrites((step, opened) => {
-        if (opened === dir && step === refused) throw refusal(step);
+        if (opened === dir && step === refused) {
+          throw refusal(step);
+        }
       });
       try {
         await store.setServerAuthToken("first");
@@ -249,7 +253,9 @@ describe("ConfigStore", () => {
       let calls = 0;
       fs.promises.rename = async (from, to) => {
         calls += 1;
-        if (calls === n) throw new Error("disk full");
+        if (calls === n) {
+          throw new Error("disk full");
+        }
         return rename(from, to);
       };
       return { restore: () => (fs.promises.rename = rename) };
@@ -379,7 +385,9 @@ describe("ConfigStore", () => {
         calls,
         write: async () => {
           calls.push(Date.now() - start);
-          if (calls.length <= failures) throw new Error("disk full");
+          if (calls.length <= failures) {
+            throw new Error("disk full");
+          }
         },
       };
     }
@@ -402,12 +410,16 @@ describe("ConfigStore", () => {
       const writer = new WholeStateWriter(flaky.write, "test state", [40, 80]);
       const err = await writer.save().catch((e: unknown) => e);
       expect(err).to.be.instanceOf(Error).with.property("message", "disk full");
-      for (let i = 0; i < 100 && flaky.calls.length < 5; i++) await sleep(10);
+      for (let i = 0; i < 100 && flaky.calls.length < 5; i++) {
+        await sleep(10);
+      }
       await sleep(250);
       expect(flaky.calls, "the foreground write, three background tries that failed, the one that landed").to.have.lengthOf(5);
       const [first, ...rest] = gaps(flaky.calls);
       expect(first).to.be.within(35, 140);
-      for (const gap of rest) expect(gap).to.be.within(75, 180);
+      for (const gap of rest) {
+        expect(gap).to.be.within(75, 180);
+      }
       expect(logged.map((args) => String(args[0])).join("\n")).to.include("test state");
       await writer.close();
     });
@@ -429,17 +441,23 @@ describe("ConfigStore", () => {
       const writer = new WholeStateWriter(
         async () => {
           calls.push(Date.now() - start);
-          if (fails[calls.length - 1]) throw new Error("disk full");
+          if (fails[calls.length - 1]) {
+            throw new Error("disk full");
+          }
         },
         "test state",
         [40, 300],
       );
       await writer.save().catch(() => undefined);
-      for (let i = 0; i < 100 && calls.length < 3; i++) await sleep(10);
+      for (let i = 0; i < 100 && calls.length < 3; i++) {
+        await sleep(10);
+      }
       expect(calls, "the caller's failed write, a background try that failed, the one that landed").to.have.lengthOf(3);
       expect(calls[2] - calls[1], "the second pause").to.be.at.least(290);
       await writer.save().catch(() => undefined);
-      for (let i = 0; i < 100 && calls.length < 5; i++) await sleep(10);
+      for (let i = 0; i < 100 && calls.length < 5; i++) {
+        await sleep(10);
+      }
       expect(calls, "a new failure of the caller, the background try that landed").to.have.lengthOf(5);
       expect(calls[4] - calls[3], "the first pause again").to.be.below(200);
       await writer.close();
@@ -451,7 +469,9 @@ describe("ConfigStore", () => {
       await writer.save().catch(() => undefined);
       await sleep(100);
       await writer.save().catch(() => undefined);
-      for (let i = 0; i < 150 && flaky.calls.length < 4; i++) await sleep(10);
+      for (let i = 0; i < 150 && flaky.calls.length < 4; i++) {
+        await sleep(10);
+      }
       expect(flaky.calls, "two failed writes of the caller, a background try that failed, the one that landed").to.have.lengthOf(4);
       const [first, second, background, landed] = flaky.calls;
       expect(second - first).to.be.below(190);
@@ -505,7 +525,9 @@ describe("ConfigStore", () => {
           const written = state;
           calls += 1;
           await sleep(50);
-          if (calls === 1) throw new Error("disk full");
+          if (calls === 1) {
+            throw new Error("disk full");
+          }
           disk = written;
         },
         "test state",
@@ -528,7 +550,9 @@ describe("ConfigStore", () => {
           const written = state;
           const call = ++calls;
           await sleep(call * 30);
-          if (call === 2) throw new Error("disk full");
+          if (call === 2) {
+            throw new Error("disk full");
+          }
           disk = written;
         },
         "test state",
@@ -573,27 +597,39 @@ describe("ConfigStore", () => {
       const writer = new WholeStateWriter(
         async () => {
           calls += 1;
-          if (failing) throw Object.assign(new Error("disk full"), { state: "SECRET-TOKEN-HASH" });
+          if (failing) {
+            throw Object.assign(new Error("disk full"), { state: "SECRET-TOKEN-HASH" });
+          }
         },
         "test state",
         [5],
         300,
       );
       await writer.save().catch(() => undefined);
-      for (let i = 0; i < 100 && calls < 10; i++) await sleep(5);
+      for (let i = 0; i < 100 && calls < 10; i++) {
+        await sleep(5);
+      }
       expect(calls).to.be.at.least(10);
       expect(logged, "the first failure in the background only").to.have.lengthOf(1);
-      for (let i = 0; i < 100 && logged.length < 2; i++) await sleep(10);
+      for (let i = 0; i < 100 && logged.length < 2; i++) {
+        await sleep(10);
+      }
       expect(logged, "once more after logEveryMs").to.have.lengthOf(2);
       failing = false;
-      for (let i = 0; i < 100 && logged.length < 3; i++) await sleep(5);
+      for (let i = 0; i < 100 && logged.length < 3; i++) {
+        await sleep(5);
+      }
       failing = true;
       const before = calls;
       await writer.save().catch(() => undefined);
-      for (let i = 0; i < 100 && calls < before + 3; i++) await sleep(5);
+      for (let i = 0; i < 100 && calls < before + 3; i++) {
+        await sleep(5);
+      }
       expect(logged, "a failure after a landing is logged at once, however recent the last log").to.have.lengthOf(4);
       failing = false;
-      for (let i = 0; i < 100 && logged.length < 5; i++) await sleep(5);
+      for (let i = 0; i < 100 && logged.length < 5; i++) {
+        await sleep(5);
+      }
       await writer.close();
       const lines = logged.map((args) => args.map(String).join(" "));
       expect(lines).to.have.lengthOf(5);
@@ -625,7 +661,9 @@ describe("ConfigStore", () => {
     const modeOf = (target: string): number => fs.statSync(target).mode & 0o777;
 
     it("writes the config file readable only by its owner", async function () {
-      if (process.platform === "win32") this.skip();
+      if (process.platform === "win32") {
+        this.skip();
+      }
       const store = new ConfigStore({ filePath });
       await store.load();
       await store.setServerAuthToken("s3cret");
@@ -634,7 +672,9 @@ describe("ConfigStore", () => {
     });
 
     it("creates the parent directory accessible only by its owner", async function () {
-      if (process.platform === "win32") this.skip();
+      if (process.platform === "win32") {
+        this.skip();
+      }
       const nestedPath = path.join(dir, "fresh", "config.json");
       const store = new ConfigStore({ filePath: nestedPath });
       await store.load();
@@ -643,7 +683,9 @@ describe("ConfigStore", () => {
     });
 
     it("tightens a config file written before the server enforced permissions", async function () {
-      if (process.platform === "win32") this.skip();
+      if (process.platform === "win32") {
+        this.skip();
+      }
       // What an install upgraded from an earlier version actually looks like on disk.
       fs.writeFileSync(filePath, JSON.stringify({ version: 1, server: { authToken: "old" }, plugins: {} }));
       fs.chmodSync(filePath, 0o644);

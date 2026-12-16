@@ -38,14 +38,19 @@ export interface DraftsDropped {
  * (confirm-questions.ts), and the page says what was dropped (draftsDropped).
  */
 export function draftsSignedInAs(principal: string | null): void {
-  if (principal === null) return;
+  if (principal === null) {
+    return;
+  }
   const changed = owner !== null && owner !== principal;
   owner = principal;
   const wasUnconfirmed = unconfirmed !== null;
   unconfirmed = null;
-  if (changed) dropDrafts("operator");
-  // The same operator, once checked: the saves and answers held meanwhile may go again.
-  else if (wasUnconfirmed) notify();
+  if (changed) {
+    dropDrafts("operator");
+  } else if (wasUnconfirmed) {
+    // The same operator, once checked: the saves and answers held meanwhile may go again.
+    notify();
+  }
 }
 
 /** The drafts dropped, the pages and the questions told (see draftsSignedInAs). */
@@ -57,12 +62,16 @@ function dropDrafts(why: DraftsDropped["why"]): void {
   generation += 1;
   // Nothing dropped this time: a notice not read yet stays until dismissed, as it was (its generation
   // and why are those of the change it tells of: OwnerScoped does not take the focus to it for this one).
-  if (what.length > 0) dropped = { generation, what, why };
+  if (what.length > 0) {
+    dropped = { generation, what, why };
+  }
   notify();
 }
 
 function notify(): void {
-  for (const listener of [...listeners]) listener();
+  for (const listener of [...listeners]) {
+    listener();
+  }
 }
 
 /**
@@ -75,7 +84,9 @@ export function draftsDropped(): DraftsDropped | null {
 
 /** The notice of dropped edits was read (its Dismiss button). */
 export function dismissDraftsDropped(): void {
-  if (dropped === null) return;
+  if (dropped === null) {
+    return;
+  }
   dropped = null;
   notify();
 }
@@ -199,13 +210,19 @@ export async function draftsFollowToken(
     backOnline = backOnlineOrTokenChange,
   }: FollowTokenOptions = {},
 ): Promise<void> {
-  if (token === null) return;
+  if (token === null) {
+    return;
+  }
   const before = unconfirmed;
   unconfirmed = token;
-  if (before === null) notify();
+  if (before === null) {
+    notify();
+  }
   /** Left to the change that followed (or to the sign-in after a 401): this token's wait is over. */
   const leave = (): void => {
-    if (unconfirmed !== token) return;
+    if (unconfirmed !== token) {
+      return;
+    }
     unconfirmed = null;
     notify();
   };

@@ -57,7 +57,9 @@ function asString(value: string | number | undefined, fallback = ""): string {
 }
 
 function asNumber(value: string | number | undefined, fallback = 0): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -164,11 +166,21 @@ export async function setTalkbackSource(ctx: WingPluginContext, opts: SetTalkbac
     throw new WingValueError(`busdim must be between 0 and 40 (got ${busdim}).`);
   }
   const assignments: Record<string, number | string> = {};
-  if (on !== undefined) assignments.$on = on ? 1 : 0;
-  if (mode !== undefined) assignments.mode = mode;
-  if (mondim !== undefined) assignments.mondim = mondim;
-  if (busdim !== undefined) assignments.busdim = busdim;
-  if (indiv !== undefined) assignments.indiv = indiv ? 1 : 0;
+  if (on !== undefined) {
+    assignments.$on = on ? 1 : 0;
+  }
+  if (mode !== undefined) {
+    assignments.mode = mode;
+  }
+  if (mondim !== undefined) {
+    assignments.mondim = mondim;
+  }
+  if (busdim !== undefined) {
+    assignments.busdim = busdim;
+  }
+  if (indiv !== undefined) {
+    assignments.indiv = indiv ? 1 : 0;
+  }
   const ack = await ctx.client.bulkSet(`/cfg/talk/${source}`, assignments);
   return { ack };
 }

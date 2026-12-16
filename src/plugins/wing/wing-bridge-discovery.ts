@@ -16,12 +16,18 @@ const MAX_NAME_BYTES = 16;
 
 function ipv4ToInt(ip: string): number | null {
   const parts = ip.split(".");
-  if (parts.length !== 4) return null;
+  if (parts.length !== 4) {
+    return null;
+  }
   let value = 0;
   for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) return null;
+    if (!/^\d{1,3}$/.test(part)) {
+      return null;
+    }
     const n = Number(part);
-    if (n > 255) return null;
+    if (n > 255) {
+      return null;
+    }
     value = (value << 8) | n;
   }
   return value >>> 0;
@@ -45,7 +51,9 @@ export function pickAdvertiseAddress(
   let fallback: string | null = null;
   for (const infos of Object.values(interfaces)) {
     for (const info of infos ?? []) {
-      if (info.family !== "IPv4" || info.internal) continue;
+      if (info.family !== "IPv4" || info.internal) {
+        continue;
+      }
       fallback ??= info.address;
       const address = ipv4ToInt(info.address);
       const mask = ipv4ToInt(info.netmask);
@@ -61,7 +69,9 @@ export function pickAdvertiseAddress(
 function truncateUtf8(text: string, maxBytes: number): string {
   let out = "";
   for (const char of text) {
-    if (Buffer.byteLength(out + char, "utf8") > maxBytes) break;
+    if (Buffer.byteLength(out + char, "utf8") > maxBytes) {
+      break;
+    }
     out += char;
   }
   return out;
@@ -161,19 +171,25 @@ export class WingDiscoveryResponder {
     this.timers.clearAll();
     const socket = this.socket;
     this.socket = null;
-    if (socket) await new Promise<void>((resolve) => socket.close(() => resolve()));
+    if (socket) {
+      await new Promise<void>((resolve) => socket.close(() => resolve()));
+    }
   }
 
   /** Sends from the responder's socket (UDP 2222, the console's own source port). False if closed. */
   send(packet: Buffer, port: number, address: string): boolean {
-    if (!this.socket) return false;
+    if (!this.socket) {
+      return false;
+    }
     this.socket.send(packet, port, address);
     return true;
   }
 
   /** What this responder answers with, or null until the console's identity is known. */
   advertised(): { name: string; serial: string } | null {
-    if (!this.identity) return null;
+    if (!this.identity) {
+      return null;
+    }
     const name = this.opts.name.trim() || `${this.identity.name}-BR`;
     const serial = this.opts.serialMode === "real" ? this.identity.serial : deriveSerial(this.identity.serial, "BR");
     return { name, serial };
@@ -212,13 +228,19 @@ export class WingDiscoveryResponder {
   }
 
   private onMessage(socket: dgram.Socket, msg: Buffer, rinfo: dgram.RemoteInfo): void {
-    if (!isDiscoveryQuery(msg)) return;
+    if (!isDiscoveryQuery(msg)) {
+      return;
+    }
     const own = this.advertised();
-    if (!this.identity || !own) return;
+    if (!this.identity || !own) {
+      return;
+    }
     this.queries += 1;
     this.lastQueryFrom = `${rinfo.address}:${rinfo.port}`;
     const ip = this.opts.advertiseHost.trim() || pickAdvertiseAddress(rinfo.address, os.networkInterfaces());
-    if (!ip) return;
+    if (!ip) {
+      return;
+    }
     socket.send(formatDiscoveryReply({ ...this.identity, ip, name: own.name, serial: own.serial }), rinfo.port, rinfo.address);
   }
 }

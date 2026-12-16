@@ -10,8 +10,11 @@ describe("besideConfig", () => {
     saved = process.env.MCP_CONFIG_PATH;
   });
   afterEach(() => {
-    if (saved === undefined) delete process.env.MCP_CONFIG_PATH;
-    else process.env.MCP_CONFIG_PATH = saved;
+    if (saved === undefined) {
+      delete process.env.MCP_CONFIG_PATH;
+    } else {
+      process.env.MCP_CONFIG_PATH = saved;
+    }
   });
 
   it("follows the config file, wherever it is", () => {
@@ -50,8 +53,11 @@ describe("dataDir", () => {
     console.warn = savedWarn;
     process.chdir(savedCwd);
     for (const [name, value] of [["MCP_CONFIG_PATH", savedEnv.config], ["WING_PRESETS_DIR", savedEnv.presets]] as const) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });

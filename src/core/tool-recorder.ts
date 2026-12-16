@@ -26,7 +26,9 @@ export function recordRegisteredTools(
         return (...args: unknown[]): RegisteredTool => {
           const handle = original.apply(target, args);
           const name = args[0];
-          if (typeof name === "string") onRegister(name, handle);
+          if (typeof name === "string") {
+            onRegister(name, handle);
+          }
           return handle;
         };
       }

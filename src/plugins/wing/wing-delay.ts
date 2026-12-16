@@ -81,9 +81,15 @@ export async function setDelay(ctx: WingPluginContext, opts: SetDelayOptions): P
   const baseNode = delayBaseNode(type, index);
   const keys = delayFieldKeys(type);
   const assignments: Record<string, number | string> = {};
-  if (on !== undefined) assignments[keys.on] = on ? 1 : 0;
-  if (mode !== undefined) assignments[keys.mode] = mode;
-  if (value !== undefined) assignments[keys.value] = value;
+  if (on !== undefined) {
+    assignments[keys.on] = on ? 1 : 0;
+  }
+  if (mode !== undefined) {
+    assignments[keys.mode] = mode;
+  }
+  if (value !== undefined) {
+    assignments[keys.value] = value;
+  }
   const ack = await ctx.client.bulkSet(baseNode, assignments);
   return { type, index, ack };
 }

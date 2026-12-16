@@ -51,7 +51,9 @@ async function connectMcp(plugin: WingPlugin): Promise<Client> {
 async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await check()) return;
+    if (await check()) {
+      return;
+    }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("condition not met in time");
@@ -68,7 +70,9 @@ async function readThroughBridge(bridgePort: number, address: string): Promise<O
     return await new Promise<OscArgument[]>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("no reply through the bridge")), 1500);
       port.on("message", (message: OscMessage) => {
-        if (message.address !== address) return;
+        if (message.address !== address) {
+          return;
+        }
         clearTimeout(timer);
         resolve(Array.isArray(message.args) ? (message.args as OscArgument[]) : []);
       });

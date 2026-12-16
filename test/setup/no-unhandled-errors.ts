@@ -15,7 +15,9 @@ export const mochaHooks = {
     process.on("uncaughtException", record);
   },
   afterEach(): void {
-    if (pending.length === 0) return;
+    if (pending.length === 0) {
+      return;
+    }
     const errors = pending.splice(0);
     const detail = errors.map((err) => (err instanceof Error ? (err.stack ?? err.message) : String(err))).join("\n---\n");
     throw new Error(`${errors.length} unhandled rejection(s)/exception(s) during this test:\n${detail}`);

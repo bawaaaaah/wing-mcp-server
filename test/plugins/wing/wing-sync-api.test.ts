@@ -20,15 +20,23 @@ type Value = number | string;
 class FakeConsole implements WingSyncEndpoint {
   readonly state = new Map<string, Value>();
   constructor(initial: Record<string, Value> = {}) {
-    for (const [p, v] of Object.entries(initial)) this.state.set(p, v);
+    for (const [p, v] of Object.entries(initial)) {
+      this.state.set(p, v);
+    }
   }
   async dump(base: string): Promise<Record<string, Value>> {
     const out: Record<string, Value> = {};
-    for (const [p, v] of this.state) if (p.startsWith(`${base}/`)) out[p.slice(base.length + 1).replace(/\//g, ".")] = v;
+    for (const [p, v] of this.state) {
+      if (p.startsWith(`${base}/`)) {
+        out[p.slice(base.length + 1).replace(/\//g, ".")] = v;
+      }
+    }
     return out;
   }
   async bulkSet(base: string, assignments: Record<string, Value>): Promise<{ ok: boolean; status: string }> {
-    for (const [k, v] of Object.entries(assignments)) this.state.set(`${base}/${k.replace(/\./g, "/")}`, v);
+    for (const [k, v] of Object.entries(assignments)) {
+      this.state.set(`${base}/${k.replace(/\./g, "/")}`, v);
+    }
     return { ok: true, status: "OK" };
   }
 }

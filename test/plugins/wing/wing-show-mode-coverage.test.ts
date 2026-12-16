@@ -86,7 +86,9 @@ function throwingProxy(label: string): never {
     {},
     {
       get(_target, prop) {
-        if (prop === "then") return undefined; // not a thenable
+        if (prop === "then") {
+          return undefined; // not a thenable
+        }
         throw new Error(`show-mode test: ${label}.${String(prop)} was used`);
       },
     },
@@ -176,7 +178,9 @@ describe("show mode covers every write tool", () => {
   });
 
   for (const tool of writeTools) {
-    if (exempt.has(tool.name)) continue;
+    if (exempt.has(tool.name)) {
+      continue;
+    }
     it(`${tool.name} refuses an unconfirmed call and offers confirm`, async () => {
       expect(tool.config.inputSchema ?? {}, "confirm parameter").to.have.property("confirm");
       const outcome = await call(tool, {});
@@ -188,9 +192,13 @@ describe("show mode covers every write tool", () => {
   it("lets exactly the reviewed exemptions through the generic gate", async () => {
     const unexpected: string[] = [];
     for (const tool of writeTools) {
-      if (exempt.has(tool.name)) continue;
+      if (exempt.has(tool.name)) {
+        continue;
+      }
       const outcome = await call(tool, {});
-      if (!REFUSAL.test(text(outcome))) unexpected.push(tool.name);
+      if (!REFUSAL.test(text(outcome))) {
+        unexpected.push(tool.name);
+      }
     }
     expect(unexpected, "write tools that ran without confirm in show mode").to.deep.equal([]);
   });

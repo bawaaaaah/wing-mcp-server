@@ -26,14 +26,18 @@ export class TimerSet {
 
   /** Clears one timer of this set (a timeout or an interval); nothing for null, or one already gone. */
   clear(timer: NodeJS.Timeout | null | undefined): void {
-    if (!timer) return;
+    if (!timer) {
+      return;
+    }
     clearTimeout(timer);
     this.live.delete(timer);
   }
 
   /** Clears every timer of this set (the owner's stop()). The set can be used again afterwards. */
   clearAll(): void {
-    for (const timer of this.live) clearTimeout(timer);
+    for (const timer of this.live) {
+      clearTimeout(timer);
+    }
     this.live.clear();
   }
 

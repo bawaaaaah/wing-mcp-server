@@ -26,14 +26,18 @@ function formatHz(hz: number): string {
 function describeCurve(curve: { points: { hz: number }[] }): string {
   const first = curve.points[0];
   const last = curve.points.at(-1);
-  if (!first || !last) return `${curve.points.length} points`;
+  if (!first || !last) {
+    return `${curve.points.length} points`;
+  }
   return `${curve.points.length} points, ${formatHz(first.hz)}–${formatHz(last.hz)}`;
 }
 
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
   return btoa(binary);
 }
 
@@ -78,7 +82,9 @@ export function MeasurementMics({ onSaved, onDeleted }: { onSaved: (name: string
                     type="button"
                     onClick={() =>
                       void confirm({ title: `Delete the mic “${mic.name}”?`, message: <p>Its calibration is deleted with it.</p>, confirmLabel: "Delete", danger: true }).then((ok) => {
-                        if (ok) remove.mutate(mic.name, { onSuccess: () => onDeleted(mic.name) });
+                        if (ok) {
+                          remove.mutate(mic.name, { onSuccess: () => onDeleted(mic.name) });
+                        }
                       })
                     }
                     disabled={editing !== null || remove.isPending}
@@ -129,8 +135,12 @@ function MicEditor({
   const save = useSaveMicCalibration();
 
   const submit = () => {
-    if (!name.trim()) return setFormError("Give the mic a name.");
-    if (!curves.deg0 && !curves.deg90) return setFormError("Import at least one calibration file.");
+    if (!name.trim()) {
+      return setFormError("Give the mic a name.");
+    }
+    if (!curves.deg0 && !curves.deg90) {
+      return setFormError("Import at least one calibration file.");
+    }
     setFormError(null);
     save.mutate(
       { name: name.trim(), serial, notes, curves, renameFrom: initial?.name },
@@ -168,7 +178,9 @@ function MicEditor({
           onChange={(curve, fileName) => {
             setCurves((prev) => ({ ...prev, [key]: curve }));
             // "ECM8000.zip" -> "ECM8000" when the mic has no name yet.
-            if (curve && fileName) setName((prev) => (prev.trim() ? prev : fileName.replace(/\.[^.]+$/, "")));
+            if (curve && fileName) {
+              setName((prev) => (prev.trim() ? prev : fileName.replace(/\.[^.]+$/, "")));
+            }
           }}
         />
       ))}
@@ -204,14 +216,19 @@ function CurveField({
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
+    if (!file) {
+      return;
+    }
     setChoices(null);
     setReadError(null);
     try {
       const { candidates } = await parse.mutateAsync({ fileName: file.name, contentBase64: toBase64(await file.arrayBuffer()) });
       const [only] = candidates;
-      if (only && candidates.length === 1) applyCandidate(only, file.name);
-      else setChoices({ fileName: file.name, candidates });
+      if (only && candidates.length === 1) {
+        applyCandidate(only, file.name);
+      } else {
+        setChoices({ fileName: file.name, candidates });
+      }
     } catch (err) {
       setReadError(err instanceof Error ? err.message : String(err));
     }
@@ -242,7 +259,9 @@ function CurveField({
           value=""
           onChange={(e) => {
             const candidate = choices.candidates[Number(e.target.value)];
-            if (candidate) applyCandidate(candidate, choices.fileName);
+            if (candidate) {
+              applyCandidate(candidate, choices.fileName);
+            }
             setChoices(null);
           }}
           aria-label="Pick the calibration curve"
@@ -267,7 +286,9 @@ const CAL_FREQ_TICKS = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 function CalibrationChart({ curves }: { curves: Record<MicCurveKey, MicCalibrationCurve | null> }) {
   const lines = CURVE_KEYS.flatMap((key) => (curves[key] ? [{ key, points: curves[key]!.points }] : []));
-  if (lines.length === 0) return null;
+  if (lines.length === 0) {
+    return null;
+  }
   const maxAbs = Math.max(...lines.flatMap((line) => line.points.map((p) => Math.abs(p.db))));
   const rangeDb = Math.max(6, Math.ceil(maxAbs / 3) * 3);
   const plotW = CAL_CHART.width - CAL_CHART.left - CAL_CHART.right;

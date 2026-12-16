@@ -38,7 +38,9 @@ const NUMBER_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 /** Splits a data line into value tokens, guessing the separator and decimal mark from the line itself. */
 function tokenize(line: string): string[] {
   const t = line.trim();
-  if (!t) return [];
+  if (!t) {
+    return [];
+  }
   if (/[;\t]/.test(t)) {
     return t.split(/\s*[;\t]\s*/).map((s) => s.replace(",", "."));
   }
@@ -64,10 +66,14 @@ export function parseCalibrationText(text: string): CurvePoint[] | null {
   const points: CurvePoint[] = [];
   for (const line of text.split(/\r\n|\r|\n/)) {
     const tokens = tokenize(line).filter((s) => s !== "");
-    if (tokens.length < 2 || !NUMBER_RE.test(tokens[0]) || !NUMBER_RE.test(tokens[1])) continue;
+    if (tokens.length < 2 || !NUMBER_RE.test(tokens[0]) || !NUMBER_RE.test(tokens[1])) {
+      continue;
+    }
     const hz = Number(tokens[0]);
     const db = Number(tokens[1]);
-    if (!(hz >= MIN_HZ && hz <= MAX_HZ) || !(Math.abs(db) <= MAX_ABS_DB)) continue;
+    if (!(hz >= MIN_HZ && hz <= MAX_HZ) || !(Math.abs(db) <= MAX_ABS_DB)) {
+      continue;
+    }
     points.push({ hz, db });
     if (points.length > MAX_POINTS) {
       throw new WingValueError(`Calibration file has more than ${MAX_POINTS} rows.`);
@@ -119,9 +125,15 @@ export function odsSheetsToText(contentXml: string): { sheet: string; text: stri
       for (const cell of (row[1] ?? "").matchAll(cellRe)) {
         const value = xmlAttr(cell[1], "office:value") ?? decodeXmlText(cell[2] ?? "").trim();
         const repeat = Math.min(Number(xmlAttr(cell[1], "table:number-columns-repeated") ?? 1) || 1, 64);
-        if (value !== "") for (let i = 0; i < repeat; i++) cells.push(value);
+        if (value !== "") {
+          for (let i = 0; i < repeat; i++) {
+            cells.push(value);
+          }
+        }
       }
-      if (cells.length) lines.push(cells.join("\t"));
+      if (cells.length) {
+        lines.push(cells.join("\t"));
+      }
     }
     sheets.push({ sheet: xmlAttr(table[1], "table:name") ?? `Sheet${sheets.length + 1}`, text: lines.join("\n") });
   }
@@ -146,12 +158,20 @@ export function xlsxSheetToText(sheetXml: string, sharedStringsXml: string | und
       const body = cell[2] ?? "";
       const raw = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
       let value: string;
-      if (type === "s") value = shared[Number(raw)] ?? "";
-      else if (type === "inlineStr") value = decodeXmlText(/<is>([\s\S]*?)<\/is>/.exec(body)?.[1] ?? "");
-      else value = decodeXmlText(raw ?? "");
-      if (value.trim() !== "") cells.push({ col: columnNumber(xmlAttr(cell[1], "r") ?? ""), value: value.trim() });
+      if (type === "s") {
+        value = shared[Number(raw)] ?? "";
+      } else if (type === "inlineStr") {
+        value = decodeXmlText(/<is>([\s\S]*?)<\/is>/.exec(body)?.[1] ?? "");
+      } else {
+        value = decodeXmlText(raw ?? "");
+      }
+      if (value.trim() !== "") {
+        cells.push({ col: columnNumber(xmlAttr(cell[1], "r") ?? ""), value: value.trim() });
+      }
     }
-    if (cells.length) lines.push(cells.sort((a, b) => a.col - b.col).map((c) => c.value).join("\t"));
+    if (cells.length) {
+      lines.push(cells.sort((a, b) => a.col - b.col).map((c) => c.value).join("\t"));
+    }
   }
   return lines.join("\n");
 }
@@ -175,12 +195,16 @@ export function readZipEntries(bytes: Buffer): ZipEntry[] {
       break;
     }
   }
-  if (eocd < 0) throw corrupt();
+  if (eocd < 0) {
+    throw corrupt();
+  }
   const count = bytes.readUInt16LE(eocd + 10);
   let p = bytes.readUInt32LE(eocd + 16);
   const entries: ZipEntry[] = [];
   for (let n = 0; n < count; n++) {
-    if (p + 46 > bytes.length || bytes.readUInt32LE(p) !== 0x02014b50) throw corrupt();
+    if (p + 46 > bytes.length || bytes.readUInt32LE(p) !== 0x02014b50) {
+      throw corrupt();
+    }
     const method = bytes.readUInt16LE(p + 10);
     const compressedSize = bytes.readUInt32LE(p + 20);
     const nameLength = bytes.readUInt16LE(p + 28);
@@ -189,15 +213,23 @@ export function readZipEntries(bytes: Buffer): ZipEntry[] {
     const localOffset = bytes.readUInt32LE(p + 42);
     const name = bytes.toString("utf8", p + 46, p + 46 + nameLength);
     p += 46 + nameLength + extraLength + commentLength;
-    if (name.endsWith("/")) continue;
+    if (name.endsWith("/")) {
+      continue;
+    }
     entries.push({
       name,
       read() {
-        if (localOffset + 30 > bytes.length || bytes.readUInt32LE(localOffset) !== 0x04034b50) throw corrupt();
+        if (localOffset + 30 > bytes.length || bytes.readUInt32LE(localOffset) !== 0x04034b50) {
+          throw corrupt();
+        }
         const start = localOffset + 30 + bytes.readUInt16LE(localOffset + 26) + bytes.readUInt16LE(localOffset + 28);
         const data = bytes.subarray(start, start + compressedSize);
-        if (data.length !== compressedSize) throw corrupt();
-        if (method === 0) return data;
+        if (data.length !== compressedSize) {
+          throw corrupt();
+        }
+        if (method === 0) {
+          return data;
+        }
         if (method === 8) {
           try {
             return zlib.inflateRawSync(data, { maxOutputLength: MAX_INFLATED_BYTES });
@@ -213,13 +245,17 @@ export function readZipEntries(bytes: Buffer): ZipEntry[] {
 }
 
 function decodeText(bytes: Buffer): string {
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return bytes.subarray(2).toString("utf16le");
+  }
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     const swapped = Buffer.from(bytes.subarray(2));
     swapped.swap16();
     return swapped.toString("utf16le");
   }
-  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return bytes.subarray(3).toString("utf8");
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return bytes.subarray(3).toString("utf8");
+  }
   return bytes.toString("utf8");
 }
 
@@ -247,13 +283,19 @@ function parseAny(label: string, bytes: Buffer, depth: number, tried: string[]):
       const sheets = sheetEntries.map((e) => ({ sheet: path.posix.basename(e.name, ".xml"), text: xlsxSheetToText(e.read().toString("utf8"), shared) }));
       return sheetsFound(label, sheets);
     }
-    if (depth >= MAX_ZIP_DEPTH) return [];
+    if (depth >= MAX_ZIP_DEPTH) {
+      return [];
+    }
     const found: Found[] = [];
     for (const entry of entries) {
       const base = path.posix.basename(entry.name);
       const ext = path.posix.extname(base).toLowerCase();
-      if (entry.name.startsWith("__MACOSX/") || base.startsWith(".") || IGNORED_NAMES.has(base.toLowerCase())) continue;
-      if (ext && !TEXT_EXTENSIONS.has(ext) && !CONTAINER_EXTENSIONS.has(ext)) continue;
+      if (entry.name.startsWith("__MACOSX/") || base.startsWith(".") || IGNORED_NAMES.has(base.toLowerCase())) {
+        continue;
+      }
+      if (ext && !TEXT_EXTENSIONS.has(ext) && !CONTAINER_EXTENSIONS.has(ext)) {
+        continue;
+      }
       found.push(...parseAny(entry.name, entry.read(), depth + 1, tried));
     }
     return found;
@@ -310,9 +352,13 @@ export function validateCalibrationPoints(points: readonly CurvePoint[], label =
       throw new WingValueError(`${label}: point ${JSON.stringify(p)} is out of range (${MIN_HZ}-${MAX_HZ} Hz, ±${MAX_ABS_DB} dB).`);
     }
   }
-  if (points.length > MAX_POINTS) throw new WingValueError(`${label} has more than ${MAX_POINTS} points.`);
+  if (points.length > MAX_POINTS) {
+    throw new WingValueError(`${label} has more than ${MAX_POINTS} points.`);
+  }
   const normalized = normalizePoints([...points]);
-  if (!normalized) throw new WingValueError(`${label} needs at least ${MIN_POINTS} distinct frequencies.`);
+  if (!normalized) {
+    throw new WingValueError(`${label} needs at least ${MIN_POINTS} distinct frequencies.`);
+  }
   return normalized;
 }
 

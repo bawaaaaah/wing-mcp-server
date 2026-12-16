@@ -140,9 +140,13 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
     this.clients.set(client.client_id, client);
     await this.writer?.saveAddition(() => {
       this.takenBack.add(client);
-      if (this.clients.get(client.client_id) === client) this.clients.delete(client.client_id);
+      if (this.clients.get(client.client_id) === client) {
+        this.clients.delete(client.client_id);
+      }
       // The victim may be a registration whose own write was on its way, and failed: it stays out.
-      if (victim === undefined || this.takenBack.has(victim) || this.removals !== removals || this.clients.has(victim.client_id)) return;
+      if (victim === undefined || this.takenBack.has(victim) || this.removals !== removals || this.clients.has(victim.client_id)) {
+        return;
+      }
       putBackFirst(this.clients, victim.client_id, victim);
     });
     return client;
@@ -150,7 +154,9 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
 
   async remove(clientId: string): Promise<boolean> {
     this.removals += 1;
-    if (!this.clients.delete(clientId)) return false;
+    if (!this.clients.delete(clientId)) {
+      return false;
+    }
     await this.persist();
     return true;
   }
@@ -197,7 +203,9 @@ class OAuthTokenStore {
     this.writer =
       configStore && new WholeStateWriter(() => configStore.setOAuthTokens([...this.tokens.values()]), "OAuth tokens", saveRetryDelaysMs);
     const raw = configStore?.getOAuthTokens();
-    if (!Array.isArray(raw)) return;
+    if (!Array.isArray(raw)) {
+      return;
+    }
     const now = Date.now();
     for (const entry of raw) {
       const parsed = storedTokenSchema.safeParse(entry);
@@ -205,7 +213,9 @@ class OAuthTokenStore {
         console.error("Ignoring a malformed persisted OAuth token:", parsed.error.message);
         continue;
       }
-      if (parsed.data.expiresAt > now) this.tokens.set(parsed.data.hash, parsed.data);
+      if (parsed.data.expiresAt > now) {
+        this.tokens.set(parsed.data.hash, parsed.data);
+      }
     }
   }
 
@@ -240,10 +250,18 @@ class OAuthTokenStore {
       await this.writer?.saveAddition(() => {
         for (const stored of minted) {
           this.takenBack.add(stored);
-          if (this.tokens.get(stored.hash) === stored) this.tokens.delete(stored.hash);
+          if (this.tokens.get(stored.hash) === stored) {
+            this.tokens.delete(stored.hash);
+          }
         }
-        if (this.revocations !== revocations) return;
-        for (const stored of pushedOut) if (!this.takenBack.has(stored) && !this.tokens.has(stored.hash)) this.tokens.set(stored.hash, stored);
+        if (this.revocations !== revocations) {
+          return;
+        }
+        for (const stored of pushedOut) {
+          if (!this.takenBack.has(stored) && !this.tokens.has(stored.hash)) {
+            this.tokens.set(stored.hash, stored);
+          }
+        }
       });
     } finally {
       this.grantsOnTheirWay.delete(grantId);
@@ -261,7 +279,9 @@ class OAuthTokenStore {
       { ...common, hash: hashToken(accessToken), kind: "access", expiresAt: now + ACCESS_TOKEN_TTL_MS },
       { ...common, hash: hashToken(refreshToken), kind: "refresh", expiresAt: now + REFRESH_TOKEN_TTL_MS },
     ];
-    for (const stored of minted) this.tokens.set(stored.hash, stored);
+    for (const stored of minted) {
+      this.tokens.set(stored.hash, stored);
+    }
     return {
       tokens: {
         access_token: accessToken,
@@ -277,7 +297,9 @@ class OAuthTokenStore {
   /** Synchronous: runs on every /mcp request. */
   findValid(token: string, kind: StoredToken["kind"]): StoredToken | undefined {
     const stored = this.tokens.get(hashToken(token));
-    if (!stored || stored.kind !== kind || Date.now() > stored.expiresAt) return undefined;
+    if (!stored || stored.kind !== kind || Date.now() > stored.expiresAt) {
+      return undefined;
+    }
     return stored;
   }
 
@@ -289,7 +311,9 @@ class OAuthTokenStore {
   async revoke(token: string, clientId: string): Promise<void> {
     this.revocations += 1;
     const stored = this.findValid(token, "access") ?? this.findValid(token, "refresh");
-    if (stored?.clientId === clientId && this.dropGrant(stored.grantId).length > 0) await this.persist();
+    if (stored?.clientId === clientId && this.dropGrant(stored.grantId).length > 0) {
+      await this.persist();
+    }
   }
 
   /** What it removed. */
@@ -313,7 +337,9 @@ class OAuthTokenStore {
         removed += 1;
       }
     }
-    if (removed > 0) await this.persist();
+    if (removed > 0) {
+      await this.persist();
+    }
     return removed;
   }
 
@@ -322,7 +348,9 @@ class OAuthTokenStore {
     let lastIssuedAt: number | null = null;
     const now = Date.now();
     for (const stored of this.tokens.values()) {
-      if (stored.clientId !== clientId || now > stored.expiresAt) continue;
+      if (stored.clientId !== clientId || now > stored.expiresAt) {
+        continue;
+      }
       grants.add(stored.grantId);
       lastIssuedAt = Math.max(lastIssuedAt ?? 0, stored.createdAt);
     }
@@ -349,7 +377,9 @@ class OAuthTokenStore {
   private enforceGrantLimit(clientId: string): StoredToken[] {
     const grants = new Map<string, number>();
     for (const stored of this.tokens.values()) {
-      if (stored.clientId === clientId && !this.grantsOnTheirWay.has(stored.grantId)) grants.set(stored.grantId, stored.createdAt);
+      if (stored.clientId === clientId && !this.grantsOnTheirWay.has(stored.grantId)) {
+        grants.set(stored.grantId, stored.createdAt);
+      }
     }
     const oldestFirst = [...grants.entries()].sort((a, b) => a[1] - b[1]);
     return oldestFirst
@@ -440,10 +470,14 @@ export class WingOAuthProvider implements OAuthServerProvider {
   private sweepExpired(): void {
     const now = Date.now();
     for (const [id, entry] of this.pending) {
-      if (now - entry.createdAt > PENDING_TTL_MS) this.pending.delete(id);
+      if (now - entry.createdAt > PENDING_TTL_MS) {
+        this.pending.delete(id);
+      }
     }
     for (const [code, entry] of this.codes) {
-      if (now - entry.createdAt > CODE_TTL_MS) this.codes.delete(code);
+      if (now - entry.createdAt > CODE_TTL_MS) {
+        this.codes.delete(code);
+      }
     }
     // In memory only: the next write persists the pruned set, and a restart drops expired
     // entries on load anyway.
@@ -452,24 +486,40 @@ export class WingOAuthProvider implements OAuthServerProvider {
 
   /** A registration with no live grant and no authorization in flight: nothing depends on it. */
   private isEvictable(clientId: string): boolean {
-    if (this.tokens.summarize(clientId).activeGrants > 0) return false;
-    for (const pending of this.pending.values()) if (pending.client.client_id === clientId) return false;
-    for (const issued of this.codes.values()) if (issued.clientId === clientId) return false;
+    if (this.tokens.summarize(clientId).activeGrants > 0) {
+      return false;
+    }
+    for (const pending of this.pending.values()) {
+      if (pending.client.client_id === clientId) {
+        return false;
+      }
+    }
+    for (const issued of this.codes.values()) {
+      if (issued.clientId === clientId) {
+        return false;
+      }
+    }
     return true;
   }
 
   private forgetInFlight(clientId: string): void {
     for (const [code, issued] of this.codes) {
-      if (issued.clientId === clientId) this.codes.delete(code);
+      if (issued.clientId === clientId) {
+        this.codes.delete(code);
+      }
     }
     for (const [id, pending] of this.pending) {
-      if (pending.client.client_id === clientId) this.pending.delete(id);
+      if (pending.client.client_id === clientId) {
+        this.pending.delete(id);
+      }
     }
   }
 
   /** RFC 8707: a token is only ever minted for (and accepted on) this server's own MCP endpoint. */
   private resourceAllowed(resource: string | URL | undefined): boolean {
-    if (resource === undefined || this.resourceServerUrl === undefined) return true;
+    if (resource === undefined || this.resourceServerUrl === undefined) {
+      return true;
+    }
     try {
       return checkResourceAllowed({ requestedResource: resource, configuredResource: this.resourceServerUrl });
     } catch {
@@ -533,9 +583,13 @@ export class WingOAuthProvider implements OAuthServerProvider {
       return { token, clientId: "static-token", scopes: [], expiresAt: Math.floor(Date.now() / 1000) + 3600 };
     }
     const stored = this.tokens.findValid(token, "access");
-    if (!stored || !this.clientsStore.peekClient(stored.clientId)) throw new InvalidTokenError("Invalid token");
+    if (!stored || !this.clientsStore.peekClient(stored.clientId)) {
+      throw new InvalidTokenError("Invalid token");
+    }
     // A token persisted before /authorize checked the resource may name another one.
-    if (!this.resourceAllowed(stored.resource)) throw new InvalidTokenError("Token was issued for another resource");
+    if (!this.resourceAllowed(stored.resource)) {
+      throw new InvalidTokenError("Token was issued for another resource");
+    }
     return {
       token,
       clientId: stored.clientId,
@@ -572,14 +626,20 @@ export class WingOAuthProvider implements OAuthServerProvider {
   async revokeClient(clientId: string): Promise<boolean> {
     this.forgetInFlight(clientId);
     const [tokens, registration] = await Promise.allSettled([this.tokens.revokeClient(clientId), this.clientsStore.remove(clientId)]);
-    if (tokens.status === "rejected") throw tokens.reason;
-    if (registration.status === "rejected") throw registration.reason;
+    if (tokens.status === "rejected") {
+      throw tokens.reason;
+    }
+    if (registration.status === "rejected") {
+      throw registration.reason;
+    }
     return registration.value;
   }
 
   resolvePending(requestId: string): PendingAuthorization | undefined {
     const pending = this.pending.get(requestId);
-    if (!pending || Date.now() - pending.createdAt > PENDING_TTL_MS) return undefined;
+    if (!pending || Date.now() - pending.createdAt > PENDING_TTL_MS) {
+      return undefined;
+    }
     return pending;
   }
 
@@ -588,7 +648,9 @@ export class WingOAuthProvider implements OAuthServerProvider {
   // needed an interim page to collect the token (or a passkey) first.
   approve(requestId: string): string | undefined {
     const pending = this.resolvePending(requestId);
-    if (!pending) return undefined;
+    if (!pending) {
+      return undefined;
+    }
     this.pending.delete(requestId);
 
     const code = crypto.randomUUID();
@@ -596,7 +658,9 @@ export class WingOAuthProvider implements OAuthServerProvider {
 
     const target = new URL(pending.params.redirectUri);
     target.searchParams.set("code", code);
-    if (pending.params.state !== undefined) target.searchParams.set("state", pending.params.state);
+    if (pending.params.state !== undefined) {
+      target.searchParams.set("state", pending.params.state);
+    }
     return target.href;
   }
 }

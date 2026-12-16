@@ -902,14 +902,18 @@ export function findPluginModelsById(id: string): WingPluginModel[] {
 
 /** All models in a category, or the full catalog if `category` is omitted. */
 export function listPluginModels(category?: WingPluginCategory): readonly WingPluginModel[] {
-  if (!category) return WING_PLUGIN_MODELS;
+  if (!category) {
+    return WING_PLUGIN_MODELS;
+  }
   return WING_PLUGIN_MODELS.filter((m) => m.category === category);
 }
 
 /** Models whose `goodFor` tags (or name/emulates, as a fallback) mention `usage` as a substring, case-insensitive. */
 export function listPluginModelsByUsage(usage: string): WingPluginModel[] {
   const needle = usage.trim().toLowerCase();
-  if (!needle) return [];
+  if (!needle) {
+    return [];
+  }
   return WING_PLUGIN_MODELS.filter(
     (m) =>
       m.goodFor.some((tag) => tag.toLowerCase().includes(needle)) ||

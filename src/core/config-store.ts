@@ -195,11 +195,15 @@ export class ConfigStore {
       return;
     }
     for (const name of names) {
-      if (!name.startsWith(base) || !TEMP_FILE_SUFFIX.test(name.slice(base.length))) continue;
+      if (!name.startsWith(base) || !TEMP_FILE_SUFFIX.test(name.slice(base.length))) {
+        continue;
+      }
       const tempPath = path.join(dir, name);
       try {
         const stats = await fs.promises.lstat(tempPath);
-        if (stats.isFile() && stats.mtimeMs < changedBefore) await fs.promises.unlink(tempPath);
+        if (stats.isFile() && stats.mtimeMs < changedBefore) {
+          await fs.promises.unlink(tempPath);
+        }
       } catch {
         // Gone meanwhile, or not ours to remove: left as it is.
       }
@@ -363,7 +367,9 @@ export class ConfigStore {
       } catch (err) {
         this.waiting.shift();
         this.data = copyOf(this.saved);
-        for (const later of this.waiting) later(this.data);
+        for (const later of this.waiting) {
+          later(this.data);
+        }
         throw err;
       }
       this.waiting.shift();
@@ -420,7 +426,9 @@ export function putBackFirst<K, V>(map: Map<K, V>, key: K, value: V): void {
   const rest = [...map];
   map.clear();
   map.set(key, value);
-  for (const [otherKey, otherValue] of rest) map.set(otherKey, otherValue);
+  for (const [otherKey, otherValue] of rest) {
+    map.set(otherKey, otherValue);
+  }
 }
 
 /** What a failed write is logged with: its message, not the error, whose fields could carry anything. */
@@ -511,9 +519,13 @@ export class WholeStateWriter {
     try {
       while (this.inFlight.size > 0) {
         // No last try behind a write that does not end: it would wait for it.
-        if ((await Promise.race([Promise.allSettled(this.inFlight), late])) === "late") return;
+        if ((await Promise.race([Promise.allSettled(this.inFlight), late])) === "late") {
+          return;
+        }
       }
-      if (!this.unsaved) return;
+      if (!this.unsaved) {
+        return;
+      }
       const lastTry = this.attempt().catch((err: unknown) =>
         console.error(`[config] ${this.what}: still not saved as the server stops (${failureText(err)}).`),
       );
@@ -537,7 +549,9 @@ export class WholeStateWriter {
   }
 
   private retryLater(): void {
-    if (this.closed || this.retryTimer !== undefined) return;
+    if (this.closed || this.retryTimer !== undefined) {
+      return;
+    }
     const delay = this.retryDelaysMs[Math.min(this.failedTries, this.retryDelaysMs.length - 1)];
     const timer = setTimeout(() => void this.retry(timer), delay);
     timer.unref();
@@ -545,7 +559,9 @@ export class WholeStateWriter {
   }
 
   private async retry(timer: NodeJS.Timeout): Promise<void> {
-    if (this.retryTimer !== timer) return;
+    if (this.retryTimer !== timer) {
+      return;
+    }
     this.retryTimer = undefined;
     try {
       await this.attempt();
@@ -568,8 +584,12 @@ export class WholeStateWriter {
 
   private landed(): void {
     // A later write still on its way carries a newer state, and may yet fail: its outcome decides.
-    if (this.inFlight.size > 0) return;
-    if (this.failing) console.error(`[config] ${this.what}: saved now.`);
+    if (this.inFlight.size > 0) {
+      return;
+    }
+    if (this.failing) {
+      console.error(`[config] ${this.what}: saved now.`);
+    }
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.unsaved = false;

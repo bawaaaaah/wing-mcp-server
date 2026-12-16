@@ -10,7 +10,9 @@ import { AUX_COUNT, CHANNEL_COUNT, resolveBusMainMatrixPath } from "../wing-node
 
 /** Number formatting helper for values pulled out of a `dump()` flat map. */
 export function asNumber(value: string | number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -69,7 +71,9 @@ export function parseBodyOr400<Shape extends z.ZodRawShape>(
   res: Response,
 ): z.infer<z.ZodObject<Shape>> | null {
   const parsed = z.object(shape).safeParse(req.body ?? {});
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    return parsed.data;
+  }
   const error = formatZodIssues(parsed.error.issues, "body");
   res.status(400).json({ error });
   return null;
@@ -100,7 +104,9 @@ export async function respond(res: Response, run: () => Promise<unknown>, status
  */
 export function sendRouteError(res: Response, err: unknown, otherStatus: 500 | 502 = 502): void {
   const answer = statusOf(err, otherStatus);
-  if (answer.internal) console.error("[wing-routes] request failed:", err);
+  if (answer.internal) {
+    console.error("[wing-routes] request failed:", err);
+  }
   res.status(answer.status).json({
     error: answer.message,
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),

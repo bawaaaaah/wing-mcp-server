@@ -58,7 +58,9 @@ export function resolveToolVisibility(configStore: ConfigStore): ToolVisibility 
   const persisted = configStore.getServerTools();
   if (persisted !== undefined) {
     const parsed = ToolVisibilitySchema.safeParse(persisted);
-    if (parsed.success) return parsed.data;
+    if (parsed.success) {
+      return parsed.data;
+    }
     console.error("Ignoring the persisted server.tools block, which failed validation:", parsed.error.message);
   }
   return fromEnv() ?? {};
@@ -67,7 +69,9 @@ export function resolveToolVisibility(configStore: ConfigStore): ToolVisibility 
 /** Trims, dedupes and sorts before persisting, so the file stays a stable, minimal diff to read. */
 export function normalizeToolVisibility(visibility: ToolVisibility): ToolVisibility {
   const dedupe = (values: string[] | undefined): string[] | undefined => {
-    if (!values) return undefined;
+    if (!values) {
+      return undefined;
+    }
     const cleaned = [...new Set(values.map((value) => value.trim()).filter((value) => value.length > 0))].sort();
     return cleaned.length > 0 ? cleaned : undefined;
   };
@@ -134,9 +138,13 @@ export function resolveEnabledTools(
   const disableTools = new Set(disable.filter((name) => toolNames.has(name)));
 
   const unknown = new Set<string>();
-  if (unknownProfile) unknown.add(requestedProfileId);
+  if (unknownProfile) {
+    unknown.add(requestedProfileId);
+  }
   for (const id of [...enable, ...disable]) {
-    if (!groupIds.has(id) && !toolNames.has(id)) unknown.add(id);
+    if (!groupIds.has(id) && !toolNames.has(id)) {
+      unknown.add(id);
+    }
   }
 
   const enabledNames = new Set<string>();
@@ -144,13 +152,24 @@ export function resolveEnabledTools(
   for (const tool of catalogue.tools) {
     const group = tool.group === UNGROUPED_ID ? undefined : tool.group;
     let enabled = readOnlyBaselineOnly ? tool.readOnly : group === undefined ? true : profileGroups.has(group);
-    if (group !== undefined && enableGroups.has(group)) enabled = true;
-    if (group !== undefined && disableGroups.has(group)) enabled = false;
-    if (enableTools.has(tool.name)) enabled = true;
-    if (disableTools.has(tool.name)) enabled = false;
+    if (group !== undefined && enableGroups.has(group)) {
+      enabled = true;
+    }
+    if (group !== undefined && disableGroups.has(group)) {
+      enabled = false;
+    }
+    if (enableTools.has(tool.name)) {
+      enabled = true;
+    }
+    if (disableTools.has(tool.name)) {
+      enabled = false;
+    }
 
-    if (enabled) enabledNames.add(tool.name);
-    else hiddenTools.push(tool.name);
+    if (enabled) {
+      enabledNames.add(tool.name);
+    } else {
+      hiddenTools.push(tool.name);
+    }
   }
 
   return {

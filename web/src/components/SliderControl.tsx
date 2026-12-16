@@ -79,7 +79,9 @@ export function formatDb(value: number): string {
 }
 
 export function formatPan(value: number): string {
-  if (value === 0) return "C";
+  if (value === 0) {
+    return "C";
+  }
   return value < 0 ? "L" + Math.abs(value) : "R" + value;
 }
 
@@ -101,17 +103,23 @@ export const FADER_MAX_DB = 10;
 const FADER_STEPS = 1000;
 
 export function faderDbToPosition(db: number): number {
-  if (db <= -90) return 0;
+  if (db <= -90) {
+    return 0;
+  }
   const clamped = Math.min(FADER_MAX_DB, db);
   for (const seg of FADER_SEGMENTS) {
     const position = (clamped - seg.offset) / seg.dbPerUnit;
-    if (position >= seg.from) return position;
+    if (position >= seg.from) {
+      return position;
+    }
   }
   return 0;
 }
 
 export function faderPositionToDb(position: number): number {
-  if (position <= 0) return FADER_MIN_DB;
+  if (position <= 0) {
+    return FADER_MIN_DB;
+  }
   const seg = FADER_SEGMENTS.find((s) => position >= s.from) ?? FADER_SEGMENTS[3]; // the last, from 0: what no other segment catches (NaN)
   // Hundredths: near unity one step is 0.04 dB, so tenths would round a nudge straight back.
   return Math.round((position * seg.dbPerUnit + seg.offset) * 100) / 100;

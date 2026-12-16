@@ -56,7 +56,9 @@ export function planTransfer(source: Dump, target: Dump, scopes: readonly Channe
   const all = scopes.includes("all");
   const out: Record<string, number | string> = {};
   for (const [key, value] of Object.entries(source)) {
-    if (key === "tags") continue;
+    if (key === "tags") {
+      continue;
+    }
     if (all || scopes.some((s) => s in SCOPE_KEYS && SCOPE_KEYS[s as keyof typeof SCOPE_KEYS](key))) {
       out[key] = value;
     }
@@ -122,7 +124,9 @@ export async function findSwapReferences(ctx: WingPluginContext, kind: "ch" | "a
   const wireGroup = kind === "ch" ? "CH" : "AUX";
   for (let n = 1; n <= USER_SIGNAL_STRIP_RANGE_MAX; n++) {
     const d = await ctx.client.dump(ioInPath("USR", n)).catch(() => null);
-    if (!d || d["user.grp"] !== wireGroup) continue;
+    if (!d || d["user.grp"] !== wireGroup) {
+      continue;
+    }
     const idx = Number(d["user.in"]);
     if (idx === a || idx === b) {
       refs.push({ path: `${ioInPath("USR", n)}/user/in`, current: idx, next: idx === a ? b : a, what: `user signal ${n}` });
@@ -162,13 +166,17 @@ async function writeStrip(
   for (const chunk of chunkBySection(toWrite)) {
     const knownPrevious = Object.fromEntries(Object.keys(chunk).map((k) => [k, before[k] ?? null]));
     const ack = await ctx.client.bulkSet(base, chunk, { verifyText: false, knownPrevious });
-    if (!ack.ok) status = ack.status;
+    if (!ack.ok) {
+      status = ack.status;
+    }
   }
   const after = await ctx.client.dump(base);
   const mismatches = Object.entries(planned)
     .filter(([key, value]) => !valuesMatch(value, after[key] ?? null))
     .map(([key, expected]) => ({ key, expected, stored: after[key] ?? null }));
-  if (status === "OK" && mismatches.length > 0) status = "MISMATCH";
+  if (status === "OK" && mismatches.length > 0) {
+    status = "MISMATCH";
+  }
   return { strip: base, planned: Object.keys(planned).length, changed, mismatches, status };
 }
 
@@ -210,8 +218,12 @@ export async function transferChannel(
   b: number,
   opts: TransferOptions,
 ): Promise<TransferReport> {
-  if (a === b) throw new WingValueError(`Cannot ${mode} ${kind} ${a} with itself.`);
-  if (opts.scopes.length === 0) throw new WingValueError("scope is empty.");
+  if (a === b) {
+    throw new WingValueError(`Cannot ${mode} ${kind} ${a} with itself.`);
+  }
+  if (opts.scopes.length === 0) {
+    throw new WingValueError("scope is empty.");
+  }
   const baseA = stripPath(kind, a);
   const baseB = stripPath(kind, b);
   const [dumpA, dumpB] = [await ctx.client.dump(baseA), await ctx.client.dump(baseB)];

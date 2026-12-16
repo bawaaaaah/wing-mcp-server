@@ -103,7 +103,9 @@ export async function fallbackToggle(ctx: WingPluginContext, path: string): Prom
 /** The text and `isError` of a toggle tool that had to use `fallbackToggle`. */
 export function describeFallbackToggle(label: string, ackStatus: string, result: FallbackToggleResult): { text: string; isError?: true } {
   const head = `${label} toggled via fallback SET -1 (bulk-set toggle was not acknowledged as OK: ${ackStatus}; no ack is available for the fallback)`;
-  if (result.toggled) return { text: `${head}. Read back: ${JSON.stringify(result.previous)} -> ${JSON.stringify(result.stored)}.` };
+  if (result.toggled) {
+    return { text: `${head}. Read back: ${JSON.stringify(result.previous)} -> ${JSON.stringify(result.stored)}.` };
+  }
   const why =
     result.stored === null
       ? "could not be read back, so whether it took effect is unknown"
@@ -261,9 +263,13 @@ export function registerGenericTools(server: McpServer, ctx: WingPluginContext):
               continue;
             }
             values[path] = result.value;
-            if (result.display !== undefined && result.display !== String(result.value)) displays[path] = result.display;
+            if (result.display !== undefined && result.display !== String(result.value)) {
+              displays[path] = result.display;
+            }
           } catch (err) {
-            if (!(err instanceof WingError)) throw err;
+            if (!(err instanceof WingError)) {
+              throw err;
+            }
             errors[path] = err.message;
           }
         }
@@ -398,7 +404,9 @@ export function registerGenericTools(server: McpServer, ctx: WingPluginContext):
         let hint = "";
         if (result.status === "NODE NOT FOUND") {
           // The ack does not say which key; a key that cannot even be read back is the likely one.
-          for (const r of result.results.filter((x) => x.previous === null)) hint += await pathHint(ctx, r.path);
+          for (const r of result.results.filter((x) => x.previous === null)) {
+            hint += await pathHint(ctx, r.path);
+          }
         }
         return {
           content: [textResult(describeWriteResult(result) + hint)],

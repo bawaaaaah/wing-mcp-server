@@ -80,7 +80,9 @@ const newId = (): number => ++rowCounter;
 
 /** JSON with sorted keys: two maps that differ only in key order are the same map. */
 function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (Array.isArray(value)) {
+    return `[${value.map(stable).join(",")}]`;
+  }
   if (value && typeof value === "object") {
     return `{${Object.keys(value as object)
       .sort()
@@ -153,29 +155,42 @@ function toWire(models: ModelInfo[], rows: BoxRow[]): WireMap {
   const map: WireMap = {};
   for (const r of rows) {
     const box: WireBox = { ...(r.orig ?? {}), range: [r.first, r.last], device: r.device.trim() };
-    if (box.localPorts === undefined) delete box.localPorts;
+    if (box.localPorts === undefined) {
+      delete box.localPorts;
+    }
     delete box.via;
     delete box.hub;
     delete box.feed;
     delete box.outOffset;
     delete box.splitter;
     delete box.pdf;
-    if (!r.inPdf) box.pdf = false;
+    if (!r.inPdf) {
+      box.pdf = false;
+    }
     // Output modes belong to the models that have them (DL16, S16).
     const spec = specOfRow(models, r);
     if (spec ? spec.outModes : models.length === 0 || !spec) {
       // Known model with modes: what is set here. Catalogue missing or model unknown: keep what was saved.
       const offset = spec ? r.outOffset : (r.orig?.outOffset ?? r.outOffset);
       const splitter = spec ? r.splitter : (r.orig?.splitter ?? r.splitter);
-      if (offset) box.outOffset = offset;
-      if (splitter) box.splitter = true;
+      if (offset) {
+        box.outOffset = offset;
+      }
+      if (splitter) {
+        box.splitter = true;
+      }
     }
-    if (r.model.trim()) box.model = r.model.trim();
-    else delete box.model;
+    if (r.model.trim()) {
+      box.model = r.model.trim();
+    } else {
+      delete box.model;
+    }
     if (r.via && isPersonalMixer(models, r)) {
       // A personal mixer plays console output ports through its host; with no feed set the server's default applies.
       box.via = r.via;
-      if (r.feedTouched || r.orig?.feed) box.feed = { ...(r.feedGroup ? { group: r.feedGroup } : {}), range: [r.feedFirst, r.feedLast] };
+      if (r.feedTouched || r.orig?.feed) {
+        box.feed = { ...(r.feedGroup ? { group: r.feedGroup } : {}), range: [r.feedFirst, r.feedLast] };
+      }
     } else if (r.via) {
       // Anything else keeps its own console ports and just sits under a hub (HUB4).
       box.hub = r.via;
@@ -191,7 +206,9 @@ function toWire(models: ModelInfo[], rows: BoxRow[]): WireMap {
  * no range of its own (it plays a feed).
  */
 function tidyRow(models: ModelInfo[], r: BoxRow, clampOnly = false): BoxRow {
-  if (r.via && isPersonalMixer(models, r)) return r;
+  if (r.via && isPersonalMixer(models, r)) {
+    return r;
+  }
   const spec = specOfRow(models, r);
   // clampOnly (loading a saved map): never grow a range the server accepts, only keep it inside its group.
   const size = !clampOnly && spec && spec.size > 0 ? spec.size : 0;
@@ -208,7 +225,9 @@ function NumInput(props: { value: number; onCommit: (n: number) => void; min?: n
   const commit = (): void => {
     if (draft !== null) {
       const n = Number(draft);
-      if (draft.trim() !== "" && Number.isInteger(n) && n !== props.value) props.onCommit(n);
+      if (draft.trim() !== "" && Number.isInteger(n) && n !== props.value) {
+        props.onCommit(n);
+      }
       setDraft(null);
     }
   };
@@ -224,8 +243,12 @@ function NumInput(props: { value: number; onCommit: (n: number) => void; min?: n
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
-        if (e.key === "Escape") setDraft(null);
+        if (e.key === "Enter") {
+          commit();
+        }
+        if (e.key === "Escape") {
+          setDraft(null);
+        }
       }}
       className="patch-num"
     />
@@ -242,7 +265,9 @@ function DraftText(props: { value: string; onCommit: (v: string) => void; onDraf
   };
   const commit = (): void => {
     if (draft !== null) {
-      if (draft !== props.value) props.onCommit(draft);
+      if (draft !== props.value) {
+        props.onCommit(draft);
+      }
       setDraft(null);
     }
   };
@@ -252,8 +277,12 @@ function DraftText(props: { value: string; onCommit: (v: string) => void; onDraf
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
-        if (e.key === "Escape") setDraft(null);
+        if (e.key === "Enter") {
+          commit();
+        }
+        if (e.key === "Escape") {
+          setDraft(null);
+        }
       }}
       aria-label={props.label}
       aria-invalid={props.invalid ? true : undefined}
@@ -269,7 +298,9 @@ function blockOf(rows: BoxRow[], r: BoxRow): BoxRow[] {
   const block = new Set<BoxRow>([r]);
   for (const x of rows) {
     const p = parentOf(rows, x);
-    if (p && block.has(p)) block.add(x);
+    if (p && block.has(p)) {
+      block.add(x);
+    }
   }
   return rows.filter((x) => block.has(x));
 }
@@ -278,7 +309,9 @@ function blockOf(rows: BoxRow[], r: BoxRow): BoxRow[] {
 function siblingFor(rows: BoxRow[], of: BoxRow, target: BoxRow): BoxRow | undefined {
   const wanted = parentOf(rows, of);
   for (let t: BoxRow | undefined = target, guard = 0; t && guard < 10; t = parentOf(rows, t), guard++) {
-    if (parentOf(rows, t) === wanted) return t === of ? undefined : t;
+    if (parentOf(rows, t) === wanted) {
+      return t === of ? undefined : t;
+    }
   }
   return undefined;
 }
@@ -360,7 +393,9 @@ export function WingPatchTab(): JSX.Element {
   const pendingFocus = useRef<string | null>(null);
   useEffect(() => {
     const key = pendingFocus.current;
-    if (!key) return;
+    if (!key) {
+      return;
+    }
     pendingFocus.current = null;
     const el = document.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`);
     el?.scrollIntoView?.({ block: "nearest" });
@@ -407,7 +442,9 @@ export function WingPatchTab(): JSX.Element {
   // as long as nothing here is being edited.
   // (Hooks stay above the early returns below: their number must not change between renders.)
   useEffect(() => {
-    if (!config.data) return;
+    if (!config.data) {
+      return;
+    }
     const follow = patchRowsFollow({ rowsLoaded: rows !== null, dirty, sourceKey: source?.key ?? null, savedKey, catalogueReady });
     if (follow === "load") {
       setSource({ base: saved, key: savedKey });
@@ -426,8 +463,12 @@ export function WingPatchTab(): JSX.Element {
     }
   }, [models, rows, tidied]);
 
-  if (config.isError) return <p className="error">Could not read the configuration: {(config.error as Error).message}</p>;
-  if (config.isLoading || rows === null) return <p role="status">Loading patch...</p>;
+  if (config.isError) {
+    return <p className="error">Could not read the configuration: {(config.error as Error).message}</p>;
+  }
+  if (config.isLoading || rows === null) {
+    return <p role="status">Loading patch...</p>;
+  }
 
   const presets = (config.data?.config as { boxPresets?: Record<string, WireMap> } | undefined)?.boxPresets ?? {};
   const presetNames = Object.keys(presets).sort();
@@ -443,7 +484,9 @@ export function WingPatchTab(): JSX.Element {
   async function saveEdits(mutation: typeof saveBoxes, edits: PatchTabEdit[]): Promise<Record<string, unknown>> {
     // Who a token set in another tab stands for is not known yet: nothing goes out with it.
     const refuseWhileChecking = (): void => {
-      if (signInUnconfirmed()) throw new Error(`Not saved: ${SIGN_IN_CHECKING} Try again in a moment.`);
+      if (signInUnconfirmed()) {
+        throw new Error(`Not saved: ${SIGN_IN_CHECKING} Try again in a moment.`);
+      }
     };
     refuseWhileChecking();
     // One save at a time (box map and presets share the same file): a second waits for the first. It
@@ -470,7 +513,9 @@ export function WingPatchTab(): JSX.Element {
 
   async function detect(): Promise<void> {
     setDetectError(undefined);
-    if (detecting || !(await confirmReplace())) return;
+    if (detecting || !(await confirmReplace())) {
+      return;
+    }
     setDetecting(true);
     try {
       const d = await apiFetch<{ consoleModel: string; boxMap: WireMap; notes: string[] }>("/api/plugins/wing/io/boxmap/detect");
@@ -488,10 +533,14 @@ export function WingPatchTab(): JSX.Element {
   const move = (from: number, to: number): void => {
     const row = rows[from];
     const over = rows[to];
-    if (!row || !over) return;
+    if (!row || !over) {
+      return;
+    }
     // A box moves with what hangs under it, and only among the boxes under the same parent.
     const target = siblingFor(rows, row, over);
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     const next = moveBlock(rows, row, target, to < from);
     setRows(next);
     const dir = to < from ? -1 : 1;
@@ -524,14 +573,18 @@ export function WingPatchTab(): JSX.Element {
     // The note a first port moved left under this row is stale once its range is decided otherwise.
     setPortNote((note) => portNoteAfter(note, old.id, change, fromFirstPort, modelChanged));
     const next = rows.map((r, j) => {
-      if (j === i) return resizes ? tidyRow(models, changed) : changed;
+      if (j === i) {
+        return resizes ? tidyRow(models, changed) : changed;
+      }
       // Renaming a box keeps the boxes plugged into it linked to it.
       return change.device !== undefined && old.device.trim() && (counts.get(old.device.trim()) ?? 0) === 1 && r.via === old.device.trim() && change.device.trim() ? { ...r, via: change.device.trim() } : r;
     });
     // Plugging a box into another puts it right under it, on its port group.
     if ("via" in change) {
       const host = next.find((h, j) => j !== i && h.device.trim() === (change.via ?? "").trim() && change.via);
-      if (host) next[i] = { ...(next[i] as BoxRow), group: host.group };
+      if (host) {
+        next[i] = { ...(next[i] as BoxRow), group: host.group };
+      }
     }
     setRows("via" in change || "device" in change ? nestedOrder(next) : next);
   };
@@ -552,7 +605,9 @@ export function WingPatchTab(): JSX.Element {
       // The preset replaced as the operator saw it when asked (none: a new one): one saved or
       // changed elsewhere during the question is refused (409), not overwritten unseen.
       const seen = ownPreset(presets, name);
-      if (seen && !(await confirm({ title: `Replace the preset “${name}”?`, message: <p>A preset of that name exists: it is replaced by {boxCount(rows.length, "these")}.</p>, confirmLabel: "Replace", danger: true }))) return;
+      if (seen && !(await confirm({ title: `Replace the preset “${name}”?`, message: <p>A preset of that name exists: it is replaced by {boxCount(rows.length, "these")}.</p>, confirmLabel: "Replace", danger: true }))) {
+        return;
+      }
       // The rows as they are once the dialog is answered (the boxes saved are those shown then).
       const rowsNow = latest.current.rows ?? [];
       saveEdits(savePreset, presetEdits(name, toWire(models, rowsNow), seen))
@@ -583,11 +638,14 @@ export function WingPatchTab(): JSX.Element {
         confirmLabel: "Remove",
         danger: true,
       }))
-    )
+    ) {
       return;
+    }
     // The rows as they are once the dialog is answered, not as they were when it opened.
     const done = withoutBox(latest.current.rows ?? [], row.id);
-    if (!done) return;
+    if (!done) {
+      return;
+    }
     setRows(done.next);
     // The row that takes its place gets the focus (or the "Add a box" button when none is left).
     const heir = done.next[Math.min(done.index, done.next.length - 1)];
@@ -599,10 +657,14 @@ export function WingPatchTab(): JSX.Element {
   const consoleRow = rows.find((r) => r.group === "LCL" && !r.via);
   const consoleType = consoleRow ? (specOf(consoleRow)?.id ?? "") : "";
   const chooseConsole = (id: string): void => {
-    if (id === "custom") return;
+    if (id === "custom") {
+      return;
+    }
     const type = CONSOLE_TYPES.find((c) => c.id === id);
     if (!type) {
-      if (consoleRow) setRows(nestedOrder(rows.filter((r) => r !== consoleRow)));
+      if (consoleRow) {
+        setRows(nestedOrder(rows.filter((r) => r !== consoleRow)));
+      }
       announce("The console's own ports are no longer drawn.");
       return;
     }
@@ -629,45 +691,69 @@ export function WingPatchTab(): JSX.Element {
   const addProblem = (text: string, row?: BoxRow): void => void problems.push({ text, id: row?.id });
   for (const r of rows) {
     let up: BoxRow | undefined = r;
-    for (let n = 0; up && n <= rows.length; n++) up = parentOf(rows, up);
-    if (up) addProblem(`${r.device || "A box"} is part of a loop of links: unplug one of them.`, r);
+    for (let n = 0; up && n <= rows.length; n++) {
+      up = parentOf(rows, up);
+    }
+    if (up) {
+      addProblem(`${r.device || "A box"} is part of a loop of links: unplug one of them.`, r);
+    }
   }
   const counts = new Map<string, number>();
-  for (const r of rows) if (r.device.trim()) counts.set(r.device.trim(), (counts.get(r.device.trim()) ?? 0) + 1);
+  for (const r of rows) {
+    if (r.device.trim()) {
+      counts.set(r.device.trim(), (counts.get(r.device.trim()) ?? 0) + 1);
+    }
+  }
   // The names as typed (the field being typed in included): see boxNameProblems.
   const nameProblems = boxNameProblems(rows, typingName);
-  for (const p of nameProblems) problems.push(p);
-  for (const r of rows) if (r.via && !counts.has(r.via)) addProblem(`${r.device || "A box"} is plugged into "${r.via}", which is not in the list.`, r);
-  const groupOfHost = (name: string): string | undefined => rows.find((h) => h.device.trim() === name)?.group;
-  for (const r of rows) {
-    if (!plays(r) || !(r.feedTouched || r.orig?.feed)) continue;
-    const feedLimit = limitOf(r.feedGroup || groupOfHost(r.via) || r.group);
-    if (r.feedFirst < 1 || r.feedFirst > r.feedLast || r.feedLast - r.feedFirst > 15 || r.feedLast > feedLimit)
-      addProblem(`${r.device || "A mixer"}: the played ports must be an ascending range of at most 16, within the ${r.feedGroup || groupOfHost(r.via) || r.group} group's ${feedLimit} ports.`, r);
+  for (const p of nameProblems) {
+    problems.push(p);
   }
   for (const r of rows) {
-    if (!r.device.trim()) continue; // said by boxNameProblems
-    if (!plays(r) && (r.first > r.last || r.last > limitOf(r.group)))
+    if (r.via && !counts.has(r.via)) {
+      addProblem(`${r.device || "A box"} is plugged into "${r.via}", which is not in the list.`, r);
+    }
+  }
+  const groupOfHost = (name: string): string | undefined => rows.find((h) => h.device.trim() === name)?.group;
+  for (const r of rows) {
+    if (!plays(r) || !(r.feedTouched || r.orig?.feed)) {
+      continue;
+    }
+    const feedLimit = limitOf(r.feedGroup || groupOfHost(r.via) || r.group);
+    if (r.feedFirst < 1 || r.feedFirst > r.feedLast || r.feedLast - r.feedFirst > 15 || r.feedLast > feedLimit) {
+      addProblem(`${r.device || "A mixer"}: the played ports must be an ascending range of at most 16, within the ${r.feedGroup || groupOfHost(r.via) || r.group} group's ${feedLimit} ports.`, r);
+    }
+  }
+  for (const r of rows) {
+    if (!r.device.trim()) {
+      continue; // said by boxNameProblems
+    }
+    if (!plays(r) && (r.first > r.last || r.last > limitOf(r.group))) {
       addProblem(`${r.device}: the range ${r.first}-${r.last} must ascend and stay within the ${limitOf(r.group)} ports of group ${r.group}.`, r);
+    }
   }
   for (const r of rows) {
     const spec = specOf(r);
-    if (spec?.outModes && r.outOffset && r.first + r.outOffset + 7 > limitOf(r.group))
+    if (spec?.outModes && r.outOffset && r.first + r.outOffset + 7 > limitOf(r.group)) {
       addProblem(`${r.device || "A box"}: with its XLR outputs following channels ${r.outOffset + 1}-${r.outOffset + 8}, they would go past port ${limitOf(r.group)} of group ${r.group}.`, r);
+    }
   }
   const invalid = problems.length > 0;
   // Two boxes on the same console ports are accepted (the server does not check) but almost surely a mistake: warn, don't block.
   const warnings: { text: string; id: number }[] = [];
   for (const r of rows) {
-    if (isPersonalMixer(models, r) && !r.via.trim()) warnings.push({ text: `${r.device || "A personal mixer"} is plugged into no box: plug it into the box whose Ultranet port it uses, or it is drawn as a box of its own.`, id: r.id });
+    if (isPersonalMixer(models, r) && !r.via.trim()) {
+      warnings.push({ text: `${r.device || "A personal mixer"} is plugged into no box: plug it into the box whose Ultranet port it uses, or it is drawn as a box of its own.`, id: r.id });
+    }
   }
   const ownPorts = rows.filter((r) => !plays(r) && specOf(r)?.size !== 0 && r.first <= r.last);
   for (let a = 0; a < ownPorts.length; a++) {
     for (let b = a + 1; b < ownPorts.length; b++) {
       const x = ownPorts[a] as BoxRow;
       const y = ownPorts[b] as BoxRow;
-      if (x.group === y.group && x.first <= y.last && y.first <= x.last)
+      if (x.group === y.group && x.first <= y.last && y.first <= x.last) {
         warnings.push({ text: `${x.device || "A box"} (${portRange(x.group, x.first, x.last)}) and ${y.device || "another box"} (${portRange(y.group, y.first, y.last)}) share console ports.`, id: y.id });
+      }
     }
   }
 
@@ -699,7 +785,9 @@ export function WingPatchTab(): JSX.Element {
 
   /** Back to the saved map: the only way to drop edits without reloading the page. */
   const discard = async (): Promise<void> => {
-    if (!(await confirm({ title: "Discard your box changes?", message: <p>The boxes go back to the saved map: the changes you have not saved are lost.</p>, confirmLabel: "Discard", danger: true }))) return;
+    if (!(await confirm({ title: "Discard your box changes?", message: <p>The boxes go back to the saved map: the changes you have not saved are lost.</p>, confirmLabel: "Discard", danger: true }))) {
+      return;
+    }
     loadSaved("add");
   };
   /** The rows back on the map saved now (`focus`: the control to focus then). */
@@ -737,7 +825,9 @@ export function WingPatchTab(): JSX.Element {
         setBoxesNote({ text: "Saved." });
         // What the first-port note told of is saved: no longer something to check. Unless the rows
         // changed while the save was on its way: the note may tell of an edit made then, not saved.
-        if (latest.current.rows === savedRows) setPortNote(null);
+        if (latest.current.rows === savedRows) {
+          setPortNote(null);
+        }
         setDetected(null);
         pendingFocus.current = "add";
       })
@@ -759,7 +849,9 @@ export function WingPatchTab(): JSX.Element {
             text: "Not saved: the box map was changed elsewhere (another tab, a tool) since these boxes were loaded, or the saved one could not be read as boxes. Discard to load it, then make your changes again.",
             bad: true,
           });
-        } else setBoxesNote({ text: e instanceof Error ? e.message : String(e), bad: true });
+        } else {
+          setBoxesNote({ text: e instanceof Error ? e.message : String(e), bad: true });
+        }
         pendingFocus.current = "boxes-note";
       });
   };
@@ -777,8 +869,12 @@ export function WingPatchTab(): JSX.Element {
 
   /** What the box takes on the console, as the summary at the start of its row says it. */
   const rangeText = (r: BoxRow): string => {
-    if (!plays(r)) return portRange(r.group, r.first, r.last);
-    if (!(r.feedTouched || r.orig?.feed)) return "default ports";
+    if (!plays(r)) {
+      return portRange(r.group, r.first, r.last);
+    }
+    if (!(r.feedTouched || r.orig?.feed)) {
+      return "default ports";
+    }
     return portRange(r.feedGroup || groupOfHost(r.via) || r.group, r.feedFirst, r.feedLast);
   };
   const nameTaken = (r: BoxRow): boolean => nameProblems.some((p) => p.id === r.id);
@@ -1036,7 +1132,9 @@ export function WingPatchTab(): JSX.Element {
               disabled={invalid || savePreset.isPending || !dirty || mapConflict}
               aria-disabled={saveBoxes.isPending || checkingSignIn || undefined}
               onClick={() => {
-                if (!saveBoxes.isPending && !checkingSignIn) saveAll();
+                if (!saveBoxes.isPending && !checkingSignIn) {
+                  saveAll();
+                }
               }}
               aria-describedby={saveBlockedBy ? "patch-save-why" : undefined}
             >
@@ -1128,12 +1226,20 @@ export function WingPatchTab(): JSX.Element {
               const label = r.device.trim() || `box ${i + 1}`;
               const spec = specOf(r);
               let depth = 0;
-              for (let up = parentOf(rows, r); up && depth < 6; up = parentOf(rows, up)) depth++;
+              for (let up = parentOf(rows, r); up && depth < 6; up = parentOf(rows, up)) {
+                depth++;
+              }
               const child = depth > 0;
               const classes = ["patch-box"];
-              if (child) classes.push("patch-box--child");
-              if (dragFrom === i) classes.push("patch-box--dragging");
-              if (dragOver === i && dragFrom !== null && dragFrom !== i) classes.push("patch-box--drop");
+              if (child) {
+                classes.push("patch-box--child");
+              }
+              if (dragFrom === i) {
+                classes.push("patch-box--dragging");
+              }
+              if (dragOver === i && dragFrom !== null && dragFrom !== i) {
+                classes.push("patch-box--drop");
+              }
               return (
                 <li
                   key={r.id}
@@ -1145,7 +1251,9 @@ export function WingPatchTab(): JSX.Element {
                     const dragged = dragFrom === null ? undefined : rows[dragFrom];
                     // Only a target the row can really move to (same parent) takes the drop.
                     if (!dragged || !siblingFor(rows, dragged, r)) {
-                      if (dragOver === i) setDragOver(null);
+                      if (dragOver === i) {
+                        setDragOver(null);
+                      }
                       return;
                     }
                     e.preventDefault();
@@ -1153,7 +1261,9 @@ export function WingPatchTab(): JSX.Element {
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
-                    if (dragFrom !== null) move(dragFrom, i);
+                    if (dragFrom !== null) {
+                      move(dragFrom, i);
+                    }
                     setDragFrom(null);
                     setDragOver(null);
                   }}
@@ -1262,7 +1372,9 @@ export function WingPatchTab(): JSX.Element {
                   return;
                 }
                 void confirmReplace().then((ok) => {
-                  if (!ok) return;
+                  if (!ok) {
+                    return;
+                  }
                   setRows(nestedOrder(fromWire(preset).map((r) => tidyRow(models, r, true))));
                   setPresetName(picked);
                   setDetected(null);
@@ -1280,7 +1392,9 @@ export function WingPatchTab(): JSX.Element {
                 // The preset as the operator saw it when asking: changed elsewhere during the question,
                 // the delete is refused (409) rather than deleting what they have not seen.
                 const seen = ownPreset(presets, name);
-                if (!(await confirm({ title: `Delete the preset “${name}”?`, message: <p>This cannot be undone.</p>, confirmLabel: "Delete", danger: true }))) return;
+                if (!(await confirm({ title: `Delete the preset “${name}”?`, message: <p>This cannot be undone.</p>, confirmLabel: "Delete", danger: true }))) {
+                  return;
+                }
                 saveEdits(savePreset, presetEdits(name, null, seen))
                   .then(() => {
                     setPresetNote({ text: `Deleted "${name}".` });
@@ -1307,10 +1421,16 @@ export function WingPatchTab(): JSX.Element {
               onKeyDown={(e) => {
                 // Enter saves, as in a form (not while a character is being composed); a key held
                 // down repeats its keydown: one save, not one per repeat.
-                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) {
+                  return;
+                }
                 e.preventDefault();
-                if (e.repeat) return;
-                if (!savePreset.isPending && !saveBoxes.isPending) saveAsPreset();
+                if (e.repeat) {
+                  return;
+                }
+                if (!savePreset.isPending && !saveBoxes.isPending) {
+                  saveAsPreset();
+                }
               }}
               maxLength={PRESET_NAME_MAX}
               aria-label="Preset name"

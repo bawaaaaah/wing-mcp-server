@@ -106,7 +106,9 @@ export function StripActionsProvider({ children }: { children: ReactNode }): JSX
   const [helpOpen, setHelpOpen] = useState(false);
 
   useEffect(() => {
-    if (!notice) return;
+    if (!notice) {
+      return;
+    }
     const timer = setTimeout(() => setNotice(null), 5000);
     return () => clearTimeout(timer);
   }, [notice]);
@@ -132,7 +134,9 @@ export function StripActionsProvider({ children }: { children: ReactNode }): JSX
 
 function useStripActions(): StripActionsApi {
   const api = useContext(StripActionsContext);
-  if (!api) throw new Error("useStripActions outside StripActionsProvider");
+  if (!api) {
+    throw new Error("useStripActions outside StripActionsProvider");
+  }
   return api;
 }
 
@@ -177,7 +181,9 @@ function StripShortcutsHelp({ onClose }: { onClose: () => void }): JSX.Element {
       className="strip-shortcuts"
       aria-label="Keyboard shortcuts"
       onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
+        if (event.key === "Escape") {
+          onClose();
+        }
       }}
     >
       <div className="strip-shortcuts__header">
@@ -224,7 +230,9 @@ export function useStripList(kind: StripKind, indices: readonly number[]): Strip
   const tabStop = selectedIndex ?? indices[0];
 
   function select(index: number) {
-    if (index !== selectedIndex) setSelected({ kind, index });
+    if (index !== selectedIndex) {
+      setSelected({ kind, index });
+    }
   }
 
   return {
@@ -232,15 +240,20 @@ export function useStripList(kind: StripKind, indices: readonly number[]): Strip
     isSelected: (index) => index === selectedIndex,
     tabIndexFor: (index) => (index === tabStop ? 0 : -1),
     rowRef: (index) => (el) => {
-      if (el) rows.current.set(index, el);
-      else rows.current.delete(index);
+      if (el) {
+        rows.current.set(index, el);
+      } else {
+        rows.current.delete(index);
+      }
     },
     select,
     move: (from, to) => {
       const at = indices.indexOf(from);
       const next = to === "first" ? 0 : to === "last" ? indices.length - 1 : Math.max(0, Math.min(indices.length - 1, at + to));
       const index = indices[next];
-      if (index === undefined) return;
+      if (index === undefined) {
+        return;
+      }
       select(index);
       rows.current.get(index)?.focus();
     },
@@ -253,7 +266,9 @@ function RenameInput({ initial, maxLength, label, onDone }: { initial: string; m
   const [value, setValue] = useState(initial);
   const done = useRef(false);
   const finish = (name: string | null, viaKey: boolean) => {
-    if (done.current) return;
+    if (done.current) {
+      return;
+    }
     done.current = true;
     onDone(name, viaKey);
   };
@@ -269,8 +284,11 @@ function RenameInput({ initial, maxLength, label, onDone }: { initial: string; m
       onChange={(event) => setValue(event.target.value)}
       onBlur={() => finish(value, false)}
       onKeyDown={(event) => {
-        if (event.key === "Enter") finish(value, true);
-        else if (event.key === "Escape") finish(null, true);
+        if (event.key === "Enter") {
+          finish(value, true);
+        } else if (event.key === "Escape") {
+          finish(null, true);
+        }
         // The row's own keys (M, S, arrows…) are letters typed into the name here.
         event.stopPropagation();
       }}
@@ -345,14 +363,22 @@ export function StripRow({
   function finishRename(name: string | null, viaKey: boolean) {
     const which = renaming;
     setRenaming(null);
-    if (viaKey) rowRef.current?.focus();
-    if (name === null || name === controls.name) return;
+    if (viaKey) {
+      rowRef.current?.focus();
+    }
+    if (name === null || name === controls.name) {
+      return;
+    }
     const write = which === "source" ? controls.renameSource : controls.rename;
-    if (!write) return;
+    if (!write) {
+      return;
+    }
     const what = which === "source" && source ? sourceLabel(source) : title;
     write(name).then(
       (ack) => {
-        if (!ack.ok) notify(`${what} was not renamed: the console answered ${ack.status}.`);
+        if (!ack.ok) {
+          notify(`${what} was not renamed: the console answered ${ack.status}.`);
+        }
       },
       (err: unknown) => notify(`${what} was not renamed: ${err instanceof Error ? err.message : String(err)}`),
     );
@@ -360,51 +386,81 @@ export function StripRow({
 
   function openMenuAtRow() {
     const rect = rowRef.current?.getBoundingClientRect();
-    if (rect) setMenuAt({ x: rect.left + 32, y: rect.top + Math.min(rect.height, 40) });
+    if (rect) {
+      setMenuAt({ x: rect.left + 32, y: rect.top + Math.min(rect.height, 40) });
+    }
   }
 
   const goTo = (params: Record<string, string>) => list.openIn(index, params);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.defaultPrevented || renaming || menuAt) return;
+    if (event.defaultPrevented || renaming || menuAt) {
+      return;
+    }
     const target = event.target as HTMLElement;
     // A text field takes every key; a slider keeps its arrows (and Home/End/Page keys) to itself.
-    if (target.matches("input:not([type=range]), select, textarea")) return;
+    if (target.matches("input:not([type=range]), select, textarea")) {
+      return;
+    }
     const onSlider = target.matches("input[type=range]");
     const onButton = target.matches("button");
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.altKey || event.metaKey || event.ctrlKey) {
+      return;
+    }
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const arrows = !onSlider;
 
-    if (key === "ContextMenu" || (key === "F10" && event.shiftKey)) openMenuAtRow();
-    else if (arrows && key === "ArrowDown") list.move(index, 1);
-    else if (arrows && key === "ArrowUp") list.move(index, -1);
-    else if (arrows && key === "Home") list.move(index, "first");
-    else if (arrows && key === "End") list.move(index, "last");
-    else if (key === "F2") startRename(event.shiftKey ? "source" : "strip");
-    else if (key === "Enter" && !onButton) startRename("strip");
-    // A held key toggles once: auto-repeat would flick mute/solo/link on and off.
-    else if (event.repeat && (key === "m" || key === "s" || (key === "l" && link))) {
+    if (key === "ContextMenu" || (key === "F10" && event.shiftKey)) {
+      openMenuAtRow();
+    } else if (arrows && key === "ArrowDown") {
+      list.move(index, 1);
+    } else if (arrows && key === "ArrowUp") {
+      list.move(index, -1);
+    } else if (arrows && key === "Home") {
+      list.move(index, "first");
+    } else if (arrows && key === "End") {
+      list.move(index, "last");
+    } else if (key === "F2") {
+      startRename(event.shiftKey ? "source" : "strip");
+    } else if (key === "Enter" && !onButton) {
+      startRename("strip");
+    } else if (event.repeat && (key === "m" || key === "s" || (key === "l" && link))) {
+      // A held key toggles once: auto-repeat would flick mute/solo/link on and off.
       /* swallowed */
-    } else if (key === "m") controls.toggleMute();
-    else if (key === "s") controls.toggleSolo();
-    else if (key === "l" && link) link.toggle();
-    else if (key === "c" && controls.centrePan) controls.centrePan();
-    // By the key's place as well as its character: on AZERTY the 0 key types "à" unshifted.
-    else if (key === "0" || event.code === "Digit0" || event.code === "Numpad0") controls.setFader(0);
-    else if (key === "+" || key === "=" || event.code === "NumpadAdd") controls.setFader(nudgedFader(controls.fader, 1));
-    else if (key === "-" || key === "_" || event.code === "NumpadSubtract") controls.setFader(nudgedFader(controls.fader, -1));
-    else if (key === "e" && opens.processing) goTo({ section: "processing" });
-    else if (key === "r" && opens.routing) goTo({ section: "routing" });
-    else if (key === "i" && opens.identity) goTo({ tab: "identity" });
-    else if (key === "?") toggleHelp();
-    else return;
+    } else if (key === "m") {
+      controls.toggleMute();
+    } else if (key === "s") {
+      controls.toggleSolo();
+    } else if (key === "l" && link) {
+      link.toggle();
+    } else if (key === "c" && controls.centrePan) {
+      controls.centrePan();
+    } else if (key === "0" || event.code === "Digit0" || event.code === "Numpad0") {
+      // By the key's place as well as its character: on AZERTY the 0 key types "à" unshifted.
+      controls.setFader(0);
+    } else if (key === "+" || key === "=" || event.code === "NumpadAdd") {
+      controls.setFader(nudgedFader(controls.fader, 1));
+    } else if (key === "-" || key === "_" || event.code === "NumpadSubtract") {
+      controls.setFader(nudgedFader(controls.fader, -1));
+    } else if (key === "e" && opens.processing) {
+      goTo({ section: "processing" });
+    } else if (key === "r" && opens.routing) {
+      goTo({ section: "routing" });
+    } else if (key === "i" && opens.identity) {
+      goTo({ tab: "identity" });
+    } else if (key === "?") {
+      toggleHelp();
+    } else {
+      return;
+    }
     event.preventDefault();
   }
 
   function onContextMenu(event: MouseEvent<HTMLDivElement>) {
     // The rename field keeps the browser's own menu (paste, spelling).
-    if ((event.target as HTMLElement).matches("input:not([type=range])")) return;
+    if ((event.target as HTMLElement).matches("input:not([type=range])")) {
+      return;
+    }
     event.preventDefault();
     list.select(index);
     setMenuAt({ x: event.clientX, y: event.clientY });
@@ -449,7 +505,9 @@ export function StripRow({
     ...(opens.routing ? [{ label: "Sends", shortcut: "R", onSelect: () => goTo({ section: "routing" }) }] : []),
     ...(opens.identity ? [{ label: "Name, colour & icon", shortcut: "I", onSelect: () => goTo({ tab: "identity" }) }] : []),
   ];
-  if (views.length > 0) entries.push("separator", ...views);
+  if (views.length > 0) {
+    entries.push("separator", ...views);
+  }
 
   const selected = list.isSelected(index);
   const nameNode =

@@ -128,11 +128,17 @@ function fixtureKey(type: StripKind, index: number): string {
 /** Parses an OSC path's strip type/index — note the "matrix" preset `type` addresses as "/mtx/N" on the wire. */
 function parseStripPath(p: string): { type: StripKind; index: number } | null {
   let m = /^\/bus\/(\d+)/.exec(p);
-  if (m) return { type: "bus", index: Number(m[1]) };
+  if (m) {
+    return { type: "bus", index: Number(m[1]) };
+  }
   m = /^\/main\/(\d+)/.exec(p);
-  if (m) return { type: "main", index: Number(m[1]) };
+  if (m) {
+    return { type: "main", index: Number(m[1]) };
+  }
   m = /^\/mtx\/(\d+)/.exec(p);
-  if (m) return { type: "matrix", index: Number(m[1]) };
+  if (m) {
+    return { type: "matrix", index: Number(m[1]) };
+  }
   return null;
 }
 

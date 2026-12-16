@@ -60,7 +60,9 @@ export interface SignOutSteps {
 export async function runSignOut(steps: SignOutSteps): Promise<"stayed" | "signed-out" | "failed"> {
   try {
     const unsaved = steps.unsaved();
-    if (unsaved.length > 0 && !(await steps.ask(unsaved))) return "stayed";
+    if (unsaved.length > 0 && !(await steps.ask(unsaved))) {
+      return "stayed";
+    }
     steps.setBusy(true);
     steps.confirmLeaving();
     await steps.signOut();

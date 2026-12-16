@@ -87,8 +87,11 @@ describe("auth token visibility", () => {
       await configStore.load();
       expect(resolveSecurityConfig(configStore).quietToken).to.equal(true);
     } finally {
-      if (previous === undefined) delete process.env.MCP_QUIET_TOKEN;
-      else process.env.MCP_QUIET_TOKEN = previous;
+      if (previous === undefined) {
+        delete process.env.MCP_QUIET_TOKEN;
+      } else {
+        process.env.MCP_QUIET_TOKEN = previous;
+      }
     }
   });
 

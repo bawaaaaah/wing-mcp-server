@@ -28,11 +28,15 @@ class FakeClient extends EventEmitter implements BridgeSideClient {
   async get(path: string): Promise<WingGetResult | WingBranchResult> {
     this.reads.push(path);
     const result = this.answer(path);
-    if (result instanceof Error) throw result;
+    if (result instanceof Error) {
+      throw result;
+    }
     return result;
   }
   subscribe(): WingSubscriptionHandle {
-    if (this.failSubscribe) throw new Error("no socket");
+    if (this.failSubscribe) {
+      throw new Error("no socket");
+    }
     const subscription = new FakeSubscription();
     this.subscriptions.push(subscription);
     return subscription;
@@ -46,12 +50,24 @@ const leaf = (path: string, value: number | string): WingGetResult => ({ path, k
 
 /** Channel 1 patched from A:7 (no alt), FX3 inserted pre on bus 2. */
 const patched = (path: string): WingGetResult | Error => {
-  if (path.endsWith("/in/conn/grp")) return leaf(path, "A");
-  if (path.endsWith("/in/conn/in")) return leaf(path, 7);
-  if (path.endsWith("/in/conn/altgrp")) return leaf(path, "OFF");
-  if (path.endsWith("/in/conn/altin")) return leaf(path, 1);
-  if (path === "/bus/2/preins/ins") return leaf(path, "FX3");
-  if (path === "/bus/2/postins/ins") return leaf(path, "NONE");
+  if (path.endsWith("/in/conn/grp")) {
+    return leaf(path, "A");
+  }
+  if (path.endsWith("/in/conn/in")) {
+    return leaf(path, 7);
+  }
+  if (path.endsWith("/in/conn/altgrp")) {
+    return leaf(path, "OFF");
+  }
+  if (path.endsWith("/in/conn/altin")) {
+    return leaf(path, 1);
+  }
+  if (path === "/bus/2/preins/ins") {
+    return leaf(path, "FX3");
+  }
+  if (path === "/bus/2/postins/ins") {
+    return leaf(path, "NONE");
+  }
   return new Error(`unexpected read ${path}`);
 };
 
@@ -82,7 +98,9 @@ class FakeHost implements BridgeSideHost {
   }
   rulesChanged(): void {
     this.rebuilds += 1;
-    if (this.settings) this.side?.rebuild(this.settings);
+    if (this.settings) {
+      this.side?.rebuild(this.settings);
+    }
   }
   noteError(message: string): void {
     this.errors.push(message);
@@ -126,7 +144,9 @@ describe("BridgeConsoleSide", () => {
 
   it("reads console A's patches from the state cache first, never console B's", async () => {
     const cache = new WingStateCache();
-    for (const [leafName, value] of [["grp", "A"], ["in", 7], ["altgrp", "OFF"], ["altin", 1]] as const) cache.applyChange({ path: `/ch/1/in/conn/${leafName}`, value });
+    for (const [leafName, value] of [["grp", "A"], ["in", 7], ["altgrp", "OFF"], ["altin", 1]] as const) {
+      cache.applyChange({ path: `/ch/1/in/conn/${leafName}`, value });
+    }
     const hostA = new FakeHost();
     const a = sideOf("A", hostA, cache);
     const clientA = new FakeClient(patched);

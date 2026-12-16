@@ -17,10 +17,14 @@ let leaveConfirmed = false;
  */
 export function markUnsaved(what: string): () => void {
   const id = Symbol(what);
-  if (pending.size === 0) page.addEventListener?.("beforeunload", warnBeforeUnload);
+  if (pending.size === 0) {
+    page.addEventListener?.("beforeunload", warnBeforeUnload);
+  }
   pending.set(id, what);
   return () => {
-    if (pending.delete(id) && pending.size === 0) page.removeEventListener?.("beforeunload", warnBeforeUnload);
+    if (pending.delete(id) && pending.size === 0) {
+      page.removeEventListener?.("beforeunload", warnBeforeUnload);
+    }
   };
 }
 
@@ -49,14 +53,18 @@ export function leavingConfirmed(): boolean {
 
 /** For tests: back to nothing unsaved, nothing confirmed. */
 export function resetUnsaved(): void {
-  if (pending.size > 0) page.removeEventListener?.("beforeunload", warnBeforeUnload);
+  if (pending.size > 0) {
+    page.removeEventListener?.("beforeunload", warnBeforeUnload);
+  }
   pending.clear();
   leaveConfirmed = false;
 }
 
 /** A beforeunload handler: asks (the browser's own prompt) unless leaving was confirmed in the app. */
 export function warnBeforeUnload(event: { preventDefault(): void }): void {
-  if (!leaveConfirmed) event.preventDefault();
+  if (!leaveConfirmed) {
+    event.preventDefault();
+  }
 }
 
 /**
@@ -65,7 +73,9 @@ export function warnBeforeUnload(event: { preventDefault(): void }): void {
  */
 export function useUnsavedWarning(dirty: boolean, what: string): void {
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty) {
+      return;
+    }
     return markUnsaved(what);
   }, [dirty, what]);
 }

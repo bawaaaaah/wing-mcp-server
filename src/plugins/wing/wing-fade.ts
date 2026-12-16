@@ -119,7 +119,9 @@ export async function startFade(ctx: WingPluginContext, opts: FadeOptions): Prom
 
   const stop = (): void => {
     clearInterval(timer);
-    if (activeFades.get(fadeId)?.cancel === stop) activeFades.delete(fadeId);
+    if (activeFades.get(fadeId)?.cancel === stop) {
+      activeFades.delete(fadeId);
+    }
   };
   const timer = setInterval(() => {
     step++;
@@ -135,7 +137,9 @@ export async function startFade(ctx: WingPluginContext, opts: FadeOptions): Prom
     // message. A failed send (the client was closed or replaced mid-fade) ends the fade on the spot,
     // once, instead of becoming an unhandled rejection every 50 ms for the rest of the ramp.
     ctx.client.set(path, value, { type: "f" }).catch((err: unknown) => {
-      if (activeFades.get(fadeId)?.cancel !== stop) return;
+      if (activeFades.get(fadeId)?.cancel !== stop) {
+        return;
+      }
       stop();
       console.error(`[wing-fade] fade on ${path} stopped: a step could not be sent:`, err);
     });
@@ -153,7 +157,9 @@ export async function startFade(ctx: WingPluginContext, opts: FadeOptions): Prom
  */
 export function cancelFade(path: string): boolean {
   const existing = activeFades.get(fadeKey(path));
-  if (!existing) return false;
+  if (!existing) {
+    return false;
+  }
   existing.cancel();
   return true;
 }

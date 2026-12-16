@@ -117,7 +117,9 @@ export function registerMicCalibrationTools(server: McpServer, ctx: WingPluginCo
     ({ name }) =>
       wrapWingTool(async () => {
         const deleted = await ctx.micCalibrationStore.delete(name);
-        if (!deleted) throw new WingValueError(`No saved mic named "${name}".`);
+        if (!deleted) {
+          throw new WingValueError(`No saved mic named "${name}".`);
+        }
         return { content: [textResult(`Deleted mic "${name}".`)], structuredContent: { name, deleted } };
       }),
   );

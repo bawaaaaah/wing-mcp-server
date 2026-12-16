@@ -87,7 +87,9 @@ describe("show mode gate registry", () => {
   it("holds the sync gate, then the bridge routing gate, frozen", () => {
     expect(CONFIG_GATES.map((gate) => gate.id)).to.deep.equal(["sync", "bridge-routing"]);
     expect(Object.isFrozen(CONFIG_GATES)).to.equal(true);
-    for (const gate of CONFIG_GATES) expect(Object.isFrozen(gate), gate.id).to.equal(true);
+    for (const gate of CONFIG_GATES) {
+      expect(Object.isFrozen(gate), gate.id).to.equal(true);
+    }
   });
 
   it("each gate reads console A's address and its own sections (inputs, by value): a setting it does not read leaves them as they are", () => {
@@ -182,7 +184,9 @@ describe("show mode gate registry", () => {
         "clearance",
         1,
       ];
-      for (const value of lookAlikes) expect(isShowModeClearance(value), String(value)).to.equal(false);
+      for (const value of lookAlikes) {
+        expect(isShowModeClearance(value), String(value)).to.equal(false);
+      }
     });
   });
 

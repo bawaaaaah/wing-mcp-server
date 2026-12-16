@@ -63,7 +63,9 @@ export const SecurityConfigSchema = z.object({
 export type SecurityConfig = z.infer<typeof SecurityConfigSchema>;
 
 function splitList(value: string | undefined): string[] | undefined {
-  if (!value) return undefined;
+  if (!value) {
+    return undefined;
+  }
   const items = value
     .split(",")
     .map((item) => item.trim())
@@ -116,7 +118,9 @@ export function resolveSecurityConfig(configStore: ConfigStore): SecurityConfig 
   const persisted = configStore.getServerSecurity();
   if (persisted !== undefined) {
     const parsed = SecurityConfigSchema.safeParse(persisted);
-    if (parsed.success) return parsed.data;
+    if (parsed.success) {
+      return parsed.data;
+    }
     console.error("Ignoring the persisted server.security block, which failed validation:", parsed.error.message);
   }
   return fromEnv() ?? {};
@@ -125,9 +129,17 @@ export function resolveSecurityConfig(configStore: ConfigStore): SecurityConfig 
 /** One line for the startup banner, so what is and is not switched on is never a guess. */
 export function describeSecurityConfig(config: SecurityConfig): string {
   const active: string[] = [];
-  if (config.allowedOrigins?.length || config.allowedHosts?.length) active.push("origin checks");
-  if (config.rateLimit) active.push(`rate limit ${config.rateLimit.max}/${Math.round(config.rateLimit.windowMs / 1000)}s`);
-  if (config.bindHost) active.push(`bound to ${config.bindHost}`);
-  if (config.quietToken === false) active.push("token PRINTED in the banner (quietToken: false)");
+  if (config.allowedOrigins?.length || config.allowedHosts?.length) {
+    active.push("origin checks");
+  }
+  if (config.rateLimit) {
+    active.push(`rate limit ${config.rateLimit.max}/${Math.round(config.rateLimit.windowMs / 1000)}s`);
+  }
+  if (config.bindHost) {
+    active.push(`bound to ${config.bindHost}`);
+  }
+  if (config.quietToken === false) {
+    active.push("token PRINTED in the banner (quietToken: false)");
+  }
   return active.length > 0 ? active.join(", ") : "none (see docs/configuration.md)";
 }

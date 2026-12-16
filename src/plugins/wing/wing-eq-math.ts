@@ -32,10 +32,14 @@ export class RtaAverager {
   count = 0;
 
   add(bandsDb: readonly number[]): void {
-    if (bandsDb.length !== RTA_BAND_COUNT) return;
+    if (bandsDb.length !== RTA_BAND_COUNT) {
+      return;
+    }
     for (let i = 0; i < RTA_BAND_COUNT; i++) {
       const db = bandsDb[i];
-      if (Number.isFinite(db)) this.sums[i] += dbToPower(db);
+      if (Number.isFinite(db)) {
+        this.sums[i] += dbToPower(db);
+      }
     }
     this.count++;
   }
@@ -75,11 +79,17 @@ export interface CurvePoint {
 
 /** Linear-in-log-frequency interpolation, holding the end values flat beyond the first/last point. */
 export function interpolateCurveDb(points: readonly CurvePoint[], hz: number): number {
-  if (points.length === 0) return 0;
+  if (points.length === 0) {
+    return 0;
+  }
   const sorted = [...points].sort((a, b) => a.hz - b.hz);
-  if (hz <= sorted[0].hz) return sorted[0].db;
+  if (hz <= sorted[0].hz) {
+    return sorted[0].db;
+  }
   const last = sorted[sorted.length - 1];
-  if (hz >= last.hz) return last.db;
+  if (hz >= last.hz) {
+    return last.db;
+  }
   for (let i = 1; i < sorted.length; i++) {
     const a = sorted[i - 1];
     const b = sorted[i];
@@ -94,7 +104,9 @@ export function interpolateCurveDb(points: readonly CurvePoint[], hz: number): n
 /** [1/4 1/2 1/4] smoothing across neighbouring bands; NaN bands stay NaN and are skipped as neighbours. */
 export function smoothBands(values: readonly number[]): number[] {
   return values.map((v, i) => {
-    if (!Number.isFinite(v)) return NaN;
+    if (!Number.isFinite(v)) {
+      return NaN;
+    }
     let sum = v * 0.5;
     let weight = 0.5;
     for (const j of [i - 1, i + 1]) {
@@ -121,7 +133,9 @@ function biquadDb(hz: number, b0: number, b1: number, b2: number, a0: number, a1
 
 /** Magnitude response in dB of an RBJ-cookbook peaking EQ at `hz`. */
 export function peakingResponseDb(hz: number, centerHz: number, gainDb: number, q: number): number {
-  if (gainDb === 0) return 0;
+  if (gainDb === 0) {
+    return 0;
+  }
   const a = 10 ** (gainDb / 40);
   const w0 = (2 * Math.PI * centerHz) / SAMPLE_RATE_HZ;
   const alpha = Math.sin(w0) / (2 * q);
@@ -133,7 +147,9 @@ export type ShelfSide = "low" | "high";
 
 /** RBJ-cookbook shelf. Verified on hardware: the WING's SHV bands reach half their gain at the set frequency. */
 export function shelfResponseDb(hz: number, side: ShelfSide, cornerHz: number, gainDb: number, q: number): number {
-  if (gainDb === 0) return 0;
+  if (gainDb === 0) {
+    return 0;
+  }
   const a = 10 ** (gainDb / 40);
   const w0 = (2 * Math.PI * cornerHz) / SAMPLE_RATE_HZ;
   const cosW0 = Math.cos(w0);
@@ -219,8 +235,12 @@ export interface NativeEqShape {
 
 export function nativeEqResponseDb(shape: NativeEqShape, hz: number): number {
   let db = shape.bells.reduce((sum, b) => sum + peakingResponseDb(hz, b.f, b.g, b.q), 0);
-  if (shape.lowShelf) db += shelfResponseDb(hz, "low", shape.lowShelf.f, shape.lowShelf.g, shape.lowShelf.q);
-  if (shape.highShelf) db += shelfResponseDb(hz, "high", shape.highShelf.f, shape.highShelf.g, shape.highShelf.q);
+  if (shape.lowShelf) {
+    db += shelfResponseDb(hz, "low", shape.lowShelf.f, shape.lowShelf.g, shape.lowShelf.q);
+  }
+  if (shape.highShelf) {
+    db += shelfResponseDb(hz, "high", shape.highShelf.f, shape.highShelf.g, shape.highShelf.q);
+  }
   return db;
 }
 
@@ -265,22 +285,32 @@ export function fitNativeEq(freqsHz: readonly number[], desiredDb: readonly numb
   const bestShelf = (side: ShelfSide): { band: PeqBand; next: number[] } | null => {
     let best: { band: PeqBand; next: number[]; err: number } | null = null;
     for (const fc of freqsHz) {
-      if (side === "low" ? fc > LOW_SHELF_MAX_HZ : fc < HIGH_SHELF_MIN_HZ) continue;
+      if (side === "low" ? fc > LOW_SHELF_MAX_HZ : fc < HIGH_SHELF_MIN_HZ) {
+        continue;
+      }
       let num = 0;
       let den = 0;
       residual.forEach((r, i) => {
-        if (!Number.isFinite(r)) return;
+        if (!Number.isFinite(r)) {
+          return;
+        }
         const unit = shelfResponseDb(freqsHz[i], side, fc, 6, FIT_SHELF_Q) / 6;
         num += r * unit;
         den += unit * unit;
       });
-      if (den === 0) continue;
+      if (den === 0) {
+        continue;
+      }
       const g = clampG(num / den);
-      if (Math.abs(g) < opts.minGainDb) continue;
+      if (Math.abs(g) < opts.minGainDb) {
+        continue;
+      }
       const band = { f: clampF(fc), g, q: FIT_SHELF_Q };
       const next = without((hz) => shelfResponseDb(hz, side, band.f, band.g, band.q));
       const err = sse(next);
-      if (!best || err < best.err) best = { band, next, err };
+      if (!best || err < best.err) {
+        best = { band, next, err };
+      }
     }
     return best;
   };
@@ -288,16 +318,24 @@ export function fitNativeEq(freqsHz: readonly number[], desiredDb: readonly numb
   const bestBell = (): { band: PeqBand; next: number[] } | null => {
     let peakIdx = -1;
     residual.forEach((r, i) => {
-      if (Number.isFinite(r) && (peakIdx < 0 || Math.abs(r) > Math.abs(residual[peakIdx]))) peakIdx = i;
+      if (Number.isFinite(r) && (peakIdx < 0 || Math.abs(r) > Math.abs(residual[peakIdx]))) {
+        peakIdx = i;
+      }
     });
-    if (peakIdx < 0) return null;
+    if (peakIdx < 0) {
+      return null;
+    }
     const peak = residual[peakIdx];
     const inRun = (i: number) =>
       i >= 0 && i < residual.length && Number.isFinite(residual[i]) && Math.sign(residual[i]) === Math.sign(peak) && Math.abs(residual[i]) >= Math.abs(peak) / 2;
     let lo = peakIdx;
     let hi = peakIdx;
-    while (inRun(lo - 1)) lo--;
-    while (inRun(hi + 1)) hi++;
+    while (inRun(lo - 1)) {
+      lo--;
+    }
+    while (inRun(hi + 1)) {
+      hi++;
+    }
     const band: PeqBand = {
       f: clampF(freqsHz[peakIdx]),
       g: clampG(peak),
@@ -309,25 +347,37 @@ export function fitNativeEq(freqsHz: readonly number[], desiredDb: readonly numb
   const totalSlots = opts.bellCount + (opts.lowBand ? 1 : 0) + (opts.highBand ? 1 : 0);
   for (;;) {
     const largest = residual.reduce((m, r) => (Number.isFinite(r) ? Math.max(m, Math.abs(r)) : m), 0);
-    if (largest < opts.minGainDb) break;
+    if (largest < opts.minGainDb) {
+      break;
+    }
     const slotsLeft = totalSlots - shape.bells.length - (shape.lowShelf ? 1 : 0) - (shape.highShelf ? 1 : 0);
-    if (slotsLeft <= 0) break;
+    if (slotsLeft <= 0) {
+      break;
+    }
     const current = sse(residual);
     const options: { gain: number; commit: () => void }[] = [];
     if (opts.lowBand && !shape.lowShelf) {
       const c = bestShelf("low");
-      if (c) options.push({ gain: current - sse(c.next), commit: () => ((shape.lowShelf = c.band), (residual = c.next)) });
+      if (c) {
+        options.push({ gain: current - sse(c.next), commit: () => ((shape.lowShelf = c.band), (residual = c.next)) });
+      }
     }
     if (opts.highBand && !shape.highShelf) {
       const c = bestShelf("high");
-      if (c) options.push({ gain: current - sse(c.next), commit: () => ((shape.highShelf = c.band), (residual = c.next)) });
+      if (c) {
+        options.push({ gain: current - sse(c.next), commit: () => ((shape.highShelf = c.band), (residual = c.next)) });
+      }
     }
     {
       const c = bestBell();
-      if (c) options.push({ gain: current - sse(c.next), commit: () => (shape.bells.push(c.band), (residual = c.next)) });
+      if (c) {
+        options.push({ gain: current - sse(c.next), commit: () => (shape.bells.push(c.band), (residual = c.next)) });
+      }
     }
     const best = options.sort((a, b) => b.gain - a.gain)[0];
-    if (!best || best.gain < opts.minGainDb * opts.minGainDb) break;
+    if (!best || best.gain < opts.minGainDb * opts.minGainDb) {
+      break;
+    }
     best.commit();
   }
   return shape;

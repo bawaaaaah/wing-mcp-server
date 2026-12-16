@@ -26,7 +26,9 @@ describe("WING_* environment fallback", () => {
   let plugin: WingPlugin | null = null;
 
   beforeEach(() => {
-    for (const key of KEYS) saved[key] = process.env[key];
+    for (const key of KEYS) {
+      saved[key] = process.env[key];
+    }
     errors = [];
     originalError = console.error;
     console.error = (...args: unknown[]) => void errors.push(args.map(String).join(" "));
@@ -37,8 +39,11 @@ describe("WING_* environment fallback", () => {
     plugin = null;
     console.error = originalError;
     for (const key of KEYS) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
+      if (saved[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = saved[key];
+      }
     }
   });
 
@@ -150,8 +155,11 @@ describe("console A's host format", () => {
       expect(envWingHost()).to.equal("wing-a.lan");
     } finally {
       console.error = error;
-      if (saved === undefined) delete process.env.WING_HOST;
-      else process.env.WING_HOST = saved;
+      if (saved === undefined) {
+        delete process.env.WING_HOST;
+      } else {
+        process.env.WING_HOST = saved;
+      }
     }
   });
 });

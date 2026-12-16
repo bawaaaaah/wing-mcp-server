@@ -50,7 +50,9 @@ export async function resolveAuthToken(configStore: ConfigStore): Promise<string
   }
 
   if (fromEnv) {
-    if (fromEnv.length < MIN_AUTH_TOKEN_LENGTH) throw new WeakAuthTokenError(fromEnv.length);
+    if (fromEnv.length < MIN_AUTH_TOKEN_LENGTH) {
+      throw new WeakAuthTokenError(fromEnv.length);
+    }
     await configStore.setServerAuthToken(fromEnv);
     return fromEnv;
   }
@@ -68,7 +70,9 @@ export async function resolveAuthToken(configStore: ConfigStore): Promise<string
 // generated auth token, which need to stay stable.
 export async function resolvePublicUrl(configStore: ConfigStore, port: number): Promise<URL> {
   const existing = configStore.getServerPublicUrl();
-  if (existing) return new URL(existing);
+  if (existing) {
+    return new URL(existing);
+  }
 
   const fromEnv = process.env.PUBLIC_URL;
   if (fromEnv) {
@@ -103,10 +107,14 @@ export interface AuthMiddleware {
 // middleware below and the OAuth provider (core/oauth.ts), which hands out this same token as its
 // access_token — the two are just two different ways of presenting the same secret.
 export function tokensMatch(candidate: string | undefined, token: string): boolean {
-  if (!candidate) return false;
+  if (!candidate) {
+    return false;
+  }
   const candidateBuffer = Buffer.from(candidate, "utf8");
   const tokenBuffer = Buffer.from(token, "utf8");
-  if (candidateBuffer.length !== tokenBuffer.length) return false;
+  if (candidateBuffer.length !== tokenBuffer.length) {
+    return false;
+  }
   return crypto.timingSafeEqual(candidateBuffer, tokenBuffer);
 }
 
@@ -143,7 +151,9 @@ class StreamTicketStore {
   private sweep(): void {
     const now = Date.now();
     for (const [ticket, entry] of this.tickets) {
-      if (now > entry.expiresAt) this.tickets.delete(ticket);
+      if (now > entry.expiresAt) {
+        this.tickets.delete(ticket);
+      }
     }
   }
 }
@@ -159,14 +169,22 @@ export function createAuthMiddleware(token: string, middlewareOpts: AuthMiddlewa
 
   function bearerOf(req: Pick<Request, "headers">): string | undefined {
     const header = req.headers.authorization;
-    if (!header || !header.startsWith("Bearer ")) return undefined;
+    if (!header || !header.startsWith("Bearer ")) {
+      return undefined;
+    }
     return header.slice("Bearer ".length);
   }
 
   function credentialKind(candidate: string | undefined): AuthKind | undefined {
-    if (!candidate) return undefined;
-    if (tokensMatch(candidate, token)) return "static";
-    if (middlewareOpts.isValidSessionToken?.(candidate)) return "session";
+    if (!candidate) {
+      return undefined;
+    }
+    if (tokensMatch(candidate, token)) {
+      return "static";
+    }
+    if (middlewareOpts.isValidSessionToken?.(candidate)) {
+      return "session";
+    }
     return undefined;
   }
 

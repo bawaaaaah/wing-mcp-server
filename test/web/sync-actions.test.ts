@@ -44,7 +44,9 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reje
 
 /** Lets every pending promise callback run. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 5; i++) await Promise.resolve();
+  for (let i = 0; i < 5; i++) {
+    await Promise.resolve();
+  }
 }
 
 describe("Sync tab actions: the Save sends the settings without `enabled`", () => {
@@ -203,7 +205,9 @@ describe("Sync tab actions: the OFF button (turnOff) sends { enabled: false } al
     const result = sendSyncOff({
       send: async (request) => {
         sent.push(request);
-        if (opts.answered instanceof Error) throw opts.answered;
+        if (opts.answered instanceof Error) {
+          throw opts.answered;
+        }
         return { config: opts.answered };
       },
       shown: opts.shown ?? ON,
@@ -317,7 +321,9 @@ describe("Sync tab actions: what the ON and a failed OFF say", () => {
 
   it("errorCode: the body's `code` when it is a string, null otherwise", () => {
     expect(errorCode({ error: "x", code: "sync_off_not_saved" })).to.equal("sync_off_not_saved");
-    for (const body of [{ error: "x" }, { error: "x", code: 5 }, null, "text", undefined]) expect(errorCode(body), JSON.stringify(body)).to.equal(null);
+    for (const body of [{ error: "x" }, { error: "x", code: 5 }, null, "text", undefined]) {
+      expect(errorCode(body), JSON.stringify(body)).to.equal(null);
+    }
     expect(new ApiError("x", 500).code).to.equal(null);
   });
 });

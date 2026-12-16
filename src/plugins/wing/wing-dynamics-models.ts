@@ -21,7 +21,9 @@ const BIDIRECTIONAL_MODEL_PREFIXES = ["DEQ"];
  * legitimately boost as well as cut — see BIDIRECTIONAL_MODEL_PREFIXES above. Unknown/undefined
  * models default to cut-only, matching every model verified against real hardware except Dynamic EQ. */
 export function isBidirectionalDynModel(mdl: string | number | undefined): boolean {
-  if (mdl === undefined) return false;
+  if (mdl === undefined) {
+    return false;
+  }
   const upper = String(mdl).toUpperCase();
   return BIDIRECTIONAL_MODEL_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
@@ -78,10 +80,14 @@ const INPUT_GAIN_CONTROL_KEYS = ["peak", "gr", "comp", "in", "ingain"] as const;
  */
 export function resolveCompressionControl(describeKeys: readonly string[]): CompressionControl | null {
   for (const key of THRESHOLD_CONTROL_KEYS) {
-    if (describeKeys.includes(key)) return { kind: "threshold", key, initialPolarity: 1 };
+    if (describeKeys.includes(key)) {
+      return { kind: "threshold", key, initialPolarity: 1 };
+    }
   }
   for (const key of INPUT_GAIN_CONTROL_KEYS) {
-    if (describeKeys.includes(key)) return { kind: "input-gain", key, initialPolarity: -1 };
+    if (describeKeys.includes(key)) {
+      return { kind: "input-gain", key, initialPolarity: -1 };
+    }
   }
   return null;
 }

@@ -106,7 +106,9 @@ async function confirmAndSend(
   confirm: AskConfirm,
   opts: { ask?: ConfirmOptions; showMode: boolean; apps: number; send: (confirmed: boolean) => Promise<unknown>; reset: () => void },
 ): Promise<boolean> {
-  if (opts.ask && !(await confirm(opts.ask))) return false;
+  if (opts.ask && !(await confirm(opts.ask))) {
+    return false;
+  }
   const outcome = await sendWithShowModeConfirm({
     confirmed: opts.ask !== undefined && opts.showMode,
     send: opts.send,
@@ -213,15 +215,23 @@ export function WingBridgeTab(): JSX.Element {
         confirmLabel: "Discard and open",
         danger: true,
       });
-      if (!ok) return;
+      if (!ok) {
+        return;
+      }
     }
     dirtyRef.current = false;
     setDraft({ profile, isNew, ...(from ? { from } : {}), key: ++counter.current });
   }
 
-  if (status.isLoading) return <p>Loading bridge...</p>;
-  if (status.isError) return <p className="error">{(status.error as Error).message}</p>;
-  if (!status.data) return <></>;
+  if (status.isLoading) {
+    return <p>Loading bridge...</p>;
+  }
+  if (status.isError) {
+    return <p className="error">{(status.error as Error).message}</p>;
+  }
+  if (!status.data) {
+    return <></>;
+  }
 
   return (
     <div className="bridge-tab">
@@ -248,7 +258,9 @@ export function WingBridgeTab(): JSX.Element {
 function RoutingBanner({ status }: { status: BridgeStatus }) {
   const problems = status.enabled ? routingProblems(status) : [];
   const warnings = status.warnings;
-  if (problems.length === 0 && warnings.length === 0) return null;
+  if (problems.length === 0 && warnings.length === 0) {
+    return null;
+  }
   return (
     <>
       {problems.length > 0 && (
@@ -344,15 +356,21 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
             aria-disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.osc?.port}
             onClick={() => {
               const oscPort = parsePort(port);
-              if (configure.isPending || oscPort === undefined || oscPort === status.osc?.port) return;
+              if (configure.isPending || oscPort === undefined || oscPort === status.osc?.port) {
+                return;
+              }
               const send = (confirmed: boolean) => configure.mutateAsync({ oscPort, ...(confirmed ? { confirm: true } : {}) });
               // Only a listening bridge has apps to drop.
-              if (!status.enabled) configure.mutate({ oscPort });
-              // Checked first: a port the server refuses is said before the operator is asked to drop the apps.
-              else
+              if (!status.enabled) {
+                configure.mutate({ oscPort });
+              } else {
+                // Checked first: a port the server refuses is said before the operator is asked to drop the apps.
                 void passesCheck(configure, { oscPort }).then((ok) => {
-                  if (ok) void sendDisconnecting(confirm, status, showMode, { kind: "oscPort", from: status.osc?.port ?? 2223, to: oscPort }, send, configure.reset);
+                  if (ok) {
+                    void sendDisconnecting(confirm, status, showMode, { kind: "oscPort", from: status.osc?.port ?? 2223, to: oscPort }, send, configure.reset);
+                  }
                 });
+              }
             }}
           >
             Apply port
@@ -422,7 +440,11 @@ function portErrors(
     osc: field("osc"),
     native: field("native"),
     clear: () => {
-      for (const m of mutations) if (m.isError && portRefusal(m.error, m.variables)) m.reset();
+      for (const m of mutations) {
+        if (m.isError && portRefusal(m.error, m.variables)) {
+          m.reset();
+        }
+      }
     },
   };
 }
@@ -442,7 +464,9 @@ export async function passesCheck(configure: ReturnType<typeof useConfigureBridg
 
 /** A port typed in a field, or undefined when it is not one (empty, 0, a fraction, over 65535). */
 export function parsePort(text: string): number | undefined {
-  if (!/^\s*\d+\s*$/.test(text)) return undefined;
+  if (!/^\s*\d+\s*$/.test(text)) {
+    return undefined;
+  }
   const port = Number(text);
   return port >= 1 && port <= 65535 ? port : undefined;
 }
@@ -624,10 +648,18 @@ function TablesSection({ status }: { status: BridgeStatus }) {
 /** The small pieces after a console's state, in order: its detail, the other fault, the last OSC answer, a past failure. */
 function statusExtras(state: ConsoleState, oscLastAnswerAt: number | null): { text: string; error: boolean }[] {
   const extras: { text: string; error: boolean }[] = [];
-  if (state.detail) extras.push({ text: state.detail, error: state.kind === "unreachable" });
-  if (state.also) extras.push({ text: state.also, error: true });
-  if ((state.kind === "unreachable" || state.also) && oscLastAnswerAt !== null) extras.push({ text: `last OSC answer ${time(oscLastAnswerAt)}`, error: false });
-  if (state.note) extras.push({ text: state.note, error: false });
+  if (state.detail) {
+    extras.push({ text: state.detail, error: state.kind === "unreachable" });
+  }
+  if (state.also) {
+    extras.push({ text: state.also, error: true });
+  }
+  if ((state.kind === "unreachable" || state.also) && oscLastAnswerAt !== null) {
+    extras.push({ text: `last OSC answer ${time(oscLastAnswerAt)}`, error: false });
+  }
+  if (state.note) {
+    extras.push({ text: state.note, error: false });
+  }
   return extras;
 }
 
@@ -719,7 +751,9 @@ function NativeAppsSection({
             aria-disabled={configure.isPending || parsePort(port) === undefined || parsePort(port) === status.native.port}
             onClick={() => {
               const nativePort = parsePort(port);
-              if (configure.isPending || nativePort === undefined || nativePort === status.native.port) return;
+              if (configure.isPending || nativePort === undefined || nativePort === status.native.port) {
+                return;
+              }
               if (!status.enabled || !status.native.enabled) {
                 configure.mutate({ nativePort }, { onSuccess: () => setEditedPort(null) });
                 return;
@@ -727,9 +761,13 @@ function NativeAppsSection({
               const send = (confirmed: boolean) => configure.mutateAsync({ nativePort, ...(confirmed ? { confirm: true } : {}) });
               // Checked first (this server's own web port, say): refused before the operator is asked to drop the apps.
               void passesCheck(configure, { nativePort }).then((ok) => {
-                if (!ok) return;
+                if (!ok) {
+                  return;
+                }
                 void sendDisconnecting(confirm, status, showMode, { kind: "nativePort", from: status.native.port, to: nativePort }, send, configure.reset).then((saved) => {
-                  if (saved) setEditedPort(null);
+                  if (saved) {
+                    setEditedPort(null);
+                  }
                 });
               });
             }}
@@ -906,7 +944,9 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
               confirmLabel: "Clear all",
               danger: true,
             });
-            if (ok) setSafes.mutate({ mode: "replace" });
+            if (ok) {
+              setSafes.mutate({ mode: "replace" });
+            }
           })()}
         >
           Clear all
@@ -965,7 +1005,9 @@ function slug(text: string): string {
 /** A slug from the name that no existing profile has. */
 function uniqueId(name: string, existing: readonly BridgeProfile[]): string {
   let id = slug(name);
-  for (let n = 2; existing.some((p) => p.id === id); n++) id = `${slug(name)}-${n}`;
+  for (let n = 2; existing.some((p) => p.id === id); n++) {
+    id = `${slug(name)}-${n}`;
+  }
   return id;
 }
 
@@ -995,7 +1037,9 @@ function listText(safes: BridgeSafes): string {
 }
 
 function rightsText(profile: BridgeProfile): string {
-  if (profile.mode === "safes") return `extra safes: ${listText(profile.safes) || "none"}`;
+  if (profile.mode === "safes") {
+    return `extra safes: ${listText(profile.safes) || "none"}`;
+  }
   const reach = profile.scope === "mix" ? "mix: the bus itself, levels/pan of its sends" : "everything";
   return `only ${listText(profile.allow) || "nothing"} — ${reach}${profile.applyGlobal ? "" : " (global safes ignored)"}`;
 }
@@ -1253,7 +1297,9 @@ function ProfileEditor({
       return { ...prev, [kind]: list };
     });
   const snapshot = useRef<string>("");
-  if (snapshot.current === "") snapshot.current = JSON.stringify([profile, strips]);
+  if (snapshot.current === "") {
+    snapshot.current = JSON.stringify([profile, strips]);
+  }
   useEffect(() => {
     dirtyRef.current = JSON.stringify([profile, strips]) !== snapshot.current;
   }, [profile, strips, dirtyRef]);
@@ -1263,7 +1309,9 @@ function ProfileEditor({
 
   // A server refusal appears next to the Save button; bring it into view (iPad portrait puts it below the fold).
   useEffect(() => {
-    if (save.isError) errorRef.current?.focus();
+    if (save.isError) {
+      errorRef.current?.focus();
+    }
   }, [save.isError, save.error]);
 
   function submit() {
@@ -1300,7 +1348,9 @@ function ProfileEditor({
       send: (confirmed) => save.mutateAsync(confirmed ? { ...next, confirm: true } : next),
       reset: save.reset,
     }).then((saved) => {
-      if (saved) onDone();
+      if (saved) {
+        onDone();
+      }
     });
   }
 

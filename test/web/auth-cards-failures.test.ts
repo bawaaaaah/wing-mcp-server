@@ -20,11 +20,16 @@ const client = (clientId: string, clientName: string | null) => ({
 function browserGlobals(values: Record<string, unknown>): () => void {
   const host = globalThis as Record<string, unknown>;
   const saved = Object.keys(values).map((key) => [key, Object.getOwnPropertyDescriptor(host, key)] as const);
-  for (const [key, value] of Object.entries(values)) Object.defineProperty(host, key, { value, configurable: true, writable: true });
+  for (const [key, value] of Object.entries(values)) {
+    Object.defineProperty(host, key, { value, configurable: true, writable: true });
+  }
   return () => {
     for (const [key, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(host, key, descriptor);
-      else delete host[key];
+      if (descriptor) {
+        Object.defineProperty(host, key, descriptor);
+      } else {
+        delete host[key];
+      }
     }
   };
 }
@@ -46,8 +51,12 @@ describe("OAuth clients and passkeys: failures say what failed", function () {
     const card = await mountPage(OAuthClientsCard, {}, {
       seed: [[["oauth-clients"], { clients }]],
       answer: (path, init) => {
-        if (init.method === "DELETE") return { status: 500, body: { error: "Internal Server Error" } };
-        if (path === "/api/auth/oauth-clients") return { clients };
+        if (init.method === "DELETE") {
+          return { status: 500, body: { error: "Internal Server Error" } };
+        }
+        if (path === "/api/auth/oauth-clients") {
+          return { clients };
+        }
         return undefined;
       },
     });
@@ -87,8 +96,12 @@ describe("OAuth clients and passkeys: failures say what failed", function () {
     const card = await mountPage(PasskeysCard, {}, {
       seed: [[["passkeys"], { passkeys }]],
       answer: (path, init) => {
-        if (init.method === "DELETE") return { status: 500, body: { error: "Internal Server Error" } };
-        if (path === "/api/auth/passkeys") return { passkeys };
+        if (init.method === "DELETE") {
+          return { status: 500, body: { error: "Internal Server Error" } };
+        }
+        if (path === "/api/auth/passkeys") {
+          return { passkeys };
+        }
         return undefined;
       },
     });

@@ -23,9 +23,15 @@ import { domainToASCII } from "node:url";
  */
 export function normalizePeerHost(raw: string): string {
   let host = raw.trim();
-  if (/^\[[^\]]*\]$/.test(host)) host = host.slice(1, -1);
-  if (host.endsWith(".") && net.isIP(host.slice(0, -1))) host = host.slice(0, -1);
-  if (/[^\x00-\x7f]/.test(host) && !/\s/.test(host)) host = domainToASCII(host) || host;
+  if (/^\[[^\]]*\]$/.test(host)) {
+    host = host.slice(1, -1);
+  }
+  if (host.endsWith(".") && net.isIP(host.slice(0, -1))) {
+    host = host.slice(0, -1);
+  }
+  if (/[^\x00-\x7f]/.test(host) && !/\s/.test(host)) {
+    host = domainToASCII(host) || host;
+  }
   return host;
 }
 
@@ -37,23 +43,34 @@ export function normalizePeerHost(raw: string): string {
  */
 function legacyIPv4(name: string): string | null {
   const parts = name.split(".");
-  if (parts.length > 4) return null;
+  if (parts.length > 4) {
+    return null;
+  }
   const values: number[] = [];
   for (const raw of parts) {
     // Leading zeros mean nothing to inet_aton ("0000000000000177" is octal 177, "0x0000007f" is 0x7f):
     // dropped first, so the length limit below reads the digits that count.
     const part = /^0x/i.test(raw) ? raw.replace(/^(0x)0+(?=[0-9a-f])/i, "$1") : raw.replace(/^0+(?=[0-7])/, "0");
     // At most 12 characters: any valid part fits (0x + 8 hex digits, 12 octal digits), and parseInt stays exact.
-    if (part.length > 12) return null;
+    if (part.length > 12) {
+      return null;
+    }
     let value: number;
-    if (/^0x[0-9a-f]+$/i.test(part)) value = parseInt(part.slice(2), 16);
-    else if (/^0[0-7]*$/.test(part)) value = parseInt(part, 8);
-    else if (/^[1-9][0-9]*$/.test(part)) value = parseInt(part, 10);
-    else return null;
+    if (/^0x[0-9a-f]+$/i.test(part)) {
+      value = parseInt(part.slice(2), 16);
+    } else if (/^0[0-7]*$/.test(part)) {
+      value = parseInt(part, 8);
+    } else if (/^[1-9][0-9]*$/.test(part)) {
+      value = parseInt(part, 10);
+    } else {
+      return null;
+    }
     values.push(value);
   }
   const last = values.pop() as number;
-  if (values.some((v) => v > 255) || last >= 256 ** (4 - values.length)) return null;
+  if (values.some((v) => v > 255) || last >= 256 ** (4 - values.length)) {
+    return null;
+  }
   const address = values.reduce((sum, v, i) => sum + v * 256 ** (3 - i), 0) + last;
   return [24, 16, 8, 0].map((shift) => Math.floor(address / 2 ** shift) % 256).join(".");
 }

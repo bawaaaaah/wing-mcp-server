@@ -27,7 +27,9 @@ export function sameSettings(a: WingSyncConfig | WingSyncSettings, b: WingSyncCo
  * (`saved`, or, not known yet, the settings the edits started from). `enabled` aside, as everywhere.
  */
 export function syncDraftPending(edits: WingSyncConfig | null, saved: WingSyncConfig | null | undefined, editsFrom: WingSyncConfig | null): boolean {
-  if (edits === null) return false;
+  if (edits === null) {
+    return false;
+  }
   const base = saved ?? editsFrom;
   return base === null || !sameSettings(edits, base);
 }
@@ -53,7 +55,9 @@ function asSet(items: readonly unknown[]): string {
 
 /** Whether a setting holds the same value in both: the default scopes and the strips (each one's own scopes too) as sets. */
 function sameSetting(key: SettingKey, a: WingSyncConfig[SettingKey], b: WingSyncConfig[SettingKey]): boolean {
-  if (key === "scopes" && Array.isArray(a) && Array.isArray(b)) return asSet(a) === asSet(b);
+  if (key === "scopes" && Array.isArray(a) && Array.isArray(b)) {
+    return asSet(a) === asSet(b);
+  }
   if (key === "strips" && Array.isArray(a) && Array.isArray(b)) {
     const strip = (s: unknown): unknown => (s !== null && typeof s === "object" && "scopes" in s && Array.isArray(s.scopes) ? { ...s, scopes: asSet(s.scopes) } : s);
     return asSet(a.map(strip)) === asSet(b.map(strip));
@@ -181,9 +185,15 @@ export async function sendSyncOff(io: {
   }
   const savedBySave = saving ? await saving : null;
   const { hasEdits, abandoned, failedSave } = io.after();
-  if (abandoned) return { ok: true, notice: "Your edits were not saved: live sync was turned off." };
-  if (savedBySave) return { ok: true, notice: "Live sync is off. Your changes were saved." };
-  if (failedSave) return { ok: true, notice: "Live sync is off. Your edits were not saved." };
+  if (abandoned) {
+    return { ok: true, notice: "Your edits were not saved: live sync was turned off." };
+  }
+  if (savedBySave) {
+    return { ok: true, notice: "Live sync is off. Your changes were saved." };
+  }
+  if (failedSave) {
+    return { ok: true, notice: "Live sync is off. Your edits were not saved." };
+  }
   if (offKeptServerSettings(io.shown, answered)) {
     return {
       ok: true,
@@ -232,6 +242,8 @@ export async function onBase(io: {
   afterFailedOff: boolean;
   refresh: () => Promise<WingSyncConfig | null>;
 }): Promise<WingSyncConfig> {
-  if (!io.afterFailedOff) return io.latest();
+  if (!io.afterFailedOff) {
+    return io.latest();
+  }
   return (await io.refresh()) ?? { ...io.latest(), enabled: false };
 }

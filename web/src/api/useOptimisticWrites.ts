@@ -29,8 +29,12 @@ export function useOptimisticWrites<V>(show: (value: V) => void, report: (messag
         const ticket = writes.sending(key);
         void writeOutcome(write).then((error) => {
           const back = writes.answered(key, ticket, error);
-          if (back) latest.current.show(back.value);
-          if (error !== undefined && (back || !ticket)) latest.current.report(`${what} — ${error}`);
+          if (back) {
+            latest.current.show(back.value);
+          }
+          if (error !== undefined && (back || !ticket)) {
+            latest.current.report(`${what} — ${error}`);
+          }
         });
       },
     }),

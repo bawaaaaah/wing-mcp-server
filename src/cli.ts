@@ -115,7 +115,9 @@ function main(): Promise<void> {
   const envFiles = values.env ?? [];
   if (envFiles.length > 0) {
     for (const file of envFiles) {
-      if (!fs.existsSync(file)) fail("env file not found: " + file);
+      if (!fs.existsSync(file)) {
+        fail("env file not found: " + file);
+      }
       process.loadEnvFile(file);
     }
   } else if (fs.existsSync(path.resolve(process.cwd(), ".env"))) {
@@ -128,8 +130,12 @@ function main(): Promise<void> {
     }
     process.env.PORT = values.port;
   }
-  if (values["wing-host"] !== undefined) process.env.WING_HOST = values["wing-host"];
-  if (values.config !== undefined) process.env.MCP_CONFIG_PATH = values.config;
+  if (values["wing-host"] !== undefined) {
+    process.env.WING_HOST = values["wing-host"];
+  }
+  if (values.config !== undefined) {
+    process.env.MCP_CONFIG_PATH = values.config;
+  }
   if (values["public-url"] !== undefined) {
     try {
       new URL(values["public-url"]);
@@ -140,11 +146,17 @@ function main(): Promise<void> {
   }
   // Only set when the flag is actually present, so an unset flag never clobbers a variable the
   // caller deliberately set in the environment.
-  if (values.stdio) process.env.MCP_STDIO_ENABLED = "1";
-  if (values["no-http"]) process.env.MCP_HTTP_ENABLED = "0";
+  if (values.stdio) {
+    process.env.MCP_STDIO_ENABLED = "1";
+  }
+  if (values["no-http"]) {
+    process.env.MCP_HTTP_ENABLED = "0";
+  }
 
   // After the --env files and flags above, so it reads the same config file the server would.
-  if (values["print-token"]) return printToken();
+  if (values["print-token"]) {
+    return printToken();
+  }
 
   return runServer();
 }

@@ -23,7 +23,9 @@ describe("show mode's question (Bridge and Sync tabs): a change refused with 403
       send: async (confirmed) => {
         sent.push(confirmed);
         const answer = opts.answers.shift();
-        if (answer) throw answer;
+        if (answer) {
+          throw answer;
+        }
       },
       refusalOf: (err) => (err instanceof Refused ? err.reasons : null),
       reset: () => void resets++,

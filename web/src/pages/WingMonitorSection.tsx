@@ -74,8 +74,12 @@ function SoloConfigCard() {
   const query = useSoloConfig();
   const [local, setLocal] = useState<Partial<WingSoloConfig>>({});
   const [error, setError] = useState<string | null>(null);
-  if (query.isError) return <ErrorCard title="Solo" error={query.error} />;
-  if (!query.data) return <LoadingCard title="Solo" />;
+  if (query.isError) {
+    return <ErrorCard title="Solo" error={query.error} />;
+  }
+  if (!query.data) {
+    return <LoadingCard title="Solo" />;
+  }
   const cfg = { ...query.data, ...local };
   const set = (patch: Partial<WingSoloConfig>) => {
     setLocal((prev) => ({ ...prev, ...patch }));
@@ -216,8 +220,12 @@ function MonitorBusCard({ bus, lists }: { bus: 1 | 2; lists: SourceLists | undef
   const [local, setLocal] = useState<WingMonitorBusPatch>({});
   const [error, setError] = useState<string | null>(null);
   const title = `Monitor ${bus === 1 ? "A" : "B"}`;
-  if (query.isError) return <ErrorCard title={title} error={query.error} />;
-  if (!query.data) return <LoadingCard title={title} />;
+  if (query.isError) {
+    return <ErrorCard title={title} error={query.error} />;
+  }
+  if (!query.data) {
+    return <LoadingCard title={title} />;
+  }
   const mon: WingMonitorBus = { ...query.data, ...local };
   const onLocal = (patch: WingMonitorBusPatch) => setLocal((prev) => ({ ...prev, ...patch }));
   const send = (patch: WingMonitorBusPatch) => {

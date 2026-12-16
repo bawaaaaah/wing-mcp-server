@@ -112,7 +112,9 @@ async function udpPortFree(port: number): Promise<boolean> {
     socket.once("error", () => resolve(false));
     socket.bind(port, "127.0.0.1", () => resolve(true));
   });
-  if (free) await new Promise<void>((resolve) => socket.close(() => resolve()));
+  if (free) {
+    await new Promise<void>((resolve) => socket.close(() => resolve()));
+  }
   return free;
 }
 
@@ -154,7 +156,9 @@ async function withPlugin(initial: Record<string, unknown>, body: (rig: Rig) => 
     const failing = failures;
     if (failing) {
       failing.left -= 1;
-      if (failing.left === 0) failures = null;
+      if (failing.left === 0) {
+        failures = null;
+      }
       throw failing.err;
     }
     disk = config;
@@ -183,8 +187,11 @@ async function withPlugin(initial: Record<string, unknown>, body: (rig: Rig) => 
       const expected = disk === stored0 ? before : asSaved({ ...before, ...changes }, before);
       expect(plugin.getConfig(), "in force").to.deep.equal(expected);
       // Nothing written yet: the store still holds what the test gave it.
-      if (disk === stored0) expect(changes, "nothing saved").to.deep.equal({});
-      else expect(disk, "saved").to.deep.equal(expected);
+      if (disk === stored0) {
+        expect(changes, "nothing saved").to.deep.equal({});
+      } else {
+        expect(disk, "saved").to.deep.equal(expected);
+      }
     };
     const holdNextWrite = (): { started: Promise<void>; release: () => void } => {
       let started = (): void => undefined;
@@ -212,7 +219,9 @@ async function withPlugin(initial: Record<string, unknown>, body: (rig: Rig) => 
       writeTimes: () => [...writeTimes],
     });
   } finally {
-    for (const release of releases) release();
+    for (const release of releases) {
+      release();
+    }
     await plugin.stop();
     console.warn = warn;
     console.error = error;
@@ -227,7 +236,9 @@ async function withPlugin(initial: Record<string, unknown>, body: (rig: Rig) => 
 async function withNextConnectHeld(body: (connect: { started: Promise<void>; release: () => void }) => Promise<void>): Promise<void> {
   const prototype = WingOscClient.prototype;
   const original = Object.getOwnPropertyDescriptor(prototype, "connect");
-  if (!original) throw new Error("WingOscClient.prototype.connect not found");
+  if (!original) {
+    throw new Error("WingOscClient.prototype.connect not found");
+  }
   let started = (): void => undefined;
   let release = (): void => undefined;
   const begun = new Promise<void>((resolve) => (started = resolve));
@@ -283,7 +294,9 @@ const thrownBy = (promise: Promise<unknown>): Promise<unknown> =>
 async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("condition not met in time");
+    if (Date.now() > deadline) {
+      throw new Error("condition not met in time");
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }

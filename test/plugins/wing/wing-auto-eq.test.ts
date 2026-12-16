@@ -63,7 +63,9 @@ const bump = (hz: number, centerHz: number, db: number, sigmaOct: number) => db 
 function nearestIsoBand(hz: number): number {
   let best = 0;
   ISO_THIRD_OCTAVE_EXACT_HZ.forEach((center, k) => {
-    if (Math.abs(Math.log(hz / center)) < Math.abs(Math.log(hz / ISO_THIRD_OCTAVE_EXACT_HZ[best]))) best = k;
+    if (Math.abs(Math.log(hz / center)) < Math.abs(Math.log(hz / ISO_THIRD_OCTAVE_EXACT_HZ[best]))) {
+      best = k;
+    }
   });
   return best;
 }
@@ -95,7 +97,9 @@ function createFakeConsole(opts: FakeConsoleOptions) {
   values.set("/cfg/rta/rtaauto", 1);
   values.set(`/ch/${MIC}/mute`, 1);
   values.set(`/ch/${MIC}/fdr`, -144);
-  for (let n = 1; n <= 16; n++) values.set(`/fx/${n}/mdl`, "NONE");
+  for (let n = 1; n <= 16; n++) {
+    values.set(`/fx/${n}/mdl`, "NONE");
+  }
   const strips = [
     ...Array.from({ length: 16 }, (_, i) => `/bus/${i + 1}`),
     ...Array.from({ length: 4 }, (_, i) => `/main/${i + 1}`),
@@ -132,7 +136,9 @@ function createFakeConsole(opts: FakeConsoleOptions) {
     describes.set(`/fx/${slot}`, GEQ_DESCRIBE);
     values.set(`/fx/${slot}/TRIM`, 0);
     for (const key of GEQ_KEYS) {
-      if (!values.has(`/fx/${slot}/${key}`)) values.set(`/fx/${slot}/${key}`, 0);
+      if (!values.has(`/fx/${slot}/${key}`)) {
+        values.set(`/fx/${slot}/${key}`, 0);
+      }
     }
   };
 
@@ -153,9 +159,13 @@ function createFakeConsole(opts: FakeConsoleOptions) {
       const shape = { bells: [1, 2, 3, 4, 5, 6].map((b) => band(String(b))), lowShelf: null as PeqBand | null, highShelf: null as PeqBand | null };
       for (const [side, prefix] of [["low", "l"], ["high", "h"]] as const) {
         const type = String(values.get(`${strip}/eq/${prefix}eq`));
-        if (type === "SHV") shape[side === "low" ? "lowShelf" : "highShelf"] = band(prefix);
-        else if (type === "PEQ") shape.bells.push(band(prefix));
-        else if (isCutSlope(type)) total += cutResponseDb(hz, side, band(prefix).f, type);
+        if (type === "SHV") {
+          shape[side === "low" ? "lowShelf" : "highShelf"] = band(prefix);
+        } else if (type === "PEQ") {
+          shape.bells.push(band(prefix));
+        } else if (isCutSlope(type)) {
+          total += cutResponseDb(hz, side, band(prefix).f, type);
+        }
       }
       total += nativeEqResponseDb(shape, hz);
     }
@@ -170,8 +180,12 @@ function createFakeConsole(opts: FakeConsoleOptions) {
     return Array.from({ length: RTA_BAND_COUNT }, (_, i) => {
       const hz = rtaBandCenterHz(i);
       // rtasrc 49..76 = bus/main/matrix inputs, all fed the same pink noise here.
-      if (raw > 48) return refLevel + noiseColour(hz);
-      if (raw === MIC) return refLevel + noiseColour(hz) + opts.room(hz) + eqEffectDb(stripFor(hz), hz) + (opts.micOffsetDb ?? -25) + (opts.micResponse?.(hz) ?? 0);
+      if (raw > 48) {
+        return refLevel + noiseColour(hz);
+      }
+      if (raw === MIC) {
+        return refLevel + noiseColour(hz) + opts.room(hz) + eqEffectDb(stripFor(hz), hz) + (opts.micOffsetDb ?? -25) + (opts.micResponse?.(hz) ?? 0);
+      }
       return -144;
     });
   };
@@ -186,7 +200,9 @@ function createFakeConsole(opts: FakeConsoleOptions) {
     async dump(path: string) {
       const out: Record<string, Value> = {};
       for (const [key, v] of values) {
-        if (key.startsWith(`${path}/`) && !key.slice(path.length + 1).includes("/")) out[key.slice(path.length + 1)] = v;
+        if (key.startsWith(`${path}/`) && !key.slice(path.length + 1).includes("/")) {
+          out[key.slice(path.length + 1)] = v;
+        }
       }
       return out;
     },
@@ -196,11 +212,16 @@ function createFakeConsole(opts: FakeConsoleOptions) {
     },
     async bulkSet(baseNode: string, assignments: Record<string, Value>) {
       writes.push({ baseNode, assignments });
-      for (const [k, v] of Object.entries(assignments)) values.set(`${baseNode}/${k}`, v);
+      for (const [k, v] of Object.entries(assignments)) {
+        values.set(`${baseNode}/${k}`, v);
+      }
       const fx = /^\/fx\/(\d+)$/.exec(baseNode);
       if (fx && assignments.mdl !== undefined) {
-        if (assignments.mdl === "GEQ") loadGeq(Number(fx[1]));
-        else describes.delete(baseNode);
+        if (assignments.mdl === "GEQ") {
+          loadGeq(Number(fx[1]));
+        } else {
+          describes.delete(baseNode);
+        }
       }
       return { status: "OK", ok: true, raw: "OK" };
     },
@@ -272,10 +293,14 @@ describe("wing auto EQ balance", () => {
     expect(Number(fake.values.get("/fx/3/250"))).to.be.lessThan(-3);
     const bandHz = (key: string) => ISO_THIRD_OCTAVE_NOMINAL_HZ[GEQ_KEYS.indexOf(key)];
     for (const w of fake.writes.filter((x) => x.baseNode === "/fx/3")) {
-      for (const k of Object.keys(w.assignments)) expect(bandHz(k)).to.be.at.least(100);
+      for (const k of Object.keys(w.assignments)) {
+        expect(bandHz(k)).to.be.at.least(100);
+      }
     }
     for (const w of fake.writes.filter((x) => x.baseNode === "/fx/2" && x.assignments.mdl === undefined)) {
-      for (const k of Object.keys(w.assignments)) expect(bandHz(k)).to.be.below(100);
+      for (const k of Object.keys(w.assignments)) {
+        expect(bandHz(k)).to.be.below(100);
+      }
     }
     expect(fake.values.get("/cfg/rta/rtasrc")).to.equal(7);
     expect(fake.values.get("/cfg/rta/rtatap")).to.equal("POST");
@@ -284,7 +309,9 @@ describe("wing auto EQ balance", () => {
 
     const undo = await undoAutoEqBalance(fake.ctx);
     expect(undo.restoredWrites).to.be.greaterThan(2);
-    for (const [key, value] of before) expect(fake.values.get(key), key).to.equal(value);
+    for (const [key, value] of before) {
+      expect(fake.values.get(key), key).to.equal(value);
+    }
   });
 
   it("tunes a wedge on a bus: reference on the bus input, GEQ installed on the bus insert, undo restores it", async () => {
@@ -307,7 +334,9 @@ describe("wing auto EQ balance", () => {
     expect(fake.eqWrites().some((w) => w.baseNode.startsWith("/mtx/"))).to.equal(false);
 
     await undoAutoEqBalance(fake.ctx);
-    for (const [key, value] of before) expect(fake.values.get(key), key).to.equal(value);
+    for (const [key, value] of before) {
+      expect(fake.values.get(key), key).to.equal(value);
+    }
   });
 
   it("corrects a main on its native EQ in peq mode", async () => {
@@ -454,12 +483,16 @@ describe("wing auto EQ balance", () => {
     expect(zone.peq!.old.bands.map((b) => b.f)).to.deep.equal([129.9, 299.2, 699.5, 1500, 2990, 6010]);
     expect(zone.peq!.old.high).to.deep.equal({ type: "SHV", f: 12000, g: 0, q: 1 });
     for (const w of fake.eqWrites()) {
-      for (const v of Object.values(w.assignments)) expect(Number.isFinite(Number(v)), JSON.stringify(w)).to.equal(true);
+      for (const v of Object.values(w.assignments)) {
+        expect(Number.isFinite(Number(v)), JSON.stringify(w)).to.equal(true);
+      }
     }
 
     await undoAutoEqBalance(fake.ctx);
     for (const [key, value] of before) {
-      if (key.startsWith("/mtx/1/eq/")) expect(parseWingDescribeNumber(String(fake.values.get(key))), key).to.equal(parseWingDescribeNumber(String(value)));
+      if (key.startsWith("/mtx/1/eq/")) {
+        expect(parseWingDescribeNumber(String(fake.values.get(key))), key).to.equal(parseWingDescribeNumber(String(value)));
+      }
     }
   });
 
@@ -554,7 +587,9 @@ describe("wing auto EQ balance", () => {
 
   it('"geq" mode never borrows a GEQ inserted on another strip', async () => {
     fake = createFakeConsole({ room: () => 0 });
-    for (let n = 1; n <= 16; n++) fake.values.set(`/fx/${n}/mdl`, "HALL");
+    for (let n = 1; n <= 16; n++) {
+      fake.values.set(`/fx/${n}/mdl`, "HALL");
+    }
     fake.loadGeq(7);
     fake.values.set("/bus/5/preins/ins", "FX7");
     fake.values.set("/bus/5/preins/on", 1);

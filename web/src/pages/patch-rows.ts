@@ -41,7 +41,9 @@ export interface WireBox {
 /** The box a row hangs under (its hub, or the host of a personal mixer), when that box is in the list. */
 export function parentOf(rows: BoxRow[], r: BoxRow): BoxRow | undefined {
   const name = r.via.trim();
-  if (!name) return undefined;
+  if (!name) {
+    return undefined;
+  }
   const host = rows.find((h) => h !== r && h.device.trim() === name);
   return host;
 }
@@ -51,13 +53,25 @@ export function nestedOrder(rows: BoxRow[]): BoxRow[] {
   const out: BoxRow[] = [];
   const seen = new Set<BoxRow>();
   const place = (r: BoxRow): void => {
-    if (seen.has(r)) return;
+    if (seen.has(r)) {
+      return;
+    }
     seen.add(r);
     out.push(r);
-    for (const c of rows) if (parentOf(rows, c) === r) place(c);
+    for (const c of rows) {
+      if (parentOf(rows, c) === r) {
+        place(c);
+      }
+    }
   };
-  for (const r of rows) if (!parentOf(rows, r)) place(r);
-  for (const r of rows) place(r); // a loop of links: keep them all
+  for (const r of rows) {
+    if (!parentOf(rows, r)) {
+      place(r);
+    }
+  }
+  for (const r of rows) {
+    place(r); // a loop of links: keep them all
+  }
   return out;
 }
 
@@ -69,7 +83,9 @@ export function nestedOrder(rows: BoxRow[]): BoxRow[] {
 export function withoutBox(rows: BoxRow[], id: number): { next: BoxRow[]; removed: BoxRow; index: number } | null {
   const index = rows.findIndex((x) => x.id === id);
   const removed = rows[index];
-  if (removed === undefined) return null;
+  if (removed === undefined) {
+    return null;
+  }
   const kids = rows.filter((x) => parentOf(rows, x) === removed);
   const next = nestedOrder(rows.filter((x) => x !== removed).map((x) => (kids.includes(x) ? { ...x, via: "" } : x)));
   return { next, removed, index };
@@ -89,7 +105,9 @@ export function portRange(group: string, first: number | string, last: number | 
 export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, first: number, limit: number): { first: number; last: number; note: string | null } {
   const length = Math.min(Math.max(1, r.last - r.first + 1), Math.max(1, limit));
   const asked = Math.max(1, Math.round(first));
-  if (asked + length - 1 <= limit) return { first: asked, last: asked + length - 1, note: null };
+  if (asked + length - 1 <= limit) {
+    return { first: asked, last: asked + length - 1, note: null };
+  }
   const start = Math.max(1, limit - length + 1);
   return {
     first: start,
@@ -100,8 +118,12 @@ export function movedFirstPort(r: Pick<BoxRow, "group" | "first" | "last">, firs
 
 /** "the 3 boxes", "these 3 boxes"; one: "the box", "this box"; none: "no box". */
 export function boxCount(n: number, determiner: "the" | "these"): string {
-  if (n === 0) return "no box";
-  if (n === 1) return determiner === "these" ? "this box" : "the box";
+  if (n === 0) {
+    return "no box";
+  }
+  if (n === 1) {
+    return determiner === "these" ? "this box" : "the box";
+  }
   return `${determiner} ${n} boxes`;
 }
 
@@ -125,7 +147,9 @@ export function changeResizes(change: Partial<BoxRow>, modelChanged = false): bo
  * A change to another row leaves it.
  */
 export function portNoteAfter<N extends { id: number }>(note: N | null, id: number, change: Partial<BoxRow>, fromFirstPort = false, modelChanged = false): N | null {
-  if (note === null || note.id !== id || fromFirstPort) return note;
+  if (note === null || note.id !== id || fromFirstPort) {
+    return note;
+  }
   return changeResizes(change, modelChanged) ? null : note;
 }
 
@@ -137,13 +161,20 @@ export function portNoteAfter<N extends { id: number }>(note: N | null, id: numb
 export function boxNameProblems(rows: readonly BoxRow[], typing: { id: number; text: string } | null = null): { text: string; id: number }[] {
   const nameOf = (r: BoxRow): string => (typing !== null && typing.id === r.id ? typing.text : r.device).trim();
   const counts = new Map<string, number>();
-  for (const r of rows) if (nameOf(r)) counts.set(nameOf(r), (counts.get(nameOf(r)) ?? 0) + 1);
+  for (const r of rows) {
+    if (nameOf(r)) {
+      counts.set(nameOf(r), (counts.get(nameOf(r)) ?? 0) + 1);
+    }
+  }
   const problems: { text: string; id: number }[] = [];
   for (const r of rows) {
     const name = nameOf(r);
     const n = counts.get(name) ?? 0;
-    if (!name) problems.push({ text: "A box has no name: give it one.", id: r.id });
-    else if (n > 1) problems.push({ text: `The name "${name}" is used by ${n} boxes: give each its own name.`, id: r.id });
+    if (!name) {
+      problems.push({ text: "A box has no name: give it one.", id: r.id });
+    } else if (n > 1) {
+      problems.push({ text: `The name "${name}" is used by ${n} boxes: give each its own name.`, id: r.id });
+    }
   }
   return problems;
 }

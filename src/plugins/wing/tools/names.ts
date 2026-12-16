@@ -189,8 +189,11 @@ function formatDetailed(label: string, entries: StripIdentity[]): string {
   const lines = entries.map((e) => {
     const shown = e.effective.name || "(unnamed)";
     const parts = [`  ${e.index}: ${shown}`];
-    if (e.nameLinkedToSource) parts.push(`[linked to ${e.source?.label ?? "no source"}; own name ${JSON.stringify(e.own.name)}]`);
-    else if (e.source) parts.push(`<- ${e.source.label}${e.source.identity?.name ? ` "${e.source.identity.name}"` : ""}`);
+    if (e.nameLinkedToSource) {
+      parts.push(`[linked to ${e.source?.label ?? "no source"}; own name ${JSON.stringify(e.own.name)}]`);
+    } else if (e.source) {
+      parts.push(`<- ${e.source.label}${e.source.identity?.name ? ` "${e.source.identity.name}"` : ""}`);
+    }
     return parts.join(" ");
   });
   return `${label}:\n${lines.join("\n")}`;

@@ -21,7 +21,9 @@ function formatSafes(status: BridgeStatus): string {
 /** "; console A 192.168.1.20 (default): 2 client(s), native connected; console B ..." — only once B is in use. */
 function formatConsoles(status: BridgeStatus): string {
   const used = (["A", "B"] as const).filter((id) => id === "A" || status.consoles.B.isDefault || status.consoles.B.profiles.length > 0 || status.consoles.B.clients > 0);
-  if (used.length < 2) return "";
+  if (used.length < 2) {
+    return "";
+  }
   return used
     .map((id) => {
       const c = status.consoles[id];
@@ -34,7 +36,9 @@ function formatConsoles(status: BridgeStatus): string {
 }
 
 function formatStatus(status: BridgeStatus): string {
-  if (!status.enabled) return `Bridge is OFF (${formatSafes(status)})`;
+  if (!status.enabled) {
+    return `Bridge is OFF (${formatSafes(status)})`;
+  }
   const osc = status.osc;
   const oscText = osc?.listening ? `OSC on port ${osc.port}` : `OSC not listening${status.listenErrors.osc ? ` (${status.listenErrors.osc})` : ""}`;
   // Every listener that should listen and does not says why (the native one too), then any other failure.

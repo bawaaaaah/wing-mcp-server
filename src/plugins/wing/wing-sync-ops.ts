@@ -71,7 +71,9 @@ export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): 
 /** The schema's part of validateSyncConfig. */
 function parseSyncConfig(candidate: unknown): WingSyncConfig {
   const parsed = WingSyncConfigSchema.safeParse(candidate);
-  if (!parsed.success) throw new WingValueError(describeSyncIssues(parsed.error));
+  if (!parsed.success) {
+    throw new WingValueError(describeSyncIssues(parsed.error));
+  }
   return parsed.data;
 }
 
@@ -79,12 +81,18 @@ function parseSyncConfig(candidate: unknown): WingSyncConfig {
 function checkSyncConfig(ctx: WingPluginContext, sync: WingSyncConfig): WingSyncConfig {
   const config = ctx.getConfig();
   const clash = syncPeerHostClash(config.host, sync, config.oscPort);
-  if (clash) throw new WingValueError(`peerHost: ${clash}`);
+  if (clash) {
+    throw new WingValueError(`peerHost: ${clash}`);
+  }
   const bridgeClash = syncPeerBridgeClash({ ...config, sync }, bridgeRoutesToB(config));
-  if (bridgeClash) throw new WingValueError(`${bridgeClash.field}: ${bridgeClash.message}`);
+  if (bridgeClash) {
+    throw new WingValueError(`${bridgeClash.field}: ${bridgeClash.message}`);
+  }
   // A malformed name is refused when it is new; one already saved stays (and is only warned about).
   const format = peerHostFormatProblem(sync.peerHost);
-  if (format && sync.peerHost !== readSyncConfig(ctx)?.peerHost) throw new WingValueError(format);
+  if (format && sync.peerHost !== readSyncConfig(ctx)?.peerHost) {
+    throw new WingValueError(format);
+  }
   return sync;
 }
 
@@ -113,8 +121,12 @@ export function syncConfigFromBody(body: unknown): { config: Record<string, unkn
     throw new WingRequestError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
   const { confirm, ...fields } = body;
-  if (isOffAsAsked(fields)) return { config: { enabled: false }, confirm: confirm === true };
-  if (fields.enabled === false && confirm === true) return { config: fields, confirm: true };
+  if (isOffAsAsked(fields)) {
+    return { config: { enabled: false }, confirm: confirm === true };
+  }
+  if (fields.enabled === false && confirm === true) {
+    return { config: fields, confirm: true };
+  }
   const missing = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => !Object.hasOwn(fields, key));
   if (missing.length > 0) {
     throw new WingRequestError(
@@ -136,7 +148,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * comes, an ON landing first included (saveSyncOff): no copy of the settings carries it as they were.
  */
 function isOffAsAsked(candidate: unknown): boolean {
-  if (!isRecord(candidate)) return false;
+  if (!isRecord(candidate)) {
+    return false;
+  }
   const keys = Object.keys(candidate);
   return keys.length === 1 && keys[0] === "enabled" && candidate.enabled === false;
 }
@@ -197,7 +211,9 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
     // With offIfOn, not now: an ON queued before it makes it the OFF, which no gate refuses. A
     // clearance for no change, which is never the change applied: the plugin runs every gate on that
     // change at its turn, and refuses the edit with this same error if sync is still off.
-    if (!opts.offIfOn || !(err instanceof WingSyncConfirmRequiredError)) throw err;
+    if (!opts.offIfOn || !(err instanceof WingSyncConfirmRequiredError)) {
+      throw err;
+    }
     clearance = clearConfigChange({ previous: current, patch: {} }, sources, { confirm: undefined, refuse });
   }
   // Over the settings checked, the settings checked; over others, the edit made again, parsed here:
@@ -212,7 +228,9 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
     return saved.sync ?? next;
   } catch (err) {
     // The whole plugin config refusing it (a rule across sections): a value error, like the bridge's.
-    if (err instanceof z.ZodError) throw new WingValueError(describeSyncIssues(err));
+    if (err instanceof z.ZodError) {
+      throw new WingValueError(describeSyncIssues(err));
+    }
     throw err;
   }
 }
@@ -233,14 +251,20 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
  * (see saveConfirmedOff). Resolves with the sync settings saved.
  */
 export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown, opts: { confirm?: boolean | undefined } = {}): Promise<WingSyncConfig> {
-  if (isOffAsAsked(candidate)) return saveSyncOff(ctx);
+  if (isOffAsAsked(candidate)) {
+    return saveSyncOff(ctx);
+  }
   const base = readSyncConfig(ctx) ?? defaultSyncConfig();
-  if (opts.confirm === true && isRecord(candidate) && candidate.enabled === false) return saveConfirmedOff(ctx, candidate, base);
+  if (opts.confirm === true && isRecord(candidate) && candidate.enabled === false) {
+    return saveConfirmedOff(ctx, candidate, base);
+  }
   const settings = isRecord(candidate) && !Object.hasOwn(candidate, "enabled") ? { ...candidate, enabled: base.enabled } : candidate;
   const parsed = parseSyncConfig(settings);
   if (base.enabled && !parsed.enabled) {
     const others = changedFields(parsed, base).filter((key) => key !== "enabled");
-    if (others.length === 0) return saveSyncOff(ctx);
+    if (others.length === 0) {
+      return saveSyncOff(ctx);
+    }
     throw new WingValueError(
       `enabled: false with other changes (${others.join(", ")}): refused, as these may be settings copied before sync was turned on. ` +
         'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
@@ -264,7 +288,9 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
  * leaves `enabled` out); a change in which they find nothing is saved.
  */
 async function saveConfirmedOff(ctx: WingPluginContext, candidate: Record<string, unknown>, base: WingSyncConfig): Promise<WingSyncConfig> {
-  if (base.enabled || !SYNC_CONFIG_REQUIRED_FIELDS.every((key) => Object.hasOwn(candidate, key))) return saveSyncOff(ctx);
+  if (base.enabled || !SYNC_CONFIG_REQUIRED_FIELDS.every((key) => Object.hasOwn(candidate, key))) {
+    return saveSyncOff(ctx);
+  }
   const next = validateSyncConfig(ctx, candidate);
   const changed = Object.fromEntries(changedFields(next, base).map((key) => [key, next[key]]));
   return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), { offIfOn: true });
@@ -290,7 +316,9 @@ export async function putSyncConfig(ctx: WingPluginContext, body: unknown): Prom
   const arrivedOver = readSyncConfig(ctx) ?? defaultSyncConfig();
   const saved = await saveSyncConfig(ctx, config, { confirm });
   const ignored = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => {
-    if (!Object.hasOwn(config, key)) return false;
+    if (!Object.hasOwn(config, key)) {
+      return false;
+    }
     const field = WingSyncConfigSchema.shape[key].safeParse(config[key]);
     const sent: unknown = field.success ? field.data : config[key];
     return !isDeepStrictEqual(sent, arrivedOver[key]) && !isDeepStrictEqual(sent, saved[key]);
@@ -315,7 +343,9 @@ export const SYNC_STRIP_REF_SHAPE = {
 /** A strip of console A, its index within the count of its kind. */
 export const SyncStripRefSchema = z.object(SYNC_STRIP_REF_SHAPE).superRefine((ref, ctx) => {
   const max = SYNC_STRIP_COUNTS[ref.kind];
-  if (ref.a > max) ctx.addIssue({ code: "custom", path: ["a"], message: `${ref.kind} index must be 1..${max} (got ${ref.a}).` });
+  if (ref.a > max) {
+    ctx.addIssue({ code: "custom", path: ["a"], message: `${ref.kind} index must be 1..${max} (got ${ref.a}).` });
+  }
 });
 
 export const SYNC_NOW_SHAPE = {
@@ -332,7 +362,9 @@ export type SyncNowInput = z.infer<z.ZodObject<typeof SYNC_NOW_SHAPE>>;
  * conservative. The dashboard route applies its own confirm rule instead.
  */
 export async function runSyncNow(ctx: WingPluginContext, input: SyncNowInput, enforceShowMode: boolean): Promise<WingSyncReport> {
-  if (!input.dryRun && enforceShowMode) assertShowModeAllows(ctx, ["/sync (strip writes on both consoles)"], input.confirm);
+  if (!input.dryRun && enforceShowMode) {
+    assertShowModeAllows(ctx, ["/sync (strip writes on both consoles)"], input.confirm);
+  }
   return ctx.sync.initialSync({
     ...(input.edge ? { edge: input.edge } : {}),
     dryRun: Boolean(input.dryRun),
@@ -373,7 +405,9 @@ export function configureSyncNotes(input: SyncConfigureInput, saved: WingSyncCon
   const notes: string[] = [];
   if (input.enabled === false) {
     const ignored = Object.keys(definedFields(input)).filter((key) => key !== "enabled" && key !== "confirm");
-    if (ignored.length > 0) notes.push(offIgnoredNote(ignored));
+    if (ignored.length > 0) {
+      notes.push(offIgnoredNote(ignored));
+    }
   }
   if (input.enabled === true && !saved.enabled) {
     notes.push(
@@ -393,7 +427,9 @@ export async function configureSync(ctx: WingPluginContext, input: SyncConfigure
   }
   // enabled: false is the OFF, whatever the settings when it arrives: those in force when it applies
   // turned off, nothing else saved (the other fields given are not: see the tool's description).
-  if (changes.enabled === false) return saveSyncConfig(ctx, { enabled: false });
+  if (changes.enabled === false) {
+    return saveSyncConfig(ctx, { enabled: false });
+  }
   // The fields given that differ from the saved settings, laid over those in force when it applies.
   // `enabled` only when given: left out, it stays as it is in force (saveSyncConfig). Copied from
   // settings saved with sync off, it would make a confirmed change look like an older Sync tab's OFF
@@ -423,13 +459,21 @@ export async function setSyncStrip(ctx: WingPluginContext, input: SyncStripSetIn
   // This strip's override, set in the strips in force when it applies: one saved meanwhile is kept.
   const edit = (sync: WingSyncConfig): WingSyncConfig => {
     const others = sync.strips.filter((s) => !(s.kind === kind && s.a === a));
-    if (remove) return { ...sync, strips: others };
+    if (remove) {
+      return { ...sync, strips: others };
+    }
     const existing = sync.strips.find((s) => s.kind === kind && s.a === a);
     const entry: WingSyncStrip = { ...(existing ?? { direction: "inherit", scopes: "inherit" }), kind, a, ...fields };
-    if (b === null) delete entry.b;
-    else if (b !== undefined) entry.b = b;
-    if (enabled === null) delete entry.enabled;
-    else if (enabled !== undefined) entry.enabled = enabled;
+    if (b === null) {
+      delete entry.b;
+    } else if (b !== undefined) {
+      entry.b = b;
+    }
+    if (enabled === null) {
+      delete entry.enabled;
+    } else if (enabled !== undefined) {
+      entry.enabled = enabled;
+    }
     return { ...sync, strips: existing ? sync.strips.map((s) => (s === existing ? entry : s)) : [...sync.strips, entry] };
   };
   return saveSyncEdit(ctx, edit, { confirm });

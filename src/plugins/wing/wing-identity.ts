@@ -103,7 +103,9 @@ export interface SourceIdentity extends Identity {
 }
 
 function numOrNull(v: unknown): number | null {
-  if (v === undefined || v === "") return null;
+  if (v === undefined || v === "") {
+    return null;
+  }
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
@@ -151,9 +153,13 @@ export interface StripIdentity {
 }
 
 function connRef(group: unknown, idx: unknown, mode: string | null): SourceRef | null {
-  if (group === undefined || asText(group) === "OFF") return null;
+  if (group === undefined || asText(group) === "OFF") {
+    return null;
+  }
   const n = Number(idx);
-  if (!Number.isFinite(n)) return null;
+  if (!Number.isFinite(n)) {
+    return null;
+  }
   return describeSourceRef(asText(group), n, mode);
 }
 

@@ -206,7 +206,9 @@ async function verifyHashes(nodesFile: string, count: number): Promise<void> {
     const byPath = await oscGet(socket, leaf.path);
     const byHash = await oscGet(socket, `/#${leaf.id.toString(16).padStart(8, "0")}`);
     const match = byPath !== null && JSON.stringify(byPath) === JSON.stringify(byHash);
-    if (match) same += 1;
+    if (match) {
+      same += 1;
+    }
     console.log(`${match ? "same" : "DIFF"}  ${leaf.path}  path=${JSON.stringify(byPath)}  hash=${JSON.stringify(byHash)}`);
   }
   console.log(`\n${same}/${leaves.length} leaves read the same by OSC path and by /#<native id>.`);
@@ -237,7 +239,9 @@ record({ kind: "start", console: consoleIdentity, allowWrites, serialMode, osc: 
 
 const discovery = dgram.createSocket({ type: "udp4", reuseAddr: false });
 discovery.on("message", (msg, rinfo) => {
-  if (rinfo.address === consoleHost && !consoleIsLocal) return; // the console never queries us
+  if (rinfo.address === consoleHost && !consoleIsLocal) {
+    return; // the console never queries us
+  }
   if (!isDiscoveryQuery(msg)) {
     record({ kind: "discovery-other", from: `${rinfo.address}:${rinfo.port}`, hex: hex(msg) });
     return;
@@ -269,7 +273,9 @@ class ChannelWriter {
     this.parts.push(encodeChannelSelect(chId));
   }
   write(chId: number, data: Buffer | number[]): void {
-    if (data.length === 0) return;
+    if (data.length === 0) {
+      return;
+    }
     if (chId !== this.channel) {
       this.parts.push(encodeChannelSelect(chId));
       this.channel = chId;
@@ -277,7 +283,9 @@ class ChannelWriter {
     this.parts.push(escapeBytes(data));
   }
   flush(): void {
-    if (this.parts.length === 0) return;
+    if (this.parts.length === 0) {
+      return;
+    }
     this.sink(Buffer.concat(this.parts));
     this.parts = [];
   }
@@ -293,7 +301,9 @@ function describeGroups(groups: FlattenedGroup[]): string {
   const byType = new Map<string, number[]>();
   for (const group of groups) {
     const list = byType.get(group.type) ?? [];
-    if (group.index !== undefined) list.push(group.index);
+    if (group.index !== undefined) {
+      list.push(group.index);
+    }
     byType.set(group.type, list);
   }
   return [...byType].map(([type, indices]) => (indices.length ? `${type}[${indices.join(",")}]` : type)).join(" ");
@@ -358,7 +368,9 @@ function openSession(transport: SessionTransport): Session {
   const meterSocket = dgram.createSocket("udp4");
   meterSocket.bind(0);
   meterSocket.on("message", (packet, rinfo) => {
-    if (packet.length < 4) return;
+    if (packet.length < 4) {
+      return;
+    }
     const reportId = packet.readUInt32BE(0);
     const key = `${id}:${reportId}`;
     const entry = meterStats.get(key) ?? {
@@ -374,9 +386,13 @@ function openSession(transport: SessionTransport): Session {
     entry.packets += 1;
     entry.lastAt = now();
     bump(entry.sizes, packet.length);
-    if (!entry.consoleSourcePorts.includes(rinfo.port)) entry.consoleSourcePorts.push(rinfo.port);
+    if (!entry.consoleSourcePorts.includes(rinfo.port)) {
+      entry.consoleSourcePorts.push(rinfo.port);
+    }
     meterStats.set(key, entry);
-    if (stats.meterUdpPort !== null) discovery.send(packet, stats.meterUdpPort, transport.peerIp);
+    if (stats.meterUdpPort !== null) {
+      discovery.send(packet, stats.meterUdpPort, transport.peerIp);
+    }
   });
 
   let outstanding = 0;
@@ -386,7 +402,9 @@ function openSession(transport: SessionTransport): Session {
   const recentWrites: { node: number | null; at: number }[] = [];
 
   const close = (reason: string) => {
-    if (stats.closedAt !== null) return;
+    if (stats.closedAt !== null) {
+      return;
+    }
     stats.closedAt = now();
     record({ kind: "close", conn: id, reason });
     console.log(`[conn ${id}] closed (${reason})`);
@@ -435,8 +453,11 @@ function openSession(transport: SessionTransport): Session {
       }
     }
     if (token.kind === "reqData" || token.kind === "reqDef") {
-      if (token.kind === "reqData") stats.dataRequests += 1;
-      else stats.defRequests += 1;
+      if (token.kind === "reqData") {
+        stats.dataRequests += 1;
+      } else {
+        stats.defRequests += 1;
+      }
       stats.requestTimes.push(now());
       outstanding += 1;
       stats.maxOutstanding = Math.max(stats.maxOutstanding, outstanding);
@@ -459,28 +480,41 @@ function openSession(transport: SessionTransport): Session {
   const onConsoleToken = (token: NativeToken) => {
     record({ dir: "s2c", conn: id, ch: CONTROL, tok: describeNativeToken(token) });
     shape.push(token.kind);
-    if (token.kind === "navId") consoleNode = token.id;
-    if (token.kind === "unknown") stats.unknownTokens.push({ dir: "s2c", byte: token.byte, at: now() });
+    if (token.kind === "navId") {
+      consoleNode = token.id;
+    }
+    if (token.kind === "unknown") {
+      stats.unknownTokens.push({ dir: "s2c", byte: token.byte, at: now() });
+    }
     if (token.kind === "def") {
       stats.defRecords += 1;
-      if (token.def) nodes.set(token.def.id, token.def);
-      else defErrors.push(`${token.error ?? "?"}: ${hex(token.bytes.subarray(0, 48))}`);
+      if (token.def) {
+        nodes.set(token.def.id, token.def);
+      } else {
+        defErrors.push(`${token.error ?? "?"}: ${hex(token.bytes.subarray(0, 48))}`);
+      }
     }
     if (isValueToken(token)) {
       const nodeType = consoleNode !== null ? (nodes.get(consoleNode)?.type ?? "unseen") : "no-id";
       bump(valueTypesByNodeType, `${nodeType}:${token.kind}`);
       if (outstanding === 0) {
         stats.unsolicitedValues += 1;
-        if (unsolicitedSamples.length < SAMPLE_LIMIT) unsolicitedSamples.push(`conn ${id} node ${consoleNode?.toString(16) ?? "?"} ${describeNativeToken(token)}`);
+        if (unsolicitedSamples.length < SAMPLE_LIMIT) {
+          unsolicitedSamples.push(`conn ${id} node ${consoleNode?.toString(16) ?? "?"} ${describeNativeToken(token)}`);
+        }
       }
       const cutoff = now() - ECHO_WINDOW_MS;
-      if (recentWrites.some((w) => w.node === consoleNode && w.at >= cutoff)) stats.echoes += 1;
+      if (recentWrites.some((w) => w.node === consoleNode && w.at >= cutoff)) {
+        stats.echoes += 1;
+      }
     }
     if (token.kind === "end") {
       stats.requestEnds += 1;
       outstanding = Math.max(0, outstanding - 1);
       // Shapes are kept short: a read on the root answers with the whole tree.
-      if (replyShapes.length < SAMPLE_LIMIT) replyShapes.push(shape.length > 12 ? `${shape.slice(0, 8).join(" ")} … (${shape.length} tokens)` : shape.join(" "));
+      if (replyShapes.length < SAMPLE_LIMIT) {
+        replyShapes.push(shape.length > 12 ? `${shape.slice(0, 8).join(" ")} … (${shape.length} tokens)` : shape.join(" "));
+      }
       shape = [];
     }
   };
@@ -489,15 +523,21 @@ function openSession(transport: SessionTransport): Session {
     stats,
     close,
     fromTablet(chunk) {
-      if (stats.firstBytes.c2s.length < 128) stats.firstBytes.c2s += hex(chunk.subarray(0, 64 - stats.firstBytes.c2s.length / 2));
+      if (stats.firstBytes.c2s.length < 128) {
+        stats.firstBytes.c2s += hex(chunk.subarray(0, 64 - stats.firstBytes.c2s.length / 2));
+      }
       c2sDemux.feed(
         chunk,
         (ch, byte) => {
-          if (stats.closedAt !== null) return;
+          if (stats.closedAt !== null) {
+            return;
+          }
           bump(stats.channels.c2s, ch);
-          if (ch === CONTROL) c2sTokens.feedByte(byte, onClientToken);
-          else if (ch === METERS) c2sMeters.feedByte(byte);
-          else {
+          if (ch === CONTROL) {
+            c2sTokens.feedByte(byte, onClientToken);
+          } else if (ch === METERS) {
+            c2sMeters.feedByte(byte);
+          } else {
             record({ dir: "c2s", conn: id, ch, hex: hex([byte]) });
             toConsole.write(ch, [byte]);
           }
@@ -507,16 +547,23 @@ function openSession(transport: SessionTransport): Session {
           toConsole.select(ch);
         },
       );
-      if (stats.closedAt === null) toConsole.flush();
+      if (stats.closedAt === null) {
+        toConsole.flush();
+      }
     },
     fromConsole(chunk) {
-      if (stats.firstBytes.s2c.length < 128) stats.firstBytes.s2c += hex(chunk.subarray(0, 64 - stats.firstBytes.s2c.length / 2));
+      if (stats.firstBytes.s2c.length < 128) {
+        stats.firstBytes.s2c += hex(chunk.subarray(0, 64 - stats.firstBytes.s2c.length / 2));
+      }
       s2cDemux.feed(
         chunk,
         (ch, byte) => {
           bump(stats.channels.s2c, ch);
-          if (ch === CONTROL) s2cTokens.feedByte(byte, onConsoleToken);
-          else if (ch !== METERS) record({ dir: "s2c", conn: id, ch, hex: hex([byte]) });
+          if (ch === CONTROL) {
+            s2cTokens.feedByte(byte, onConsoleToken);
+          } else if (ch !== METERS) {
+            record({ dir: "s2c", conn: id, ch, hex: hex([byte]) });
+          }
         },
         (ch) => {
           (stats.selects.s2c[ch] ??= []).push(now());
@@ -576,8 +623,11 @@ wsHttp.on("upgrade", (req, socket, head) => {
       peerIp,
       peerPort: req.socket.remotePort ?? 0,
       toConsole: (bytes) => {
-        if (upstream.readyState === WebSocket.OPEN) upstream.send(bytes, { binary: true });
-        else pending.push({ data: bytes, binary: true });
+        if (upstream.readyState === WebSocket.OPEN) {
+          upstream.send(bytes, { binary: true });
+        } else {
+          pending.push({ data: bytes, binary: true });
+        }
       },
       destroy: () => {
         tablet.terminate();
@@ -587,7 +637,9 @@ wsHttp.on("upgrade", (req, socket, head) => {
     session.stats.websocket = { path: req.url ?? "/", request: req.headers, response: null, textMessages: { c2s: 0, s2c: 0 } };
     record({ kind: "ws-request", conn: session.stats.id, url: req.url, headers: req.headers });
     upstream.on("upgrade", (res) => {
-      if (session.stats.websocket) session.stats.websocket.response = { status: res.statusCode ?? 0, headers: res.headers };
+      if (session.stats.websocket) {
+        session.stats.websocket.response = { status: res.statusCode ?? 0, headers: res.headers };
+      }
       record({ kind: "ws-response", conn: session.stats.id, status: res.statusCode, headers: res.headers });
     });
     upstream.on("unexpected-response", (_req2, res) => {
@@ -595,15 +647,22 @@ wsHttp.on("upgrade", (req, socket, head) => {
       session.close(`console refused the WebSocket: HTTP ${res.statusCode}`);
     });
     upstream.on("open", () => {
-      for (const message of pending.splice(0)) upstream.send(message.data, { binary: message.binary });
+      for (const message of pending.splice(0)) {
+        upstream.send(message.data, { binary: message.binary });
+      }
     });
     tablet.on("message", (data: Buffer, isBinary: boolean) => {
       if (!isBinary) {
         // Not the native stream: passed on as is, and recorded in full.
-        if (session.stats.websocket) session.stats.websocket.textMessages.c2s += 1;
+        if (session.stats.websocket) {
+          session.stats.websocket.textMessages.c2s += 1;
+        }
         record({ dir: "ws-c2s-text", conn: session.stats.id, text: data.toString("utf8").slice(0, 2000) });
-        if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: false });
-        else pending.push({ data, binary: false });
+        if (upstream.readyState === WebSocket.OPEN) {
+          upstream.send(data, { binary: false });
+        } else {
+          pending.push({ data, binary: false });
+        }
         return;
       }
       session.fromTablet(data);
@@ -611,7 +670,9 @@ wsHttp.on("upgrade", (req, socket, head) => {
     upstream.on("message", (data: Buffer, isBinary: boolean) => {
       tablet.send(data, { binary: isBinary });
       if (!isBinary) {
-        if (session.stats.websocket) session.stats.websocket.textMessages.s2c += 1;
+        if (session.stats.websocket) {
+          session.stats.websocket.textMessages.s2c += 1;
+        }
         record({ dir: "ws-s2c-text", conn: session.stats.id, text: data.toString("utf8").slice(0, 2000) });
         return;
       }
@@ -678,7 +739,9 @@ oscServer?.on("message", (msg, rinfo) => {
     const socket = dgram.createSocket("udp4");
     socket.bind(0);
     socket.on("message", (reply, from) => {
-      if (from.address !== consoleHost) return;
+      if (from.address !== consoleHost) {
+        return;
+      }
       record({ dir: "osc-s2c", peer, hex: hex(reply.subarray(0, 96)) });
       oscServer.send(reply, rinfo.port, rinfo.address);
     });
@@ -700,7 +763,9 @@ function nodePath(id: number): string {
     segments.unshift(current.name);
     const parent = nodes.get(current.parent);
     if (!parent) {
-      if (current.parent !== 0) segments.unshift("?");
+      if (current.parent !== 0) {
+        segments.unshift("?");
+      }
       break;
     }
     current = parent;
@@ -715,9 +780,13 @@ function intervals(times: number[]): { count: number; medianMs: number | null; m
 
 function startupMs(conn: ConnStats): number | null {
   const times = conn.requestTimes;
-  if (times.length === 0) return null;
+  if (times.length === 0) {
+    return null;
+  }
   for (let i = 1; i < times.length; i++) {
-    if (times[i] - times[i - 1] > STARTUP_LULL_MS) return times[i - 1] - conn.openedAt;
+    if (times[i] - times[i - 1] > STARTUP_LULL_MS) {
+      return times[i - 1] - conn.openedAt;
+    }
   }
   return times[times.length - 1] - conn.openedAt;
 }
@@ -774,7 +843,9 @@ function buildSummary() {
 
 let finishing = false;
 function finish(): void {
-  if (finishing) return;
+  if (finishing) {
+    return;
+  }
   finishing = true;
   const summary = buildSummary();
   fs.writeFileSync(path.join(runDir, "summary.json"), JSON.stringify(summary, null, 2));

@@ -119,7 +119,9 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
         return;
       }
       const body = parseBodyOr400(INSERT_BODY_SHAPE, req, res);
-      if (!body) return;
+      if (!body) {
+        return;
+      }
       const { on, fx, mode, w } = body;
       try {
         res.json(await setInsert(ctx, { ...resolved, slot, on, fx, mode, w }));
@@ -141,9 +143,13 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
 
   insertRoute("/strips/:type/:index", (req) => {
     const type = req.params.type;
-    if (type !== "bus" && type !== "main" && type !== "mtx") return null;
+    if (type !== "bus" && type !== "main" && type !== "mtx") {
+      return null;
+    }
     const n = Number(req.params.index);
-    if (!Number.isInteger(n)) return null;
+    if (!Number.isInteger(n)) {
+      return null;
+    }
     return { type: type === "mtx" ? "matrix" : type, index: n };
   });
 
@@ -210,9 +216,13 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
 
   processingToggleRoute("/strips/:type/:index", (req) => {
     const type = req.params.type;
-    if (type !== "bus" && type !== "main" && type !== "mtx") return null;
+    if (type !== "bus" && type !== "main" && type !== "mtx") {
+      return null;
+    }
     const n = Number(req.params.index);
-    if (!Number.isInteger(n)) return null;
+    if (!Number.isInteger(n)) {
+      return null;
+    }
     return { type: type === "mtx" ? "matrix" : type, index: n };
   });
 
@@ -243,7 +253,9 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
         return;
       }
       const body = parseBodyOr400(DELAY_BODY_SHAPE, req, res);
-      if (!body) return;
+      if (!body) {
+        return;
+      }
       const { on, mode, value } = body;
       try {
         res.json(await setDelay(ctx, { ...resolved, on, mode, value }));
@@ -265,9 +277,13 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
 
   delayRoute("/strips/:type/:index", (req) => {
     const type = req.params.type;
-    if (type !== "bus" && type !== "main" && type !== "mtx") return null;
+    if (type !== "bus" && type !== "main" && type !== "mtx") {
+      return null;
+    }
     const n = Number(req.params.index);
-    if (!Number.isInteger(n)) return null;
+    if (!Number.isInteger(n)) {
+      return null;
+    }
     return { type: type === "mtx" ? "matrix" : type, index: n };
   });
 }

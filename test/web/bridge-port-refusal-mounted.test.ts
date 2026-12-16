@@ -21,7 +21,9 @@ const settle = (m: Mounted, ms = 50) => m.act(() => new Promise((resolve) => set
 function portField(m: Mounted, label: string): FakeElement {
   const span = m.container.querySelectorAll("span").find((e) => e.textContent === label && e.parentNode instanceof Object && (e.parentNode as FakeElement).tagName === "LABEL");
   const input = (span?.parentNode as FakeElement | undefined)?.querySelector("input");
-  if (!input) throw new Error(`no field ${label}`);
+  if (!input) {
+    throw new Error(`no field ${label}`);
+  }
   return input;
 }
 

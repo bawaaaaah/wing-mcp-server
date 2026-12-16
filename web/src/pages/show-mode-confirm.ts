@@ -19,7 +19,9 @@ export interface ShowModeRefusal {
  * 403 without one (a token without the right, a proxy) is an error to show, not a question to ask.
  */
 export function showModeReasonsOf(err: unknown): readonly string[] | null {
-  if (typeof err !== "object" || err === null) return null;
+  if (typeof err !== "object" || err === null) {
+    return null;
+  }
   const { status, reasons } = err as { status?: unknown; reasons?: unknown };
   return status === 403 && Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : null;
 }
@@ -51,9 +53,13 @@ export async function sendWithShowModeConfirm(opts: {
       return "saved";
     } catch (err) {
       const reasons = opts.refusalOf(err);
-      if (reasons === null) return "failed";
+      if (reasons === null) {
+        return "failed";
+      }
       opts.reset();
-      if (!(await opts.ask({ reasons, afterConfirm: confirmed }))) return "declined";
+      if (!(await opts.ask({ reasons, afterConfirm: confirmed }))) {
+        return "declined";
+      }
       confirmed = true;
     }
   }

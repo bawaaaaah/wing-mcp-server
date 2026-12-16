@@ -145,7 +145,9 @@ export class WingMeterSimulator {
       socket.on("close", () => {
         // A connection already replaced (a client that connected again before this one's close
         // landed here) leaves the new one's port, report id and groups alone.
-        if (this.currentSocket !== socket) return;
+        if (this.currentSocket !== socket) {
+          return;
+        }
         this.currentSocket = null;
         // A fresh reconnect starts renegotiating port/reportId/groups from scratch — stale state
         // from the dropped connection must not let a stray retained keepalive/frame slip through.

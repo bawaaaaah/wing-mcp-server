@@ -387,7 +387,11 @@ describe("MeterRequestParser", () => {
     const events: MeterRequestEvent[] = [];
     const parser = new MeterRequestParser((event) => events.push(event));
     const all = [...bytes];
-    for (let i = 0; i < all.length; i += chunk) for (const byte of all.slice(i, i + chunk)) parser.feedByte(byte);
+    for (let i = 0; i < all.length; i += chunk) {
+      for (const byte of all.slice(i, i + chunk)) {
+        parser.feedByte(byte);
+      }
+    }
     return events;
   }
 
@@ -400,7 +404,9 @@ describe("MeterRequestParser", () => {
     ]);
     const collection = events[2];
     expect(collection.kind).to.equal("collection");
-    if (collection.kind !== "collection") return;
+    if (collection.kind !== "collection") {
+      return;
+    }
     expect(collection.groups).to.deep.equal(flattenRequests(requests));
     expect(collection.raw).to.deep.equal(encodeMeterCollection(requests));
     expect(collection.unknownTokens).to.deep.equal([]);

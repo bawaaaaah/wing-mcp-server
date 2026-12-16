@@ -64,13 +64,21 @@ export interface SafeRules {
  */
 export function normalizeBridgePath(path: string): string[] {
   const segments = path.split("/").filter((segment) => segment.length > 0);
-  if (segments[0]?.startsWith("%")) segments.shift();
+  if (segments[0]?.startsWith("%")) {
+    segments.shift();
+  }
   return segments.map((segment) => {
     let s = segment.toLowerCase();
-    while (s.startsWith("$")) s = s.slice(1);
-    if (/^\d+$/.test(s)) return String(Number(s));
+    while (s.startsWith("$")) {
+      s = s.slice(1);
+    }
+    if (/^\d+$/.test(s)) {
+      return String(Number(s));
+    }
     const mx = /^mx0*(\d+)$/.exec(s);
-    if (mx) return `mx${Number(mx[1])}`;
+    if (mx) {
+      return `mx${Number(mx[1])}`;
+    }
     return s;
   });
 }
@@ -99,11 +107,15 @@ const OUTGOING_SENDS = (rest: string[]) => rest.length >= 2 && rest[0] === "send
 function matchRule(rule: Rule, segments: string[]): boolean {
   const n = Math.min(rule.pattern.length, segments.length);
   for (let i = 0; i < n; i += 1) {
-    if (!(rule.pattern[i] as SegmentTest)(segments[i] as string)) return false;
+    if (!(rule.pattern[i] as SegmentTest)(segments[i] as string)) {
+      return false;
+    }
   }
   // Shorter than the pattern: a write on a branch above the protected node. Never meaningful from a
   // client, and a bulk-set on it has its keys judged one by one, so refusing it costs nothing.
-  if (segments.length < rule.pattern.length) return true;
+  if (segments.length < rule.pattern.length) {
+    return true;
+  }
   return !rule.except?.(segments.slice(rule.pattern.length));
 }
 
@@ -118,10 +130,14 @@ function sourceRules(owner: string, sources: StripSources): Rule[] {
     ["main", sources.main],
     ["alt", sources.alt],
   ] as const) {
-    if (!ref) continue;
+    if (!ref) {
+      continue;
+    }
     const group = ref.group.toLowerCase();
     for (const index of [ref.index, pairOf(ref.index)]) {
-      if (index < 1) continue;
+      if (index < 1) {
+        continue;
+      }
       rules.push({
         label: `${owner} (${slot} source ${ref.group}${ref.index})`,
         pattern: [is("io"), is("in"), is(group), is(String(index))],
@@ -204,13 +220,19 @@ export function buildSafeRules(safes: BridgeSafes, sourceLookup: SourceLookup, o
   }
 
   const protectedBy = (path: string): string | null => {
-    if (empty) return null;
+    if (empty) {
+      return null;
+    }
     const segments = normalizeBridgePath(path);
     // The root itself: a bulk-set on it is judged key by key (its keys joined onto "/"), so a write
     // that still names the root is one nobody could classify — refused rather than let through.
-    if (segments.length === 0) return "the root (unclassified write)";
+    if (segments.length === 0) {
+      return "the root (unclassified write)";
+    }
     for (const rule of rules) {
-      if (matchRule(rule, segments)) return rule.label;
+      if (matchRule(rule, segments)) {
+        return rule.label;
+      }
     }
     return null;
   };
@@ -331,9 +353,15 @@ function allowRules(allow: BridgeSafes, scope: "mix" | "full", insertLookup: Ins
   };
   const incoming = (from: string[], via: string, target: string) =>
     rules.push({ pattern: [is(...from), anyIndex, is(via), is(target)], leaves: scope === "mix" ? SEND_MIX_LEAVES : undefined });
-  for (const n of uniqueSorted(allow.ch ?? [])) strip("ch", n);
-  for (const n of uniqueSorted(allow.aux ?? [])) strip("aux", n);
-  for (const n of uniqueSorted(allow.dca ?? [])) strip("dca", n);
+  for (const n of uniqueSorted(allow.ch ?? [])) {
+    strip("ch", n);
+  }
+  for (const n of uniqueSorted(allow.aux ?? [])) {
+    strip("aux", n);
+  }
+  for (const n of uniqueSorted(allow.dca ?? [])) {
+    strip("dca", n);
+  }
   for (const n of uniqueSorted(allow.bus ?? [])) {
     strip("bus", n);
     incoming(["ch", "aux", "bus"], "send", String(n));
@@ -351,12 +379,18 @@ function allowRules(allow: BridgeSafes, scope: "mix" | "full", insertLookup: Ins
 
 function allowedBy(rules: AllowRule[], segments: string[]): boolean {
   return rules.some((rule) => {
-    if (segments.length <= rule.pattern.length) return false;
+    if (segments.length <= rule.pattern.length) {
+      return false;
+    }
     for (let i = 0; i < rule.pattern.length; i += 1) {
-      if (!(rule.pattern[i] as SegmentTest)(segments[i] as string)) return false;
+      if (!(rule.pattern[i] as SegmentTest)(segments[i] as string)) {
+        return false;
+      }
     }
     const rest = segments.slice(rule.pattern.length);
-    if (rule.deny?.(rest)) return false;
+    if (rule.deny?.(rest)) {
+      return false;
+    }
     return rule.leaves === undefined || (rest.length === 1 && rule.leaves.includes(rest[0] as string));
   });
 }
@@ -401,7 +435,9 @@ export function buildGlobalPolicy(
   opts: GlobalSafesOptions = {},
   insertLookup: InsertLookup = () => undefined,
 ): ClientPolicy {
-  if (opts.mode === "whitelist") return allowListPolicy(safes, opts.scope ?? "mix", insertLookup, null, "not in the allowed strips");
+  if (opts.mode === "whitelist") {
+    return allowListPolicy(safes, opts.scope ?? "mix", insertLookup, null, "not in the allowed strips");
+  }
   return policyFromRules(buildSafeRules(safes, sourceLookup, opts));
 }
 

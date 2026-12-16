@@ -72,7 +72,9 @@ const unavailable = (element: FocusElement): boolean => element.disabled === tru
  */
 export function rememberFocus(target: unknown, doc: FocusDocument, options: FocusReturnOptions = {}): () => void {
   const element = asElement(target);
-  if (!element) return () => undefined;
+  if (!element) {
+    return () => undefined;
+  }
   const schedule = options.schedule ?? ((run: () => void, ms: number) => setTimeout(run, ms));
   const now = options.now ?? (() => Date.now());
   const idle = options.idle ?? ((active: unknown) => active === null || active === doc.body);
@@ -89,10 +91,18 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
   const textCount = sameText().length;
   const textIndex = sameText().indexOf(element);
   const findAgain = (): FocusElement | null => {
-    if (element.isConnected) return element;
-    if (element.id) return asElement(doc.getElementById(element.id));
-    if (label !== null) return sameKind().find((e) => e.getAttribute("aria-label") === label) ?? null;
-    if (textIndex < 0 || text.trim() === "") return null;
+    if (element.isConnected) {
+      return element;
+    }
+    if (element.id) {
+      return asElement(doc.getElementById(element.id));
+    }
+    if (label !== null) {
+      return sameKind().find((e) => e.getAttribute("aria-label") === label) ?? null;
+    }
+    if (textIndex < 0 || text.trim() === "") {
+      return null;
+    }
     // Drawn again: as many of them as before. One fewer is this one gone (its row deleted), and the
     // one now at its place another row's.
     const drawn = sameText();
@@ -102,8 +112,11 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
   const holders: FocusElement[] = [];
   for (let node = asElement(element.parentNode); node; node = asElement(node.parentNode)) {
     // A <details> is held by its summary, the control that opens and closes it (focusable as it is).
-    if (node.tagName === "DETAILS") holders.push(asElement(node.querySelector?.("summary")) ?? node);
-    else if (HOLDERS.has(node.tagName) || HOLDER_ROLES.has(node.getAttribute("role") ?? "")) holders.push(node);
+    if (node.tagName === "DETAILS") {
+      holders.push(asElement(node.querySelector?.("summary")) ?? node);
+    } else if (HOLDERS.has(node.tagName) || HOLDER_ROLES.has(node.getAttribute("role") ?? "")) {
+      holders.push(node);
+    }
   }
 
   /**
@@ -127,10 +140,16 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
         lent.push("aria-label");
       }
     }
-    if (lent.length === 0 || !holder.removeAttribute) return () => undefined;
+    if (lent.length === 0 || !holder.removeAttribute) {
+      return () => undefined;
+    }
     const release = (): void => {
-      if (lent.length === 0 || doc.activeElement === holder) return;
-      for (const attribute of lent.splice(0)) holder.removeAttribute?.(attribute);
+      if (lent.length === 0 || doc.activeElement === holder) {
+        return;
+      }
+      for (const attribute of lent.splice(0)) {
+        holder.removeAttribute?.(attribute);
+      }
       doc.removeEventListener?.("focusin", release, { capture: true });
     };
     const retake = (): void => {
@@ -159,8 +178,12 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
     // The section lent a tabindex (and a name) while it holds the focus, and what takes them back.
     let lentTo: { holder: FocusElement; release: () => void } | null = null;
     const place = (to: FocusElement): void => {
-      if (doc.activeElement !== to) to.focus({ preventScroll: true });
-      if (placed !== to) placedAt = now();
+      if (doc.activeElement !== to) {
+        to.focus({ preventScroll: true });
+      }
+      if (placed !== to) {
+        placedAt = now();
+      }
       placed = to;
       // Moved on from the section: taken back now, blur or not (none while the window is not focused).
       if (lentTo !== null && lentTo.holder !== to) {
@@ -170,8 +193,12 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
     };
     const hold = (): void => {
       const holder = holders.find((h) => h.isConnected);
-      if (!holder) return;
-      if (holder.tagName !== "SUMMARY" && lentTo?.holder !== holder) lentTo = { holder, release: lend(holder) };
+      if (!holder) {
+        return;
+      }
+      if (holder.tagName !== "SUMMARY" && lentTo?.holder !== holder) {
+        lentTo = { holder, release: lend(holder) };
+      }
       place(holder);
     };
     const step = (): void => {
@@ -185,22 +212,28 @@ export function rememberFocus(target: unknown, doc: FocusDocument, options: Focu
         placedAt = now();
       }
       // Somewhere of someone's choosing (the caller, the operator): left there.
-      if (!idle(active) && !(placed !== null && active === placed)) return;
+      if (!idle(active) && !(placed !== null && active === placed)) {
+        return;
+      }
       const control = findAgain();
       const waited = now() - start;
-      if (control && !unavailable(control)) place(control);
-      // Disabled (what it started runs): held near it meanwhile; Firefox leaves the focus on a
-      // control disabled while focused, which no key then moves along from.
-      else if (control) hold();
-      // Gone (not drawn again meanwhile): what held it.
-      else if (waited >= lookMs) {
+      if (control && !unavailable(control)) {
+        place(control);
+      } else if (control) {
+        // Disabled (what it started runs): held near it meanwhile; Firefox leaves the focus on a
+        // control disabled while focused, which no key then moves along from.
+        hold();
+      } else if (waited >= lookMs) {
+        // Gone (not drawn again meanwhile): what held it.
         hold();
         return;
       }
       // Watched a little longer once on the control: the re-render of what the answer started may
       // disable it only now (the browser then drops the focus on <body>).
       const settled = placed !== null && placed === control && doc.activeElement === control && now() - placedAt >= settleMs;
-      if (!settled && waited < waitMs) schedule(step, stepMs);
+      if (!settled && waited < waitMs) {
+        schedule(step, stepMs);
+      }
     };
     step();
   };

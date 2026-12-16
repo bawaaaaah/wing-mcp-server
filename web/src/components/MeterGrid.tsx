@@ -87,7 +87,9 @@ export function MeterGrid({ store, min = -60, max = 6, orangeAt = -18, redAt = -
     const ctx = canvas?.getContext("2d");
     const layer = document.createElement("canvas");
     const layerCtx = layer.getContext("2d");
-    if (!canvas || !ctx || !layerCtx) return;
+    if (!canvas || !ctx || !layerCtx) {
+      return;
+    }
 
     let ratio = 1;
     let width = 0;
@@ -105,7 +107,9 @@ export function MeterGrid({ store, min = -60, max = 6, orangeAt = -18, redAt = -
     /** Height follows the number of rows; changing it is the only thing here that causes a layout. */
     const fitRows = (count: number): void => {
       const needed = Math.max(1, Math.ceil(count / columns));
-      if (needed === rows) return;
+      if (needed === rows) {
+        return;
+      }
       rows = needed;
       const height = rows * CELL_HEIGHT + (rows - 1) * GAP_Y;
       canvas.style.height = height + "px";
@@ -144,7 +148,9 @@ export function MeterGrid({ store, min = -60, max = 6, orangeAt = -18, redAt = -
     const paint = (): void => {
       const entries = store.entries;
       fitRows(entries.size);
-      if (layerVersion !== store.layoutVersion) drawLayer();
+      if (layerVersion !== store.layoutVersion) {
+        drawLayer();
+      }
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -216,8 +222,12 @@ export function MeterGrid({ store, min = -60, max = 6, orangeAt = -18, redAt = -
 
 /** Truncates with an ellipsis to fit `maxWidth`, like the old label's text-overflow. */
 function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-  if (ctx.measureText(text).width <= maxWidth) return text;
+  if (ctx.measureText(text).width <= maxWidth) {
+    return text;
+  }
   let end = text.length;
-  while (end > 0 && ctx.measureText(text.slice(0, end) + "…").width > maxWidth) end -= 1;
+  while (end > 0 && ctx.measureText(text.slice(0, end) + "…").width > maxWidth) {
+    end -= 1;
+  }
   return text.slice(0, end) + "…";
 }

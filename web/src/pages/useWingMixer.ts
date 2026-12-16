@@ -44,7 +44,9 @@ function sourcePatch(strip: WingChannelStrip, field: string, value: number | str
 function patchByIndex<T extends { index: number }>(items: T[], index: number, patch: Partial<T>): T[] {
   let changed = false;
   const next = items.map((item) => {
-    if (item.index !== index) return item;
+    if (item.index !== index) {
+      return item;
+    }
     changed = true;
     return { ...item, ...patch };
   });
@@ -208,7 +210,9 @@ export function useWingMixer(): UseWingMixerResult {
       if (!queryClient.getQueryData<WingMixerState>(MIXER_STATE_QUERY_KEY)) {
         early.current.push(change);
         // A snapshot that never loads must not grow this without bound: the newest pushes matter.
-        if (early.current.length > MAX_EARLY_CHANGES) early.current.shift();
+        if (early.current.length > MAX_EARLY_CHANGES) {
+          early.current.shift();
+        }
         return;
       }
       setState((prev) => (prev ? applyParamChange(prev, change) : prev));
@@ -216,7 +220,9 @@ export function useWingMixer(): UseWingMixerResult {
     reload,
   );
   useEffect(() => {
-    if (!state || early.current.length === 0) return;
+    if (!state || early.current.length === 0) {
+      return;
+    }
     const changes = early.current.splice(0);
     setState((prev) => (prev ? changes.reduce(applyParamChange, prev) : prev));
   }, [state, setState]);

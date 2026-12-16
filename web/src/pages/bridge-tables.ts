@@ -31,7 +31,9 @@ interface RoutingStatus {
 /** "Console A · 192.168.1.20" — the console a device is served by, named for the operator. */
 export function tableLabel(status: { consoles: Record<Table, TableSide> }, id: Table): string {
   const side = status.consoles[id];
-  if (!side.configured) return id === "B" ? "Console B · not set — Sync tab" : "Console A · no console host";
+  if (!side.configured) {
+    return id === "B" ? "Console B · not set — Sync tab" : "Console A · no console host";
+  }
   return `Console ${id} · ${side.host}`;
 }
 
@@ -51,7 +53,9 @@ export function cleanDetail(text: string, max = 80): string {
   const clean = normalizeConsoleNames(text.replace(/\s+/g, " ").trim())
     .replace(/ ?\((?:[a-z]+\.[A-Za-z.]+)\)/g, "")
     .trim();
-  if (clean.length <= max) return clean;
+  if (clean.length <= max) {
+    return clean;
+  }
   // Cut at a word, and never inside an opened parenthesis.
   const cut = clean.slice(0, max - 1);
   const noParen = cut.replace(/\s*\([^)]*$/, "");
@@ -81,9 +85,13 @@ export function labelBridgeFields(message: string): string {
       const match = /^(?:config\.)?([A-Za-z]\w*):\s*(.*)$/s.exec(part.trim());
       const key = match?.[1];
       const label = key === undefined ? undefined : BRIDGE_FIELD_LABELS[key];
-      if (!match || key === undefined || label === undefined) return part.trim();
+      if (!match || key === undefined || label === undefined) {
+        return part.trim();
+      }
       let said = (match[2] ?? "").trim();
-      if (said.startsWith(`${key} `)) said = said.slice(key.length + 1);
+      if (said.startsWith(`${key} `)) {
+        said = said.slice(key.length + 1);
+      }
       return `${label}: ${said}`;
     })
     .join("; ");
@@ -102,8 +110,12 @@ export function friendlyError(err: unknown): string {
 /** Which port field a refusal is about (its error shown there): the OSC or the native port, or null. */
 export function refusedPortField(err: unknown): "osc" | "native" | null {
   const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
-  if (/(?:^|;\s*)(?:config\.)?bridgeOscPort:/.test(message)) return "osc";
-  if (/(?:^|;\s*)(?:config\.)?bridgeNativePort:/.test(message)) return "native";
+  if (/(?:^|;\s*)(?:config\.)?bridgeOscPort:/.test(message)) {
+    return "osc";
+  }
+  if (/(?:^|;\s*)(?:config\.)?bridgeNativePort:/.test(message)) {
+    return "native";
+  }
   return null;
 }
 
@@ -128,7 +140,9 @@ const PORT_LABEL: Record<PortField, string> = { osc: "OSC port", native: "Native
  */
 export function portRefusal(err: unknown, sent: { oscPort?: number; nativePort?: number } | undefined): PortRefusal | null {
   const named = refusedPortField(err);
-  if (named === null) return null;
+  if (named === null) {
+    return null;
+  }
   const typed: PortField = sent?.oscPort !== undefined ? "osc" : sent?.nativePort !== undefined ? "native" : named;
   let text = friendlyError(err);
   if (typed !== named) {
@@ -146,9 +160,15 @@ export function portRefusal(err: unknown, sent: { oscPort?: number; nativePort?:
  * "resolving" says the server keeps asking (backing off up to 30 s) until the console answers.
  */
 export function safesText(side: { configured: boolean; safesState: string }): string {
-  if (!side.configured) return "—";
-  if (side.safesState === "none") return "no safes";
-  if (side.safesState === "resolving") return "reading patch, retrying…";
+  if (!side.configured) {
+    return "—";
+  }
+  if (side.safesState === "none") {
+    return "no safes";
+  }
+  if (side.safesState === "resolving") {
+    return "reading patch, retrying…";
+  }
   return side.safesState;
 }
 
@@ -159,7 +179,9 @@ export function safesText(side: { configured: boolean; safesState: string }): st
  */
 export function unreachableNote(status: { consoles: Record<Table, TableSide> }, id: Table, apps = 2): string | undefined {
   const state = consoleState(status, id);
-  if (state.kind !== "unreachable" && state.kind !== "connecting") return undefined;
+  if (state.kind !== "unreachable" && state.kind !== "connecting") {
+    return undefined;
+  }
   const which = apps === 1 ? "this app" : "these apps";
   const detail = state.detail ? ` (${state.detail})` : "";
   return state.refuses === false
@@ -184,7 +206,9 @@ export function nativeErrorText(raw: string): string {
   ];
   for (const [code, words] of codes) {
     const match = code.exec(text);
-    if (!match) continue;
+    if (!match) {
+      continue;
+    }
     const rest = text.slice(match[0].length).trim();
     return rest ? `${words} (${rest})` : words;
   }
@@ -194,7 +218,9 @@ export function nativeErrorText(raw: string): string {
 /** The neutral note under a console's state ("console moved to …: its tablets were let go"), kept apart from lastError. */
 export function consoleNotice(status: { consoles: Record<Table, TableSide> }, id: Table): { message: string; at: number } | null {
   const notice = status.consoles[id].native?.notice;
-  if (!notice) return null;
+  if (!notice) {
+    return null;
+  }
   const message = normalizeConsoleNames(notice.message.trim());
   return { message: message.charAt(0).toUpperCase() + message.slice(1), at: notice.at };
 }
@@ -230,7 +256,9 @@ export interface ConsoleState {
  */
 export function consoleState(status: { consoles: Record<Table, TableSide> }, id: Table): ConsoleState {
   const side = status.consoles[id];
-  if (!side.configured) return { kind: "unset", text: "Not set", detail: id === "B" ? "no address (Sync tab)" : "no address" };
+  if (!side.configured) {
+    return { kind: "unset", text: "Not set", detail: id === "B" ? "no address (Sync tab)" : "no address" };
+  }
   const native = side.native;
   const oscDown = side.oscReachable === "unreachable";
   // A live link wins: a lastError left over from an earlier failure is history, not the state.
@@ -247,17 +275,27 @@ export function consoleState(status: { consoles: Record<Table, TableSide> }, id:
     const down: ConsoleState = { kind: "unreachable", text: "Unreachable", detail: failed, refuses: true };
     return oscDown ? { ...down, also: "no answer to OSC either" } : down;
   }
-  if (oscDown) return { kind: "unreachable", text: "Unreachable", detail: "no answer to OSC", refuses: false };
-  if (native?.upstream === "connecting") return { kind: "connecting", text: "Connecting…", detail: "" };
+  if (oscDown) {
+    return { kind: "unreachable", text: "Unreachable", detail: "no answer to OSC", refuses: false };
+  }
+  if (native?.upstream === "connecting") {
+    return { kind: "connecting", text: "Connecting…", detail: "" };
+  }
   const noApp = native && native.sessions > 0 ? "" : "no native app connected";
-  if (side.oscReachable === "reachable") return { kind: "reachable", text: "Reachable", detail: noApp };
+  if (side.oscReachable === "reachable") {
+    return { kind: "reachable", text: "Reachable", detail: noApp };
+  }
   return { kind: "idle", text: "Idle", detail: noApp };
 }
 
 /** The node map in the console's state: failed or being walked, said as such; else how many nodes it holds. */
 function mapDetail(map: NativeSide["map"]): string {
-  if (map.state === "error") return "node map failed";
-  if (map.state === "walking") return "mapping nodes…";
+  if (map.state === "error") {
+    return "node map failed";
+  }
+  if (map.state === "walking") {
+    return "mapping nodes…";
+  }
   return map.nodes > 0 ? `${map.nodes} nodes mapped` : "";
 }
 
@@ -277,10 +315,14 @@ export function routingProblems(status: RoutingStatus): RoutingProblem[] {
   const out: RoutingProblem[] = [];
   for (const id of ["A", "B"] as const) {
     const state = consoleState(status, id);
-    if (state.kind !== "unset" && state.kind !== "unreachable") continue;
+    if (state.kind !== "unset" && state.kind !== "unreachable") {
+      continue;
+    }
     const profiles = status.profiles.filter((p) => p.console === id).map((p) => p.name ?? p.id ?? "");
     const isDefault = status.defaultConsole === id;
-    if (profiles.length === 0 && !isDefault) continue;
+    if (profiles.length === 0 && !isDefault) {
+      continue;
+    }
     out.push({ console: id, kind: state.kind, profiles, isDefault, detail: state.detail, ...(state.refuses === undefined ? {} : { refuses: state.refuses }) });
   }
   return out;
@@ -301,15 +343,20 @@ export function tidyWarning(text: string): string {
 /** "Console B has no address. Routed to it: 2 profiles (Drummer, Lead), and every device no profile matches. Those devices are refused." */
 export function routingProblemText(p: RoutingProblem): string {
   const parts: string[] = [];
-  if (p.profiles.length === 1) parts.push(`the profile ${p.profiles[0]}`);
-  else if (p.profiles.length > 1) {
+  if (p.profiles.length === 1) {
+    parts.push(`the profile ${p.profiles[0]}`);
+  } else if (p.profiles.length > 1) {
     const more = p.profiles.length - 3;
     parts.push(`${p.profiles.length} profiles (${p.profiles.slice(0, 3).join(", ")}${more > 0 ? `, and ${more} more` : ""})`);
   }
-  if (p.isDefault) parts.push("every device no profile matches");
+  if (p.isDefault) {
+    parts.push("every device no profile matches");
+  }
   const what = parts.join(", and ");
   const detail = p.detail ? `: ${cleanDetail(p.detail, 80)}` : "";
-  if (p.kind === "unset") return `Console ${p.console} has no address. Routed to it: ${what}. Those devices are refused.`;
+  if (p.kind === "unset") {
+    return `Console ${p.console} has no address. Routed to it: ${what}. Those devices are refused.`;
+  }
   return p.refuses === false
     ? `${endSentence(`Console ${p.console} is not answering OSC${detail === ": no answer to OSC" ? "" : detail}`)} Routed to it: ${what}. Apps on OSC are let in but get no answer until it does.`
     : `${endSentence(`Console ${p.console} is not reachable${detail}`)} Routed to it: ${what}. Native apps (WING-Q) routed there cannot connect until it answers.`;
@@ -329,8 +376,12 @@ function saysNoHost(text: string): boolean {
 export function shortRouteError(raw: string): string {
   const error = raw.replace(/\s+/g, " ").trim();
   const id = /console ([AB])\b/i.exec(error)?.[1]?.toUpperCase();
-  if (/MAC address unknown/i.test(error)) return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
-  if (/not configured/i.test(error) || saysNoHost(error)) return `Refused: Console ${id ?? "B"} has no address`;
+  if (/MAC address unknown/i.test(error)) {
+    return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
+  }
+  if (/not configured/i.test(error) || saysNoHost(error)) {
+    return `Refused: Console ${id ?? "B"} has no address`;
+  }
   // "routed to console B, handshake failed": drop the prefix only when what is left stands alone (not empty,
   // not a clause that continues the prefix: "which did not answer", "and ...").
   const rest = error.replace(/^routed to console [AB]\b[,:;]? ?/i, "");
@@ -364,7 +415,9 @@ export function disconnectQuestion(
   showMode: boolean,
 ): { title: string; lines: string[]; confirmLabel: string } | null {
   const dropped = change.kind === "off" ? clients.length : clients.filter((c) => c.transport === (change.kind === "oscPort" ? "osc" : "native")).length;
-  if (dropped === 0 && !showMode) return null;
+  if (dropped === 0 && !showMode) {
+    return null;
+  }
   const apps = plural(dropped, change.kind === "off" ? "connected app" : change.kind === "oscPort" ? "connected OSC app" : "connected native app");
   const note = showMode ? ["Show mode is on."] : [];
   if (change.kind === "off") {

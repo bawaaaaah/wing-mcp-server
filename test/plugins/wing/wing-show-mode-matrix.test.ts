@@ -224,11 +224,16 @@ describe("show-mode matrix: the messages, byte for byte", () => {
       expect(one.message).to.equal(c.oneText);
       expect(one.name).to.equal(c.className);
       expect(one.reasons).to.deep.equal(c.one);
-      if (c.sevenText) expect(c.make(SEVEN).message).to.equal(c.sevenText);
+      if (c.sevenText) {
+        expect(c.make(SEVEN).message).to.equal(c.sevenText);
+      }
       expect(one).to.be.instanceOf(WingValueError).and.instanceOf(WingError);
       // The generic route has no confirm: its refusals must never become a "send it again with confirm" 403.
-      if (c.confirmable) expect(one).to.be.instanceOf(WingConfirmRequiredError);
-      else expect(one).to.not.be.instanceOf(WingConfirmRequiredError);
+      if (c.confirmable) {
+        expect(one).to.be.instanceOf(WingConfirmRequiredError);
+      } else {
+        expect(one).to.not.be.instanceOf(WingConfirmRequiredError);
+      }
     });
   }
 
@@ -313,7 +318,9 @@ class CurrentWingPlugin implements McpPlugin {
     this.router = router;
   }
   private get current(): WingPlugin {
-    if (!this.plugin) throw new Error("no plugin booted");
+    if (!this.plugin) {
+      throw new Error("no plugin booted");
+    }
     return this.plugin;
   }
   async start(): Promise<void> {}
@@ -944,8 +951,11 @@ function put(config: Json, dotted: string, value: unknown): void {
   let node: unknown = config;
   for (const key of [...keys, last]) {
     expect(typeof node === "object" && node !== null, `${dotted}: the parent of ${key} exists`).to.equal(true);
-    if (key === last) (node as Record<string, unknown>)[key] = value;
-    else node = (node as Record<string, unknown>)[key];
+    if (key === last) {
+      (node as Record<string, unknown>)[key] = value;
+    } else {
+      node = (node as Record<string, unknown>)[key];
+    }
   }
 }
 
@@ -1060,9 +1070,13 @@ describe("show-mode matrix: every path that saves a change", function () {
         expect(showTo, "a dedicated route cannot toggle show mode").to.equal(null);
         let route = `/api/plugins/wing${send.route}`;
         let body = send.body;
-        if (confirm === "true") body = { ...body, confirm: true };
-        else if (confirm === 'string "true"') body = { ...body, confirm: "true" };
-        else if (confirm.startsWith("?")) route += confirm;
+        if (confirm === "true") {
+          body = { ...body, confirm: true };
+        } else if (confirm === 'string "true"') {
+          body = { ...body, confirm: "true" };
+        } else if (confirm.startsWith("?")) {
+          route += confirm;
+        }
         return fetchJson(send.method, route, body);
       }
       case "generic": {
@@ -1129,9 +1143,13 @@ describe("show-mode matrix: every path that saves a change", function () {
   }
 
   function checkSucceeded(send: Send, out: Outcome): void {
-    if (send.kind === "tool") expect(out.isError, out.text).to.equal(false);
-    else if (send.kind === "http" || send.kind === "generic") expect(out.status, JSON.stringify(out.body)).to.equal(200);
-    else expect(out.thrown, String(out.thrown)).to.equal(undefined);
+    if (send.kind === "tool") {
+      expect(out.isError, out.text).to.equal(false);
+    } else if (send.kind === "http" || send.kind === "generic") {
+      expect(out.status, JSON.stringify(out.body)).to.equal(200);
+    } else {
+      expect(out.thrown, String(out.thrown)).to.equal(undefined);
+    }
   }
 
   for (const c of CASES) {
@@ -1162,14 +1180,22 @@ describe("show-mode matrix: every path that saves a change", function () {
             if ("saved" in expectation) {
               // The whole config: what the row names changed, show mode as toggled, nothing else.
               const expected = structuredClone(live) as Json;
-              if (to !== undefined) expected.showMode = to === "on";
-              for (const [key, value] of expectation.saved) put(expected, key, value);
+              if (to !== undefined) {
+                expected.showMode = to === "on";
+              }
+              for (const [key, value] of expectation.saved) {
+                put(expected, key, value);
+              }
               // The routing the bridge last ran with is recorded with every save (lastActiveRoutingFor).
               const ran = (expected.bridgeEnabled === true ? expected : (live as WingConfig).bridgeEnabled ? live : null) as WingConfig | null;
-              if (ran) expected.bridgeLastActiveRouting = { ...routingViewOfConfig(ran) };
+              if (ran) {
+                expected.bridgeLastActiveRouting = { ...routingViewOfConfig(ran) };
+              }
               expect(store.stored(), "persisted").to.deep.equal(expected);
               expect(plugin.getConfig(), "applied").to.deep.equal(expected);
-            } else expect(store.stored(), "a sync run saves nothing").to.deep.equal(before);
+            } else {
+              expect(store.stored(), "a sync run saves nothing").to.deep.equal(before);
+            }
           }
           // `confirm` is a request flag, never a setting.
           expect(JSON.stringify(store.stored())).to.not.include("confirm");

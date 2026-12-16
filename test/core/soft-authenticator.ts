@@ -12,8 +12,12 @@ import type {
 type CborValue = number | string | Uint8Array | Map<number | string, CborValue>;
 
 function cborHead(major: number, length: number): Buffer {
-  if (length < 24) return Buffer.from([(major << 5) | length]);
-  if (length < 0x100) return Buffer.from([(major << 5) | 24, length]);
+  if (length < 24) {
+    return Buffer.from([(major << 5) | length]);
+  }
+  if (length < 0x100) {
+    return Buffer.from([(major << 5) | 24, length]);
+  }
   if (length < 0x10000) {
     const short = Buffer.alloc(3);
     short[0] = (major << 5) | 25;
@@ -27,14 +31,20 @@ function cborHead(major: number, length: number): Buffer {
 }
 
 function cbor(value: CborValue): Buffer {
-  if (typeof value === "number") return value >= 0 ? cborHead(0, value) : cborHead(1, -1 - value);
+  if (typeof value === "number") {
+    return value >= 0 ? cborHead(0, value) : cborHead(1, -1 - value);
+  }
   if (typeof value === "string") {
     const bytes = Buffer.from(value, "utf8");
     return Buffer.concat([cborHead(3, bytes.length), bytes]);
   }
-  if (value instanceof Uint8Array) return Buffer.concat([cborHead(2, value.length), value]);
+  if (value instanceof Uint8Array) {
+    return Buffer.concat([cborHead(2, value.length), value]);
+  }
   const parts = [cborHead(5, value.size)];
-  for (const [key, entry] of value) parts.push(cbor(key), cbor(entry));
+  for (const [key, entry] of value) {
+    parts.push(cbor(key), cbor(entry));
+  }
   return Buffer.concat(parts);
 }
 

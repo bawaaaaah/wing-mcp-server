@@ -52,7 +52,9 @@ describe("a yes pressed while the sign-in is checked, in Chrome (ConfirmDialog)"
     html = `<!doctype html><html><body><div id="root"></div><script>${script}</script></body></html>`;
   });
   afterEach(async () => {
-    for (const page of pages.splice(0)) await page.close();
+    for (const page of pages.splice(0)) {
+      await page.close();
+    }
   });
   after(async () => {
     await browser?.close();

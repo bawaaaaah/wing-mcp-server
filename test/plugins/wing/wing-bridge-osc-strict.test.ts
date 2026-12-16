@@ -55,7 +55,9 @@ async function writesForwarded(policy: ClientPolicy | null, addresses: string[],
   const app = dgram.createSocket("udp4");
   await new Promise<void>((resolve) => app.bind(0, "127.0.0.1", () => resolve()));
   try {
-    for (const address of addresses) app.send(Buffer.from(osc.writeMessage({ address, args }, { metadata: true })), bridge.port, "127.0.0.1");
+    for (const address of addresses) {
+      app.send(Buffer.from(osc.writeMessage({ address, args }, { metadata: true })), bridge.port, "127.0.0.1");
+    }
     await sleep(150);
     return got;
   } finally {
@@ -172,7 +174,9 @@ describe("WingBridgeOsc strict addresses: every index, every spelling", () => {
       "/ch/1/send/1g/lvl",
       "/ch/1/dyn/1-",
     ];
-    for (const path of odd) expect(strictAddressIssue(path), path).to.not.equal(null);
+    for (const path of odd) {
+      expect(strictAddressIssue(path), path).to.not.equal(null);
+    }
     expect(await writesForwarded(blacklistCh5(), odd)).to.deep.equal([]);
     for (const [address, text] of [
       ["/ch/1", "send.16a.lvl=-90"],
@@ -188,7 +192,9 @@ describe("WingBridgeOsc strict addresses: every index, every spelling", () => {
     const counts: Record<string, number> = { ch: CHANNEL_COUNT, aux: AUX_COUNT, bus: BUS_COUNT, main: MAIN_COUNT, mtx: MATRIX_COUNT, dca: DCA_COUNT };
     let checked = 0;
     for (const meta of WING_PARAM_CATALOG) {
-      if (meta.readOnly) continue;
+      if (meta.readOnly) {
+        continue;
+      }
       const kind = meta.pathTemplate.split("/")[1] ?? "";
       for (const n of [1, counts[kind] ?? 1]) {
         const path = meta.pathTemplate.replace("{n}", String(n));
@@ -354,7 +360,9 @@ describe("WingBridgeOsc bulk-set keys, resolved as the console does (context-rel
       resolved.push(...(request.kind === "write" ? request.paths : []));
     }
     expect(resolved).to.include.members(["/ch/1/in/conn/grp", "/ch/1/peq/3f", "/ch/1/gate/thr", "/ch/1/send/MX8/pan", "/ch/1/tapwid", "/ch/1/postins/ins", "/ch/1/tags"]);
-    for (const path of resolved) expect(strictAddressIssue(path), path).to.equal(null);
+    for (const path of resolved) {
+      expect(strictAddressIssue(path), path).to.equal(null);
+    }
     expect(await writesForwarded(blacklistCh5(), ["/ch/1"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal([]);
     expect(await writesForwarded(blacklistCh5(), ["/ch/5"], bulk(REAL_CHANNEL_DUMP))).to.deep.equal([]);
   });
@@ -558,13 +566,17 @@ describe("WingBridgeOsc bulk-set text a hostile client shapes", () => {
 
   it("refuses a write to a strip's send or main branch itself when that strip is safe", () => {
     const policy = blacklistCh5();
-    for (const path of ["/ch/5/send", "/ch/5/main", "/ch/5/$send"]) expect(policy.refusalFor(path), path).to.not.equal(null);
+    for (const path of ["/ch/5/send", "/ch/5/main", "/ch/5/$send"]) {
+      expect(policy.refusalFor(path), path).to.not.equal(null);
+    }
     expect(policy.refusalFor("/ch/5/send/1/lvl")).to.equal(null);
     const bus3 = buildGlobalPolicy({ ...emptyBridgeSafes(), bus: [3] }, noSources, { protectGlobal: true, mode: "blacklist" });
     expect(bus3.refusalFor("/bus/3/send")).to.not.equal(null);
     expect(bus3.refusalFor("/bus/3/send/MX1/lvl")).to.equal(null);
     const main1 = buildGlobalPolicy({ ...emptyBridgeSafes(), main: [1], mtx: [2] }, noSources, { protectGlobal: true, mode: "blacklist" });
-    for (const path of ["/main/1/send", "/mtx/2/send"]) expect(main1.refusalFor(path), path).to.not.equal(null);
+    for (const path of ["/main/1/send", "/mtx/2/send"]) {
+      expect(main1.refusalFor(path), path).to.not.equal(null);
+    }
     expect(main1.refusalFor("/main/1/send/MX1/lvl")).to.equal(null);
   });
 
@@ -575,7 +587,9 @@ describe("WingBridgeOsc bulk-set text a hostile client shapes", () => {
   });
 
   it("never places a quoted value holding a control character, nor an escaped backslash right before a quote", () => {
-    for (const value of ["name='a\nb'", "name='a\u0000b'", "name='a\u007fb'"]) expect(classify("/ch/1", value), JSON.stringify(value)).to.deep.include({ unresolved: true });
+    for (const value of ["name='a\nb'", "name='a\u0000b'", "name='a\u007fb'"]) {
+      expect(classify("/ch/1", value), JSON.stringify(value)).to.deep.include({ unresolved: true });
+    }
     // `'a\\'` ends the value for a console honouring escapes, but not for one that only looks at the
     // character before a quote: there `tags=` is inside the value and `.5.fdr=-90` a pair.
     const text = "ch.1.name='a\\',tags=',.5.fdr=-90,x='";

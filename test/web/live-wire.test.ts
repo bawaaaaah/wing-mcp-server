@@ -18,7 +18,11 @@ describe("live socket wire validation", () => {
   });
 
   it("takes only an integer HTTP status from a res", () => {
-    for (const status of [200, 204, 401, 422, 599, 100]) expect(isHttpStatus(status), String(status)).to.equal(true);
-    for (const status of [undefined, null, "200", 200.5, NaN, 0, 99, 600, -1]) expect(isHttpStatus(status), String(status)).to.equal(false);
+    for (const status of [200, 204, 401, 422, 599, 100]) {
+      expect(isHttpStatus(status), String(status)).to.equal(true);
+    }
+    for (const status of [undefined, null, "200", 200.5, NaN, 0, 99, 600, -1]) {
+      expect(isHttpStatus(status), String(status)).to.equal(false);
+    }
   });
 });

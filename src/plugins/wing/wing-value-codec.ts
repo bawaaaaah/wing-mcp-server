@@ -133,7 +133,9 @@ export function stringLeafMaxBytes(path: string): number | undefined {
 
 export function assertStringFits(path: string, value: string): void {
   const max = stringLeafMaxBytes(path);
-  if (max === undefined) return;
+  if (max === undefined) {
+    return;
+  }
   const bytes = Buffer.byteLength(value, "utf8");
   if (bytes > max) {
     throw new WingValueError(
@@ -275,7 +277,9 @@ export function parseFlatAssignmentString(raw: string): Record<string, string | 
 
   for (const { path, value: rawValue, tooDeep } of resolveFlatAssignments(raw)) {
     // Deeper than any node of the console: not a dump's, left out (and kept from costing more).
-    if (tooDeep) continue;
+    if (tooDeep) {
+      continue;
+    }
     let value = rawValue;
     const quoted = value.length >= 2 && value.startsWith("'") && value.endsWith("'");
     if (quoted) {
@@ -510,10 +514,16 @@ export interface WingDescribeParam {
  * anything that is not a number (an enum member, a name).
  */
 export function parseDumpNumber(value: string | number): number | null {
-  if (typeof value === "number") return value;
+  if (typeof value === "number") {
+    return value;
+  }
   const t = value.trim();
-  if (/^-oo$/i.test(t)) return -144;
-  if (!/^[+-]?(\d+(\.\d+)?|\d+k\d+)$/.test(t)) return null;
+  if (/^-oo$/i.test(t)) {
+    return -144;
+  }
+  if (!/^[+-]?(\d+(\.\d+)?|\d+k\d+)$/.test(t)) {
+    return null;
+  }
   return parseWingDescribeNumber(t);
 }
 

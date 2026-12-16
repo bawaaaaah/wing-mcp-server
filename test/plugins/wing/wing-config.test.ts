@@ -17,7 +17,9 @@ describe("two consoles on this machine", () => {
       const port = a.address().port;
       // Linux: two sockets coexist. macOS has no 127.0.0.2 unless aliased (sudo ifconfig lo0 alias 127.0.0.2).
       const b = await bind("127.0.0.2", port).catch(() => null);
-      if (!b) this.skip();
+      if (!b) {
+        this.skip();
+      }
       b.close();
       // But a simulator or relay bound to the wildcard answers on 127.0.0.2 as well as on 127.0.0.1:
       // with the same port, A and B are taken as one console.
@@ -50,7 +52,9 @@ describe("WingSyncConfigSchema", () => {
     for (const host of dangerous) {
       const result = WingSyncConfigSchema.safeParse({ peerHost: host });
       expect(result.success, JSON.stringify(host)).to.equal(false);
-      if (!result.success) expect(result.error.issues[0]?.message, JSON.stringify(host)).to.match(/peerHost/);
+      if (!result.success) {
+        expect(result.error.issues[0]?.message, JSON.stringify(host)).to.match(/peerHost/);
+      }
     }
     expect(WingSyncConfigSchema.safeParse({ peerHost: "x".repeat(253) }).success).to.equal(true);
   });
@@ -61,7 +65,9 @@ describe("WingSyncConfigSchema", () => {
     }
     expect(peerHostFormatProblem("fe80::1")).to.match(/IPv6.*IPv4 only/);
     expect(peerHostFormatProblem("::1")).to.match(/IPv6/);
-    for (const good of ["wing_b.lan", "wing-b.local.", "10.0.0.2", "b", "0x7f.example", ""]) expect(peerHostFormatProblem(good), good).to.equal(null);
+    for (const good of ["wing_b.lan", "wing-b.local.", "10.0.0.2", "b", "0x7f.example", ""]) {
+      expect(peerHostFormatProblem(good), good).to.equal(null);
+    }
   });
 
   it("keeps a stored peerHost that is only malformed, with sync as stored (no repair, no issue)", () => {
@@ -139,7 +145,9 @@ describe("WingSyncConfigSchema", () => {
       WingConfigSchema.safeParse({ host: "127.0.0.1", bridgeEnabled: true, bridgeOscPort: 3223, bridgeDefaultConsole: "B", sync: { enabled: false, peerHost }, ...over });
     const refused = parse("127.1");
     expect(refused.success).to.equal(false);
-    if (!refused.success) expect(refused.error.issues.map((i) => i.message)).to.deep.equal([syncPeerHostClash("127.0.0.1", { enabled: true, peerHost: "127.1", peerOscPort: 2223 }, 2223)]);
+    if (!refused.success) {
+      expect(refused.error.issues.map((i) => i.message)).to.deep.equal([syncPeerHostClash("127.0.0.1", { enabled: true, peerHost: "127.1", peerOscPort: 2223 }, 2223)]);
+    }
     expect(parse("localhost").success).to.equal(false);
     expect(parse("127.0.0.2").success, "127/8 is one machine: the same port is the same console").to.equal(false);
     expect(parse("10.0.0.2").success).to.equal(true);
@@ -184,7 +192,9 @@ describe("WingSyncConfigSchema", () => {
   });
 
   it("bounds peerOscPort to 1..65535, and a stored out-of-range port is repaired to the default", () => {
-    for (const port of [0, 65536, 1.5]) expect(WingSyncConfigSchema.safeParse({ peerOscPort: port }).success, String(port)).to.equal(false);
+    for (const port of [0, 65536, 1.5]) {
+      expect(WingSyncConfigSchema.safeParse({ peerOscPort: port }).success, String(port)).to.equal(false);
+    }
     expect(WingSyncConfigSchema.parse({ peerOscPort: 65535 }).peerOscPort).to.equal(65535);
     expect(repairStoredSync({ peerHost: " b ", peerOscPort: 70000 })).to.include({ peerHost: "b", peerOscPort: 2223, enabled: false });
   });
@@ -200,11 +210,15 @@ describe("WingConfigSchema", () => {
     for (const bad of ["http://10.0.0.1", "10.0.0.1/24", "a b", "u@h", "h\nx", "x".repeat(254)]) {
       const result = WingConfigSchema.safeParse({ host: bad });
       expect(result.success, JSON.stringify(bad)).to.equal(false);
-      if (!result.success) expect(result.error.issues[0]?.path, bad).to.deep.equal(["host"]);
+      if (!result.success) {
+        expect(result.error.issues[0]?.path, bad).to.deep.equal(["host"]);
+      }
     }
     const withPort = WingConfigSchema.safeParse({ host: "10.0.0.1:2223" });
     expect(withPort.success).to.equal(false);
-    if (!withPort.success) expect(withPort.error.issues[0]?.message).to.match(/^host .*oscPort/);
+    if (!withPort.success) {
+      expect(withPort.error.issues[0]?.message).to.match(/^host .*oscPort/);
+    }
   });
 
   it("a console on this machine spelt 127.1 still keeps the bridge off its ports", () => {
@@ -347,8 +361,11 @@ describe("WING_OSC_STRICT_SOURCE_PORT", () => {
   let saved: string | undefined;
   beforeEach(() => void (saved = process.env[KEY]));
   afterEach(() => {
-    if (saved === undefined) delete process.env[KEY];
-    else process.env[KEY] = saved;
+    if (saved === undefined) {
+      delete process.env[KEY];
+    } else {
+      process.env[KEY] = saved;
+    }
   });
 
   it("seeds the config key (off unless set)", () => {

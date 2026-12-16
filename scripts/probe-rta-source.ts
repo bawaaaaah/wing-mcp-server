@@ -48,14 +48,20 @@ function usage(problem: string): never {
 }
 
 const mcpUrl = process.env.MCP_URL;
-if (!mcpUrl) usage("MCP_URL is required (there is no default, so the production server is never probed by accident).");
+if (!mcpUrl) {
+  usage("MCP_URL is required (there is no default, so the production server is never probed by accident).");
+}
 const endpoint = new URL(mcpUrl);
 const envToken = process.env.MCP_AUTH_TOKEN;
 const configPath = process.env.MCP_CONFIG_PATH;
 let token: string;
-if (envToken) token = envToken;
-else if (configPath) token = await readAuthTokenFromConfig(configPath);
-else usage("Set MCP_AUTH_TOKEN, or MCP_CONFIG_PATH to the config file of the server behind MCP_URL.");
+if (envToken) {
+  token = envToken;
+} else if (configPath) {
+  token = await readAuthTokenFromConfig(configPath);
+} else {
+  usage("Set MCP_AUTH_TOKEN, or MCP_CONFIG_PATH to the config file of the server behind MCP_URL.");
+}
 
 const transport = new StreamableHTTPClientTransport(endpoint, {
   requestInit: { headers: { Authorization: `Bearer ${token}` } },
@@ -72,7 +78,9 @@ function show(result: Awaited<ReturnType<Client["callTool"]>>): void {
   const content = (result.content ?? []) as { type: string; text?: string }[];
   const text = content.map((part) => (part.type === "text" ? part.text : JSON.stringify(part))).join("\n");
   console.log(result.isError ? `error: ${text}` : text);
-  if (result.isError) process.exitCode = 1;
+  if (result.isError) {
+    process.exitCode = 1;
+  }
 }
 
 try {

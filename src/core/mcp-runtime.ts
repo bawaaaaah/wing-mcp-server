@@ -110,14 +110,18 @@ export class McpRuntime {
   }
 
   private registerSignalHandlers(): void {
-    if (this.signalHandlersRegistered) return;
+    if (this.signalHandlersRegistered) {
+      return;
+    }
     this.signalHandlersRegistered = true;
     process.on("SIGINT", this.onSignal);
     process.on("SIGTERM", this.onSignal);
   }
 
   private unregisterSignalHandlers(): void {
-    if (!this.signalHandlersRegistered) return;
+    if (!this.signalHandlersRegistered) {
+      return;
+    }
     this.signalHandlersRegistered = false;
     process.off("SIGINT", this.onSignal);
     process.off("SIGTERM", this.onSignal);

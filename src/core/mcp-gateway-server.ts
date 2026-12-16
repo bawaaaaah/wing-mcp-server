@@ -292,7 +292,9 @@ export class McpGatewayServer {
     // Assigned only once the socket is actually bound, so stop() never closes a server that never
     // listened.
     this.httpServer = await this.listen(app);
-    if (this.port !== undefined) this.passkeys.setListeningPort(this.port);
+    if (this.port !== undefined) {
+      this.passkeys.setListeningPort(this.port);
+    }
     this.attachWebSocketHub(this.httpServer);
 
     this.sessionSweepTimer = setInterval(() => this.sweepIdleSessions(), SESSION_SWEEP_INTERVAL_MS);
@@ -414,7 +416,9 @@ export class McpGatewayServer {
     // Snapshot first: sweepIdleSessions/evictOldestSessionIfFull can mutate this.transports, and
     // this loop must not observe that half-way through.
     for (const entry of [...this.transports.values()]) {
-      if (!this.toolVisibility.applyTo(entry.toolHandles)) continue;
+      if (!this.toolVisibility.applyTo(entry.toolHandles)) {
+        continue;
+      }
       affectedSessions += 1;
       if (entry.mcpServer.isConnected()) {
         // McpServer.sendToolListChanged() does not await the underlying send, so a write failure
@@ -525,7 +529,9 @@ export class McpGatewayServer {
           });
           transport.onclose = () => {
             const closedSessionId = transport.sessionId;
-            if (closedSessionId) this.transports.delete(closedSessionId);
+            if (closedSessionId) {
+              this.transports.delete(closedSessionId);
+            }
           };
           await session.mcpServer.connect(transport);
           await transport.handleRequest(req, res, req.body);
@@ -571,7 +577,9 @@ export class McpGatewayServer {
 
   private mountPluginHttpRoutes(app: Express): void {
     for (const plugin of this.plugins) {
-      if (!plugin.registerHttpRoutes) continue;
+      if (!plugin.registerHttpRoutes) {
+        continue;
+      }
       const router = express.Router();
       plugin.registerHttpRoutes(router);
       app.use("/api/plugins/" + plugin.id, this.auth.requireAuth(), router);
@@ -846,14 +854,18 @@ export class McpGatewayServer {
   }
 
   private registerSignalHandlers(): void {
-    if (this.signalHandlersRegistered) return;
+    if (this.signalHandlersRegistered) {
+      return;
+    }
     this.signalHandlersRegistered = true;
     process.on("SIGINT", this.onSignal);
     process.on("SIGTERM", this.onSignal);
   }
 
   private unregisterSignalHandlers(): void {
-    if (!this.signalHandlersRegistered) return;
+    if (!this.signalHandlersRegistered) {
+      return;
+    }
     this.signalHandlersRegistered = false;
     process.off("SIGINT", this.onSignal);
     process.off("SIGTERM", this.onSignal);
@@ -899,7 +911,9 @@ export class McpGatewayServer {
     // the file; a change made after that is written once, not tried again. Settled, not all: the
     // plugins stop, and stop() resolves, whatever happens here.
     for (const closed of await Promise.allSettled([this.oauth.provider.close(), this.passkeys.close()])) {
-      if (closed.status === "rejected") console.error("Error saving the OAuth or passkey state as the server stops:", closed.reason);
+      if (closed.status === "rejected") {
+        console.error("Error saving the OAuth or passkey state as the server stops:", closed.reason);
+      }
     }
 
     if (this.opts.managePlugins ?? true) {
@@ -937,11 +951,15 @@ export function isDashboardRoute(requestPath: string): boolean {
     return false; // a malformed escape (a bare "/%") is no route of ours
   }
   const segments = decoded.split("/");
-  if (segments.some((segment) => segment.startsWith("."))) return false;
+  if (segments.some((segment) => segment.startsWith("."))) {
+    return false;
+  }
   // An empty segment ("//evil.com", "/wing//x.com", "/wing/%2F%2Fx.com" decoded) names no file the
   // build has: the server sends the app (no redirect of its own), whatever its last segment. The app
   // then shows its "Page not found" for "//evil.com" and "/wing//x.com"; "/wing/%2F%2Fx.com" is
   // /wing/:tab to its router (one segment, "//x.com"), an unknown tab, which it sends to /wing.
-  if (segments.slice(1, -1).some((segment) => segment === "")) return true;
+  if (segments.slice(1, -1).some((segment) => segment === "")) {
+    return true;
+  }
   return path.extname(segments[segments.length - 1] ?? "") === "";
 }

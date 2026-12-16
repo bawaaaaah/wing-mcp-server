@@ -37,7 +37,9 @@ export function renderTablePdf(pages: TablePage[], opts: { date: Date; footer: s
     const bottom = () => doc.page.height - MARGIN - 20;
     let first = true;
     for (const page of pages) {
-      if (!first) doc.addPage();
+      if (!first) {
+        doc.addPage();
+      }
       first = false;
       doc.font("Helvetica-Bold").fontSize(22).fillColor("#1f2430").text(pdfSafe(page.title), MARGIN, MARGIN);
       doc.font("Helvetica").fontSize(10).fillColor("#6b7280").text(pdfSafe(page.subtitle), MARGIN, doc.y + 2);
@@ -64,10 +66,15 @@ export function renderTablePdf(pages: TablePage[], opts: { date: Date; footer: s
           doc.font("Helvetica-Bold").fontSize(11).fillColor("#6b7280").text(pdfSafe(`${page.title} ${strings(opts.lang).cont}`), MARGIN, MARGIN, { lineBreak: false });
           y = MARGIN + 24;
         };
-        if (y + 40 > bottom()) continued();
+        if (y + 40 > bottom()) {
+          continued();
+        }
         drawHeader();
         for (const [ri, row] of section.rows.entries()) {
-          if (y + ROW_H > bottom()) { continued(); drawHeader(); }
+          if (y + ROW_H > bottom()) {
+            continued();
+            drawHeader();
+          }
           const rowColor = section.rowColors?.[ri];
           if (rowColor) {
             // A faint tint across the row and a solid bar on its left edge.

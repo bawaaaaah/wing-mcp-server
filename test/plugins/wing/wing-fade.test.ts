@@ -19,7 +19,9 @@ function fakeCtx(opts: { current?: number; failSets?: boolean } = {}): { ctx: Wi
     get: async (path: string) => ({ path, kind: "leaf", valueKind: "float", value: opts.current ?? -10 }),
     set: async (path: string, value: number | string, setOpts: { type?: string } = {}) => {
       sets.push({ path, value, type: setOpts.type });
-      if (opts.failSets) throw new Error("socket closed");
+      if (opts.failSets) {
+        throw new Error("socket closed");
+      }
     },
     bulkSet: async (baseNode: string, assignments: Record<string, number | string>) => {
       bulk.push({ baseNode, assignments });

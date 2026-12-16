@@ -50,7 +50,9 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
 
   router.post("/media/play", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(USB_PLAY_BODY_SHAPE, req, res);
-    if (!body) return;
+    if (!body) {
+      return;
+    }
     try {
       const ack = await runUsbPlayAction(ctx, body);
       res.json(ack);
@@ -61,7 +63,9 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
 
   router.post("/media/rec", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(USB_REC_BODY_SHAPE, req, res);
-    if (!body) return;
+    if (!body) {
+      return;
+    }
     try {
       const ack = await runUsbRecordAction(ctx, body);
       res.json(ack);

@@ -50,8 +50,11 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       confirmCheck();
       await judged;
     };
-    if (mounted) await mounted.act(settle);
-    else await settle();
+    if (mounted) {
+      await mounted.act(settle);
+    } else {
+      await settle();
+    }
     await mounted?.unmount();
     mounted = null;
     tokens.clearToken();
@@ -289,9 +292,15 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       const p = await mountPage(WingPatchTab, {}, {
         seed: [[["plugin-config", "wing"], { config: { boxMap: { A: [{ range: [1, 8], device: "DL16" }] }, boxPresets: {} } }]],
         answer: (path, init) => {
-          if (path.endsWith("/io/boxmap/models")) return { models: [] };
-          if (path.endsWith("/link-status")) return never;
-          if (path.endsWith("/config") && init.method === "PATCH") return { config: { boxMap: {}, boxPresets: {} } };
+          if (path.endsWith("/io/boxmap/models")) {
+            return { models: [] };
+          }
+          if (path.endsWith("/link-status")) {
+            return never;
+          }
+          if (path.endsWith("/config") && init.method === "PATCH") {
+            return { config: { boxMap: {}, boxPresets: {} } };
+          }
           return undefined;
         },
       });
@@ -327,9 +336,15 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       const p = await mountPage(Tab, { visit: 1 }, {
         seed: [[["plugin-config", "wing"], { config: { boxMap: { A: [{ range: [1, 8], device: "DL16" }] }, boxPresets: {} } }]],
         answer: (path, init) => {
-          if (path.endsWith("/io/boxmap/models")) return { models: [] };
-          if (path.endsWith("/link-status")) return never;
-          if (path.endsWith("/config") && init.method === "PATCH") return new Promise((resolve) => (answerFirst = resolve));
+          if (path.endsWith("/io/boxmap/models")) {
+            return { models: [] };
+          }
+          if (path.endsWith("/link-status")) {
+            return never;
+          }
+          if (path.endsWith("/config") && init.method === "PATCH") {
+            return new Promise((resolve) => (answerFirst = resolve));
+          }
           return undefined;
         },
       });
@@ -392,8 +407,12 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       const p = await mountPage(WingSyncTab, {}, {
         seed: [[["wing-sync"], overview]],
         answer: (path, init) => {
-          if (path.endsWith("/sync/config") && init.method === "PUT") return { config: { ...saved, peerHost: "10.0.0.3" } };
-          if (path.endsWith("/sync")) return overview;
+          if (path.endsWith("/sync/config") && init.method === "PUT") {
+            return { config: { ...saved, peerHost: "10.0.0.3" } };
+          }
+          if (path.endsWith("/sync")) {
+            return overview;
+          }
           return undefined;
         },
       });

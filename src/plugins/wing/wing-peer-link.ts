@@ -72,7 +72,9 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
    * `syncOn`: sync is on, so its peer state says it is connecting meanwhile.
    */
   async follow(wanted: string, create: (() => C) | null, syncOn: boolean): Promise<boolean> {
-    if (wanted === this.key) return true;
+    if (wanted === this.key) {
+      return true;
+    }
     await this.disconnect();
     if (!create) {
       this.options.sync.setPeerState("disabled");
@@ -81,7 +83,9 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
     this.key = wanted;
     const created = create();
     this.current = created;
-    if (syncOn) this.options.sync.setPeerState("connecting");
+    if (syncOn) {
+      this.options.sync.setPeerState("connecting");
+    }
     try {
       await created.connect();
       this.connectError = null;
@@ -97,15 +101,22 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
   /** Sync attached to the client when `attach` (and there is one), let go of it otherwise. */
   settleSync(attach: boolean): void {
     const peer = this.current;
-    if (attach && peer && !this.syncAttached) this.attachSync(peer);
-    else if (!attach && this.syncAttached) this.detachSync();
-    else if (!attach) this.options.sync.setPeerState("disabled");
+    if (attach && peer && !this.syncAttached) {
+      this.attachSync(peer);
+    } else if (!attach && this.syncAttached) {
+      this.detachSync();
+    } else if (!attach) {
+      this.options.sync.setPeerState("disabled");
+    }
   }
 
   private attachSync(peer: C): void {
     this.syncAttached = true;
-    if (this.connectError === null) this.options.sync.setPeerState("connected");
-    else this.options.sync.setPeerState("error", this.connectError);
+    if (this.connectError === null) {
+      this.options.sync.setPeerState("connected");
+    } else {
+      this.options.sync.setPeerState("error", this.connectError);
+    }
     this.options.sync.attach("B", peer, { subscribe: true });
   }
 
@@ -129,12 +140,16 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
     this.heartbeat = this.timers.interval(() => {
       peer.get(this.options.heartbeatPath).then(
         () => {
-          if (forSync()) this.options.sync.noteHeartbeat("B", true);
+          if (forSync()) {
+            this.options.sync.noteHeartbeat("B", true);
+          }
         },
         // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
         // requests (one per strip at most), so a full one means B is not keeping up.
         (err: unknown) => {
-          if (forSync()) this.options.sync.noteHeartbeat("B", false, errorMessage(err));
+          if (forSync()) {
+            this.options.sync.noteHeartbeat("B", false, errorMessage(err));
+          }
         },
       );
     }, this.options.heartbeatIntervalMs);
@@ -152,7 +167,9 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
     this.key = "";
     const peer = this.current;
     this.current = null;
-    if (!peer) return;
+    if (!peer) {
+      return;
+    }
     try {
       await peer.close();
     } catch (err) {

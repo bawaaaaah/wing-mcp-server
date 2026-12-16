@@ -31,7 +31,9 @@ function notify(token: string | null): void {
 
 export function getToken(): string | null {
   const store = memoryOnly ? undefined : storage();
-  if (!store) return memoryToken;
+  if (!store) {
+    return memoryToken;
+  }
   try {
     return store.getItem(TOKEN_KEY);
   } catch {
@@ -49,13 +51,18 @@ export function setToken(token: string, principal: string | null = null): void {
   memoryPrincipal = principal;
   try {
     storage()?.setItem(TOKEN_KEY, token);
-    if (principal === null) storage()?.removeItem(PRINCIPAL_KEY);
-    else storage()?.setItem(PRINCIPAL_KEY, principal);
+    if (principal === null) {
+      storage()?.removeItem(PRINCIPAL_KEY);
+    } else {
+      storage()?.setItem(PRINCIPAL_KEY, principal);
+    }
   } catch {
     // storage refused: the in-memory copy lasts for this tab
     memoryOnly = true;
   }
-  if (changed) notify(token);
+  if (changed) {
+    notify(token);
+  }
 }
 
 export function clearToken(): void {
@@ -68,7 +75,9 @@ export function clearToken(): void {
   } catch {
     // nothing stored to remove
   }
-  if (changed) notify(null);
+  if (changed) {
+    notify(null);
+  }
 }
 
 /**
@@ -78,7 +87,9 @@ export function clearToken(): void {
  */
 export function getPrincipal(): string | null {
   const token = getToken();
-  if (token === null) return null;
+  if (token === null) {
+    return null;
+  }
   let stored = memoryPrincipal;
   const store = memoryOnly ? undefined : storage();
   if (store) {
@@ -106,7 +117,9 @@ const host = globalThis as unknown as {
 };
 host.addEventListener?.("storage", (event) => {
   // key null: another tab cleared all of storage.
-  if (event.key !== TOKEN_KEY && event.key !== null) return;
+  if (event.key !== TOKEN_KEY && event.key !== null) {
+    return;
+  }
   notify(getToken());
 });
 
@@ -121,7 +134,9 @@ export function takeHashToken(
   hist: { state: unknown; replaceState(state: unknown, unused: string, url: string): void },
 ): boolean {
   const hashToken = new URLSearchParams(where.hash.slice(1)).get("token");
-  if (!hashToken) return false;
+  if (!hashToken) {
+    return false;
+  }
   setToken(hashToken);
   hist.replaceState(hist.state, "", where.pathname + where.search);
   return true;

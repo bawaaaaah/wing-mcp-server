@@ -15,9 +15,13 @@ export interface WriteAck {
 
 /** Why a write did not take, from the ack it was answered with; undefined when it took. */
 export function ackError(ack: WriteAck | undefined): string | undefined {
-  if (!ack || ack.ok) return undefined;
+  if (!ack || ack.ok) {
+    return undefined;
+  }
   // An OK ack the server read back and found stored differently (a name the console trimmed).
-  if (ack.status === "MISMATCH") return "The console stored a different value.";
+  if (ack.status === "MISMATCH") {
+    return "The console stored a different value.";
+  }
   return `Not set: the console answered ${ack.status}.`;
 }
 
@@ -60,8 +64,11 @@ export class OptimisticWrites<V> {
   edit(key: string, shown: V, value: V): void {
     const newest = { seq: ++this.seq, value };
     const field = this.fields.get(key);
-    if (field) field.newest = newest;
-    else this.fields.set(key, { held: shown, since: newest.seq, newest });
+    if (field) {
+      field.newest = newest;
+    } else {
+      this.fields.set(key, { held: shown, since: newest.seq, newest });
+    }
   }
 
   /** A write of the field's newest value leaves: hand what this returns to `answered`. */
@@ -77,9 +84,15 @@ export class OptimisticWrites<V> {
    */
   answered(key: string, ticket: WriteTicket<V> | undefined, error?: string): { value: V } | undefined {
     const field = this.fields.get(key);
-    if (!ticket || !field || ticket.seq < field.since) return undefined;
-    if (error === undefined) field.held = ticket.value;
-    if (ticket.seq < field.newest.seq) return undefined;
+    if (!ticket || !field || ticket.seq < field.since) {
+      return undefined;
+    }
+    if (error === undefined) {
+      field.held = ticket.value;
+    }
+    if (ticket.seq < field.newest.seq) {
+      return undefined;
+    }
     this.fields.delete(key);
     return error === undefined ? undefined : { value: field.held };
   }

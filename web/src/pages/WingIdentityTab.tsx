@@ -124,9 +124,13 @@ export function WingIdentityTab(): JSX.Element {
               index={index}
               strip={selected}
               onLocal={(patch) => {
-                if (target === "channel") mixer.setChannelLocal(index, patch);
-                else if (target === "aux") mixer.setAuxLocal(index, patch);
-                else mixer.setStageLocal(STAGE_LIST[target as Exclude<IdentityStripType, "channel" | "aux">], index, patch);
+                if (target === "channel") {
+                  mixer.setChannelLocal(index, patch);
+                } else if (target === "aux") {
+                  mixer.setAuxLocal(index, patch);
+                } else {
+                  mixer.setStageLocal(STAGE_LIST[target as Exclude<IdentityStripType, "channel" | "aux">], index, patch);
+                }
               }}
             />
           )}
@@ -177,7 +181,9 @@ function IdentityEditor({
   // Linking, unlinking, a rename on the console or a refused one put back changes the name shown;
   // the field follows it unless it is being typed in.
   useEffect(() => {
-    if (!editing.current) setLocalName(strip.name);
+    if (!editing.current) {
+      setLocalName(strip.name);
+    }
   }, [strip.name]);
 
   // Name, colour and icon show at once (the console never pushes back a write of ours) and go back
@@ -215,7 +221,9 @@ function IdentityEditor({
             onChange={(event) => setLocalName(event.target.value)}
             onBlur={() => {
               editing.current = false;
-              if (!locked && localName !== strip.name) write("name", "Name", localName, { name: strip.name }, { name: localName });
+              if (!locked && localName !== strip.name) {
+                write("name", "Name", localName, { name: strip.name }, { name: localName });
+              }
             }}
           />
         </label>

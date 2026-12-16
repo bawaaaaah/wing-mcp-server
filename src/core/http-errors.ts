@@ -24,7 +24,9 @@ export class HttpError extends Error {
  * reported (and logged) as a 500.
  */
 function clientErrorStatus(err: unknown): number | undefined {
-  if (err === null || typeof err !== "object") return undefined;
+  if (err === null || typeof err !== "object") {
+    return undefined;
+  }
   const { status, statusCode } = err as { status?: unknown; statusCode?: unknown };
   const candidate = typeof status === "number" ? status : statusCode;
   return typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 400 && candidate <= 499

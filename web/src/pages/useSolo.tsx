@@ -41,7 +41,11 @@ export function SoloProvider({ children }: { children: ReactNode }): JSX.Element
 
   const loaded = useMemo(() => {
     const soloed = new Set<string>();
-    for (const [type, indices] of Object.entries(query.data ?? {})) for (const n of indices) soloed.add(key(type as SoloStripType, n));
+    for (const [type, indices] of Object.entries(query.data ?? {})) {
+      for (const n of indices) {
+        soloed.add(key(type as SoloStripType, n));
+      }
+    }
     return soloed;
   }, [query.data]);
 
@@ -53,7 +57,9 @@ export function SoloProvider({ children }: { children: ReactNode }): JSX.Element
   const set = useCallback((entries: [SoloStripType, number, boolean][]) => {
     setOverrides((prev) => {
       const next = new Map(prev);
-      for (const [type, index, on] of entries) next.set(key(type, index), on);
+      for (const [type, index, on] of entries) {
+        next.set(key(type, index), on);
+      }
       return next;
     });
   }, []);
@@ -74,7 +80,9 @@ export function SoloProvider({ children }: { children: ReactNode }): JSX.Element
     (change) => {
       const match = SOLO_PATH_RE.exec(change.path);
       const type = match ? PATH_TYPE[match[1] ?? ""] : undefined;
-      if (match && type) set([[type, Number(match[2]), Number(change.value) === 1]]);
+      if (match && type) {
+        set([[type, Number(match[2]), Number(change.value) === 1]]);
+      }
     },
     () => {
       setOverrides(new Map());
@@ -85,8 +93,11 @@ export function SoloProvider({ children }: { children: ReactNode }): JSX.Element
   const soloedKeys = useMemo(() => {
     const all = new Set(loaded);
     for (const [k, on] of overrides) {
-      if (on) all.add(k);
-      else all.delete(k);
+      if (on) {
+        all.add(k);
+      } else {
+        all.delete(k);
+      }
     }
     return [...all];
   }, [loaded, overrides]);
@@ -101,7 +112,9 @@ export function SoloProvider({ children }: { children: ReactNode }): JSX.Element
           const [type, index] = k.split(":");
           return [type as SoloStripType, Number(index), false] as [SoloStripType, number, boolean];
         });
-        for (const [type, index] of entries) write(type, index, false);
+        for (const [type, index] of entries) {
+          write(type, index, false);
+        }
       },
     }),
     [isSoloed, write, soloedKeys],
@@ -113,7 +126,9 @@ export function SoloProvider({ children }: { children: ReactNode }): JSX.Element
 /** The mixer's solo state; only inside a SoloProvider. */
 export function useSolo(): SoloApi {
   const api = useContext(SoloContext);
-  if (!api) throw new Error("useSolo outside SoloProvider");
+  if (!api) {
+    throw new Error("useSolo outside SoloProvider");
+  }
   return api;
 }
 
@@ -131,7 +146,9 @@ export function SoloButton({ type, index }: { type: SoloStripType; index: number
 /** "2 soloed · Clear" in the mixer's toolbar, while anything is soloed. */
 export function SoloIndicator(): JSX.Element | null {
   const solo = useSolo();
-  if (solo.count === 0) return null;
+  if (solo.count === 0) {
+    return null;
+  }
   return (
     <button type="button" className="solo-indicator" onClick={solo.clearAll} title="Switch every solo off" aria-label={`${solo.count} soloed, clear all`}>
       <span className="solo-indicator__dot" />

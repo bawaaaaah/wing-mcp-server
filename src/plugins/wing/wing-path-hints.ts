@@ -2,7 +2,9 @@ import type { WingPluginContext } from "./wing-plugin.js";
 
 function editDistance(a: string, b: string): number {
   const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) (dp[0] as number[])[j] = j;
+  for (let j = 1; j <= b.length; j++) {
+    (dp[0] as number[])[j] = j;
+  }
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
       const row = dp[i] as number[];
@@ -24,7 +26,9 @@ export async function suggestPaths(ctx: WingPluginContext, path: string, limit =
   for (let depth = segments.length - 1; depth >= 0 && depth >= segments.length - 3; depth--) {
     const parent = `/${segments.slice(0, depth).join("/")}`;
     const result = await ctx.client.get(parent).catch(() => null);
-    if (!result || result.kind !== "branch") continue;
+    if (!result || result.kind !== "branch") {
+      continue;
+    }
     const wanted = (segments[depth] ?? "").toLowerCase();
     const rest = segments.slice(depth + 1).join("/");
     const prefix = parent === "/" ? "" : parent;

@@ -64,7 +64,9 @@ describe("buildWingToolCatalogue", () => {
   it("clips summaries to a sane length", async () => {
     const catalogue = await buildWingToolCatalogue();
     for (const tool of catalogue.tools) {
-      if (tool.summary) expect(tool.summary.length).to.be.at.most(140);
+      if (tool.summary) {
+        expect(tool.summary.length).to.be.at.most(140);
+      }
     }
   });
 
@@ -77,7 +79,9 @@ describe("buildWingToolCatalogue", () => {
     // Every group a profile names must actually exist — a typo here would silently enable nothing.
     const groupIds = new Set(catalogue.groups.map((g) => g.id));
     for (const profile of catalogue.profiles) {
-      for (const groupId of profile.groups) expect(groupIds.has(groupId), `${profile.id} -> ${groupId}`).to.equal(true);
+      for (const groupId of profile.groups) {
+        expect(groupIds.has(groupId), `${profile.id} -> ${groupId}`).to.equal(true);
+      }
     }
   });
 

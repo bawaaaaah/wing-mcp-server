@@ -77,7 +77,9 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
 
   /** 64 clients from 64 addresses: every slot held, a tie everywhere. */
   async function fillWithForged(port: number): Promise<void> {
-    for (let i = 0; i < 64; i += 1) (await udp(`127.1.0.${i + 1}`)).send(msg("/*s"), port, "127.0.0.1");
+    for (let i = 0; i < 64; i += 1) {
+      (await udp(`127.1.0.${i + 1}`)).send(msg("/*s"), port, "127.0.0.1");
+    }
     await sleep(200);
     expect((bridge as unknown as { osc: { getClients(): unknown[] } }).osc.getClients()).to.have.length(64);
   }
@@ -88,13 +90,17 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       const value = -n - Math.random();
       app.send(msg("/ch/1/fdr", [{ type: "f", value }]), port, "127.0.0.1");
       await sleep(120);
-      if (Math.abs(Number(console_.getParam("/ch/1/fdr")) - value) < 1e-3) return n;
+      if (Math.abs(Number(console_.getParam("/ch/1/fdr")) - value) < 1e-3) {
+        return n;
+      }
     }
     return Infinity;
   }
 
   afterEach(async () => {
-    for (const s of sockets.splice(0)) s.close();
+    for (const s of sockets.splice(0)) {
+      s.close();
+    }
     await bridge.close();
     await native.stop();
     await console_.stop();
@@ -189,7 +195,9 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       // Six minutes on, nothing having looked it up meanwhile: a burst of writes its profile refuses.
       Date.now = () => realNow() + 6 * 60_000 + 1000;
       performance.now = () => realPerf() + 6 * 60_000 + 1000;
-      for (let i = 0; i < 5; i += 1) app.send(msg("/ch/1/fdr", [{ type: "f", value: -20 - i }]), port, "127.0.0.1");
+      for (let i = 0; i < 5; i += 1) {
+        app.send(msg("/ch/1/fdr", [{ type: "f", value: -20 - i }]), port, "127.0.0.1");
+      }
       await sleep(300);
       expect(console_.getParam("/ch/1/fdr")).to.equal(0);
       expect(await allowed(-3)).to.equal(true);
@@ -217,7 +225,9 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
         async (ips) => {
           // Monotonic: the pacing is the resolver's, on that clock.
           reads.push(performance.now());
-          if (appRead < 0 && ips.includes(APP)) appRead = reads.length;
+          if (appRead < 0 && ips.includes(APP)) {
+            appRead = reads.length;
+          }
           asked += ips.length;
           reading += 1;
           most = Math.max(most, reading);
@@ -227,14 +237,18 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
         },
       );
       const forgers: dgram.Socket[] = [];
-      for (let i = 0; i < 300; i += 1) forgers.push(await udp(`127.2.${Math.floor(i / 200)}.${(i % 200) + 1}`));
+      for (let i = 0; i < 300; i += 1) {
+        forgers.push(await udp(`127.2.${Math.floor(i / 200)}.${(i % 200) + 1}`));
+      }
       let flooding = true;
       let sent = 0;
       const flood = (async () => {
         const started = performance.now();
         while (flooding) {
           const due = Math.floor(((performance.now() - started) / 1000) * pps);
-          for (; sent < due; sent += 1) (forgers[sent % forgers.length] as dgram.Socket).send(msg("/ch/1/fdr"), port, "127.0.0.1");
+          for (; sent < due; sent += 1) {
+            (forgers[sent % forgers.length] as dgram.Socket).send(msg("/ch/1/fdr"), port, "127.0.0.1");
+          }
           await sleep(5);
         }
       })();
@@ -253,7 +267,9 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       expect(sent).to.be.at.least(pps / 2);
       expect(most).to.equal(1);
       expect(asked).to.be.above(0);
-      for (let i = 1; i < reads.length; i += 1) expect((reads[i] as number) - (reads[i - 1] as number)).to.be.at.least(195);
+      for (let i = 1; i < reads.length; i += 1) {
+        expect((reads[i] as number) - (reads[i - 1] as number)).to.be.at.least(195);
+      }
     });
   }
 
@@ -263,7 +279,9 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     await sleep(1100);
     // The newcomers' lane, jammed: a forged newcomer's lookup that never ends.
     (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => {
-      if (ip.startsWith("127.2.")) await new Promise(() => undefined);
+      if (ip.startsWith("127.2.")) {
+        await new Promise(() => undefined);
+      }
       return ip === APP ? ARP_APP : "";
     });
     (await udp("127.2.0.1")).send(msg("/ch/1/fdr"), port, "127.0.0.1");

@@ -75,20 +75,28 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   });
 
   afterEach(async () => {
-    for (const b of open) await b.close();
+    for (const b of open) {
+      await b.close();
+    }
     open.clear();
-    for (const s of sockets.splice(0)) s.close();
+    for (const s of sockets.splice(0)) {
+      s.close();
+    }
     consoleSock.sock.close();
   });
 
   it("holds at most two /%port/ reply ports per address: 8 forged hosts x 8 ports cannot fill the 64 slots", async () => {
     for (let host = 2; host <= 9; host += 1) {
       const forger = await app(`127.0.0.${host}`);
-      for (let p = 0; p < 8; p += 1) forger.sock.send(msg(`/%${40000 + p}/*s`), bridge.port, "127.0.0.1");
+      for (let p = 0; p < 8; p += 1) {
+        forger.sock.send(msg(`/%${40000 + p}/*s`), bridge.port, "127.0.0.1");
+      }
     }
     await sleep(150);
     const clients = bridge.getClients();
-    for (let host = 2; host <= 9; host += 1) expect(clients.filter((c) => c.address === `127.0.0.${host}`).length).to.be.at.most(2);
+    for (let host = 2; host <= 9; host += 1) {
+      expect(clients.filter((c) => c.address === `127.0.0.${host}`).length).to.be.at.most(2);
+    }
     const legit = await app("127.0.0.100");
     legit.sock.send(msg("/ch/1/fdr"), bridge.port, "127.0.0.1");
     await sleep(150);
@@ -204,7 +212,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("never lets a known device go for an unknown one when every slot is taken", async () => {
     const b = await start({ maxClients: 2, isKnown: (c) => c.address !== "127.0.0.100" });
     const known = [await app("127.0.0.2"), await app("127.0.0.3")];
-    for (const c of known) c.sock.send(msg("/*s"), b.port, "127.0.0.1");
+    for (const c of known) {
+      c.sock.send(msg("/*s"), b.port, "127.0.0.1");
+    }
     await sleep(50);
     const stranger = await app("127.0.0.100");
     stranger.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
@@ -221,7 +231,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     await sleep(100);
     expect(rx.got).to.deep.equal(["/ch/1/fdr"]);
     const forger = await app("127.0.0.50");
-    for (let i = 0; i < 4; i += 1) forger.sock.send(msg(`/%${30000 + i}/x`), bridge.port, "127.0.0.1");
+    for (let i = 0; i < 4; i += 1) {
+      forger.sock.send(msg(`/%${30000 + i}/x`), bridge.port, "127.0.0.1");
+    }
     await sleep(100);
     rx.got.length = 0;
     for (let i = 0; i < 5; i += 1) {
@@ -234,9 +246,13 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
 
   it("/%port/ naming the sender's own port is a plain client: no reply-port cap or window applies", async () => {
     const apps = [await app(), await app(), await app(), await app(), await app()];
-    for (const a of apps) a.sock.send(msg(`/%${a.port}/ch/1/fdr`), bridge.port, "127.0.0.1");
+    for (const a of apps) {
+      a.sock.send(msg(`/%${a.port}/ch/1/fdr`), bridge.port, "127.0.0.1");
+    }
     await sleep(150);
-    for (const a of apps) expect(a.got).to.deep.equal(["/ch/1/fdr"]);
+    for (const a of apps) {
+      expect(a.got).to.deep.equal(["/ch/1/fdr"]);
+    }
     expect(bridge.getClients()).to.have.length(5);
     expect(bridge.getStats().dropped).to.equal(0);
   });
@@ -264,7 +280,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("recheckRoutes(address) routes again the apps at that address only", async () => {
     const asked: string[] = [];
     const b = await start({ routeFor: (c) => (asked.push(c.address), routedTo("A")) });
-    for (const host of ["127.0.0.2", "127.0.0.3", "127.0.0.3"]) (await app(host)).sock.send(msg("/x"), b.port, "127.0.0.1");
+    for (const host of ["127.0.0.2", "127.0.0.3", "127.0.0.3"]) {
+      (await app(host)).sock.send(msg("/x"), b.port, "127.0.0.1");
+    }
     await sleep(80);
     asked.length = 0;
     b.recheckRoutes("127.0.0.3");
@@ -288,7 +306,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     }
     await sleep(100);
     expect(b.getStats().dropped).to.equal(0);
-    for (const r of receivers) expect(r.got).to.have.length(3);
+    for (const r of receivers) {
+      expect(r.got).to.have.length(3);
+    }
   });
 
   it("/%port/: remembers the 8 reply ports per address used last", async () => {
@@ -308,7 +328,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     const b = await start({ maxReplyPortsPerAddress: 10 });
     const victims = [await app(), await app(), await app(), await app(), await app(), await app()];
     const sender = await app();
-    for (const v of victims) sender.sock.send(msg(`/%${v.port}/*s`), b.port, "127.0.0.1");
+    for (const v of victims) {
+      sender.sock.send(msg(`/%${v.port}/*s`), b.port, "127.0.0.1");
+    }
     await sleep(100);
     b.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
     await sleep(100);
@@ -320,10 +342,16 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("/%port/: at the 2 reply ports cap, a new one is ignored while both are in use: nobody let go", async () => {
     const victims = [await app(), await app(), await app(), await app()];
     const sender = await app();
-    for (const v of victims.slice(0, 2)) await inUse(bridge, sender.sock, v.port);
-    for (const v of victims.slice(2)) sender.sock.send(msg(`/%${v.port}/*s`), bridge.port, "127.0.0.1");
+    for (const v of victims.slice(0, 2)) {
+      await inUse(bridge, sender.sock, v.port);
+    }
+    for (const v of victims.slice(2)) {
+      sender.sock.send(msg(`/%${v.port}/*s`), bridge.port, "127.0.0.1");
+    }
     await sleep(100);
-    for (const v of victims) v.got.length = 0;
+    for (const v of victims) {
+      v.got.length = 0;
+    }
     bridge.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
     await sleep(100);
     expect(victims.map((v) => v.got.length > 0)).to.deep.equal([true, true, false, false]);
@@ -343,7 +371,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     used.set("127.0.0.50", new Map([...forged.map((port): [number, number] => [port, Date.now()]), [rx.port, Date.now()]]));
     const forger = await app("127.0.0.50");
     for (let round = 0; round < 3; round += 1) {
-      for (const port of forged) forger.sock.send(msg(`/%${port}/*s`), b.port, "127.0.0.1");
+      for (const port of forged) {
+        forger.sock.send(msg(`/%${port}/*s`), b.port, "127.0.0.1");
+      }
       await sleep(20);
     }
     await sleep(50);
@@ -370,13 +400,21 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
 
   it("per-address cap: forged subscribers from an app's address never lock the app out", async () => {
     const forged: Awaited<ReturnType<typeof app>>[] = [];
-    for (let i = 0; i < 8; i += 1) forged.push(await app("127.0.0.9"));
+    for (let i = 0; i < 8; i += 1) {
+      forged.push(await app("127.0.0.9"));
+    }
     // Each of the 8 slots held by a forged subscriber past its first datagrams, renewed all along.
-    for (let round = 0; round < 3; round += 1) for (const f of forged) f.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+    for (let round = 0; round < 3; round += 1) {
+      for (const f of forged) {
+        f.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+      }
+    }
     await sleep(30);
     expect(bridge.getClients().filter((c) => c.address === "127.0.0.9").map((c) => c.messages)).to.deep.equal([3, 3, 3, 3, 3, 3, 3, 3]);
     const keep = setInterval(() => {
-      for (const f of forged) f.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+      for (const f of forged) {
+        f.sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+      }
     }, 30);
     try {
       await sleep(80);
@@ -385,7 +423,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
         const restart = await app("127.0.0.9");
         restart.sock.send(msg("/ch/1/fdr"), bridge.port, "127.0.0.1");
         await sleep(60);
-        if (restart.got.includes("/ch/1/fdr")) served += 1;
+        if (restart.got.includes("/ch/1/fdr")) {
+          served += 1;
+        }
       }
       expect(served, String(bridge.getStats().lastError)).to.equal(5);
     } finally {
@@ -402,7 +442,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       await inUse(bridge, other.sock);
       others.push(other);
     }
-    for (let i = 0; i < 12; i += 1) (await app("127.0.0.60")).sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+    for (let i = 0; i < 12; i += 1) {
+      (await app("127.0.0.60")).sock.send(msg("/*s"), bridge.port, "127.0.0.1");
+    }
     await sleep(100);
     live.got.length = 0;
     bridge.handleConsolePush("/ch/1/fdr", [{ type: "f", value: 0.5 }]);
@@ -416,7 +458,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("per-address cap: an app in use goes once it has been silent for clientIdleMs; a profiled address lets its own go", async () => {
     let b = await start({ maxClientsPerAddress: 2, clientIdleMs: 150 });
     const pair = [await app("127.0.0.60"), await app("127.0.0.60")];
-    for (const a of pair) await inUse(b, a.sock);
+    for (const a of pair) {
+      await inUse(b, a.sock);
+    }
     const early = await app("127.0.0.60");
     early.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
     await sleep(50);
@@ -432,7 +476,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     // A profiled address: its apps in use are protected from datagrams forged from its IP too ...
     b = await start({ maxClientsPerAddress: 2, clientIdleMs: 10_000, isKnown: (c) => c.address === "127.0.0.61" });
     const own = [await app("127.0.0.61"), await app("127.0.0.61")];
-    for (const a of own) await inUse(b, a.sock);
+    for (const a of own) {
+      await inUse(b, a.sock);
+    }
     const third = await app("127.0.0.61");
     third.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
     await sleep(60);
@@ -452,7 +498,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("per-address cap: an unprofiled address's apps in use stay, whatever reply port (remembered or not) a newcomer names", async () => {
     const b = await start({ maxClientsPerAddress: 2, clientIdleMs: 10_000 });
     const pair = [await app("127.0.0.64"), await app("127.0.0.64")];
-    for (const a of pair) await inUse(b, a.sock);
+    for (const a of pair) {
+      await inUse(b, a.sock);
+    }
     const rx = await app("127.0.0.64");
     const used = (b as unknown as { replyPortsUsed: { set(address: string, ports: Map<number, number>): void } }).replyPortsUsed;
     used.set("127.0.0.64", new Map([[rx.port, Date.now()]]));
@@ -466,9 +514,13 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("a full house: a profiled address's app restarting on a remembered reply port makes room from its own, even in use", async () => {
     const b = await start({ maxClients: 4, clientIdleMs: 10_000, isKnown: (c) => c.address === "127.0.0.100" });
     const own = [await app("127.0.0.100"), await app("127.0.0.100")];
-    for (const a of own) await inUse(b, a.sock);
+    for (const a of own) {
+      await inUse(b, a.sock);
+    }
     const others = [await app("127.0.0.2"), await app("127.0.0.3")];
-    for (const a of others) await inUse(b, a.sock);
+    for (const a of others) {
+      await inUse(b, a.sock);
+    }
     expect(b.getClients()).to.have.length(4);
     // Not remembered: its apps in use stay, and so do the unknown ones (no more crowded than it).
     const forged = await app("127.0.0.100");
@@ -507,8 +559,12 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("a full house: datagrams forged from a profiled IP make room from that IP, never from unknown apps in use", async () => {
     const b = await start({ maxClients: 9, maxClientsPerAddress: 16, isKnown: (c) => c.address === "127.0.0.70" });
     const others = [];
-    for (let i = 0; i < 8; i += 1) others.push(await app(`127.0.0.${80 + i}`));
-    for (const o of others) await inUse(b, o.sock);
+    for (let i = 0; i < 8; i += 1) {
+      others.push(await app(`127.0.0.${80 + i}`));
+    }
+    for (const o of others) {
+      await inUse(b, o.sock);
+    }
     const live = await app("127.0.0.70");
     await inUse(b, live.sock);
     expect(b.getClients()).to.have.length(9);
@@ -547,7 +603,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   describe("a full house: a newcomer not known yet is identified before it is decided on", () => {
     /** `b` holding its `maxClients` slots, one forged client per address. */
     async function fill(b: WingBridgeOsc, n: number): Promise<void> {
-      for (let i = 0; i < n; i += 1) (await app(`127.0.0.${2 + i}`)).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      for (let i = 0; i < n; i += 1) {
+        (await app(`127.0.0.${2 + i}`)).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      }
       await sleep(40);
       expect(b.getClients()).to.have.length(n);
     }
@@ -575,7 +633,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
         },
       });
       // One crowded address, so both of the device's apps may stay once it is known.
-      for (let i = 0; i < 4; i += 1) (await app("127.0.0.2")).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      for (let i = 0; i < 4; i += 1) {
+        (await app("127.0.0.2")).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      }
       await sleep(40);
       expect(b.getClients()).to.have.length(4);
       const got = consoleGot();
@@ -667,14 +727,18 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
           ),
       });
       expect(HOLD_TIMEOUT_MS).to.be.above(2 * TABLE_READ_TIMEOUT_MS + TABLE_READ_INTERVAL_MS / 2);
-      for (let i = 0; i < 4; i += 1) (await app("127.0.0.2")).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      for (let i = 0; i < 4; i += 1) {
+        (await app("127.0.0.2")).sock.send(msg("/*s"), b.port, "127.0.0.1");
+      }
       await sleep(40);
       const got = consoleGot();
       const newcomer = await app("127.0.0.100");
       newcomer.sock.send(msg("/ch/1/fdr", [{ type: "f", value: 7 }]), b.port, "127.0.0.1");
       // However late the timers fire on a loaded machine: replayed once identified, never dropped first.
       await sleep(2 * TABLE_READ_TIMEOUT_MS);
-      for (let waited = 0; got.length === 0 && waited < 3000; waited += 50) await sleep(50);
+      for (let waited = 0; got.length === 0 && waited < 3000; waited += 50) {
+        await sleep(50);
+      }
       expect(b.getStats().dropped).to.equal(0);
       expect(got).to.deep.equal(["/ch/1/fdr 7"]);
     });
@@ -778,7 +842,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     });
 
     for (const [what, fail] of [
-      ["throws", (): Promise<void> => { throw new Error("arp"); }],
+      ["throws", (): Promise<void> => {
+        throw new Error("arp");
+      }],
       ["fails", (): Promise<void> => Promise.reject(new Error("arp"))],
     ] as const) {
       it(`identifying it ${what}: tried again (or at once) as not known, ignored`, async () => {
@@ -809,7 +875,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       // Every client known (isKnown) once in: fill first, then let the newcomers be unknown.
       await fill(b, 4);
       (b as unknown as { opts: { isKnown: (c: { address: string }) => boolean } }).opts.isKnown = () => false;
-      for (let i = 0; i < 20; i += 1) (await app(`127.0.1.${i + 1}`)).sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      for (let i = 0; i < 20; i += 1) {
+        (await app(`127.0.1.${i + 1}`)).sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+      }
       await sleep(60);
       // 16 held; the 4 others not held, but identified all the same (their next datagram is decided knowing them).
       expect(calls).to.have.length(20);
@@ -817,7 +885,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
       expect(b.getStats().dropped).to.equal(4);
       await b.close();
       open.delete(b);
-      for (const resolve of pending) resolve();
+      for (const resolve of pending) {
+        resolve();
+      }
       await sleep(30);
       expect(b.getClients()).to.deep.equal([]);
     });
@@ -826,7 +896,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
   it("per-address cap: an app polling without a subscription, or whose subscription lapsed, is not in use", async () => {
     const b = await start({ maxClientsPerAddress: 1, subscriptionTimeoutMs: 100 });
     const poller = await app("127.0.0.62");
-    for (let i = 0; i < 3; i += 1) poller.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    for (let i = 0; i < 3; i += 1) {
+      poller.sock.send(msg("/ch/1/fdr"), b.port, "127.0.0.1");
+    }
     await sleep(40);
     const next = await app("127.0.0.62");
     await inUse(b, next.sock);
@@ -855,7 +927,9 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     const b = await start({ maxClients: 4 });
     const live = await app("127.0.0.200");
     await inUse(b, live.sock);
-    for (const host of [2, 3, 4]) (await app(`127.0.0.${host}`)).sock.send(msg("/x"), b.port, "127.0.0.1");
+    for (const host of [2, 3, 4]) {
+      (await app(`127.0.0.${host}`)).sock.send(msg("/x"), b.port, "127.0.0.1");
+    }
     await sleep(50);
     const forged = await app("127.0.0.200");
     forged.sock.send(msg("/*"), b.port, "127.0.0.1");

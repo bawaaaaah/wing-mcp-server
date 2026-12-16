@@ -102,7 +102,9 @@ function zoneFromSaved(saved: Fields): ZoneForm {
 
 /** A form saved by an earlier visit (or an earlier version), field by field: anything not valid falls back to its default. */
 export function formFromSaved(saved: unknown): AutoEqForm {
-  if (!isFields(saved)) return DEFAULT_FORM;
+  if (!isFields(saved)) {
+    return DEFAULT_FORM;
+  }
   const zones = Array.isArray(saved.zones) ? saved.zones.filter(isFields).map(zoneFromSaved) : [];
   return {
     mic: textField(saved, "mic", DEFAULT_FORM.mic),
@@ -121,7 +123,9 @@ export function formFromSaved(saved: unknown): AutoEqForm {
 function loadForm(): AutoEqForm {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return formFromSaved(JSON.parse(raw));
+    if (raw) {
+      return formFromSaved(JSON.parse(raw));
+    }
   } catch {
     // storage unavailable or corrupt — defaults are fine
   }
@@ -131,7 +135,9 @@ function loadForm(): AutoEqForm {
 /** Raw text in, number only once it's a finite value — keeps a leading "-" typeable (see WingMixerTab). */
 function parseNumberField(text: string): number | undefined {
   const t = text.trim();
-  if (t === "") return undefined;
+  if (t === "") {
+    return undefined;
+  }
   const n = Number(t);
   return Number.isFinite(n) ? n : undefined;
 }
@@ -139,9 +145,13 @@ function parseNumberField(text: string): number | undefined {
 function parseCurve(text: string): { hz: number; db: number }[] | string {
   const points: { hz: number; db: number }[] = [];
   for (const [i, line] of text.split("\n").entries()) {
-    if (line.trim() === "") continue;
+    if (line.trim() === "") {
+      continue;
+    }
     const [hz, db] = line.trim().split(/[\s,;]+/).map(Number);
-    if (hz === undefined || db === undefined || !(hz > 0) || !Number.isFinite(db)) return `Target curve line ${i + 1} should be "Hz dB" (got "${line.trim()}").`;
+    if (hz === undefined || db === undefined || !(hz > 0) || !Number.isFinite(db)) {
+      return `Target curve line ${i + 1} should be "Hz dB" (got "${line.trim()}").`;
+    }
     points.push({ hz, db });
   }
   return points.length > 0 ? points : "The custom target curve is empty.";
@@ -155,12 +165,16 @@ function effectiveOrientation(form: AutoEqForm, mic: MicCalibrationSummary | und
 
 function buildRequest(form: AutoEqForm, apply: boolean, mic: MicCalibrationSummary | undefined): AutoEqBalanceRequest | string {
   const micChannel = parseNumberField(form.mic);
-  if (micChannel === undefined) return "Pick the channel the measurement mic is on.";
+  if (micChannel === undefined) {
+    return "Pick the channel the measurement mic is on.";
+  }
   const zones = [];
   for (const [i, z] of form.zones.entries()) {
     const fromHz = parseNumberField(z.fromHz);
     const toHz = parseNumberField(z.toHz);
-    if (fromHz === undefined || toHz === undefined) return `Zone ${i + 1}: enter a frequency range.`;
+    if (fromHz === undefined || toHz === undefined) {
+      return `Zone ${i + 1}: enter a frequency range.`;
+    }
     const cut = (hzText: string, slope: AutoEqCutSlope): AutoEqCut | undefined => {
       const hz = parseNumberField(hzText);
       return hz === undefined ? undefined : { hz, slope };
@@ -175,11 +189,15 @@ function buildRequest(form: AutoEqForm, apply: boolean, mic: MicCalibrationSumma
       highCut: cut(z.highCutHz, z.highCutSlope),
     });
   }
-  if (zones.length === 0) return "Add at least one zone.";
+  if (zones.length === 0) {
+    return "Add at least one zone.";
+  }
   let targetCurve: AutoEqBalanceRequest["targetCurve"];
   if (form.targetMode === "custom") {
     const parsed = parseCurve(form.customCurve);
-    if (typeof parsed === "string") return parsed;
+    if (typeof parsed === "string") {
+      return parsed;
+    }
     targetCurve = parsed;
   }
   const sampleSec = parseNumberField(form.sampleSec);
@@ -563,8 +581,12 @@ function formatCut(cut: AutoEqCut): string {
 }
 
 function formatSide(side: AutoEqNativeSide): string {
-  if (side.type === "SHV") return side.g === 0 ? "—" : `shelf ${formatBand(side)}`;
-  if (side.type === "PEQ") return formatBand(side);
+  if (side.type === "SHV") {
+    return side.g === 0 ? "—" : `shelf ${formatBand(side)}`;
+  }
+  if (side.type === "PEQ") {
+    return formatBand(side);
+  }
   return `cut ${formatHz(side.f)} Hz ${side.type}`;
 }
 
@@ -596,7 +618,11 @@ function AutoEqChart({ result }: { result: AutoEqBalanceResult }) {
   };
 
   const gains = new Map<number, number>();
-  for (const zone of result.zones) for (const b of zone.geqBands ?? []) gains.set(b.hz, b.new);
+  for (const zone of result.zones) {
+    for (const b of zone.geqBands ?? []) {
+      gains.set(b.hz, b.new);
+    }
+  }
   const barW = (plotW / 31) * 0.55;
 
   return (

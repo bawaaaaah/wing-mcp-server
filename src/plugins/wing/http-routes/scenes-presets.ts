@@ -34,7 +34,11 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
       sendRouteError(res, failures[0] ?? new WingUnavailableError("Failed to reach the console for scene/library state."));
       return;
     }
-    for (const err of failures) if (statusOf(err).internal) console.error("[wing-routes] scenes: a read failed:", err);
+    for (const err of failures) {
+      if (statusOf(err).internal) {
+        console.error("[wing-routes] scenes: a read failed:", err);
+      }
+    }
     res.json({
       scenes: scenes ?? [],
       current: current ?? { index: null, name: "", show: "", tagId: null },

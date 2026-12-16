@@ -44,7 +44,9 @@ export function PasskeysCard(): JSX.Element {
       confirmLabel: "Remove",
       danger: true,
     });
-    if (!ok) return;
+    if (!ok) {
+      return;
+    }
     setError(null);
     try {
       await apiFetch("/api/auth/passkeys/" + encodeURIComponent(passkey.id), { method: "DELETE" });

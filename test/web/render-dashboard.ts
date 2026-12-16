@@ -28,7 +28,9 @@ const load = <T>(...segments: string[]): Promise<T> => import(segments.join("/")
 let loaded: Loaded | null = null;
 
 async function libraries(): Promise<Loaded> {
-  if (loaded) return loaded;
+  if (loaded) {
+    return loaded;
+  }
   const React = await load<ReactLike>("react");
   (globalThis as { React?: unknown }).React = React;
   const { renderToStaticMarkup } = await load<Pick<Loaded, "renderToStaticMarkup">>("react-dom", "server");
@@ -48,7 +50,9 @@ export async function loadDashboard<T>(path: string): Promise<T> {
 export async function renderDashboard(component: unknown, props: object, seed: [readonly unknown[], unknown][] = [], url = "/"): Promise<string> {
   const lib = await libraries();
   const client = new lib.QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  for (const [key, data] of seed) client.setQueryData(key, data);
+  for (const [key, data] of seed) {
+    client.setQueryData(key, data);
+  }
   const tree = lib.React.createElement(
     lib.QueryClientProvider,
     { client },

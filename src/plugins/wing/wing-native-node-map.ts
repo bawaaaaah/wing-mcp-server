@@ -53,19 +53,25 @@ export class NativeNodeMap {
 
   learn(def: NativeNodeDef): void {
     const previous = this.nodes.get(def.id);
-    if (previous && previous.parent !== def.parent) this.pathCache.clear();
+    if (previous && previous.parent !== def.parent) {
+      this.pathCache.clear();
+    }
     this.nodes.set(def.id, { id: def.id, parent: def.parent, name: def.name, index: def.index, type: def.type, readOnly: def.readOnly });
     const list = this.childList(def.parent);
     list.byName.set(nodeSegment(def).toLowerCase(), def.id);
     list.all.add(def.id);
-    if (def.index > 0) list.byIndex.set(def.index, def.id);
+    if (def.index > 0) {
+      list.byIndex.set(def.index, def.id);
+    }
     this.pathCache.delete(def.id);
   }
 
   /** Records that `parentId`'s children were listed in full (a definition request ended). */
   markComplete(parentId: number, isRoot = false): void {
     this.childList(parentId).complete = true;
-    if (isRoot) this.rootId = parentId;
+    if (isRoot) {
+      this.rootId = parentId;
+    }
   }
 
   isComplete(parentId: number): boolean {
@@ -78,19 +84,25 @@ export class NativeNodeMap {
 
   childrenOf(parentId: number): NativeNodeEntry[] {
     const list = this.children.get(parentId);
-    if (!list) return [];
+    if (!list) {
+      return [];
+    }
     return [...list.all].map((id) => this.nodes.get(id)).filter((n): n is NativeNodeEntry => n !== undefined);
   }
 
   child(parentId: number, step: { name: string } | { index: number }): number | null {
     const list = this.children.get(parentId);
-    if (!list) return null;
+    if (!list) {
+      return null;
+    }
     return ("name" in step ? list.byName.get(step.name.toLowerCase()) : list.byIndex.get(step.index)) ?? null;
   }
 
   /** "/ch/5/fdr", or null when the chain up to the root is not known. */
   pathOf(id: number): string | null {
-    if (this.pathCache.has(id)) return this.pathCache.get(id) ?? null;
+    if (this.pathCache.has(id)) {
+      return this.pathCache.get(id) ?? null;
+    }
     const segments: string[] = [];
     let current = this.nodes.get(id);
     let path: string | null = null;
@@ -107,11 +119,15 @@ export class NativeNodeMap {
   }
 
   idOf(path: string): number | null {
-    if (this.rootId === null) return null;
+    if (this.rootId === null) {
+      return null;
+    }
     let id = this.rootId;
     for (const segment of path.split("/").filter(Boolean)) {
       const next = this.child(id, { name: segment });
-      if (next === null) return null;
+      if (next === null) {
+        return null;
+      }
       id = next;
     }
     return id;
@@ -120,7 +136,9 @@ export class NativeNodeMap {
   /** Drops what is known under `id` (not `id` itself): its children get listed again on the next walk. */
   forgetBelow(id: number): void {
     const list = this.children.get(id);
-    if (!list) return;
+    if (!list) {
+      return;
+    }
     for (const childId of list.all) {
       this.forgetBelow(childId);
       this.nodes.delete(childId);
@@ -184,7 +202,9 @@ export async function walkNodeMap(map: NativeNodeMap, request: DefinitionRequest
         requests += 1;
         const defs = await request("root");
         const rootId = defs[0]?.parent ?? 0;
-        for (const def of defs) map.learn(def);
+        for (const def of defs) {
+          map.learn(def);
+        }
         map.markComplete(rootId, true);
       }
       return map.childrenOf(map.rootId ?? 0);
@@ -192,7 +212,9 @@ export async function walkNodeMap(map: NativeNodeMap, request: DefinitionRequest
     if (!map.isComplete(id)) {
       requests += 1;
       const defs = await request(id);
-      for (const def of defs) map.learn(def);
+      for (const def of defs) {
+        map.learn(def);
+      }
       map.markComplete(id);
     }
     return map.childrenOf(id);
@@ -204,10 +226,14 @@ export async function walkNodeMap(map: NativeNodeMap, request: DefinitionRequest
   };
 
   const expand = async (at: number | "root", segments: string[]): Promise<void> => {
-    if (segments.length === 0) return;
+    if (segments.length === 0) {
+      return;
+    }
     const [segment, ...rest] = segments;
     if (segment === "**") {
-      if (at === "root") throw new RangeError("refusing to walk the whole tree");
+      if (at === "root") {
+        throw new RangeError("refusing to walk the whole tree");
+      }
       await walkSubtree(at);
       return;
     }
@@ -285,7 +311,9 @@ export class NativePosition {
 
   /** Bytes that put another connection on the same node. */
   replay(): Buffer {
-    if (this.id !== null && !this.unresolved && this.id !== this.map.rootId) return encodeNodeId(this.id);
+    if (this.id !== null && !this.unresolved && this.id !== this.map.rootId) {
+      return encodeNodeId(this.id);
+    }
     return Buffer.concat([this.anchor, ...this.steps]);
   }
 
@@ -316,15 +344,27 @@ export function nativeWriteVerdict(opts: {
 }): NativeWriteVerdict {
   const { map, position, policy } = opts;
   const path = position.id !== null && !position.unresolved ? map.pathOf(position.id) : null;
-  if (policy === null) return { allow: false, reason: "identifying the device", path };
-  if (policy.empty) return { allow: true, path };
-  if (!opts.mapReady) return { allow: false, reason: "safe map not ready", path };
-  if (position.unresolved || position.id === null) return { allow: false, reason: "position not resolvable", path };
+  if (policy === null) {
+    return { allow: false, reason: "identifying the device", path };
+  }
+  if (policy.empty) {
+    return { allow: true, path };
+  }
+  if (!opts.mapReady) {
+    return { allow: false, reason: "safe map not ready", path };
+  }
+  if (position.unresolved || position.id === null) {
+    return { allow: false, reason: "position not resolvable", path };
+  }
   if (path !== null) {
     const reason = policy.refusalFor(path);
     return reason === null ? { allow: true, path } : { allow: false, reason, path };
   }
-  if (!policy.allowsUnmapped) return { allow: false, reason: `node not mapped${policy.profile ? ` (profile "${policy.profile}")` : ""}`, path };
-  if (opts.mapStale) return { allow: false, reason: "unknown node while the safe map is being refreshed", path };
+  if (!policy.allowsUnmapped) {
+    return { allow: false, reason: `node not mapped${policy.profile ? ` (profile "${policy.profile}")` : ""}`, path };
+  }
+  if (opts.mapStale) {
+    return { allow: false, reason: "unknown node while the safe map is being refreshed", path };
+  }
   return { allow: true, path };
 }

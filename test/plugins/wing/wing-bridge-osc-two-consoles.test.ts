@@ -48,7 +48,9 @@ class TestApp {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const found = this.received.find(predicate);
-      if (found) return found;
+      if (found) {
+        return found;
+      }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     throw new Error(`timed out; received: ${JSON.stringify(this.received.map((r) => r.address))}`);
@@ -121,7 +123,9 @@ describe("WingBridgeOsc with two consoles (apps routed to A or B)", () => {
     appA.close();
     appB.close();
     await bridge?.close();
-    for (const sub of subs) sub.close();
+    for (const sub of subs) {
+      sub.close();
+    }
     await clientA.close();
     await clientB.close();
     await mockA.stop();

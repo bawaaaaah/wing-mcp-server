@@ -14,7 +14,9 @@ type WingHealth = PluginSummary["health"];
  * blame the console for the server's silence; the header's "Reconnecting…" says what is wrong.
  */
 export function bannerHealth(health: WingHealth | undefined, socket: LiveStatus, refreshFailed: boolean): WingHealth | undefined {
-  if (socket !== "open" || refreshFailed) return undefined;
+  if (socket !== "open" || refreshFailed) {
+    return undefined;
+  }
   return health;
 }
 
@@ -33,7 +35,9 @@ export function useReloadWhenConsoleReturns(): void {
   const queryClient = useQueryClient();
   const wasDown = useRef(false);
   useEffect(() => {
-    if (!health) return;
+    if (!health) {
+      return;
+    }
     if (health.status !== "HEALTHY") {
       wasDown.current = true;
     } else if (wasDown.current) {
@@ -53,7 +57,9 @@ export function ConsoleOfflineBanner(): JSX.Element | null {
   const health = bannerHealth(plugins.data?.find((plugin) => plugin.id === "wing")?.health, socket, plugins.isError);
   const config = usePluginConfig("wing");
   const queryClient = useQueryClient();
-  if (!health || health.status === "HEALTHY") return null;
+  if (!health || health.status === "HEALTHY") {
+    return null;
+  }
 
   const { host, oscPort } = (config.data?.config ?? {}) as { host?: string; oscPort?: number };
   const degraded = health.status === "DEGRADED";

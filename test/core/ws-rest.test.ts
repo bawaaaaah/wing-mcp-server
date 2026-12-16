@@ -22,7 +22,9 @@ interface Harness {
 
 function buildApp(auth: ReturnType<typeof createAuthMiddleware>, opts: { trustProxy?: number } = {}): Express {
   const app = express();
-  if (opts.trustProxy !== undefined) app.set("trust proxy", opts.trustProxy);
+  if (opts.trustProxy !== undefined) {
+    app.set("trust proxy", opts.trustProxy);
+  }
   app.use(createRateLimit({ windowMs: 60_000, max: 3, countResponse: (res) => res.statusCode === 401 }));
   const requireAuth = auth.requireAuth();
   app.get("/api/echo/:id", requireAuth, (req, res) => {
@@ -136,7 +138,9 @@ describe("REST over WebSocket", () => {
       const socket = await open("wing.control.v1.json", "session-b");
       h.sessions.delete("session-b");
       const statuses: number[] = [];
-      for (let id = 1; id <= 5; id++) statuses.push(Number((await call(socket, id, { method: "GET", path: "/api/echo/1" })).status));
+      for (let id = 1; id <= 5; id++) {
+        statuses.push(Number((await call(socket, id, { method: "GET", path: "/api/echo/1" })).status));
+      }
       expect(statuses).to.deep.equal([401, 401, 401, 429, 429]);
     });
 
@@ -197,7 +201,9 @@ describe("REST over WebSocket", () => {
     it("answers busy past 32 requests in flight, and timeout when one never completes", async () => {
       h = await startHarness({ handleRequest: () => new Promise(() => undefined), requestTimeoutMs: 300 });
       const socket = await open();
-      for (let id = 1; id <= 33; id++) socket.send({ t: "req", id, method: "GET", path: "/api/hang" });
+      for (let id = 1; id <= 33; id++) {
+        socket.send({ t: "req", id, method: "GET", path: "/api/hang" });
+      }
       expect(await socket.next((m) => m.t === "err" && m.id === 33)).to.deep.include({ error: "busy" });
       expect(await socket.next((m) => m.t === "err" && m.id === 1, 2000)).to.deep.include({ error: "timeout" });
       // Slots free up once the timeouts fire.

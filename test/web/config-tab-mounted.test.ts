@@ -33,7 +33,9 @@ describe("Config tab, mounted: a Save refused (422)", function () {
   }
   const input = (p: Mounted, key: string): FakeElement => {
     const found = p.container.querySelectorAll("input").find((e) => e.id.endsWith(`-${key}`));
-    if (!found) throw new Error(`no field ${key}`);
+    if (!found) {
+      throw new Error(`no field ${key}`);
+    }
     return found;
   };
 

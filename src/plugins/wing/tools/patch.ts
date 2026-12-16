@@ -58,11 +58,15 @@ type Ref = z.infer<typeof refSchema>;
 
 function refBase(ref: Ref): string {
   if (ref.kind === "usr") {
-    if (ref.index > USER_SIGNAL_COUNT) throw new WingValueError(`User signal index must be 1..${USER_SIGNAL_COUNT}.`);
+    if (ref.index > USER_SIGNAL_COUNT) {
+      throw new WingValueError(`User signal index must be 1..${USER_SIGNAL_COUNT}.`);
+    }
     return ioInPath("USR", ref.index);
   }
   if (ref.kind === "source") {
-    if (!ref.group || !isSourceGroup(ref.group)) throw new WingValueError(`A source ref needs a valid group (got ${JSON.stringify(ref.group)}).`);
+    if (!ref.group || !isSourceGroup(ref.group)) {
+      throw new WingValueError(`A source ref needs a valid group (got ${JSON.stringify(ref.group)}).`);
+    }
     return ioInPath(ref.group, ref.index);
   }
   return stripPath(ref.kind as StripKind, ref.index);
@@ -88,12 +92,16 @@ async function readRefIdentity(ctx: WingPluginContext, ref: Ref): Promise<Identi
 /** The identity a user signal's link points at, for `from: "linked"`. */
 async function readLinkedIdentity(ctx: WingPluginContext, usr: UserSignal): Promise<{ identity: Identity; label: string } | null> {
   const { link } = usr;
-  if (link.kind === "off" || !link.group || !link.index) return null;
+  if (link.kind === "off" || !link.group || !link.index) {
+    return null;
+  }
   if (link.kind === "source") {
     return { identity: await readSourceIdentity(ctx, link.group, link.index), label: link.label ?? "" };
   }
   const kind = ({ CH: "ch", AUX: "aux", BUS: "bus", MAIN: "main", MTX: "mtx" } as Record<string, StripKind>)[link.group];
-  if (!kind) return null;
+  if (!kind) {
+    return null;
+  }
   return { identity: (await readStripIdentity(ctx, kind, link.index)).effective, label: link.label ?? "" };
 }
 
@@ -108,7 +116,9 @@ function describeUsr(u: UserSignal): string {
 
 function describeInputRow(r: InputPatchRow): string {
   const who = `${r.strip}${r.index} ${JSON.stringify(r.effectiveName)}`;
-  if (!r.source) return `  ${who} <- OFF`;
+  if (!r.source) {
+    return `  ${who} <- OFF`;
+  }
   if ("tap" in r.source) {
     const t = r.source.tap;
     return `  ${who} <- ${t ? `${t.strip} ${t.stripIndex} ${t.side}` : r.source.label}${r.source.tapName ? ` "${r.source.tapName}"` : ""}`;
@@ -126,7 +136,9 @@ function csvCell(v: unknown): string {
 }
 
 function csv(rows: Record<string, unknown>[]): string {
-  if (rows.length === 0) return "";
+  if (rows.length === 0) {
+    return "";
+  }
   const headers = Object.keys(rows[0] as Record<string, unknown>);
   return [headers.join(","), ...rows.map((r) => headers.map((h) => csvCell(r[h])).join(","))].join("\n");
 }
@@ -189,10 +201,18 @@ export function registerPatchTools(server: McpServer, ctx: WingPluginContext): v
         const assignments: Record<string, number | string> = {};
         let color: ResolvedColor | undefined;
         let ic: ResolvedIcon | undefined;
-        if (name !== undefined) assignments.name = name;
-        if (col !== undefined) assignments.col = (color = resolveColor(col)).col;
-        if (icon !== undefined) assignments.icon = (ic = resolveIcon(icon)).icon;
-        if (mode !== undefined) assignments.mode = mode;
+        if (name !== undefined) {
+          assignments.name = name;
+        }
+        if (col !== undefined) {
+          assignments.col = (color = resolveColor(col)).col;
+        }
+        if (icon !== undefined) {
+          assignments.icon = (ic = resolveIcon(icon)).icon;
+        }
+        if (mode !== undefined) {
+          assignments.mode = mode;
+        }
         if (link) {
           const strip = index <= USER_SIGNAL_STRIP_RANGE_MAX;
           const groups = strip
@@ -214,11 +234,19 @@ export function registerPatchTools(server: McpServer, ctx: WingPluginContext): v
             throw new WingValueError(`link.index for ${link.group} must be 1..${max}.`);
           }
           assignments["user.grp"] = link.group;
-          if (link.index !== undefined) assignments["user.in"] = link.index;
-          if (link.tap) assignments["user.tap"] = link.tap;
-          if (link.lr) assignments["user.lr"] = link.lr;
+          if (link.index !== undefined) {
+            assignments["user.in"] = link.index;
+          }
+          if (link.tap) {
+            assignments["user.tap"] = link.tap;
+          }
+          if (link.lr) {
+            assignments["user.lr"] = link.lr;
+          }
         }
-        if (Object.keys(assignments).length === 0) throw new WingValueError("Nothing to set.");
+        if (Object.keys(assignments).length === 0) {
+          throw new WingValueError("Nothing to set.");
+        }
         const result = await writeAssignments(ctx, ioInPath("USR", index), assignments, { dryRun, confirm });
         const notes = [
           color?.from ? `color "${color.from}" -> ${color.col} ${color.colorName}` : "",
@@ -340,11 +368,15 @@ export function registerPatchTools(server: McpServer, ctx: WingPluginContext): v
         const fixed = from === "linked" ? null : await readRefIdentity(ctx, from);
         if (from === "linked") {
           const notUsr = targets.find((t) => t.kind !== "usr");
-          if (notUsr) throw new WingValueError(`from: "linked" only applies to user-signal targets (got ${refLabel(notUsr)}).`);
+          if (notUsr) {
+            throw new WingValueError(`from: "linked" only applies to user-signal targets (got ${refLabel(notUsr)}).`);
+          }
         }
         if (wanted.has("mode")) {
           const noMode = targets.find((t) => !(t.kind === "source" || t.kind === "usr"));
-          if (noMode || (fixed && !fixed.mode)) throw new WingValueError("mode can only be copied between sources and user signals.");
+          if (noMode || (fixed && !fixed.mode)) {
+            throw new WingValueError("mode can only be copied between sources and user signals.");
+          }
         }
         for (const target of targets) {
           let identity: (Identity & { mode?: string }) | null = fixed;
@@ -358,17 +390,29 @@ export function registerPatchTools(server: McpServer, ctx: WingPluginContext): v
             identity = linked.identity;
             fromLabel = linked.label;
           }
-          if (!identity) continue;
+          if (!identity) {
+            continue;
+          }
           const assignments: Record<string, number | string> = {};
-          if (wanted.has("name")) assignments.name = identity.name;
-          if (wanted.has("col")) assignments.col = identity.col;
-          if (wanted.has("icon")) assignments.icon = identity.icon;
+          if (wanted.has("name")) {
+            assignments.name = identity.name;
+          }
+          if (wanted.has("col")) {
+            assignments.col = identity.col;
+          }
+          if (wanted.has("icon")) {
+            assignments.icon = identity.icon;
+          }
           if (wanted.has("mode")) {
-            if (!identity.mode) throw new WingValueError(`mode can only be copied between sources and user signals (${fromLabel} has none).`);
+            if (!identity.mode) {
+              throw new WingValueError(`mode can only be copied between sources and user signals (${fromLabel} has none).`);
+            }
             assignments.mode = identity.mode;
           }
           const base = refBase(target);
-          for (const [key, value] of Object.entries(assignments)) validateNodeValue(joinNodePath(base, key), value);
+          for (const [key, value] of Object.entries(assignments)) {
+            validateNodeValue(joinNodePath(base, key), value);
+          }
           let warning: string | undefined;
           if (target.kind === "ch" || target.kind === "aux") {
             const linked = await ctx.client.get(stripPath(target.kind, target.index, "clink")).catch(() => null);
@@ -416,7 +460,9 @@ export function registerPatchTools(server: McpServer, ctx: WingPluginContext): v
       wrapWingTool(async () => {
         const refs = Array.isArray(ref) ? ref : [ref];
         const results: WingWriteResult[] = [];
-        for (const r of refs) results.push(await writeAssignments(ctx, refBase(r), { name: "", col: 1, icon: 0 }, { dryRun }));
+        for (const r of refs) {
+          results.push(await writeAssignments(ctx, refBase(r), { name: "", col: 1, icon: 0 }, { dryRun }));
+        }
         const ok = results.every((r) => r.ok);
         return {
           content: [textResult(results.map((r, i) => `${refLabel(refs[i] as Ref)}: ${describeWriteResult(r)}`).join("\n"))],
@@ -479,7 +525,9 @@ export function registerPatchTools(server: McpServer, ctx: WingPluginContext): v
       wrapWingTool(async () => {
         const normalized = normalizeBoxMap(boxMap);
         const problems = validateBoxMap(normalized);
-        if (problems.length > 0) throw new WingValueError(problems.join(" "));
+        if (problems.length > 0) {
+          throw new WingValueError(problems.join(" "));
+        }
         const config = await ctx.updateConfig({ boxMap: normalized });
         return { content: [textResult(`Saved box map for ${Object.keys(normalized).join(", ") || "(none)"}.`)], structuredContent: { boxMap: config.boxMap } };
       }),

@@ -55,7 +55,9 @@ export interface UsbMediaState {
 }
 
 function asNumber(value: string | number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -70,7 +72,9 @@ async function getLeafOrNull(ctx: WingPluginContext, path: string): Promise<stri
 }
 
 function displayAndSeconds(leaf: WingGetResult | WingBranchResult | null): { display: string; seconds: number } {
-  if (!leaf || leaf.kind !== "leaf") return { display: "0:00", seconds: 0 };
+  if (!leaf || leaf.kind !== "leaf") {
+    return { display: "0:00", seconds: 0 };
+  }
   return { display: leaf.display ?? String(leaf.value), seconds: Number(leaf.value) || 0 };
 }
 
@@ -173,7 +177,9 @@ export async function runUsbPlayAction(ctx: WingPluginContext, opts: UsbPlayOpti
     throw new WingValueError("PLAYFILE requires a `file` path");
   }
   const assignments: Record<string, string | number> = { $action: opts.action };
-  if (opts.action === "PLAYFILE" && opts.file) assignments.$playfile = requireSafeBulkSetValue(opts.file, "file");
+  if (opts.action === "PLAYFILE" && opts.file) {
+    assignments.$playfile = requireSafeBulkSetValue(opts.file, "file");
+  }
   if (opts.action === "PLAY" && opts.index !== undefined) {
     if (!Number.isInteger(opts.index) || opts.index < 1) {
       throw new WingValueError(`index must be a positive integer (got ${opts.index}).`);

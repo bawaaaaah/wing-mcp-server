@@ -29,7 +29,9 @@ export type LightingZone = keyof typeof LIGHTING_ZONE_RANGES;
 export type LightingStatus = Record<LightingZone, number>;
 
 function asNumber(value: string | number | undefined, fallback = 0): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }

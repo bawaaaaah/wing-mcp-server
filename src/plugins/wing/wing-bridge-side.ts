@@ -41,9 +41,13 @@ export interface BridgeSideClient {
 
 /** The OSC reachability of a side, at `now` (Date.now()). Exported for its unit test. */
 export function oscReachability(side: { readonly client: Pick<BridgeSideClient, "getLastActivityAt"> | null; readonly clientSince: number }, now: number): OscReachability {
-  if (!side.client) return { oscReachable: "unknown", oscLastAnswerAt: null };
+  if (!side.client) {
+    return { oscReachable: "unknown", oscLastAnswerAt: null };
+  }
   const last = side.client.getLastActivityAt();
-  if (last !== null && now - last <= BRIDGE_OSC_ANSWER_WITHIN_MS) return { oscReachable: "reachable", oscLastAnswerAt: last };
+  if (last !== null && now - last <= BRIDGE_OSC_ANSWER_WITHIN_MS) {
+    return { oscReachable: "reachable", oscLastAnswerAt: last };
+  }
   return { oscReachable: now - side.clientSince < BRIDGE_OSC_ANSWER_WITHIN_MS ? "unknown" : "unreachable", oscLastAnswerAt: last };
 }
 
@@ -172,7 +176,9 @@ export class BridgeConsoleSide {
 
   /** A new OSC client (or none) for this console: what was read from the previous one is forgotten, then read again. */
   attach(client: BridgeSideClient | null): void {
-    if (this.current === client) return;
+    if (this.current === client) {
+      return;
+    }
     if (this.current) {
       this.current.off("push", this.onPush);
       this.subscription?.off("change", this.onChange);
@@ -222,7 +228,9 @@ export class BridgeConsoleSide {
     this.global = buildGlobalPolicy(s.safes, lookup, opts, inserts);
     this.profilePolicies.clear();
     for (const profile of s.profiles) {
-      if (profile.console !== this.id) continue;
+      if (profile.console !== this.id) {
+        continue;
+      }
       this.profilePolicies.set(profile.id, buildClientPolicy(profile, this.global, lookup, opts, inserts));
     }
   }
@@ -250,22 +258,36 @@ export class BridgeConsoleSide {
           if (value === undefined && this.current) {
             try {
               const result = await this.current.get(path);
-              if (result.kind === "leaf") value = result.value;
+              if (result.kind === "leaf") {
+                value = result.value;
+              }
             } catch {
               // Unknown: no FX writable for this strip.
             }
           }
-          if (value === undefined) known = false;
+          if (value === undefined) {
+            known = false;
+          }
           const slot = /^FX(\d+)$/i.exec(String(value ?? ""));
-          if (slot) slots.push(Number(slot[1]));
+          if (slot) {
+            slots.push(Number(slot[1]));
+          }
         }
-        if (generation !== this.insertGeneration) return;
-        if (known) resolved.set(`${kind}:${index}`, slots);
+        if (generation !== this.insertGeneration) {
+          return;
+        }
+        if (known) {
+          resolved.set(`${kind}:${index}`, slots);
+        }
       }
     }
-    if (generation !== this.insertGeneration) return;
+    if (generation !== this.insertGeneration) {
+      return;
+    }
     this.inserts.clear();
-    for (const [key, value] of resolved) this.inserts.set(key, value);
+    for (const [key, value] of resolved) {
+      this.inserts.set(key, value);
+    }
     this.host.rulesChanged();
   }
 
@@ -275,24 +297,33 @@ export class BridgeConsoleSide {
    * `/io/in` protected rather than guessing.
    */
   async resolveSources(): Promise<void> {
-    if (!this.host.configured()) return;
+    if (!this.host.configured()) {
+      return;
+    }
     const generation = ++this.resolveGeneration;
     const wanted = this.inUse() ? (["ch", "aux"] as const).flatMap((kind) => this.host.safeStrips(kind).map((index) => ({ kind, index }))) : [];
     const resolved = new Map<string, StripSources>();
     for (const { kind, index } of wanted) {
       const sources = await this.readSources(kind, index);
-      if (generation !== this.resolveGeneration) return;
-      if (sources) resolved.set(`${kind}:${index}`, sources);
+      if (generation !== this.resolveGeneration) {
+        return;
+      }
+      if (sources) {
+        resolved.set(`${kind}:${index}`, sources);
+      }
     }
     this.sources.clear();
-    for (const [key, value] of resolved) this.sources.set(key, value);
+    for (const [key, value] of resolved) {
+      this.sources.set(key, value);
+    }
     this.host.rulesChanged();
     // The console booted after the server, or did not answer a read (a timeout): its whole /io/in
     // stays refused until every patch is known, so ask again (backing off) rather than wait for a
     // re-patch. Console A as console B. Only while the bridge is on and the console's client is
     // there: off (or closed, or the client gone), nothing would use what the retries read.
-    if (resolved.size < wanted.length && this.inUse() && this.current && this.host.enabled()) this.scheduleSourcesRetry();
-    else {
+    if (resolved.size < wanted.length && this.inUse() && this.current && this.host.enabled()) {
+      this.scheduleSourcesRetry();
+    } else {
       this.clearSourcesRetry();
       this.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
     }
@@ -300,13 +331,17 @@ export class BridgeConsoleSide {
 
   /** A link to this console just opened: patches it did not give earlier may come now. */
   retryUnresolvedSources(): void {
-    if (this.safeRules.sourcesReady) return;
+    if (this.safeRules.sourcesReady) {
+      return;
+    }
     this.clearSourcesRetry();
     void this.resolveSources();
   }
 
   private scheduleSourcesRetry(): void {
-    if (this.sourcesRetry) return;
+    if (this.sourcesRetry) {
+      return;
+    }
     const delay = this.sourcesRetryMs;
     this.sourcesRetryMs = Math.min(delay * 2, SOURCES_RETRY_MAX_MS);
     this.sourcesRetry = this.timers.timeout(() => {
@@ -357,10 +392,14 @@ export class BridgeConsoleSide {
         values[leaf] = cached.value;
         continue;
       }
-      if (!this.current) return undefined;
+      if (!this.current) {
+        return undefined;
+      }
       try {
         const result = await this.current.get(`${base}/${leaf}`);
-        if (result.kind !== "leaf") return undefined;
+        if (result.kind !== "leaf") {
+          return undefined;
+        }
         values[leaf] = result.value;
       } catch {
         return undefined;
@@ -381,11 +420,15 @@ export class BridgeConsoleSide {
    */
   private async readIoSizes(meterClient: WingMeterClient): Promise<void> {
     const client = this.current;
-    if (!client) return;
+    if (!client) {
+      return;
+    }
     try {
       const sizesOf = async (direction: "in" | "out"): Promise<number[]> => {
         const groups = await client.get(`/io/${direction}`);
-        if (groups.kind !== "branch") throw new Error(`/io/${direction} is not a branch`);
+        if (groups.kind !== "branch") {
+          throw new Error(`/io/${direction} is not a branch`);
+        }
         const sizes: number[] = [];
         for (const group of groups.children) {
           const entries = await client.get(`/io/${direction}/${group}`);

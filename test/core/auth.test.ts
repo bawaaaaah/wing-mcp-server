@@ -93,10 +93,16 @@ describe("resolveAuthToken / resolvePublicUrl (persisted > env > generated prece
 
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
-    if (originalAuthTokenEnv === undefined) delete process.env.MCP_AUTH_TOKEN;
-    else process.env.MCP_AUTH_TOKEN = originalAuthTokenEnv;
-    if (originalPublicUrlEnv === undefined) delete process.env.PUBLIC_URL;
-    else process.env.PUBLIC_URL = originalPublicUrlEnv;
+    if (originalAuthTokenEnv === undefined) {
+      delete process.env.MCP_AUTH_TOKEN;
+    } else {
+      process.env.MCP_AUTH_TOKEN = originalAuthTokenEnv;
+    }
+    if (originalPublicUrlEnv === undefined) {
+      delete process.env.PUBLIC_URL;
+    } else {
+      process.env.PUBLIC_URL = originalPublicUrlEnv;
+    }
   });
 
   it("resolveAuthToken: an already-persisted token wins over MCP_AUTH_TOKEN", async () => {

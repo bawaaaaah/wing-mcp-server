@@ -68,7 +68,9 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
     script = await bundle({ entry: "components/focus-return.ts", globalName: "FocusReturn" });
   });
   afterEach(async () => {
-    for (const page of pages.splice(0)) await page.close();
+    for (const page of pages.splice(0)) {
+      await page.close();
+    }
   });
   after(async () => {
     await browser?.close();

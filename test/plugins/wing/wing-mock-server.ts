@@ -80,7 +80,9 @@ function splitQuotedAssignments(raw: string): string[] {
       i++;
       continue;
     }
-    if (char === "'") inQuotes = !inQuotes;
+    if (char === "'") {
+      inQuotes = !inQuotes;
+    }
     if (char === "," && !inQuotes) {
       parts.push(current);
       current = "";
@@ -88,7 +90,9 @@ function splitQuotedAssignments(raw: string): string[] {
       current += char;
     }
   }
-  if (current) parts.push(current);
+  if (current) {
+    parts.push(current);
+  }
   return parts;
 }
 
@@ -334,7 +338,9 @@ export class WingMockServer {
 
   private handlePlainSet(address: string, raw: number | string): void {
     const node = this.nodes.get(address);
-    if (node && node.kind === "branch") return;
+    if (node && node.kind === "branch") {
+      return;
+    }
     let value = raw;
     if (raw === -1 && node && node.kind === "i" && (node.value === 0 || node.value === 1)) {
       value = node.value === 1 ? 0 : 1;

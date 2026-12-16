@@ -148,7 +148,9 @@ function strip(base: string, name: string, color: number, fader: number, muted =
 }
 
 function block(base: string, values: Record<string, number | string>): void {
-  for (const [key, value] of Object.entries(values)) leaf(`${base}/${key}`, value);
+  for (const [key, value] of Object.entries(values)) {
+    leaf(`${base}/${key}`, value);
+  }
 }
 
 /** The stereo pairs ("OH L" / "OH R") sit hard left and right. */
@@ -170,7 +172,9 @@ for (let n = 1; n <= CHANNEL_COUNT; n++) {
   block(`/ch/${n}/in/conn`, { grp: linked ? "A" : "LCL", in: n, altgrp: "OFF", altin: 1 });
   leaf(`/ch/${n}/in/set/altsrc`, 0);
   block(`/io/in/LCL/${n}`, { name: linked ? "" : name, col: color, icon: 0, mute: 0 });
-  if (linked) block(`/io/in/A/${n}`, { name, col: color, icon: CHANNEL_ICONS[n - 1] ?? 0, mute: 0 });
+  if (linked) {
+    block(`/io/in/A/${n}`, { name, col: color, icon: CHANNEL_ICONS[n - 1] ?? 0, mute: 0 });
+  }
   block(`/ch/${n}/eq`, EQ_VALUES);
   block(`/ch/${n}/gate`, { ...GATE_VALUES, on: n <= 8 ? 1 : 0 });
   block(`/ch/${n}/dyn`, { ...DYN_VALUES, on: name ? 1 : 0 });
@@ -212,22 +216,46 @@ function preSend(base: string, on: boolean, lvl: number): void {
 }
 for (let src = 1; src <= CHANNEL_COUNT; src++) {
   const pan = channelPan(CHANNELS[src - 1]?.[0] ?? "");
-  for (let bus = 1; bus <= 16; bus++) tapSend(sendToBusPath(src, bus), bus, pan);
-  for (let mtx = 1; mtx <= 8; mtx++) tapSend(sendToMatrixPath(src, mtx), null, pan);
+  for (let bus = 1; bus <= 16; bus++) {
+    tapSend(sendToBusPath(src, bus), bus, pan);
+  }
+  for (let mtx = 1; mtx <= 8; mtx++) {
+    tapSend(sendToMatrixPath(src, mtx), null, pan);
+  }
   // Main 1 on at 0 dB, the others off at 0 dB.
-  for (let main = 1; main <= 4; main++) preSend(sendToMainPath(src, main), main === 1, 0);
+  for (let main = 1; main <= 4; main++) {
+    preSend(sendToMainPath(src, main), main === 1, 0);
+  }
 }
 for (let src = 1; src <= 8; src++) {
-  for (let bus = 1; bus <= 16; bus++) tapSend(sendToAuxBusPath(src, bus), bus, 0);
-  for (let mtx = 1; mtx <= 8; mtx++) tapSend(sendToAuxMatrixPath(src, mtx), null, 0);
-  for (let main = 1; main <= 4; main++) preSend(sendToAuxMainPath(src, main), main === 1, 0);
+  for (let bus = 1; bus <= 16; bus++) {
+    tapSend(sendToAuxBusPath(src, bus), bus, 0);
+  }
+  for (let mtx = 1; mtx <= 8; mtx++) {
+    tapSend(sendToAuxMatrixPath(src, mtx), null, 0);
+  }
+  for (let main = 1; main <= 4; main++) {
+    preSend(sendToAuxMainPath(src, main), main === 1, 0);
+  }
 }
 for (let src = 1; src <= 16; src++) {
-  for (let bus = 1; bus <= 16; bus++) if (bus !== src) preSend(sendBusToBusPath(src, bus), false, -144);
-  for (let mtx = 1; mtx <= 8; mtx++) preSend(sendBusToMatrixPath(src, mtx), false, -144);
-  for (let main = 1; main <= 4; main++) preSend(sendBusToMainPath(src, main), false, 0);
+  for (let bus = 1; bus <= 16; bus++) {
+    if (bus !== src) {
+      preSend(sendBusToBusPath(src, bus), false, -144);
+    }
+  }
+  for (let mtx = 1; mtx <= 8; mtx++) {
+    preSend(sendBusToMatrixPath(src, mtx), false, -144);
+  }
+  for (let main = 1; main <= 4; main++) {
+    preSend(sendBusToMainPath(src, main), false, 0);
+  }
 }
-for (let src = 1; src <= 4; src++) for (let mtx = 1; mtx <= 8; mtx++) preSend(sendMainToMatrixPath(src, mtx), true, 0);
+for (let src = 1; src <= 4; src++) {
+  for (let mtx = 1; mtx <= 8; mtx++) {
+    preSend(sendMainToMatrixPath(src, mtx), true, 0);
+  }
+}
 // FAKE_WING_MODEL: ngc-full (default), wing-rack, or wing-compact.
 leaf("/$syscfg/$cnsmdl", process.env.FAKE_WING_MODEL ?? "ngc-full");
 
@@ -262,10 +290,14 @@ leaf("/cfg/mon/1/$lvl", -12); // Monitor A follows its knob; B's level is plain 
 leaf("/cfg/mon/2/lvl", -6);
 // Every strip's solo switch, off; the dashboard reads them all, then follows the pushes.
 for (const [prefix, count] of [["/ch", CHANNEL_COUNT], ["/aux", 8], ["/bus", 16], ["/main", 4], ["/mtx", 8], ["/dca", 16]] as const) {
-  for (let n = 1; n <= count; n++) mock.defineLeaf(`${prefix}/${n}/$solo`, "i", 0);
+  for (let n = 1; n <= count; n++) {
+    mock.defineLeaf(`${prefix}/${n}/$solo`, "i", 0);
+  }
 }
 // The effect returns (buses 11–13) sit in DCA 6 "FX" and mute group 4 "FX".
-for (const n of [11, 12, 13]) leaf(`/bus/${n}/tags`, "#D6,#M4");
+for (const n of [11, 12, 13]) {
+  leaf(`/bus/${n}/tags`, "#D6,#M4");
+}
 // A strip's input patch: the source group is an enum on the console (the I/O tab's Source picker).
 const SOURCE_GROUP_LIST = "OFF, LCL, AUX, A, B, C, SC, USB, CRD, MOD, PLAY, AES, USR, OSC, BUS, MAIN, MTX";
 mock.defineDescribe(/^\/(ch|aux)\/\d+\/in\/conn$/, [
@@ -311,7 +343,9 @@ setInterval(() => {
     mock.setParam("/play/$actfile", SONGS[track - 1]);
     mock.setParam("/play/$song", SONGS[track - 1].replace(/^\d+ |\.wav$/g, ""));
     mock.setParam("/play/$actstate", state);
-    if (playAction === "STOP") mock.setParam("/play/$pos", 0);
+    if (playAction === "STOP") {
+      mock.setParam("/play/$pos", 0);
+    }
     mock.setParam("/play/$action", "");
     mock.setParam("/play/$actionidx", 0);
   }
@@ -321,10 +355,14 @@ setInterval(() => {
   const recAction = mock.getParam("/rec/$action");
   if (recAction) {
     mock.setParam("/rec/$actstate", recAction === "REC" ? "REC" : recAction === "PAUSE" ? "PAUSE" : "STOP");
-    if (recAction === "NEWFILE" || recAction === "REC") mock.setParam("/rec/$actfile", `REC_${new Date().toISOString().slice(11, 19).replace(/:/g, "")}.wav`);
+    if (recAction === "NEWFILE" || recAction === "REC") {
+      mock.setParam("/rec/$actfile", `REC_${new Date().toISOString().slice(11, 19).replace(/:/g, "")}.wav`);
+    }
     mock.setParam("/rec/$action", "");
   }
-  if (mock.getParam("/rec/$actstate") === "REC") mock.setParam("/rec/$time", Number(mock.getParam("/rec/$time")) + 0.25);
+  if (mock.getParam("/rec/$actstate") === "REC") {
+    mock.setParam("/rec/$time", Number(mock.getParam("/rec/$time")) + 0.25);
+  }
 }, 250).unref();
 
 // What a channel or aux shows — `$name`/`$col`/`$icon` — is its source's while `clink` is on, its own
@@ -340,12 +378,17 @@ function syncShownIdentity(base: string): void {
   const shown = IDENTITY_LEAVES.map((leafName) => value(linked ? source : base, leafName));
   // The strip's own values too: writing one pushes it as the shadow, which a linked strip must undo.
   const signature = JSON.stringify([shown, IDENTITY_LEAVES.map((leafName) => value(base, leafName))]);
-  if (shownIdentity.get(base) === signature) return;
+  if (shownIdentity.get(base) === signature) {
+    return;
+  }
   const first = !shownIdentity.has(base);
   shownIdentity.set(base, signature);
   IDENTITY_LEAVES.forEach((leafName, i) => {
-    if (first) mock.defineLeaf(`${base}/$${leafName}`, leafName === "name" ? "s" : "i", shown[i]);
-    else mock.setParam(`${base}/$${leafName}`, shown[i]);
+    if (first) {
+      mock.defineLeaf(`${base}/$${leafName}`, leafName === "name" ? "s" : "i", shown[i]);
+    } else {
+      mock.setParam(`${base}/$${leafName}`, shown[i]);
+    }
   });
 }
 const identityStrips = [...Array.from({ length: CHANNEL_COUNT }, (_, i) => `/ch/${i + 1}`), ...AUXES.map((_, i) => `/aux/${i + 1}`)];
@@ -357,19 +400,25 @@ setInterval(() => identityStrips.forEach(syncShownIdentity), 250).unref();
 /** What a channel's source is playing right now, in dBFS: drums hit on the beat, the rest breathe. */
 function sourceLevelDb(index: number, t: number): number {
   const [name, , level] = CHANNELS[index - 1] ?? ["", 0, -90];
-  if (!name) return -90 + Math.random() * 4;
+  if (!name) {
+    return -90 + Math.random() * 4;
+  }
   const beat = (t * 2) % 1; // 120 BPM
   if (/Kick|Snare|Tom/.test(name)) {
     const onBeat = name.startsWith("Snare") ? Math.abs(beat - 0.5) : beat;
     return level - Math.min(40, onBeat * 60) + Math.random() * 2;
   }
-  if (name === "Click") return beat < 0.05 ? level : -90;
+  if (name === "Click") {
+    return beat < 0.05 ? level : -90;
+  }
   const phrase = Math.sin(t * 0.7 + index) * 0.5 + 0.5;
   return level - 12 * (1 - phrase) + Math.sin(t * 9 + index * 3) * 2 + Math.random() * 1.5;
 }
 
 function stripOutputDb(path: string, inputDb: number): number {
-  if (Number(mock.getParam(`${path}/mute`)) === 1) return -144;
+  if (Number(mock.getParam(`${path}/mute`)) === 1) {
+    return -144;
+  }
   const fader = Number(mock.getParam(`${path}/fdr`) ?? -144);
   return fader <= -144 ? -144 : Math.min(10, inputDb + fader);
 }
@@ -410,7 +459,9 @@ const IO_SIZES = { source: [8, 8, 48, 48, 48], output: [8, 8, 48, 48, 48] };
 
 function groupWords(type: MeterGroupType, index: number | undefined, t: number): number[] {
   const count = meterGroupWordCount({ type, index }, IO_SIZES) ?? 0;
-  if (type === "rta") return rtaWords(t);
+  if (type === "rta") {
+    return rtaWords(t);
+  }
   if (type === "dca") {
     const pre = -20 + Math.sin(t + (index ?? 0)) * 4;
     const post = stripOutputDb(`/dca/${index}`, pre);
@@ -434,14 +485,20 @@ const meterServer = net.createServer((socket) => {
   const session: MeterSession = { udpPort: null, reportId: null, groups: [] };
   const demuxer = new WingChannelDemuxer();
   const parser = new MeterRequestParser((event) => {
-    if (event.kind === "udpPort") session.udpPort = event.port;
-    else if (event.kind === "reportId") session.reportId = event.id;
-    else if (event.kind === "collection") session.groups = event.groups;
+    if (event.kind === "udpPort") {
+      session.udpPort = event.port;
+    } else if (event.kind === "reportId") {
+      session.reportId = event.id;
+    } else if (event.kind === "collection") {
+      session.groups = event.groups;
+    }
   });
   const host = (socket.remoteAddress ?? "127.0.0.1").replace(/^::ffff:/, "");
   const started = Date.now();
   const timer = setInterval(() => {
-    if (session.udpPort === null || session.reportId === null || session.groups.length === 0) return;
+    if (session.udpPort === null || session.reportId === null || session.groups.length === 0) {
+      return;
+    }
     const t = (Date.now() - started) / 1000;
     const words = session.groups.flatMap((group) => groupWords(group.type, group.index, t));
     udp.send(encodeMeterPacket(session.reportId, words), session.udpPort, host);
@@ -468,7 +525,9 @@ console.log('Type "set <path> <value>" (e.g. "set /ch/3/mute 1") to act as if fr
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const match = /^set\s+(\S+)\s+(.+)$/.exec(line.trim());
   if (!match) {
-    if (line.trim()) console.log('Expected "set <path> <value>".');
+    if (line.trim()) {
+      console.log('Expected "set <path> <value>".');
+    }
     return;
   }
   const raw = match[2].trim();

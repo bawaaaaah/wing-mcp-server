@@ -53,10 +53,14 @@ export interface StripRef {
 
 /** Every subscriber's strips, as one `wing:meters` subscription: "all" wins, otherwise the union. */
 function mergeStrips(all: unknown[]): unknown {
-  if (all.some((strips) => strips === "all")) return { strips: "all" };
+  if (all.some((strips) => strips === "all")) {
+    return { strips: "all" };
+  }
   const seen = new Map<string, StripRef>();
   for (const strips of all as StripRef[][]) {
-    for (const strip of strips) seen.set(`${strip.type}:${strip.index}`, { type: strip.type, index: strip.index });
+    for (const strip of strips) {
+      seen.set(`${strip.type}:${strip.index}`, { type: strip.type, index: strip.index });
+    }
   }
   return { strips: [...seen.values()].sort((a, b) => a.type.localeCompare(b.type) || a.index - b.index) };
 }
@@ -76,14 +80,18 @@ export function useStripMeters(strips: StripRef[] | "all" | null, onReadings: (r
 
   useEffect(() => {
     const subscribed = stripsRef.current;
-    if (key === null || subscribed === null) return;
+    if (key === null || subscribed === null) {
+      return;
+    }
     const wanted = subscribed === "all" ? null : new Set(subscribed.map((s) => `${s.type}:${s.index}`));
     return liveConnection("stream").subscribe(
       "wing:meters",
       {
         params: subscribed,
         onEvent: (data, ack) => {
-          if (!ack) return;
+          if (!ack) {
+            return;
+          }
           const readings = decodeMeterFrames(data as MetersWireFrame, ack as MetersAck);
           onReadingsRef.current(wanted ? readings.filter((r) => wanted.has(`${r.type}:${r.index}`)) : readings);
         },

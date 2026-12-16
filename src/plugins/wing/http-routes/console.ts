@@ -240,7 +240,9 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
         return;
       }
       const body = parseBodyOr400(SCRIBBLE_BODY_SHAPE, req, res);
-      if (!body) return;
+      if (!body) {
+        return;
+      }
       const { led, col, icon } = body;
       try {
         res.json(await setScribble(ctx, { ...resolved, led, col, icon }));
@@ -262,9 +264,13 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
 
   scribbleRoute("/strips/:type/:index", (req) => {
     const type = req.params.type;
-    if (type !== "bus" && type !== "main" && type !== "mtx" && type !== "dca") return null;
+    if (type !== "bus" && type !== "main" && type !== "mtx" && type !== "dca") {
+      return null;
+    }
     const n = Number(req.params.index);
-    if (!Number.isInteger(n)) return null;
+    if (!Number.isInteger(n)) {
+      return null;
+    }
     return { type: type === "mtx" ? "matrix" : type, index: n };
   });
 
@@ -278,7 +284,9 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
 
   router.post("/osc-mirror", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(OSC_MIRROR_BODY_SHAPE, req, res);
-    if (!body) return;
+    if (!body) {
+      return;
+    }
     const { enabled, host, port } = body;
     try {
       res.json(await configureOscMirror(ctx, { enabled, host, port }));

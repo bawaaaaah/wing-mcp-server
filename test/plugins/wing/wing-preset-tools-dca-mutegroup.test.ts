@@ -105,9 +105,13 @@ function createFakeWingClient(dcaFixtures: Map<number, DcaFixture>, mutegroupFix
     },
     async dump(p: string): Promise<Record<string, string | number>> {
       const dca = dcaOf(p);
-      if (dca !== null) return { ...(dcaFixtures.get(dca)?.dump ?? {}) };
+      if (dca !== null) {
+        return { ...(dcaFixtures.get(dca)?.dump ?? {}) };
+      }
       const mgrp = mutegroupOf(p);
-      if (mgrp !== null) return { ...(mutegroupFixtures.get(mgrp)?.dump ?? {}) };
+      if (mgrp !== null) {
+        return { ...(mutegroupFixtures.get(mgrp)?.dump ?? {}) };
+      }
       return {};
     },
     async describe(p: string): Promise<WingNodeDescription> {

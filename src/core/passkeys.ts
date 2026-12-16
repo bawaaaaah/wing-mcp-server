@@ -108,12 +108,17 @@ function hashSessionToken(token: string): string {
 }
 
 function parseEntries<T>(raw: unknown, schema: z.ZodType<T>, label: string): T[] {
-  if (!Array.isArray(raw)) return [];
+  if (!Array.isArray(raw)) {
+    return [];
+  }
   const entries: T[] = [];
   for (const entry of raw) {
     const parsed = schema.safeParse(entry);
-    if (parsed.success) entries.push(parsed.data);
-    else console.error("Ignoring malformed persisted " + label + ":", parsed.error.message);
+    if (parsed.success) {
+      entries.push(parsed.data);
+    } else {
+      console.error("Ignoring malformed persisted " + label + ":", parsed.error.message);
+    }
   }
   return entries;
 }
@@ -126,7 +131,9 @@ function acceptableOrigin(candidate: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "localhost")) return url.origin;
+  if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "localhost")) {
+    return url.origin;
+  }
   return undefined;
 }
 
@@ -163,14 +170,18 @@ const authenticationResponseSchema = z.looseObject({
 /** A posted registration response, checked for shape before the WebAuthn library sees it. */
 export function parseRegistrationResponse(raw: unknown): RegistrationResponseJSON {
   const parsed = registrationResponseSchema.safeParse(raw);
-  if (!parsed.success) throw new PasskeyError("Malformed passkey response");
+  if (!parsed.success) {
+    throw new PasskeyError("Malformed passkey response");
+  }
   return parsed.data as RegistrationResponseJSON;
 }
 
 /** A posted login assertion, checked for shape before the WebAuthn library sees it. */
 export function parseAuthenticationResponse(raw: unknown): AuthenticationResponseJSON {
   const parsed = authenticationResponseSchema.safeParse(raw);
-  if (!parsed.success) throw new PasskeyError("Malformed passkey response");
+  if (!parsed.success) {
+    throw new PasskeyError("Malformed passkey response");
+  }
   return parsed.data as AuthenticationResponseJSON;
 }
 
@@ -226,20 +237,29 @@ export class PasskeyService {
     this.passkeys = parseEntries(field("credentials"), storedPasskeySchema, "passkey");
     const now = Date.now();
     for (const session of parseEntries(field("sessions"), storedSessionSchema, "web session")) {
-      if (session.expiresAt > now) this.sessions.set(session.tokenHash, session);
+      if (session.expiresAt > now) {
+        this.sessions.set(session.tokenHash, session);
+      }
     }
-    if (options.listeningPort) this.setListeningPort(options.listeningPort);
+    if (options.listeningPort) {
+      this.setListeningPort(options.listeningPort);
+    }
     this.extraOrigins = [];
     for (const candidate of options.extraOrigins ?? []) {
       const origin = acceptableOrigin(candidate);
-      if (origin) this.extraOrigins.push(origin);
-      else console.warn(`Ignoring passkey origin ${JSON.stringify(candidate)}: it must be http://localhost[:port] or an https:// origin.`);
+      if (origin) {
+        this.extraOrigins.push(origin);
+      } else {
+        console.warn(`Ignoring passkey origin ${JSON.stringify(candidate)}: it must be http://localhost[:port] or an https:// origin.`);
+      }
     }
   }
 
   /** The port the server is actually bound to — known only after listen() when it was 0. */
   setListeningPort(port: number): void {
-    if (Number.isInteger(port) && port > 0) this.listeningPort = port;
+    if (Number.isInteger(port) && port > 0) {
+      this.listeningPort = port;
+    }
   }
 
   /**
@@ -250,9 +270,15 @@ export class PasskeyService {
    */
   allowedOrigins(): string[] {
     const origins = new Set<string>();
-    if (this.publicUrl.protocol === "https:") origins.add(this.publicUrl.origin);
-    if (this.listeningPort !== undefined) origins.add("http://localhost:" + this.listeningPort);
-    for (const origin of this.extraOrigins) origins.add(origin);
+    if (this.publicUrl.protocol === "https:") {
+      origins.add(this.publicUrl.origin);
+    }
+    if (this.listeningPort !== undefined) {
+      origins.add("http://localhost:" + this.listeningPort);
+    }
+    for (const origin of this.extraOrigins) {
+      origins.add(origin);
+    }
     return [...origins];
   }
 
@@ -263,9 +289,13 @@ export class PasskeyService {
    * RP; the origins the ceremony is then verified against are the allowed ones for that RP ID.
    */
   resolveRelyingParty(origin: string | undefined): RelyingParty | undefined {
-    if (!origin) return undefined;
+    if (!origin) {
+      return undefined;
+    }
     const allowed = this.allowedOrigins();
-    if (!allowed.includes(origin)) return undefined;
+    if (!allowed.includes(origin)) {
+      return undefined;
+    }
     const id = new URL(origin).hostname;
     return { id, origins: allowed.filter((candidate) => new URL(candidate).hostname === id) };
   }
@@ -316,7 +346,9 @@ export class PasskeyService {
     } catch (err) {
       throw new PasskeyError(err instanceof Error ? err.message : String(err));
     }
-    if (!verification.verified) throw new PasskeyError("Passkey registration could not be verified");
+    if (!verification.verified) {
+      throw new PasskeyError("Passkey registration could not be verified");
+    }
 
     const { credential } = verification.registrationInfo;
     if (this.passkeys.some((existing) => existing.id === credential.id)) {
@@ -335,18 +367,24 @@ export class PasskeyService {
     await this.writer.saveAddition(() => {
       const index = this.passkeys.indexOf(passkey);
       // Removed meanwhile: remove() closed its sessions, and the id may be registered again since.
-      if (index === -1) return;
+      if (index === -1) {
+        return;
+      }
       this.passkeys.splice(index, 1);
       // Taken back as a removal is made: with the sessions opened with it while its write was on its way.
       for (const [hash, session] of this.sessions) {
-        if (session.passkeyId === passkey.id) this.sessions.delete(hash);
+        if (session.passkeyId === passkey.id) {
+          this.sessions.delete(hash);
+        }
       }
     });
     return summarize(passkey);
   }
 
   async authenticationOptions(rp: RelyingParty): Promise<PublicKeyCredentialRequestOptionsJSON> {
-    if (!this.hasPasskeys(rp.id)) throw new PasskeyError("No passkey is registered for " + rp.id);
+    if (!this.hasPasskeys(rp.id)) {
+      throw new PasskeyError("No passkey is registered for " + rp.id);
+    }
     // No allowCredentials: every passkey here is discoverable, so the browser offers whichever of
     // them the user has without the server first having to ask "who are you".
     const options = await generateAuthenticationOptions({ rpID: rp.id, userVerification: "required" });
@@ -358,7 +396,9 @@ export class PasskeyService {
   async authenticate(rp: RelyingParty, rawResponse: unknown): Promise<PasskeySummary> {
     const response = parseAuthenticationResponse(rawResponse);
     const passkey = this.passkeys.find((candidate) => candidate.id === response.id);
-    if (!passkey) throw new PasskeyError("Unknown passkey");
+    if (!passkey) {
+      throw new PasskeyError("Unknown passkey");
+    }
 
     let verification;
     try {
@@ -378,7 +418,9 @@ export class PasskeyService {
     } catch (err) {
       throw new PasskeyError(err instanceof Error ? err.message : String(err));
     }
-    if (!verification.verified) throw new PasskeyError("Passkey assertion could not be verified");
+    if (!verification.verified) {
+      throw new PasskeyError("Passkey assertion could not be verified");
+    }
 
     passkey.counter = verification.authenticationInfo.newCounter;
     passkey.lastUsedAt = new Date().toISOString();
@@ -400,10 +442,14 @@ export class PasskeyService {
   async remove(id: string): Promise<boolean> {
     this.revocations += 1;
     const index = this.passkeys.findIndex((passkey) => passkey.id === id);
-    if (index === -1) return false;
+    if (index === -1) {
+      return false;
+    }
     this.passkeys.splice(index, 1);
     for (const [hash, session] of this.sessions) {
-      if (session.passkeyId === id) this.sessions.delete(hash);
+      if (session.passkeyId === id) {
+        this.sessions.delete(hash);
+      }
     }
     await this.persist();
     return true;
@@ -414,14 +460,18 @@ export class PasskeyService {
    * no longer registered: removed while the login was being saved, its sessions already closed.
    */
   async createSession(passkeyId: string): Promise<{ token: string; expiresAt: string }> {
-    if (!this.passkeys.some((passkey) => passkey.id === passkeyId)) throw new PasskeyError("This passkey has been removed");
+    if (!this.passkeys.some((passkey) => passkey.id === passkeyId)) {
+      throw new PasskeyError("This passkey has been removed");
+    }
     const revocations = this.revocations;
     this.sweepSessions();
     let oldest: StoredSession | undefined;
     if (this.sessions.size >= SESSIONS_MAX_SIZE) {
       // Map preserves insertion order — the first session is the oldest.
       oldest = this.sessions.values().next().value;
-      if (oldest !== undefined) this.sessions.delete(oldest.tokenHash);
+      if (oldest !== undefined) {
+        this.sessions.delete(oldest.tokenHash);
+      }
     }
     const token = crypto.randomBytes(32).toString("base64url");
     const now = Date.now();
@@ -434,9 +484,13 @@ export class PasskeyService {
     this.sessions.set(session.tokenHash, session);
     await this.writer.saveAddition(() => {
       this.takenBack.add(session);
-      if (this.sessions.get(session.tokenHash) === session) this.sessions.delete(session.tokenHash);
+      if (this.sessions.get(session.tokenHash) === session) {
+        this.sessions.delete(session.tokenHash);
+      }
       // The oldest may be a session whose own write was on its way, and failed: it stays out.
-      if (oldest === undefined || this.takenBack.has(oldest) || this.revocations !== revocations || this.sessions.has(oldest.tokenHash)) return;
+      if (oldest === undefined || this.takenBack.has(oldest) || this.revocations !== revocations || this.sessions.has(oldest.tokenHash)) {
+        return;
+      }
       putBackFirst(this.sessions, oldest.tokenHash, oldest);
     });
     return { token, expiresAt: new Date(session.expiresAt).toISOString() };
@@ -456,7 +510,9 @@ export class PasskeyService {
 
   async revokeSession(token: string): Promise<boolean> {
     this.revocations += 1;
-    if (!this.sessions.delete(hashSessionToken(token))) return false;
+    if (!this.sessions.delete(hashSessionToken(token))) {
+      return false;
+    }
     await this.persist();
     return true;
   }
@@ -464,18 +520,24 @@ export class PasskeyService {
   private sweepSessions(): void {
     const now = Date.now();
     for (const [hash, session] of this.sessions) {
-      if (now > session.expiresAt) this.sessions.delete(hash);
+      if (now > session.expiresAt) {
+        this.sessions.delete(hash);
+      }
     }
   }
 
   private rememberChallenge(challenge: string, purpose: "register" | "login"): void {
     const now = Date.now();
     for (const [key, entry] of this.challenges) {
-      if (now > entry.expiresAt) this.challenges.delete(key);
+      if (now > entry.expiresAt) {
+        this.challenges.delete(key);
+      }
     }
     if (this.challenges.size >= CHALLENGES_MAX_SIZE) {
       const oldest = this.challenges.keys().next().value;
-      if (oldest !== undefined) this.challenges.delete(oldest);
+      if (oldest !== undefined) {
+        this.challenges.delete(oldest);
+      }
     }
     this.challenges.set(challenge, { purpose, expiresAt: now + CHALLENGE_TTL_MS });
   }
@@ -579,7 +641,9 @@ export function createPasskeyRouter(passkeys: PasskeyService, auth: AuthMiddlewa
       try {
         session = await passkeys.createSession(passkey.id);
       } catch (err) {
-        if (err instanceof PasskeyError) throw err;
+        if (err instanceof PasskeyError) {
+          throw err;
+        }
         // Refused, not let in on a session a restart would forget: same status, but a reason the
         // operator can act on rather than a bare "Internal Server Error".
         console.error("[passkeys] login refused: its session could not be saved:", err);
@@ -599,7 +663,9 @@ export function createPasskeyRouter(passkeys: PasskeyService, auth: AuthMiddlewa
       const token = bearerToken(req);
       // Signing out with the static token has nothing server-side to revoke — that token is shared
       // with every MCP client and only changes by editing the config.
-      if (token) await passkeys.revokeSession(token);
+      if (token) {
+        await passkeys.revokeSession(token);
+      }
       res.status(204).end();
     }),
   );
@@ -634,7 +700,9 @@ export function createPasskeyRouter(passkeys: PasskeyService, auth: AuthMiddlewa
     requireAuth,
     handle(async (req, res) => {
       const id = String(req.params.id);
-      if (!(await passkeys.remove(id))) throw new HttpError(404, "Unknown passkey");
+      if (!(await passkeys.remove(id))) {
+        throw new HttpError(404, "Unknown passkey");
+      }
       res.status(204).end();
     }),
   );

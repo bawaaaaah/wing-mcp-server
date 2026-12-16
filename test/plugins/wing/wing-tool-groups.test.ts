@@ -20,7 +20,9 @@ describe("WING_TOOL_GROUPS (anti-drift guard)", () => {
   it("has a unique, kebab-case id for every group", () => {
     const ids = WING_TOOL_GROUPS.map((group) => group.id);
     expect(new Set(ids).size, "group ids must be unique").to.equal(ids.length);
-    for (const id of ids) expect(id).to.match(/^[a-z0-9-]+$/);
+    for (const id of ids) {
+      expect(id).to.match(/^[a-z0-9-]+$/);
+    }
   });
 
   it("gives every group a non-empty label and description", () => {
@@ -41,14 +43,18 @@ describe("WING_TOOL_GROUPS (anti-drift guard)", () => {
     for (const file of files) {
       const source = fs.readFileSync(path.join(TOOLS_DIR, file), "utf8");
       const names = [...source.matchAll(/^export function (register\w*Tools)\(/gm)].map((match) => match[1]);
-      if (names.length > 0) exportedByFile.set(file, names);
+      if (names.length > 0) {
+        exportedByFile.set(file, names);
+      }
     }
 
     const groupedNames = new Set(WING_TOOL_GROUPS.map((group) => group.register.name));
     const missing: string[] = [];
     for (const [file, names] of exportedByFile) {
       for (const name of names) {
-        if (!groupedNames.has(name)) missing.push(`${file}: ${name}`);
+        if (!groupedNames.has(name)) {
+          missing.push(`${file}: ${name}`);
+        }
       }
     }
     expect(missing, "a register*Tools export with no WING_TOOL_GROUPS entry").to.deep.equal([]);

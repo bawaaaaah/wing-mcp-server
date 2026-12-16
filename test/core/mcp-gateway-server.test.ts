@@ -216,7 +216,9 @@ describe("McpGatewayServer.stop()", () => {
     await server.init();
 
     const close = Object.getOwnPropertyDescriptor(PasskeyService.prototype, "close");
-    if (!close) throw new Error("PasskeyService.prototype.close not found");
+    if (!close) {
+      throw new Error("PasskeyService.prototype.close not found");
+    }
     const originalError = console.error;
     const logged: unknown[][] = [];
     Object.defineProperty(PasskeyService.prototype, "close", { ...close, value: () => Promise.reject(new Error("disk gone")) });

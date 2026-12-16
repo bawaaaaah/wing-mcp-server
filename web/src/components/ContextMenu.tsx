@@ -60,7 +60,9 @@ export function ContextMenu({
   // Opened near the right or bottom edge, the menu moves back in rather than spilling off-screen.
   useLayoutEffect(() => {
     const el = menuRef.current;
-    if (!el) return;
+    if (!el) {
+      return;
+    }
     const { width, height } = el.getBoundingClientRect();
     setPosition({
       x: Math.max(EDGE_PX, Math.min(at.x, window.innerWidth - width - EDGE_PX)),
@@ -75,11 +77,15 @@ export function ContextMenu({
 
     const close = () => onCloseRef.current();
     const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) close();
+      if (!menuRef.current?.contains(event.target as Node)) {
+        close();
+      }
     };
     // The page moving under it would leave the menu pointing at the wrong row.
     const onScroll = (event: Event) => {
-      if (!menuRef.current?.contains(event.target as Node)) close();
+      if (!menuRef.current?.contains(event.target as Node)) {
+        close();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);
@@ -91,7 +97,9 @@ export function ContextMenu({
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
       // Back to the row (or button) it was opened from, unless something else took focus since.
-      if (opener && (document.activeElement === document.body || menu?.contains(document.activeElement))) opener.focus();
+      if (opener && (document.activeElement === document.body || menu?.contains(document.activeElement))) {
+        opener.focus();
+      }
     };
   }, []);
 
@@ -108,7 +116,9 @@ export function ContextMenu({
     const c = current ? current.indexOf(focused) : -1;
     const focusRow = (next: number) => {
       const row = all[(next + all.length) % all.length];
-      if (!row) return;
+      if (!row) {
+        return;
+      }
       (row.find((el) => el.getAttribute("aria-checked") === "true") ?? row[0])?.focus();
     };
     switch (event.key) {
@@ -126,7 +136,9 @@ export function ContextMenu({
         break;
       case "ArrowRight":
       case "ArrowLeft":
-        if (!current || current.length < 2) return;
+        if (!current || current.length < 2) {
+          return;
+        }
         current[(c + (event.key === "ArrowRight" ? 1 : -1) + current.length) % current.length]?.focus();
         break;
       case "Escape":
@@ -167,7 +179,9 @@ export function ContextMenu({
         </div>
       )}
       {entries.map((entry, i) => {
-        if (entry === "separator") return <div key={i} className="context-menu__separator" role="separator" />;
+        if (entry === "separator") {
+          return <div key={i} className="context-menu__separator" role="separator" />;
+        }
         const rowIndex = nextRow++;
         if (entry.kind === "swatches") {
           return (

@@ -7,7 +7,9 @@ export type WireMessage = Record<string, unknown> & { t: string };
 
 /** A decoded frame, if it has the shape every message shares: a map with a string `t`. */
 export function asWireMessage(decoded: unknown): WireMessage | undefined {
-  if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded) || decoded instanceof Uint8Array) return undefined;
+  if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded) || decoded instanceof Uint8Array) {
+    return undefined;
+  }
   return typeof (decoded as { t?: unknown }).t === "string" ? (decoded as WireMessage) : undefined;
 }
 
@@ -30,7 +32,9 @@ export function decodeRtaBands(frame: RtaWireFrame): Float32Array {
   const { bands, scale } = frame;
   const view = new DataView(bands.buffer, bands.byteOffset, bands.byteLength);
   const out = new Float32Array(Math.floor(bands.byteLength / 2));
-  for (let i = 0; i < out.length; i++) out[i] = view.getInt16(i * 2, true) / scale;
+  for (let i = 0; i < out.length; i++) {
+    out[i] = view.getInt16(i * 2, true) / scale;
+  }
   return out;
 }
 
@@ -58,7 +62,9 @@ export function decodeMeterFrames(frame: MetersWireFrame, ack: MetersAck): Meter
   for (const tuple of frame.frames) {
     const [type, index] = tuple as [string, number];
     const columns = ack.columns[type];
-    if (!columns) continue;
+    if (!columns) {
+      continue;
+    }
     const values: Record<string, number | null> = {};
     for (const [i, column] of columns.entries()) {
       const raw = tuple[i + 2];

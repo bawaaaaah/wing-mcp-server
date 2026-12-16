@@ -141,7 +141,9 @@ export class WingMeterClient extends EventEmitter {
     }
     this.explicitlyDisconnected = false;
     const promise = this.doConnect().catch((err: unknown) => {
-      if (!this.explicitlyDisconnected) throw err;
+      if (!this.explicitlyDisconnected) {
+        throw err;
+      }
     });
     this.connecting = promise.finally(() => {
       this.connecting = null;
@@ -167,12 +169,16 @@ export class WingMeterClient extends EventEmitter {
       await this.bindUdpSocket();
       // Closed meanwhile (by the console, or disconnect()): not connected. A close by the console has
       // scheduled the reconnect (handleTcpClosed), which binds nothing again (the port stays bound).
-      if (this.tcpSocket !== socket) throw new Error("WING meter TCP connection closed while its UDP listen port was being bound");
+      if (this.tcpSocket !== socket) {
+        throw new Error("WING meter TCP connection closed while its UDP listen port was being bound");
+      }
     } catch (err) {
       // The listen port could not be bound (another program holds it, say): a connection without a
       // meter stream is no connection. Dropping it schedules the reconnect (handleTcpClosed), which
       // tries the bind again with the usual backoff, rather than sitting connected and deaf.
-      if (this.tcpSocket === socket) socket.destroy();
+      if (this.tcpSocket === socket) {
+        socket.destroy();
+      }
       throw err;
     }
     // The port actually bound: the configured one, or the one the OS picked for port 0.
@@ -180,7 +186,9 @@ export class WingMeterClient extends EventEmitter {
     this.writeChannelPayload(encodeUdpPortAnnouncement(bound));
     // What subscribe() was asked, on this connection too: asked before it (or before a connect that
     // failed, the reconnect loop's), or on the one before it (a reconnect).
-    if (this.lastRequests) await this.subscribe(this.lastRequests);
+    if (this.lastRequests) {
+      await this.subscribe(this.lastRequests);
+    }
     this.clearReconnectStableTimer();
     this.reconnectStableTimer = setTimeout(() => {
       this.reconnectStableTimer = null;
@@ -204,11 +212,18 @@ export class WingMeterClient extends EventEmitter {
       this.pendingTcpSocket = socket;
       let settled = false;
       const settle = (err?: Error): void => {
-        if (settled) return;
+        if (settled) {
+          return;
+        }
         settled = true;
-        if (this.pendingTcpSocket === socket) this.pendingTcpSocket = null;
-        if (err) reject(err);
-        else resolve();
+        if (this.pendingTcpSocket === socket) {
+          this.pendingTcpSocket = null;
+        }
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
       };
 
       // Not after disconnect(): it destroys the pending socket, which then never connects.
@@ -219,8 +234,11 @@ export class WingMeterClient extends EventEmitter {
 
       socket.on("error", (err) => {
         // While connecting, connect() rejects with it (its caller reports it): reported once.
-        if (settled) this.emitError(err);
-        else settle(err);
+        if (settled) {
+          this.emitError(err);
+        } else {
+          settle(err);
+        }
       });
 
       socket.on("close", () => {
@@ -229,7 +247,9 @@ export class WingMeterClient extends EventEmitter {
         // Let go of by disconnect() (closeSockets), its close may come once a connect() made after it
         // holds another connection (disconnect() not awaited): that one is not dropped, and no
         // reconnect is scheduled for it.
-        if (this.disconnects === disconnects) this.handleTcpClosed();
+        if (this.disconnects === disconnects) {
+          this.handleTcpClosed();
+        }
       });
 
       socket.on("data", (chunk: Buffer) => {
@@ -253,11 +273,18 @@ export class WingMeterClient extends EventEmitter {
       this.pendingUdpSocket = socket;
       let settled = false;
       const settle = (err?: Error): void => {
-        if (settled) return;
+        if (settled) {
+          return;
+        }
         settled = true;
-        if (this.pendingUdpSocket === socket) this.pendingUdpSocket = null;
-        if (err) reject(err);
-        else resolve();
+        if (this.pendingUdpSocket === socket) {
+          this.pendingUdpSocket = null;
+        }
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
       };
 
       socket.on("error", (err) => {
@@ -357,7 +384,9 @@ export class WingMeterClient extends EventEmitter {
     this.reportId = crypto.randomInt(0, 2 ** 32);
     this.writeSubscription();
     // Without a connection there is nothing to keep alive: the next connection subscribes again.
-    if (this.tcpSocket) this.startKeepalive();
+    if (this.tcpSocket) {
+      this.startKeepalive();
+    }
   }
 
   /**
@@ -372,9 +401,13 @@ export class WingMeterClient extends EventEmitter {
     const next = flattenRequests(extra)
       .filter((group) => {
         const key = meterGroupKey(group);
-        if (base.has(key) || seen.has(key)) return false;
+        if (base.has(key) || seen.has(key)) {
+          return false;
+        }
         // A group whose size is unknown would shift every word after it: wait for setIoSizes().
-        if (meterGroupWordCount(group, this.ioSizes) === null) return false;
+        if (meterGroupWordCount(group, this.ioSizes) === null) {
+          return false;
+        }
         seen.add(key);
         return true;
       })

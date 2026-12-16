@@ -55,7 +55,9 @@ export class ToolVisibilityController {
   private async doLoad(): Promise<void> {
     const catalogues: PluginToolCatalogue[] = [];
     for (const plugin of this.plugins) {
-      if (!plugin.getToolCatalogue) continue;
+      if (!plugin.getToolCatalogue) {
+        continue;
+      }
       try {
         catalogues.push(await plugin.getToolCatalogue());
       } catch (err) {
@@ -80,8 +82,12 @@ export class ToolVisibilityController {
     const unknown = new Set<string>();
     for (const catalogue of this.catalogues) {
       const resolved = resolveEnabledTools(this.visibility, catalogue);
-      for (const name of resolved.hiddenTools) hidden.add(name);
-      for (const id of resolved.unknown) unknown.add(id);
+      for (const name of resolved.hiddenTools) {
+        hidden.add(name);
+      }
+      for (const id of resolved.unknown) {
+        unknown.add(id);
+      }
     }
     this.hidden = hidden;
     this.unknown = [...unknown];
@@ -118,7 +124,9 @@ export class ToolVisibilityController {
    * `initialize` contradicting `tools/list` with no way for a model to notice on its own.
    */
   instructionsAddendum(): string | undefined {
-    if (this.hidden.size === 0) return undefined;
+    if (this.hidden.size === 0) {
+      return undefined;
+    }
     return (
       "Some tool families are disabled on this server. `tools/list` is authoritative — treat any " +
       "family named above that does not appear in it as unavailable."
@@ -155,7 +163,9 @@ export class ToolVisibilityController {
     let affected = 0;
     for (const listener of [...this.listeners]) {
       try {
-        if (listener()) affected += 1;
+        if (listener()) {
+          affected += 1;
+        }
       } catch (err) {
         console.warn("A tool-visibility listener failed:", err);
       }

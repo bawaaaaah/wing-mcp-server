@@ -294,7 +294,9 @@ describe("Patch tab: presets by name", () => {
 
   it("finds a preset of its own only", () => {
     const presets: Record<string, unknown> = { Hall: MAP };
-    for (const name of ["toString", "constructor", "hasOwnProperty", "__proto__", "valueOf"]) expect(ownPreset(presets, name), name).to.equal(undefined);
+    for (const name of ["toString", "constructor", "hasOwnProperty", "__proto__", "valueOf"]) {
+      expect(ownPreset(presets, name), name).to.equal(undefined);
+    }
     expect(ownPreset(presets, "Hall")).to.equal(MAP);
     expect(ownPreset({ toString: MAP } as Record<string, unknown>, "toString")).to.equal(MAP);
     // What Save as preset sends for a new "toString": expect none, not a function.

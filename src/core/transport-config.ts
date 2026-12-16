@@ -43,19 +43,29 @@ export class NoTransportEnabledError extends Error {
  */
 function envFlag(name: string): boolean | undefined {
   const raw = process.env[name];
-  if (raw === undefined || raw === "") return undefined;
+  if (raw === undefined || raw === "") {
+    return undefined;
+  }
   const normalized = raw.trim().toLowerCase();
-  if (normalized === "1" || normalized === "true" || normalized === "yes") return true;
-  if (normalized === "0" || normalized === "false" || normalized === "no") return false;
+  if (normalized === "1" || normalized === "true" || normalized === "yes") {
+    return true;
+  }
+  if (normalized === "0" || normalized === "false" || normalized === "no") {
+    return false;
+  }
   console.error("Ignoring " + name + "=" + raw + ": expected one of 1/true/yes/0/false/no.");
   return undefined;
 }
 
 function persistedTransports(configStore: ConfigStore): TransportConfig | undefined {
   const persisted = configStore.getServerTransports();
-  if (persisted === undefined) return undefined;
+  if (persisted === undefined) {
+    return undefined;
+  }
   const parsed = TransportConfigSchema.safeParse(persisted);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    return parsed.data;
+  }
   console.error("Ignoring the persisted server.transports block, which failed validation:", parsed.error.message);
   return undefined;
 }
@@ -91,13 +101,19 @@ export function resolveTransportConfig(configStore: ConfigStore): ResolvedTransp
 /** One line for the startup banner, so which transports are live is never a guess. */
 export function describeTransportConfig(transports: ResolvedTransports): string {
   const active: string[] = [];
-  if (transports.http) active.push("HTTP (/mcp)");
-  if (transports.stdio) active.push("stdio");
+  if (transports.http) {
+    active.push("HTTP (/mcp)");
+  }
+  if (transports.stdio) {
+    active.push("stdio");
+  }
   return active.length > 0 ? active.join(" + ") : "none";
 }
 
 export function assertAtLeastOneTransport(transports: ResolvedTransports): void {
-  if (transports.http || transports.stdio) return;
+  if (transports.http || transports.stdio) {
+    return;
+  }
   throw new NoTransportEnabledError(
     "every MCP transport is disabled, so this server would answer nothing. Drop --no-http (or set " +
       "MCP_HTTP_ENABLED=1) to serve the dashboard and /mcp, or add --stdio (MCP_STDIO_ENABLED=1) " +

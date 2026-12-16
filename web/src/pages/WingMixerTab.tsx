@@ -173,9 +173,13 @@ function useGroupMutes(state: WingMixerState | undefined): MutedBy {
       const add = (groups: Record<string, WingGroupMember[]>, list: { index: number; name: string; muted: boolean }[], kind: string) => {
         for (const [n, groupMembers] of Object.entries(groups)) {
           const group = list.find((g) => g.index === Number(n));
-          if (!group?.muted) continue;
+          if (!group?.muted) {
+            continue;
+          }
           const label = `${kind} ${group.index}${group.name ? ` (${group.name})` : ""}`;
-          for (const m of groupMembers) byStrip.set(`${m.type}:${m.index}`, [...(byStrip.get(`${m.type}:${m.index}`) ?? []), label]);
+          for (const m of groupMembers) {
+            byStrip.set(`${m.type}:${m.index}`, [...(byStrip.get(`${m.type}:${m.index}`) ?? []), label]);
+          }
         }
       };
       add(members.data.mutegroups, state.mutegroups, "mute group");
@@ -467,7 +471,9 @@ function ChannelRow({
 function renameOrRollBack(write: Promise<WingAck>, rollBack: () => void): Promise<WingAck> {
   return write.then(
     (ack) => {
-      if (!ack.ok) rollBack();
+      if (!ack.ok) {
+        rollBack();
+      }
       return ack;
     },
     (err: unknown) => {
@@ -626,7 +632,9 @@ const MEMBER_SHORT = { channel: "Ch", aux: "Aux", bus: "Bus", main: "Main", mtx:
 
 /** A DCA's or mute group's members, as chips in each strip's colour; "No members" when empty. */
 function GroupMemberList({ members, state }: { members: WingGroupMember[]; state: WingMixerState }) {
-  if (members.length === 0) return <span className="group-members group-members--empty">No members</span>;
+  if (members.length === 0) {
+    return <span className="group-members group-members--empty">No members</span>;
+  }
   return (
     <span className="group-members">
       {members.map((m) => {
@@ -760,10 +768,14 @@ function RoutingSection({
   // for a channel/aux source — a bus source's own "bus"/"mtx" fields are main-shaped instead (see
   // applyMainShapedLocal) — so this guard effectively only ever fires for those two sources.
   function applyBusMtxLocal(kind: "bus" | "mtx", idx: number, patch: Partial<WingBusMtxSendState>) {
-    if (shownSource.current !== sourceKey) return;
+    if (shownSource.current !== sourceKey) {
+      return;
+    }
     setOverrides((prev) => {
       const base = (prev ?? sendsQuery.data) as WingChannelSends | undefined;
-      if (!base || !("bus" in base)) return prev;
+      if (!base || !("bus" in base)) {
+        return prev;
+      }
       if (kind === "bus") {
         return { ...base, bus: base.bus.map((s) => (s.index === idx ? { ...s, ...patch } : s)) };
       }
@@ -772,10 +784,14 @@ function RoutingSection({
   }
 
   function applyMainLocal(idx: number, patch: Partial<WingMainSendState>) {
-    if (shownSource.current !== sourceKey) return;
+    if (shownSource.current !== sourceKey) {
+      return;
+    }
     setOverrides((prev) => {
       const base = (prev ?? sendsQuery.data) as RoutingSends | undefined;
-      if (!base || !("main" in base)) return prev;
+      if (!base || !("main" in base)) {
+        return prev;
+      }
       return { ...base, main: base.main.map((s: WingMainSendState) => (s.index === idx ? { ...s, ...patch } : s)) };
     });
   }
@@ -787,10 +803,14 @@ function RoutingSection({
   // via MainRoutingGroup instead of BusMtxRoutingGroup, and this setter (not applyBusMtxLocal)
   // updates its local overrides.
   function applyMainShapedLocal(field: "bus" | "mtx", idx: number, patch: Partial<WingMainSendState>) {
-    if (shownSource.current !== sourceKey) return;
+    if (shownSource.current !== sourceKey) {
+      return;
+    }
     setOverrides((prev) => {
       const base = (prev ?? sendsQuery.data) as RoutingSends | undefined;
-      if (!base || !(field in base)) return prev;
+      if (!base || !(field in base)) {
+        return prev;
+      }
       const apply = (list: WingMainSendState[]) => list.map((s) => (s.index === idx ? { ...s, ...patch } : s));
       if (field === "bus") {
         return { ...(base as WingBusSends), bus: apply((base as WingBusSends).bus) };
@@ -1360,8 +1380,12 @@ function isBidirectionalDynModel(mdl: string | number | undefined): boolean {
  * the "input-gain" case needs different UI here (the "New threshold" field becomes "New drive amount").
  */
 function resolveCompressionControlKind(paramKeys: readonly string[]): "threshold" | "input-gain" | null {
-  if (["thr", "cthr", "1-thr"].some((k) => paramKeys.includes(k))) return "threshold";
-  if (["peak", "gr", "comp", "in", "ingain"].some((k) => paramKeys.includes(k))) return "input-gain";
+  if (["thr", "cthr", "1-thr"].some((k) => paramKeys.includes(k))) {
+    return "threshold";
+  }
+  if (["peak", "gr", "comp", "in", "ingain"].some((k) => paramKeys.includes(k))) {
+    return "input-gain";
+  }
   return null;
 }
 
@@ -1375,7 +1399,9 @@ function resolveCompressionControlKind(paramKeys: readonly string[]): "threshold
  */
 function parseNumberField(text: string): number | undefined {
   const t = text.trim();
-  if (t === "") return undefined;
+  if (t === "") {
+    return undefined;
+  }
   const n = Number(t);
   return Number.isFinite(n) ? n : undefined;
 }
@@ -1395,7 +1421,9 @@ const DEFAULT_GAIN_REDUCTION_FULL_SCALE_DB = 20;
  * is ever turned down.
  */
 function gainReductionScaleCorrection(mdl: string | number | undefined, range: string | number | undefined): number {
-  if (mdl === undefined || String(mdl).toUpperCase() !== "GATE") return 1;
+  if (mdl === undefined || String(mdl).toUpperCase() !== "GATE") {
+    return 1;
+  }
   const rangeDb = Number(range);
   return (Number.isFinite(rangeDb) ? rangeDb : 60) / DEFAULT_GAIN_REDUCTION_FULL_SCALE_DB;
 }
@@ -1466,7 +1494,9 @@ function DynamicsLiveCard({
           setPeakGainDb(gain);
         }
       }
-      if (Number.isFinite(key)) setKeyDb(key);
+      if (Number.isFinite(key)) {
+        setKeyDb(key);
+      }
     }
   });
 
@@ -1786,10 +1816,14 @@ function GroupsCard({
       { kind, index, group, groupIndex, on },
       {
         onSuccess: (result) => {
-          if (requestId === latestRequestRef.current) setOverrides(result);
+          if (requestId === latestRequestRef.current) {
+            setOverrides(result);
+          }
         },
         onError: () => {
-          if (requestId === latestRequestRef.current) setOverrides(null);
+          if (requestId === latestRequestRef.current) {
+            setOverrides(null);
+          }
         },
       },
     );
@@ -1952,7 +1986,9 @@ function InsertCard({ kind, index, slot }: { kind: "channel" | "aux" | StripType
                   onBlur={() => {
                     if (localMix !== null) {
                       const parsed = Number(localMix);
-                      if (Number.isFinite(parsed)) setInsert.mutate({ kind, index, slot, w: parsed });
+                      if (Number.isFinite(parsed)) {
+                        setInsert.mutate({ kind, index, slot, w: parsed });
+                      }
                     }
                     setLocalMix(null);
                   }}
@@ -2022,7 +2058,9 @@ function DelayCard({ kind, index }: { kind: "channel" | "aux" | "bus" | "main" |
               onBlur={() => {
                 if (localValue !== null) {
                   const parsed = Number(localValue);
-                  if (Number.isFinite(parsed)) setDelay.mutate({ kind, index, value: parsed });
+                  if (Number.isFinite(parsed)) {
+                    setDelay.mutate({ kind, index, value: parsed });
+                  }
                 }
                 setLocalValue(null);
               }}
@@ -2092,7 +2130,9 @@ function MatrixDirectInputCard({ index }: { index: number }) {
               onBlur={() => {
                 if (localLevel !== null) {
                   const parsed = Number(localLevel);
-                  if (Number.isFinite(parsed)) setDirect.mutate({ index, levelDb: parsed });
+                  if (Number.isFinite(parsed)) {
+                    setDirect.mutate({ index, levelDb: parsed });
+                  }
                 }
                 setLocalLevel(null);
               }}
@@ -2207,14 +2247,20 @@ function groupOptionLabel(group: string): string {
 
 /** How many physical/tap items exist in `group`, or null if genuinely unknown (falls back to the field's own describe() range). */
 function groupItemCount(group: string, ioGroups: WingIoGroup[] | undefined): number | null {
-  if (group === "OFF") return null;
+  if (group === "OFF") {
+    return null;
+  }
   const internal = INTERNAL_GROUP_COUNT[group];
-  if (internal !== undefined) return internal;
+  if (internal !== undefined) {
+    return internal;
+  }
   return ioGroups?.find((g) => g.group === group)?.count ?? null;
 }
 
 function describeSource(group: string, index: number): string {
-  if (group === "OFF") return "nothing (disabled)";
+  if (group === "OFF") {
+    return "nothing (disabled)";
+  }
   const hint = GROUP_HINTS[group];
   return hint ? `${group} ${index} (${hint})` : `${group} ${index}`;
 }
@@ -2384,7 +2430,9 @@ function SourceMappingCard({
     setOverrides((prev) => ({ ...prev, ...assignments }));
     setWriteError(undefined);
     void writeOutcome(write).then((error) => {
-      if (error === undefined) return;
+      if (error === undefined) {
+        return;
+      }
       setWriteError(error);
       setOverrides((prev) => Object.fromEntries(Object.entries(prev).filter(([key, value]) => assignments[key] !== value)));
       onRefetch();
@@ -2505,9 +2553,15 @@ export function IoPhysicalPropertiesPanel({
   const query = useIoIn(effectiveGroup, index);
   const basePath = `/io/${direction}/${effectiveGroup}/${index}`;
 
-  if (groupsQuery.isLoading) return <p>Loading I/O groups...</p>;
-  if (groupsQuery.isError) return <p className="error">{(groupsQuery.error as Error).message}</p>;
-  if (!groups || groups.length === 0) return <p>No input groups reported by the console.</p>;
+  if (groupsQuery.isLoading) {
+    return <p>Loading I/O groups...</p>;
+  }
+  if (groupsQuery.isError) {
+    return <p className="error">{(groupsQuery.error as Error).message}</p>;
+  }
+  if (!groups || groups.length === 0) {
+    return <p>No input groups reported by the console.</p>;
+  }
 
   return (
     <div className="mixer-stage-groups">
@@ -2574,8 +2628,12 @@ function PhysicalInputMeterAndGain({ group, index }: { group: string; index: num
     }
   });
 
-  if (routedQuery.isLoading) return <p>Looking up which channel/aux uses this input...</p>;
-  if (routedQuery.isError) return <p className="error">{(routedQuery.error as Error).message}</p>;
+  if (routedQuery.isLoading) {
+    return <p>Looking up which channel/aux uses this input...</p>;
+  }
+  if (routedQuery.isError) {
+    return <p className="error">{(routedQuery.error as Error).message}</p>;
+  }
   if (!active) {
     return <p>This input isn't currently routed to any channel or aux — assign it under "Channel/Aux Input Mapping" first to see its level and use Auto Gain.</p>;
   }
@@ -2629,9 +2687,15 @@ function IoOutputPatchPanel() {
   const query = useIoOut(effectiveGroup, index);
   const basePath = `/io/out/${effectiveGroup}/${index}`;
 
-  if (groupsQuery.isLoading) return <p>Loading I/O groups...</p>;
-  if (groupsQuery.isError) return <p className="error">{(groupsQuery.error as Error).message}</p>;
-  if (!groups || groups.length === 0) return <p>No output groups reported by the console.</p>;
+  if (groupsQuery.isLoading) {
+    return <p>Loading I/O groups...</p>;
+  }
+  if (groupsQuery.isError) {
+    return <p className="error">{(groupsQuery.error as Error).message}</p>;
+  }
+  if (!groups || groups.length === 0) {
+    return <p>No output groups reported by the console.</p>;
+  }
 
   return (
     <div className="mixer-stage-groups">
@@ -2829,7 +2893,9 @@ function FadeSection({ mixerState, channels }: { mixerState: WingMixerState | un
 
   function armFadeTimer(durationMs: number) {
     setIsFading(true);
-    if (fadeTimeoutRef.current !== undefined) window.clearTimeout(fadeTimeoutRef.current);
+    if (fadeTimeoutRef.current !== undefined) {
+      window.clearTimeout(fadeTimeoutRef.current);
+    }
     fadeTimeoutRef.current = window.setTimeout(() => {
       fadingPathRef.current = undefined;
       setIsFading(false);
@@ -2845,8 +2911,11 @@ function FadeSection({ mixerState, channels }: { mixerState: WingMixerState | un
       easing,
     };
     if (value !== undefined && Number.isFinite(value)) {
-      if (mode === "absolute") body.to = value;
-      else body.deltaDb = value;
+      if (mode === "absolute") {
+        body.to = value;
+      } else {
+        body.deltaDb = value;
+      }
     }
     fade.mutate(body, {
       onSuccess: (result) => {
@@ -2857,7 +2926,9 @@ function FadeSection({ mixerState, channels }: { mixerState: WingMixerState | un
   }
 
   function stop() {
-    if (fadeTimeoutRef.current !== undefined) window.clearTimeout(fadeTimeoutRef.current);
+    if (fadeTimeoutRef.current !== undefined) {
+      window.clearTimeout(fadeTimeoutRef.current);
+    }
     setIsFading(false);
     // The fader that is fading, not the one selected since (the type or number may have changed).
     cancelFade.mutate(fadingPathRef.current ?? path);

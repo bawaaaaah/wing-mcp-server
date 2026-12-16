@@ -137,13 +137,19 @@ describe("WingMeterClient disconnect() during a connect", () => {
       accepted: () => accepted,
       open: () => sockets.size,
       dropAll: () => {
-        for (const socket of sockets) socket.destroy();
+        for (const socket of sockets) {
+          socket.destroy();
+        }
       },
       resetAll: () => {
-        for (const socket of sockets) socket.resetAndDestroy();
+        for (const socket of sockets) {
+          socket.resetAndDestroy();
+        }
       },
       close: async () => {
-        for (const socket of sockets) socket.destroy();
+        for (const socket of sockets) {
+          socket.destroy();
+        }
         await new Promise<void>((resolve) => server.close(() => resolve()));
       },
     };
@@ -168,7 +174,9 @@ describe("WingMeterClient disconnect() during a connect", () => {
   /** A UDP port free right now (bound, then released). */
   async function freeUdpPort(): Promise<number> {
     const socket = await bindUdp(0);
-    if (socket instanceof Error) throw socket;
+    if (socket instanceof Error) {
+      throw socket;
+    }
     const { port } = socket.address();
     await closeUdp(socket);
     return port;
@@ -177,7 +185,9 @@ describe("WingMeterClient disconnect() during a connect", () => {
   /** Whether `port` can be bound now (released by whoever held it). */
   async function udpPortFree(port: number): Promise<boolean> {
     const socket = await bindUdp(port);
-    if (socket instanceof Error) return false;
+    if (socket instanceof Error) {
+      return false;
+    }
     await closeUdp(socket);
     return true;
   }
@@ -294,7 +304,9 @@ describe("WingMeterClient disconnect() during a connect", () => {
         // Lands 50 ms later; as Node does for a socket closed while its address was looked up, a socket
         // closed meanwhile is not bound.
         setTimeout(() => {
-          if (!closed) realBind.apply(this, args);
+          if (!closed) {
+            realBind.apply(this, args);
+          }
         }, 50);
         return this;
       },
@@ -353,7 +365,9 @@ describe("WingMeterClient disconnect() during a connect", () => {
   it("a connect whose UDP listen port cannot be bound rejects with the bind's error, which is not emitted as well; the socket is closed", async () => {
     const server = await acceptingServer();
     const holder = await bindUdp(0);
-    if (holder instanceof Error) throw holder;
+    if (holder instanceof Error) {
+      throw holder;
+    }
     const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort: server.port, udpListenPort: holder.address().port });
     const errors: unknown[] = [];
     meter.on("error", (err: unknown) => errors.push(err));
@@ -410,7 +424,9 @@ describe("WingMeterClient disconnect() during a connect", () => {
     meter.on("error", (err: unknown) => errors.push(err));
     let before = -1;
     meter.on("status", (status: string) => {
-      if (status === "reconnecting" && before < 0) before = errors.length;
+      if (status === "reconnecting" && before < 0) {
+        before = errors.length;
+      }
     });
     try {
       await meter.connect();
@@ -464,7 +480,9 @@ describe("WingMeterClient disconnect() during a connect", () => {
     const simulator = new WingMeterSimulator({ keepaliveTimeoutMs: 2000, meterIntervalMs: 25 });
     const { tcpPort } = await simulator.start();
     const holder = await bindUdp(0);
-    if (holder instanceof Error) throw holder;
+    if (holder instanceof Error) {
+      throw holder;
+    }
     const meter = new WingMeterClient({ host: "127.0.0.1", tcpPort, udpListenPort: holder.address().port, keepaliveIntervalMs: 200 });
     meter.on("error", () => undefined);
     const statuses: string[] = [];
@@ -678,7 +696,9 @@ describe("WingMeterClient disconnect() during a connect", () => {
       const disconnects = [meter.disconnect()];
       connects.push(meter.connect());
       disconnects.push(meter.disconnect());
-      for (const connect of connects) expect(await outcome(connect)).to.equal("resolved");
+      for (const connect of connects) {
+        expect(await outcome(connect)).to.equal("resolved");
+      }
       await Promise.all(disconnects);
       await sleep(150);
       expect(statuses).to.deep.equal([]);
@@ -718,7 +738,9 @@ describe("WingPlugin's meter stream when its first meter connect fails", functio
     const bus = new EventBus();
     let meters = 0;
     const unsubscribe = bus.subscribe((event) => {
-      if (event.type === "meters") meters++;
+      if (event.type === "meters") {
+        meters++;
+      }
     });
     const plugin = new WingPlugin({ get: () => disk, set: async (config: unknown) => void (disk = config) }, bus);
     const consoleError = console.error;

@@ -38,7 +38,9 @@ export function OAuthClientsCard(): JSX.Element {
       confirmLabel: "Revoke",
       danger: true,
     });
-    if (ok) revoke.mutate(client.clientId);
+    if (ok) {
+      revoke.mutate(client.clientId);
+    }
   }
 
   return (

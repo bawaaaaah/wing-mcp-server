@@ -36,7 +36,9 @@ export function RtaSpectrum({ frameRef, signal, min = -80, max = 0 }: RtaSpectru
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
+    if (!canvas || !ctx) {
+      return;
+    }
 
     let width = 0;
     let height = 0;
@@ -51,12 +53,16 @@ export function RtaSpectrum({ frameRef, signal, min = -80, max = 0 }: RtaSpectru
 
     const draw = (): void => {
       const frame = frameRef.current;
-      if (!frame) return;
+      if (!frame) {
+        return;
+      }
       const bands = frame.bandsDb;
       const now = performance.now();
       const fall = lastDraw ? ((now - lastDraw) / 1000) * PEAK_FALL_DB_PER_S : 0;
       lastDraw = now;
-      if (peaks.length !== bands.length) peaks = Array.from({ length: bands.length }, () => min);
+      if (peaks.length !== bands.length) {
+        peaks = Array.from({ length: bands.length }, () => min);
+      }
 
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = gridColor;
@@ -67,7 +73,9 @@ export function RtaSpectrum({ frameRef, signal, min = -80, max = 0 }: RtaSpectru
         ctx.fillRect(LABEL_GUTTER, y, width - LABEL_GUTTER, 1);
       }
       ctx.fillStyle = labelColor;
-      for (let db = max - GRID_STEP_DB; db > min; db -= GRID_STEP_DB) ctx.fillText(String(db), 2, yOf(db));
+      for (let db = max - GRID_STEP_DB; db > min; db -= GRID_STEP_DB) {
+        ctx.fillText(String(db), 2, yOf(db));
+      }
 
       const plotWidth = width - LABEL_GUTTER;
       const gap = 1;
@@ -87,7 +95,9 @@ export function RtaSpectrum({ frameRef, signal, min = -80, max = 0 }: RtaSpectru
       ctx.globalAlpha = 1;
       ctx.beginPath();
       for (const [i, peak] of peaks.entries()) {
-        if (peak <= min) continue;
+        if (peak <= min) {
+          continue;
+        }
         ctx.rect(LABEL_GUTTER + i * (barWidth + gap), yOf(peak) - 1, barWidth, 2);
       }
       ctx.fill();

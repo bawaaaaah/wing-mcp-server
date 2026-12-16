@@ -18,7 +18,9 @@ describe("mocha's settings", () => {
     const slashes = (file: string) => file.split(path.sep).join("/");
     expect(rc.require).to.deep.equal([slashes(path.join(root, "test/setup/no-unhandled-errors.ts")), slashes(path.join(root, "test/setup/machine-identity.ts"))]);
     expect(rc["node-option"]).to.include("import=tsx");
-    for (const file of rc.require ?? []) expect(path.isAbsolute(file) && fs.existsSync(file), file).to.equal(true);
+    for (const file of rc.require ?? []) {
+      expect(path.isAbsolute(file) && fs.existsSync(file), file).to.equal(true);
+    }
     // Said once: the script does not repeat them.
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
     expect(pkg.scripts.test).to.not.match(/--require|--import/);

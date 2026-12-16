@@ -26,9 +26,13 @@ export function pageTitle(pathname: string, search = ""): string {
     const tab = wingTabFromAddress(new URLSearchParams(search).get("tab")) ?? DEFAULT_WING_TAB;
     return `${WING_TAB_LABELS[tab]} · Wing · Wing MCP`;
   }
-  if (page) return `${page} · Wing MCP`;
+  if (page) {
+    return `${page} · Wing MCP`;
+  }
   // /wing/sync: the tab written as a path, on its way to /wing?tab=sync (App's WingTabRedirect).
-  if (/^\/wing\/[^/]+$/u.test(path)) return "Wing · Wing MCP";
+  if (/^\/wing\/[^/]+$/u.test(path)) {
+    return "Wing · Wing MCP";
+  }
   return "Page not found · Wing MCP";
 }
 
@@ -55,7 +59,9 @@ function useRouteAnnouncement() {
       first.current = false;
       return;
     }
-    if (navigationType.current === NavigationType.Replace) return;
+    if (navigationType.current === NavigationType.Replace) {
+      return;
+    }
     window.scrollTo(0, 0);
     mainRef.current?.focus({ preventScroll: true });
   }, [pathname]);
@@ -132,7 +138,9 @@ function ConnectionPill(): JSX.Element {
 
 /** Shown while show mode is on: MCP clients' audible writes then need the operator's confirmation. */
 function ShowModeBadge(): JSX.Element | null {
-  if (!useShowMode()) return null;
+  if (!useShowMode()) {
+    return null;
+  }
   return (
     <Link
       to="/wing?tab=config"
@@ -158,7 +166,9 @@ function SignOutButton(): JSX.Element {
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function onSignOut(): Promise<void> {
-    if (busy.current) return;
+    if (busy.current) {
+      return;
+    }
     busy.current = true;
     setError(null);
     try {
@@ -204,7 +214,9 @@ function useHeaderHeightVar() {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const header = ref.current;
-    if (!header) return;
+    if (!header) {
+      return;
+    }
     const root = document.documentElement;
     const observer = new ResizeObserver(() => root.style.setProperty("--header-height", `${header.offsetHeight}px`));
     observer.observe(header);

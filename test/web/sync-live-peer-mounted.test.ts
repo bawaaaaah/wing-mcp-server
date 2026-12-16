@@ -27,7 +27,9 @@ async function overviewOf(config: WingSyncConfig): Promise<{ config: WingSyncCon
 /** Says yes to the "Turn live sync on?" question when it is open. */
 async function acceptTurnOn(p: Page): Promise<void> {
   const yes = p.byText("Turn live sync on").find((e) => e.tagName === "BUTTON");
-  if (yes) await p.click(yes, 40);
+  if (yes) {
+    await p.click(yes, 40);
+  }
 }
 
 describe("Sync tab (mounted): Live sync and a new Console B", function () {
@@ -67,7 +69,9 @@ describe("Sync tab (mounted): Live sync and a new Console B", function () {
           current = { ...current, ...rest } as WingSyncConfig;
           return { config: current };
         }
-        if (path.includes("/sync")) return { ...overview, config: current };
+        if (path.includes("/sync")) {
+          return { ...overview, config: current };
+        }
         return undefined;
       },
     });
@@ -108,7 +112,9 @@ describe("Sync tab (mounted): Live sync and a new Console B", function () {
           current = { ...current, ...body } as WingSyncConfig;
           return { config: current };
         }
-        if (path.includes("/sync")) return { ...overview, config: current };
+        if (path.includes("/sync")) {
+          return { ...overview, config: current };
+        }
         return undefined;
       },
     });

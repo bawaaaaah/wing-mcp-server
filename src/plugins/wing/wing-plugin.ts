@@ -58,7 +58,9 @@ export function besideConfig(name: string): string {
  */
 export function dataDir(envName: string, name: string): string {
   const override = getEnvString(envName, "");
-  if (override) return override;
+  if (override) {
+    return override;
+  }
   const dir = besideConfig(name);
   const legacy = nodePath.join("data", name);
   if (nodePath.resolve(dir) !== nodePath.resolve(legacy) && hasFiles(legacy) && !hasFiles(dir)) {
@@ -107,8 +109,12 @@ function patchedConfig(current: WingConfig | null, patch: WingConfigPatch): { co
  * between, or when it does not parse (refused by the parse in the queue).
  */
 function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, current: WingConfig | null): unknown {
-  if (arrivedOver === null || current === null || current === arrivedOver) return body;
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return body;
+  if (arrivedOver === null || current === null || current === arrivedOver) {
+    return body;
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return body;
+  }
   let parsed: WingConfig;
   try {
     parsed = parseWingConfig(body);
@@ -121,8 +127,11 @@ function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, cu
   const now = current as unknown as Record<string, unknown>;
   for (const key of Object.keys(fields)) {
     if (isDeepStrictEqual(sent[key], before[key])) {
-      if (Object.hasOwn(now, key)) fields[key] = now[key];
-      else delete fields[key];
+      if (Object.hasOwn(now, key)) {
+        fields[key] = now[key];
+      } else {
+        delete fields[key];
+      }
     } else if (key === "sync" && parsed.sync && arrivedOver.sync && current.sync) {
       const was = arrivedOver.sync;
       const changed = Object.entries(parsed.sync).filter(([name, value]) => !isDeepStrictEqual(value, was[name as keyof WingSyncConfig]));
@@ -155,9 +164,15 @@ export const MAX_PRESET_NAME_LENGTH = 60;
  * stored before the rule is kept, and can be deleted (presetNameRefusal).
  */
 export function presetNameProblem(name: string): string | null {
-  if (name.trim() === "") return "a preset's name may not be blank.";
-  if (name !== name.trim()) return `a preset's name may not start or end with whitespace ("${name.trim()}", not "${name}").`;
-  if (name.length > MAX_PRESET_NAME_LENGTH) return `a preset's name is at most ${MAX_PRESET_NAME_LENGTH} characters (this one has ${name.length}).`;
+  if (name.trim() === "") {
+    return "a preset's name may not be blank.";
+  }
+  if (name !== name.trim()) {
+    return `a preset's name may not start or end with whitespace ("${name.trim()}", not "${name}").`;
+  }
+  if (name.length > MAX_PRESET_NAME_LENGTH) {
+    return `a preset's name is at most ${MAX_PRESET_NAME_LENGTH} characters (this one has ${name.length}).`;
+  }
   return null;
 }
 
@@ -178,18 +193,26 @@ export function presetNameProblem(name: string): string | null {
  *   a stored " A ").
  */
 function presetNameRefusal(name: string, map: unknown, stored: Readonly<Record<string, unknown>> | undefined, names: readonly string[]): string | null {
-  if (name === "__proto__") return "a preset may not be named __proto__.";
+  if (name === "__proto__") {
+    return "a preset may not be named __proto__.";
+  }
   const storedKey = stored !== undefined && Object.hasOwn(stored, name) ? boxMapKey(stored[name], "none") : null;
-  if (storedKey !== null && storedKey === boxMapKey(map, "none")) return null;
+  if (storedKey !== null && storedKey === boxMapKey(map, "none")) {
+    return null;
+  }
   const problem = presetNameProblem(name);
-  if (problem !== null) return problem;
+  if (problem !== null) {
+    return problem;
+  }
   const twin = names.find((other) => other !== name && other.trim() === name);
   return twin === undefined ? null : `a preset's name may not read as another's: "${name}" and "${twin}" (delete or rename that one first).`;
 }
 
 /** presetNameRefusal for each preset of `presets` (as sent or as it will be saved) over `stored`: the refusals, "boxPresets: ..." each. */
 function presetNamesRefused(presets: unknown, stored: Readonly<Record<string, unknown>> | undefined): string[] {
-  if (!isPlainObject(presets)) return [];
+  if (!isPlainObject(presets)) {
+    return [];
+  }
   const names = Object.keys(presets);
   return names.flatMap((name) => {
     const refusal = presetNameRefusal(name, presets[name], stored, names);
@@ -216,10 +239,16 @@ const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(v
  * the parse would drop it without a word.
  */
 function boxMapValue(value: unknown, name: string): WingBoxMap {
-  if (!isPlainObject(value)) throw new WingValueError(`${name}: a box map (an object by console group) or null is expected.`);
-  if (Object.hasOwn(value, "__proto__")) throw new WingValueError(`${name}: a console group may not be named __proto__.`);
+  if (!isPlainObject(value)) {
+    throw new WingValueError(`${name}: a box map (an object by console group) or null is expected.`);
+  }
+  if (Object.hasOwn(value, "__proto__")) {
+    throw new WingValueError(`${name}: a console group may not be named __proto__.`);
+  }
   const parsed = WingBoxMapInputSchema.safeParse(value);
-  if (!parsed.success) throw new WingValueError(formatZodIssues(parsed.error.issues, name));
+  if (!parsed.success) {
+    throw new WingValueError(formatZodIssues(parsed.error.issues, name));
+  }
   return normalizeBoxMap(parsed.data);
 }
 
@@ -237,7 +266,9 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
   if (key === "boxPresets" && deeper.length === 1) {
     const preset = deeper[0] as string;
     // Stored in a plain object (the config, then its JSON): __proto__ would be its prototype, not a preset.
-    if (preset === "__proto__") throw new WingValueError("boxPresets: a preset may not be named __proto__.");
+    if (preset === "__proto__") {
+      throw new WingValueError("boxPresets: a preset may not be named __proto__.");
+    }
     // Its name is checked over the presets in force (presetNameRefusal, in patchConfig's build): one
     // stored before the rule (a name " " included, which the stored schema allows) can still be
     // deleted, or saved as it is, by its name.
@@ -252,7 +283,9 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
     throw new WingValueError(`${name}: a string, a number, a boolean or null (back to the default) is expected.`);
   }
   // null is the schema's default: a setting the schema requires (host) has none to go back to.
-  if (value === null && configRequiredSettings().has(key)) throw new WingValueError(`${name} has no default: give it a value.`);
+  if (value === null && configRequiredSettings().has(key)) {
+    throw new WingValueError(`${name} has no default: give it a value.`);
+  }
   return { kind: "leaf", key };
 }
 
@@ -262,22 +295,30 @@ function patchTarget(edit: ConfigLeafEdit): PatchTarget {
  * Absent (null) as `absent`; anything that is no box map as null: it equals no stored map.
  */
 function boxMapKey(map: unknown, absent: string | null): string | null {
-  if (map === null || map === undefined) return absent;
+  if (map === null || map === undefined) {
+    return absent;
+  }
   const parsed = WingBoxMapSchema.safeParse(map);
   return parsed.success ? stableStringify(normalizeBoxMap(parsed.data)) : null;
 }
 
 /** What `target` holds in `fields` (null: absent). */
 function targetValue(fields: Record<string, unknown>, target: PatchTarget): unknown {
-  if (target.kind === "leaf") return fields[target.key] ?? null;
-  if (target.kind === "boxMap") return fields.boxMap ?? null;
+  if (target.kind === "leaf") {
+    return fields[target.key] ?? null;
+  }
+  if (target.kind === "boxMap") {
+    return fields.boxMap ?? null;
+  }
   const presets = fields.boxPresets;
   return isPlainObject(presets) && Object.hasOwn(presets, target.name) ? presets[target.name] : null;
 }
 
 /** Whether `a` and `b` are the same value of `target` (`a` as stored). */
 function sameTargetValue(target: PatchTarget, a: unknown, b: unknown): boolean {
-  if (target.kind === "leaf") return sameSettingValue(a, b);
+  if (target.kind === "leaf") {
+    return sameSettingValue(a, b);
+  }
   // An absent box map is an empty one; an absent preset is none.
   const absent = target.kind === "boxMap" ? "{}" : "none";
   const left = boxMapKey(a, absent);
@@ -287,21 +328,33 @@ function sameTargetValue(target: PatchTarget, a: unknown, b: unknown): boolean {
 /** `fields` with `value` set at `target` (null: back to its default; a preset deleted, none left: no presets). */
 function setTarget(fields: Record<string, unknown>, target: PatchTarget, value: unknown): void {
   if (target.kind === "leaf") {
-    if (value === null) delete fields[target.key];
-    else fields[target.key] = value;
+    if (value === null) {
+      delete fields[target.key];
+    } else {
+      fields[target.key] = value;
+    }
     return;
   }
   if (target.kind === "boxMap") {
-    if (target.value === null) delete fields.boxMap;
-    else fields.boxMap = target.value;
+    if (target.value === null) {
+      delete fields.boxMap;
+    } else {
+      fields.boxMap = target.value;
+    }
     return;
   }
   // Without a prototype: a preset named constructor or prototype is a key like any other.
   const presets: Record<string, unknown> = Object.assign(Object.create(null) as Record<string, unknown>, isPlainObject(fields.boxPresets) ? fields.boxPresets : {});
-  if (target.value === null) delete presets[target.name];
-  else presets[target.name] = target.value;
-  if (Object.keys(presets).length === 0) delete fields.boxPresets;
-  else fields.boxPresets = presets;
+  if (target.value === null) {
+    delete presets[target.name];
+  } else {
+    presets[target.name] = target.value;
+  }
+  if (Object.keys(presets).length === 0) {
+    delete fields.boxPresets;
+  } else {
+    fields.boxPresets = presets;
+  }
 }
 
 /** What `key` holds once PATCH's null puts it back to its default, over `fields` (null: none, or not known). */
@@ -517,7 +570,9 @@ function parseWingConfig(config: unknown): WingConfig {
   }
   const parsed = WingConfigSchema.parse(body);
   parsed.boxMap = normalizeBoxMap(parsed.boxMap);
-  if (parsed.boxPresets) parsed.boxPresets = Object.fromEntries(Object.entries(parsed.boxPresets).map(([n, m]) => [n, normalizeBoxMap(m)]));
+  if (parsed.boxPresets) {
+    parsed.boxPresets = Object.fromEntries(Object.entries(parsed.boxPresets).map(([n, m]) => [n, normalizeBoxMap(m)]));
+  }
   return parsed;
 }
 
@@ -530,16 +585,22 @@ function parseWingConfig(config: unknown): WingConfig {
 export function validateConfigChange(previous: WingConfig | null, next: WingConfig, http: HttpListen | null): void {
   // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.
   const hostFormat = hostFormatProblem(next.host, "host");
-  if (hostFormat && !sameHost(next.host, previous?.host)) throw new WingValueError(hostFormat);
+  if (hostFormat && !sameHost(next.host, previous?.host)) {
+    throw new WingValueError(hostFormat);
+  }
   // The same for console B's host, from this route too (the sync routes and tools check it in
   // validateSyncConfig): only a new one, so a stored one (a resolver may know it) never blocks a save.
   const peerHost = next.sync?.peerHost;
   const peerFormat = peerHost === undefined ? null : peerHostFormatProblem(peerHost);
-  if (peerFormat && !sameHost(peerHost, previous?.sync?.peerHost)) throw new WingValueError(peerFormat);
+  if (peerFormat && !sameHost(peerHost, previous?.sync?.peerHost)) {
+    throw new WingValueError(peerFormat);
+  }
   // The native bridge on this server's own HTTP port: refused when this change brings it (a stored one
   // stays, its listener not started, see bridgeSettingsFromConfig).
   const httpClash = bridgeHttpPortClash(next, http);
-  if (httpClash && (!previous || bridgeHttpPortClash(previous, http) === null)) throw new WingValueError(httpClash);
+  if (httpClash && (!previous || bridgeHttpPortClash(previous, http) === null)) {
+    throw new WingValueError(httpClash);
+  }
 }
 
 /**
@@ -559,11 +620,15 @@ type ConfigBuild = (current: WingConfig | null) => { config: unknown; patch?: Pa
  * the server's internals (the error itself is logged).
  */
 function patchRefusal(err: unknown): unknown {
-  if (err instanceof ConfigConflictError || err instanceof ConfigPatchError) return err;
+  if (err instanceof ConfigConflictError || err instanceof ConfigPatchError) {
+    return err;
+  }
   // The routes' own scale (statusOf), a socket error towards the console included (502).
   const answer = statusOf(err);
   // Not the error's own words (a path on the server, a stack's TypeError): those go to the log.
-  if (answer.internal) console.error("[wing-plugin] config: the change could not be saved:", err);
+  if (answer.internal) {
+    console.error("[wing-plugin] config: the change could not be saved:", err);
+  }
   return new ConfigPatchError(answer.message, answer.status, {
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),
     ...(answer.code === undefined ? {} : { code: answer.code }),
@@ -946,7 +1011,9 @@ export class WingPlugin implements McpPlugin {
    */
   async setConfig(config: unknown): Promise<void> {
     // An array, a string or null is no config at all: malformed (400), not a value refused (422).
-    if (!isPlainObject(config)) throw new WingRequestError("config: the body must be a JSON object (the whole config).");
+    if (!isPlainObject(config)) {
+      throw new WingRequestError("config: the body must be a JSON object (the whole config).");
+    }
     // A "__proto__" preset, by the body as sent: the parse drops it, so laid over the config in force
     // the presets could read as sent unchanged and be taken from that config, the name gone without a
     // word. Refused here, whatever save lands before this one's turn.
@@ -963,7 +1030,9 @@ export class WingPlugin implements McpPlugin {
       // comes before that parse refuses a long name as an "Invalid key in record".
       const merged = bodyOverConfigInForce(config, arrivedOver, current);
       const refused = isPlainObject(merged) ? presetNamesRefused(merged.boxPresets, current?.boxPresets) : [];
-      if (refused.length > 0) throw new WingValueError(refused.join(" "));
+      if (refused.length > 0) {
+        throw new WingValueError(refused.join(" "));
+      }
       return { config: merged };
     });
   }
@@ -993,16 +1062,22 @@ export class WingPlugin implements McpPlugin {
         const fields = { ...(base as unknown as Record<string, unknown>) };
         const conflicts: ConfigConflict[] = [];
         edits.forEach((edit, i) => {
-          if (edit.expect === undefined) return;
+          if (edit.expect === undefined) {
+            return;
+          }
           const target = targets[i] as PatchTarget;
           const actual = targetValue(fields, target);
           // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
           // null asks for the default: a reset replayed finds it.
           const asked = target.kind === "leaf" && edit.value === null ? settingDefault(fields, target.key) : edit.value;
-          if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) return;
+          if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) {
+            return;
+          }
           conflicts.push({ path: edit.path, expected: edit.expect, actual });
         });
-        if (conflicts.length > 0) throw new ConfigConflictError(conflicts);
+        if (conflicts.length > 0) {
+          throw new ConfigConflictError(conflicts);
+        }
         const presetsBefore = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets) : [];
         const storedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : undefined;
         const sizeBefore = jsonBytes(fields);
@@ -1012,11 +1087,15 @@ export class WingPlugin implements McpPlugin {
         const savedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : {};
         const names = Object.keys(savedPresets);
         const refused = targets.flatMap((target) => {
-          if (target.kind !== "boxPreset" || target.value === null) return [];
+          if (target.kind !== "boxPreset" || target.value === null) {
+            return [];
+          }
           const refusal = presetNameRefusal(target.name, target.value, storedPresets, names);
           return refusal === null ? [] : [`boxPresets: ${refusal}`];
         });
-        if (refused.length > 0) throw new WingValueError(refused.join(" "));
+        if (refused.length > 0) {
+          throw new WingValueError(refused.join(" "));
+        }
         const presetsAfter = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets).length : 0;
         if (presetsAfter > MAX_BOX_PRESETS && presetsAfter > presetsBefore.length) {
           throw new WingValueError(`At most ${MAX_BOX_PRESETS} presets can be saved: delete one first.`);
@@ -1062,7 +1141,9 @@ export class WingPlugin implements McpPlugin {
   private async applyConfig(build: ConfigBuild, clearance?: ShowModeClearance): Promise<WingConfig> {
     // Behind stop() in the queue, it would connect the clients and bind the bridge's ports again
     // after the shutdown. One queued before stop() is called is saved.
-    if (this.stopped) throw new WingPluginStoppingError("The Wing plugin is stopping: this change was not saved.");
+    if (this.stopped) {
+      throw new WingPluginStoppingError("The Wing plugin is stopping: this change was not saved.");
+    }
     // Also built and parsed before queueing, so an invalid config is refused at once rather than after
     // whatever reconnect is already in progress.
     parseWingConfig(build(this.config).config);
@@ -1079,8 +1160,11 @@ export class WingPlugin implements McpPlugin {
     const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
     if (!hasSync && !syncSaved) {
       // A body without `sync` (a client that does not know about it) keeps the current settings.
-      if (previous?.sync) parsed.sync = previous.sync;
-      else delete parsed.sync;
+      if (previous?.sync) {
+        parsed.sync = previous.sync;
+      } else {
+        delete parsed.sync;
+      }
     }
     // Show mode (wing-show-mode.ts), in the queue, where the config in force cannot change under the
     // check: a patch cleared over this very config passes; anything else meets every gate.
@@ -1097,7 +1181,9 @@ export class WingPlugin implements McpPlugin {
         !previous.bridgeEnabled ||
         previous.bridgeDefaultConsole !== parsed.bridgeDefaultConsole ||
         !isDeepStrictEqual(routing(previous), routing(parsed));
-      if (routingTouched) throw new WingValueError(routingIssue);
+      if (routingTouched) {
+        throw new WingValueError(routingIssue);
+      }
     }
     // A box map or preset that is being changed must be sound; one already saved is left alone, so an
     // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
@@ -1113,17 +1199,24 @@ export class WingPlugin implements McpPlugin {
         same(map, previous?.boxPresets?.[name] ? normalizeBoxMap(previous.boxPresets[name]) : undefined) ? [] : validateBoxMap(map).map((p) => `Preset "${name}": ${p}`),
       ),
     ];
-    if (problems.length > 0) throw new WingValueError(problems.join(" "));
+    if (problems.length > 0) {
+      throw new WingValueError(problems.join(" "));
+    }
     // The routing the bridge last ran with is the server's record (show-mode gate across restarts).
     const lastActiveRouting = lastActiveRoutingFor(previous, parsed);
-    if (lastActiveRouting) parsed.bridgeLastActiveRouting = lastActiveRouting;
-    else delete parsed.bridgeLastActiveRouting;
+    if (lastActiveRouting) {
+      parsed.bridgeLastActiveRouting = lastActiveRouting;
+    } else {
+      delete parsed.bridgeLastActiveRouting;
+    }
     const invalid = this.syncInvalid;
     const { stored, keepRaw } = this.storedForm(parsed, syncSaved);
     try {
       await this.configStore.set(stored);
     } catch (err) {
-      if (!panicOff) throw err;
+      if (!panicOff) {
+        throw err;
+      }
       await this.writeOffAgain(stored, previous, parsed, err);
     }
     // The config in force is on disk now: a panic OFF that could not be saved (still in force, as
@@ -1150,7 +1243,9 @@ export class WingPlugin implements McpPlugin {
       // Another console A while sync is on: neither side is known to match the other any more. Its
       // OSC port moving counts as another console too (the show-mode gate reads it so).
       const moved = previous && consoleAddress(previous.host, previous.oscPort) !== consoleAddress(parsed.host, parsed.oscPort);
-      if (moved) this.syncEngine.consoleReplaced();
+      if (moved) {
+        this.syncEngine.consoleReplaced();
+      }
     }
     await this.applySyncConfig(parsed);
     return parsed;
@@ -1313,7 +1408,9 @@ export class WingPlugin implements McpPlugin {
               subscriptionMode: "/*s",
             })
         : null;
-    if (!(await this.peer.follow(wanted, create, syncOn))) return;
+    if (!(await this.peer.follow(wanted, create, syncOn))) {
+      return;
+    }
     // Decided after the connect: a panic OFF arriving while it ran has stopped sync (withSyncStopped
     // halts the engine; it stays off while that OFF waits, as every configure() meanwhile is off).
     this.peer.settleSync(syncOn && this.syncEngine.getConfig()?.enabled === true);
@@ -1327,7 +1424,9 @@ export class WingPlugin implements McpPlugin {
    */
   private async withSyncStopped<T>(save: () => Promise<T>): Promise<T> {
     this.syncOffsWaiting++;
-    if (this.syncEngine.halt() && this.peer.syncIsAttached) this.detachSyncPeer();
+    if (this.syncEngine.halt() && this.peer.syncIsAttached) {
+      this.detachSyncPeer();
+    }
     try {
       return await save();
     } finally {
@@ -1351,7 +1450,9 @@ export class WingPlugin implements McpPlugin {
     try {
       await this.configStore.set(stored);
     } catch (err) {
-      if (!previous?.sync?.enabled && this.offNotSaved === null) throw err;
+      if (!previous?.sync?.enabled && this.offNotSaved === null) {
+        throw err;
+      }
       console.error("[wing-plugin] failed to save the sync OFF again: sync stays off, not saved:", err);
       this.config = parsed;
       this.setOffNotSaved(errorMessage(err));
@@ -1389,7 +1490,9 @@ export class WingPlugin implements McpPlugin {
       this.offSaveTries = 0;
       return;
     }
-    if (this.offSaveTimer !== undefined || this.stopped) return;
+    if (this.offSaveTimer !== undefined || this.stopped) {
+      return;
+    }
     const delays = this.opts.offSaveRetryDelaysMs ?? OFF_SAVE_RETRY_DELAYS_MS;
     const timer: NodeJS.Timeout = this.timers.timeout(() => void this.retryOffSave(timer), delays[Math.min(this.offSaveTries, delays.length - 1)]);
     this.offSaveTimer = timer;
@@ -1403,7 +1506,9 @@ export class WingPlugin implements McpPlugin {
    */
   private retryOffSave(timer: NodeJS.Timeout): Promise<void> {
     return this.serialized(async () => {
-      if (this.offSaveTimer !== timer) return;
+      if (this.offSaveTimer !== timer) {
+        return;
+      }
       this.offSaveTimer = undefined;
       try {
         await this.saveInQueue((current) => ({ config: current }));
@@ -1422,7 +1527,9 @@ export class WingPlugin implements McpPlugin {
    * still running then is left to end on its own (it saves the OFF, nothing more), and stop() goes on.
    */
   private async saveOffAtStop(): Promise<void> {
-    if (this.offNotSaved === null || !this.config) return;
+    if (this.offNotSaved === null || !this.config) {
+      return;
+    }
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<Error>((resolve) => {
       timer = setTimeout(() => resolve(new Error("not written in time")), this.opts.offSaveAtStopMs ?? OFF_SAVE_AT_STOP_MS);
@@ -1433,8 +1540,11 @@ export class WingPlugin implements McpPlugin {
     );
     const failure = await Promise.race([written, timedOut]);
     clearTimeout(timer);
-    if (failure === null) this.setOffNotSaved(null);
-    else console.error("[wing-plugin] stopping with the sync OFF not saved: the saved settings still say on, a restart turns sync back on:", failure);
+    if (failure === null) {
+      this.setOffNotSaved(null);
+    } else {
+      console.error("[wing-plugin] stopping with the sync OFF not saved: the saved settings still say on, a restart turns sync back on:", failure);
+    }
   }
 
   /** Sync turned off while the bridge still uses console B: the client (and its heartbeat) stays, sync lets go of it. */
@@ -1538,17 +1648,23 @@ export class WingPlugin implements McpPlugin {
       client.get(OSC_HEARTBEAT_PATH).then(
         () => {
           // A read that outlived its client (a reconnect, stop()) says nothing about the console now.
-          if (this.client === client) this.onHeartbeat(true);
+          if (this.client === client) {
+            this.onHeartbeat(true);
+          }
         },
         // Not logged: a failed heartbeat simply means lastActivityAt won't advance, which
         // getHealth() already surfaces as ERROR — no need to also spam the log every cycle.
         (err: unknown) => {
           // A full queue says this server is busy, not that the console went away: counting it as
           // a failure would make the next success drop the whole state cache for nothing.
-          if (err instanceof WingQueueOverflowError) return;
+          if (err instanceof WingQueueOverflowError) {
+            return;
+          }
           // Closing the client rejects the read in flight: that is not the console going away, and
           // would make the new client's first success drop the cache.
-          if (this.client === client) this.onHeartbeat(false);
+          if (this.client === client) {
+            this.onHeartbeat(false);
+          }
         },
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
@@ -1693,7 +1809,9 @@ export class WingPlugin implements McpPlugin {
           this.applyConfig((current) => {
             const base = current ?? defaultWingConfigFromEnv();
             const instead = opts?.ifAlreadyOff;
-            if (instead !== undefined && !base.sync?.enabled) return patchedConfig(base, instead);
+            if (instead !== undefined && !base.sync?.enabled) {
+              return patchedConfig(base, instead);
+            }
             return { ...patchedConfig(base, { sync: syncTurnedOff(base) }), panicOff: true };
           }, opts?.clearance),
         ),

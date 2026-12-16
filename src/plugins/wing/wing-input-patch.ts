@@ -169,8 +169,12 @@ export async function setGlobalAltSwitch(
   opts: SetGlobalAltSwitchOptions,
 ): Promise<GlobalAltSwitchAck> {
   const assignments: Record<string, number> = {};
-  if (opts.on !== undefined) assignments.altsw = opts.on ? 1 : 0;
-  if (opts.autoOverride !== undefined) assignments.autoaltovr = opts.autoOverride ? 1 : 0;
+  if (opts.on !== undefined) {
+    assignments.altsw = opts.on ? 1 : 0;
+  }
+  if (opts.autoOverride !== undefined) {
+    assignments.autoaltovr = opts.autoOverride ? 1 : 0;
+  }
   if (Object.keys(assignments).length === 0) {
     throw new WingValueError("Nothing to set — pass at least one of on/autoOverride.");
   }

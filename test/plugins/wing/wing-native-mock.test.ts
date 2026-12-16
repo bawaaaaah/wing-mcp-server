@@ -5,7 +5,9 @@ import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor: timed out");
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("waitFor: timed out");
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -16,7 +18,9 @@ describe("WingNativeMock (test console for the native control channel)", () => {
   const clients: NativeTestClient[] = [];
 
   afterEach(async () => {
-    for (const c of clients.splice(0)) c.close();
+    for (const c of clients.splice(0)) {
+      c.close();
+    }
     await mock.stop();
   });
 

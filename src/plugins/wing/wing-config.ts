@@ -186,13 +186,23 @@ export function peerHostDanger(host: string): string | null {
 
 /** peerHostDanger for any host field, named `field`, whose OSC port is `portField`. */
 function hostDanger(host: string, field: string, portField: string): string | null {
-  if (host === "") return null;
-  if (host.length > PEER_HOST_MAX_LENGTH) return `${field} is longer than ${PEER_HOST_MAX_LENGTH} characters.`;
+  if (host === "") {
+    return null;
+  }
+  if (host.length > PEER_HOST_MAX_LENGTH) {
+    return `${field} is longer than ${PEER_HOST_MAX_LENGTH} characters.`;
+  }
   // Anything outside printable ASCII (after normalisation) is not part of a host: spaces, C0/C1
   // controls, bidi marks, surrogates.
-  if (/[^\x21-\x7e]/.test(host)) return `${field} must not contain spaces, control or non-ASCII characters.`;
-  if (/[/\\@?#%]/.test(host)) return `${field} must be a bare hostname or IP address: no scheme, path, credentials or query.`;
-  if (host.includes(":") && !net.isIP(host)) return `${field} must be a bare hostname or IP address: give the OSC port in ${portField}, not as host:port.`;
+  if (/[^\x21-\x7e]/.test(host)) {
+    return `${field} must not contain spaces, control or non-ASCII characters.`;
+  }
+  if (/[/\\@?#%]/.test(host)) {
+    return `${field} must be a bare hostname or IP address: no scheme, path, credentials or query.`;
+  }
+  if (host.includes(":") && !net.isIP(host)) {
+    return `${field} must be a bare hostname or IP address: give the OSC port in ${portField}, not as host:port.`;
+  }
   return null;
 }
 
@@ -210,14 +220,22 @@ export function peerHostFormatProblem(host: string): string | null {
  * (its OSC socket is udp4 as B's is), refused when new, kept when stored.
  */
 export function hostFormatProblem(host: string, field: string): string | null {
-  if (host === "") return null;
-  if (net.isIPv6(host)) return `${field} "${host}" is an IPv6 address: the OSC sockets are IPv4 only, so use the console's IPv4 address or a hostname.`;
-  if (net.isIP(host)) return null;
+  if (host === "") {
+    return null;
+  }
+  if (net.isIPv6(host)) {
+    return `${field} "${host}" is an IPv6 address: the OSC sockets are IPv4 only, so use the console's IPv4 address or a hostname.`;
+  }
+  if (net.isIP(host)) {
+    return null;
+  }
   const name = host.endsWith(".") ? host.slice(0, -1) : host;
   const bad = (): string =>
     `${field} "${host.slice(0, 80)}" is not a valid hostname or IP address (letters, digits, '-' and '_' in labels of at most 63 characters, separated by single dots).`;
   const labels = name.split(".");
-  if (name.length === 0 || !labels.every((label) => PEER_HOST_LABEL.test(label))) return bad();
+  if (name.length === 0 || !labels.every((label) => PEER_HOST_LABEL.test(label))) {
+    return bad();
+  }
   // A name whose last label is a number (or 0x...) is read as an IPv4 address by a resolver
   // ("300.1.1.1", "0x7f.1"), never as a name.
   return /^(?:0x[0-9a-f]*|[0-9]+)$/i.test(labels.at(-1) ?? "") ? bad() : null;
@@ -231,7 +249,9 @@ const WingSyncConfigObject = z.object({
     .transform(normalizePeerHost)
     .superRefine((host, ctx) => {
       const danger = peerHostDanger(host);
-      if (danger) ctx.addIssue({ code: "custom", message: danger });
+      if (danger) {
+        ctx.addIssue({ code: "custom", message: danger });
+      }
     })
     .default(""),
   peerOscPort: z.number().int().min(1, PEER_OSC_PORT_MESSAGE).max(65535, PEER_OSC_PORT_MESSAGE).default(2223),
@@ -246,24 +266,36 @@ const WingSyncConfigObject = z.object({
 
 export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
-  if (sync.enabled && !sync.peerHost) issue(["peerHost"], "The second console's host is required to enable sync.");
+  if (sync.enabled && !sync.peerHost) {
+    issue(["peerHost"], "The second console's host is required to enable sync.");
+  }
   // An empty list would leave the strip (or every inheriting strip) listed but silently inert.
-  if (sync.scopes.length === 0) issue(["scopes"], "At least one scope is required (to stop a strip syncing, use direction off or enabled false).");
+  if (sync.scopes.length === 0) {
+    issue(["scopes"], "At least one scope is required (to stop a strip syncing, use direction off or enabled false).");
+  }
   // One strip of A feeds one strip of B: two entries on either side would write the same strip twice.
   const seenA = new Set<string>();
   const seenB = new Set<string>();
   for (const [i, strip] of sync.strips.entries()) {
     const max = SYNC_STRIP_COUNTS[strip.kind];
     const b = strip.b ?? strip.a;
-    if (strip.a > max) issue(["strips", i, "a"], `${strip.kind} index must be 1..${max} (got ${strip.a}).`);
-    if (b > max) issue(["strips", i, "b"], `${strip.kind} index must be 1..${max} (got ${b}).`);
+    if (strip.a > max) {
+      issue(["strips", i, "a"], `${strip.kind} index must be 1..${max} (got ${strip.a}).`);
+    }
+    if (b > max) {
+      issue(["strips", i, "b"], `${strip.kind} index must be 1..${max} (got ${b}).`);
+    }
     if (Array.isArray(strip.scopes) && strip.scopes.length === 0) {
       issue(["strips", i, "scopes"], `${strip.kind} ${strip.a}: at least one scope is required (or "inherit").`);
     }
     const keyA = `${strip.kind}:${strip.a}`;
     const keyB = `${strip.kind}:${b}`;
-    if (seenA.has(keyA)) issue(["strips", i, "a"], `${strip.kind} ${strip.a} on console A is listed twice.`);
-    if (seenB.has(keyB)) issue(["strips", i, "b"], `${strip.kind} ${b} on console B is listed twice.`);
+    if (seenA.has(keyA)) {
+      issue(["strips", i, "a"], `${strip.kind} ${strip.a} on console A is listed twice.`);
+    }
+    if (seenB.has(keyB)) {
+      issue(["strips", i, "b"], `${strip.kind} ${b} on console B is listed twice.`);
+    }
     seenA.add(keyA);
     seenB.add(keyB);
   }
@@ -328,9 +360,13 @@ function readOr<T>(read: () => T, fallback: T): T {
  */
 function machineNames(): Set<string> {
   const names = new Set<string>();
-  for (const address of readOr(() => machine.addresses(), [])) names.add(canonicalHost(address.replace(/%.*$/, "")));
+  for (const address of readOr(() => machine.addresses(), [])) {
+    names.add(canonicalHost(address.replace(/%.*$/, "")));
+  }
   const hostname = readOr(() => machine.hostname(), "").trim();
-  if (hostname) names.add(canonicalHost(hostname));
+  if (hostname) {
+    names.add(canonicalHost(hostname));
+  }
   return names;
 }
 
@@ -342,7 +378,9 @@ function machineNames(): Set<string> {
  */
 function isThisMachine(host: string): boolean {
   const name = canonicalHost(host);
-  if (name === LOOPBACK || (net.isIPv4(name) && name.startsWith("127."))) return true;
+  if (name === LOOPBACK || (net.isIPv4(name) && name.startsWith("127."))) {
+    return true;
+  }
   return name !== "" && machineNames().has(name);
 }
 
@@ -365,11 +403,17 @@ export function syncPeerHostClash(
   oscPort: number,
   inUse = false,
 ): string | null {
-  if (!sync || !(sync.enabled || inUse)) return null;
+  if (!sync || !(sync.enabled || inUse)) {
+    return null;
+  }
   const peer = canonicalHost(sync.peerHost);
-  if (!peer || sync.peerOscPort !== oscPort) return null;
+  if (!peer || sync.peerOscPort !== oscPort) {
+    return null;
+  }
   const sameHost = peer === canonicalHost(host) || (isThisMachine(sync.peerHost) && isThisMachine(host));
-  if (!sameHost) return null;
+  if (!sameHost) {
+    return null;
+  }
   return "The second console's host and OSC port (peerHost, peerOscPort) must differ from this server's console (host, oscPort).";
 }
 
@@ -403,7 +447,9 @@ export function syncPeerBridgeClash(
   bridgeUsesB: boolean,
 ): SyncPeerBridgeClash | null {
   const sync = config.sync;
-  if (!config.bridgeEnabled || !sync || !(sync.enabled || bridgeUsesB) || !sync.peerHost || !isThisMachine(sync.peerHost)) return null;
+  if (!config.bridgeEnabled || !sync || !(sync.enabled || bridgeUsesB) || !sync.peerHost || !isThisMachine(sync.peerHost)) {
+    return null;
+  }
   const clash = (field: SyncPeerBridgeClash["field"], taken: string): SyncPeerBridgeClash => ({
     field,
     message: `The second console runs on this machine (peerHost) on ${taken}: pick another port for one of them.`,
@@ -454,7 +500,9 @@ export const WingConfigSchema = z
       .transform(normalizePeerHost)
       .superRefine((host, ctx) => {
         const danger = hostDanger(host, "host", "oscPort");
-        if (danger) ctx.addIssue({ code: "custom", message: danger });
+        if (danger) {
+          ctx.addIssue({ code: "custom", message: danger });
+        }
       }),
     oscPort: z.number().int().default(2223),
     /**
@@ -545,11 +593,15 @@ export const WingConfigSchema = z
         ctx.addIssue({ code: "custom", path: [field], message: `${field} must be an integer between 1 and 65535 (got ${value}).` });
       }
     }
-    if (config.bridgeEnabled) refineBridge(config, ctx);
+    if (config.bridgeEnabled) {
+      refineBridge(config, ctx);
+    }
     // Console B is sync's peer, and the bridge's console B as well: devices routed there would reach A.
     const bridgeUsesB = bridgeRoutesToB(config);
     const clash = syncPeerHostClash(config.host, config.sync, config.oscPort, bridgeUsesB);
-    if (clash) ctx.addIssue({ code: "custom", path: ["sync", "peerHost"], message: clash });
+    if (clash) {
+      ctx.addIssue({ code: "custom", path: ["sync", "peerHost"], message: clash });
+    }
     const bridgeClash = syncPeerBridgeClash(config, bridgeUsesB);
     if (bridgeClash) {
       const path = bridgeClash.field === "meterTcpPort" ? ["meterTcpPort"] : ["sync", "peerOscPort"];
@@ -557,7 +609,9 @@ export const WingConfigSchema = z
     }
     const ids = new Set<string>();
     for (const [i, profile] of config.bridgeProfiles.entries()) {
-      if (ids.has(profile.id)) ctx.addIssue({ code: "custom", path: ["bridgeProfiles", i, "id"], message: `Duplicate profile id "${profile.id}".` });
+      if (ids.has(profile.id)) {
+        ctx.addIssue({ code: "custom", path: ["bridgeProfiles", i, "id"], message: `Duplicate profile id "${profile.id}".` });
+      }
       ids.add(profile.id);
     }
     if (!config.oscMirrorEnabled) {
@@ -583,26 +637,36 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
  * else dropped (an index out of range, a duplicate). Undefined when it is not an object at all.
  */
 export function repairStoredSync(raw: unknown): WingSyncConfig | undefined {
-  if (!isRecord(raw)) return undefined;
+  if (!isRecord(raw)) {
+    return undefined;
+  }
   const shape = WingSyncConfigObject.shape;
   const candidate: Record<string, unknown> = {};
   for (const field of ["peerHost", "peerOscPort", "master", "direction", "syncAll"] as const) {
     const value = shape[field].safeParse(raw[field]);
-    if (raw[field] !== undefined && value.success) candidate[field] = value.data;
+    if (raw[field] !== undefined && value.success) {
+      candidate[field] = value.data;
+    }
   }
   if (Array.isArray(raw.scopes)) {
     const scopes = raw.scopes.filter((s): s is SyncScope => (SYNC_SCOPES as readonly unknown[]).includes(s));
-    if (scopes.length > 0) candidate.scopes = [...new Set(scopes)];
+    if (scopes.length > 0) {
+      candidate.scopes = [...new Set(scopes)];
+    }
   }
   const strips: WingSyncStrip[] = [];
   const seenA = new Set<string>();
   const seenB = new Set<string>();
   for (const s of Array.isArray(raw.strips) ? raw.strips : []) {
     const strip = repairStoredStrip(s);
-    if (!strip) continue;
+    if (!strip) {
+      continue;
+    }
     const keyA = `${strip.kind}:${strip.a}`;
     const keyB = `${strip.kind}:${strip.b ?? strip.a}`;
-    if (seenA.has(keyA) || seenB.has(keyB)) continue;
+    if (seenA.has(keyA) || seenB.has(keyB)) {
+      continue;
+    }
     seenA.add(keyA);
     seenB.add(keyB);
     strips.push(strip);
@@ -618,12 +682,18 @@ function repairStoredStrip(raw: unknown): WingSyncStrip | null {
   const inRange = (s: WingSyncStrip) =>
     s.a <= SYNC_STRIP_COUNTS[s.kind] && (s.b ?? s.a) <= SYNC_STRIP_COUNTS[s.kind] && !(Array.isArray(s.scopes) && s.scopes.length === 0);
   const asIs = WingSyncStripSchema.safeParse(raw);
-  if (asIs.success && inRange(asIs.data)) return asIs.data;
-  if (!isRecord(raw)) return null;
+  if (asIs.success && inRange(asIs.data)) {
+    return asIs.data;
+  }
+  if (!isRecord(raw)) {
+    return null;
+  }
   const { kind, a, b } = raw;
   for (const attempt of [{ kind, a, b }, { kind, a }]) {
     const disabled = WingSyncStripSchema.safeParse({ ...attempt, enabled: false, direction: "inherit", scopes: "inherit" });
-    if (disabled.success && inRange(disabled.data)) return disabled.data;
+    if (disabled.success && inRange(disabled.data)) {
+      return disabled.data;
+    }
   }
   return null;
 }
@@ -660,8 +730,12 @@ const describeIssues = (issues: z.core.$ZodIssue[]): string => formatZodIssues(i
  */
 export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (() => WingConfig)): StoredWingConfig | null {
   const full = WingConfigSchema.safeParse(stored);
-  if (full.success) return { config: full.data, syncIssue: null, otherIssue: null };
-  if (!isRecord(stored)) return null;
+  if (full.success) {
+    return { config: full.data, syncIssue: null, otherIssue: null };
+  }
+  if (!isRecord(stored)) {
+    return null;
+  }
   const { sync: rawSync, ...rest } = stored;
   let config: WingConfig;
   let otherIssue: string | null = null;
@@ -680,7 +754,9 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
     // Stored settings without a host at all take WING_HOST's, as any other missing field its default.
     const hostStored = "host" in rest;
     let accepted: Record<string, unknown> = { ...(base ?? WingConfigSchema.parse({ host: "" })) };
-    if (hostStored) accepted.host = "";
+    if (hostStored) {
+      accepted.host = "";
+    }
     delete accepted.sync;
     // To a fixed point: a field refused against a fallback value that a later stored field replaces
     // (the stored host on this machine against the env's bridge port, the stored port coming after)
@@ -694,7 +770,9 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
         if (WingConfigSchema.safeParse(candidate).success) {
           accepted = candidate;
           progress = true;
-        } else stillRefused.push([field, value]);
+        } else {
+          stillRefused.push([field, value]);
+        }
       }
       pending = stillRefused;
     }
@@ -721,12 +799,16 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
         : `Saved settings refused as a whole (${describeIssues(withoutSync.error.issues)}): every saved field was kept, the missing ones taken from the environment's defaults.`) +
       (hostReset ? ' The console\'s host was reset to "" (not configured), not to WING_HOST.' : "");
   }
-  if (rawSync === undefined) return { config, syncIssue: null, otherIssue };
+  if (rawSync === undefined) {
+    return { config, syncIssue: null, otherIssue };
+  }
   // The stored section kept for later saves: as stored, but off (see StoredWingConfig.syncInvalid).
   let keptOff = isRecord(rawSync) ? { ...rawSync, enabled: false } : rawSync;
   const asIs = WingConfigSchema.safeParse({ ...config, sync: rawSync });
   if (asIs.success) {
-    if (consoleAChanged === null || !asIs.data.sync?.enabled) return { config: asIs.data, syncIssue: null, otherIssue };
+    if (consoleAChanged === null || !asIs.data.sync?.enabled) {
+      return { config: asIs.data, syncIssue: null, otherIssue };
+    }
     // Console A unknown, or not the one console B was confirmed with: sync is turned off, durably
     // (keptOff), until someone turns it back on.
     return {
@@ -748,14 +830,18 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
       repaired = { ...repaired, peerHost: "" };
       // Written back too, at the next save (keptOff): kept, the stored peerHost would have the
       // bridge's B route to the old console A, or the bridge, again after a restart.
-      if (isRecord(keptOff)) keptOff = { ...keptOff, peerHost: "" };
+      if (isRecord(keptOff)) {
+        keptOff = { ...keptOff, peerHost: "" };
+      }
       cause =
         (isA
           ? " Console B (peerHost, peerOscPort) is console A itself while the bridge routes devices to console B:"
           : ` Console B is on this machine on a port the bridge itself listens on (${bridgeClash?.field ?? "peerOscPort"}) while the bridge routes devices to console B, so they would reach the bridge, not a console:`) +
         " peerHost was cleared, and is saved cleared at the next save of any setting, so devices routed to B are refused until a second console is set.";
     }
-    if (!WingConfigSchema.safeParse({ ...config, sync: repaired }).success) repaired = undefined;
+    if (!WingConfigSchema.safeParse({ ...config, sync: repaired }).success) {
+      repaired = undefined;
+    }
   }
   const syncProblems = describeIssues(asIs.error.issues.filter((i) => i.path[0] === "sync"));
   const wasOn = isRecord(rawSync) && rawSync.enabled === true;
@@ -784,7 +870,9 @@ export interface HttpListen {
 /** An address a listener binds, as compared: "*" for every interface, "loopback" for this machine's loopback names. */
 function bindScope(address: string): string {
   const name = resolverSpelling(address);
-  if (name === "" || name === "0.0.0.0" || name === "::") return "*";
+  if (name === "" || name === "0.0.0.0" || name === "::") {
+    return "*";
+  }
   return LOCAL_HOSTS.has(name) ? "loopback" : name;
 }
 
@@ -805,8 +893,12 @@ export function bridgeHttpPortClash(
   config: Pick<WingConfig, "bridgeEnabled" | "bridgeNative" | "bridgeNativePort" | "bridgeBindAddress">,
   http: HttpListen | null,
 ): string | null {
-  if (!http || !config.bridgeEnabled || !config.bridgeNative || config.bridgeNativePort !== http.port) return null;
-  if (!bindsOverlap(config.bridgeBindAddress, http.host)) return null;
+  if (!http || !config.bridgeEnabled || !config.bridgeNative || config.bridgeNativePort !== http.port) {
+    return null;
+  }
+  if (!bindsOverlap(config.bridgeBindAddress, http.host)) {
+    return null;
+  }
   return `bridgeNativePort: port ${http.port} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
 }
 
@@ -826,7 +918,9 @@ function refineBridge(
     issue("bridgeNativePort", "With discovery on, the bridge's OSC and native ports must differ (both listen on UDP).");
   }
   const consoleIsLocal = isThisMachine(config.host);
-  if (!consoleIsLocal) return;
+  if (!consoleIsLocal) {
+    return;
+  }
   // As the bridge binds them (see syncPeerBridgeClash for console B): the OSC bridge is UDP on
   // bridgeOscPort; the native bridge TCP on bridgeNativePort, its WING? responder UDP there (native and
   // discovery both on; discovery alone listens on nothing). The console: UDP OSC and discovery, TCP native.
@@ -856,7 +950,9 @@ export function wingConfigJsonSchema(): object {
   // Absent from a config saved before it existed: what applies then is the environment's value, so
   // the form shows that one, not an unticked box.
   const strict = schema.properties?.oscStrictSourcePort;
-  if (strict) strict.default = envStrictSourcePort();
+  if (strict) {
+    strict.default = envStrictSourcePort();
+  }
   return schema;
 }
 
@@ -864,7 +960,9 @@ export function wingConfigJsonSchema(): object {
 let schemaFacts: { leaf: ReadonlySet<string>; required: ReadonlySet<string> } | null = null;
 
 function configSchemaFacts(): { leaf: ReadonlySet<string>; required: ReadonlySet<string> } {
-  if (schemaFacts) return schemaFacts;
+  if (schemaFacts) {
+    return schemaFacts;
+  }
   const schema = wingConfigJsonSchema() as { properties?: Record<string, { type?: unknown }>; required?: unknown };
   const leaf = new Set(
     Object.entries(schema.properties ?? {})
@@ -942,15 +1040,20 @@ export function defaultWingConfigFromEnv(): WingConfig {
     },
   };
   const parsed = WingConfigSchema.safeParse(fields);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    return parsed.data;
+  }
   // Never throws: this is the fallback start() and every save before it lean on, so a bad variable
   // costs its own field (back to the schema default), not the boot.
   let accepted: Record<string, unknown> = { host: "" };
   const refused: string[] = [];
   for (const [field, value] of Object.entries(fields)) {
     const candidate = { ...accepted, [field]: value };
-    if (WingConfigSchema.safeParse(candidate).success) accepted = candidate;
-    else refused.push(field);
+    if (WingConfigSchema.safeParse(candidate).success) {
+      accepted = candidate;
+    } else {
+      refused.push(field);
+    }
   }
   logEnvProblemOnce(`fields:${refused.join(",")}`, `[wing-config] environment settings refused and left at their default: ${refused.join(", ")} (${describeIssues(parsed.error.issues)}).`);
   return WingConfigSchema.parse(accepted);
@@ -959,7 +1062,9 @@ export function defaultWingConfigFromEnv(): WingConfig {
 /** Each distinct problem with the environment is logged once, not on every fallback built from it. */
 const loggedEnvProblems = new Set<string>();
 function logEnvProblemOnce(key: string, message: string): void {
-  if (loggedEnvProblems.has(key)) return;
+  if (loggedEnvProblems.has(key)) {
+    return;
+  }
   loggedEnvProblems.add(key);
   console.error(message);
 }
@@ -973,7 +1078,9 @@ function logEnvProblemOnce(key: string, message: string): void {
 export function envWingHost(): string {
   const host = normalizePeerHost(getEnvString("WING_HOST", ""));
   const problem = hostDanger(host, "WING_HOST", "WING_OSC_PORT") ?? hostFormatProblem(host, "WING_HOST");
-  if (!problem) return host;
+  if (!problem) {
+    return host;
+  }
   logEnvProblemOnce(`host:${host}`, `[wing-config] WING_HOST ignored (treated as not set): ${problem}`);
   return "";
 }

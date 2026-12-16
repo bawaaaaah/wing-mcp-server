@@ -20,7 +20,9 @@ export function passkeysUsableHere(): boolean {
 
 /** Public, so it's a bare fetch: apiFetch would send (and on failure clear) whatever token is stored. */
 export async function passkeySignInAvailable(): Promise<boolean> {
-  if (!passkeysUsableHere()) return false;
+  if (!passkeysUsableHere()) {
+    return false;
+  }
   try {
     const res = await fetch("/api/auth/passkeys/status");
     return res.ok && ((await res.json()) as { available: boolean }).available;
@@ -71,10 +73,16 @@ export const signOut = oneAtATime(async () => {
 });
 
 export function describePasskeyError(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
+  if (err instanceof ApiError) {
+    return err.message;
+  }
   if (err instanceof Error) {
-    if (err.name === "NotAllowedError") return "Passkey prompt was cancelled or timed out.";
-    if (err.name === "InvalidStateError") return "This device already holds a passkey for this server.";
+    if (err.name === "NotAllowedError") {
+      return "Passkey prompt was cancelled or timed out.";
+    }
+    if (err.name === "InvalidStateError") {
+      return "This device already holds a passkey for this server.";
+    }
     return err.message;
   }
   return String(err);

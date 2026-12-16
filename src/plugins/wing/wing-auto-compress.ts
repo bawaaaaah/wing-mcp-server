@@ -86,7 +86,9 @@ export function resolveAutoCompressSettleMs(settleMs?: number): number {
   const fromEnv = process.env[AUTO_COMPRESS_SETTLE_MS_ENV];
   if (fromEnv !== undefined && fromEnv.trim() !== "") {
     const n = Number(fromEnv);
-    if (Number.isFinite(n) && n >= 0) return n;
+    if (Number.isFinite(n) && n >= 0) {
+      return n;
+    }
   }
   return AUTO_COMPRESS_SETTLE_MS;
 }
@@ -147,7 +149,9 @@ const BLOCK_METER_FIELDS: Record<AutoCompressBlock, { gainField: string }> = {
 };
 
 function asNumber(value: string | number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined) {
+    return fallback;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -268,9 +272,15 @@ export async function runAutoCompress(ctx: WingPluginContext, opts: AutoCompress
     );
   }
   const setModes: string[] = [];
-  if (opts.thresholdDb !== undefined) setModes.push("thresholdDb");
-  if (opts.targetReductionDb !== undefined) setModes.push("targetReductionDb");
-  if (opts.inputGainDb !== undefined) setModes.push("inputGainDb");
+  if (opts.thresholdDb !== undefined) {
+    setModes.push("thresholdDb");
+  }
+  if (opts.targetReductionDb !== undefined) {
+    setModes.push("targetReductionDb");
+  }
+  if (opts.inputGainDb !== undefined) {
+    setModes.push("inputGainDb");
+  }
   if (setModes.length > 1) {
     throw new WingValueError(
       "Pass at most one of thresholdDb (set an exact threshold), targetReductionDb (search for the control " +
@@ -290,19 +300,29 @@ export async function runAutoCompress(ctx: WingPluginContext, opts: AutoCompress
   const describeParams = parseWingDescribeParams(description.lines);
   const gainParam = describeParams.find((p) => p.key === "gain");
   let [gainMin, gainMax] = AUTO_COMPRESS_GAIN_FALLBACK_RANGE;
-  if (gainParam?.min !== undefined) gainMin = gainParam.min;
-  if (gainParam?.max !== undefined) gainMax = gainParam.max;
+  if (gainParam?.min !== undefined) {
+    gainMin = gainParam.min;
+  }
+  if (gainParam?.max !== undefined) {
+    gainMax = gainParam.max;
+  }
   // Which one control this model uses to change its reduction amount, resolved from its ACTUAL live
   // describe() keys (thr -> cthr -> in -> ingain -> none) — never a hand-maintained model->field
   // table. See resolveCompressionControl in wing-dynamics-models.ts for the per-model reasoning.
   const control = resolveCompressionControl(describeParams.map((p) => p.key));
   const ctrlParam = control ? describeParams.find((p) => p.key === control.key) : undefined;
   let [ctrlMin, ctrlMax] = AUTO_COMPRESS_THRESHOLD_FALLBACK_RANGE;
-  if (ctrlParam?.min !== undefined) ctrlMin = ctrlParam.min;
-  if (ctrlParam?.max !== undefined) ctrlMax = ctrlParam.max;
+  if (ctrlParam?.min !== undefined) {
+    ctrlMin = ctrlParam.min;
+  }
+  if (ctrlParam?.max !== undefined) {
+    ctrlMax = ctrlParam.max;
+  }
   // Some describe()/appendix lines print the bounds reversed (e.g. D241's `thr` as "[0 .. -60]") —
   // normalise so the clamp math below always has min <= max.
-  if (ctrlMin > ctrlMax) [ctrlMin, ctrlMax] = [ctrlMax, ctrlMin];
+  if (ctrlMin > ctrlMax) {
+    [ctrlMin, ctrlMax] = [ctrlMax, ctrlMin];
+  }
   // A dB of reduction error maps ~1:1 onto a dB-native control; a knob with no dB unit (NSTR/L100/LA
   // drive, or the unitless `thr` on F670/2250) is remapped to its own native span — see the const.
   const ctrlIsDb = ctrlParam?.unit?.toLowerCase() === "db" || (ctrlParam?.unit === undefined && ctrlMin < 0);

@@ -25,7 +25,9 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
 
   router.post("/auto-eq-balance", express.json(), async (req: Request, res: Response) => {
     const opts = parseBodyOr400(autoEqBalanceShape, req, res);
-    if (opts === null) return;
+    if (opts === null) {
+      return;
+    }
     await respondAutoEq(res, () => runAutoEqBalance(ctx, opts));
   });
 
@@ -87,7 +89,9 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
         },
         { overwrite: body.overwrite === true || sameMic },
       );
-      if (renameFrom !== undefined && !sameMic) await ctx.micCalibrationStore.delete(renameFrom);
+      if (renameFrom !== undefined && !sameMic) {
+        await ctx.micCalibrationStore.delete(renameFrom);
+      }
       return summarizeMicCalibration(file);
     });
   });
@@ -95,7 +99,9 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
   router.delete("/mic-calibrations/:name", async (req: Request, res: Response) => {
     await respondAutoEq(res, async () => {
       const deleted = await ctx.micCalibrationStore.delete(String(req.params.name));
-      if (!deleted) throw new WingValueError(`No saved mic named "${String(req.params.name)}".`);
+      if (!deleted) {
+        throw new WingValueError(`No saved mic named "${String(req.params.name)}".`);
+      }
       return { name: req.params.name, deleted };
     });
   });

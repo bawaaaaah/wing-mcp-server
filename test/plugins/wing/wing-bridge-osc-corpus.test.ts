@@ -29,12 +29,28 @@ const plainOk = (policy: ClientPolicy, path: string): boolean => strictAddressIs
 /** What the OSC bridge does with `text` sent to `address`: "ok" (forwarded) or why not. */
 function verdict(policy: ClientPolicy, address: string, text: string): string {
   const request = classifyOscRequest(address, [{ type: "s", value: text }]);
-  if (request.kind !== "write") return `kind ${request.kind}`;
-  if (!request.bulk) return policy.refusalFor(address) === null ? "ok" : "policy";
-  if (request.unresolved) return "unresolved";
-  if (request.paths.some((path) => path.split("/").filter(Boolean).length === 0)) return "root";
-  for (const path of request.paths) if (strictAddressIssue(path) !== null) return `strict ${path}`;
-  for (const path of [...request.paths, ...(request.alsoJudged ?? [])]) if (policy.refusalFor(path) !== null) return `policy ${path}`;
+  if (request.kind !== "write") {
+    return `kind ${request.kind}`;
+  }
+  if (!request.bulk) {
+    return policy.refusalFor(address) === null ? "ok" : "policy";
+  }
+  if (request.unresolved) {
+    return "unresolved";
+  }
+  if (request.paths.some((path) => path.split("/").filter(Boolean).length === 0)) {
+    return "root";
+  }
+  for (const path of request.paths) {
+    if (strictAddressIssue(path) !== null) {
+      return `strict ${path}`;
+    }
+  }
+  for (const path of [...request.paths, ...(request.alsoJudged ?? [])]) {
+    if (policy.refusalFor(path) !== null) {
+      return `policy ${path}`;
+    }
+  }
   return "ok";
 }
 
@@ -57,8 +73,12 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
       const check = (base: string, text: string, ok: boolean) => {
         cases += 1;
         const v = verdict(policy, base, text);
-        if (ok && v !== "ok") refused.push(`${base} ${text} -> ${v}`);
-        if (!ok && v === "ok") bypass.push(`${base} ${text}`);
+        if (ok && v !== "ok") {
+          refused.push(`${base} ${text} -> ${v}`);
+        }
+        if (!ok && v === "ok") {
+          bypass.push(`${base} ${text}`);
+        }
       };
       for (const index of ["1", "2", "3", "5"]) {
         const byParent = new Map<string, { meta: WingParamMeta; segments: string[]; ok: boolean }[]>();
@@ -68,7 +88,9 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
           const ok = plainOk(policy, path);
           const parent = segments.slice(0, -1).join("/");
           byParent.set(parent, [...(byParent.get(parent) ?? []), { meta, segments, ok }]);
-          for (let k = 0; k < segments.length; k += 1) check(`/${segments.slice(0, k).join("/")}`, `${segments.slice(k).join(".")}=${sample(meta)}`, ok);
+          for (let k = 0; k < segments.length; k += 1) {
+            check(`/${segments.slice(0, k).join("/")}`, `${segments.slice(k).join(".")}=${sample(meta)}`, ok);
+          }
         }
         for (const list of byParent.values()) {
           for (let i = 0; i + 1 < list.length; i += 1) {
@@ -111,8 +133,11 @@ describe("WingBridgeOsc bulk-sets from the catalog: no false refusal, no bypass"
         ["/", `ch.2.${REAL_CHANNEL_DUMP}`],
       ] as const) {
         const v = verdict(policy, base, text);
-        if (v === "ok") expect([...modelWrites(base, text)].filter((node) => !plainOk(policy, node)), `${name}: dump at ${base}`).to.deep.equal([]);
-        else expect(v, `${name}: dump at ${base}`).to.equal("unresolved");
+        if (v === "ok") {
+          expect([...modelWrites(base, text)].filter((node) => !plainOk(policy, node)), `${name}: dump at ${base}`).to.deep.equal([]);
+        } else {
+          expect(v, `${name}: dump at ${base}`).to.equal("unresolved");
+        }
       }
     }
   });
@@ -152,15 +177,25 @@ const { SURE_NODES, MAYBE_NODES } = (() => {
     for (const n of ["1", "2", "3", "4", "5", "8", "16", "40"]) {
       const node = template.replace(/\{n\}/g, n).replace(/^\//, "");
       const [kind, index] = node.split("/");
-      if (Number(index) <= (STRIP_RANGE[kind as string] ?? Infinity)) evidence.add(node);
+      if (Number(index) <= (STRIP_RANGE[kind as string] ?? Infinity)) {
+        evidence.add(node);
+      }
     }
   };
-  for (const meta of WING_PARAM_CATALOG) add(meta.pathTemplate);
-  for (const { path } of DUMP) add(`ch/{n}/${path.join("/")}`);
+  for (const meta of WING_PARAM_CATALOG) {
+    add(meta.pathTemplate);
+  }
+  for (const { path } of DUMP) {
+    add(`ch/{n}/${path.join("/")}`);
+  }
   const maybe = new Set([...evidence].filter(followsModel));
   for (const node of evidence) {
     const parts = node.split("/");
-    if (parts.length === 4 && (parts[2] === "dyn" || parts[2] === "gate")) for (const leaf of MODEL_VARIANTS) maybe.add([...parts.slice(0, 3), leaf].join("/"));
+    if (parts.length === 4 && (parts[2] === "dyn" || parts[2] === "gate")) {
+      for (const leaf of MODEL_VARIANTS) {
+        maybe.add([...parts.slice(0, 3), leaf].join("/"));
+      }
+    }
   }
   return { SURE_NODES: new Set([...evidence].filter((node) => !followsModel(node))) as ReadonlySet<string>, MAYBE_NODES: maybe as ReadonlySet<string> };
 })();
@@ -209,15 +244,21 @@ const writtenNumber = (raw: string): boolean =>
  * unescaped. Null: not a name the console surely stores as written.
  */
 function storedName(value: string): string | null {
-  if (/^[A-Za-z0-9_.+\-/]+$/.test(value)) return value;
-  if (!/^'.*'$/.test(value)) return null;
+  if (/^[A-Za-z0-9_.+\-/]+$/.test(value)) {
+    return value;
+  }
+  if (!/^'.*'$/.test(value)) {
+    return null;
+  }
   const inner = value.slice(1, -1);
   let stored = "";
   for (let i = 0; i < inner.length; i += 1) {
     const char = inner[i] as string;
     if (char === "\\") {
       const next = inner[i + 1];
-      if (next !== "'" && next !== "\\") return null;
+      if (next !== "'" && next !== "\\") {
+        return null;
+      }
       stored += next;
       i += 1;
     } else if (char === "'" || !/^[ -~]$/.test(char)) {
@@ -242,14 +283,22 @@ function takes(node: string, value: string): boolean {
   const leaf = node.split("/").slice(2).join("/");
   const own = DUMP_VALUES.get(leaf);
   // A dump's leaf the catalog lacks: its own name (`proc=EDGI`), a switch's 0 or 1; no number (no range is on record).
-  if (meta === undefined) return own !== undefined && ((own === value && /^[A-Za-z]/.test(own)) || (/(^|\/)(on|inv|dlyon|altsrc|solosafe)$/.test(leaf) && (value === "0" || value === "1")));
+  if (meta === undefined) {
+    return own !== undefined && ((own === value && /^[A-Za-z]/.test(own)) || (/(^|\/)(on|inv|dlyon|altsrc|solosafe)$/.test(leaf) && (value === "0" || value === "1")));
+  }
   if (meta.type === "string") {
     const last = node.split("/").at(-1);
-    if (last === "name") return (storedName(value)?.length ?? Infinity) <= (/^(dca|mgrp)\//.test(node) ? 8 : 16);
+    if (last === "name") {
+      return (storedName(value)?.length ?? Infinity) <= (/^(dca|mgrp)\//.test(node) ? 8 : 16);
+    }
     return last !== "tags" && own === value;
   }
-  if (meta.type === "int" && (meta.min !== 0 || (meta.max ?? Infinity) > 2)) return false;
-  if (meta.type !== "enum" && !writtenNumber(value) && !(value === "-oo" && meta.min === -144)) return false;
+  if (meta.type === "int" && (meta.min !== 0 || (meta.max ?? Infinity) > 2)) {
+    return false;
+  }
+  if (meta.type !== "enum" && !writtenNumber(value) && !(value === "-oo" && meta.min === -144)) {
+    return false;
+  }
   try {
     const taken = clampAndValidate(meta, value);
     return typeof taken === "string" ? taken === value : taken === (value === "-oo" ? -144 : Number(value));
@@ -260,7 +309,9 @@ function takes(node: string, value: string): boolean {
 
 /** "yes": the console has `node` and takes `value`; "maybe": it may or not; "no": it has no such node. */
 function nodeTruth(node: string, value: string): "yes" | "maybe" | "no" {
-  if (SURE_NODES.has(node)) return takes(node, value) ? "yes" : "maybe";
+  if (SURE_NODES.has(node)) {
+    return takes(node, value) ? "yes" : "maybe";
+  }
   return MAYBE_NODES.has(node) || LOOSE_NODES.has(loose(node)) ? "maybe" : "no";
 }
 
@@ -275,14 +326,18 @@ function modelWrites(address: string, text: string): Set<string> {
   // `belowStart`: the context still holds the node sent to as it was sent (no reset to the root, no pop past it).
   const walk = (i: number, context: string[], belowStart: boolean): void => {
     const memo = `${i}|${belowStart}|${context.join("/")}`;
-    if (i === pairs.length || seen.has(memo)) return;
+    if (i === pairs.length || seen.has(memo)) {
+      return;
+    }
     seen.add(memo);
     const [key, value] = pairs[i] as readonly [string, string];
     const dots = /^\.*/.exec(key)?.[0].length ?? 0;
     const own = key.slice(dots).split(".").filter(Boolean);
     const kept = context.length - dots;
     const landings: { at: string[]; plain: boolean; belowStart: boolean }[] = [{ at: context.slice(0, Math.max(0, kept)), plain: kept >= 0, belowStart: belowStart && kept >= base.length }];
-    if (belowStart && kept < base.length) landings.push({ at: base, plain: false, belowStart: true });
+    if (belowStart && kept < base.length) {
+      landings.push({ at: base, plain: false, belowStart: true });
+    }
     for (const landing of landings) {
       const node = [...landing.at, ...own];
       const truth = nodeTruth(node.join("/"), value);
@@ -290,12 +345,16 @@ function modelWrites(address: string, text: string): Set<string> {
         written.add(`/${node.join("/")}`);
         walk(i + 1, node.slice(0, -1), landing.belowStart);
       }
-      if (truth === "yes" && landing.plain) continue;
+      if (truth === "yes" && landing.plain) {
+        continue;
+      }
       walk(i + 1, context, belowStart);
       walk(i + 1, base, true);
       walk(i + 1, [], base.length === 0);
       for (let depth = landing.at.length; depth < node.length; depth += 1) {
-        if (LOOSE_BRANCHES.has(loose(node.slice(0, depth).join("/")))) walk(i + 1, node.slice(0, depth), landing.belowStart);
+        if (LOOSE_BRANCHES.has(loose(node.slice(0, depth).join("/")))) {
+          walk(i + 1, node.slice(0, depth), landing.belowStart);
+        }
       }
     }
   };
@@ -407,9 +466,13 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
                   ["/", `${kind}.${index}.${relative}`],
                 ] as const) {
                   cases += 1;
-                  if (verdict(policy, address, text) !== "ok") continue;
+                  if (verdict(policy, address, text) !== "ok") {
+                    continue;
+                  }
                   const reached = [...modelWrites(address, text)].filter((node) => !plainOk(policy, node));
-                  if (reached.length > 0) bypass.push(`${name}: ${address} ${text} -> ${reached.join(" ")}`);
+                  if (reached.length > 0) {
+                    bypass.push(`${name}: ${address} ${text} -> ${reached.join(" ")}`);
+                  }
                 }
               }
             }
@@ -440,14 +503,20 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
               for (let pops = 0; pops <= 3; pops += 1) {
                 const text = `${join(strip, first)}=0,${middle}=0,${".".repeat(pops)}${last}=-90`;
                 const request = classifyOscRequest(address, [{ type: "s", value: text }]);
-                if (request.kind !== "write" || request.unresolved) continue;
+                if (request.kind !== "write" || request.unresolved) {
+                  continue;
+                }
                 let written: string[] | null = null;
                 for (const [name, policy] of Object.entries(POLICIES)) {
                   cases += 1;
-                  if (verdict(policy, address, text) !== "ok") continue;
+                  if (verdict(policy, address, text) !== "ok") {
+                    continue;
+                  }
                   written ??= [...modelWrites(address, text)];
                   const reached = written.filter((node) => !plainOk(policy, node));
-                  if (reached.length > 0) bypass.push(`${name}: ${address} ${text} -> ${reached.join(" ")}`);
+                  if (reached.length > 0) {
+                    bypass.push(`${name}: ${address} ${text} -> ${reached.join(" ")}`);
+                  }
                 }
               }
             }
@@ -477,8 +546,12 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
               // Every node the console may write, under every reading, may be written.
               const ok = window.every((a) => plainOk(policy, `/ch/${ch}/${a.path.join("/")}`)) && [...modelWrites(address, text)].every((node) => plainOk(policy, node));
               const v = verdict(policy, address, text);
-              if (ok && v !== "ok") refused.push(`${address} ${text} -> ${v}`);
-              if (!ok && v === "ok") bypass.push(`${address} ${text}`);
+              if (ok && v !== "ok") {
+                refused.push(`${address} ${text} -> ${v}`);
+              }
+              if (!ok && v === "ok") {
+                bypass.push(`${address} ${text}`);
+              }
             }
           }
         }
@@ -502,7 +575,9 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     for (const kind of [...STRIP_KINDS, "mgrp"]) {
       for (const leaf of [...STRIP_TOP, "zz", ...(["dca", "mgrp"].includes(kind) ? [] : [...inserts, ...slots])]) {
         const node = `${kind}/1/${leaf.replace(/\./g, "/")}`;
-        if (isSurelyThere(`/${node}`, valid(node)) !== (nodeTruth(node, valid(node)) === "yes")) wrong.push(`${kind}.1.${leaf}=${valid(node)}`);
+        if (isSurelyThere(`/${node}`, valid(node)) !== (nodeTruth(node, valid(node)) === "yes")) {
+          wrong.push(`${kind}.1.${leaf}=${valid(node)}`);
+        }
       }
     }
     expect(wrong).to.deep.equal([]);
@@ -528,7 +603,9 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
     }
     // No such strip.
-    for (const path of ["/ch/41/fdr", "/dca/17/fdr", "/ch/0/fdr", "/ch/01/fdr"]) expect(isSurelyThere(path, "0"), path).to.equal(false);
+    for (const path of ["/ch/41/fdr", "/dca/17/fdr", "/ch/0/fdr", "/ch/01/fdr"]) {
+      expect(isSurelyThere(path, "0"), path).to.equal(false);
+    }
     expect(isSurelyThere("/ch/40/fdr", "0")).to.equal(true);
   });
 
@@ -591,12 +668,20 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     const ranges = [...readme.matchAll(/^\| `([a-z]+)` \|[^|]*indexed `1\.\.(\d+)`/gm)].map((m) => [m[1] as string, Number(m[2])] as const);
     expect(ranges.map(([name]) => name)).to.deep.equal(["ch", "aux", "bus", "main", "mtx", "dca", "mgrp", "fx"]);
     for (const root of roots) {
-      for (const spelt of [root, root.toUpperCase(), `$${root.replace(/^\$/, "")}`, root.replace(/^\$/, "")]) expect(nodeSurelyAbsent(`/${spelt}`), spelt).to.equal(false);
+      for (const spelt of [root, root.toUpperCase(), `$${root.replace(/^\$/, "")}`, root.replace(/^\$/, "")]) {
+        expect(nodeSurelyAbsent(`/${spelt}`), spelt).to.equal(false);
+      }
     }
-    for (const junk of ["/lg", "/fdr", "/send", "/$lg", "/chx"]) expect(nodeSurelyAbsent(junk), junk).to.equal(true);
+    for (const junk of ["/lg", "/fdr", "/send", "/$lg", "/chx"]) {
+      expect(nodeSurelyAbsent(junk), junk).to.equal(true);
+    }
     for (const [name, count] of ranges) {
-      for (const index of ["1", String(count), `0${count}`, `$${count}`]) expect(nodeSurelyAbsent(`/${name}/${index}/x`), `${name}/${index}`).to.equal(false);
-      for (const index of ["0", "00", String(count + 1), "x", "1x"]) expect(nodeSurelyAbsent(`/${name}/${index}/x`), `${name}/${index}`).to.equal(true);
+      for (const index of ["1", String(count), `0${count}`, `$${count}`]) {
+        expect(nodeSurelyAbsent(`/${name}/${index}/x`), `${name}/${index}`).to.equal(false);
+      }
+      for (const index of ["0", "00", String(count + 1), "x", "1x"]) {
+        expect(nodeSurelyAbsent(`/${name}/${index}/x`), `${name}/${index}`).to.equal(true);
+      }
       expect(nodeSurelyAbsent(`/$${name}/${count + 1}`), `$${name}/${count + 1}`).to.equal(true);
     }
   });
@@ -632,7 +717,9 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
     for (const value of ["", "''", "A".repeat(200), "\u{1F3B8}", "Caf\u00e9", "a\tb", "a\u007fb"]) {
       expect(isSurelyThere("/ch/1/name", value), `name=${value}`).to.equal(false);
     }
-    for (const value of ["", "''", "x", "#D1", "'#D1,#M1'"]) expect(isSurelyThere("/ch/1/tags", value), `tags=${value}`).to.equal(false);
+    for (const value of ["", "''", "x", "#D1", "'#D1,#M1'"]) {
+      expect(isSurelyThere("/ch/1/tags", value), `tags=${value}`).to.equal(false);
+    }
   });
 
   it("takes a number only as the console writes it, in a range on record: of a dump-only leaf, only a switch's 0 or 1", () => {
@@ -654,7 +741,9 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       // An integer the catalog gives no range for, or one not on record (bench-test 5.1b: col, icon).
       ["/$ctl/lib/$actidx", "1"], ["/$ctl/lib/$activeid", "0"], ["/ch/1/icon", "999"], ["/ch/1/icon", "0"], ["/ch/1/col", "18"], ["/ch/1/col", "1"], ["/bus/1/col", "12"], ["/$ctl/lib/$actionidx", "16384"],
     ];
-    for (const [path, value] of no) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
+    for (const [path, value] of no) {
+      expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(false);
+    }
     const yes: [string, string][] = [
       ["/ch/1/in/set/inv", "1"], ["/ch/1/in/set/inv", "0"], ["/ch/1/solosafe", "1"], ["/ch/1/peq/on", "0"], ["/ch/1/postins/on", "1"],
       ["/ch/1/fdr", "-oo"], ["/ch/1/fdr", "-3.5"], ["/ch/1/fdr", "0"], ["/ch/1/fdr", "-0.5"], ["/ch/1/fdr", "-143.999999"], ["/ch/1/send/2/lvl", "-oo"], ["/ch/1/mute", "1"],
@@ -662,7 +751,9 @@ describe("WingBridgeOsc bulk-sets against a console that skips unknown keys and 
       ["/ch/1/send/3/lvl", "-2.9000000000000004"], ["/ch/1/fdr", "0.000001"], ["/ch/1/fdr", "-0.0000012345678901234567"], ["/ch/1/send/3/lvl", String(0.1 + 0.2 - 3.2)], ["/ch/1/fdr", "0.0"],
       ["/ch/1/fdr", "-3.1234567"], ["/ch/1/send/1/plink", "2"], ["/ch/1/main/1/on", "0"], ["/dca/1/mute", "1"],
     ];
-    for (const [path, value] of yes) expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
+    for (const [path, value] of yes) {
+      expect(isSurelyThere(path, value), `${path}=${value}`).to.equal(true);
+    }
   });
 
   it("judges an address and keys spelt with `$`, a leading zero or another case as the node the policy reads", () => {

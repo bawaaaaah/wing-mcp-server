@@ -258,7 +258,9 @@ export class MeterRequestParser {
       const type = TOKEN_TO_GROUP_TYPE.get(byte);
       if (type) {
         collection.type = type;
-        if (!METER_GROUP_TABLE[type].hasIndex) collection.groups.push({ type });
+        if (!METER_GROUP_TABLE[type].hasIndex) {
+          collection.groups.push({ type });
+        }
       } else if (byte < 0x80 && collection.type && METER_GROUP_TABLE[collection.type].hasIndex) {
         collection.groups.push({ type: collection.type, index: byte + 1 });
       } else {
@@ -266,10 +268,15 @@ export class MeterRequestParser {
       }
       return;
     }
-    if (byte === TOKEN_UDP_PORT) this.pending = { token: byte, bytes: [], need: 2 };
-    else if (byte === TOKEN_REPORT_ID) this.pending = { token: byte, bytes: [], need: 4 };
-    else if (byte === TOKEN_COLLECTION_START) this.collection = { groups: [], raw: [byte], unknown: [], type: null };
-    else this.onEvent({ kind: "stray", byte });
+    if (byte === TOKEN_UDP_PORT) {
+      this.pending = { token: byte, bytes: [], need: 2 };
+    } else if (byte === TOKEN_REPORT_ID) {
+      this.pending = { token: byte, bytes: [], need: 4 };
+    } else if (byte === TOKEN_COLLECTION_START) {
+      this.collection = { groups: [], raw: [byte], unknown: [], type: null };
+    } else {
+      this.onEvent({ kind: "stray", byte });
+    }
   }
 }
 

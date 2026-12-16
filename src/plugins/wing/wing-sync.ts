@@ -178,7 +178,9 @@ export function resolveStripSync(sync: WingSyncConfig | undefined, strip: SyncSt
  * is fed by A's ch 3) is left out: one strip of B has one source.
  */
 export function listSyncedStrips(sync: WingSyncConfig | undefined): ResolvedStripSync[] {
-  if (!sync?.enabled) return [];
+  if (!sync?.enabled) {
+    return [];
+  }
   const out = sync.strips.map((s) => resolveStripSync(sync, { kind: s.kind, a: s.a }));
   if (sync.syncAll) {
     // Every listed strip of A is out of syncAll (that is how `enabled: false` excludes one), but only
@@ -187,7 +189,9 @@ export function listSyncedStrips(sync: WingSyncConfig | undefined): ResolvedStri
     const usedB = new Set(out.filter((s) => s.enabled).map((s) => `${s.kind}:${s.b}`));
     for (const kind of SYNC_ALL_KINDS) {
       for (let n = 1; n <= SYNC_STRIP_COUNTS[kind]; n++) {
-        if (listedA.has(`${kind}:${n}`) || usedB.has(`${kind}:${n}`)) continue;
+        if (listedA.has(`${kind}:${n}`) || usedB.has(`${kind}:${n}`)) {
+          continue;
+        }
         out.push(resolveStripSync(sync, { kind, a: n }));
       }
     }
@@ -200,7 +204,9 @@ const STRIP_PATH_RE = new RegExp(`^/(${SYNC_STRIP_KINDS.join("|")})/(\\d+)/(.+)$
 /** "/ch/12/eq/1g" -> { kind: "ch", index: 12, key: "eq.1g" } (the key as a dump names it). */
 export function parseStripPath(path: string): { kind: SyncStripKind; index: number; key: string } | null {
   const m = STRIP_PATH_RE.exec(path);
-  if (!m) return null;
+  if (!m) {
+    return null;
+  }
   return { kind: m[1] as SyncStripKind, index: Number(m[2]), key: (m[3] as string).replace(/\//g, ".") };
 }
 
@@ -233,7 +239,9 @@ function setBounded<V>(map: Map<string, V>, key: string, value: V, max: number):
   map.set(key, value);
   while (map.size > max) {
     const oldest = map.keys().next();
-    if (oldest.done) break;
+    if (oldest.done) {
+      break;
+    }
     map.delete(oldest.value);
   }
 }
@@ -246,7 +254,9 @@ export const SYNC_KNOWN_MAX = 20_000;
  * as a number ("2" and "02", "1k0" and "1000" are two names).
  */
 function isTextParam(path: string | undefined): boolean {
-  if (path === undefined) return false;
+  if (path === undefined) {
+    return false;
+  }
   const type = metaOf(path)?.type;
   return type === "string" || type === "enum";
 }
@@ -256,7 +266,9 @@ function isTextParam(path: string | undefined): boolean {
  * strips the "$" of the last segment only), which the console would refuse with NODE NOT FOUND.
  */
 function isWritableKey(path: string, key: string): boolean {
-  if (key.includes("$")) return false;
+  if (key.includes("$")) {
+    return false;
+  }
   return !metaOf(path)?.readOnly;
 }
 
@@ -285,9 +297,15 @@ const SYNC_EQUAL_EPSILON = 1e-4;
  * catalog says is text (a name, a model, a choice) is compared as a string: "2" and "02" differ.
  */
 export function syncValuesEqual(a: number | string, b: number | string | null | undefined, path?: string): boolean {
-  if (b === null || b === undefined) return false;
-  if (a === b) return true;
-  if (isTextParam(path)) return String(a) === String(b);
+  if (b === null || b === undefined) {
+    return false;
+  }
+  if (a === b) {
+    return true;
+  }
+  if (isTextParam(path)) {
+    return String(a) === String(b);
+  }
   const na = parseDumpNumber(a);
   const nb = parseDumpNumber(b);
   if (na !== null && nb !== null) {
@@ -305,9 +323,15 @@ export function syncValuesEqual(a: number | string, b: number | string | null | 
  * the source by less than half a step), a step taken too large would swallow an operator's nudge.
  */
 export function syncFaderStepDb(db: number): number {
-  if (db >= -10) return 0.039;
-  if (db >= -30) return 0.078;
-  if (db >= -60) return 0.156;
+  if (db >= -10) {
+    return 0.039;
+  }
+  if (db >= -30) {
+    return 0.078;
+  }
+  if (db >= -60) {
+    return 0.156;
+  }
   return 0.47;
 }
 
@@ -317,8 +341,12 @@ const FADER_TAPER_PATH = /\/(fdr|lvl)$/;
 
 /** Same value, without any tolerance: equal strings, or equal numbers ("1k50" and 1500); text parameters as strings only. */
 function exactlyEqual(a: number | string, b: number | string, path: string): boolean {
-  if (String(a) === String(b)) return true;
-  if (isTextParam(path)) return false;
+  if (String(a) === String(b)) {
+    return true;
+  }
+  if (isTextParam(path)) {
+    return false;
+  }
   const na = parseDumpNumber(a);
   return na !== null && na === parseDumpNumber(b);
 }
@@ -336,12 +364,20 @@ function exactlyEqual(a: number | string, b: number | string, path: string): boo
  * - Integers (mutes, on/off, modes) and text (names, models, choices, even "7" or "1k0"): exact.
  */
 export function syncEchoMatches(sent: number | string, pushed: number | string, path: string): boolean {
-  if (exactlyEqual(sent, pushed, path)) return true;
-  if (isTextParam(path)) return false;
+  if (exactlyEqual(sent, pushed, path)) {
+    return true;
+  }
+  if (isTextParam(path)) {
+    return false;
+  }
   const a = parseDumpNumber(sent);
   const b = parseDumpNumber(pushed);
-  if (a === null || b === null) return false;
-  if (metaOf(path)?.type === "int") return false;
+  if (a === null || b === null) {
+    return false;
+  }
+  if (metaOf(path)?.type === "int") {
+    return false;
+  }
   if (FADER_TAPER_PATH.test(path)) {
     return Math.abs(a - b) < ECHO_STEP_FRACTION * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
   }
@@ -898,7 +934,9 @@ class SyncSideState {
   /** Closes the subscription the engine opened, if any. */
   detachSubscription(): void {
     const sub = this.subscription;
-    if (!sub) return;
+    if (!sub) {
+      return;
+    }
     sub.handle.off("change", sub.onChange);
     sub.handle.off("renewal-gap", sub.onGap);
     sub.handle.close();
@@ -906,7 +944,9 @@ class SyncSideState {
   }
 
   clearWeighTimer(): void {
-    if (this.weighTimer) clearTimeout(this.weighTimer);
+    if (this.weighTimer) {
+      clearTimeout(this.weighTimer);
+    }
     this.weighTimer = null;
   }
 }
@@ -1034,8 +1074,11 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     }
     for (const [id, entry] of [...this.held.entries()]) {
       const still = this.revalidate(entry);
-      if (still) this.held.set(id, still);
-      else this.held.delete(id);
+      if (still) {
+        this.held.set(id, still);
+      } else {
+        this.held.delete(id);
+      }
     }
     for (const [id, entry] of [...this.pending.entries()]) {
       clearTimeout(entry.timer);
@@ -1047,7 +1090,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       still.due = true;
       this.pending.set(id, still);
     }
-    for (const id of [...this.pending.keys()]) this.kick(id);
+    for (const id of [...this.pending.keys()]) {
+      this.kick(id);
+    }
   }
 
   /**
@@ -1056,7 +1101,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * already, or stopped (stop() is not undone).
    */
   halt(): boolean {
-    if (this.stopped || !this.sync?.enabled) return false;
+    if (this.stopped || !this.sync?.enabled) {
+      return false;
+    }
     this.configure({ ...this.sync, enabled: false });
     return true;
   }
@@ -1083,10 +1130,14 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     // Another console (or a new connection to it) took this side's place: nothing says it holds what
     // the previous one did. The plugin also calls `consoleReplaced` when console A's host changes,
     // since it detaches the old client before attaching the new one.
-    if (replaced) this.consoleReplaced();
+    if (replaced) {
+      this.consoleReplaced();
+    }
     state.resetAttachment();
     for (const [key, d] of [...this.deferred.entries()]) {
-      if (!key.startsWith(`${side}|`)) continue;
+      if (!key.startsWith(`${side}|`)) {
+        continue;
+      }
       clearTimeout(d.timer);
       this.deferred.delete(key);
     }
@@ -1105,7 +1156,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * error may have missed pushes both ways: see `markDesynced`.
    */
   setPeerState(state: SyncPeerState, error?: string): void {
-    if (this.peerState === "error" && state === "connected") this.markDesynced("B");
+    if (this.peerState === "error" && state === "connected") {
+      this.markDesynced("B");
+    }
     this.peerState = state;
     this.peerError = error ?? null;
   }
@@ -1121,10 +1174,14 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     const state = this.sides[side];
     if (!ok) {
       state.heartbeatFailures++;
-      if (state.heartbeatFailures === 1) this.invalidate(side);
+      if (state.heartbeatFailures === 1) {
+        this.invalidate(side);
+      }
       if (state.heartbeatFailures >= SYNC_HEARTBEAT_FAILURES_FOR_DOWN) {
         state.down = true;
-        if (side === "B") this.setPeerState("error", error ?? "console B does not answer");
+        if (side === "B") {
+          this.setPeerState("error", error ?? "console B does not answer");
+        }
       }
       return;
     }
@@ -1133,7 +1190,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       state.down = false;
       this.markDesynced(side);
     }
-    if (side === "B") this.setPeerState("connected");
+    if (side === "B") {
+      this.setPeerState("connected");
+    }
   }
 
   /**
@@ -1174,14 +1233,22 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     this.outgoing.clear();
     this.bounces.clear();
     this.tripped.clear();
-    for (const p of this.pausedKeys.values()) clearTimeout(p.timer);
+    for (const p of this.pausedKeys.values()) {
+      clearTimeout(p.timer);
+    }
     this.pausedKeys.clear();
-    for (const d of this.deferred.values()) clearTimeout(d.timer);
+    for (const d of this.deferred.values()) {
+      clearTimeout(d.timer);
+    }
     this.deferred.clear();
-    if (this.errorTimer) clearTimeout(this.errorTimer);
+    if (this.errorTimer) {
+      clearTimeout(this.errorTimer);
+    }
     this.errorTimer = null;
     this.suppressedErrors = 0;
-    for (const state of Object.values(this.sides)) state.clearWeighTimer();
+    for (const state of Object.values(this.sides)) {
+      state.clearWeighTimer();
+    }
     this.attach("A", null);
     this.attach("B", null);
   }
@@ -1192,7 +1259,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    */
   setConfigIssue(message: string | null): void {
     this.configIssue = message;
-    if (message) this.recordError({ message }, { urgent: true });
+    if (message) {
+      this.recordError({ message }, { urgent: true });
+    }
   }
 
   /** See `status().offNotSaved`: set by the plugin when a panic OFF in force could not be saved, null once saved. */
@@ -1203,15 +1272,21 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   /** One push from `side`. Cheap and synchronous: anything to write is queued. */
   handleChange(side: SyncSide, change: WingSyncChange): void {
     const state = this.sides[side];
-    if (this.stopped) return;
+    if (this.stopped) {
+      return;
+    }
     if (SYNC_SCENE_CHANGE_PATHS.has(change.path)) {
       // A recall rewrites the whole console: what it was thought to hold no longer stands.
       this.invalidate(side);
       return;
     }
-    if (!this.sync?.enabled || change.shadow) return;
+    if (!this.sync?.enabled || change.shadow) {
+      return;
+    }
     const resolved = this.resolvePush(side, change.path);
-    if (!resolved) return;
+    if (!resolved) {
+      return;
+    }
     this.counters.changesSeen++;
 
     const sticky = this.isTripped(`${resolved.strip.kind}:${resolved.strip.a}|${resolved.key}`);
@@ -1225,10 +1300,15 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     // the newer value), or the operator going back to it: not known until the hold settles it.
     // Stored, a late echo would make the next write of that value be skipped as matching
     // (regression: mute 1, 0, 1 40 ms apart, echoes 60 ms after the ack, left B on 0 unflagged).
-    if (((verdict === "stored" || verdict === "maybe") && pushed.inFlight) || verdict === "ambiguous") state.known.delete(change.path);
-    else setBounded(state.known, change.path, change.value, this.maxKnownPaths);
+    if (((verdict === "stored" || verdict === "maybe") && pushed.inFlight) || verdict === "ambiguous") {
+      state.known.delete(change.path);
+    } else {
+      setBounded(state.known, change.path, change.value, this.maxKnownPaths);
+    }
     const deferredId = `${side}|${change.path}`;
-    if (verdict === "echo" && pushed.lagMs !== undefined) state.lastEcho = { lagMs: Math.round(pushed.lagMs), beforeAck: !!pushed.beforeAck };
+    if (verdict === "echo" && pushed.lagMs !== undefined) {
+      state.lastEcho = { lagMs: Math.round(pushed.lagMs), beforeAck: !!pushed.beforeAck };
+    }
     if (verdict === "echo" && pushed.prompt && isContinuous(change.path, change.value)) {
       // It pushes our writes back: a possible reaction held on this console was one. (Only a
       // prompt echo says so: the same value set by the operator a while later is no evidence, and
@@ -1236,10 +1316,15 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       // is one of a switch or a choice: an operator pressing the mute just written is no rarity.)
       // On a console seen to leave a write unanswered, one exact echo may still be its operator
       // setting that value at once: the echo of a second, different write is needed.
-      if (!state.silent) this.learnPushesBack(side);
-      else if (pushed.close || state.echoProof === null || state.echoProof === pushed.seq) {
-        if (!pushed.close) state.echoProof = pushed.seq ?? null;
-      } else this.learnPushesBack(side);
+      if (!state.silent) {
+        this.learnPushesBack(side);
+      } else if (pushed.close || state.echoProof === null || state.echoProof === pushed.seq) {
+        if (!pushed.close) {
+          state.echoProof = pushed.seq ?? null;
+        }
+      } else {
+        this.learnPushesBack(side);
+      }
     } else if (verdict === "maybe" && !state.silent && this.heldReactionTo(side, pushed.seq ?? 0)) {
       // A second reaction, to a later write: the console reacts to our writes. (Not on a console
       // seen to leave a write unanswered: there, those are two moves of its operator.)
@@ -1255,28 +1340,39 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       if (still.kind === "reaction") {
         // A reaction to the same write, or a move: the console pushes in order, the newer push
         // supersedes the held one (held again below if it is a possible reaction itself).
-        if (verdict === "move") this.resolveHeldReaction(side, still);
+        if (verdict === "move") {
+          this.resolveHeldReaction(side, still);
+        }
       } else if (verdict === "move") {
         // The push held back matched a stale write: this push matching a later one says it was that
         // write's late echo; one matching nothing says it was the operator's.
         this.carry(side, still.change, still.at, still.tick);
-      } else this.counters.echoesIgnored++;
+      } else {
+        this.counters.echoesIgnored++;
+      }
     }
     if (verdict === "echo" || verdict === "stored") {
       // "stored": the console's own take on our write (see classifyPush): never carried back,
       // never a move that could win a conflict.
       this.counters.echoesIgnored++;
-      if (verdict === "stored" || pushed.close) state.doubtful = true;
+      if (verdict === "stored" || pushed.close) {
+        state.doubtful = true;
+      }
       return;
     }
     const at = this.now();
     if (verdict === "ambiguous" || verdict === "maybe") {
       const timer = setTimeout(() => {
         const held = this.deferred.get(deferredId);
-        if (held?.timer !== timer) return;
+        if (held?.timer !== timer) {
+          return;
+        }
         this.deferred.delete(deferredId);
-        if (held.kind === "reaction") this.resolveHeldReaction(side, held);
-        else this.carry(side, held.change, held.at, held.tick);
+        if (held.kind === "reaction") {
+          this.resolveHeldReaction(side, held);
+        } else {
+          this.carry(side, held.change, held.at, held.tick);
+        }
       }, verdict === "maybe" ? SYNC_REACTION_HOLD_MS : SYNC_ECHO_SETTLE_MS);
       timer.unref?.();
       this.deferred.set(
@@ -1293,15 +1389,23 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   /** Whether the loop breaker paused key `id` within SYNC_TRIPPED_MEMORY_MS (an older trip is forgotten). */
   private isTripped(id: string): boolean {
     const at = this.tripped.get(id);
-    if (at === undefined) return false;
-    if (this.now() - at <= SYNC_TRIPPED_MEMORY_MS) return true;
+    if (at === undefined) {
+      return false;
+    }
+    if (this.now() - at <= SYNC_TRIPPED_MEMORY_MS) {
+      return true;
+    }
     this.tripped.delete(id);
     return false;
   }
 
   /** Whether a possible reaction of `side` is held that was taken for an older write than `seq`. */
   private heldReactionTo(side: SyncSide, seq: number): boolean {
-    for (const [id, d] of this.deferred) if (id.startsWith(`${side}|`) && d.kind === "reaction" && (d.seq ?? 0) < seq) return true;
+    for (const [id, d] of this.deferred) {
+      if (id.startsWith(`${side}|`) && d.kind === "reaction" && (d.seq ?? 0) < seq) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -1312,7 +1416,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     state.silent = false;
     state.echoProof = null;
     for (const [id, d] of [...this.deferred.entries()]) {
-      if (!id.startsWith(`${side}|`) || d.kind !== "reaction") continue;
+      if (!id.startsWith(`${side}|`) || d.kind !== "reaction") {
+        continue;
+      }
       clearTimeout(d.timer);
       this.deferred.delete(id);
       this.counters.echoesIgnored++;
@@ -1328,17 +1434,26 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private consumeThrough(side: SyncSide, path: string, seq: number): void {
     const written = this.sides[side].written;
     const list = written.get(path);
-    if (!list) return;
+    if (!list) {
+      return;
+    }
     const left = list.filter((w) => w.seq > seq);
-    if (left.length === 0) written.delete(path);
-    else written.set(path, left);
+    if (left.length === 0) {
+      written.delete(path);
+    } else {
+      written.set(path, left);
+    }
   }
 
   /** A push of `path` from `side` now: the writes of it in flight, or acked at most SYNC_UNANSWERED_MS ago, were answered. */
   private noteHeard(side: SyncSide, path: string): void {
     const now = this.now();
     const written = this.sides[side].written;
-    for (const w of written.get(path) ?? []) if (w.at === null || now - w.at <= SYNC_UNANSWERED_MS) w.heard = true;
+    for (const w of written.get(path) ?? []) {
+      if (w.at === null || now - w.at <= SYNC_UNANSWERED_MS) {
+        w.heard = true;
+      }
+    }
   }
 
   /**
@@ -1350,8 +1465,12 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private noteSilentWrites(side: SyncSide): void {
     const now = this.now();
     for (const [path, list] of [...this.sides[side].written]) {
-      for (const w of list) this.weighAnswer(side, w, now);
-      if (list.some((w) => !this.alive(w, now))) this.liveWrites(side, path);
+      for (const w of list) {
+        this.weighAnswer(side, w, now);
+      }
+      if (list.some((w) => !this.alive(w, now))) {
+        this.liveWrites(side, path);
+      }
     }
   }
 
@@ -1364,10 +1483,16 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    */
   private weighAnswer(side: SyncSide, w: WrittenValue, now: number): void {
     const state = this.sides[side];
-    if (w.checked || w.at === null || w.uncertain || now - w.at <= SYNC_UNANSWERED_MS) return;
+    if (w.checked || w.at === null || w.uncertain || now - w.at <= SYNC_UNANSWERED_MS) {
+      return;
+    }
     w.checked = true;
-    if (w.heard) return;
-    if (state.pushesBack && state.doubtful) this.flagResync(side, "conflict");
+    if (w.heard) {
+      return;
+    }
+    if (state.pushesBack && state.doubtful) {
+      this.flagResync(side, "conflict");
+    }
     state.doubtful = false;
     state.echoProof = null;
     state.silent = true;
@@ -1385,9 +1510,13 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       this.carry(side, held.change, held.at, held.tick);
       return;
     }
-    if (this.stopped || !this.sync?.enabled) return;
+    if (this.stopped || !this.sync?.enabled) {
+      return;
+    }
     const resolved = this.resolvePush(side, held.change.path);
-    if (!resolved || !resolved.strip.edges.includes(edgeFrom(side))) return;
+    if (!resolved || !resolved.strip.edges.includes(edgeFrom(side))) {
+      return;
+    }
     this.counters.conflicts++;
     this.flagResync(side, "conflict");
   }
@@ -1398,8 +1527,12 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       clearTimeout(entry.timer);
       entry.due = true;
     }
-    for (const id of [...this.pending.keys()]) this.kick(id);
-    while (this.lanes.size > 0) await Promise.all([...this.lanes.values()]);
+    for (const id of [...this.pending.keys()]) {
+      this.kick(id);
+    }
+    while (this.lanes.size > 0) {
+      await Promise.all([...this.lanes.values()]);
+    }
   }
 
   /**
@@ -1439,7 +1572,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     const verified =
       !dryRun && !opts.strips && !this.stopped && this.generation === generation &&
       reports.some((r) => r.status === "OK") && reports.every((r) => r.status === "OK");
-    if (verified) this.clearResync(serial);
+    if (verified) {
+      this.clearResync(serial);
+    }
     return {
       dryRun,
       ok: reports.every((r) => r.status === "OK" || r.status === "DRY RUN" || r.status === "SKIPPED"),
@@ -1479,7 +1614,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
           row.outOfSync = differing.length;
           row.differing = differing;
           compared++;
-          if (differing.length > 0) comparedClean = false;
+          if (differing.length > 0) {
+            comparedClean = false;
+          }
         } catch (err) {
           row.error = errorMessage(err);
           comparedClean = false;
@@ -1487,12 +1624,16 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       }
       strips.push(row);
     }
-    if (comparedClean && compared > 0 && this.sync?.enabled && !this.stopped && this.generation === generation) this.clearResync(serial);
+    if (comparedClean && compared > 0 && this.sync?.enabled && !this.stopped && this.generation === generation) {
+      this.clearResync(serial);
+    }
     const lastActivity = this.sides.B.endpoint?.getLastActivityAt?.() ?? null;
     const now = this.now();
     const pausedKeys: WingSyncPausedKey[] = [];
     for (const [id, p] of this.pausedKeys) {
-      if (p.until <= now) continue;
+      if (p.until <= now) {
+        continue;
+      }
       const [stripId = "", key = ""] = splitKeyId(id);
       pausedKeys.push({ strip: stripLabel(stripId), key, until: new Date(p.until).toISOString() });
     }
@@ -1540,16 +1681,22 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   }
 
   private flagResync(side: SyncSide, reason: SyncResyncReason): void {
-    if (!this.sync?.enabled || this.stopped) return;
+    if (!this.sync?.enabled || this.stopped) {
+      return;
+    }
     const wasSet = this.sides.A.needsResync || this.sides.B.needsResync;
     this.sides[side].needsResync = true;
     this.resyncSerial++;
-    if (!wasSet || !this.resyncReason || RESYNC_REASON_RANK[reason] >= RESYNC_REASON_RANK[this.resyncReason]) this.resyncReason = reason;
+    if (!wasSet || !this.resyncReason || RESYNC_REASON_RANK[reason] >= RESYNC_REASON_RANK[this.resyncReason]) {
+      this.resyncReason = reason;
+    }
   }
 
   /** Clears the flag, unless a new reason to resync came up since `serial` was read. */
   private clearResync(serial: number): void {
-    if (serial !== this.resyncSerial) return;
+    if (serial !== this.resyncSerial) {
+      return;
+    }
     this.sides.A.needsResync = false;
     this.sides.B.needsResync = false;
     this.resyncReason = null;
@@ -1562,9 +1709,13 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   /** The synced strip and dump key a push of `side` is about, or null when sync does not carry it. */
   private resolvePush(side: SyncSide, path: string): { strip: ResolvedStripSync; key: string } | null {
     const parsed = parseStripPath(path);
-    if (!parsed) return null;
+    if (!parsed) {
+      return null;
+    }
     const strip = (side === "A" ? this.byA : this.byB).get(`${parsed.kind}:${parsed.index}`);
-    if (!strip || !scopeOfKey(parsed.key, strip.scopes) || !isWritableKey(path, parsed.key) || !isSyncableKey(strip, parsed.key)) return null;
+    if (!strip || !scopeOfKey(parsed.key, strip.scopes) || !isWritableKey(path, parsed.key) || !isSyncableKey(strip, parsed.key)) {
+      return null;
+    }
     return { strip, key: parsed.key };
   }
 
@@ -1574,15 +1725,21 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * push was held (see `deferred`) from that `changeClock` tick on.
    */
   private carry(side: SyncSide, change: WingSyncChange, at: number, heldSince?: number): void {
-    if (this.stopped || !this.sync?.enabled) return;
+    if (this.stopped || !this.sync?.enabled) {
+      return;
+    }
     const resolved = this.resolvePush(side, change.path);
-    if (!resolved) return;
+    if (!resolved) {
+      return;
+    }
     const { strip, key } = resolved;
     const tick = ++this.changeClock;
     setBounded(this.sides[side].changedAt, change.path, tick, this.maxKnownPaths);
     setBounded(this.sides[side].pushedTime, change.path, at, this.maxKnownPaths);
     const edge = edgeFrom(side);
-    if (!strip.edges.includes(edge)) return;
+    if (!strip.edges.includes(edge)) {
+      return;
+    }
     if (this.inFlight(side, change.path)) {
       // A move pushed while our write of the key to this console is not acked yet: the console
       // pushes in order, so it applied the move before our write, which then overwrote it. The
@@ -1635,9 +1792,13 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
 
   /** Starts the due write of strip `id` unless its lane is busy (it then starts when the lane frees). */
   private kick(id: string): void {
-    if (this.stopped || this.lanes.has(id)) return;
+    if (this.stopped || this.lanes.has(id)) {
+      return;
+    }
     const entry = this.pending.get(id);
-    if (!entry?.due) return;
+    if (!entry?.due) {
+      return;
+    }
     this.pending.delete(id);
     clearTimeout(entry.timer);
     if (this.holds.has(id)) {
@@ -1650,7 +1811,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       .catch((err: unknown) => console.warn("[wing-sync] live write failed:", err))
       .finally(() => {
         // stop() forgets the lanes: a lane from before it must not free (or start) one opened since.
-        if (this.lanes.get(id) !== run) return;
+        if (this.lanes.get(id) !== run) {
+          return;
+        }
         this.lanes.delete(id);
         this.kick(id);
       });
@@ -1659,7 +1822,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
 
   /** Waits until strip `id`'s lane is idle. */
   private async drain(id: string): Promise<void> {
-    for (let lane = this.lanes.get(id); lane; lane = this.lanes.get(id)) await lane;
+    for (let lane = this.lanes.get(id); lane; lane = this.lanes.get(id)) {
+      await lane;
+    }
   }
 
   /**
@@ -1678,13 +1843,17 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     const source: SyncSide = edge === "A->B" ? "A" : "B";
     const target = other(source);
     const [src, dst] = [this.sides[source].endpoint, this.sides[target].endpoint];
-    if (!src || !dst) return { changed: [], status: "ERROR", error: `console ${!src ? source : target} is not connected` };
+    if (!src || !dst) {
+      return { changed: [], status: "ERROR", error: `console ${!src ? source : target} is not connected` };
+    }
     const srcBase = stripBase(strip.kind, source === "A" ? strip.a : strip.b);
     const dstBase = stripBase(strip.kind, target === "A" ? strip.a : strip.b);
     const holdIds = dryRun ? [] : [`A|${stripBase(strip.kind, strip.a)}`, `B|${stripBase(strip.kind, strip.b)}`];
     const epoch = this.epoch;
     const label = `${strip.kind} ${strip.a}`;
-    for (const id of holdIds) this.holds.set(id, (this.holds.get(id) ?? 0) + 1);
+    for (const id of holdIds) {
+      this.holds.set(id, (this.holds.get(id) ?? 0) + 1);
+    }
     // A live write already on its way to either side lands before the dumps.
     await Promise.all(holdIds.map((id) => this.drain(id)));
     // A target-side move only wins over the initial write when it would be carried back live.
@@ -1704,16 +1873,22 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         dstDump = await this.bounded(dst.dump(dstBase), `dump of ${dstBase}`);
       } catch (err) {
         const gone = replaced();
-        if (gone) return { changed: [], status: "ERROR", error: gone };
+        if (gone) {
+          return { changed: [], status: "ERROR", error: gone };
+        }
         this.recordError({ message: `initial sync ${dstBase}: ${errorMessage(err)}`, edge, strip: label });
         return { changed: [], status: "ERROR", error: errorMessage(err) };
       }
       const goneAfterDump = replaced();
-      if (goneAfterDump) return { changed: [], status: "ERROR", error: goneAfterDump };
+      if (goneAfterDump) {
+        return { changed: [], status: "ERROR", error: goneAfterDump };
+      }
       const changed = diffTransfer(dstDump, this.plan(strip, srcDump, dstDump), (next, current, key) =>
         syncValuesEqual(next, current, keyPath(dstBase, key)),
       );
-      if (dryRun) return { changed, status: "DRY RUN" };
+      if (dryRun) {
+        return { changed, status: "DRY RUN" };
+      }
       let status = "OK";
       let error: string | undefined;
       const done: KeyDiff[] = [];
@@ -1747,7 +1922,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
               scopeOfKey(key, scopes) && !movedSinceDump(source, srcBase, key) && !(watchTarget && movedSinceDump(target, dstBase, key)),
           ),
         );
-        if (Object.keys(fresh).length === 0) continue;
+        if (Object.keys(fresh).length === 0) {
+          continue;
+        }
         const knownPrevious = Object.fromEntries(Object.keys(fresh).map((k) => [k, dstDump[k] ?? null]));
         const remembered = this.rememberWrite(target, dstBase, fresh);
         let ack: { ok: boolean; status: string };
@@ -1761,8 +1938,11 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
             break;
           }
           // It may have been applied all the same (see uncertainWrite), unless it was never sent.
-          if (neverSent(err)) this.forgetWrite(target, remembered);
-          else this.uncertainWrite(target, remembered);
+          if (neverSent(err)) {
+            this.forgetWrite(target, remembered);
+          } else {
+            this.uncertainWrite(target, remembered);
+          }
           this.flagResync(target, "write-failed");
           status = "ERROR";
           error = errorMessage(err);
@@ -1785,7 +1965,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         this.ackWrite(target, remembered);
         for (const key of Object.keys(fresh)) {
           const diff = byKey.get(key);
-          if (diff) done.push(diff);
+          if (diff) {
+            done.push(diff);
+          }
         }
       }
       if (done.length > 0 && !this.stopped) {
@@ -1801,14 +1983,20 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   /** What the target strip should hold: the source's keys under the strip's scopes that may cross. */
   private plan(strip: ResolvedStripSync, source: Record<string, number | string>, target: Record<string, number | string>): Record<string, number | string> {
     const planned = planTransfer(source, target, strip.scopes);
-    for (const key of Object.keys(planned)) if (!isSyncableKey(strip, key)) delete planned[key];
+    for (const key of Object.keys(planned)) {
+      if (!isSyncableKey(strip, key)) {
+        delete planned[key];
+      }
+    }
     return planned;
   }
 
   /** Ends an initial sync's hold on its strips and sends what live sync gathered meanwhile. */
   private async release(ids: string[], epoch: number): Promise<void> {
     // stop() dropped every hold: one taken before it is not this run's to give back.
-    if (epoch !== this.epoch) return;
+    if (epoch !== this.epoch) {
+      return;
+    }
     const released: string[] = [];
     for (const id of ids) {
       const left = (this.holds.get(id) ?? 1) - 1;
@@ -1818,7 +2006,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       }
       this.holds.delete(id);
       const parked = this.held.get(id);
-      if (!parked) continue;
+      if (!parked) {
+        continue;
+      }
       this.held.delete(id);
       // What gathered while parked is older than anything pending since.
       const newer = this.pending.get(id);
@@ -1838,10 +2028,16 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private revalidate(entry: Pending): Pending | null {
     const source: SyncSide = entry.edge === "A->B" ? "A" : "B";
     const strip = (source === "A" ? this.byA : this.byB).get(entry.sourceKey);
-    if (!strip || !strip.edges.includes(entry.edge)) return null;
-    if (stripBase(strip.kind, source === "A" ? strip.b : strip.a) !== entry.base) return null;
+    if (!strip || !strip.edges.includes(entry.edge)) {
+      return null;
+    }
+    if (stripBase(strip.kind, source === "A" ? strip.b : strip.a) !== entry.base) {
+      return null;
+    }
     const keys = Object.keys(entry.assignments).filter((key) => scopeOfKey(key, strip.scopes) && isSyncableKey(strip, key));
-    if (keys.length === 0) return null;
+    if (keys.length === 0) {
+      return null;
+    }
     return {
       base: entry.base,
       edge: entry.edge,
@@ -1860,8 +2056,12 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    */
   private isConflict(source: SyncSide, srcBase: string, dstBase: string, key: string, tick: number): boolean {
     const target = other(source);
-    if ((this.sides[target].changedAt.get(keyPath(dstBase, key)) ?? 0) > tick) return true;
-    if (this.overwroteSource(source, srcBase, key, tick)) return true;
+    if ((this.sides[target].changedAt.get(keyPath(dstBase, key)) ?? 0) > tick) {
+      return true;
+    }
+    if (this.overwroteSource(source, srcBase, key, tick)) {
+      return true;
+    }
     const reverseId = `${source}|${srcBase}`;
     return (
       key in (this.pending.get(reverseId)?.assignments ?? {}) ||
@@ -1886,7 +2086,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     }
     for (const map of [this.pending, this.held]) {
       const entry = map.get(reverseId);
-      if (!entry || !(key in entry.assignments)) continue;
+      if (!entry || !(key in entry.assignments)) {
+        continue;
+      }
       delete entry.assignments[key];
       delete entry.ticks[key];
       this.counters.conflicts++;
@@ -1931,7 +2133,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     }
     rec.streak = rec.streak.filter((t) => now - t <= this.loopWindowMs);
     rec.streak.push(now);
-    if (rec.streak.length <= this.loopLimit) return false;
+    if (rec.streak.length <= this.loopLimit) {
+      return false;
+    }
     this.pauseKey(id, rec.streak.length);
     return true;
   }
@@ -1939,7 +2143,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private pauseKey(id: string, reversals: number): void {
     const [stripId = "", key = ""] = splitKeyId(id);
     const old = this.pausedKeys.get(id);
-    if (old) clearTimeout(old.timer);
+    if (old) {
+      clearTimeout(old.timer);
+    }
     const timer = setTimeout(() => this.endPause(id), this.loopPauseMs);
     timer.unref?.();
     this.pausedKeys.set(id, { until: this.now() + this.loopPauseMs, timer });
@@ -1967,8 +2173,12 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private isKeyPaused(stripId: string, key: string): boolean {
     const id = `${stripId}|${key}`;
     const paused = this.pausedKeys.get(id);
-    if (!paused) return false;
-    if (this.now() < paused.until) return true;
+    if (!paused) {
+      return false;
+    }
+    if (this.now() < paused.until) {
+      return true;
+    }
     this.endPause(id);
     return false;
   }
@@ -1981,18 +2191,28 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    */
   private endPause(id: string): void {
     const paused = this.pausedKeys.get(id);
-    if (!paused) return;
+    if (!paused) {
+      return;
+    }
     clearTimeout(paused.timer);
     this.pausedKeys.delete(id);
-    if (this.stopped || !this.sync?.enabled) return;
+    if (this.stopped || !this.sync?.enabled) {
+      return;
+    }
     const [stripId = "", key = ""] = splitKeyId(id);
     const strip = this.byA.get(stripId);
-    if (!strip || !scopeOfKey(key, strip.scopes) || !isSyncableKey(strip, key)) return;
+    if (!strip || !scopeOfKey(key, strip.scopes) || !isSyncableKey(strip, key)) {
+      return;
+    }
     const master = this.sync.master;
     const from: SyncSide = strip.edges.includes(edgeFrom(master)) ? master : other(master);
-    if (!strip.edges.includes(edgeFrom(from))) return;
+    if (!strip.edges.includes(edgeFrom(from))) {
+      return;
+    }
     const srcPath = keyPath(stripBase(strip.kind, from === "A" ? strip.a : strip.b), key);
-    if (!isWritableKey(srcPath, key)) return;
+    if (!isWritableKey(srcPath, key)) {
+      return;
+    }
     const value = this.sides[from].known.get(srcPath);
     if (value === undefined) {
       // What the master holds is not known any more (forgotten, evicted): the key was paused and
@@ -2004,7 +2224,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   }
 
   private async flush(target: SyncSide, entry: Pending): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped) {
+      return;
+    }
     const endpoint = this.sides[target].endpoint;
     const keys = Object.keys(entry.assignments);
     const strip = this.byA.get(entry.stripId);
@@ -2025,7 +2247,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         this.flagResync(target, "paused-key");
         continue;
       }
-      if (!this.keepAgainstConflict(strip, source, srcBase, entry.base, key, entry.ticks[key] ?? 0)) continue;
+      if (!this.keepAgainstConflict(strip, source, srcBase, entry.base, key, entry.ticks[key] ?? 0)) {
+        continue;
+      }
       if (syncValuesEqual(value, this.sides[target].known.get(path), path) && !this.inFlight(target, path)) {
         this.counters.skippedMatching++;
         continue;
@@ -2044,11 +2268,15 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     // move of a later chunk's key on the target, or on the source, is weighed against it.
     const laneId = `${target}|${entry.base}`;
     const unsent = new Map(Object.keys(toWrite).map((key) => [key, entry.ticks[key] ?? 0]));
-    if (unsent.size === 0) return;
+    if (unsent.size === 0) {
+      return;
+    }
     this.outgoing.set(laneId, unsent);
     try {
       for (const planned of orderedChunks(toWrite)) {
-        if (this.stopped || this.epoch !== epoch) return;
+        if (this.stopped || this.epoch !== epoch) {
+          return;
+        }
         let chunk = planned;
         if (this.generation !== generation) {
           // Settings changed while an earlier chunk was out: only what they still carry here.
@@ -2062,15 +2290,21 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
           ),
         );
         // Every key of this chunk is settled now, sent or left out: no longer on its way.
-        for (const key of Object.keys(planned)) unsent.delete(key);
-        if (Object.keys(chunk).length === 0) continue;
+        for (const key of Object.keys(planned)) {
+          unsent.delete(key);
+        }
+        if (Object.keys(chunk).length === 0) {
+          continue;
+        }
         // Remembered before sending: the echo can arrive before the ack.
         const remembered = this.rememberWrite(target, entry.base, chunk);
         try {
           // Never journaled: no tool call made this write, whatever async scope it runs in.
           const ack = await this.bounded(endpoint.bulkSet(entry.base, chunk, { verifyText: false, journal: false }), `write to ${entry.base}`);
           // Stopped, or console replaced meanwhile: this ack says nothing about what is attached now.
-          if (this.stopped || this.epoch !== epoch || this.sides[target].endpoint !== endpoint) return;
+          if (this.stopped || this.epoch !== epoch || this.sides[target].endpoint !== endpoint) {
+            return;
+          }
           if (!ack.ok) {
             // An explicit refusal: the console changed nothing, no echo is to be expected.
             this.forgetWrite(target, remembered);
@@ -2084,17 +2318,24 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
           // Guarded: a throwing listener must not turn this acked write into a failed one below.
           this.emitGuarded("write", { edge: entry.edge, base: entry.base, assignments: chunk });
         } catch (err) {
-          if (this.stopped || this.epoch !== epoch || this.sides[target].endpoint !== endpoint) return;
+          if (this.stopped || this.epoch !== epoch || this.sides[target].endpoint !== endpoint) {
+            return;
+          }
           // A timeout or a socket error says nothing about whether the console applied the write;
           // a write refused before it was sent (queue full, or waited too long in it) changed nothing.
-          if (neverSent(err)) this.forgetWrite(target, remembered);
-          else this.uncertainWrite(target, remembered);
+          if (neverSent(err)) {
+            this.forgetWrite(target, remembered);
+          } else {
+            this.uncertainWrite(target, remembered);
+          }
           this.flagResync(target, "write-failed");
           this.recordError({ message: `${entry.base}: ${errorMessage(err)}`, edge: entry.edge, strip: label });
         }
       }
     } finally {
-      if (this.outgoing.get(laneId) === unsent) this.outgoing.delete(laneId);
+      if (this.outgoing.get(laneId) === unsent) {
+        this.outgoing.delete(laneId);
+      }
     }
   }
 
@@ -2113,7 +2354,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       this.flagResync(source, "conflict");
       return false;
     }
-    if (strip.edges.length < 2 || !this.isConflict(source, srcBase, dstBase, key, tick)) return true;
+    if (strip.edges.length < 2 || !this.isConflict(source, srcBase, dstBase, key, tick)) {
+      return true;
+    }
     if (source !== (this.sync?.master ?? "A")) {
       // The master's own value of the key is, or will be, carried the other way.
       this.counters.conflicts++;
@@ -2136,7 +2379,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
 
   /** Whether an entry still counts: in flight (at most SYNC_IN_FLIGHT_MAX_MS), or within its echo life. */
   private alive(w: WrittenValue, now: number): boolean {
-    if (w.at === null) return now - w.sentAt <= this.inFlightMaxMs;
+    if (w.at === null) {
+      return now - w.sentAt <= this.inFlightMaxMs;
+    }
     const end = Math.min(w.at + (w.uncertain ? this.uncertainEchoMs : this.echoWindowMs), w.expiresAt ?? Infinity);
     return now <= end;
   }
@@ -2148,16 +2393,25 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private liveWrites(side: SyncSide, path: string): WrittenValue[] {
     const written = this.sides[side].written;
     const list = written.get(path);
-    if (!list) return [];
+    if (!list) {
+      return [];
+    }
     const now = this.now();
     const live = list.filter((w) => {
-      if (this.alive(w, now)) return true;
+      if (this.alive(w, now)) {
+        return true;
+      }
       this.weighAnswer(side, w, now);
-      if (w.at === null) this.flagResync(side, "write-failed");
+      if (w.at === null) {
+        this.flagResync(side, "write-failed");
+      }
       return false;
     });
-    if (live.length === 0) written.delete(path);
-    else if (live.length !== list.length) written.set(path, live);
+    if (live.length === 0) {
+      written.delete(path);
+    } else if (live.length !== list.length) {
+      written.set(path, live);
+    }
     return live;
   }
 
@@ -2174,18 +2428,28 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   /** Whether a write to `path` of `side` was sent at most `inFlightMaxMs` ago and has not settled (see `open`). */
   private openWrite(side: SyncSide, path: string): boolean {
     const set = this.sides[side].open.get(path);
-    if (!set) return false;
+    if (!set) {
+      return false;
+    }
     const now = this.now();
-    for (const w of set) if (now - w.sentAt <= this.inFlightMaxMs) return true;
+    for (const w of set) {
+      if (now - w.sentAt <= this.inFlightMaxMs) {
+        return true;
+      }
+    }
     return false;
   }
 
   /** A write settled (acked, thrown or refused): no longer open. */
   private closeWrite(side: SyncSide, path: string, entry: WrittenValue): void {
     const set = this.sides[side].open.get(path);
-    if (!set) return;
+    if (!set) {
+      return;
+    }
     set.delete(entry);
-    if (set.size === 0) this.sides[side].open.delete(path);
+    if (set.size === 0) {
+      this.sides[side].open.delete(path);
+    }
   }
 
   /** Notes a write about to be sent: in flight (its echo expected) until `ackWrite`, `uncertainWrite` or `forgetWrite`. */
@@ -2201,8 +2465,11 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       list.push(entry);
       state.written.set(path, list);
       const open = state.open.get(path);
-      if (open) open.add(entry);
-      else state.open.set(path, new Set([entry]));
+      if (open) {
+        open.add(entry);
+      } else {
+        state.open.set(path, new Set([entry]));
+      }
       setBounded(state.writtenAt, path, tick, this.maxKnownPaths);
       out.push({ path, entry, tick });
     }
@@ -2229,24 +2496,41 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         // Something else was pushed while it was in flight: whether the console applied it before
         // or after our write is not known, so neither value is assumed (no write is skipped on it).
         state.known.delete(path);
-      } else if (!consumed) setBounded(state.known, path, entry.value, this.maxKnownPaths);
+      } else if (!consumed) {
+        setBounded(state.known, path, entry.value, this.maxKnownPaths);
+      }
     }
-    if (remembered.length > 0) this.scheduleWeigh(target, now + SYNC_UNANSWERED_MS + 1);
+    if (remembered.length > 0) {
+      this.scheduleWeigh(target, now + SYNC_UNANSWERED_MS + 1);
+    }
   }
 
   /** Weighs `side`'s acked writes at `at` (`noteSilentWrites`) unless a weigh is already due by then. */
   private scheduleWeigh(side: SyncSide, at: number): void {
-    if (this.stopped || this.sides[side].weighTimer) return;
+    if (this.stopped || this.sides[side].weighTimer) {
+      return;
+    }
     const timer = setTimeout(() => {
-      if (this.sides[side].weighTimer !== timer) return;
+      if (this.sides[side].weighTimer !== timer) {
+        return;
+      }
       this.sides[side].weighTimer = null;
-      if (this.stopped) return;
+      if (this.stopped) {
+        return;
+      }
       this.noteSilentWrites(side);
       // Writes acked since this was scheduled: weighed when their own time is over.
       let next = Infinity;
-      for (const list of this.sides[side].written.values())
-        for (const w of list) if (w.at !== null && !w.checked && !w.uncertain) next = Math.min(next, w.at + SYNC_UNANSWERED_MS + 1);
-      if (next < Infinity) this.scheduleWeigh(side, next);
+      for (const list of this.sides[side].written.values()) {
+        for (const w of list) {
+          if (w.at !== null && !w.checked && !w.uncertain) {
+            next = Math.min(next, w.at + SYNC_UNANSWERED_MS + 1);
+          }
+        }
+      }
+      if (next < Infinity) {
+        this.scheduleWeigh(side, next);
+      }
     }, Math.max(0, at - this.now()));
     timer.unref?.();
     this.sides[side].weighTimer = timer;
@@ -2273,8 +2557,11 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     for (const { path, entry } of remembered) {
       this.closeWrite(target, path, entry);
       const list = this.sides[target].written.get(path)?.filter((w) => w !== entry);
-      if (list && list.length > 0) this.sides[target].written.set(path, list);
-      else this.sides[target].written.delete(path);
+      if (list && list.length > 0) {
+        this.sides[target].written.set(path, list);
+      } else {
+        this.sides[target].written.delete(path);
+      }
     }
   }
 
@@ -2300,7 +2587,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private classifyPush(side: SyncSide, path: string, value: number | string, sticky: boolean): PushClass {
     const state = this.sides[side];
     const list = this.liveWrites(side, path);
-    if (list.length === 0) return { verdict: "move" };
+    if (list.length === 0) {
+      return { verdict: "move" };
+    }
     // On a console not seen to push back, an exact match is an echo only as soon as an echo comes: a
     // console that answers our writes at all does so at once (the first answer teaches `pushesBack`).
     // Later, it is the operator setting that value again (regression: going back, half a second
@@ -2315,7 +2604,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     // a nudge within it, a while after a write whose echo was lost, was dropped as that echo).
     const closeOk = close >= 0 && (FADER_TAPER_PATH.test(path) || this.isPrompt(list[close] as WrittenValue, echoNow));
     const byTolerance = closeOk && state.pushesBack;
-    if (byTolerance) index = close;
+    if (byTolerance) {
+      index = close;
+    }
     if (index < 0) {
       const now = this.now();
       // On a console not seen to push back, a value within echo tolerance is a possible reaction only
@@ -2328,8 +2619,11 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       const reaction = promptClose ? close : list.findIndex((w) => open(w) && this.isReaction(w, value, path, sticky, now));
       const keepInFlight = () => {
         const kept = list.filter((w) => w.at === null);
-        if (kept.length === 0) state.written.delete(path);
-        else state.written.set(path, kept);
+        if (kept.length === 0) {
+          state.written.delete(path);
+        } else {
+          state.written.set(path, kept);
+        }
       };
       if (reaction < 0) {
         keepInFlight();
@@ -2341,15 +2635,22 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       // tolerance of an older acked write, while a newer one was in flight, was carried once held,
       // and the newer write left the two consoles apart without a resync).
       const inFlight = list.some((w) => w.at === null) || this.openWrite(side, path);
-      for (const x of list) if (x.at === null) x.disturbed = true;
+      for (const x of list) {
+        if (x.at === null) {
+          x.disturbed = true;
+        }
+      }
       if (!state.pushesBack) {
         reactedTo.answered = true;
         keepInFlight();
         return { verdict: "maybe", inFlight, seq: reactedTo.seq };
       }
       const newer = list.slice(reaction + 1);
-      if (newer.length === 0) state.written.delete(path);
-      else state.written.set(path, newer);
+      if (newer.length === 0) {
+        state.written.delete(path);
+      } else {
+        state.written.set(path, newer);
+      }
       return { verdict: "stored", inFlight, seq: reactedTo.seq };
     }
     const matched = list[index] as WrittenValue;
@@ -2359,10 +2660,17 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     const stale = rest.some((w) => w.at !== null && !w.uncertain);
     if (!stale) {
       const end = this.now() + SYNC_ECHO_SETTLE_MS;
-      for (const w of rest) if (w.at !== null) w.expiresAt = Math.min(w.expiresAt ?? Infinity, end);
+      for (const w of rest) {
+        if (w.at !== null) {
+          w.expiresAt = Math.min(w.expiresAt ?? Infinity, end);
+        }
+      }
     }
-    if (rest.length === 0) state.written.delete(path);
-    else state.written.set(path, rest);
+    if (rest.length === 0) {
+      state.written.delete(path);
+    } else {
+      state.written.set(path, rest);
+    }
     return stale ? { verdict: "ambiguous" } : { verdict: "echo", prompt, seq: matched.seq, ...lag, ...(byTolerance ? { close: true } : {}) };
   }
 
@@ -2379,7 +2687,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    */
   private isReaction(w: WrittenValue, pushed: number | string, path: string, sticky: boolean, now: number): boolean {
     const gap = w.at === null ? 0 : Math.max(0, now - w.at);
-    if (gap <= SYNC_NEAR_REACTION_MS && nearValue(w.value, pushed, path)) return true;
+    if (gap <= SYNC_NEAR_REACTION_MS && nearValue(w.value, pushed, path)) {
+      return true;
+    }
     return sticky && gap <= this.loopReactionMs;
   }
 
@@ -2389,7 +2699,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * `repeated`) when the interval ends. `urgent` ones (loop breaker, settings) are always emitted.
    */
   private recordError(e: Omit<WingSyncError, "at" | "repeated">, opts: { urgent?: boolean } = {}): void {
-    if (this.stopped) return;
+    if (this.stopped) {
+      return;
+    }
     this.counters.errors++;
     this.lastError = { at: new Date(this.now()).toISOString(), ...e };
     if (this.errorTimer && !opts.urgent) {
@@ -2397,13 +2709,17 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       return;
     }
     this.emitError(this.lastError);
-    if (!this.errorTimer) this.startErrorInterval();
+    if (!this.errorTimer) {
+      this.startErrorInterval();
+    }
   }
 
   private startErrorInterval(): void {
     this.errorTimer = setTimeout(() => {
       this.errorTimer = null;
-      if (this.suppressedErrors === 0 || this.stopped || !this.lastError) return;
+      if (this.suppressedErrors === 0 || this.stopped || !this.lastError) {
+        return;
+      }
       const repeated = this.suppressedErrors;
       this.suppressedErrors = 0;
       this.emitError({ ...this.lastError, repeated });
@@ -2427,7 +2743,9 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   }
 
   private cancelPending(): void {
-    for (const entry of this.pending.values()) clearTimeout(entry.timer);
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+    }
     this.pending.clear();
   }
 }
@@ -2446,12 +2764,18 @@ function isContinuous(path: string, value: number | string): boolean {
  * 2 -> 2.5 Q or 1000 -> 1020 Hz nudge is never one). Integers and text never are.
  */
 function nearValue(written: number | string | undefined, pushed: number | string, path: string): boolean {
-  if (written === undefined) return false;
+  if (written === undefined) {
+    return false;
+  }
   const a = parseDumpNumber(written);
   const b = parseDumpNumber(pushed);
   const meta = metaOf(path);
-  if (a === null || b === null || meta?.type === "int" || isTextParam(path)) return false;
-  if (FADER_TAPER_PATH.test(path)) return Math.abs(a - b) <= 2 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
+  if (a === null || b === null || meta?.type === "int" || isTextParam(path)) {
+    return false;
+  }
+  if (FADER_TAPER_PATH.test(path)) {
+    return Math.abs(a - b) <= 2 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
+  }
   return Math.abs(a - b) <= Math.max(1e-3 * Math.max(1, Math.abs(a), Math.abs(b)), meta?.step ? meta.step / 2 : 0);
 }
 
@@ -2460,11 +2784,17 @@ function nearValue(written: number | string | undefined, pushed: number | string
  * steps, or max(0.5, 2%). Only counts bounces; never decides whether a push is carried.
  */
 function loopNearValue(written: number | string | undefined, pushed: number | string, path: string): boolean {
-  if (written === undefined) return false;
+  if (written === undefined) {
+    return false;
+  }
   const a = parseDumpNumber(written);
   const b = parseDumpNumber(pushed);
-  if (a === null || b === null || metaOf(path)?.type === "int" || isTextParam(path)) return false;
-  if (FADER_TAPER_PATH.test(path)) return Math.abs(a - b) <= 4 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
+  if (a === null || b === null || metaOf(path)?.type === "int" || isTextParam(path)) {
+    return false;
+  }
+  if (FADER_TAPER_PATH.test(path)) {
+    return Math.abs(a - b) <= 4 * Math.min(syncFaderStepDb(a), syncFaderStepDb(b));
+  }
   return Math.abs(a - b) <= Math.max(0.5, Math.abs(a) * 0.02);
 }
 

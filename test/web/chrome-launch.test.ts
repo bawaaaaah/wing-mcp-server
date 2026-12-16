@@ -14,8 +14,11 @@ describe("a Chrome for the tests (chrome.ts)", () => {
       ["REQUIRE_CHROME", saved.require],
       ["PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH", saved.path],
     ] as const) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
     }
   });
 
@@ -66,9 +69,13 @@ describe("a Chrome for the tests (chrome.ts)", () => {
 
   it("the builds found under /opt/pw-browsers: headless shells first, never the wrapped real binaries", () => {
     const found = discovered();
-    for (const file of found) expect(file.startsWith("/opt/pw-browsers/chromium")).to.equal(true);
+    for (const file of found) {
+      expect(file.startsWith("/opt/pw-browsers/chromium")).to.equal(true);
+    }
     const firstFull = found.findIndex((file) => !file.includes("headless"));
-    if (firstFull >= 0) expect(found.slice(firstFull).some((file) => file.includes("headless"))).to.equal(false);
+    if (firstFull >= 0) {
+      expect(found.slice(firstFull).some((file) => file.includes("headless"))).to.equal(false);
+    }
     expect(found.some((file) => file.includes("/real/"))).to.equal(false);
   });
 });

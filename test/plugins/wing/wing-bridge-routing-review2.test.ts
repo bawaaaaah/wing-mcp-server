@@ -25,7 +25,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await sleep(10);
   }
 }
@@ -101,7 +103,9 @@ while True:
 `;
 
     it("reads back a write dropped for being too old once the console connection opens, so the tablet's control snaps back", async function () {
-      if (!hasPython) this.skip();
+      if (!hasPython) {
+        this.skip();
+      }
       this.timeout(20_000);
       const py = spawn("python3", ["-I", "-c", SLOW_OPEN, "3"]);
       let out = "";
@@ -192,7 +196,9 @@ while True:
         t.close();
       } finally {
         await proxy.stop();
-        for (const m of [A, B1, B2]) await m.stop();
+        for (const m of [A, B1, B2]) {
+          await m.stop();
+        }
       }
     });
 
@@ -210,11 +216,17 @@ while True:
       const clients: NativeTestClient[] = [];
       try {
         expect(MAX_SESSIONS_PER_ADDRESS).to.equal(16);
-        for (let i = 0; i < MAX_SESSIONS_PER_ADDRESS; i += 1) clients.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3"));
+        for (let i = 0; i < MAX_SESSIONS_PER_ADDRESS; i += 1) {
+          clients.push(await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3"));
+        }
         await waitFor(() => proxy.getStatus().sessions.length === MAX_SESSIONS_PER_ADDRESS, 2000, "all served");
         await sleep(20);
         // Every connection but the second shows activity: the second is the idlest.
-        for (const [i, c] of clients.entries()) if (i !== 1) c.send(encodeNodeId(mockA.idOf("ch/1/fdr")), [TOKEN_DATA_REQUEST]);
+        for (const [i, c] of clients.entries()) {
+          if (i !== 1) {
+            c.send(encodeNodeId(mockA.idOf("ch/1/fdr")), [TOKEN_DATA_REQUEST]);
+          }
+        }
         await sleep(50);
         const newcomer = await new NativeTestClient().connect(proxy.port, "127.0.0.1", "127.0.0.3");
         clients.push(newcomer);
@@ -224,7 +236,9 @@ while True:
         expect(clients.filter((c) => c.closed)).to.have.lengthOf(1);
         expect(proxy.getStatus().sessions.length).to.equal(MAX_SESSIONS_PER_ADDRESS);
       } finally {
-        for (const c of clients) c.close();
+        for (const c of clients) {
+          c.close();
+        }
         await proxy.stop();
         await mockA.stop();
       }
@@ -326,7 +340,9 @@ while True:
       try {
         await bridge.configure(bridgeSettings({ profiles: [profile({ id: "mon", match: { mac: "aa:bb:cc:00:00:01" }, console: "B" })] }));
         expect(bridge.getStatus().warnings.join()).to.not.match(/ARP/);
-        for (const ip of ["10.0.0.21", "10.0.0.22", "10.0.0.23"]) bridge.decideRoute({ address: ip });
+        for (const ip of ["10.0.0.21", "10.0.0.22", "10.0.0.23"]) {
+          bridge.decideRoute({ address: ip });
+        }
         await sleep(10);
         expect(bridge.getStatus().warnings.join()).to.match(/keyed on MAC address, but none of this server's 3 ARP lookups found one/);
         // Without a MAC-keyed profile, nothing to warn about.
@@ -370,7 +386,9 @@ while True:
         await waitFor(() => oscSide.getClients()[0].console === "B", 3500, "routed to B");
       } finally {
         await bridge.close();
-        for (const s of [A, B, app]) s.sock.close();
+        for (const s of [A, B, app]) {
+          s.sock.close();
+        }
       }
     });
   });
@@ -460,7 +478,9 @@ while True:
       bridge.attachClient(
         fakeClient(async (path) => {
           gets += 1;
-          if (!up) throw new Error("timeout");
+          if (!up) {
+            throw new Error("timeout");
+          }
           return leaf(path);
         }),
       );
@@ -485,7 +505,9 @@ while True:
         await bridge.configure(settings(false));
         bridge.attachClient(
           fakeClient(async (path) => {
-            if (!up) throw new Error("timeout");
+            if (!up) {
+              throw new Error("timeout");
+            }
             return leaf(path);
           }),
         );

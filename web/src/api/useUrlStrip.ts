@@ -29,9 +29,14 @@ export function useUrlStrip(): [StripRef | null, (next: StripRef | null, extra?:
     setParams(
       (prev) => {
         const updated = new URLSearchParams(prev);
-        if (next) updated.set("strip", stripParam(next));
-        else updated.delete("strip");
-        for (const [key, v] of Object.entries(extra)) updated.set(key, v);
+        if (next) {
+          updated.set("strip", stripParam(next));
+        } else {
+          updated.delete("strip");
+        }
+        for (const [key, v] of Object.entries(extra)) {
+          updated.set(key, v);
+        }
         return updated;
       },
       { replace: true },

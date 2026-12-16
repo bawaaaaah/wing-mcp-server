@@ -62,7 +62,9 @@ describe("WingOscClient (against a real WingMockServer over loopback UDP)", () =
     it("returns a parsed float leaf value", async () => {
       const result = await client.get("/ch/1/fdr");
       expect(result.kind).to.equal("leaf");
-      if (result.kind !== "leaf") throw new Error("expected a leaf result");
+      if (result.kind !== "leaf") {
+        throw new Error("expected a leaf result");
+      }
       expect(result.valueKind).to.equal("float");
       expect(result.value).to.equal(-6);
     });
@@ -70,7 +72,9 @@ describe("WingOscClient (against a real WingMockServer over loopback UDP)", () =
     it("returns a parsed int leaf value", async () => {
       const result = await client.get("/ch/1/mute");
       expect(result.kind).to.equal("leaf");
-      if (result.kind !== "leaf") throw new Error("expected a leaf result");
+      if (result.kind !== "leaf") {
+        throw new Error("expected a leaf result");
+      }
       expect(result.valueKind).to.equal("int");
       expect(result.value).to.equal(0);
     });

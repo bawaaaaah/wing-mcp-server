@@ -36,7 +36,9 @@ export interface TapSignal {
 
 export function decodeTap(group: string, rawIn: number): TapSignal | null {
   const tap = TAP_GROUPS[group];
-  if (!tap || !Number.isInteger(rawIn) || rawIn < 1) return null;
+  if (!tap || !Number.isInteger(rawIn) || rawIn < 1) {
+    return null;
+  }
   return { strip: tap.strip, stripIndex: Math.ceil(rawIn / 2), side: rawIn % 2 === 1 ? "L" : "R" };
 }
 
@@ -74,7 +76,9 @@ class NameLookup {
 
   /** The tapped strip's own colour index (1-18): the console shows an output in it. Bus, main and matrix only. */
   stripColor(strip: string, index: number): Promise<number | null> {
-    if (strip !== "bus" && strip !== "main" && strip !== "mtx") return Promise.resolve(null);
+    if (strip !== "bus" && strip !== "main" && strip !== "mtx") {
+      return Promise.resolve(null);
+    }
     const key = `${strip}/${index}`;
     let p = this.stripColors.get(key);
     if (!p) {
@@ -109,12 +113,18 @@ export function boxPortFor(boxMap: WingBoxMap, group: string, port: number): { d
   let hubMatch: { device: string; devicePort: number; model?: string } | null = null;
   for (const alias of aliases) {
     const boxes = alias ? boxMap[alias] : undefined;
-    if (!boxes) continue;
+    if (!boxes) {
+      continue;
+    }
     for (const box of boxes) {
       // A box hung off another one (a P16-M on a converter's Ultranet) owns no console port.
-      if (box.via) continue;
+      if (box.via) {
+        continue;
+      }
       const [lo, hi] = box.range;
-      if (port < lo || port > hi) continue;
+      if (port < lo || port > hi) {
+        continue;
+      }
       const firstLocal = box.localPorts?.[0] ?? 1;
       const found = { device: box.device, devicePort: firstLocal + (port - lo), ...(box.model ? { model: box.model } : {}) };
       // A hub serves the ports of the box plugged on its StageConnect (A 33-48): that box wins.
@@ -390,14 +400,28 @@ export async function collectPatch(ctx: WingPluginContext, opts: CollectPatchOpt
   const groups: string[] = outputGroups ?? (await ctx.client.get("/io/out").then((r) => (r.kind === "branch" ? r.children : [])));
   const outputs: OutputPatchRow[] = [];
   for (const g of groups) {
-    if ((await ioGroupCount(ctx, "out", g).catch(() => 0)) === 0) continue;
+    if ((await ioGroupCount(ctx, "out", g).catch(() => 0)) === 0) {
+      continue;
+    }
     outputs.push(...(await readOutputPatch(exportCtx, g)).filter((r) => includeUnused || r.signal.kind !== "off"));
   }
   const userSignals = (await listUserSignals(ctx)).filter((u) => includeUnused || u.link.kind !== "off" || u.name);
   const sourceGroups = new Set<string>(extraSourceGroups ?? []);
-  for (const r of inputs) if (r.source && !("tap" in r.source)) sourceGroups.add(r.source.group);
-  for (const o of outputs) if (o.signal.kind === "source" && isSourceGroup(o.signal.group)) sourceGroups.add(o.signal.group);
-  for (const u of userSignals) if (u.link.kind === "source" && u.link.group) sourceGroups.add(u.link.group);
+  for (const r of inputs) {
+    if (r.source && !("tap" in r.source)) {
+      sourceGroups.add(r.source.group);
+    }
+  }
+  for (const o of outputs) {
+    if (o.signal.kind === "source" && isSourceGroup(o.signal.group)) {
+      sourceGroups.add(o.signal.group);
+    }
+  }
+  for (const u of userSignals) {
+    if (u.link.kind === "source" && u.link.group) {
+      sourceGroups.add(u.link.group);
+    }
+  }
   const sources: SourceListEntry[] = [];
   for (const g of sourceGroups) {
     sources.push(...(await listSources(exportCtx, g)).filter((s) => includeUnused || s.name || s.phantom48v));

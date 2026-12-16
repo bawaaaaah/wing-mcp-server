@@ -196,7 +196,9 @@ let lastUndoLog: RestoreWrite[] | null = null;
 /** "20" -> 20, "31" -> 31, "1k25" -> 1250, "20k" -> 20000; null for anything else (e.g. "TRIM"). */
 function geqKeyHz(key: string): number | null {
   const m = /^(\d+)(?:k(\d*))?$/.exec(key);
-  if (!m) return null;
+  if (!m) {
+    return null;
+  }
   return m[0].includes("k") ? Number(`${m[1]}.${m[2] || "0"}`) * 1000 : Number(m[1]);
 }
 
@@ -213,7 +215,9 @@ export function resolveGeqBandKeys(params: readonly WingDescribeParam[]): { keys
   const keys: string[] = [];
   for (const nominal of ISO_THIRD_OCTAVE_NOMINAL_HZ) {
     const match = bands.find((b) => Math.abs(Math.log2(b.hz / nominal)) < 1 / 12);
-    if (!match) return null;
+    if (!match) {
+      return null;
+    }
     keys.push(match.key);
   }
   const first = bands.find((b) => b.key === keys[0])!;
@@ -231,12 +235,16 @@ function validate(opts: AutoEqBalanceOptions): void {
       throw new WingValueError(`Zone type must be one of ${AUTO_EQ_STRIP_TYPES.join(", ")} (got ${String(z.type)}).`);
     }
     resolveStripPath(z.type, z.index);
-    if (seen.has(zoneLabel(z))) throw new WingValueError(`${zoneLabel(z)} appears in more than one zone.`);
+    if (seen.has(zoneLabel(z))) {
+      throw new WingValueError(`${zoneLabel(z)} appears in more than one zone.`);
+    }
     seen.add(zoneLabel(z));
     if (!(Number.isFinite(z.fromHz) && Number.isFinite(z.toHz) && z.fromHz >= 20 && z.toHz <= 20000 && z.fromHz < z.toHz)) {
       throw new WingValueError(`Zone for ${zoneLabel(z)} needs 20 <= fromHz < toHz <= 20000 (got ${z.fromHz}..${z.toHz}).`);
     }
-    if (z.fxSlot !== undefined) fxPath(z.fxSlot);
+    if (z.fxSlot !== undefined) {
+      fxPath(z.fxSlot);
+    }
     for (const [side, cut] of [["lowCut", z.lowCut], ["highCut", z.highCut]] as const) {
       if (cut && !(Number.isFinite(cut.hz) && cut.hz >= 20 && cut.hz <= 20000 && isCutSlope(cut.slope))) {
         throw new WingValueError(`${zoneLabel(z)} ${side} needs 20 <= hz <= 20000 and a slope (got ${JSON.stringify(cut)}).`);
@@ -255,8 +263,12 @@ function validate(opts: AutoEqBalanceOptions): void {
       );
     }
   }
-  if (opts.maxBoostDb !== undefined && !(opts.maxBoostDb >= 0)) throw new WingValueError("maxBoostDb must be >= 0.");
-  if (opts.maxCutDb !== undefined && !(opts.maxCutDb <= 0)) throw new WingValueError("maxCutDb must be <= 0.");
+  if (opts.maxBoostDb !== undefined && !(opts.maxBoostDb >= 0)) {
+    throw new WingValueError("maxBoostDb must be >= 0.");
+  }
+  if (opts.maxCutDb !== undefined && !(opts.maxCutDb <= 0)) {
+    throw new WingValueError("maxCutDb must be <= 0.");
+  }
   if (
     opts.iterations !== undefined &&
     !(Number.isInteger(opts.iterations) && opts.iterations >= 1 && opts.iterations <= AUTO_EQ_MAX_ITERATIONS)
@@ -275,7 +287,9 @@ function validate(opts: AutoEqBalanceOptions): void {
   if (orientation !== undefined && !MIC_ORIENTATIONS.includes(orientation)) {
     throw new WingValueError(`micCalibration.orientation must be 0 or 90 (got ${String(orientation)}).`);
   }
-  if (opts.micCalibrationCurve) validateCalibrationPoints(opts.micCalibrationCurve, "micCalibrationCurve");
+  if (opts.micCalibrationCurve) {
+    validateCalibrationPoints(opts.micCalibrationCurve, "micCalibrationCurve");
+  }
 }
 
 /** Loads the requested mic calibration as per-RTA-band offsets — before anything is measured or written. */
@@ -290,7 +304,9 @@ async function resolveMicCalibration(
   if (opts.micCalibrationCurve) {
     return describe(validateCalibrationPoints(opts.micCalibrationCurve, "micCalibrationCurve"), null, null);
   }
-  if (!opts.micCalibration) return null;
+  if (!opts.micCalibration) {
+    return null;
+  }
   const { name } = opts.micCalibration;
   const file = await ctx.micCalibrationStore.get(name);
   if (!file) {
@@ -350,7 +366,9 @@ type ZoneTarget = GeqTarget | PeqTarget;
 
 export async function runAutoEqBalance(ctx: WingPluginContext, opts: AutoEqBalanceOptions): Promise<AutoEqBalanceResult> {
   validate(opts);
-  if (running) throw new WingValueError("An auto-EQ balance run is already in progress — the console has a single RTA.");
+  if (running) {
+    throw new WingValueError("An auto-EQ balance run is already in progress — the console has a single RTA.");
+  }
   running = true;
   try {
     return await run(ctx, opts);
@@ -416,7 +434,9 @@ async function run(ctx: WingPluginContext, opts: AutoEqBalanceOptions): Promise<
     const averager = new RtaAverager();
     const onSnapshot = (snapshot: { frames: Record<string, unknown>[] }) => {
       for (const frame of snapshot.frames) {
-        if (frame.type === "rta" && Array.isArray(frame.bands_dB)) averager.add(frame.bands_dB as number[]);
+        if (frame.type === "rta" && Array.isArray(frame.bands_dB)) {
+          averager.add(frame.bands_dB as number[]);
+        }
       }
     };
     // Captured once: ctx.meterClient is a live getter that can re-resolve to a new instance across the await.
@@ -557,7 +577,9 @@ async function run(ctx: WingPluginContext, opts: AutoEqBalanceOptions): Promise<
 }
 
 async function restoreRta(ctx: WingPluginContext, saved: Record<string, number | string>): Promise<void> {
-  if (Object.keys(saved).length > 0) await ctx.client.bulkSet("/cfg/rta", saved);
+  if (Object.keys(saved).length > 0) {
+    await ctx.client.bulkSet("/cfg/rta", saved);
+  }
 }
 
 function insertBase(zone: AutoEqZone, slot: InsertSlot): string {
@@ -571,7 +593,9 @@ async function getLeafString(ctx: WingPluginContext, path: string): Promise<stri
 
 async function readGeq(ctx: WingPluginContext, common: ZoneCommon, fxSlot: number, insert: GeqTarget["insert"]): Promise<GeqTarget | null> {
   const geq = resolveGeqBandKeys(parseWingDescribeParams((await ctx.client.describe(fxPath(fxSlot))).lines));
-  if (!geq) return null;
+  if (!geq) {
+    return null;
+  }
   const values = await ctx.client.dump(fxPath(fxSlot));
   const parsed = geq.keys.map((k) => (values[k] === undefined ? null : parseWingDescribeNumber(String(values[k]))));
   // These become `originalGains`, which undo writes back: a band read as a made-up 0 dB would be
@@ -632,7 +656,9 @@ async function prepareZone(ctx: WingPluginContext, zone: AutoEqZone, apply: bool
   for (const side of ["low", "high"] as const) {
     const cut = requested[side];
     const cur = native.current[side];
-    if (!cut || !apply) continue;
+    if (!cut || !apply) {
+      continue;
+    }
     // The console quantizes frequencies (100 is stored as 100.2), so only rewrite a real change.
     if (cur.type !== cut.slope || Math.abs(cur.f / cut.hz - 1) > 0.01) {
       const k = sideKey(side);
@@ -647,7 +673,9 @@ async function prepareZone(ctx: WingPluginContext, zone: AutoEqZone, apply: bool
   };
   const cuts = { low: requested.low ?? existing("low"), high: requested.high ?? existing("high") };
   const bandIdx = ISO_THIRD_OCTAVE_NOMINAL_HZ.flatMap((hz, i) => {
-    if (hz < zone.fromHz || hz >= zone.toHz) return [];
+    if (hz < zone.fromHz || hz >= zone.toHz) {
+      return [];
+    }
     const exact = ISO_THIRD_OCTAVE_EXACT_HZ[i];
     const attenuation =
       (cuts.low ? cutResponseDb(exact, "low", cuts.low.hz, cuts.low.slope) : 0) +
@@ -658,7 +686,9 @@ async function prepareZone(ctx: WingPluginContext, zone: AutoEqZone, apply: bool
 }
 
 async function ensureNativeOn(native: NativeEqState, write: WriteFn): Promise<void> {
-  if (native.wasOn || native.turnedOn) return;
+  if (native.wasOn || native.turnedOn) {
+    return;
+  }
   await write(native.path, { on: 1 }, { on: 0 });
   native.turnedOn = true;
 }
@@ -674,14 +704,20 @@ async function resolveZone(
   const kind = zone.eq ?? "auto";
   const common = await prepareZone(ctx, zone, apply, write);
   const usePeq = async (fallbackReason?: string): Promise<PeqTarget> => {
-    if (apply) await ensureNativeOn(common.native, write);
+    if (apply) {
+      await ensureNativeOn(common.native, write);
+    }
     return { ...common, kind: "peq", ...(fallbackReason ? { fallbackReason } : {}) };
   };
   const fallback = async (reason: string): Promise<ZoneTarget> => {
-    if (kind === "geq") throw new WingValueError(`${zoneLabel(zone)}: ${reason}`);
+    if (kind === "geq") {
+      throw new WingValueError(`${zoneLabel(zone)}: ${reason}`);
+    }
     return usePeq(reason);
   };
-  if (kind === "peq") return usePeq();
+  if (kind === "peq") {
+    return usePeq();
+  }
 
   const inserts = await Promise.all(
     (["pre", "post"] as const).map((slot) => getInsertStatus(ctx, { type: zone.type, index: zone.index, slot })),
@@ -689,20 +725,30 @@ async function resolveZone(
 
   for (const ins of inserts) {
     const m = /^FX(\d+)$/.exec(String(ins.fx));
-    if (!m) continue;
+    if (!m) {
+      continue;
+    }
     const insertedSlot = Number(m[1]);
-    if ((await getLeafString(ctx, fxPath(insertedSlot, "mdl"))) !== GEQ_MODEL) continue;
+    if ((await getLeafString(ctx, fxPath(insertedSlot, "mdl"))) !== GEQ_MODEL) {
+      continue;
+    }
     const turnOn = !ins.on && apply;
     const inserted = await readGeq(ctx, common, insertedSlot, { slot: ins.slot, installed: false, turnedOn: turnOn });
-    if (!inserted) return fallback(`the GEQ on FX${insertedSlot} doesn't expose 31 identifiable band gains.`);
+    if (!inserted) {
+      return fallback(`the GEQ on FX${insertedSlot} doesn't expose 31 identifiable band gains.`);
+    }
     claimedFx.add(insertedSlot);
-    if (turnOn) await write(insertBase(zone, ins.slot), { on: 1 }, { on: 0 });
+    if (turnOn) {
+      await write(insertBase(zone, ins.slot), { on: 1 }, { on: 0 });
+    }
     inserted.active = ins.on || turnOn;
     return inserted;
   }
 
   const freeInsert = inserts.find((ins) => ins.fx === "NONE");
-  if (!freeInsert) return fallback("no GEQ is inserted on it, and both its insert points are already used by other effects.");
+  if (!freeInsert) {
+    return fallback("no GEQ is inserted on it, and both its insert points are already used by other effects.");
+  }
 
   // `$a_chn` is the strip an FX slot is currently inserted on (0 = none) — never steal one in use.
   const insertedElsewhere = async (n: number) => Number(await getLeafString(ctx, fxPath(n, "$a_chn"))) > 0;
@@ -724,7 +770,9 @@ async function resolveZone(
       }
     }
   }
-  if (slotNo === undefined) return fallback("no GEQ is inserted on it, and there is no empty FX slot to load one into.");
+  if (slotNo === undefined) {
+    return fallback("no GEQ is inserted on it, and there is no empty FX slot to load one into.");
+  }
 
   const insert = { slot: freeInsert.slot, installed: true, turnedOn: true };
   if (!apply) {
@@ -744,11 +792,15 @@ async function resolveZone(
   try {
     geq = await readGeq(ctx, common, slotNo, insert);
   } catch (err) {
-    if (prevModel !== GEQ_MODEL) await write(fxPath(slotNo), { mdl: prevModel }, { mdl: GEQ_MODEL }).catch(() => undefined);
+    if (prevModel !== GEQ_MODEL) {
+      await write(fxPath(slotNo), { mdl: prevModel }, { mdl: GEQ_MODEL }).catch(() => undefined);
+    }
     throw err;
   }
   if (!geq) {
-    if (prevModel !== GEQ_MODEL) await write(fxPath(slotNo), { mdl: prevModel }, { mdl: GEQ_MODEL });
+    if (prevModel !== GEQ_MODEL) {
+      await write(fxPath(slotNo), { mdl: prevModel }, { mdl: GEQ_MODEL });
+    }
     return fallback(`the GEQ loaded on FX${slotNo} doesn't expose 31 identifiable band gains.`);
   }
   claimedFx.add(slotNo);
@@ -778,15 +830,20 @@ async function applyCorrection(
       const hi = Math.min(t.max, Math.max(old, maxBoost));
       const wanted = base + (Number.isFinite(correction[i]) ? correction[i] : 0);
       nextGains[i] = round1(Math.min(hi, Math.max(lo, wanted)));
-      if (wanted < lo || wanted > hi) t.clamped.add(i);
-      else t.clamped.delete(i);
+      if (wanted < lo || wanted > hi) {
+        t.clamped.add(i);
+      } else {
+        t.clamped.delete(i);
+      }
       largestStep = Math.max(largestStep, Math.abs(nextGains[i] - old));
       if (nextGains[i] !== old && t.keys) {
         assignments[t.keys[i]] = nextGains[i];
         restore[t.keys[i]] = old;
       }
     }
-    if (apply && Object.keys(assignments).length > 0) await write(fxPath(t.fxSlot), assignments, restore);
+    if (apply && Object.keys(assignments).length > 0) {
+      await write(fxPath(t.fxSlot), assignments, restore);
+    }
     t.gains = nextGains;
     t.active = true;
     return round1(largestStep);
@@ -801,11 +858,18 @@ async function applyCorrection(
     let highShelf: PeqBand | null = null;
     for (const side of ["low", "high"] as const) {
       const b = eq[side];
-      if (!free[side]) continue;
+      if (!free[side]) {
+        continue;
+      }
       if (b.type === "SHV") {
-        if (side === "low") lowShelf = b;
-        else highShelf = b;
-      } else if (b.type === "PEQ") bells.push(b);
+        if (side === "low") {
+          lowShelf = b;
+        } else {
+          highShelf = b;
+        }
+      } else if (b.type === "PEQ") {
+        bells.push(b);
+      }
     }
     return { bells, lowShelf, highShelf };
   };
@@ -843,9 +907,13 @@ async function applyCorrection(
   }
   const nextSide = (side: ShelfSide): AutoEqNativeSide => {
     const cur = n.current[side];
-    if (!free[side]) return cur;
+    if (!free[side]) {
+      return cur;
+    }
     const shelf = side === "low" ? fit.lowShelf : fit.highShelf;
-    if (shelf) return { type: "SHV", ...shelf };
+    if (shelf) {
+      return { type: "SHV", ...shelf };
+    }
     const bell = sideBell[side];
     return bell ? { type: "PEQ", ...bell } : { ...cur, g: 0 };
   };
@@ -874,7 +942,9 @@ async function applyCorrection(
     next.bands.forEach((b, i) => diff(String(i + 1), b, n.current.bands[i]));
     diff("l", next.low, n.current.low);
     diff("h", next.high, n.current.high);
-    if (Object.keys(assignments).length > 0) await write(n.path, assignments, restore);
+    if (Object.keys(assignments).length > 0) {
+      await write(n.path, assignments, restore);
+    }
   }
   n.current = next;
   return round1(largest);
@@ -926,9 +996,13 @@ export function estimateAutoEqMs(
 }
 
 export async function undoAutoEqBalance(ctx: WingPluginContext): Promise<AutoEqUndoResult> {
-  if (running) throw new WingValueError("An auto-EQ balance run is in progress — wait for it to finish before undoing.");
+  if (running) {
+    throw new WingValueError("An auto-EQ balance run is in progress — wait for it to finish before undoing.");
+  }
   const log = lastUndoLog;
-  if (!log || log.length === 0) throw new WingValueError("Nothing to undo — no auto-EQ balance changes are recorded.");
+  if (!log || log.length === 0) {
+    throw new WingValueError("Nothing to undo — no auto-EQ balance changes are recorded.");
+  }
   running = true;
   try {
     const total = log.length;

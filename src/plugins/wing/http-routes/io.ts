@@ -60,7 +60,9 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       return;
     }
     const body = parseBodyOr400(SET_SOURCE_BODY_SHAPE, req, res);
-    if (!body) return;
+    if (!body) {
+      return;
+    }
     try {
       res.json(await setSourceProps(ctx, { group, index: n, ...body }));
     } catch (err) {
@@ -107,7 +109,9 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
   router.get("/io", async (_req: Request, res: Response) => {
     async function listGroups(base: "/io/in" | "/io/out"): Promise<{ group: string; count: number }[]> {
       const root = await ctx.client.get(base);
-      if (root.kind !== "branch") return [];
+      if (root.kind !== "branch") {
+        return [];
+      }
       const groups = root.children.filter((g) => !g.startsWith("$"));
       return Promise.all(
         groups.map(async (group) => {

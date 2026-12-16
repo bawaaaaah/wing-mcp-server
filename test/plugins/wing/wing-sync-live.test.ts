@@ -37,7 +37,9 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 async function until(done: () => boolean, ms = 2000): Promise<void> {
   const end = Date.now() + ms;
-  while (!done() && Date.now() < end) await wait(5);
+  while (!done() && Date.now() < end) {
+    await wait(5);
+  }
 }
 /** Resolves when `console` next applies a write (its onApply hook), the write landing there. */
 const nextApply = (target: SerialConsole): Promise<void> => new Promise((resolve) => (target.onApply = resolve));
@@ -78,12 +80,18 @@ class SerialConsole implements WingSyncEndpoint {
   maxDepth = 0;
 
   constructor(initial: Record<string, Value> = {}) {
-    for (const [p, v] of Object.entries(initial)) this.state.set(p, v);
+    for (const [p, v] of Object.entries(initial)) {
+      this.state.set(p, v);
+    }
   }
 
   async dump(base: string): Promise<Record<string, Value>> {
     const out: Record<string, Value> = {};
-    for (const [p, v] of this.state) if (p.startsWith(`${base}/`)) out[p.slice(base.length + 1).replace(/\//g, ".")] = v;
+    for (const [p, v] of this.state) {
+      if (p.startsWith(`${base}/`)) {
+        out[p.slice(base.length + 1).replace(/\//g, ".")] = v;
+      }
+    }
     return out;
   }
 
@@ -92,8 +100,12 @@ class SerialConsole implements WingSyncEndpoint {
     this.maxDepth = Math.max(this.maxDepth, this.depth);
     const run = this.chain.then(async () => {
       try {
-        if (this.hang) await new Promise(() => undefined);
-        if (this.latency) await wait(this.latency);
+        if (this.hang) {
+          await new Promise(() => undefined);
+        }
+        if (this.latency) {
+          await wait(this.latency);
+        }
         if (this.refuse > 0) {
           this.refuse--;
           return { ok: false, status: "VALUE ERROR" };
@@ -108,12 +120,16 @@ class SerialConsole implements WingSyncEndpoint {
         }
         this.onApply();
         if (this.echo) {
-          if (this.echoAfterAckMs < 0) for (const [p, v] of pushes) this.push(p, v);
-          else
+          if (this.echoAfterAckMs < 0) {
+            for (const [p, v] of pushes) {
+              this.push(p, v);
+            }
+          } else {
             setTimeout(() => {
               this.onEcho();
               pushes.forEach(([p, v]) => this.push(p, this.echoCurrent ? (this.state.get(p) as Value) : v));
             }, this.echoAfterAckMs);
+          }
         }
         if (this.loseAck > 0) {
           this.loseAck--;
@@ -188,13 +204,19 @@ describe("wing sync (third review): one lane per strip", () => {
     B.latency = 2;
     const keys = ["fdr", "mute", "eq/1g", "eq/2g", "eq/3g", "dyn/thr", "gate/thr"];
     for (const [i, k] of keys.entries()) {
-      for (let n = 1; n <= 40; n++) A.operator(`/ch/${n}/${k}`, k === "mute" ? 1 : -i - 1);
-      for (let n = 1; n <= 8; n++) A.operator(`/aux/${n}/${k}`, k === "mute" ? 1 : -i - 1);
+      for (let n = 1; n <= 40; n++) {
+        A.operator(`/ch/${n}/${k}`, k === "mute" ? 1 : -i - 1);
+      }
+      for (let n = 1; n <= 8; n++) {
+        A.operator(`/aux/${n}/${k}`, k === "mute" ? 1 : -i - 1);
+      }
       await wait(10);
     }
     await engine.flushPending();
     expect(B.maxDepth).to.be.at.most(48);
-    for (let n = 1; n <= 40; n++) expect(B.state.get(`/ch/${n}/gate/thr`), `ch ${n}`).to.equal(-7);
+    for (let n = 1; n <= 40; n++) {
+      expect(B.state.get(`/ch/${n}/gate/thr`), `ch ${n}`).to.equal(-7);
+    }
     expect((await engine.status({ compare: false })).counters.errors).to.equal(0);
     engine.stop();
   });
@@ -215,7 +237,9 @@ describe("wing sync (third review): one lane per strip", () => {
   it("8: a burst of failures is emitted once a second, every one counted", async () => {
     const { engine, A, B, errors } = setup({ direction: "toSlave", scopes: ["fader"], syncAll: true }, { real: true });
     B.refuse = 1000;
-    for (let n = 1; n <= 20; n++) A.operator(`/ch/${n}/fdr`, -n);
+    for (let n = 1; n <= 20; n++) {
+      A.operator(`/ch/${n}/fdr`, -n);
+    }
     await engine.flushPending();
     expect((await engine.status({ compare: false })).counters.errors).to.equal(20);
     expect(errors).to.have.length(1);
@@ -423,7 +447,9 @@ describe("wing sync (third review): loop breaker", () => {
     // (1e-3 relative for a gain) and SYNC_NEAR_REACTION_MS: such a console bounces, and the
     // breaker pauses the key and asks for a resync.
     const { engine, A, B, errors, advance } = looping(0, { loopPauseMs: 60_000 }, 0.3);
-    for (const c of [A, B]) c.onEcho = () => advance(250);
+    for (const c of [A, B]) {
+      c.onEcho = () => advance(250);
+    }
     await engine.status({ compare: true });
     A.operator("/ch/1/eq/1g", 3);
     await wait(200);
@@ -458,7 +484,8 @@ describe("wing sync (third review): loop breaker", () => {
     engine.stop();
   });
 
-  it("3: two people riding the same fader on both consoles is not a loop", async () => {    const { engine, A, B, errors, advance } = setup(BOTH);
+  it("3: two people riding the same fader on both consoles is not a loop", async () => {
+    const { engine, A, B, errors, advance } = setup(BOTH);
     for (let i = 0; i < 20; i++) {
       (i % 2 ? A : B).operator("/ch/1/fdr", -20 + i * 0.5);
       await wait(8);
@@ -1022,7 +1049,9 @@ describe("wing sync (fifth review)", () => {
     for (const c of [A, B]) {
       c.latency = 3;
       c.echo = echo !== "none";
-      if (echo === "after") c.echoAfterAckMs = 3;
+      if (echo === "after") {
+        c.echoAfterAckMs = 3;
+      }
     }
     await engine.status({ compare: true }); // both empty: nothing differs, the flag is cleared
     const landed = nextApply(B);
@@ -1064,7 +1093,9 @@ describe("wing sync (fifth review)", () => {
         echo, path, v1, ...(await nudge(echo, path as string, v0 as number, v1 as number, 20)),
       })),
     );
-    for (const r of await Promise.all(runs)) expect([r.a, r.b], `${r.path} echo ${r.echo}`).to.deep.equal([r.v1, r.v1]);
+    for (const r of await Promise.all(runs)) {
+      expect([r.a, r.b], `${r.path} echo ${r.echo}`).to.deep.equal([r.v1, r.v1]);
+    }
   });
 
   it("1: a nudge on a console that does not echo, while our write to it is in flight, is a conflict; what it holds is not assumed from it", async () => {
@@ -1108,9 +1139,13 @@ describe("wing sync (fifth review)", () => {
         c.echoAfterAckMs = echo === "late" ? SYNC_LATE_ECHO_MS : 3;
         c.echoCurrent = true;
       }
-      for (const k of keys) c.state.set(k, k.endsWith("mute") ? 0 : k.endsWith("1f") ? 1000 : -10);
+      for (const k of keys) {
+        c.state.set(k, k.endsWith("mute") ? 0 : k.endsWith("1f") ? 1000 : -10);
+      }
     }
-    if (roundB) B.storeAs = (p, v) => (p.endsWith("/fdr") ? grid(0.05, 0.025)(v) : v);
+    if (roundB) {
+      B.storeAs = (p, v) => (p.endsWith("/fdr") ? grid(0.05, 0.025)(v) : v);
+    }
     await engine.initialSync();
     await engine.status({ compare: true });
     const cur: Record<string, number> = { "/ch/1/fdr": -10, "/ch/1/eq/1g": -10, "/ch/1/eq/1f": 1000, "/ch/1/dyn/thr": -10 };
@@ -1137,10 +1172,15 @@ describe("wing sync (fifth review)", () => {
   it("1: fuzz, consoles that echo or not, before or after the ack, one rounding: any divergence comes with needsResync", async function () {
     this.timeout(30_000);
     const runs = [];
-    for (const echo of ["none", "before", "after", "late"] as const)
-      for (const master of ["A", "B"] as const)
-        for (const roundB of echo === "none" ? [false] : [false, true])
-          for (let i = 0; i < 12; i++) runs.push(fuzzRun(7 + i * 7919 + (master === "B" ? 1 : 0), echo, master, roundB));
+    for (const echo of ["none", "before", "after", "late"] as const) {
+      for (const master of ["A", "B"] as const) {
+        for (const roundB of echo === "none" ? [false] : [false, true]) {
+          for (let i = 0; i < 12; i++) {
+            runs.push(fuzzRun(7 + i * 7919 + (master === "B" ? 1 : 0), echo, master, roundB));
+          }
+        }
+      }
+    }
     const results = await Promise.all(runs);
     const silent = results.filter((r) => r.diff.length > 0 && !r.needsResync);
     expect(silent, JSON.stringify(silent.slice(0, 3))).to.deep.equal([]);
@@ -1153,7 +1193,9 @@ describe("wing sync (fifth review)", () => {
       // reaction then matched nothing and was carried back to A, under the operator's finger.
       const drag = async (master: "A" | "B") => {
         const { engine, A, B, errors } = setup({ ...BOTH, master }, { real: true, debounceMs: 30 });
-        for (const c of [A, B]) c.state.set("/ch/1/fdr", -6);
+        for (const c of [A, B]) {
+          c.state.set("/ch/1/fdr", -6);
+        }
         await engine.initialSync();
         await engine.status({ compare: true });
         A.latency = 3;
@@ -1192,7 +1234,9 @@ describe("wing sync (fifth review)", () => {
     await wait(80);
     expect(errors).to.have.length(1);
     await wait(300); // the pause ends; the catch-up write and its fast reaction settle
-    for (const c of [A, B]) c.onApply = () => undefined;
+    for (const c of [A, B]) {
+      c.onApply = () => undefined;
+    }
     // Within the memory: B's fast reaction 3 dB off is taken as how it stores the value.
     let writesToA = A.bulkSets.length;
     A.operator("/ch/1/eq/1g", 6);
@@ -1216,7 +1260,9 @@ describe("wing sync (fifth review)", () => {
     await wait(80);
     expect(again.errors).to.have.length(1);
     await wait(300);
-    for (const c of [again.A, again.B]) c.onApply = () => undefined;
+    for (const c of [again.A, again.B]) {
+      c.onApply = () => undefined;
+    }
     const B2 = new SerialConsole();
     B2.echoAfterAckMs = 2;
     B2.storeAs = (path, v) => (path.endsWith("/eq/1g") ? Number(v) - 3 : v);
@@ -1269,7 +1315,9 @@ describe("wing sync (fifth review)", () => {
     // not queued (our earlier write of the key to it is in flight: one conflict), so only its tick
     // tells that the slave's pending move of the key, sent next, would land over it (a second one).
     const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 10 });
-    for (const c of [A, B]) c.echo = false;
+    for (const c of [A, B]) {
+      c.echo = false;
+    }
     await engine.status({ compare: true });
     A.latency = 80;
     B.operator("/ch/1/fdr", -5); // flushed to A: in flight for 80 ms
@@ -1296,7 +1344,9 @@ describe("wing sync (fifth review)", () => {
     const store = {
       get: () => ({ host: "", sync: rawSync }),
       set: async (c: unknown) => {
-        if (fail) throw new Error("disk full");
+        if (fail) {
+          throw new Error("disk full");
+        }
         saved.push(c as Record<string, unknown>);
       },
     };
@@ -1406,9 +1456,13 @@ describe("wing sync (fuzz under load): any divergence comes with needsResync", (
     const r = setup({ ...CFG, master }, { debounceMs: 2 });
     for (const c of [r.A, r.B]) {
       c.echo = echo;
-      for (const k of KEYS) c.state.set(k, k.endsWith("mute") ? 0 : -10);
+      for (const k of KEYS) {
+        c.state.set(k, k.endsWith("mute") ? 0 : -10);
+      }
     }
-    if (roundB) r.B.storeAs = (p, v) => (p.endsWith("/fdr") ? grid(v) : v);
+    if (roundB) {
+      r.B.storeAs = (p, v) => (p.endsWith("/fdr") ? grid(v) : v);
+    }
     await r.engine.initialSync();
     await r.engine.status({ compare: true });
     return r;
@@ -1556,7 +1610,9 @@ describe("wing sync (sixth review)", () => {
       lateEcho("/ch/1/mute", [1, 0, 1], 40, SYNC_LATE_ECHO_MS),
       lateEcho("/ch/1/fdr", [-5, -5.1, -5], 40, SYNC_LATE_ECHO_MS),
     ]);
-    for (const r of runs) expect(r.a === r.b || r.status.needsResync, `A ${r.a} B ${r.b}`).to.equal(true);
+    for (const r of runs) {
+      expect(r.a === r.b || r.status.needsResync, `A ${r.a} B ${r.b}`).to.equal(true);
+    }
     expect(runs.map((r) => r.status.counters.skippedMatching)).to.deep.equal([0, 0]);
   });
 
@@ -1621,7 +1677,11 @@ describe("wing sync (sixth review)", () => {
     // entries stayed and were scanned on every push of that console (168 us a push).
     const { engine, A, B, advance } = setup({ direction: "toSlave", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2 }] });
     B.echo = false;
-    for (const n of [1, 2]) for (const band of [1, 2, 3, 4]) A.state.set(`/ch/${n}/eq/${band}g`, band);
+    for (const n of [1, 2]) {
+      for (const band of [1, 2, 3, 4]) {
+        A.state.set(`/ch/${n}/eq/${band}g`, band);
+      }
+    }
     await engine.initialSync();
     const writtenToB = (engine as unknown as { sides: Record<"A" | "B", { written: Map<string, unknown[]> }> }).sides.B.written;
     expect(writtenToB.size).to.equal(8);
@@ -1649,7 +1709,9 @@ describe("wing sync (sixth review)", () => {
     // "conflict" resync with nothing lost.
     const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 10 });
     B.storeAs = (p, v) => (p.endsWith("/fdr") ? Number((Math.round((Number(v) - 0.025) / 0.05) * 0.05 + 0.025).toFixed(4)) : v);
-    for (const c of [A, B]) c.latency = 2;
+    for (const c of [A, B]) {
+      c.latency = 2;
+    }
     A.operator("/ch/1/eq/1g", 3); // B's exact prompt echo: it pushes back
     await wait(40);
     A.operator("/ch/1/fdr", -5); // B stores -4.975: its own take, not carried back (doubtful)
@@ -1706,7 +1768,9 @@ describe("wing sync (sixth review)", () => {
     // Regression: on a console seen to push back, a nudge within echo tolerance of a write whose
     // echo was lost was taken for that echo anywhen in its 800 ms echo life, and dropped.
     const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
-    for (const c of [A, B]) c.latency = 2;
+    for (const c of [A, B]) {
+      c.latency = 2;
+    }
     A.operator("/ch/1/eq/2g", 1); // B's exact prompt echo: it pushes back
     await wait(40);
     await engine.status({ compare: true });
@@ -1723,7 +1787,9 @@ describe("wing sync (sixth review)", () => {
 
   it("8: status() reports, per console, whether it pushes our writes back, whether it left one unanswered, and its last echo's lag", async () => {
     const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
-    for (const c of [A, B]) c.latency = 2;
+    for (const c of [A, B]) {
+      c.latency = 2;
+    }
     B.echoAfterAckMs = 40;
     A.echo = false;
     let status = await engine.status({ compare: false });
@@ -1783,7 +1849,9 @@ describe("wing sync: what attach() and stop() forget (characterization)", () => 
 
   it("1: attach forgets what was learned of a console's echo", async () => {
     const { engine, A, B } = setup(BOTH, { real: true, debounceMs: 5 });
-    for (const c of [A, B]) c.latency = 2;
+    for (const c of [A, B]) {
+      c.latency = 2;
+    }
     B.echoAfterAckMs = 40;
     A.echo = false;
     A.operator("/ch/1/eq/1g", 3); // B echoes 40 ms after its ack
@@ -1835,7 +1903,9 @@ describe("wing sync: what attach() and stop() forget (characterization)", () => 
 
   it("4: attach drops the pushes held for that console only", async () => {
     const { engine, A, B } = setup({ direction: "both", scopes: ["fader", "dyn"], strips: [{ kind: "ch", a: 1 }] });
-    for (const c of [A, B]) c.echo = false;
+    for (const c of [A, B]) {
+      c.echo = false;
+    }
     A.operator("/ch/1/fdr", -9.6); // written to B
     B.operator("/ch/1/dyn/thr", -9.6); // written to A
     await wait(20);
@@ -1903,43 +1973,63 @@ describe("wing sync: what attach() and stop() forget (characterization)", () => 
     const snapshot = (state: object): Record<string, unknown> => {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(state)) {
-        if (kept.includes(k)) continue;
+        if (kept.includes(k)) {
+          continue;
+        }
         out[k] = v instanceof Map ? [...(v as Map<string, unknown>)].map(([key, val]) => [key, val instanceof Set ? [...(val as Set<unknown>)] : val]) : v;
       }
       return out;
     };
     const fresh = (side: "A" | "B") => snapshot(new sides[side].constructor(side));
     await engine.status({ compare: true });
-    for (const c of [A, B]) c.latency = 2;
+    for (const c of [A, B]) {
+      c.latency = 2;
+    }
     A.operator("/ch/1/eq/1g", 3); // written to B, echoed: B pushes back, lastEcho, known, writtenAt, ackedTime
     B.operator("/ch/1/eq/1g", 4); // a move: changedAt, pushedTime
     await wait(30);
-    for (const c of [A, B]) c.echo = false;
+    for (const c of [A, B]) {
+      c.echo = false;
+    }
     A.operator("/ch/1/fdr", -10);
     B.operator("/ch/1/eq/1f", 1000);
     await wait(30); // acked both ways, left unanswered: `written` holds them
-    for (const c of [A, B]) c.latency = 80;
+    for (const c of [A, B]) {
+      c.latency = 80;
+    }
     A.operator("/ch/1/mute", 1); // in flight to B: `open`
     B.operator("/ch/1/eq/2g", 2); // in flight to A
-    for (const side of ["A", "B"] as const) for (let i = 0; i < 2; i++) engine.noteHeartbeat(side, false); // down
+    for (const side of ["A", "B"] as const) {
+      for (let i = 0; i < 2; i++) {
+        engine.noteHeartbeat(side, false); // down
+      }
+    }
     A.operator("/ch/1/eq/3g", 5); // pushed, not in flight: `known` (after the misses, which forget it)
     B.operator("/ch/1/eq/4g", 6);
     await wait(20);
     // What cannot be reached with a console model alone is set by hand.
-    for (const side of ["A", "B"] as const) Object.assign(sides[side], { silent: true, doubtful: true, echoProof: 7, pushesBack: true, lastEcho: { lagMs: 1, beforeAck: false } });
+    for (const side of ["A", "B"] as const) {
+      Object.assign(sides[side], { silent: true, doubtful: true, echoProof: 7, pushesBack: true, lastEcho: { lagMs: 1, beforeAck: false } });
+    }
     const before = { A: snapshot(sides.A), B: snapshot(sides.B) };
-    for (const side of ["A", "B"] as const)
-      for (const key of Object.keys(fresh(side)))
+    for (const side of ["A", "B"] as const) {
+      for (const key of Object.keys(fresh(side))) {
         expect(before[side][key], `${side}.${key} is set before the attach`).to.not.deep.equal(fresh(side)[key]);
+      }
+    }
     engine.attach("A", new SerialConsole(), { subscribe: true });
     engine.attach("B", new SerialConsole(), { subscribe: true });
-    for (const side of ["A", "B"] as const) expect(snapshot(sides[side]), side).to.deep.equal(fresh(side));
+    for (const side of ["A", "B"] as const) {
+      expect(snapshot(sides[side]), side).to.deep.equal(fresh(side));
+    }
     engine.stop();
   });
 
   it("7: stop resets both consoles, and nothing is written or reported after it", async () => {
     const { engine, A, B, errors } = setup(BOTH, { real: true, debounceMs: 5 });
-    for (const c of [A, B]) c.latency = 2;
+    for (const c of [A, B]) {
+      c.latency = 2;
+    }
     A.operator("/ch/1/eq/1g", 3); // B's prompt echo: it pushes back
     await wait(30);
     expect((await engine.status({ compare: false })).consoles.B.pushesBack).to.equal(true);
@@ -1965,13 +2055,19 @@ describe("wing sync: memories are bounded", () => {
 
   it("known keeps exactly the newest maxKnownPaths, a re-set path counts as newest, and the engine keeps working", async () => {
     const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 4 });
-    for (let n = 1; n <= 4; n++) A.push(`/ch/${n}/fdr`, -n);
+    for (let n = 1; n <= 4; n++) {
+      A.push(`/ch/${n}/fdr`, -n);
+    }
     A.push("/ch/1/fdr", -11); // refreshed: now the newest
     A.push("/ch/5/fdr", -5); // evicts the oldest, ch 2
     expect([...maps(engine, "A").known.keys()]).to.deep.equal(["/ch/3/fdr", "/ch/4/fdr", "/ch/1/fdr", "/ch/5/fdr"]);
-    for (let n = 6; n <= 40; n++) A.push(`/ch/${n}/fdr`, -n);
+    for (let n = 6; n <= 40; n++) {
+      A.push(`/ch/${n}/fdr`, -n);
+    }
     expect([...maps(engine, "A").known.keys()]).to.deep.equal([37, 38, 39, 40].map((n) => `/ch/${n}/fdr`));
-    for (const name of ["changedAt", "pushedTime"]) expect(maps(engine, "A")[name]?.size, name).to.equal(4);
+    for (const name of ["changedAt", "pushedTime"]) {
+      expect(maps(engine, "A")[name]?.size, name).to.equal(4);
+    }
     B.operator("/ch/1/fdr", -20);
     await wait(30);
     expect(A.state.get("/ch/1/fdr"), "sync still carries after eviction").to.equal(-20);
@@ -1981,7 +2077,9 @@ describe("wing sync: memories are bounded", () => {
   it("the maps an ack and a move fill are bounded too (known by the ack, changedAt, pushedTime, writtenAt, ackedTime)", async () => {
     const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 5 });
     A.echo = false; // A's known is then filled by the acks alone
-    for (let n = 1; n <= 12; n++) B.operator(`/ch/${n}/fdr`, -n);
+    for (let n = 1; n <= 12; n++) {
+      B.operator(`/ch/${n}/fdr`, -n);
+    }
     await wait(80);
     for (const name of ["known", "changedAt", "pushedTime", "writtenAt", "ackedTime"]) {
       expect(maps(engine, "A")[name]?.size, `A.${name}`).to.be.at.most(5);
@@ -2004,10 +2102,14 @@ describe("wing sync: memories are bounded", () => {
   it("bounces and the ackedTime of writes that threw are bounded too", async () => {
     const { engine, A, B } = setup({ master: "B", scopes: ["fader"], syncAll: true }, { maxKnownPaths: 5 });
     const internals = engine as unknown as { bounces: Map<string, unknown>; noteBounce(strip: string, key: string, target: "A" | "B", path: string, value: number): boolean };
-    for (let i = 0; i < 3000; i++) internals.noteBounce("ch:1", `invented${i}`, "A", `/ch/1/invented${i}`, i);
+    for (let i = 0; i < 3000; i++) {
+      internals.noteBounce("ch:1", `invented${i}`, "A", `/ch/1/invented${i}`, i);
+    }
     expect(internals.bounces.size).to.equal(5);
     A.loseAck = 12; // the writes to A are applied but never acked: the throw path (uncertainWrite)
-    for (let n = 1; n <= 12; n++) B.operator(`/ch/${n}/fdr`, -n);
+    for (let n = 1; n <= 12; n++) {
+      B.operator(`/ch/${n}/fdr`, -n);
+    }
     await wait(500);
     expect(maps(engine, "A").ackedTime.size).to.be.within(1, 5);
     engine.stop();

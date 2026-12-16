@@ -58,7 +58,9 @@ describe("another operator signs in while a dialog is open, in Chrome (OwnerScop
     html = `<!doctype html><html><body><div id="root"></div><script>${script}</script></body></html>`;
   });
   afterEach(async () => {
-    for (const page of pages.splice(0)) await page.close();
+    for (const page of pages.splice(0)) {
+      await page.close();
+    }
   });
   after(async () => {
     await browser?.close();
@@ -68,7 +70,9 @@ describe("another operator signs in while a dialog is open, in Chrome (OwnerScop
     const page = await servePage(browser as BrowserLike, html);
     pages.push(page);
     await page.waitForFunction("document.getElementById('replace') !== null");
-    if (withDraft) await page.evaluate<void>("window.withDraft()");
+    if (withDraft) {
+      await page.evaluate<void>("window.withDraft()");
+    }
     await page.focus("#replace");
     await page.keyboard.press("Enter");
     await page.waitForFunction("document.querySelector('dialog').open");

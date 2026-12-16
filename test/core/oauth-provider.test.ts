@@ -82,7 +82,9 @@ describe("WingOAuthProvider", () => {
     await useInMemoryProvider();
     const approved = await provider.clientsStore.registerClient(clientInfo("approved"));
     const tokens = await grant(approved);
-    for (let i = 1; i < 1000; i++) await provider.clientsStore.registerClient(clientInfo("idle-" + i));
+    for (let i = 1; i < 1000; i++) {
+      await provider.clientsStore.registerClient(clientInfo("idle-" + i));
+    }
     // idle-1 was used recently, so idle-2 is now the least recently used idle client.
     provider.clientsStore.getClient("idle-1");
 
@@ -108,7 +110,9 @@ describe("WingOAuthProvider", () => {
   it("keeps at most ten grants per client: the eleventh pushes out the oldest", async () => {
     const client = await provider.clientsStore.registerClient(clientInfo("tabs"));
     const oldest = await grant(client);
-    for (let i = 1; i < 10; i++) await grant(client);
+    for (let i = 1; i < 10; i++) {
+      await grant(client);
+    }
     const newest = await grant(client);
     expect(await rejection(provider.verifyAccessToken(oldest.access_token))).to.be.instanceOf(InvalidTokenError);
     expect((await provider.verifyAccessToken(newest.access_token)).clientId).to.equal("tabs");
@@ -197,7 +201,9 @@ describe("WingOAuthProvider", () => {
     fs.promises.rename = async (from, to) => {
       calls += 1;
       if (failing(calls)) {
-        if (delayMs > 0) await sleep(delayMs);
+        if (delayMs > 0) {
+          await sleep(delayMs);
+        }
         throw new Error("disk full");
       }
       return rename(from, to);
@@ -226,7 +232,9 @@ describe("WingOAuthProvider", () => {
 
   /** Until `done()` holds of the file (not of the store's getters, which read a write before it lands), for at most a second. */
   async function onDisk(done: (server: ServerOnDisk) => boolean): Promise<void> {
-    for (let i = 0; i < 100 && !done(readServer()); i++) await sleep(10);
+    for (let i = 0; i < 100 && !done(readServer()); i++) {
+      await sleep(10);
+    }
   }
 
   describe("a revocation whose write fails", () => {
@@ -426,7 +434,9 @@ describe("WingOAuthProvider", () => {
       const real = await grant(client);
       const failing = failRenames(() => true);
       try {
-        for (let i = 0; i < 12; i++) expect(await rejection(grant(client))).to.be.instanceOf(Error);
+        for (let i = 0; i < 12; i++) {
+          expect(await rejection(grant(client))).to.be.instanceOf(Error);
+        }
       } finally {
         failing.restore();
       }
@@ -440,7 +450,9 @@ describe("WingOAuthProvider", () => {
     it("a grant beyond the limit puts back the client's oldest grant it pushed out", async () => {
       const client = await provider.clientsStore.registerClient(clientInfo("many-tabs"));
       const oldest = await grant(client);
-      for (let i = 1; i < 10; i++) await grant(client);
+      for (let i = 1; i < 10; i++) {
+        await grant(client);
+      }
       const failing = failRenames(renames(1));
       try {
         expect(await rejection(grant(client))).to.be.instanceOf(Error);
@@ -498,7 +510,9 @@ describe("WingOAuthProvider", () => {
     it("a grant on its way neither counts toward the client's limit nor is pushed out: the grants that hold stay when it fails", async () => {
       const client = await provider.clientsStore.registerClient(clientInfo("tabs"));
       const oldest = await grant(client);
-      for (let i = 1; i < 9; i++) await grant(client);
+      for (let i = 1; i < 9; i++) {
+        await grant(client);
+      }
       const failing = failRenames(renames(1), 100);
       let failed: unknown;
       let landed: Awaited<ReturnType<typeof grant>>;
@@ -531,7 +545,9 @@ describe("WingOAuthProvider", () => {
       try {
         const issuing = rejection(tokens.issue(client.client_id, [], undefined));
         const onItsWay = [...tokens.tokens.values()].find((stored) => stored.clientId === client.client_id);
-        if (!onItsWay) throw new Error("no grant on its way");
+        if (!onItsWay) {
+          throw new Error("no grant on its way");
+        }
         const rotating = rejection(tokens.rotate(onItsWay.grantId, client.client_id, [], undefined));
         expect(await issuing).to.be.instanceOf(Error);
         expect(await rotating).to.be.instanceOf(Error);
@@ -610,7 +626,9 @@ describe("WingOAuthProvider", () => {
     it("a registration at the cap puts back the registration it pushed out, still the least recently used", async () => {
       await provider.close();
       const clients: Record<string, OAuthClientInformationFull> = {};
-      for (let i = 0; i < 1000; i++) clients["idle-" + i] = clientInfo("idle-" + i);
+      for (let i = 0; i < 1000; i++) {
+        clients["idle-" + i] = clientInfo("idle-" + i);
+      }
       await store.setOAuthClients(clients);
       provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [10_000] });
       const failing = failRenames(renames(1));
@@ -629,7 +647,9 @@ describe("WingOAuthProvider", () => {
     it("...but not one removed while its write was on its way", async () => {
       await provider.close();
       const clients: Record<string, OAuthClientInformationFull> = {};
-      for (let i = 0; i < 1000; i++) clients["idle-" + i] = clientInfo("idle-" + i);
+      for (let i = 0; i < 1000; i++) {
+        clients["idle-" + i] = clientInfo("idle-" + i);
+      }
       await store.setOAuthClients(clients);
       provider = new WingOAuthProvider(AUTH_TOKEN, store, RESOURCE, { saveRetryDelaysMs: [10_000] });
       const failing = failRenames(renames(1), 100);

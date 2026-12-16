@@ -16,8 +16,11 @@ describe("readAuthToken (--print-token)", () => {
   });
 
   afterEach(() => {
-    if (previous === undefined) delete process.env.MCP_CONFIG_PATH;
-    else process.env.MCP_CONFIG_PATH = previous;
+    if (previous === undefined) {
+      delete process.env.MCP_CONFIG_PATH;
+    } else {
+      process.env.MCP_CONFIG_PATH = previous;
+    }
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -53,7 +56,9 @@ describe("isMainModule", () => {
   });
 
   it("follows a symlink to the real module, as Node does for import.meta.url", function () {
-    if (process.platform === "win32") this.skip();
+    if (process.platform === "win32") {
+      this.skip();
+    }
     const real = path.join(dir, "real.js");
     const link = path.join(dir, "link.js");
     fs.writeFileSync(real, "");

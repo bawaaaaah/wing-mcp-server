@@ -75,10 +75,14 @@ describe("this machine, in the console comparisons", () => {
   it("reads the OS by default (interfaces and host name)", () => {
     setMachineIdentity(null);
     // No host name (a container may have none): nothing to recognise by name.
-    if (os.hostname().trim() !== "") expect(syncPeerHostClash(os.hostname(), on("127.0.0.1"), 2223)).to.match(/must differ/);
+    if (os.hostname().trim() !== "") {
+      expect(syncPeerHostClash(os.hostname(), on("127.0.0.1"), 2223)).to.match(/must differ/);
+    }
     const lan = Object.values(os.networkInterfaces())
       .flatMap((list) => list ?? [])
       .find((i) => i.family === "IPv4" && !i.internal);
-    if (lan) expect(syncPeerHostClash(lan.address, on("127.0.0.1"), 2223)).to.match(/must differ/);
+    if (lan) {
+      expect(syncPeerHostClash(lan.address, on("127.0.0.1"), 2223)).to.match(/must differ/);
+    }
   });
 });

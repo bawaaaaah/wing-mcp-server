@@ -14,7 +14,9 @@ export class PaintSignal {
   listen(listener: () => void): () => void {
     this.listener = listener;
     return () => {
-      if (this.listener === listener) this.listener = undefined;
+      if (this.listener === listener) {
+        this.listener = undefined;
+      }
     };
   }
 }
@@ -24,7 +26,9 @@ export function schedulePaints(paint: () => void): { request: () => void; cancel
   let raf = 0;
   return {
     request() {
-      if (raf) return;
+      if (raf) {
+        return;
+      }
       raf = requestAnimationFrame(() => {
         raf = 0;
         paint();

@@ -45,15 +45,21 @@ export function createRateLimit(options: RateLimitOptions): RequestHandler {
 
   const sweep = (now: number): void => {
     for (const [key, bucket] of buckets) {
-      if (bucket.resetAt <= now) buckets.delete(key);
+      if (bucket.resetAt <= now) {
+        buckets.delete(key);
+      }
     }
-    if (buckets.size <= MAX_TRACKED_CLIENTS) return;
+    if (buckets.size <= MAX_TRACKED_CLIENTS) {
+      return;
+    }
     // Map preserves insertion order, so the front is the least recently created window.
     const excess = buckets.size - MAX_TRACKED_CLIENTS;
     let dropped = 0;
     for (const key of buckets.keys()) {
       buckets.delete(key);
-      if (++dropped >= excess) break;
+      if (++dropped >= excess) {
+        break;
+      }
     }
   };
 
@@ -79,7 +85,9 @@ export function createRateLimit(options: RateLimitOptions): RequestHandler {
     // Charged on the way out, not the way in, so the predicate can see the outcome.
     const spent = bucket;
     res.once("finish", () => {
-      if (countResponse(res)) spent.count += 1;
+      if (countResponse(res)) {
+        spent.count += 1;
+      }
     });
     next();
   };

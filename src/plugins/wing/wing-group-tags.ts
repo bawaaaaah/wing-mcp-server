@@ -37,7 +37,9 @@ export function parseGroupTags(tags: string): ParsedGroupTags {
   const other: string[] = [];
   for (const raw of tags.split(",")) {
     const tag = raw.trim();
-    if (!tag) continue;
+    if (!tag) {
+      continue;
+    }
     const dcaMatch = DCA_TAG_RE.exec(tag);
     if (dcaMatch) {
       dca.add(Number(dcaMatch[1]));
@@ -63,8 +65,11 @@ export function buildGroupTags(parsed: ParsedGroupTags): string {
 export function toggleGroupTag(currentTags: string, kind: "dca" | "mutegroup", index: number, on: boolean): string | null {
   const parsed = parseGroupTags(currentTags);
   const set = new Set(kind === "dca" ? parsed.dca : parsed.mutegroups);
-  if (on) set.add(index);
-  else set.delete(index);
+  if (on) {
+    set.add(index);
+  } else {
+    set.delete(index);
+  }
   const next: ParsedGroupTags = kind === "dca" ? { ...parsed, dca: [...set] } : { ...parsed, mutegroups: [...set] };
   const built = buildGroupTags(next);
   return tagsFit(built) ? built : null;

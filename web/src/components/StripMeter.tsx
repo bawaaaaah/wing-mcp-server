@@ -16,9 +16,15 @@ const PEAK_FALL_PER_S = 0.5;
 function rowLevelDb(values: Record<string, number | null>): number | null {
   for (const key of ["outputL_dB", "postFaderL_dB"]) {
     const v = values[key];
-    if (typeof v === "number") return v;
+    if (typeof v === "number") {
+      return v;
+    }
   }
-  for (const [key, v] of Object.entries(values)) if (key.endsWith("_dB") && typeof v === "number") return v;
+  for (const [key, v] of Object.entries(values)) {
+    if (key.endsWith("_dB") && typeof v === "number") {
+      return v;
+    }
+  }
   return null;
 }
 
@@ -36,7 +42,9 @@ export function useRowMeters(type: string, indices: number[]): (index: number) =
       for (const reading of readings) {
         const el = elements.current.get(reading.index);
         const db = rowLevelDb(reading.values);
-        if (!el || db === null) continue;
+        if (!el || db === null) {
+          continue;
+        }
         const fraction = Math.min(1, Math.max(0, (db - MIN_DB) / (MAX_DB - MIN_DB)));
         el.style.setProperty("--level", fraction.toFixed(3));
         const now = performance.now();
@@ -58,8 +66,11 @@ export function useRowMeters(type: string, indices: number[]): (index: number) =
 
   return useCallback(
     (index: number) => (el: HTMLElement | null) => {
-      if (el) elements.current.set(index, el);
-      else elements.current.delete(index);
+      if (el) {
+        elements.current.set(index, el);
+      } else {
+        elements.current.delete(index);
+      }
     },
     [],
   );

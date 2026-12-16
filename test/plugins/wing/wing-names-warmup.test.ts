@@ -60,7 +60,9 @@ describe("warmNames() keeps the OSC request queue usable while it runs", () => {
     // of range) and returns "". A full queue is not per-entry: it means the client as a whole is
     // saturated, and hiding it produced 100 silent blanks with nothing to explain them.
     const { ctx } = stubContext((path) => {
-      if (path.includes("/ch/5/")) throw new WingQueueOverflowError("WING OSC request queue is full (max 100)");
+      if (path.includes("/ch/5/")) {
+        throw new WingQueueOverflowError("WING OSC request queue is full (max 100)");
+      }
     });
 
     let error: unknown;

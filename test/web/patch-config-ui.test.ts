@@ -15,16 +15,23 @@ function mediaBlock(condition: string, marker: string): string {
   let from = 0;
   for (;;) {
     const at = css.indexOf("@media", from);
-    if (at === -1) return "";
+    if (at === -1) {
+      return "";
+    }
     const open = css.indexOf("{", at);
     let depth = 1;
     let i = open + 1;
     while (depth > 0 && i < css.length) {
-      if (css[i] === "{") depth++;
-      else if (css[i] === "}") depth--;
+      if (css[i] === "{") {
+        depth++;
+      } else if (css[i] === "}") {
+        depth--;
+      }
       i++;
     }
-    if (css.slice(at, open).includes(condition) && css.slice(open + 1, i - 1).includes(marker)) return css.slice(open + 1, i - 1);
+    if (css.slice(at, open).includes(condition) && css.slice(open + 1, i - 1).includes(marker)) {
+      return css.slice(open + 1, i - 1);
+    }
     from = i;
   }
 }
@@ -255,7 +262,9 @@ describe("Confirmations (UI review)", () => {
       expect(await (asked as unknown as (o: { title: string }) => Promise<boolean>)({ title: "Delete?" })).to.equal(false);
     } finally {
       console.error = error;
-      if (!hadWindow) delete host.window;
+      if (!hadWindow) {
+        delete host.window;
+      }
     }
     expect(browserAsked).to.equal(0);
     expect(logged).to.have.length(1);

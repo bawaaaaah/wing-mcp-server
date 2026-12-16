@@ -32,7 +32,9 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
   const activeText = tabs[activeIndex]?.[1];
   useEffect(() => {
     const active = buttons.current[activeIndex];
-    if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (active && typeof active.scrollIntoView === "function") {
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, [activeIndex, activeText]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
@@ -47,10 +49,14 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
       : event.key === "Home" ? 0
       : event.key === "End" ? last
       : -1;
-    if (next < 0) return;
+    if (next < 0) {
+      return;
+    }
     event.preventDefault();
     const target = tabs[next];
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     onChange(target[0]);
     buttons.current[next]?.focus();
   }

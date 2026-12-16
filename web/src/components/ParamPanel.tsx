@@ -95,7 +95,9 @@ export const FX_PARAM_LABELS: Record<string, string> = {
 /** The label a parameter key reads as: "thr" is "Threshold", "2g" is "Band 2 gain", an unknown key itself. */
 export function paramLabel(key: string): string {
   const band = /^(\d)([gfq])$/.exec(key);
-  if (band) return `Band ${band[1]} ${{ g: "gain", f: "freq", q: "Q" }[band[2] as "g" | "f" | "q"]}`;
+  if (band) {
+    return `Band ${band[1]} ${{ g: "gain", f: "freq", q: "Q" }[band[2] as "g" | "f" | "q"]}`;
+  }
   return PARAM_LABELS[key] ?? key;
 }
 
@@ -121,9 +123,13 @@ function groupEqBands(params: readonly WingDescribeParam[]): { band: string; fie
   const bands = new Map<string, { param: WingDescribeParam; field: string }[]>();
   for (const param of params) {
     const match = EQ_BAND_KEY.exec(param.key);
-    if (!match) continue;
+    if (!match) {
+      continue;
+    }
     const [, band, field] = match;
-    if (band === undefined || field === undefined) continue;
+    if (band === undefined || field === undefined) {
+      continue;
+    }
     const list = bands.get(band) ?? [];
     list.push({ param, field });
     bands.set(band, list);
@@ -152,7 +158,9 @@ interface ParamPanelProps {
 
 function formatWithUnit(value: number, unit: string | undefined): string {
   // 10000 Hz reads (and fits) better as 10.0 kHz.
-  if (unit === "Hz" && Math.abs(value) >= 1000) return `${(value / 1000).toFixed(Math.abs(value) < 10000 ? 2 : 1)} kHz`;
+  if (unit === "Hz" && Math.abs(value) >= 1000) {
+    return `${(value / 1000).toFixed(Math.abs(value) < 10000 ? 2 : 1)} kHz`;
+  }
   const rounded = Math.abs(value) < 10 ? value.toFixed(2) : value.toFixed(1);
   return unit ? `${rounded} ${unit}` : rounded;
 }
@@ -375,7 +383,9 @@ export function IconField({ value, onChange, disabled }: { value: number; onChan
         disabled={disabled}
         onChange={(event) => {
           const next = ICON_CATEGORIES.find((c) => c.label === event.target.value);
-          if (next) onChange(next.min);
+          if (next) {
+            onChange(next.min);
+          }
         }}
       >
         {ICON_CATEGORIES.map((c) => (
@@ -597,31 +607,41 @@ export function ParamPanel({ panel, readAt, onSet, onRefresh, leadingKeys = [], 
 
   // A fresh read, ours or the card's Refresh, replaces every value whose write has come back.
   useEffect(() => {
-    if (edits.consoleRead()) rerender();
+    if (edits.consoleRead()) {
+      rerender();
+    }
   }, [edits, readAt]);
 
   const edit = (key: string, value: number | string) => {
     edits.edit(key, value);
     // What was set under the old model means nothing under the new one.
-    if (STRUCTURAL_KEYS.has(key)) edits.keepOnly(key);
+    if (STRUCTURAL_KEYS.has(key)) {
+      edits.keepOnly(key);
+    }
     rerender();
   };
 
   const write = (key: string, value: number | string) => {
     // Nothing was set (a text field left without typing), or a model change has since dropped it.
-    if (!edits.isEdited(key)) return;
+    if (!edits.isEdited(key)) {
+      return;
+    }
     const seq = edits.sending(key);
     window.clearTimeout(readBack.current);
     void onSet(key, value)
       .then(ackError, rejectionError)
       .then((error) => {
-        if (!mounted.current) return;
+        if (!mounted.current) {
+          return;
+        }
         edits.answered(key, seq, error);
         rerender();
         window.clearTimeout(readBack.current);
         readBack.current = window.setTimeout(
           () => {
-            if (!edits.busy) onRefresh();
+            if (!edits.busy) {
+              onRefresh();
+            }
           },
           STRUCTURAL_KEYS.has(key) ? 0 : READ_BACK_DELAY_MS,
         );
@@ -693,7 +713,9 @@ export function ParamPanel({ panel, readAt, onSet, onRefresh, leadingKeys = [], 
  */
 function matchOption(options: readonly string[], value: number | string | undefined): string {
   const text = String(value ?? "");
-  if (options.includes(text)) return text;
+  if (options.includes(text)) {
+    return text;
+  }
   const numeric = Number(value);
   return (Number.isFinite(numeric) && text !== "" ? options.find((opt) => Number(opt) === numeric) : undefined) ?? text;
 }

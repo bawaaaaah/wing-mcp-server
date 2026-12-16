@@ -55,7 +55,9 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
         return;
       }
       const body = parseBodyOr400(STRIP_SOLO_BODY_SHAPE, req, res);
-      if (!body) return;
+      if (!body) {
+        return;
+      }
       const { solo, soloSafe } = body;
       try {
         res.json(await setStripSolo(ctx, { ...resolved, solo, soloSafe }));
@@ -77,9 +79,13 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
 
   soloRoute("/strips/:type/:index", (req) => {
     const type = req.params.type;
-    if (type !== "bus" && type !== "main" && type !== "mtx" && type !== "dca") return null;
+    if (type !== "bus" && type !== "main" && type !== "mtx" && type !== "dca") {
+      return null;
+    }
     const n = Number(req.params.index);
-    if (!Number.isInteger(n)) return null;
+    if (!Number.isInteger(n)) {
+      return null;
+    }
     return { type: type === "mtx" ? "matrix" : type, index: n };
   });
 
@@ -116,7 +122,11 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
       return;
     }
     const soloed: Record<SoloStripType, number[]> = { channel: [], aux: [], bus: [], main: [], matrix: [], dca: [] };
-    for (const entry of result) if (entry) soloed[entry.type].push(entry.index);
+    for (const entry of result) {
+      if (entry) {
+        soloed[entry.type].push(entry.index);
+      }
+    }
     res.json(soloed);
   });
 

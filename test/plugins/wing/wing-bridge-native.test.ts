@@ -15,7 +15,9 @@ import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 async function waitFor(condition: () => boolean, timeoutMs = 3000, what = "condition"): Promise<void> {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitFor: ${what} not met within ${timeoutMs}ms`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -73,7 +75,9 @@ describe("WingNativeProxy (tablets multiplexed onto one console connection)", ()
   }
 
   afterEach(async () => {
-    for (const c of clients.splice(0)) c.close();
+    for (const c of clients.splice(0)) {
+      c.close();
+    }
     await proxy?.stop();
     await mock?.stop();
   });
@@ -82,7 +86,9 @@ describe("WingNativeProxy (tablets multiplexed onto one console connection)", ()
     await setup();
     const tablets = [await tablet(), await tablet(), await tablet()];
     const fdr = mock.idOf("ch/2/fdr");
-    for (const t of tablets) t.send(encodeNodeId(fdr), [TOKEN_DATA_REQUEST]);
+    for (const t of tablets) {
+      t.send(encodeNodeId(fdr), [TOKEN_DATA_REQUEST]);
+    }
     await waitFor(() => tablets.every((t) => t.count("end") === 1), 3000, "every tablet's request answered");
     expect(mock.connectionsAccepted).to.equal(1);
     expect(proxy.getStatus().sessions).to.have.lengthOf(3);
@@ -238,7 +244,9 @@ describe("WingNativeProxy (tablets multiplexed onto one console connection)", ()
       ...inner,
       broken: false,
       policyFor: (...args: Parameters<NativeSafety["policyFor"]>) => {
-        if (safety.broken) throw new Error("policy store broke");
+        if (safety.broken) {
+          throw new Error("policy store broke");
+        }
         return inner.policyFor(...args);
       },
     };
@@ -298,7 +306,9 @@ describe("WingNativeProxy (tablets multiplexed onto one console connection)", ()
     const a = await tablet();
     type Internals = { lastActiveAt: number; idleTimer: NodeJS.Timeout | null; close(): void; onData(chunk: Buffer): void };
     const [s] = [...(proxy as unknown as { sessions: Set<Internals> }).sessions];
-    if (!s) throw new Error("no session");
+    if (!s) {
+      throw new Error("no session");
+    }
     s.close();
     const timer = s.idleTimer;
     const lastActiveAt = s.lastActiveAt;

@@ -36,8 +36,14 @@ function draftFromResponse(data: ToolCatalogueResponse): Draft {
 }
 
 function setsEqual(a: Set<string>, b: Set<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const value of a) if (!b.has(value)) return false;
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const value of a) {
+    if (!b.has(value)) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -71,11 +77,21 @@ function resolveEnabledNames(data: ToolCatalogueResponse, draft: Draft): Set<str
   const enabled = new Set<string>();
   for (const tool of data.tools) {
     let on = readOnlyBaselineOnly ? tool.readOnly : profileGroups.has(tool.group);
-    if (enableGroups.has(tool.group)) on = true;
-    if (disableGroups.has(tool.group)) on = false;
-    if (enableTools.has(tool.name)) on = true;
-    if (disableTools.has(tool.name)) on = false;
-    if (on) enabled.add(tool.name);
+    if (enableGroups.has(tool.group)) {
+      on = true;
+    }
+    if (disableGroups.has(tool.group)) {
+      on = false;
+    }
+    if (enableTools.has(tool.name)) {
+      on = true;
+    }
+    if (disableTools.has(tool.name)) {
+      on = false;
+    }
+    if (on) {
+      enabled.add(tool.name);
+    }
   }
   return enabled;
 }
@@ -164,7 +180,9 @@ export function ToolsPage(): JSX.Element {
         confirmLabel: "Change profile",
         danger: true,
       });
-      if (!ok) return;
+      if (!ok) {
+        return;
+      }
     }
     setDraft({ profile: profileId, enable: new Set(), disable: new Set() });
   }
@@ -178,7 +196,9 @@ export function ToolsPage(): JSX.Element {
       // Clear any per-tool overrides inside this group, so the group's new state is unambiguous
       // rather than immediately contradicted by a leftover single-tool override.
       for (const tool of (data as ToolCatalogueResponse).tools) {
-        if (tool.group !== groupId) continue;
+        if (tool.group !== groupId) {
+          continue;
+        }
         enable.delete(tool.name);
         disable.delete(tool.name);
       }
@@ -201,15 +221,20 @@ export function ToolsPage(): JSX.Element {
   function toggleExpanded(groupId: string): void {
     setExpandedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(groupId)) next.delete(groupId);
-      else next.add(groupId);
+      if (next.has(groupId)) {
+        next.delete(groupId);
+      } else {
+        next.add(groupId);
+      }
       return next;
     });
   }
 
   function save(): void {
     // Who a token set in another tab stands for is not known yet: nothing goes out with it.
-    if (signInUnconfirmed()) return;
+    if (signInUnconfirmed()) {
+      return;
+    }
     const current = effectiveDraft as Draft;
     const payload: ToolVisibilityRequest = {
       profile: current.profile,
@@ -317,7 +342,9 @@ export function ToolsPage(): JSX.Element {
                           type="checkbox"
                           checked={allOn}
                           ref={(el) => {
-                            if (el) el.indeterminate = !allOn && !allOff;
+                            if (el) {
+                              el.indeterminate = !allOn && !allOff;
+                            }
                           }}
                           onChange={(event) => toggleGroup(group.id, event.target.checked)}
                         />

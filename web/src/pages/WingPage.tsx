@@ -190,7 +190,9 @@ export function WingPage(): JSX.Element {
   const search = params.toString();
   useEffect(() => {
     const canonical = canonicalWingSearch(search);
-    if (canonical !== (search === "" ? "" : `?${search}`)) setParams(new URLSearchParams(canonical), { replace: true });
+    if (canonical !== (search === "" ? "" : `?${search}`)) {
+      setParams(new URLSearchParams(canonical), { replace: true });
+    }
   }, [search, setParams]);
   // Held here, not in the tab: unsaved Sync and Config edits survive a look at another tab.
   const syncEdits = useSyncEdits();
@@ -201,9 +203,15 @@ export function WingPage(): JSX.Element {
   const patchDirty = useSyncExternalStore(patchDraftStore.subscribe, patchDraftStore.pending, patchDraftStore.pending);
   const unsaved = useMemo(() => {
     const tabs = new Set<WingTabId>();
-    if (syncEdits.dirty === true) tabs.add("sync");
-    if (configEdits.dirty) tabs.add("config");
-    if (patchDirty) tabs.add("patch");
+    if (syncEdits.dirty === true) {
+      tabs.add("sync");
+    }
+    if (configEdits.dirty) {
+      tabs.add("config");
+    }
+    if (patchDirty) {
+      tabs.add("patch");
+    }
     return tabs;
   }, [syncEdits.dirty, configEdits.dirty, patchDirty]);
   const unsavedNames = [...unsaved].map((id) => WING_TAB_LABELS[id]).join(" and ");
@@ -213,8 +221,11 @@ export function WingPage(): JSX.Element {
     setParams(
       (prev) => {
         const updated = new URLSearchParams(prev);
-        if (next === DEFAULT_WING_TAB) updated.delete("tab");
-        else updated.set("tab", next);
+        if (next === DEFAULT_WING_TAB) {
+          updated.delete("tab");
+        } else {
+          updated.set("tab", next);
+        }
         updated.delete("section");
         updated.delete("strip");
         return updated;
@@ -312,7 +323,9 @@ export function useConfigEdits(): ConfigEditsHolder {
   function save(): void {
     // Who a token set in another tab stands for is not known yet: nothing goes out with it (the bar
     // says so, Save held).
-    if (saving.current || signInUnconfirmed()) return;
+    if (saving.current || signInUnconfirmed()) {
+      return;
+    }
     saving.current = true;
     // What this Save sends: a 422 refused these values, not the ones typed while it was on its way.
     const sentDraft = configDraftStore.get();
@@ -345,7 +358,9 @@ export function useConfigEdits(): ConfigEditsHolder {
       }),
     )
       .then(async (saved) => {
-        if (saved) await storeSavedConfig(queryClient, "wing", saved);
+        if (saved) {
+          await storeSavedConfig(queryClient, "wing", saved);
+        }
         setStatus({ state: "saved" });
       })
       .catch(async (err: unknown) => {
@@ -357,7 +372,9 @@ export function useConfigEdits(): ConfigEditsHolder {
         // cache takes at once (the conflict note then says what and asks), the config read again too.
         const refused = err instanceof ApiError && err.status === 409 ? refusedSettingValues(err.body) : {};
         const conflict = Object.keys(refused).length > 0;
-        if (conflict) await storeRefusedConfigValues(queryClient, "wing", refused);
+        if (conflict) {
+          await storeRefusedConfigValues(queryClient, "wing", refused);
+        }
         setStatus({
           state: "error",
           conflict,
@@ -381,9 +398,15 @@ export function useConfigEdits(): ConfigEditsHolder {
 export function WingConfigTab({ held }: { held: ConfigEditsHolder }): JSX.Element | null {
   const configQuery = usePluginConfig("wing");
 
-  if (configQuery.isLoading) return <p>Loading config...</p>;
-  if (configQuery.isError) return <p className="error">{(configQuery.error as Error).message}</p>;
-  if (!configQuery.data) return null;
+  if (configQuery.isLoading) {
+    return <p>Loading config...</p>;
+  }
+  if (configQuery.isError) {
+    return <p className="error">{(configQuery.error as Error).message}</p>;
+  }
+  if (!configQuery.data) {
+    return null;
+  }
 
   return (
     <>
@@ -395,8 +418,12 @@ export function WingConfigTab({ held }: { held: ConfigEditsHolder }): JSX.Elemen
 
 /** A setting's value as the conflict note says it. */
 function shownValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "(default)";
-  if (typeof value === "boolean") return value ? "on" : "off";
+  if (value === null || value === undefined || value === "") {
+    return "(default)";
+  }
+  if (typeof value === "boolean") {
+    return value ? "on" : "off";
+  }
   return typeof value === "string" ? `“${value}”` : JSON.stringify(value);
 }
 
@@ -428,7 +455,9 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const refusedForm = useRef<Record<string, unknown> | null>(kept?.form ?? null);
   if (mounted.current !== current) {
     const next = configFormOnNewConfig(mounted, current, formShows.current, configDraftStore.get(), fields);
-    if (next.key !== mounted.key) formShows.current = null;
+    if (next.key !== mounted.key) {
+      formShows.current = null;
+    }
     setMounted(next);
   }
   function setDraftAndRemount(next: ConfigDraft | null): void {
@@ -443,15 +472,17 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     // the last one too (the refusal is kept until the next Save). Any other error (a 502, no answer)
     // no longer describes the form.
     if (status.state === "error" && !status.conflict) {
-      if (!isValueRefusal(status, fields)) held.dismiss();
-      else {
+      if (!isValueRefusal(status, fields)) {
+        held.dismiss();
+      } else {
         setCorrected(new Set(configFieldsChanged(refusedForm.current ?? mounted.value, value, fields)));
         setEditedSince(true);
       }
     }
     const next = configDraftAfterChange(configDraftStore.get(), mounted.value, value, fields, configSaveInFlight(configDraftStore));
-    if (configFormOutOfStep(value, current, next, fields)) setDraftAndRemount(next);
-    else {
+    if (configFormOutOfStep(value, current, next, fields)) {
+      setDraftAndRemount(next);
+    } else {
       formShows.current = value;
       configDraftStore.set(next);
     }
@@ -461,7 +492,9 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   useEffect(() => {
     const now = configDraftStore.get();
     const settled = configDraftSettled(now, current);
-    if (settled !== now) configDraftStore.set(settled);
+    if (settled !== now) {
+      configDraftStore.set(settled);
+    }
   }, [current]);
   function settleConflicts(choice: "mine" | "theirs"): void {
     setDraftAndRemount(resolveConfigConflicts(configDraftStore.get(), current, choice));
@@ -470,7 +503,9 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     focusNext.current = "save";
   }
   function discardEdits(): void {
-    if (!held.dirty || status.state === "saving") return;
+    if (!held.dirty || status.state === "saving") {
+      return;
+    }
     setDraftAndRemount(null);
     held.dismiss();
     focusNext.current = "save";
@@ -486,15 +521,22 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const focusNext = useRef<"save" | "note" | "error" | null>(null);
   useEffect(() => {
     const target = focusNext.current;
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     focusNext.current = null;
     const el = target === "save" ? saveRef.current : target === "note" ? noteRef.current : errorRef.current;
-    if (!el) return;
+    if (!el) {
+      return;
+    }
     // A 422: the message (in the bar, always on screen) takes the focus, and the first setting it
     // refused is scrolled to the middle of the page, often far above the bar on a phone.
     const refusedField = target === "error" ? document.getElementById(formId)?.querySelector<HTMLElement>('[aria-invalid="true"]') : null;
-    if (refusedField) refusedField.scrollIntoView?.({ block: "center" });
-    else el.scrollIntoView?.({ block: target === "note" ? "center" : "nearest" });
+    if (refusedField) {
+      refusedField.scrollIntoView?.({ block: "center" });
+    } else {
+      el.scrollIntoView?.({ block: target === "note" ? "center" : "nearest" });
+    }
     el.focus({ preventScroll: true });
   });
   // A Save that failed: what it says is shown, and the focus taken there (a conflict's note is above
@@ -511,17 +553,23 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     setCorrected(new Set(correctedNow));
     setEditedSince(correctedNow.length > 0);
     refusedForm.current = refusedNow;
-    if (seen && status.state === "error") focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
+    if (seen && status.state === "error") {
+      focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
+    }
   }
   // Kept by the page as it is now, for when the tab mounts again.
   useEffect(() => {
-    if (held.refusal) held.refusal.current = { status, form: refusedForm.current, corrected, editedSince };
+    if (held.refusal) {
+      held.refusal.current = { status, form: refusedForm.current, corrected, editedSince };
+    }
   });
   // The sticky bar covers the bottom of the page: tell the browser how much, so a focused control
   // that scrolls into view is never left hidden under it (the Sync tab's bar does the same).
   useEffect(() => {
     const bar = barRef.current;
-    if (!bar || typeof ResizeObserver === "undefined") return;
+    if (!bar || typeof ResizeObserver === "undefined") {
+      return;
+    }
     const root = document.documentElement;
     const publish = (): void => root.style.setProperty("--sync-bar-h", `${Math.ceil(bar.getBoundingClientRect().height)}px`);
     publish();
@@ -809,7 +857,9 @@ function WingMetersTab() {
 
   const nameByKey = useMemo(() => {
     const map = new Map<string, string>();
-    for (const channel of stateQuery.data ?? []) map.set(`channel:${channel.index}`, channel.name);
+    for (const channel of stateQuery.data ?? []) {
+      map.set(`channel:${channel.index}`, channel.name);
+    }
     const mixer = mixerQuery.data;
     if (mixer) {
       const lists: [string, { index: number; name: string }[]][] = [
@@ -820,7 +870,13 @@ function WingMetersTab() {
         ["matrix", mixer.matrices],
         ["dca", mixer.dcas],
       ];
-      for (const [type, strips] of lists) for (const strip of strips) if (strip.name) map.set(`${type}:${strip.index}`, strip.name);
+      for (const [type, strips] of lists) {
+        for (const strip of strips) {
+          if (strip.name) {
+            map.set(`${type}:${strip.index}`, strip.name);
+          }
+        }
+      }
     }
     return map;
   }, [stateQuery.data, mixerQuery.data]);
@@ -850,8 +906,12 @@ function WingMetersTab() {
       store.set(key, name || `${METER_TYPE_SHORT[reading.type] ?? reading.type} ${reading.index}`, extractDb(reading.values));
       touched.add(store);
     }
-    for (const store of touched) store.commit(compareMeterKeys);
-    if (newType) setTypes([...stores.keys()].sort((a, b) => meterSortKey(a + ":0")[0] - meterSortKey(b + ":0")[0]));
+    for (const store of touched) {
+      store.commit(compareMeterKeys);
+    }
+    if (newType) {
+      setTypes([...stores.keys()].sort((a, b) => meterSortKey(a + ":0")[0] - meterSortKey(b + ":0")[0]));
+    }
   });
 
   return (
@@ -899,9 +959,15 @@ function WingScenesTab() {
   const [tagTarget, setTagTarget] = useState("");
   const tagFieldId = useId();
 
-  if (scenesQuery.isLoading) return <p>Loading scenes...</p>;
-  if (scenesQuery.isError) return <p className="error">{(scenesQuery.error as Error).message}</p>;
-  if (!scenesQuery.data) return null;
+  if (scenesQuery.isLoading) {
+    return <p>Loading scenes...</p>;
+  }
+  if (scenesQuery.isError) {
+    return <p className="error">{(scenesQuery.error as Error).message}</p>;
+  }
+  if (!scenesQuery.data) {
+    return null;
+  }
 
   const current = scenesQuery.data.current as { index: number | null; name: string; show: string; tagId: number | null };
   const scenes = scenesQuery.data.scenes;
@@ -911,7 +977,9 @@ function WingScenesTab() {
 
   async function step(direction: "prev" | "next") {
     const neighbour = at < 0 ? undefined : scenes[direction === "prev" ? at - 1 : at + 1];
-    if (!(await confirmRecall(sceneLabel(neighbour, direction === "prev" ? "the previous scene" : "the next scene")))) return;
+    if (!(await confirmRecall(sceneLabel(neighbour, direction === "prev" ? "the previous scene" : "the next scene")))) {
+      return;
+    }
     stepScene.mutate(direction);
   }
 
@@ -950,7 +1018,9 @@ function WingScenesTab() {
               disabled={recallScene.isPending}
               aria-label={`Recall scene ${scene.index} ${scene.name}`}
               onClick={() => void (async () => {
-                if (await confirmRecall(sceneLabel(scene, ""))) recallScene.mutate({ target: scene.index });
+                if (await confirmRecall(sceneLabel(scene, ""))) {
+                  recallScene.mutate({ target: scene.index });
+                }
               })()}
             >
               Recall
@@ -969,7 +1039,9 @@ function WingScenesTab() {
           disabled={!tagTarget || recallScene.isPending}
           aria-label={`Recall the scene tagged ${tagTarget}`}
           onClick={() => void (async () => {
-            if (await confirmRecall(`the scene tagged ${tagTarget}`)) recallScene.mutate({ target: tagTarget, byTag: true });
+            if (await confirmRecall(`the scene tagged ${tagTarget}`)) {
+              recallScene.mutate({ target: tagTarget, byTag: true });
+            }
           })()}
         >
           Recall
@@ -1015,7 +1087,9 @@ function WingPresetsTab() {
   const fieldId = useId();
 
   function handleSave() {
-    if (!name || parsedIndices.length === 0) return;
+    if (!name || parsedIndices.length === 0) {
+      return;
+    }
     savePreset.mutate(
       { name, type, indices: parsedIndices, overwrite },
       {
@@ -1046,7 +1120,9 @@ function WingPresetsTab() {
       confirmLabel: "Load",
       danger: true,
     });
-    if (!ok) return;
+    if (!ok) {
+      return;
+    }
     loadPreset.mutate(
       { name: presetName, targetIndex },
       { onSuccess: (result) => setLastLoadResult(result) },
@@ -1055,10 +1131,14 @@ function WingPresetsTab() {
 
   async function handleDelete(presetName: string) {
     const ok = await confirm({ title: `Delete preset “${presetName}”?`, message: <p>This cannot be undone.</p>, confirmLabel: "Delete", danger: true });
-    if (!ok) return;
+    if (!ok) {
+      return;
+    }
     deletePreset.mutate(presetName, {
       onSuccess: () => {
-        if (lastLoadResult?.name === presetName) setLastLoadResult(null);
+        if (lastLoadResult?.name === presetName) {
+          setLastLoadResult(null);
+        }
       },
     });
   }
@@ -1172,7 +1252,9 @@ function WingPresetsTab() {
  */
 /** 214.5 → "3:34", 4000 → "1:06:40". */
 function formatClock(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return "—";
+  }
   const total = Math.floor(seconds);
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
@@ -1187,9 +1269,15 @@ function WingMediaTab() {
   const [playFile, setPlayFile] = useState("");
   const [repeatError, setRepeatError] = useState<string>();
 
-  if (mediaQuery.isLoading) return <p>Loading USB media module state...</p>;
-  if (mediaQuery.isError) return <p className="error">{(mediaQuery.error as Error).message}</p>;
-  if (!mediaQuery.data) return null;
+  if (mediaQuery.isLoading) {
+    return <p>Loading USB media module state...</p>;
+  }
+  if (mediaQuery.isError) {
+    return <p className="error">{(mediaQuery.error as Error).message}</p>;
+  }
+  if (!mediaQuery.data) {
+    return null;
+  }
 
   const { usb, play, rec } = mediaQuery.data;
 

@@ -30,13 +30,18 @@ describe("resolveToolVisibility", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-tool-visibility-"));
     filePath = path.join(dir, "config.json");
     saved = Object.fromEntries(TOOL_ENV_VARS.map((name) => [name, process.env[name]]));
-    for (const name of TOOL_ENV_VARS) delete process.env[name];
+    for (const name of TOOL_ENV_VARS) {
+      delete process.env[name];
+    }
   });
 
   afterEach(() => {
     for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
