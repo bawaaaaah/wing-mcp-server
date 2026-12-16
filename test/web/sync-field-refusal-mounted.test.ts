@@ -132,4 +132,46 @@ describe("Sync tab (mounted): Console B's fields and the server's refusals", fun
     expect(said).to.not.include("(none)");
     expect(said).to.match(/no Console B address is saved yet/i);
   });
+
+  // Final UI review at 4345fe8: on a phone, scrolled down, a 422 on the host said "Not saved. Host or IP
+  // address…" in the bar, but the field stayed off-screen, the focus on Save, and nothing led to it.
+  it("a 422 naming a field: the field is scrolled to the middle, the message takes the focus, a link shows the field", async () => {
+    const p = await mountRefusal();
+    const scrolled: { field: string; options: unknown }[] = [];
+    for (const name of ["host", "port"] as const) {
+      Object.assign(field(p, name), { scrollIntoView: (options: unknown) => void scrolled.push({ field: name, options }) });
+    }
+    const saveButton = p.byText("Save changes").find((e) => e.tagName === "BUTTON") as FakeElement;
+    saveButton.focus();
+    await p.click(saveButton, 80);
+    expect(scrolled).to.deep.equal([{ field: "host", options: { block: "center" } }]);
+    const focused = p.doc.activeElement;
+    expect(focused.textContent, "the bar's message focused").to.match(/^Not saved\./);
+    // The link in the bar: the field, scrolled to and focused.
+    const link = p.byText("Show the host").find((e) => e.tagName === "BUTTON") as FakeElement;
+    expect(link, "a link to the field").to.not.equal(undefined);
+    await p.click(link);
+    expect(scrolled.length).to.equal(2);
+    expect(p.doc.activeElement).to.equal(field(p, "host"));
+  });
+
+  async function mountRefusal(): Promise<Page> {
+    const saved = WingSyncConfigSchema.parse({ peerHost: "10.0.0.2" });
+    const overview = await overviewOf(saved);
+    const p = await mountPage(WingSyncTab, {}, {
+      seed: [[["wing-sync"], overview]],
+      answer: (path, init) => {
+        if (path.endsWith("/sync/config") && init.method === "PUT") {
+          return { status: 422, body: { error: "peerHost: must not contain spaces, control or non-ASCII characters" } };
+        }
+        if (path.includes("/sync")) {
+          return overview;
+        }
+        return undefined;
+      },
+    });
+    page = p;
+    await p.type(field(p, "host"), "bad host!");
+    return p;
+  }
 });

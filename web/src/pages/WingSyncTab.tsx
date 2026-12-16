@@ -129,6 +129,24 @@ function focusField(field: string): void {
   document.querySelector<HTMLElement>(`[data-sync-field="${CSS.escape(field)}"]`)?.focus();
 }
 
+/** Console B's input the server refused (marked aria-invalid), the host first; null when none is. */
+function refusedConsoleField(): HTMLElement | null {
+  for (const field of ["host", "port"]) {
+    const input = document.querySelector<HTMLElement>(`[data-sync-field="${field}"]`);
+    if (input?.getAttribute("aria-invalid") === "true") {
+      return input;
+    }
+  }
+  return null;
+}
+
+/** A refused field brought to the middle of the screen (often far above the bar on a phone), and focused. */
+function showRefusedField(field: "host" | "port"): void {
+  const input = document.querySelector<HTMLElement>(`[data-sync-field="${field}"]`);
+  input?.scrollIntoView?.({ block: "center" });
+  input?.focus({ preventScroll: true });
+}
+
 /** An error as text for people: network failures in plain words, the raw message kept for a tooltip. */
 function plainError(error: Error | null | undefined): { text: string; raw: string | null } {
   return friendlyError(error?.message ?? "");
@@ -200,6 +218,8 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const syncNowRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const barRef = useRef<HTMLElement>(null);
+  /** The bar's failure message: a 422 naming a field puts the focus there (see commit). */
+  const alertRef = useRef<HTMLParagraphElement>(null);
   /**
    * The save (with its confirmations) in flight: resolves with the settings it saved, null when it saved
    * nothing. An ON waits for it; an OFF does not (the server applies the two in the order they arrive).
@@ -411,6 +431,18 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       savingRef.current = null;
     }
     if (!answered) {
+      // A refusal naming Console B's host or port (422), as the Config tab answers one: the field is
+      // brought to the middle of the screen, the bar's message (always on screen) takes the focus.
+      if (saveFailedRef.current) {
+        window.setTimeout(() => {
+          const refused = refusedConsoleField();
+          if (!refused) {
+            return;
+          }
+          refused.scrollIntoView?.({ block: "center" });
+          alertRef.current?.focus({ preventScroll: true });
+        }, 30);
+      }
       return;
     }
     const outcome = saveOutcome(sent, base, answered, started);
@@ -659,14 +691,17 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         lead: turningOffFailed ? offFailedLead(live.error) : "Live sync was not changed.",
         detail: liveError.text,
         raw: liveError.raw,
+        aboutFields: true,
       }
     : onRefusalShown
-      ? { lead: "Live sync was not turned on.", detail: onRefusalShown.message, raw: null }
+      ? { lead: "Live sync was not turned on.", detail: onRefusalShown.message, raw: null, aboutFields: true }
       : saveError
-        ? { lead: "Not saved.", detail: saveError.text, raw: saveError.raw }
+        ? { lead: "Not saved.", detail: saveError.text, raw: saveError.raw, aboutFields: true }
         : compareError
-          ? { lead: "Compare failed.", detail: compareError.text, raw: compareError.raw }
+          ? { lead: "Compare failed.", detail: compareError.text, raw: compareError.raw, aboutFields: false }
           : null;
+  // The field a refusal in the bar is about (the Config tab's problems bar has a link the same way).
+  const alertField: "host" | "port" | null = !alert?.aboutFields ? null : fieldErrors.host !== undefined ? "host" : fieldErrors.port !== undefined ? "port" : null;
   const first = problemList[0];
   const compareLine =
     compareStrips !== null && comparedAt !== null
@@ -798,8 +833,16 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             sentence first, the detail smaller. */}
         <div className="sync-bar__line sync-bar__alert" role="alert">
           {alert && (
-            <p className="error" title={alert.raw ?? alert.detail}>
+            <p className="error" ref={alertRef} tabIndex={-1} title={alert.raw ?? alert.detail}>
               <span className="sync-alert__lead">{alert.lead}</span> <span className="sync-alert__detail">{alert.detail}</span>
+              {alertField && (
+                <>
+                  {" "}
+                  <button type="button" className="link-button" onClick={() => showRefusedField(alertField)}>
+                    {alertField === "host" ? "Show the host" : "Show the port"}
+                  </button>
+                </>
+              )}
             </p>
           )}
         </div>
