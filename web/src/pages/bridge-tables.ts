@@ -107,6 +107,40 @@ export function refusedPortField(err: unknown): "osc" | "native" | null {
   return null;
 }
 
+export type PortField = "osc" | "native";
+
+/** A port refusal as the tab shows it: the field it is said by, every field it marks, and its words. */
+export interface PortRefusal {
+  /** The field whose change was refused (its words are shown by it). */
+  typed: PortField;
+  /** The fields marked invalid: the one typed, and the one the server named when that is the other. */
+  fields: ReadonlySet<PortField>;
+  text: string;
+}
+
+const PORT_LABEL: Record<PortField, string> = { osc: "OSC port", native: "Native port" };
+
+/**
+ * A refusal of a port change (`sent`: what was sent), or null when the error is about no port. The
+ * server names the field it checks: an OSC port typed equal to the native one (discovery on) comes
+ * back under the native port's key, though the OSC port is what changed: both are marked then, and
+ * the words, by the field typed, say what it clashes with.
+ */
+export function portRefusal(err: unknown, sent: { oscPort?: number; nativePort?: number } | undefined): PortRefusal | null {
+  const named = refusedPortField(err);
+  if (named === null) return null;
+  const typed: PortField = sent?.oscPort !== undefined ? "osc" : sent?.nativePort !== undefined ? "native" : named;
+  let text = friendlyError(err);
+  if (typed !== named) {
+    const prefix = `${PORT_LABEL[named]}: `;
+    if (text.startsWith(prefix)) {
+      const rest = text.slice(prefix.length);
+      text = `Clashes with the ${PORT_LABEL[named].toLowerCase()}: ${/^[A-Z][a-z]/.test(rest) ? rest.charAt(0).toLowerCase() + rest.slice(1) : rest}`;
+    }
+  }
+  return { typed, fields: new Set<PortField>([typed, named]), text };
+}
+
 /**
  * Safes column of the consoles table: "—" when the console is not set, "no safes" for the raw "none".
  * "resolving" says the server keeps asking (backing off up to 30 s) until the console answers.

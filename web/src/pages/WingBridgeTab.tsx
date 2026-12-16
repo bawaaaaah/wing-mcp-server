@@ -22,7 +22,7 @@ import {
   affectedClients,
   consoleState,
   friendlyError,
-  refusedPortField,
+  portRefusal,
   normalizeConsoleNames,
   plural,
   safesText,
@@ -37,6 +37,7 @@ import {
   disconnectQuestion,
   type ConsoleState,
   type DisconnectingChange,
+  type PortField,
 } from "./bridge-tables.js";
 import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
 
@@ -275,12 +276,14 @@ function RoutingBanner({ status }: { status: BridgeStatus }) {
 
 function BridgeStatusCard({ status }: { status: BridgeStatus }) {
   const configure = useConfigureBridge();
+  // The native apps' section's own: held here so that a refusal of either port marks both fields.
+  const nativeConfigure = useConfigureBridge();
   const confirm = useConfirm();
   const showMode = useShowMode();
   const [port, setPort] = useState(String(status.osc?.port ?? 2223));
   const listening = status.osc?.listening ?? false;
-  // The OSC port's own error: the server refusing the port typed, or the listener failing on the one saved.
-  const oscPortError = configure.isError && refusedPortField(configure.error) === "osc" ? friendlyError(configure.error) : (status.listenErrors?.osc ?? null);
+  const ports = portErrors(status, [configure, nativeConfigure]);
+  const oscField = ports.osc;
   const pill = !status.enabled ? "" : listening ? " status-pill--ok" : " status-pill--error";
   const label = !status.enabled ? "Off" : listening ? `Listening for OSC on port ${status.osc?.port}` : "Not listening";
 
@@ -326,9 +329,12 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
               min={1}
               max={65535}
               value={port}
-              aria-invalid={oscPortError ? true : undefined}
-              aria-describedby={oscPortError ? "bridge-osc-port-error" : undefined}
-              onChange={(event) => setPort(event.target.value)}
+              aria-invalid={oscField.invalid ? true : undefined}
+              aria-describedby={oscField.describedBy}
+              onChange={(event) => {
+                setPort(event.target.value);
+                ports.clear();
+              }}
             />
           </label>
           {/* aria-disabled, not disabled: it keeps the focus once its question is answered (busy, then
@@ -362,12 +368,12 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           <span>Also lock scene recall and console config while anything is safe</span>
         </label>
       </div>
-      {oscPortError && (
+      {oscField.said && (
         <p id="bridge-osc-port-error" className="error" role="alert">
-          {oscPortError}
+          {oscField.said}
         </p>
       )}
-      {configure.isError && refusedPortField(configure.error) !== "osc" && <p className="error">{friendlyError(configure.error)}</p>}
+      {configure.isError && !portRefusal(configure.error, configure.variables) && <p className="error">{friendlyError(configure.error)}</p>}
       {/* Another failure (console B's meters); an older server's listener failures too (no listenErrors). */}
       {status.lastError && <p className="error">{friendlyError(status.lastError)}</p>}
       {status.osc && status.enabled && (
@@ -380,10 +386,45 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           </dd>
         </dl>
       )}
-      <NativeAppsSection status={status} />
+      <NativeAppsSection status={status} configure={nativeConfigure} portError={ports.native} clearPortErrors={ports.clear} />
       <TablesSection status={status} />
     </section>
   );
+}
+
+/** What a port field shows: the words said by it, whether it is marked invalid, and what describes it. */
+interface PortFieldError {
+  said: string | null;
+  invalid: boolean;
+  describedBy: string | undefined;
+}
+
+/**
+ * Each port field's error: a refusal of the port typed there (said by it), a refusal of the other
+ * port that names this one (marked, described by the other's words), or its listener failing on the
+ * port saved. `clear` drops the refusals (a port edited: what was refused is no longer what is typed).
+ */
+function portErrors(
+  status: BridgeStatus,
+  mutations: readonly ReturnType<typeof useConfigureBridge>[],
+): Record<PortField, PortFieldError> & { clear: () => void } {
+  const refusals = mutations.flatMap((m) => {
+    const refusal = m.isError ? portRefusal(m.error, m.variables) : null;
+    return refusal ? [refusal] : [];
+  });
+  const field = (name: PortField): PortFieldError => {
+    const said = refusals.find((r) => r.typed === name)?.text ?? status.listenErrors?.[name] ?? null;
+    const other = refusals.find((r) => r.fields.has(name));
+    const describedBy = said !== null ? `bridge-${name}-port-error` : other ? `bridge-${other.typed}-port-error` : undefined;
+    return { said, invalid: describedBy !== undefined, describedBy };
+  };
+  return {
+    osc: field("osc"),
+    native: field("native"),
+    clear: () => {
+      for (const m of mutations) if (m.isError && portRefusal(m.error, m.variables)) m.reset();
+    },
+  };
 }
 
 /**
@@ -598,8 +639,17 @@ const MAP_STATE_TEXT: Record<string, string> = {
 };
 
 /** WING-Q / Co-Pilot / WING Edit: one console connection for all of them, and WING? discovery. */
-function NativeAppsSection({ status }: { status: BridgeStatus }) {
-  const configure = useConfigureBridge();
+function NativeAppsSection({
+  status,
+  configure,
+  portError,
+  clearPortErrors,
+}: {
+  status: BridgeStatus;
+  configure: ReturnType<typeof useConfigureBridge>;
+  portError: PortFieldError;
+  clearPortErrors: () => void;
+}) {
   const confirm = useConfirm();
   const showMode = useShowMode();
   const proxy = status.native.proxy;
@@ -609,8 +659,6 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
   const [editedPort, setEditedPort] = useState<string | null>(null);
   const port = editedPort ?? String(status.native.port);
   const [name, setName] = useState(status.discovery.name);
-  // The native port's own error: the server refusing the port typed, or the listener failing on the one saved.
-  const nativePortError = configure.isError && refusedPortField(configure.error) === "native" ? friendlyError(configure.error) : (status.listenErrors?.native ?? null);
   const defaultName = responder?.identity ? `${responder.identity.name}-BR` : "WING-BRIDGE";
 
   return (
@@ -657,9 +705,12 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
               min={1}
               max={65535}
               value={port}
-              aria-invalid={nativePortError ? true : undefined}
-              aria-describedby={nativePortError ? "bridge-native-port-error" : undefined}
-              onChange={(event) => setEditedPort(event.target.value)}
+              aria-invalid={portError.invalid ? true : undefined}
+              aria-describedby={portError.describedBy}
+              onChange={(event) => {
+                setEditedPort(event.target.value);
+                clearPortErrors();
+              }}
             />
           </label>
           {/* aria-disabled: keeps the focus once confirmed (see the OSC port's). */}
@@ -701,9 +752,9 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
           </button>
         </div>
       </div>
-      {nativePortError && (
+      {portError.said && (
         <p id="bridge-native-port-error" className="error" role="alert">
-          {nativePortError}
+          {portError.said}
         </p>
       )}
       {status.listenErrors?.discovery && (
@@ -711,7 +762,7 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
           {status.listenErrors.discovery}
         </p>
       )}
-      {configure.isError && refusedPortField(configure.error) !== "native" && <p className="error">{friendlyError(configure.error)}</p>}
+      {configure.isError && !portRefusal(configure.error, configure.variables) && <p className="error">{friendlyError(configure.error)}</p>}
       {status.enabled && status.native.enabled && (
         <dl className="kv-list">
           <dt>Listener</dt>
