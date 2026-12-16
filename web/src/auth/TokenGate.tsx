@@ -22,7 +22,8 @@ export type GateState = "loading" | "authenticated" | "unauthenticated" | "error
  * cleared, back to the sign-in form; set while the form (or the server error) is shown, verified as at
  * load, so a tab left on the form follows another tab's sign-in; set while signed in, the drafts
  * judged (draftsFollowToken: another operator's token drops them). While loading, the check under way
- * reads the token itself; a token this tab's own form or passkey stores (`ownSignIn`) is verified by them.
+ * sees the token changed once answered, and checks the new one in turn (verify); a token this tab's
+ * own form or passkey stores (`ownSignIn`) is verified by them.
  */
 export function gateOnTokenChange(token: string | null, state: GateState, ownSignIn = false): "sign-in-form" | "verify" | "judge-drafts" | "none" {
   if (token === null) return "sign-in-form";
@@ -108,10 +109,22 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
 
     try {
       await apiFetch("/api/auth/verify");
+      // The token changed while it was checked (another tab, ignored while loading: gateOnTokenChange):
+      // the answer is the old token's, so the new one is checked in turn, rather than its operator
+      // given the drafts on the strength of another's token.
+      if (getToken() !== token) {
+        await verify();
+        return;
+      }
       // Before the page shows: drafts another operator left at this desk are dropped (draft-owner.ts).
       draftsSignedInAs(getPrincipal());
       setState("authenticated");
     } catch (err) {
+      // Changed meanwhile: what failed was the old token's check; the new one is checked in turn.
+      if (getToken() !== token && getToken() !== null) {
+        await verify();
+        return;
+      }
       // apiFetch already clears the stored token on a real 401. A network error or a
       // 5xx doesn't mean the token is invalid — don't force the user back through the
       // login form for what might be a transient blip.

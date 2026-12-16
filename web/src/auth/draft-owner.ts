@@ -1,6 +1,6 @@
 import { discardAllDrafts } from "../components/draft-store.js";
 import { unsavedEdits } from "../components/unsaved.js";
-import { getPrincipal, getToken } from "./token-store.js";
+import { getPrincipal, getToken, onTokenChange } from "./token-store.js";
 
 /** Who the drafts held now were made by (getPrincipal()): null until this page's first sign-in. */
 let owner: string | null = null;
@@ -122,8 +122,48 @@ export function onDraftOwnerChange(listener: () => void): () => void {
 
 /** How long draftsFollowToken waits before each new check of a token the server did not answer for. */
 export const VERIFY_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000];
-/** How long one check is waited for: then aborted, and tried again (or the drafts dropped), never waited for forever. */
-export const VERIFY_TIMEOUT_MS = 5_000;
+/**
+ * How long one check is waited for: then aborted, and tried again (or the drafts dropped), never
+ * waited for forever. Long enough for a slow link or a laptop waking up (the Saves stay held
+ * meanwhile): the same operator's drafts are not dropped for an answer a few seconds late.
+ */
+export const VERIFY_TIMEOUT_MS = 10_000;
+
+// Typed without the DOM library: the server's tests import this file under Node, which has no window.
+const host = globalThis as unknown as {
+  navigator?: { onLine?: boolean };
+  addEventListener?: (type: "online", listener: () => void) => void;
+  removeEventListener?: (type: "online", listener: () => void) => void;
+};
+
+/** Whether the browser says it is online (navigator.onLine; true where it cannot say). */
+function browserOnline(): boolean {
+  return host.navigator?.onLine !== false;
+}
+
+/** Resolves once the browser says it is online again (its "online" event), or the token changes. */
+function backOnlineOrTokenChange(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      host.removeEventListener?.("online", done);
+      off();
+      resolve();
+    };
+    const off = onTokenChange(done);
+    host.addEventListener?.("online", done);
+  });
+}
+
+/** How draftsFollowToken waits and tells it is offline (tests: no real timers or network). */
+export interface FollowTokenOptions {
+  retryMs?: readonly number[];
+  timeoutMs?: number;
+  wait?: (ms: number) => Promise<void>;
+  /** Whether the browser is online (navigator.onLine). */
+  online?: () => boolean;
+  /** Resolves once it is online again, or the token changed (the "online" event, onTokenChange). */
+  backOnline?: () => Promise<void>;
+}
 
 /**
  * The token changed while the app is open (`token`, see onTokenChange): another tab signed in, or a
@@ -132,16 +172,21 @@ export const VERIFY_TIMEOUT_MS = 5_000;
  * guard holds (ownerGuard), since what goes out now goes with that token: the Saves are held
  * (signInUnconfirmed: aria-disabled, "Checking the sign-in…", refused if pressed), a confirmation's
  * yes is not taken (the dialog says to try again in a moment), and a write whose guard was taken
- * before is not carried out. Each check is given up after `timeoutMs` (aborted through its signal),
- * so the wait always ends: at worst the drafts are dropped as below.
+ * before is not carried out. Each check is given up after `timeoutMs` (aborted through its signal).
  *
  * A token the server refuses changes nothing here (the 401 clears it: the sign-in form follows, whose
  * sign-in judges the drafts); null neither. A check that fails otherwise (no answer, a 5xx) is tried
- * again (`retryMs`); still failing, the drafts are dropped as for another operator (fail closed: who
- * the token stands for cannot be known, and keeping them would offer one operator's edits to save
- * under another's token). Judged by who is signed in once the check is done, not when the token
- * changed: another tab stores the token, then who it stands for (setToken), and this one hears of the
- * token first.
+ * again (`retryMs`); still failing while the browser is online, the drafts are dropped as for another
+ * operator (fail closed: who the token stands for cannot be known, and keeping them would offer one
+ * operator's edits to save under another's token). While it is offline (a laptop waking up, the
+ * network gone) no try is counted: the next waits for it to be online again, the Saves held meanwhile,
+ * rather than drop the drafts of what is most likely the same operator for an answer that could not
+ * come. Judged by who is signed in once the check is done, not when the token changed: another tab
+ * stores the token, then who it stands for (setToken), and this one hears of the token first.
+ *
+ * However it ends (judged, the token cleared or changed again meanwhile: that change is judged on its
+ * own), the wait this check started is over: signInUnconfirmed() no longer says so for this token, and
+ * the pages are told.
  */
 export async function draftsFollowToken(
   token: string | null,
@@ -150,21 +195,42 @@ export async function draftsFollowToken(
     retryMs = VERIFY_RETRY_MS,
     timeoutMs = VERIFY_TIMEOUT_MS,
     wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
-  }: { retryMs?: readonly number[]; timeoutMs?: number; wait?: (ms: number) => Promise<void> } = {},
+    online = browserOnline,
+    backOnline = backOnlineOrTokenChange,
+  }: FollowTokenOptions = {},
 ): Promise<void> {
   if (token === null) return;
   const before = unconfirmed;
   unconfirmed = token;
   if (before === null) notify();
-  for (let attempt = 0; ; attempt += 1) {
+  /** Left to the change that followed (or to the sign-in after a 401): this token's wait is over. */
+  const leave = (): void => {
+    if (unconfirmed !== token) return;
+    unconfirmed = null;
+    notify();
+  };
+  for (let attempt = 0; ; ) {
     try {
       await checkWithin(check, timeoutMs);
       break;
     } catch {
       // Cleared (a 401: the sign-in that follows judges the drafts) or changed again (that change is
       // judged on its own): left to them.
-      if (getToken() !== token) return;
+      if (getToken() !== token) {
+        leave();
+        return;
+      }
+      // Offline: no answer could come. Tried again once online, the try not counted.
+      if (!online()) {
+        await backOnline();
+        if (getToken() !== token) {
+          leave();
+          return;
+        }
+        continue;
+      }
       const delay = retryMs[attempt];
+      attempt += 1;
       if (delay === undefined) {
         if (unconfirmed === token) {
           owner = getPrincipal();
@@ -174,11 +240,17 @@ export async function draftsFollowToken(
         return;
       }
       await wait(delay);
-      if (getToken() !== token) return;
+      if (getToken() !== token) {
+        leave();
+        return;
+      }
     }
   }
   // Changed again meanwhile: that change is judged on its own.
-  if (getToken() !== token) return;
+  if (getToken() !== token) {
+    leave();
+    return;
+  }
   draftsSignedInAs(getPrincipal());
 }
 

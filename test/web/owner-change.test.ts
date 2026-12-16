@@ -331,6 +331,36 @@ describe("another operator signs in: what the one before left", () => {
       expect(mounted.container.textContent, "the page kept").to.equal("the app");
     });
 
+    // Fable review of d110e4e..e389a7d: a token set in another tab while the gate was loading was
+    // ignored: the check under way answered for the old token, then the drafts went to the new one's
+    // operator, never checked.
+    it("loading, another tab's token: once the check under way is answered, the new token is checked in turn", async () => {
+      const tokens = await loadDashboard<{ clearToken: () => void; setToken: (token: string, principal?: string | null) => void }>("auth/token-store.js");
+      tokens.setToken("alice-token");
+      owner.resetDraftOwner();
+      const checked: string[] = [];
+      let answerFirst: () => void = () => undefined;
+      const ok = (): Response => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      host.fetch = (url: string, init: { headers?: Headers } = {}) => {
+        if (url !== "/api/auth/verify") return Promise.resolve(new Response(JSON.stringify({ available: false }), { status: 200, headers: { "Content-Type": "application/json" } }));
+        checked.push(new Headers(init.headers).get("Authorization") ?? "");
+        return checked.length === 1 ? new Promise<Response>((resolve) => (answerFirst = () => resolve(ok()))) : Promise.resolve(ok());
+      };
+      const { TokenGate } = await loadDashboard<{ TokenGate: Component }>("auth/TokenGate.js");
+      mounted = await mountDashboard((React) => React.createElement(TokenGate, null, "the app"));
+      await mounted.act(async () => {
+        tokens.setToken("bob-token");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(mounted.container.textContent, "still loading").to.equal("Checking authentication...");
+      await mounted.act(async () => {
+        answerFirst();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(checked, "Bob's token checked too").to.deep.equal(["Bearer alice-token", "Bearer bob-token"]);
+      expect(mounted.container.textContent).to.equal("the app");
+    });
+
     it("what the gate does on a token change (gateOnTokenChange)", async () => {
       const { gateOnTokenChange } = await loadDashboard<{ gateOnTokenChange: (token: string | null, state: string, own?: boolean) => string }>("auth/TokenGate.js");
       expect(gateOnTokenChange(null, "authenticated")).to.equal("sign-in-form");

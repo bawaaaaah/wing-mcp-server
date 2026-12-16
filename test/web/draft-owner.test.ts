@@ -5,7 +5,17 @@
 // Before, any new sign-in got them back, whoever it was.
 
 import { expect } from "chai";
-import { draftOwnerGeneration, draftsDropped, draftsFollowToken, draftsSignedInAs, onDraftOwnerChange, ownerGuard, resetDraftOwner } from "../../web/src/auth/draft-owner.js";
+import {
+  draftOwnerGeneration,
+  draftsDropped,
+  draftsFollowToken,
+  draftsSignedInAs,
+  onDraftOwnerChange,
+  ownerGuard,
+  resetDraftOwner,
+  signInUnconfirmed,
+  VERIFY_TIMEOUT_MS,
+} from "../../web/src/auth/draft-owner.js";
 import { clearToken, getPrincipal, setToken } from "../../web/src/auth/token-store.js";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved } from "../../web/src/components/unsaved.js";
@@ -176,6 +186,111 @@ describe("drafts and who signed in", () => {
       await draftsFollowToken("session-2", () => (++checks === 1 ? Promise.reject(new Error("no answer")) : Promise.resolve()), { retryMs: [10], wait: () => Promise.resolve() });
       expect(store.get()).to.deep.equal({ n: 1 });
       expect(draftsDropped()).to.equal(null);
+    });
+  });
+
+  // Fable review of d110e4e..e389a7d: 5 s a check, four tries: about 27 s without an answer (a slow
+  // link, a laptop waking up, the network gone) dropped the same operator's drafts; and a check left
+  // early (the token cleared or changed meanwhile) kept signInUnconfirmed() set, the Saves held.
+  describe("a check that cannot be answered for now, and every way a check ends", () => {
+    const failing = (): Promise<void> => Promise.reject(new Error("Failed to fetch"));
+
+    it("waits long enough for a slow link: 10 s a check at least", () => {
+      expect(VERIFY_TIMEOUT_MS).to.be.at.least(10_000);
+    });
+
+    it("offline: no try counted, the next made once online again; the drafts kept, the Saves held meanwhile", async () => {
+      const store = createDraftStore<{ n: number }>("Things");
+      setToken("session-1", "passkey:alice");
+      draftsSignedInAs(getPrincipal());
+      store.set({ n: 1 });
+      setToken("session-2", "passkey:alice");
+      let offline = true;
+      let backOnline: () => void = () => undefined;
+      let waitedOnline = 0;
+      let checks = 0;
+      const judged = draftsFollowToken("session-2", () => (++checks <= 5 ? failing() : Promise.resolve()), {
+        retryMs: [1],
+        wait: () => Promise.resolve(),
+        online: () => !offline,
+        backOnline: () => {
+          waitedOnline += 1;
+          // Woken up offline still four times (another tab's token changing, a false alarm), then online.
+          return waitedOnline < 5 ? Promise.resolve() : new Promise<void>((resolve) => (backOnline = resolve));
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(checks, "tried at each wake-up, never given up").to.equal(5);
+      expect(store.get(), "kept while offline").to.deep.equal({ n: 1 });
+      expect(draftsDropped()).to.equal(null);
+      expect(signInUnconfirmed(), "the Saves held").to.equal(true);
+      offline = false;
+      backOnline();
+      await judged;
+      expect(checks).to.equal(6);
+      expect(store.get(), "the same operator: kept").to.deep.equal({ n: 1 });
+      expect(signInUnconfirmed()).to.equal(false);
+    });
+
+    it("online and failing every try: still dropped (fail closed), why: unchecked", async () => {
+      const store = createDraftStore<{ n: number }>("Things");
+      setToken("alice-token");
+      draftsSignedInAs(getPrincipal());
+      store.set({ n: 1 });
+      setToken("someone-token");
+      await draftsFollowToken("someone-token", failing, { retryMs: [1, 1], wait: () => Promise.resolve(), online: () => true, backOnline: () => Promise.reject(new Error("not waited for")) });
+      expect(store.get()).to.equal(null);
+      expect(draftsDropped()).to.deep.include({ why: "unchecked" });
+    });
+
+    for (const [how, during] of [
+      ["the token cleared during the check (a 401)", "check"],
+      ["the token cleared during the wait between tries", "wait"],
+      ["the token cleared while waiting to be online", "offline"],
+    ] as const) {
+      it(`${how}: the wait is over (not held), and the pages told`, async () => {
+        setToken("session-1", "passkey:alice");
+        draftsSignedInAs(getPrincipal());
+        setToken("session-2", "passkey:alice");
+        let told = 0;
+        const off = onDraftOwnerChange(() => (told += 1));
+        try {
+          await draftsFollowToken(
+            "session-2",
+            () => {
+              if (during === "check") clearToken();
+              return failing();
+            },
+            {
+              retryMs: [1],
+              wait: async () => void (during === "wait" && clearToken()),
+              online: () => during !== "offline",
+              backOnline: async () => void clearToken(),
+            },
+          );
+          expect(signInUnconfirmed(), "not held").to.equal(false);
+          expect(told, "told when it started and when it ended").to.equal(2);
+        } finally {
+          off();
+        }
+      });
+    }
+
+    it("the token changed again meanwhile: the wait is the new token's (still held), until its own check ends", async () => {
+      setToken("session-1", "passkey:alice");
+      draftsSignedInAs(getPrincipal());
+      setToken("session-2", "passkey:alice");
+      let answerFirst: () => void = () => undefined;
+      const first = draftsFollowToken("session-2", () => new Promise<void>((resolve) => (answerFirst = resolve)), { wait: () => Promise.resolve() });
+      setToken("session-3", "passkey:alice");
+      let answerSecond: () => void = () => undefined;
+      const second = draftsFollowToken("session-3", () => new Promise<void>((resolve) => (answerSecond = resolve)), { wait: () => Promise.resolve() });
+      answerFirst();
+      await first;
+      expect(signInUnconfirmed(), "session-3 not checked yet").to.equal(true);
+      answerSecond();
+      await second;
+      expect(signInUnconfirmed()).to.equal(false);
     });
   });
 
