@@ -5759,6 +5759,50 @@ html {
   }
 }
 
+@media (max-width: 600px) {
+  /* Phone: one block per OAuth client, its name on top, then each detail labelled and wrapped (the
+     table scrolled sideways, the name column off-screen). Headers stay for screen readers. */
+  .oauth-clients thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .oauth-clients,
+  .oauth-clients tbody,
+  .oauth-clients tr,
+  .oauth-clients td {
+    display: block;
+    min-width: 0;
+  }
+
+  .oauth-clients tr {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .oauth-clients td {
+    padding: 0.1rem 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .oauth-clients td[data-label] {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+
+  .oauth-clients td[data-label]::before {
+    content: attr(data-label) ": ";
+  }
+
+  .oauth-clients__name {
+    font-weight: 600;
+  }
+}
+
 .console-state {
   font-weight: 600;
 }

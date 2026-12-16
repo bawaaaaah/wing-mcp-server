@@ -31,7 +31,7 @@ export function PasskeysCard(): JSX.Element {
       setName("");
       await queryClient.invalidateQueries({ queryKey: ["passkeys"] });
     } catch (err) {
-      setError(describePasskeyError(err));
+      setError(`Could not add the passkey: ${describePasskeyError(err) || "the server did not say why"}`);
     } finally {
       setBusy(false);
     }
@@ -49,7 +49,7 @@ export function PasskeysCard(): JSX.Element {
     try {
       await apiFetch("/api/auth/passkeys/" + encodeURIComponent(passkey.id), { method: "DELETE" });
     } catch (err) {
-      setError(describePasskeyError(err));
+      setError(`Could not remove the passkey “${passkey.name}”: ${describePasskeyError(err) || "the server did not say why"}`);
       return;
     }
     // Removing the passkey this very browser signed in with also closed this session.
@@ -74,7 +74,7 @@ export function PasskeysCard(): JSX.Element {
       </p>
 
       {passkeysQuery.isLoading && <p>Loading passkeys...</p>}
-      {passkeysQuery.isError && <p className="error">{(passkeysQuery.error as Error).message}</p>}
+      {passkeysQuery.isError && <p className="error">Could not read the passkeys: {(passkeysQuery.error as Error).message}</p>}
       {passkeysQuery.data && passkeysQuery.data.passkeys.length === 0 && <p>No passkey registered yet.</p>}
       {passkeysQuery.data && passkeysQuery.data.passkeys.length > 0 && (
         <div className="table-scroll">
