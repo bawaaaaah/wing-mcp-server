@@ -10,7 +10,7 @@ import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUN
 import { createDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { resolveFlatAssignments, splitTopLevelAssignments, type FlatAssignment } from "./wing-value-codec.js";
 import { WING_PARAM_CATALOG, type WingParamMeta } from "./wing-param-catalog.js";
-import { consoleAddress } from "./wing-console-address.js";
+import { consoleAddress, consoleLabel } from "./wing-console-address.js";
 import { DELAY_MODES } from "./wing-delay.js";
 import { SOURCE_GROUPS } from "./wing-identity.js";
 import { WING_DYNAMICS_MODELS } from "./wing-plugin-catalog.js";
@@ -885,6 +885,8 @@ export class WingBridgeOsc {
   private socket: dgram.Socket | null = null;
   private boundPort = 0;
   private readonly endpoints: Record<OscConsoleId, OscEndpoint | null>;
+  /** Each console's "host:port" as the status shows it: the host as last typed (see retype). */
+  private readonly shown: Record<OscConsoleId, string | null>;
   /** Who may answer for each console (resolved from its host); see wing-source-filter.ts. */
   private readonly consoleSources: Record<OscConsoleId, ConsoleSources> = { A: null, B: null };
   private readonly reportDrop: (address: string | undefined) => void;
@@ -915,7 +917,20 @@ export class WingBridgeOsc {
       ...opts,
     };
     this.endpoints = { A: opts.consoleHost ? { host: opts.consoleHost, port: opts.consolePort } : null, B: opts.peer?.host ? opts.peer : null };
+    this.shown = { A: endpointLabel(this.endpoints.A), B: endpointLabel(this.endpoints.B) };
     this.reportDrop = createDropReporter("wing-bridge-osc", opts.consoleHost);
+  }
+
+  /**
+   * The consoles' hosts as the operator now types them: a host that is the same console (consoleAddress)
+   * only changes what the status shows, never a socket. Another console is setPeer's (B) or a new
+   * bridge's (A) to handle.
+   */
+  retype(consoleHost: string, peer: OscEndpoint | null): void {
+    const typed: Record<OscConsoleId, OscEndpoint | null> = { A: consoleHost ? { host: consoleHost, port: this.endpoints.A?.port ?? 0 } : null, B: peer?.host ? peer : null };
+    for (const id of ["A", "B"] as const) {
+      if (endpointKey(typed[id]) === endpointKey(this.endpoints[id])) this.shown[id] = endpointLabel(typed[id]);
+    }
   }
 
   /**
@@ -927,6 +942,7 @@ export class WingBridgeOsc {
     const next = peer?.host ? peer : null;
     if (endpointKey(next) === endpointKey(this.endpoints.B)) return;
     this.endpoints.B = next;
+    this.shown.B = endpointLabel(next);
     const sources = next ? await resolveConsoleSources(next.host) : null;
     // A later call moved B again while this name resolved: its sources (and its closing) win.
     if (this.endpoints.B !== next) return;
@@ -1008,7 +1024,7 @@ export class WingBridgeOsc {
     const clients = [...this.clients.values()].filter((client) => client.console === id);
     return {
       configured: this.endpoints[id] !== null,
-      endpoint: endpointKey(this.endpoints[id]),
+      endpoint: this.shown[id],
       clients: clients.length,
       upstreamSockets: clients.filter((client) => client.upstream !== null).length,
     };
@@ -1550,4 +1566,9 @@ function leastRecentlySeen(entries: [string, ClientState][]): [string, ClientSta
 
 function endpointKey(endpoint: OscEndpoint | null | undefined): string | null {
   return endpoint?.host ? consoleAddress(endpoint.host, endpoint.port) : null;
+}
+
+/** endpointKey as shown: the host as the operator typed it. */
+function endpointLabel(endpoint: OscEndpoint | null | undefined): string | null {
+  return endpoint?.host ? consoleLabel(endpoint.host, endpoint.port) : null;
 }

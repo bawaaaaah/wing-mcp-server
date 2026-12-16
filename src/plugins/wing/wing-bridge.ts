@@ -22,6 +22,7 @@ import {
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
+import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { errorMessage, exhaustive, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
@@ -197,17 +198,28 @@ const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
 /** How long console B's meter connection stays open after its last tablet stops metering. */
 const PEER_METER_LINGER_MS = 30_000;
 
-/** Only these change what the OSC listener is: the rest (safes, protection, routing) apply in place. */
+/**
+ * Only these change what the OSC listener is: the rest (safes, protection, routing) apply in place.
+ * Every console host in a key goes through consoleAddress: "WING.local" retyped as "wing.local" is
+ * the same console and restarts nothing (its tablets stay connected).
+ */
 function listenerKey(s: BridgeSettings): string {
-  return JSON.stringify([s.enabled && s.osc, s.oscPort, s.bindAddress, s.consoleHost, s.consoleOscPort]);
+  return JSON.stringify([s.enabled && s.osc, s.oscPort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleOscPort)]);
 }
 
 function nativeKey(s: BridgeSettings): string {
-  return JSON.stringify([s.enabled && s.native, s.nativePort, s.bindAddress, s.consoleHost, s.consoleNativePort]);
+  return JSON.stringify([s.enabled && s.native, s.nativePort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleNativePort)]);
 }
 
 function discoveryKey(s: BridgeSettings): string {
-  return JSON.stringify([s.enabled && s.native && s.discovery, s.nativePort, s.consoleHost, s.consoleDiscoveryPort, s.name, s.advertiseHost, s.serialMode]);
+  return JSON.stringify([
+    s.enabled && s.native && s.discovery,
+    s.nativePort,
+    consoleAddress(s.consoleHost, s.consoleDiscoveryPort),
+    s.name,
+    s.advertiseHost,
+    s.serialMode,
+  ]);
 }
 
 /** What decides which console each device reaches: a change re-points (or lets go) connected ones. */
@@ -243,12 +255,18 @@ function statusProfile(route: RouteDecision): string | null | undefined {
   }
 }
 
+/** `live`, when its console A (native) is `started`'s as compared (consoleAddress); otherwise null. */
+function sameConsole(started: BridgeSettings, live: BridgeSettings | null): BridgeSettings | null {
+  return live && consoleAddress(live.consoleHost, live.consoleNativePort) === consoleAddress(started.consoleHost, started.consoleNativePort) ? live : null;
+}
+
 function identityKey(client: { address: string; userAgent?: string }): string {
   return `${client.address}|${client.userAgent ?? ""}`;
 }
 
 function peerEndpointKey(s: BridgeSettings | null): string {
-  return s?.peerHost ? JSON.stringify([s.peerHost, s.peerOscPort ?? 2223, s.peerNativePort ?? s.consoleNativePort]) : "";
+  const host = s?.peerHost ? consoleHost(s.peerHost) : "";
+  return s && host ? JSON.stringify([host, s.peerOscPort ?? 2223, s.peerNativePort ?? s.consoleNativePort]) : "";
 }
 
 /** Which FX an insert holds: a mix profile may set that FX's parameters, so the bridge follows it. */
@@ -420,7 +438,7 @@ export class WingBridge {
     if (key !== this.oscKey) {
       this.oscKey = key;
       steps.push(() => this.restartOsc(next));
-    }
+    } else this.osc?.retype(next.consoleHost, this.peerOscEndpoint());
     const nKey = nativeKey(next);
     if (nKey !== this.nativeKeyInUse) {
       this.nativeKeyInUse = nKey;
@@ -1037,7 +1055,8 @@ export class WingBridge {
     await this.stopNative();
     if (!settings.enabled || !settings.native || !settings.consoleHost) return;
     const native = new WingNativeProxy({
-      consoleHost: () => settings.consoleHost,
+      // As typed now when it is still the same console (a case retyped restarts nothing): the status shows it.
+      consoleHost: () => sameConsole(settings, this.settings)?.consoleHost ?? settings.consoleHost,
       consolePort: () => settings.consoleNativePort,
       // Read live: console B's address changes in place (recheckRoutes), never restarting A's tablets.
       peerEndpoint: () => this.peerNativeEndpoint(),
@@ -1280,12 +1299,12 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
 
 function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
   return {
-    host: s.consoleHost.trim().toLowerCase(),
+    host: consoleHost(s.consoleHost),
     oscPort: s.consoleOscPort,
     ...(s.native ? { nativePort: s.consoleNativePort } : {}),
     defaultConsole: s.defaultConsole ?? "A",
     profiles: s.profiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
-    peerHost: (s.peerHost ?? "").trim().toLowerCase(),
+    peerHost: consoleHost(s.peerHost ?? ""),
     peerOscPort: s.peerOscPort ?? 2223,
   };
 }

@@ -5,16 +5,18 @@
 import { expect } from "chai";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { EventBus } from "../../../src/core/event-bus.js";
+import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
 import { WingBridgeOsc } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import { WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
 import type { ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { routedTo } from "../../../src/plugins/wing/wing-bridge-route.js";
-import { consoleAddress, consoleHost } from "../../../src/plugins/wing/wing-console-address.js";
-import { bridgeConfigDefaults, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
-import type { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
+import { consoleAddress, consoleHost, consoleLabel } from "../../../src/plugins/wing/wing-console-address.js";
+import { BridgeProfileSchema, bridgeConfigDefaults, emptyBridgeSafes, syncPeerHostClash, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
+import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { bridgeRoutingChangesNeedingConfirm, syncChangesNeedingConfirm } from "../../../src/plugins/wing/wing-show-mode.js";
-import { TOKEN_DEF_REQUEST, TOKEN_ROOT } from "../../../src/plugins/wing/wing-native-codec.js";
+import { encodeNodeId, TOKEN_DATA_REQUEST, TOKEN_DEF_REQUEST, TOKEN_ROOT } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 import { WingMockServer } from "./wing-mock-server.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
@@ -35,6 +37,27 @@ describe("consoleAddress: one console whatever the case of its host", () => {
     expect(consoleAddress("wing.local", 2223)).to.equal(consoleAddress("WING.local", 2223));
     expect(consoleAddress("wing.local", 2223)).to.not.equal(consoleAddress("wing.local", 2224));
     expect(consoleHost("")).to.equal("");
+  });
+
+  it("reads a host as canonicalHost does: trailing dot, IPv6 and legacy IPv4 spellings are one host", () => {
+    expect(consoleHost("wing.local.")).to.equal("wing.local");
+    expect(consoleHost("[FE80::0001]")).to.equal("fe80::1");
+    expect(consoleHost("::ffff:10.0.0.2")).to.equal("10.0.0.2");
+    expect(consoleHost("10.1")).to.equal("10.0.0.1");
+    for (const host of ["WING.local.", "[FE80::0001]", "::FFFF:7F00:1", "0x7f.1", " Wing-B.Local "]) {
+      expect(consoleHost(consoleHost(host)), host).to.equal(consoleHost(host));
+    }
+  });
+
+  it("keeps this machine's spellings apart (another socket), where the sync clash check reads them as one", () => {
+    expect(consoleHost("localhost")).to.not.equal(consoleHost("127.0.0.1"));
+    expect(consoleHost("::1")).to.not.equal(consoleHost("127.0.0.1"));
+    expect(syncPeerHostClash("127.0.0.1", { enabled: true, peerHost: "localhost", peerOscPort: 2223 }, 2223)).to.not.equal(null);
+    expect(syncPeerHostClash("WING.local", { enabled: true, peerHost: "wing.local.", peerOscPort: 2223 }, 2223)).to.not.equal(null);
+  });
+
+  it("shows the host as typed (consoleLabel), keys it as compared (consoleAddress)", () => {
+    expect(consoleLabel(" WING.local ", 2223)).to.equal("WING.local:2223");
   });
 
   it("the stored config keeps the host as the operator typed it", () => {
@@ -183,5 +206,115 @@ describe("Show-mode gates: a host retyped in another case moves nothing", () => 
 
   it("the bridge's routing asks for nothing either", () => {
     expect(bridgeRoutingChangesNeedingConfirm(config("wing-a.local", "wing-b.local"), config("WING-A.local", "WING-B.local"))).to.deep.equal([]);
+  });
+});
+
+describe("WingBridge: a console host retyped in another case restarts nothing", () => {
+  let nativeA: WingNativeMock;
+  let nativeB: WingNativeMock;
+  let oscA: WingMockServer;
+  let oscB: WingMockServer;
+  let clientA: WingOscClient;
+  let clientB: WingOscClient;
+  let bridge: WingBridge;
+  let settings: BridgeSettings;
+  const tablets: NativeTestClient[] = [];
+
+  beforeEach(async () => {
+    nativeA = new WingNativeMock();
+    nativeB = new WingNativeMock();
+    const { port: nativePortA } = await nativeA.start();
+    const { port: nativePortB } = await nativeB.start();
+    oscA = new WingMockServer();
+    oscB = new WingMockServer();
+    const { oscPort: oscPortA } = await oscA.start();
+    const { oscPort: oscPortB } = await oscB.start();
+    clientA = new WingOscClient({ host: "127.0.0.1", port: oscPortA, subscriptionMode: "/*s" });
+    clientB = new WingOscClient({ host: "127.0.0.1", port: oscPortB, subscriptionMode: "/*s" });
+    await clientA.connect();
+    await clientB.connect();
+    bridge = new WingBridge(new WingStateCache());
+    settings = {
+      enabled: true,
+      osc: true,
+      native: true,
+      oscPort: 0,
+      nativePort: 0,
+      discovery: false,
+      bindAddress: "127.0.0.1",
+      name: "",
+      advertiseHost: "",
+      serialMode: "derived",
+      protectGlobal: false,
+      safes: emptyBridgeSafes(),
+      safesMode: "blacklist",
+      safesScope: "mix",
+      profiles: [BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "127.0.0.2" }, mode: "safes", console: "B" })],
+      consoleHost: "localhost",
+      consoleOscPort: oscPortA,
+      consoleNativePort: nativePortA,
+      consoleDiscoveryPort: 0,
+      defaultConsole: "A",
+      peerHost: "localhost",
+      peerOscPort: oscPortB,
+      peerNativePort: nativePortB,
+    };
+    bridge.attachClient(clientA);
+    bridge.attachPeerClient(clientB);
+    await bridge.configure(settings);
+  });
+
+  afterEach(async () => {
+    for (const t of tablets.splice(0)) t.close();
+    await bridge.close();
+    await clientA.close();
+    await clientB.close();
+    await nativeA.stop();
+    await nativeB.stop();
+    await oscA.stop();
+    await oscB.stop();
+  });
+
+  async function tablet(from: string, mock: WingNativeMock): Promise<NativeTestClient> {
+    const port = bridge.getStatus().native.proxy?.listenPort;
+    if (!port) throw new Error("native proxy not listening");
+    const t = await new NativeTestClient().connect(port, "127.0.0.1", from);
+    tablets.push(t);
+    const fdr = mock.idOf("ch/2/fdr");
+    t.send(encodeNodeId(fdr), [TOKEN_DATA_REQUEST]);
+    await waitFor(() => t.count("end") >= 1, 2000, `tablet ${from} answered`);
+    return t;
+  }
+
+  it("keeps the listeners, the tablets on A and B and B's meters; the status shows the host as typed", async () => {
+    const foh = await tablet("127.0.0.1", nativeA);
+    const mon = await tablet("127.0.0.2", nativeB);
+    const before = bridge.getStatus();
+    let peerMetersClosed = 0;
+    const internals = bridge as unknown as { closePeerMeters: () => void };
+    const closePeerMeters = internals.closePeerMeters.bind(bridge);
+    internals.closePeerMeters = () => {
+      peerMetersClosed++;
+      closePeerMeters();
+    };
+    await bridge.configure({ ...settings, consoleHost: "LocalHost", peerHost: "LOCALHOST" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const after = bridge.getStatus();
+    expect(after.osc?.port, "OSC listener kept").to.equal(before.osc?.port);
+    expect(after.native.proxy?.listenPort, "native proxy kept").to.equal(before.native.proxy?.listenPort);
+    expect(foh.closed, "tablet on A kept").to.equal(false);
+    expect(mon.closed, "tablet on B kept").to.equal(false);
+    expect(peerMetersClosed, "B's meters kept").to.equal(0);
+    expect(nativeA.connectionsAccepted).to.equal(1);
+    expect(nativeB.connectionsAccepted).to.equal(1);
+    expect(after.consoles.A.native?.endpoint).to.equal(`LocalHost:${settings.consoleNativePort}`);
+    expect(after.consoles.B.native?.endpoint).to.equal(`LOCALHOST:${settings.peerNativePort}`);
+    expect(after.osc?.consoles?.A.endpoint).to.equal(`LocalHost:${settings.consoleOscPort}`);
+    expect(after.osc?.consoles?.B.endpoint).to.equal(`LOCALHOST:${settings.peerOscPort}`);
+
+    // Another console still moves them.
+    await bridge.configure({ ...settings, consoleHost: "127.0.0.1", peerHost: "127.0.0.1" });
+    await waitFor(() => foh.closed && mon.closed, 3000, "tablets let go for another host");
+    expect(peerMetersClosed).to.equal(1);
   });
 });

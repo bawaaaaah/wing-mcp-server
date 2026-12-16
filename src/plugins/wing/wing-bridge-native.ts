@@ -43,7 +43,7 @@ import { clock, crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js
 import type { ConsoleId } from "./wing-config.js";
 import { invalidRouteRefusal, providedRoute, providedRouteForBound, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
-import { consoleAddress } from "./wing-console-address.js";
+import { consoleAddress, consoleLabel } from "./wing-console-address.js";
 
 const METER_CHANNEL_ID = 3;
 const KEEPALIVE_MS = 5000;
@@ -940,10 +940,16 @@ class ConsoleLane {
     });
   }
 
-  /** "host:port" this lane would connect to now; null when its console is not configured. */
+  /** "host:port" this lane would connect to now, as compared (consoleAddress); null when its console is not configured. */
   endpointKey(): string | null {
     const endpoint = this.endpoint();
     return endpoint && endpoint.host ? consoleAddress(endpoint.host, endpoint.port) : null;
+  }
+
+  /** "host:port" this lane would connect to now, the host as typed (the status shows it); null when not configured. */
+  private endpointLabel(): string | null {
+    const endpoint = this.endpoint();
+    return endpoint && endpoint.host ? consoleLabel(endpoint.host, endpoint.port) : null;
   }
 
   /**
@@ -955,7 +961,7 @@ class ConsoleLane {
     const bound = this.upstream.endpointKey ?? this.boundTo;
     if (bound === null || bound === key) return false;
     this.notice = {
-      message: key === null ? "console no longer configured: its tablets were let go" : `console moved to ${key}: its tablets were let go`,
+      message: key === null ? "console no longer configured: its tablets were let go" : `console moved to ${this.endpointLabel() ?? key}: its tablets were let go`,
       at: Date.now(),
     };
     this.reset();
@@ -1004,7 +1010,7 @@ class ConsoleLane {
   status(): NativeConsoleStatus {
     return {
       configured: this.endpointKey() !== null,
-      endpoint: this.endpointKey(),
+      endpoint: this.endpointLabel(),
       upstream: this.upstream.state,
       sessions: this.sessions.size,
       map: { state: this.mapState, nodes: this.map.size, stale: this.mapStale, lastError: this.mapError },

@@ -111,6 +111,9 @@ describe("console A's host format", () => {
     await plugin.start();
     await plugin.setConfig({ ...stored.stored(), showMode: true });
     expect(stored.stored()).to.include({ host: "-wing.lan", showMode: true });
+    // Retyped in another case it is still the stored console (consoleHost), not a new host: kept too.
+    await plugin.setConfig({ ...stored.stored(), host: "-WING.lan", showMode: false });
+    expect(stored.stored()).to.include({ host: "-WING.lan", showMode: false });
   });
 
   it("refuses a new malformed sync.peerHost through the plugin config route too, keeps a stored one", async () => {
@@ -131,6 +134,9 @@ describe("console A's host format", () => {
     await plugin.setConfig({ ...stored.stored(), showMode: true });
     expect(stored.stored().sync?.peerHost).to.equal("-wing-b.lan");
     expect(stored.stored().showMode).to.equal(true);
+    const saved = stored.stored();
+    await plugin.setConfig({ ...saved, sync: { ...saved.sync, peerHost: "-Wing-B.lan" } });
+    expect(stored.stored().sync?.peerHost).to.equal("-Wing-B.lan");
   });
 
   it("ignores a malformed WING_HOST too", () => {

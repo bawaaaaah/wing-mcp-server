@@ -311,13 +311,17 @@ WING? responder: UDP on `bridgeNativePort`), against its UDP ports; discovery wi
 listens on nothing. Use 3223 (and 3222) instead.
 
 **How console addresses are compared.** A host name is case-insensitive, so wherever the server
-compares or keys a console's address (`host` with `oscPort`, `sync.peerHost` with `sync.peerOscPort`)
-it reads the host trimmed and lower-cased: `WING.local` and `wing.local` are the same console. Retyping
-a host in another case therefore does not reconnect console A or B, move the bridge's devices, reset a
-native lane, or ask show mode for a confirmation. The saved config keeps the host as you typed it
-(only the normalisation listed for `host` above applies: brackets and a trailing dot dropped, punycode
-for a non-ASCII name). The check that console B is not console A goes further (every spelling of this
-machine is one host, see `sync` above).
+compares or keys a console's address (`host` with `oscPort`, `sync.peerHost` with `sync.peerOscPort`,
+the bridge's listeners, native lanes and discovery responder) it reads the host trimmed and
+lower-cased, without a trailing dot, an IPv6 address in its one compressed form and a legacy IPv4
+spelling (`10.1`) as its dotted quad: `WING.local`, `wing.local.` and `wing.local` are the same
+console. Retyping a host so therefore does not reconnect console A or B, restart the bridge (its
+tablets stay connected), close console B's meters, reset a native lane, or ask show mode for a
+confirmation. The saved config keeps the host as you typed it (only the normalisation listed for
+`host` above applies: brackets and a trailing dot dropped, punycode for a non-ASCII name), and the
+bridge status shows it as typed. The check that console B is not console A goes further: every
+spelling of this machine (`localhost`, `127.0.0.1`, `::1`...) is one host there, while for the keys
+above they stay apart, `localhost` possibly resolving to `::1` where `127.0.0.1` is IPv4.
 
 Safes are only enforced if the apps cannot reach the console directly. Put the console on its own
 network or VLAN, give the server a second interface and set `bridgeBindAddress` to the tablet

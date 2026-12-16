@@ -33,7 +33,7 @@ import {
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
 import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingShowModeGateError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
-import { consoleAddress } from "./wing-console-address.js";
+import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
@@ -138,6 +138,9 @@ function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, cu
  * value already checked against the input schema (`value`, null for none), never the raw body.
  */
 type PatchTarget = { kind: "leaf"; key: string } | { kind: "boxMap"; value: WingBoxMap | null } | { kind: "boxPreset"; name: string; value: WingBoxMap | null };
+
+/** One console host either way (consoleHost): a stored host retyped in another case is not new. */
+const sameHost = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && consoleHost(a) === consoleHost(b);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -1037,12 +1040,12 @@ export class WingPlugin implements McpPlugin {
     const parsed = parseWingConfig(config);
     // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.
     const hostFormat = hostFormatProblem(parsed.host, "host");
-    if (hostFormat && parsed.host !== previous?.host) throw new WingValueError(hostFormat);
+    if (hostFormat && !sameHost(parsed.host, previous?.host)) throw new WingValueError(hostFormat);
     // The same for console B's host, from this route too (the sync routes and tools check it in
     // validateSyncConfig): only a new one, so a stored one (a resolver may know it) never blocks a save.
     const peerHost = parsed.sync?.peerHost;
     const peerFormat = peerHost === undefined ? null : peerHostFormatProblem(peerHost);
-    if (peerFormat && peerHost !== previous?.sync?.peerHost) throw new WingValueError(peerFormat);
+    if (peerFormat && !sameHost(peerHost, previous?.sync?.peerHost)) throw new WingValueError(peerFormat);
     const syncSaved = patch !== undefined && "sync" in patch;
     const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
     if (!hasSync && !syncSaved) {
