@@ -113,6 +113,14 @@ export interface McpPlugin {
   getInstructions?(): string;
   getConfigSchema(): object;
   getConfig(): unknown;
+  /**
+   * Replaces the whole config (PUT /api/plugins/:id/config). Refusals: ConfigConflictError (409),
+   * ConfigPatchError (its status), the plugin's own errors as configRefusal reads them. Anything else,
+   * a plain Error included (from a plugin without configRefusal, or one returning undefined for it),
+   * is the server's failure: the route answers 500 with the generic message (INTERNAL_ERROR_MESSAGE),
+   * the error logged, never shown. A plugin whose refusals the client should read (a value refused:
+   * 422) throws a ConfigPatchError or implements configRefusal.
+   */
   setConfig(config: unknown): Promise<void>;
   /**
    * Sets only the settings named (PATCH /api/plugins/:id/config), each over the config in force when

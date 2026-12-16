@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
+import { INTERNAL_ERROR_MESSAGE } from "../../src/core/http-errors.js";
 import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
 import { ConfigConflictError, ConfigPatchError, type ConfigLeafEdit, type McpPlugin, type PluginHealth } from "../../src/core/plugin.js";
 
@@ -62,6 +63,19 @@ class LeafPlugin implements McpPlugin {
       if (edit.path[0] === "crashes") throw new Error("ENOENT: /srv/secret/path/config.json");
       this.config = { ...this.config, [edit.path[0] as string]: edit.value };
     }
+  }
+}
+
+/** A plugin with no configRefusal at all: whatever its setConfig throws is the server's failure (500). */
+class BarePlugin extends LeafPlugin {
+  declare configRefusal: never;
+  constructor() {
+    super("bare");
+    Object.defineProperty(this, "configRefusal", { value: undefined });
+  }
+  override async setConfig(config: unknown): Promise<void> {
+    if ((config as Record<string, unknown> | null)?.kind === "plain") throw new Error("bad greeting: /srv/secret/path");
+    await super.setConfig(config);
   }
 }
 
@@ -205,7 +219,7 @@ describe("PUT /api/plugins/:id/config: the same statuses as PATCH", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "wing-mcp-put-route-"));
     const configStore = new ConfigStore({ filePath: path.join(dir, "config.json") });
     await configStore.load();
-    server = new McpGatewayServer([leaf], { port: 0, authToken, configStore, eventBus: new EventBus() });
+    server = new McpGatewayServer([leaf, new BarePlugin()], { port: 0, authToken, configStore, eventBus: new EventBus() });
     await server.init();
     port = server.port as number;
   });
@@ -215,8 +229,8 @@ describe("PUT /api/plugins/:id/config: the same statuses as PATCH", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const put = async (body: unknown): Promise<{ status: number; body: Record<string, unknown> }> => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/plugins/leaf/config`, {
+  const put = async (body: unknown, id = "leaf"): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/plugins/${id}/config`, {
       method: "PUT",
       headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -236,6 +250,16 @@ describe("PUT /api/plugins/:id/config: the same statuses as PATCH", () => {
     const out = await put({ kind: "crash" });
     expect(out.status).to.equal(500);
     expect(String(out.body.error)).to.not.match(/ENOENT|secret/);
+  });
+
+  it("answers a plain Error from a plugin without configRefusal with 500 and the generic message (McpPlugin.setConfig)", async () => {
+    const original = console.error;
+    console.error = () => {};
+    try {
+      expect(await put({ kind: "plain" }, "bare")).to.deep.equal({ status: 500, body: { error: INTERNAL_ERROR_MESSAGE } });
+    } finally {
+      console.error = original;
+    }
   });
 
   it("answers a body that is not JSON with 400", async () => {
