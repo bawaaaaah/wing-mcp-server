@@ -3,6 +3,9 @@ import { Link } from "react-router-dom";
 import { useMediaState, usePlayAction, useStepScene, useWingScenes, type WingPlayAction } from "../api/queries.js";
 import { useConfirmSceneRecall } from "./ConfirmDialog.js";
 
+/** What a card says while the console does not answer: its last state is not known, not "none". */
+export const CONSOLE_UNKNOWN = "Unknown (console not answering)";
+
 /**
  * What matters during a service, at a glance: the active scene, the USB player and the recorder,
  * each with the one or two actions you'd reach for, and a link to its full tab.
@@ -23,8 +26,12 @@ export function ConsoleSummary(): JSX.Element {
     const label = neighbour ? `scene ${neighbour.index} “${neighbour.name}”` : direction === "prev" ? "the previous scene" : "the next scene";
     if (await confirmRecall(label)) stepScene.mutate(direction);
   }
-  const play = media.data?.play;
-  const rec = media.data?.rec;
+  // A query in error (the console not answering): what was read before may be stale, so nothing of it
+  // is shown as the console's state. "No show loaded" or "Not recording" there would be a guess.
+  const scenesUnknown = scenes.isError;
+  const mediaUnknown = media.isError;
+  const play = mediaUnknown ? undefined : media.data?.play;
+  const rec = mediaUnknown ? undefined : media.data?.rec;
   const playing = play?.state === "PLAY";
   const recording = rec?.state === "REC";
 
@@ -32,8 +39,10 @@ export function ConsoleSummary(): JSX.Element {
     <div className="stat-grid console-summary">
       <div className="stat">
         <span className="stat__label">Scene</span>
-        <span className="stat__value">{scenes.isError ? "—" : current?.name || (scenes.isLoading ? "…" : "—")}</span>
-        <span className="stat__hint">{current?.show ? `Show: ${current.show}` : "No show loaded"}</span>
+        <span className="stat__value">{scenesUnknown ? "—" : current?.name || (scenes.isLoading ? "…" : "—")}</span>
+        <span className="stat__hint">
+          {scenesUnknown ? CONSOLE_UNKNOWN : scenes.isLoading ? "…" : current?.show ? `Show: ${current.show}` : "No show loaded"}
+        </span>
         <div className="stat__actions">
           <button type="button" disabled={stepScene.isPending || !scenes.data} onClick={() => void step("prev")}>
             ← Prev
@@ -59,7 +68,7 @@ export function ConsoleSummary(): JSX.Element {
           )}
         </span>
         <span className="stat__hint" title={play?.file}>
-          {play?.song || play?.file || "No track"}
+          {mediaUnknown ? CONSOLE_UNKNOWN : media.isLoading ? "…" : play?.song || play?.file || "No track"}
         </span>
         <div className="stat__actions">
           <button
@@ -83,7 +92,15 @@ export function ConsoleSummary(): JSX.Element {
         <span className="stat__value">
           {rec ? <span className={"state-chip" + (recording ? " state-chip--rec" : "")}>{rec.state || "—"}</span> : media.isLoading ? "…" : "—"}
         </span>
-        <span className="stat__hint">{recording ? `${rec?.file || "Recording"} · ${rec?.time.display ?? ""}` : rec?.file || "Not recording"}</span>
+        <span className="stat__hint">
+          {mediaUnknown
+            ? CONSOLE_UNKNOWN
+            : media.isLoading
+              ? "…"
+              : recording
+                ? `${rec?.file || "Recording"} · ${rec?.time.display ?? ""}`
+                : rec?.file || "Not recording"}
+        </span>
         <div className="stat__actions">
           <Link to="/wing?tab=media" className="stat__link">
             Recorder controls
