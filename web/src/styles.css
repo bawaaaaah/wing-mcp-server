@@ -5781,9 +5781,11 @@ html {
 }
 
 @media (max-width: 600px) {
-  /* Phone: one block per OAuth client, its name on top, then each detail labelled and wrapped (the
-     table scrolled sideways, the name column off-screen). Headers stay for screen readers. */
-  .oauth-clients thead {
+  /* Phone: one block per OAuth client (and per passkey), its name on top, then each detail labelled and
+     wrapped (the table scrolled sideways, the name column or Remove off-screen). Headers stay for screen
+     readers. */
+  .oauth-clients thead,
+  .passkeys-table thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -5792,34 +5794,43 @@ html {
   }
 
   .oauth-clients,
+  .passkeys-table,
   .oauth-clients tbody,
+  .passkeys-table tbody,
   .oauth-clients tr,
-  .oauth-clients td {
+  .passkeys-table tr,
+  .oauth-clients td,
+  .passkeys-table td {
     display: block;
     min-width: 0;
   }
 
-  .oauth-clients tr {
+  .oauth-clients tr,
+  .passkeys-table tr {
     padding: 0.5rem 0;
     border-bottom: 1px solid var(--border-color);
   }
 
-  .oauth-clients td {
+  .oauth-clients td,
+  .passkeys-table td {
     padding: 0.1rem 0;
     border: 0;
     overflow-wrap: anywhere;
   }
 
-  .oauth-clients td[data-label] {
+  .oauth-clients td[data-label],
+  .passkeys-table td[data-label] {
     font-size: 0.85rem;
     color: var(--text-muted);
   }
 
-  .oauth-clients td[data-label]::before {
+  .oauth-clients td[data-label]::before,
+  .passkeys-table td[data-label]::before {
     content: attr(data-label) ": ";
   }
 
-  .oauth-clients__name {
+  .oauth-clients__name,
+  .passkeys-table__name {
     font-weight: 600;
   }
 }

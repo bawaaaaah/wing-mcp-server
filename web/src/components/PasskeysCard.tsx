@@ -78,26 +78,36 @@ export function PasskeysCard(): JSX.Element {
       {passkeysQuery.data && passkeysQuery.data.passkeys.length === 0 && <p>No passkey registered yet.</p>}
       {passkeysQuery.data && passkeysQuery.data.passkeys.length > 0 && (
         <div className="table-scroll">
-          <table className="plugin-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Address</th>
-                <th>Created</th>
-                <th>Last used</th>
-                <th />
+          {/* On a phone each passkey is a block of its own, as the OAuth clients are (styles.css): the
+              table scrolled sideways with "Remove" off-screen. The roles keep it a table to screen readers. */}
+          <table className="plugin-table passkeys-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">Name</th>
+                <th role="columnheader">Address</th>
+                <th role="columnheader">Created</th>
+                <th role="columnheader">Last used</th>
+                <th role="columnheader">
+                  <span className="visually-hidden">Action</span>
+                </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {passkeysQuery.data.passkeys.map((passkey) => (
-                <tr key={passkey.id}>
-                  <td>{passkey.name}</td>
-                  <td>
+                <tr key={passkey.id} role="row">
+                  <td role="cell" className="passkeys-table__name">
+                    {passkey.name}
+                  </td>
+                  <td role="cell" data-label="Address">
                     <code>{passkey.rpId}</code>
                   </td>
-                  <td>{formatDate(passkey.createdAt)}</td>
-                  <td>{formatDate(passkey.lastUsedAt)}</td>
-                  <td>
+                  <td role="cell" data-label="Created">
+                    {formatDate(passkey.createdAt)}
+                  </td>
+                  <td role="cell" data-label="Last used">
+                    {formatDate(passkey.lastUsedAt)}
+                  </td>
+                  <td role="cell">
                     <button type="button" className="copy-button" aria-label={`Remove passkey ${passkey.name}`} onClick={() => void handleRemove(passkey)}>
                       Remove
                     </button>
@@ -128,7 +138,8 @@ export function PasskeysCard(): JSX.Element {
           Passkeys can't be used from this address — they need HTTPS (the server's public URL) or localhost.
         </p>
       )}
-      {error && <p className="error">{error}</p>}
+      {/* Mounted with the card (a live region there before it fills): a failed add or removal is read out. */}
+      <div role="alert">{error && <p className="error">{error}</p>}</div>
     </section>
   );
 }

@@ -103,7 +103,8 @@ export function OAuthClientsCard(): JSX.Element {
           </table>
         </div>
       )}
-      {revoke.isError && <p className="error">{failureText(`Could not revoke the client “${revokedLabel}”`, revoke.error)}</p>}
+      {/* Mounted with the card (a live region there before it fills): a failed revoke is read out. */}
+      <div role="alert">{revoke.isError && <p className="error">{failureText(`Could not revoke the client “${revokedLabel}”`, revoke.error)}</p>}</div>
     </section>
   );
 }
