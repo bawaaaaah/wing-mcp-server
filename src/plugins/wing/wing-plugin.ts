@@ -21,7 +21,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { configLeafSettings, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { bridgeHttpPortClash, configLeafSettings, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -1052,6 +1052,10 @@ export class WingPlugin implements McpPlugin {
     const peerHost = parsed.sync?.peerHost;
     const peerFormat = peerHost === undefined ? null : peerHostFormatProblem(peerHost);
     if (peerFormat && !sameHost(peerHost, previous?.sync?.peerHost)) throw new WingValueError(peerFormat);
+    // The native bridge on this server's own HTTP port: refused when this save brings it (a stored one
+    // stays, its listener failing as before, so that an unrelated save still goes through).
+    const httpClash = bridgeHttpPortClash(parsed);
+    if (httpClash && (!previous || bridgeHttpPortClash(previous) === null)) throw new WingValueError(httpClash);
     const syncSaved = patch !== undefined && "sync" in patch;
     const hasSync = typeof config === "object" && config !== null && (config as Record<string, unknown>).sync !== undefined;
     if (!hasSync && !syncSaved) {

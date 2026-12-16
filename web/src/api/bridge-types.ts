@@ -137,6 +137,8 @@ export interface BridgeStatus {
   consoles: Record<BridgeConsole, BridgeConsoleStatus>;
   clients: BridgeClient[];
   recentBlocks: BridgeBlockedWrite[];
+  /** Why each listener is not listening although it should, in words; absent from an older server. */
+  listenErrors?: { osc: string | null; native: string | null; discovery: string | null };
   lastError: string | null;
   /** Configuration problems the server noticed (a profile that matches by model only, …); plain text. */
   warnings: string[];
@@ -159,6 +161,8 @@ export interface BridgeConfigureRequest {
   defaultConsole?: BridgeConsole;
   /** Show mode: moving devices to another console answers 403 without it. */
   confirm?: boolean;
+  /** Only check the change (422 for what a save would refuse); nothing saved, nothing asked. */
+  dryRun?: boolean;
 }
 
 export interface BridgeSafesRequest extends Partial<BridgeSafes> {

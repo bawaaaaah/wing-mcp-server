@@ -509,7 +509,14 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   no tablet on the link, the link not retrying and the console answering OSC, is shown as a past
   attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
   turning the bridge off or applying a new OSC or native port asks first while an app it would drop is
-  connected or show mode is on (the server does not gate these: turning the bridge off is the way out). The top-level `warnings`
+  connected or show mode is on (the server does not gate these: turning the bridge off is the way out);
+  a new port is checked first (`dryRun: true`: the save's refusals, nothing saved, nothing asked), so a
+  port the server refuses is said by its field before the question. The native port may not be this
+  server's own web and MCP port (`PORT`): refused with 422. `listenErrors` (`osc`, `native`,
+  `discovery`) says in words why a listener that should listen does not (its port taken, say); each is
+  cleared when its listener starts, is turned off or its settings change, and the Bridge tab shows it by
+  its own port. `lastError` holds any other failure (console B's meters), cleared when the bridge's
+  settings change. The top-level `warnings`
   (an array of strings, empty when all is well) flags setups that work but
   may not do what was meant: a profile sending devices to the non-default table on their model only
   (WING-Q sends its model, OSC apps and WING Edit do not, so on the same tablet WING-Q goes to that table

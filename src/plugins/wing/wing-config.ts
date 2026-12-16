@@ -769,6 +769,23 @@ export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (
   };
 }
 
+/** This server's own HTTP/MCP port (TCP), once it serves HTTP: the native bridge may not take it. */
+let serverHttpPort: number | null = null;
+
+/** Sets the port the gateway listens on (index.ts, when HTTP is served); null: none (stdio only, tests). */
+export function setServerHttpPort(port: number | null): void {
+  serverHttpPort = port;
+}
+
+/**
+ * The native bridge (TCP) on this server's own HTTP/MCP port: it could never listen (EADDRINUSE), and
+ * the save would look accepted. The message names the setting, as a schema issue does; null when fine.
+ */
+export function bridgeHttpPortClash(config: Pick<WingConfig, "bridgeEnabled" | "bridgeNative" | "bridgeNativePort">): string | null {
+  if (serverHttpPort === null || !config.bridgeEnabled || !config.bridgeNative || config.bridgeNativePort !== serverHttpPort) return null;
+  return `bridgeNativePort: port ${serverHttpPort} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
+}
+
 /**
  * Port clashes the bridge would only discover when binding, reported at save time instead. The
  * console's own ports matter only when the console runs on this machine (fake-wing in development):

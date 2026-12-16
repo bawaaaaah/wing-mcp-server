@@ -4,6 +4,7 @@
 import { expect } from "chai";
 import { WingBridge, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
+import { friendlyError, labelBridgeFields, refusedPortField } from "../../web/src/pages/bridge-tables.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 function serverStatus(over: (status: BridgeStatus) => BridgeStatus): BridgeStatus {
@@ -84,5 +85,39 @@ describe("Bridge tab at rest", () => {
       })),
     );
     expect(html).to.match(/>Unreachable<\/span> <small class="console-state__extra error">refused the connection<\/small> <small class="console-state__extra error">no answer to OSC either<\/small>/);
+  });
+
+  // UI review at 827e518: the native listener's EADDRINUSE sat under the OSC port, raw, and stayed
+  // after the bridge was turned off. Each listener's failure is now shown by its own port, in words.
+  it("shows the native listener's failure next to the native port (described by it), not under the OSC port", async () => {
+    const said = "The native bridge could not listen: port 8970 is already in use (by another program, or by this server itself): pick another port.";
+    const html = await render(serverStatus((s) => ({ ...s, enabled: true, native: { ...s.native, enabled: true, port: 8970 }, listenErrors: { osc: null, native: said, discovery: null } })));
+    expect(html).to.match(/<span>Native port<\/span><input[^>]*aria-invalid="true"[^>]*aria-describedby="bridge-native-port-error"/);
+    expect(html).to.include(`id="bridge-native-port-error" class="error" role="alert">${said.replace(/'/g, "&#x27;")}`);
+    expect(html).to.not.include("bridge-osc-port-error");
+    expect(html).to.not.match(/EADDRINUSE/);
+  });
+
+  it("shows nothing once the server clears the failure (listener started, turned off)", async () => {
+    const html = await render(serverStatus((s) => ({ ...s, enabled: true, native: { ...s.native, enabled: true }, listenErrors: { osc: null, native: null, discovery: null } })));
+    expect(html).to.not.include("bridge-native-port-error");
+    expect(html).to.not.match(/aria-invalid/);
+  });
+});
+
+describe("Bridge tab: a refused setting said by its label", () => {
+  it("reads the key as the field's label, not twice", () => {
+    expect(labelBridgeFields("bridgeOscPort: The console runs on this machine and already uses port 8971: pick another bridge OSC port (e.g. 3223).")).to.equal(
+      "OSC port: The console runs on this machine and already uses port 8971: pick another bridge OSC port (e.g. 3223).",
+    );
+    expect(labelBridgeFields("bridgeNativePort: bridgeNativePort must be an integer between 1 and 65535 (got 0).")).to.equal("Native port: must be an integer between 1 and 65535 (got 0).");
+    expect(labelBridgeFields("Console B has no host")).to.equal("Console B has no host");
+    expect(friendlyError(new Error("bridgeNativePort: port 8787 is this server's own web and MCP port"))).to.match(/^Native port: port 8787/);
+  });
+
+  it("knows which port field a refusal is about", () => {
+    expect(refusedPortField(new Error("bridgeOscPort: taken"))).to.equal("osc");
+    expect(refusedPortField(new Error("bridgeNativePort: taken"))).to.equal("native");
+    expect(refusedPortField(new Error("Console B has no host"))).to.equal(null);
   });
 });

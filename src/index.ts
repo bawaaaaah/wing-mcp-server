@@ -10,6 +10,7 @@ import type { McpPlugin } from "./core/plugin.js";
 import { resolveSecurityConfig } from "./core/security-config.js";
 import { ToolVisibilityController } from "./core/tool-visibility-controller.js";
 import { assertAtLeastOneTransport, NoTransportEnabledError, resolveTransportConfig } from "./core/transport-config.js";
+import { setServerHttpPort } from "./plugins/wing/wing-config.js";
 import { WingPlugin } from "./plugins/wing/wing-plugin.js";
 
 /** Where the persisted state lives — shared by the server and `--print-token`, so they never disagree. */
@@ -55,6 +56,8 @@ export async function bootstrap(): Promise<McpRuntime> {
   // boot would be one more rule in a doc table (configuration.md) that already catches everyone.
   const authToken = await resolveAuthToken(configStore);
   const port = getEnvInt("PORT", 8787);
+  // The native bridge (TCP) may not be set on it: a save that would is refused rather than failing to listen.
+  if (transports.http) setServerHttpPort(port);
   const publicUrl = await resolvePublicUrl(configStore, port);
 
   // Empty means "work it out from the module path" (../../web/dist), which is right for both a

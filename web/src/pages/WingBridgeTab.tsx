@@ -22,6 +22,7 @@ import {
   affectedClients,
   consoleState,
   friendlyError,
+  refusedPortField,
   normalizeConsoleNames,
   plural,
   safesText,
@@ -278,6 +279,8 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
   const showMode = useShowMode();
   const [port, setPort] = useState(String(status.osc?.port ?? 2223));
   const listening = status.osc?.listening ?? false;
+  // The OSC port's own error: the server refusing the port typed, or the listener failing on the one saved.
+  const oscPortError = configure.isError && refusedPortField(configure.error) === "osc" ? friendlyError(configure.error) : (status.listenErrors?.osc ?? null);
   const pill = !status.enabled ? "" : listening ? " status-pill--ok" : " status-pill--error";
   const label = !status.enabled ? "Off" : listening ? `Listening for OSC on port ${status.osc?.port}` : "Not listening";
 
@@ -318,7 +321,15 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
         <div className="bridge-port-group">
           <label className="json-schema-form__field">
             <span>OSC port</span>
-            <input type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={port}
+              aria-invalid={oscPortError ? true : undefined}
+              aria-describedby={oscPortError ? "bridge-osc-port-error" : undefined}
+              onChange={(event) => setPort(event.target.value)}
+            />
           </label>
           {/* aria-disabled, not disabled: it keeps the focus once its question is answered (busy, then
               nothing left to apply), instead of dropping it on <body>. */}
@@ -331,7 +342,11 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
               const send = (confirmed: boolean) => configure.mutateAsync({ oscPort, ...(confirmed ? { confirm: true } : {}) });
               // Only a listening bridge has apps to drop.
               if (!status.enabled) configure.mutate({ oscPort });
-              else void sendDisconnecting(confirm, status, showMode, { kind: "oscPort", from: status.osc?.port ?? 2223, to: oscPort }, send, configure.reset);
+              // Checked first: a port the server refuses is said before the operator is asked to drop the apps.
+              else
+                void passesCheck(configure, { oscPort }).then((ok) => {
+                  if (ok) void sendDisconnecting(confirm, status, showMode, { kind: "oscPort", from: status.osc?.port ?? 2223, to: oscPort }, send, configure.reset);
+                });
             }}
           >
             Apply port
@@ -347,8 +362,14 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           <span>Also lock scene recall and console config while anything is safe</span>
         </label>
       </div>
-      {configure.isError && <p className="error">{friendlyError(configure.error)}</p>}
-      {status.lastError && <p className="error">{status.lastError}</p>}
+      {oscPortError && (
+        <p id="bridge-osc-port-error" className="error" role="alert">
+          {oscPortError}
+        </p>
+      )}
+      {configure.isError && refusedPortField(configure.error) !== "osc" && <p className="error">{friendlyError(configure.error)}</p>}
+      {/* Another failure (console B's meters); an older server's listener failures too (no listenErrors). */}
+      {status.lastError && <p className="error">{friendlyError(status.lastError)}</p>}
       {status.osc && status.enabled && (
         <dl className="kv-list">
           <dt>Interface</dt>
@@ -363,6 +384,19 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
       <TablesSection status={status} />
     </section>
   );
+}
+
+/**
+ * Asks the server whether it would take `change` (dryRun: nothing saved, nothing asked): false when it
+ * refuses, its reason then in the mutation's error, shown by the field it names.
+ */
+async function passesCheck(configure: ReturnType<typeof useConfigureBridge>, change: { oscPort?: number; nativePort?: number }): Promise<boolean> {
+  try {
+    await configure.mutateAsync({ ...change, dryRun: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A port typed in a field, or undefined when it is not one (empty, 0, a fraction, over 65535). */
@@ -575,6 +609,8 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
   const [editedPort, setEditedPort] = useState<string | null>(null);
   const port = editedPort ?? String(status.native.port);
   const [name, setName] = useState(status.discovery.name);
+  // The native port's own error: the server refusing the port typed, or the listener failing on the one saved.
+  const nativePortError = configure.isError && refusedPortField(configure.error) === "native" ? friendlyError(configure.error) : (status.listenErrors?.native ?? null);
   const defaultName = responder?.identity ? `${responder.identity.name}-BR` : "WING-BRIDGE";
 
   return (
@@ -616,7 +652,15 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
         <div className="bridge-port-group">
           <label className="json-schema-form__field">
             <span>Native port</span>
-            <input type="number" min={1} max={65535} value={port} onChange={(event) => setEditedPort(event.target.value)} />
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={port}
+              aria-invalid={nativePortError ? true : undefined}
+              aria-describedby={nativePortError ? "bridge-native-port-error" : undefined}
+              onChange={(event) => setEditedPort(event.target.value)}
+            />
           </label>
           {/* aria-disabled: keeps the focus once confirmed (see the OSC port's). */}
           <button
@@ -630,8 +674,12 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
                 return;
               }
               const send = (confirmed: boolean) => configure.mutateAsync({ nativePort, ...(confirmed ? { confirm: true } : {}) });
-              void sendDisconnecting(confirm, status, showMode, { kind: "nativePort", from: status.native.port, to: nativePort }, send, configure.reset).then((saved) => {
-                if (saved) setEditedPort(null);
+              // Checked first (this server's own web port, say): refused before the operator is asked to drop the apps.
+              void passesCheck(configure, { nativePort }).then((ok) => {
+                if (!ok) return;
+                void sendDisconnecting(confirm, status, showMode, { kind: "nativePort", from: status.native.port, to: nativePort }, send, configure.reset).then((saved) => {
+                  if (saved) setEditedPort(null);
+                });
               });
             }}
           >
@@ -653,7 +701,13 @@ function NativeAppsSection({ status }: { status: BridgeStatus }) {
           </button>
         </div>
       </div>
-      {configure.isError && <p className="error">{friendlyError(configure.error)}</p>}
+      {nativePortError && (
+        <p id="bridge-native-port-error" className="error" role="alert">
+          {nativePortError}
+        </p>
+      )}
+      {status.listenErrors?.discovery && <p className="error">{status.listenErrors.discovery}</p>}
+      {configure.isError && refusedPortField(configure.error) !== "native" && <p className="error">{friendlyError(configure.error)}</p>}
       {status.enabled && status.native.enabled && (
         <dl className="kv-list">
           <dt>Listener</dt>

@@ -59,14 +59,52 @@ export function cleanDetail(text: string, max = 80): string {
   return `${head}…`;
 }
 
-/** What an error reads as on screen: a network failure says nothing was changed; the rest is cleaned. */
+/** The bridge's settings as the Bridge tab labels them, for a refusal that names one by its key. */
+export const BRIDGE_FIELD_LABELS: Readonly<Record<string, string>> = {
+  bridgeOscPort: "OSC port",
+  bridgeNativePort: "Native port",
+  bridgeName: "Discovery name",
+  bridgeBindAddress: "Interface",
+  bridgeAdvertiseHost: "Advertised address",
+  bridgeDiscovery: "Answer discovery",
+  bridgeDefaultConsole: "Devices no profile matches",
+};
+
+/**
+ * A refusal's "bridgeOscPort: bridgeOscPort must be..." as the tab says it: "OSC port: must be...",
+ * each setting by its label, its key not repeated. Parts naming no bridge setting are kept.
+ */
+export function labelBridgeFields(message: string): string {
+  return message
+    .split(/;\s+/)
+    .map((part) => {
+      const match = /^(?:config\.)?([A-Za-z]\w*):\s*(.*)$/s.exec(part.trim());
+      const key = match?.[1];
+      const label = key === undefined ? undefined : BRIDGE_FIELD_LABELS[key];
+      if (!match || key === undefined || label === undefined) return part.trim();
+      let said = (match[2] ?? "").trim();
+      if (said.startsWith(`${key} `)) said = said.slice(key.length + 1);
+      return `${label}: ${said}`;
+    })
+    .join("; ");
+}
+
+/** What an error reads as on screen: a network failure says nothing was changed; the rest is cleaned, settings by their labels. */
 export function friendlyError(err: unknown): string {
   const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
   const status = (err as { status?: unknown } | null)?.status;
   if (status === 0 || /failed to fetch|networkerror|load failed|network request failed|fetch failed/i.test(message)) {
     return "Could not reach the server — nothing was changed";
   }
-  return cleanDetail(message, 300);
+  return cleanDetail(labelBridgeFields(message), 300);
+}
+
+/** Which port field a refusal is about (its error shown there): the OSC or the native port, or null. */
+export function refusedPortField(err: unknown): "osc" | "native" | null {
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  if (/(?:^|;\s*)(?:config\.)?bridgeOscPort:/.test(message)) return "osc";
+  if (/(?:^|;\s*)(?:config\.)?bridgeNativePort:/.test(message)) return "native";
+  return null;
 }
 
 /**
