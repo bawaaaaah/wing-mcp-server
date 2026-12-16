@@ -9,7 +9,7 @@
 // Skipped, saying why, when no Chromium can be started (chrome.ts); REQUIRE_CHROME=1 fails instead.
 
 import { expect } from "chai";
-import { bundle, chromeOrSkip, servePage, type BrowserLike, type PageLike } from "./chrome.js";
+import { bundle, chromeOrSkip, frames, servePage, type BrowserLike, type PageLike } from "./chrome.js";
 
 const ENTRY = `
 import { createRoot } from "react-dom/client";
@@ -73,7 +73,9 @@ describe("another operator signs in while a dialog is open, in Chrome (OwnerScop
     await page.keyboard.press("Enter");
     await page.waitForFunction("document.querySelector('dialog').open");
     await page.evaluate<void>("window.signIn('passkey:bob')");
-    await page.waitForTimeout(300);
+    // The dialog answered and closed, then the frames OwnerScoped places the focus at.
+    await page.waitForFunction("!document.querySelector('dialog').open");
+    await frames(page, 3);
     return page;
   }
   const active = (page: PageLike): Promise<string> =>

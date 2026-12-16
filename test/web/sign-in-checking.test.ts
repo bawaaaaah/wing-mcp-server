@@ -17,7 +17,7 @@ interface Owner {
   draftsFollowToken: (token: string | null, check: (signal: AbortSignal) => Promise<unknown>, options?: { retryMs?: readonly number[]; timeoutMs?: number; wait?: (ms: number) => Promise<void> }) => Promise<void>;
   signInUnconfirmed: () => boolean;
   onDraftOwnerChange: (listener: () => void) => () => void;
-  draftsDropped: () => { why: string } | null;
+  draftsDropped: () => { why: string; what: string[] } | null;
   resetDraftOwner: () => void;
 }
 interface Tokens {
@@ -103,6 +103,10 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
   });
 
   it("a check that never answers is given up (aborted), tried again, then the drafts dropped: never held forever", async () => {
+    // Fable review of d110e4e..e389a7d: "then the drafts dropped" was not checked, nor what the notice says.
+    const { createDraftStore } = await loadDashboard<{ createDraftStore: <T>(what: string) => { set: (value: T) => void; get: () => T | null } }>("components/draft-store.js");
+    const held = createDraftStore<{ n: number }>("Things");
+    held.set({ n: 1 });
     tokens.setToken("session-3", "passkey:who");
     const signals: AbortSignal[] = [];
     await owner.draftsFollowToken(
@@ -116,6 +120,9 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
     expect(signals).to.have.length(2);
     expect(signals.every((signal) => signal.aborted), "each request aborted").to.equal(true);
     expect(owner.signInUnconfirmed()).to.equal(false);
+    expect(held.get(), "the drafts dropped (fail closed)").to.equal(null);
+    expect(owner.draftsDropped(), "the notice says why").to.deep.include({ why: "unchecked" });
+    expect(owner.draftsDropped()?.what).to.include("Things");
   });
 
   describe("a confirmation dialog meanwhile", () => {
@@ -236,6 +243,43 @@ describe("a token set in another tab, not confirmed yet: nothing sent with it", 
       });
       expect(p.container.textContent).to.not.include("Checking the sign-in…");
       await submit();
+      expect(p.requests.filter((r) => r.method === "PATCH"), "sent once confirmed").to.have.length(1);
+    });
+
+    // Fable review of d110e4e..e389a7d: the Config test above went through the form's submit, which
+    // JsonSchemaForm blocks while Save is aria-disabled: the guard in useConfigEdits.save() itself
+    // was never proved. Called directly here (what a Save finishing in another tab's mount, or any
+    // other caller, does).
+    it("Config: useConfigEdits().save() itself sends nothing meanwhile, whoever calls it", async () => {
+      const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => { save: () => void; dirty: boolean } }>("pages/WingPage.js");
+      const { configDraftStore } = await loadDashboard<{ configDraftStore: { set: (value: unknown) => void } }>("pages/config-edits.js");
+      let held: { save: () => void; dirty: boolean } | null = null;
+      function Holder(): null {
+        held = useConfigEdits();
+        return null;
+      }
+      const schema = { type: "object", properties: { meterUdpPort: { type: "integer" } } };
+      const p = await mountPage(Holder, {}, {
+        seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 14135 }, schema }]],
+        answer: (_path, init) => (init.method === "PATCH" ? { config: { host: "console.local", meterUdpPort: 14136 }, schema } : undefined),
+      });
+      mounted = p;
+      await p.act(() => configDraftStore.set({ meterUdpPort: { value: 14136, base: 14135 } }));
+      expect((held as unknown as { dirty: boolean }).dirty, "an edit held").to.equal(true);
+      await p.act(() => anotherTabSignsIn());
+      await p.act(async () => {
+        (held as unknown as { save: () => void }).save();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(p.requests.filter((r) => r.method === "PATCH"), "nothing sent").to.have.length(0);
+      await p.act(async () => {
+        confirmCheck();
+        await judged;
+      });
+      await p.act(async () => {
+        (held as unknown as { save: () => void }).save();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
       expect(p.requests.filter((r) => r.method === "PATCH"), "sent once confirmed").to.have.length(1);
     });
 

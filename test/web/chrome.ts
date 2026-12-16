@@ -20,7 +20,6 @@ export interface PageLike {
   focus(selector: string): Promise<void>;
   click(selector: string): Promise<void>;
   keyboard: { press(key: string): Promise<void> };
-  waitForTimeout(ms: number): Promise<void>;
   waitForFunction(fn: string, arg?: unknown, options?: { timeout?: number }): Promise<unknown>;
   evaluate<T>(fn: string): Promise<T>;
   close(): Promise<void>;
@@ -101,6 +100,15 @@ export async function bundle(options: { entry?: string; contents?: string; globa
     nodePaths: [path.join(web, "node_modules"), path.join(here, "..", "..", "node_modules")],
   });
   return (built.outputFiles[0]?.text ?? "").replaceAll("</script", "<\\/script");
+}
+
+/**
+ * `count` animation frames gone by in the page: what the focus fixup (an element that can no longer
+ * hold the focus loses it) and a step placed at the next frame wait for. A condition to wait for, not
+ * a fixed delay.
+ */
+export function frames(page: PageLike, count = 2): Promise<void> {
+  return page.evaluate<void>(`new Promise((resolve) => { let left = ${count}; const next = () => (--left <= 0 ? resolve() : requestAnimationFrame(next)); requestAnimationFrame(next); })`);
 }
 
 /** A page served at a real origin (localStorage works there, not on about:blank). */

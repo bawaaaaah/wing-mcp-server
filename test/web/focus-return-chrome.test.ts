@@ -12,7 +12,7 @@
 // PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, then one under /opt/pw-browsers); REQUIRE_CHROME=1 fails instead.
 
 import { expect } from "chai";
-import { bundle, chromeOrSkip, type BrowserLike, type PageLike } from "./chrome.js";
+import { bundle, chromeOrSkip, frames, type BrowserLike, type PageLike } from "./chrome.js";
 
 /** The harness: a section of rows, each with a Delete that asks first, as the dashboard's cards do. */
 function harness(script: string): string {
@@ -90,19 +90,31 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
   }
   const active = (page: PageLike): Promise<string> =>
     page.evaluate<string>("(() => { const a = document.activeElement; return a ? (a.id || a.tagName) : 'null'; })()");
+  /** What the answer started is done: the control disabled, then its row removed; the frames after it. */
+  async function disabled(page: PageLike): Promise<void> {
+    await page.waitForFunction("document.getElementById('delete-a').disabled");
+    await frames(page, 3);
+  }
+  async function rowGone(page: PageLike): Promise<void> {
+    await page.waitForFunction("document.getElementById('row-a') === null");
+    // The frames after it: Chrome's focus fixup drops the focus of an element removed then.
+    await frames(page, 3);
+  }
 
   it("confirm, then the control disabled, then its row removed: the focus is held by the section, never <body>", async () => {
     const page = await confirmDelete();
-    await page.waitForTimeout(300);
+    await disabled(page);
+    // The next step of rememberFocus (every 50 ms) places it: waited for (a failure then says where it is).
+    await page.waitForFunction("document.activeElement && document.activeElement.id === 'mics'", undefined, { timeout: 2_000 }).catch(() => undefined);
     expect(await active(page), "the control disabled: held by its section").to.equal("mics");
-    await page.waitForTimeout(800);
+    await rowGone(page);
     expect(await active(page), "its row gone: still the section").to.equal("mics");
     expect(await page.evaluate<string | null>("document.getElementById('mics').getAttribute('aria-label')"), "named for a screen reader").to.equal("Measurement mics");
   });
 
   it("the section is focusable for that moment only: its tabindex goes once the focus leaves it", async () => {
     const page = await confirmDelete();
-    await page.waitForTimeout(1100);
+    await rowGone(page);
     expect(await active(page)).to.equal("mics");
     await page.focus("#delete-b");
     expect(await page.evaluate<boolean>("document.getElementById('mics').hasAttribute('tabindex')")).to.equal(false);
@@ -111,7 +123,7 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
 
   it("the window loses the focus while the section holds it (Alt-Tab): the section keeps its tabindex, the focus stays on it", async () => {
     const page = await confirmDelete();
-    await page.waitForTimeout(1100);
+    await rowGone(page);
     expect(await active(page)).to.equal("mics");
     // What the browser fires when the window (the tab) loses the focus: a blur on the focused element,
     // which stays the document's activeElement.
@@ -119,7 +131,7 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
     expect(await active(page), "still the activeElement").to.equal("mics");
     expect(await page.evaluate<boolean>("document.getElementById('mics').hasAttribute('tabindex')"), "still focusable").to.equal(true);
     // A few frames: Chrome's focus fixup would drop a section no longer focusable on <body>.
-    await page.waitForTimeout(100);
+    await frames(page, 6);
     expect(await active(page), "not dropped on <body>").to.equal("mics");
     await page.focus("#delete-b");
     expect(await page.evaluate<boolean>("document.getElementById('mics').hasAttribute('tabindex')"), "taken back once the focus really left").to.equal(false);
@@ -131,7 +143,8 @@ describe("focus back after a confirmation, in Chrome (focus-return.ts)", functio
     await page.focus("#delete-a");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(100);
+    await page.waitForFunction("!document.getElementById('confirm').open");
+    await frames(page, 3);
     expect(await active(page)).to.equal("delete-a");
   });
 });

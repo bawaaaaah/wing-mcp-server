@@ -188,6 +188,17 @@ device with another loopback address (`127.0.0.2`, `127.0.0.3`...): Linux answer
 macOS only on `127.0.0.1` until each is aliased, e.g. `sudo ifconfig lo0 alias 127.0.0.2` (gone at
 the next reboot).
 
+A few tests run in a real Chromium (Playwright): what only a browser decides, such as where the focus
+goes when a modal dialog closes. They use Playwright's own build, else the one
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names, else one found under `/opt/pw-browsers`; with none, `npm test`
+skips them and says why. `npm run test:chrome` runs them alone with `REQUIRE_CHROME=1`, which fails
+instead of skipping (`npx playwright install chromium` fetches a build):
+
+```bash
+npm run test:chrome
+PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/path/to/chrome npm run test:chrome
+```
+
 ```bash
 npm run lint             # add -- --fix to apply the autofixable rules
 ```
