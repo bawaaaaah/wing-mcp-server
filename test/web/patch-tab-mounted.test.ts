@@ -111,6 +111,40 @@ describe("Patch tab, mounted", function () {
     expect(drafts.patchDraftStore.pending()).to.equal(false);
   });
 
+  // Final UI review at 4345fe8: "Box removed." stayed in the status after Save boxes, Discard or a
+  // preset saved, telling of a removal long settled.
+  it("'Box removed.' goes once the boxes are saved, discarded or saved as a preset", async () => {
+    const twoBoxes = { A: [{ range: [1, 8], device: "DL16" }, { range: [9, 16], device: "DL8" }] };
+    const status = (p: Mounted): string => p.container.querySelectorAll("div").find((e) => e.getAttribute("role") === "status" && e.getAttribute("aria-live") === "polite")?.textContent ?? "";
+    for (const [what, act] of [
+      ["Save boxes", (p: Mounted) => p.click(button(p, "Save boxes"), 30)],
+      [
+        "Discard",
+        async (p: Mounted) => {
+          await p.click(button(p, "Discard changes"));
+          await p.click(p.byText("Discard").find((e) => e.closest("dialog")) as never, 30);
+        },
+      ],
+      [
+        "Save as preset",
+        async (p: Mounted) => {
+          await p.type(field(p, "Preset name"), "Sunday AM");
+          await p.click(button(p, "Save as preset"), 30);
+        },
+      ],
+    ] as const) {
+      const p = await open({ boxMap: twoBoxes, patch: () => ({ config: { boxMap: { A: [{ range: [1, 8], device: "DL16" }] }, boxPresets: { "Sunday AM": {} } } }) });
+      const remove = p.container.querySelectorAll("button").find((e) => e.textContent === "Remove" && (e.getAttribute("aria-label") ?? "").includes("DL8"));
+      await p.click(remove as never, 30);
+      expect(status(p), `${what}: said`).to.equal("DL8 removed.");
+      await act(p);
+      expect(status(p), `${what}: gone`).to.equal("");
+      await page?.unmount();
+      page = null;
+      drafts.patchDraftStore.discard();
+    }
+  });
+
   // UI review: the note under a row after its first port was moved stayed once the channels, group or
   // model were changed, saying a range the box no longer had.
   it("the first-port note goes once the channels, the group or the model change", async () => {

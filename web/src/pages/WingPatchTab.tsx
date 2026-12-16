@@ -389,6 +389,8 @@ export function WingPatchTab(): JSX.Element {
   // What a screen reader is told after a move or a removal (the rows change silently otherwise).
   const [announcement, setAnnouncement] = useState<{ text: string; n: number }>({ text: "", n: 0 });
   const announce = (text: string): void => setAnnouncement((a) => ({ text, n: a.n + 1 }));
+  /** A transient status ("Box removed.") no longer true once the rows are saved, discarded or saved as a preset: gone. */
+  const clearAnnouncement = (): void => setAnnouncement((a) => (a.text === "" ? a : { text: "", n: a.n + 1 }));
   // The control to focus once the next render is done: a button that moved, got disabled or was removed would drop focus on <body>.
   const pendingFocus = useRef<string | null>(null);
   useEffect(() => {
@@ -592,6 +594,7 @@ export function WingPatchTab(): JSX.Element {
   /** "Save as preset" (its button, or Enter in the name field): the rows under the name typed, asking first to replace one of that name. */
   const saveAsPreset = (): void =>
     void (async () => {
+      clearAnnouncement();
       const named = presetNameChecked(presetName);
       if ("problem" in named) {
         setPresetNote({ text: named.problem, bad: true, ofName: true });
@@ -800,6 +803,7 @@ export function WingPatchTab(): JSX.Element {
     setRows(nestedOrder(fromWire(saved).map((r) => tidyRow(models, r, true))));
     setDetected(null);
     setBoxesNote(null);
+    clearAnnouncement();
   };
   /** The map changed elsewhere since the rows were loaded: keep the edits over it (Save then replaces it), or take it. */
   const settleMapConflict = (choice: "mine" | "theirs"): void => {
@@ -814,6 +818,7 @@ export function WingPatchTab(): JSX.Element {
 
   const saveAll = (): void => {
     setBoxesNote(null);
+    clearAnnouncement();
     const savedRows = rows;
     saveEdits(saveBoxes, boxMapEdits(toWire(models, savedRows ?? []), source?.base))
       .then((inForce) => {
