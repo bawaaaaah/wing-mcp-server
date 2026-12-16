@@ -125,7 +125,7 @@ describe("WingPlugin: a host retyped in another case is the same console", () =>
       };
       plugin = new WingPlugin({ get: () => stored, set: async (c: unknown) => { stored = c; } }, new EventBus());
       await plugin.start();
-      const peerOf = () => (plugin as unknown as { peerClient: WingOscClient | null }).peerClient;
+      const peerOf = () => (plugin as unknown as { peer: { client: WingOscClient | null } }).peer.client;
       const first = peerOf();
       expect(first).to.not.equal(null);
       const current = stored as WingConfig;

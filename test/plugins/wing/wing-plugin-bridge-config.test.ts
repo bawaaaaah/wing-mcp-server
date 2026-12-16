@@ -228,7 +228,8 @@ describe("WingPlugin bridge config", () => {
     const { oscPort: peerOscPort } = await consoleB.start();
     try {
       await plugin.setConfig({ ...store.stored(), sync: { enabled: false, peerHost: "127.0.0.1", peerOscPort } });
-      const peerClient = () => (plugin as unknown as { peerClient: WingOscClient | null }).peerClient;
+      const peerLink = (plugin as unknown as { peer: { client: WingOscClient | null; heartbeatTimer: { _onTimeout(): void } | null } }).peer;
+      const peerClient = () => peerLink.client;
       expect(peerClient()).to.equal(null);
       const status = await callTool("wing_bridge_set_profiles", {
         profiles: [{ id: "mon", name: "Monitors", match: { ip: "127.0.0.1" }, mode: "safes", console: "B" }],
@@ -239,7 +240,8 @@ describe("WingPlugin bridge config", () => {
       expect((await callTool("wing_bridge_status", {})).consoles.B.oscClient).to.equal("attached");
       // B's heartbeat runs with sync off too (fired here rather than waited for): B answers it, so
       // the status says B is reachable, and when it last answered.
-      (plugin as unknown as { peerHeartbeatTimer: { _onTimeout(): void } }).peerHeartbeatTimer._onTimeout();
+      expect(peerLink.heartbeatTimer, "console B's heartbeat running").to.not.equal(null);
+      peerLink.heartbeatTimer?._onTimeout();
       await waitUntil(async () => (await callTool("wing_bridge_status", {})).consoles.B.oscReachable === "reachable");
       const consoles = (await callTool("wing_bridge_status", {})).consoles;
       expect(consoles.B.oscReachable).to.equal("reachable");

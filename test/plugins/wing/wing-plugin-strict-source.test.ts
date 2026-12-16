@@ -1,6 +1,6 @@
 // The `oscStrictSourcePort` setting must reach every OSC client the plugin opens: console A's, the
 // fallback pair used before a host is set, and console B's (sync / bridge peer). Changing it reopens
-// them, as a port change does. `client`, `peerClient` and `strictSourcePort` are private in the type
+// them, as a port change does. `client`, `peer` (console B's link) and `strictSourcePort` are private in the type
 // system only; they are read here as wing-plugin-bridge-config.test.ts reads `client`.
 
 import { expect } from "chai";
@@ -33,7 +33,7 @@ function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => Wing
   };
 }
 
-type Internals = { client: WingOscClient | null; peerClient: WingOscClient | null; ensureClients(): { client: WingOscClient } };
+type Internals = { client: WingOscClient | null; peer: { client: WingOscClient | null }; ensureClients(): { client: WingOscClient } };
 const strictOf = (client: WingOscClient | null | undefined): boolean | undefined =>
   client ? (client as unknown as { strictSourcePort: boolean }).strictSourcePort : undefined;
 
@@ -89,18 +89,24 @@ describe("WingPlugin oscStrictSourcePort wiring", () => {
     expect(strictOf(internals.client)).to.equal(false);
   });
 
+  it("console B's client is read through the plugin's link (`peer`): no production getter kept for the tests", () => {
+    const own = Object.getOwnPropertyNames(WingPlugin.prototype);
+    expect(own).to.not.include("peerClient");
+    expect(own).to.not.include("peerHeartbeatTimer");
+  });
+
   it("passes it to console B's client, and reopens B when it changes", async () => {
     const { oscPort: peerOscPort } = await consoleB.start();
     const { store, internals } = await startPlugin({
       oscStrictSourcePort: true,
       sync: { enabled: true, peerHost: "127.0.0.1", peerOscPort },
     });
-    const firstPeer = internals.peerClient;
+    const firstPeer = internals.peer.client;
     expect(strictOf(firstPeer)).to.equal(true);
 
     await plugin!.setConfig({ ...store.stored(), oscStrictSourcePort: false });
-    expect(internals.peerClient).to.not.equal(firstPeer);
-    expect(strictOf(internals.peerClient)).to.equal(false);
+    expect(internals.peer.client).to.not.equal(firstPeer);
+    expect(strictOf(internals.peer.client)).to.equal(false);
   });
 
   it("does not reopen A or B when the setting is saved at the value already in force (absent = the environment's)", async () => {
@@ -111,10 +117,10 @@ describe("WingPlugin oscStrictSourcePort wiring", () => {
       const { store, internals } = await startPlugin({ sync: { enabled: true, peerHost: "127.0.0.1", peerOscPort } });
       expect(store.stored().oscStrictSourcePort, "absent from the stored config").to.equal(undefined);
       const first = internals.client;
-      const firstPeer = internals.peerClient;
+      const firstPeer = internals.peer.client;
       await plugin!.setConfig({ ...store.stored(), oscStrictSourcePort: env === "true" });
       expect(internals.client, `A, env ${env}`).to.equal(first);
-      expect(internals.peerClient, `B, env ${env}`).to.equal(firstPeer);
+      expect(internals.peer.client, `B, env ${env}`).to.equal(firstPeer);
       await plugin!.stop();
       plugin = null;
       await mock.stop();

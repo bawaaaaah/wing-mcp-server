@@ -1296,16 +1296,6 @@ export class WingPlugin implements McpPlugin {
     this.peer.settleSync(syncOn && this.syncEngine.getConfig()?.enabled === true);
   }
 
-  /** Console B's client (see PeerConsoleLink), or null. Not used here: the tests read it, as they did the field it was. */
-  protected get peerClient(): WingOscClient | null {
-    return this.peer.client;
-  }
-
-  /** Console B's heartbeat, while its client is open. Not used here: the tests drive it, as they did the field it was. */
-  protected get peerHeartbeatTimer(): ReturnType<typeof setInterval> | null {
-    return this.peer.heartbeatTimer;
-  }
-
   /**
    * Runs `save`, a panic OFF (ctx.turnSyncOff), with sync stopped from now, not from when its turn in
    * the queue comes: the saves queued before it (a slow reconnect) do not leave sync running

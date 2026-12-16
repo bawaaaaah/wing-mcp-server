@@ -1,7 +1,7 @@
 // A heartbeat read still in flight when its client is let go must not count for the next one:
 // console B's after sync detaches or the peer client is replaced, console A's after a reconnect.
 // The heartbeat timers' callbacks are fired by hand (`_onTimeout`, Node's own) rather than waiting
-// out the 7 s interval; `client`, `peerClient`, `syncEngine` and `onHeartbeat` are private in the
+// out the 7 s interval; `client`, `peer`, `syncEngine` and `onHeartbeat` are private in the
 // type system only.
 
 import { expect } from "chai";
@@ -37,9 +37,9 @@ function memoryStore(initial: unknown): ScopedConfigStore & { stored: () => Wing
 type Timer = { _onTimeout(): void } | null;
 interface Internals {
   client: WingOscClient | null;
-  peerClient: WingOscClient | null;
   heartbeatTimer: Timer;
-  peerHeartbeatTimer: Timer;
+  /** Console B's link (PeerConsoleLink): its client and heartbeat. */
+  peer: { client: WingOscClient | null; heartbeatTimer: Timer };
   syncEngine: { noteHeartbeat(side: string, ok: boolean, error?: string): void };
   onHeartbeat(ok: boolean): void;
   detachSyncPeer(): void;
@@ -108,8 +108,8 @@ describe("WingPlugin heartbeats that outlive their client", () => {
   });
 
   it("console B: a read answered after sync detached is not counted", async () => {
-    const held = holdNextRead(internals.peerClient!);
-    internals.peerHeartbeatTimer!._onTimeout();
+    const held = holdNextRead(internals.peer.client!);
+    internals.peer.heartbeatTimer!._onTimeout();
     internals.detachSyncPeer();
     held.resolve();
     await settle();
@@ -117,18 +117,18 @@ describe("WingPlugin heartbeats that outlive their client", () => {
   });
 
   it("console B: a read failing after the peer client was replaced is not counted", async () => {
-    const held = holdNextRead(internals.peerClient!);
-    internals.peerHeartbeatTimer!._onTimeout();
+    const held = holdNextRead(internals.peer.client!);
+    internals.peer.heartbeatTimer!._onTimeout();
     await plugin!.setConfig({ ...store.stored(), sync: { ...store.stored().sync!, enabled: false } });
-    expect(internals.peerClient).to.equal(null);
+    expect(internals.peer.client).to.equal(null);
     held.reject(new Error("client closed"));
     await settle();
     expect(noted.filter(([side]) => side === "B")).to.deep.equal([]);
   });
 
   it("console B: a read answered while attached still counts", async () => {
-    const held = holdNextRead(internals.peerClient!);
-    internals.peerHeartbeatTimer!._onTimeout();
+    const held = holdNextRead(internals.peer.client!);
+    internals.peer.heartbeatTimer!._onTimeout();
     held.resolve();
     await settle();
     expect(noted).to.deep.include(["B", true]);
@@ -191,12 +191,12 @@ describe("console B's heartbeat and reachability, sync off", () => {
     try {
       await plugin.start();
       const internals = plugin as unknown as Internals;
-      expect(internals.peerClient).to.not.equal(null);
-      expect(internals.peerHeartbeatTimer).to.not.equal(null);
+      expect(internals.peer.client).to.not.equal(null);
+      expect(internals.peer.heartbeatTimer).to.not.equal(null);
       const noted: string[] = [];
       internals.syncEngine.noteHeartbeat = (side) => void noted.push(side);
-      const held = holdNextRead(internals.peerClient!);
-      internals.peerHeartbeatTimer!._onTimeout();
+      const held = holdNextRead(internals.peer.client!);
+      internals.peer.heartbeatTimer!._onTimeout();
       held.resolve();
       await settle();
       expect(noted).to.deep.equal([]);

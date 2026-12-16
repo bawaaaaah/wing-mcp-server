@@ -1097,7 +1097,7 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
   for (const showMode of [false, true]) {
     it(`P6 show mode ${showMode ? "on" : "off"}: a panic OFF whose write fails twice: refused, saying so; sync stays off in force (console B let go), the status says why; the next save of any setting saves it`, async () => {
       await withPlugin({ showMode, sync: SYNC_ON }, async ({ plugin, ctx, before, expectSaved, failNextWrite, stored }) => {
-        const peerClient = (): unknown => (plugin as unknown as { peerClient: unknown }).peerClient;
+        const peerClient = (): unknown => (plugin as unknown as { peer: { client: unknown } }).peer.client;
         expect(peerClient(), "console B's client open while sync is on").to.not.equal(null);
         const disk = stored();
         failNextWrite(new Error("disk full"), 2);
