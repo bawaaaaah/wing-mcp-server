@@ -6,6 +6,7 @@
 import dgram from "node:dgram";
 import os, { type NetworkInterfaceInfo } from "node:os";
 import { discoverWingConsoles, type WingDiscoveryResult } from "./wing-discovery.js";
+import { TimerSet } from "../../core/timer-set.js";
 import { consoleHost } from "./wing-console-address.js";
 
 export const DISCOVERY_QUERY = "WING?";
@@ -128,7 +129,8 @@ export interface DiscoveryResponderStatus {
 export class WingDiscoveryResponder {
   private socket: dgram.Socket | null = null;
   private identity: WingDiscoveryResult | null = null;
-  private refreshTimer: NodeJS.Timeout | null = null;
+  /** The identity refresh, while listening: cleared by close(). */
+  private readonly timers = new TimerSet();
   private queries = 0;
   private lastQueryFrom: string | null = null;
   private lastError: string | null = null;
@@ -148,8 +150,7 @@ export class WingDiscoveryResponder {
     socket.on("message", (msg, rinfo) => this.onMessage(socket, msg, rinfo));
     this.socket = socket;
     void this.refreshIdentity();
-    this.refreshTimer = setInterval(() => void this.refreshIdentity(), IDENTITY_REFRESH_MS);
-    this.refreshTimer.unref?.();
+    this.timers.interval(() => void this.refreshIdentity(), IDENTITY_REFRESH_MS);
   }
 
   get port(): number {
@@ -157,8 +158,7 @@ export class WingDiscoveryResponder {
   }
 
   async close(): Promise<void> {
-    if (this.refreshTimer) clearInterval(this.refreshTimer);
-    this.refreshTimer = null;
+    this.timers.clearAll();
     const socket = this.socket;
     this.socket = null;
     if (socket) await new Promise<void>((resolve) => socket.close(() => resolve()));

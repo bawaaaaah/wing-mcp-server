@@ -34,6 +34,7 @@ import {
 } from "./wing-osc-client.js";
 import { errorMessage, formatZodIssues, WingConfirmRequiredError, WingError, WingQueueOverflowError, WingSyncOffNotSavedError, WingUnavailableError, WingValueError } from "./wing-errors.js";
 import { consoleAddress } from "./wing-console-address.js";
+import { TimerSet } from "../../core/timer-set.js";
 import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { WingSyncEngine } from "./wing-sync.js";
@@ -590,7 +591,9 @@ export class WingPlugin implements McpPlugin {
    */
   private configChain: Promise<void> = Promise.resolve();
   private meterStatus: MeterClientStatus = "disconnected";
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** Console A's heartbeat (while its client is open) and the background tries to save a sync OFF. */
+  private readonly timers = new TimerSet();
+  private heartbeatTimer: NodeJS.Timeout | null = null;
 
   private readonly onParamChange = (change: WingParamChange): void => {
     if (SCENE_CHANGE_PATHS.has(change.path)) {
@@ -754,7 +757,7 @@ export class WingPlugin implements McpPlugin {
     // From now, not from this turn in the queue: a try due meanwhile (its time coming while this
     // waits) or a save made meanwhile would rebuild what this tears down, after it.
     this.stopped = true;
-    clearTimeout(this.offSaveTimer);
+    this.timers.clear(this.offSaveTimer);
     this.offSaveTimer = undefined;
     // Behind any reconnect in progress, so nothing it is about to create outlives the shutdown.
     await this.serialized(async () => {
@@ -1387,15 +1390,14 @@ export class WingPlugin implements McpPlugin {
     this.offNotSaved = reason;
     this.syncEngine.setOffNotSaved(reason);
     if (reason === null) {
-      clearTimeout(this.offSaveTimer);
+      this.timers.clear(this.offSaveTimer);
       this.offSaveTimer = undefined;
       this.offSaveTries = 0;
       return;
     }
     if (this.offSaveTimer !== undefined || this.stopped) return;
     const delays = this.opts.offSaveRetryDelaysMs ?? OFF_SAVE_RETRY_DELAYS_MS;
-    const timer: NodeJS.Timeout = setTimeout(() => void this.retryOffSave(timer), delays[Math.min(this.offSaveTries, delays.length - 1)]);
-    timer.unref();
+    const timer: NodeJS.Timeout = this.timers.timeout(() => void this.retryOffSave(timer), delays[Math.min(this.offSaveTries, delays.length - 1)]);
     this.offSaveTimer = timer;
   }
 
@@ -1554,7 +1556,7 @@ export class WingPlugin implements McpPlugin {
         console.error("[wing-plugin] failed to warm the name cache:", err);
       });
 
-    this.heartbeatTimer = setInterval(() => {
+    this.heartbeatTimer = this.timers.interval(() => {
       client.get(OSC_HEARTBEAT_PATH).then(
         () => {
           // A read that outlived its client (a reconnect, stop()) says nothing about the console now.
@@ -1572,7 +1574,6 @@ export class WingPlugin implements McpPlugin {
         },
       );
     }, OSC_HEARTBEAT_INTERVAL_MS);
-    this.heartbeatTimer.unref?.();
 
     meterClient.on("snapshot", this.onMeterSnapshot);
     meterClient.on("status", this.onMeterStatus);
@@ -1591,10 +1592,8 @@ export class WingPlugin implements McpPlugin {
   }
 
   private async disconnectClients(): Promise<void> {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    this.timers.clear(this.heartbeatTimer);
+    this.heartbeatTimer = null;
 
     this.syncEngine.attach("A", null);
     if (this.subscriptionHandle) {

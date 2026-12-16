@@ -1,4 +1,5 @@
 import dgram from "node:dgram";
+import { TimerSet } from "../../core/timer-set.js";
 import type { AddressInfo } from "node:net";
 import osc from "osc";
 import type { OscArgument } from "osc";
@@ -896,8 +897,8 @@ export class WingBridgeOsc {
   private readonly awaitingIdentity = new Map<string, Hold>();
   /** The address whose held datagram is being handled again: it is not held a second time. */
   private retryingIdentity: string | null = null;
-  private sweepTimer: NodeJS.Timeout | null = null;
-  private readonly timers = new Set<NodeJS.Timeout>();
+  /** The idle sweep, snap-backs and identification holds: all cleared by close(). */
+  private readonly timers = new TimerSet();
   private readonly stats = { messagesIn: 0, forwarded: 0, blocked: 0, pushesSent: 0, dropped: 0 };
   private lastError: string | null = null;
 
@@ -956,15 +957,11 @@ export class WingBridgeOsc {
     socket.on("message", (buf, rinfo) => this.onClientMessage(buf, rinfo));
     this.socket = socket;
     this.boundPort = (socket.address() as AddressInfo).port;
-    this.sweepTimer = setInterval(() => this.sweep(), Math.min(5_000, this.opts.idleTimeoutMs));
-    this.sweepTimer.unref?.();
+    this.timers.interval(() => this.sweep(), Math.min(5_000, this.opts.idleTimeoutMs));
   }
 
   async close(): Promise<void> {
-    if (this.sweepTimer) clearInterval(this.sweepTimer);
-    this.sweepTimer = null;
-    for (const timer of this.timers) clearTimeout(timer);
-    this.timers.clear();
+    this.timers.clearAll();
     for (const client of this.clients.values()) this.closeUpstream(client);
     this.clients.clear();
     this.awaitingIdentity.clear();
@@ -1209,15 +1206,12 @@ export class WingBridgeOsc {
       this.sendToClient(client, osc.writeMessage({ address: "/*", args: [{ type: "s", value: "PROTECTED" }] }, { metadata: true }));
     }
     const paths = request.unresolved ? [address] : request.paths;
-    const timer = setTimeout(() => {
-      this.timers.delete(timer);
+    this.timers.timeout(() => {
       for (const path of paths.slice(0, MAX_SNAPBACK_PATHS)) {
         client.snapBacks.set(path, Date.now() + 2_000);
         this.forward(client, null, { address: path, args: [] });
       }
     }, this.opts.snapBackDelayMs);
-    timer.unref?.();
-    this.timers.add(timer);
   }
 
   /**
@@ -1501,15 +1495,12 @@ export class WingBridgeOsc {
       return false;
     }
     if (identified === null) return false;
-    const timer = setTimeout(() => {
+    const timer = this.timers.timeout(() => {
       // Cleared once identified (see retry): still this hold.
-      this.timers.delete(timer);
       this.awaitingIdentity.delete(address);
       this.stats.dropped += hold.datagrams.length;
       this.lastError = `${address} not identified within ${HOLD_TIMEOUT_MS / 1000} s: its ${hold.datagrams.length} held datagram(s) dropped`;
     }, HOLD_TIMEOUT_MS);
-    timer.unref?.();
-    this.timers.add(timer);
     const hold: Hold = { datagrams: [datagram], served: new Set(), timer };
     this.awaitingIdentity.set(address, hold);
     this.lastError = `too many OSC clients (${this.opts.maxClients}): identifying ${address} before deciding`;
@@ -1517,8 +1508,7 @@ export class WingBridgeOsc {
       // Released meanwhile (timed out, closed): a later hold of the address is not this one's.
       if (this.awaitingIdentity.get(address) !== hold) return;
       this.awaitingIdentity.delete(address);
-      clearTimeout(hold.timer);
-      this.timers.delete(hold.timer);
+      this.timers.clear(hold.timer);
       this.retryingIdentity = address;
       try {
         for (const { buf, rinfo, key } of hold.datagrams) {
