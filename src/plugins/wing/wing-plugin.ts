@@ -578,9 +578,18 @@ function parseWingConfig(config: unknown): WingConfig {
 
 /**
  * What a config change is refused for beyond the schema, the same for a save (saveInQueue) and a
- * bridge dry run (configureBridge's `dryRun`), so that a check never passes where the save refuses.
- * Throws WingValueError. Each refuses only what the change brings: a value already saved stays, so
- * that an unrelated save still goes through.
+ * bridge dry run (configureBridge's `dryRun`): on these checks, the two agree for the same config in
+ * force. Throws WingValueError. Each refuses only what the change brings: a value already saved stays,
+ * so that an unrelated save still goes through.
+ *
+ * The dry run and the save are not the same answer overall, either way:
+ * - a dry run can refuse what the save takes: it also binds the listeners the change moves
+ *   (probeListeners), and a save never refuses a port taken: it saves and reports the listener's
+ *   listen error;
+ * - a save can refuse what a dry run passed: it is judged over the config in force at its turn in the
+ *   queue (another client may have saved meanwhile), meets show mode's gates (a 403 asking to
+ *   confirm, which a dry run never asks), and a port free at the dry run may be taken by then.
+ * So a dry run is a forecast for the dashboard to ask its questions early, never a promise.
  */
 export function validateConfigChange(previous: WingConfig | null, next: WingConfig, http: HttpListen | null): void {
   // A malformed console host is refused when new (as sync.peerHost is); one already saved stays.

@@ -1598,7 +1598,8 @@ export const BRIDGE_CONFIGURE_SHAPE = {
     .optional()
     .describe(
       "Only check the change (the same refusals as a save: the native port on this server's own HTTP port, console B unset...; " +
-        "and each listener it would start tried on a throwaway socket, closed at once: a port taken) and answer the status as it is: nothing saved, no show-mode question.",
+        "and each listener it moves to a new port or interface tried on a throwaway socket, closed at once: a port taken) and answer the status as it is: nothing saved, no show-mode question. " +
+        "A forecast, not a promise: the save may still be refused (show mode, another client's save meanwhile) or pass where this refused (a save never refuses a taken port: it reports the listener's error).",
     ),
 };
 
