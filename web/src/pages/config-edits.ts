@@ -269,6 +269,19 @@ export function configSaveReconnects(draft: ConfigDraft | null): boolean {
   return Object.keys(draft ?? {}).some((key) => CONNECTION_SETTINGS.has(key));
 }
 
+/**
+ * The edits made while a Save is on its way (`sent`: the draft it sends, configSaveInFlight): each
+ * setting of the draft not sent, or typed again since. Null when none: what the draft holds is what is
+ * being saved, not an unsaved edit.
+ */
+export function configEditedDuringSave(draft: ConfigDraft | null, sent: ConfigDraft | null): ConfigDraft | null {
+  const during = Object.entries(draft ?? {}).filter(([key, leaf]) => {
+    const out = sent && Object.hasOwn(sent, key) ? sent[key] : undefined;
+    return !out || !same(out.value, leaf.value);
+  });
+  return during.length === 0 ? null : Object.fromEntries(during);
+}
+
 /** The action bar's summary of the draft: "1 setting edited", "3 settings edited", "" for none. */
 export function configEditedSummary(draft: ConfigDraft | null): string {
   const n = Object.keys(draft ?? {}).length;

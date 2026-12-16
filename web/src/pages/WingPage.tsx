@@ -65,6 +65,7 @@ import {
   configFormSchema,
   configFormValue,
   ConfigSaveDeclinedError,
+  configEditedDuringSave,
   configEditedSummary,
   configSaveErrorShown,
   configSaveInFlight,
@@ -594,6 +595,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   // until one is typed back.
   const refusalCorrected = isValueRefusal(status, fields) && problems === null;
   const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
+  const editedDuringSave = isSaving ? configEditedDuringSave(draft, configSaveInFlight(configDraftStore)) : null;
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
 
   return (
@@ -689,6 +691,13 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
           ) : status.state === "error" && configSaveErrorShown(status, conflicts.length) && !refusalCorrected ? (
             <p className="error" ref={errorRef} tabIndex={-1}>
               {problems ? `Not saved: ${problems.text}` : status.message}
+            </p>
+          ) : isSaving ? (
+            // What the draft holds is on its way (saved, or the console reconnecting to it): not "Unsaved";
+            // only what was typed since is.
+            <p>
+              {saveLabel}
+              {editedDuringSave ? ` · ${configEditedSummary(editedDuringSave)} since` : ""}
             </p>
           ) : held.dirty ? (
             <p>

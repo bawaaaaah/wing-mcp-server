@@ -97,6 +97,38 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     expect(p.container.textContent).to.include("Must be between 1 and 65535");
   });
 
+  // Final UI review at 4345fe8: while the save reconnected to the console (~3 s), the bar said
+  // "Unsaved · 1 setting edited" under a "Reconnecting to the console…" button.
+  it("while a Save is on its way the bar says so, not 'Unsaved'; only what is typed since counts as edited", async () => {
+    const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
+    const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+    function Page(): unknown {
+      return React.createElement(WingConfigTab, { held: useConfigEdits() });
+    }
+    let answer: (body: unknown) => void = () => undefined;
+    const p = await mountPage(Page, {}, {
+      seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 14135 }, schema }]],
+      answer: (_path, init) => (init.method === "PATCH" ? new Promise((resolve) => (answer = resolve)) : undefined),
+    });
+    page = p;
+    const bar = (): string => p.container.querySelector("div.config-actions__line")?.textContent ?? "";
+    await p.type(input(p, "meterUdpPort"), "14136");
+    expect(bar()).to.include("Unsaved");
+    await p.act(() => {
+      const form = p.container.querySelector("form") as FakeElement;
+      form.dispatchEvent(fakeEvent("submit", form));
+    });
+    expect(bar()).to.equal("Reconnecting to the console…");
+    await p.type(input(p, "host"), "console2.local");
+    expect(bar()).to.equal("Reconnecting to the console… · 1 setting edited since");
+    await p.act(async () => {
+      answer({ config: { host: "console.local", meterUdpPort: 14136 }, schema });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(bar(), "the saved value read from the answer: only the host left").to.include("Unsaved");
+    expect(bar()).to.include("1 setting edited");
+  });
+
   // UI review of c543a94..d110e4e: what was corrected after a 400 was the form's own state, lost when
   // another tab unmounted it: back on Config, the corrected error was shown again, and the value
   // refused became the corrected one.
