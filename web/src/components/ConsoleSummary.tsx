@@ -1,4 +1,5 @@
-import type { JSX } from "react";
+import { useState, type JSX } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useMediaState, usePlayAction, useStepScene, useWingScenes, type WingPlayAction } from "../api/queries.js";
 import { ApiError } from "../api/api-error.js";
@@ -24,6 +25,19 @@ export function unknownText(err: unknown): string {
 }
 
 /**
+ * The error a query last failed with, kept while a retry is in flight. A query that never had data
+ * goes back to loading at each refetch (React Query clears its error then): without this a card
+ * would flip between "…" and "Unknown" at every background retry. Forgotten once a read succeeds.
+ */
+export function useLastFailure(query: Pick<UseQueryResult, "error" | "isSuccess">): unknown {
+  const [last, setLast] = useState<unknown>(null);
+  // Set while rendering (React's pattern for state that follows a prop): no frame shows "…" first.
+  if (query.error && query.error !== last) setLast(query.error);
+  if (query.isSuccess && last !== null) setLast(null);
+  return query.error ?? (query.isSuccess ? null : last);
+}
+
+/**
  * What matters during a service, at a glance: the active scene, the USB player and the recorder,
  * each with the one or two actions you'd reach for, and a link to its full tab.
  */
@@ -45,10 +59,13 @@ export function ConsoleSummary(): JSX.Element {
   }
   // A query in error (the console not answering, or another failure, said as such): what was read before may be stale, so nothing of it
   // is shown as the console's state. "No show loaded" or "Not recording" there would be a guess.
-  const scenesUnknown = scenes.isError;
-  const mediaUnknown = media.isError;
-  const scenesUnknownText = unknownText(scenes.error);
-  const mediaUnknownText = unknownText(media.error);
+  // A retry in flight after a failure is still unknown, not loading.
+  const scenesFailure = useLastFailure(scenes);
+  const mediaFailure = useLastFailure(media);
+  const scenesUnknown = scenesFailure !== null;
+  const mediaUnknown = mediaFailure !== null;
+  const scenesUnknownText = unknownText(scenesFailure);
+  const mediaUnknownText = unknownText(mediaFailure);
   const play = mediaUnknown ? undefined : media.data?.play;
   const rec = mediaUnknown ? undefined : media.data?.rec;
   const playing = play?.state === "PLAY";
@@ -80,7 +97,7 @@ export function ConsoleSummary(): JSX.Element {
         <span className="stat__value">
           {play ? (
             <span className={"state-chip" + (playing ? " state-chip--on" : "")}>{play.state || "—"}</span>
-          ) : media.isLoading ? (
+          ) : media.isLoading && !mediaUnknown ? (
             "…"
           ) : (
             "—"
@@ -109,7 +126,7 @@ export function ConsoleSummary(): JSX.Element {
       <div className="stat">
         <span className="stat__label">Recorder</span>
         <span className="stat__value">
-          {rec ? <span className={"state-chip" + (recording ? " state-chip--rec" : "")}>{rec.state || "—"}</span> : media.isLoading ? "…" : "—"}
+          {rec ? <span className={"state-chip" + (recording ? " state-chip--rec" : "")}>{rec.state || "—"}</span> : media.isLoading && !mediaUnknown ? "…" : "—"}
         </span>
         <span className="stat__hint">
           {mediaUnknown

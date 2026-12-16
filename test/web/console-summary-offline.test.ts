@@ -54,6 +54,28 @@ describe("Overview console cards while the console does not answer", function ()
     expect(hints(m)).to.deep.equal(["Unknown (console not answering)", "Unknown (console not answering)", "Unknown (console not answering)"]);
   });
 
+  // UI review at 3087362: with the console frozen from the start (nothing ever read), each background
+  // retry put the cards back to loading, so they flipped between "…" and "Unknown" every few seconds.
+  it("a retry in flight after a failure keeps 'Unknown' (no flip back to '…')", async () => {
+    const { ConsoleSummary } = await loadDashboard<{ ConsoleSummary: unknown }>("components/ConsoleSummary.js");
+    let hang = false;
+    const m = await mountPage(ConsoleSummary, {}, {
+      answer: () => (hang ? new Promise(() => undefined) : { status: 502, body: { error: "WING OSC request timed out after 1000ms" } }),
+    });
+    mounted = m;
+    await settle(m, 600);
+    const unknown = "Unknown (console not answering)";
+    expect(hints(m)).to.deep.equal([unknown, unknown, unknown]);
+    hang = true;
+    type Client = { refetchQueries: (f: object) => Promise<unknown> };
+    await m.act(async () => {
+      void (m.client as unknown as Client).refetchQueries({}).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(hints(m)).to.deep.equal([unknown, unknown, unknown]);
+    expect(m.container.textContent).to.not.include("…");
+  });
+
   // Review of 827e518..3087362: every failure said "console not answering", a sign-in refused or a
   // server bug included, and Prev/Next stayed live over a scene list that was no longer known.
   for (const [status, said] of [
