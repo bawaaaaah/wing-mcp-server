@@ -211,8 +211,6 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const saveFailedRef = useRef(false);
   /** The last OFF failed: the next ON reads the settings again first (see onBase). */
   const offFailedRef = useRef(false);
-  /** Why Live sync cannot be turned on now (a new Console B not saved), for a tap handled after an await. */
-  const peerUnsavedRef = useRef<string | null>(null);
   const hasData = overview.data !== undefined;
   // A token set in another tab is being checked: the Saves are held meanwhile (commit refuses too).
   const checkingSignIn = useSignInUnconfirmed();
@@ -228,9 +226,6 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   useEffect(() => {
     editsRef.current = edits;
   }, [edits]);
-  useEffect(() => {
-    peerUnsavedRef.current = !saved.enabled ? livePeerUnsavedReason(draft, saved) : null;
-  }, [draft, saved]);
 
   // Leaving the page with unsaved edits asks first: useSyncEdits, where the edits are held.
 
@@ -271,8 +266,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const compareStrips = compare.data && comparedAt !== null ? compare.data.status.strips : null;
   const statusStrips = compare.data?.status.strips ?? status.strips;
   const problemList = syncProblems(draft, consoleA);
-  // A new Console B typed but not saved: Live sync cannot start toward the saved one meanwhile.
-  const peerUnsaved = !saved.enabled ? livePeerUnsavedReason(draft, saved) : null;
+  // A new Console B typed but not saved: Live sync cannot start toward the saved one meanwhile. Not
+  // while a Save is in flight: it may be the one saving it, and an ON waits for it (turnOn checks again).
+  const peerUnsaved = !saved.enabled && !save.isPending ? livePeerUnsavedReason(draft, saved) : null;
   const problems = problemList.map((p) => p.message);
   const peerState = status.peer.state;
   // The display notion of busy: false while the "Turn live sync on?" dialog is open (the gate, liveRef.current.running, is up).
@@ -451,11 +447,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       return;
     }
     setNotice(null);
-    // Never toward the saved Console B while another one is typed (the switch says so; a tap is refused).
-    if (enabled && peerUnsavedRef.current) {
-      setNotice(peerUnsavedRef.current);
-      return;
-    }
+    // Never toward the saved Console B while another one is typed: turnOn checks it over the settings
+    // it starts from, once the Save in flight (which may be the one saving it) has settled, and for an
+    // ON queued behind an OFF as well.
     try {
       let next: LiveStep | null = enabled ? "on" : "off";
       while (next !== null) {
@@ -526,6 +520,15 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     });
     // Likewise for an OFF tapped while the settings were read again.
     if (liveRef.current.offWanted) return;
+    // Never toward the saved Console B while another one is typed (the switch says so; a tap is refused):
+    // read here, over the settings it would start from, after the Save in flight settled. The edits as
+    // last rendered: a Save that just saved them leaves the same Console B in `base`.
+    const typed = editsRef.current;
+    const peerUnsavedNow = typed ? livePeerUnsavedReason(typed, base) : null;
+    if (peerUnsavedNow) {
+      setNotice(peerUnsavedNow);
+      return;
+    }
     const next = { ...base, enabled: true };
     const bad = syncProblems(next, consoleA);
     if (bad.length > 0) {
