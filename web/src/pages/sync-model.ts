@@ -1,3 +1,4 @@
+import { consoleHost } from "../api/console-host.js";
 import type {
   SyncDirection,
   SyncEdge,
@@ -293,7 +294,7 @@ export function riskySyncChanges(saved: WingSyncConfig, next: WingSyncConfig): s
     lines.push(`Live sync turns on: ${strips} will be kept in step (${edgeCounts(after)}); changes are copied between the consoles as they happen.`);
   }
   // Compared as the server does (consoleAddress): "WING.local" and "wing.local" are one console.
-  if (wasOn && saved.peerHost.trim().toLowerCase() !== next.peerHost.trim().toLowerCase()) {
+  if (wasOn && consoleHost(saved.peerHost) !== consoleHost(next.peerHost)) {
     lines.push(`Console B changes from ${saved.peerHost.trim() || "(none)"} to ${next.peerHost.trim()}: ${strips} will write to a different console.`);
   } else if (wasOn && saved.peerOscPort !== next.peerOscPort) {
     lines.push(`Console B's OSC port changes from ${saved.peerOscPort} to ${next.peerOscPort}.`);
@@ -622,7 +623,8 @@ export function peerPillState(peer: { state: "disabled" | "connecting" | "connec
  * turned on until the new address is saved (null: nothing in the way). Names both addresses.
  */
 export function livePeerUnsavedReason(draft: Pick<WingSyncConfig, "peerHost" | "peerOscPort">, saved: Pick<WingSyncConfig, "peerHost" | "peerOscPort">): string | null {
-  if (draft.peerHost.trim() === saved.peerHost.trim() && draft.peerOscPort === saved.peerOscPort) {
+  // The same console as the server sees it (consoleHost): a saved host retyped in another case is saved.
+  if (consoleHost(draft.peerHost) === consoleHost(saved.peerHost) && draft.peerOscPort === saved.peerOscPort) {
     return null;
   }
   if (!saved.peerHost.trim()) {
