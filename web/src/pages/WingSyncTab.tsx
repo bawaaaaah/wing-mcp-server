@@ -39,7 +39,7 @@ import {
   skippedOffNote,
   resyncHint as resyncHintText,
   consoleBlockReason,
-  consoleLinkText,
+  consoleLinkLabel,
   compareTotals,
   directionArrow,
   edgeArrow,
@@ -53,6 +53,7 @@ import {
   livePeerUnsavedReason,
   refusalStillShown,
   liveToggleLine,
+  peerErrorLine,
   peerPillState,
   syncSaveProblems,
   otherSide,
@@ -713,10 +714,13 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const tail = [compareLine, skipNote].filter(Boolean).join(" ");
   // What the line says, in order of what matters: a queued OFF, a message, why the buttons are dead, then the compare.
   // The reason wins over an old compare: its result no longer describes what the buttons would act on.
+  // Console B in error: said with any notice ("Saved." alone read as all well under a red pill).
+  const peerDown = stale ? null : peerErrorLine(status.peer, status.peer.error ? plainError(new Error(status.peer.error)).text : null);
   const lineText =
     problems.length > 0
       ? null
       : liveToggleLine(liveState, turningOn) ??
+        (peerDown ? [notice, peerDown].filter(Boolean).join(" ") : null) ??
         notice ??
         (!canAct ? reason : nothingSelectedToSync ? "The selected strips are all off: nothing to sync." : tail);
   // Quiet confirmation when nothing else is worth saying: the line is never blank while Live sync is on.
@@ -860,7 +864,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
             </p>
           )}
           {!alert && problems.length === 0 && (lineText || idleLine) && (
-            <p title={lineText || idleLine}>
+            <p title={lineText || idleLine} className={peerDown && lineText?.endsWith(peerDown) ? "error" : undefined}>
               {dirty && <span className="sync-badge sync-badge--warn">Unsaved</span>}
               <span className="sync-bar__text">{lineText || idleLine}</span>
             </p>
@@ -1164,7 +1168,7 @@ function ConnectionCard({
       <dl className="kv-list">
         <dt>Connection</dt>
         <dd>
-          {peer.host ? `${peer.host}:${peer.port}` : "not set"} · Console A {consoleLinkText(status, "A")} · Console B {consoleLinkText(status, "B")}
+          {peer.host ? `${peer.host}:${peer.port}` : "not set"} · {consoleLinkLabel(status, "A")} · {consoleLinkLabel(status, "B")}
         </dd>
         <dt>Last activity</dt>
         <dd>{formatClock(peer.lastActivityAt)}</dd>

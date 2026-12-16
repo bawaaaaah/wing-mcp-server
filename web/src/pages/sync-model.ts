@@ -455,14 +455,36 @@ export function resyncHint(opts: { compared: boolean; differs: boolean; afterOut
 /**
  * How the Sync tab's connection line names a console: "attached" only while it is attached and
  * answers; "not answering" while sync takes it as down (console B: also while its peer state is
- * "error"); "not attached" without a client.
+ * "error"); console B "connecting" until it first answers (its pill's "Connecting…", peerPillState);
+ * "not attached" without a client.
  */
 export function consoleLinkText(status: Pick<WingSyncStatus, "consoleAttached" | "peerAttached" | "consoles" | "peer">, side: SyncSide): string {
   const attached = side === "A" ? status.consoleAttached : status.peerAttached;
   if (!attached) {
     return "not attached";
   }
-  return consoleDown(status, side) ? "not answering" : "attached";
+  if (consoleDown(status, side)) {
+    return "not answering";
+  }
+  return side === "B" && peerPillState(status.peer) === "connecting" ? "connecting" : "attached";
+}
+
+/** consoleLinkText as the connection line says it: "Console A attached", "Connecting to console B…". */
+export function consoleLinkLabel(status: Pick<WingSyncStatus, "consoleAttached" | "peerAttached" | "consoles" | "peer">, side: SyncSide): string {
+  const text = consoleLinkText(status, side);
+  return text === "connecting" ? `Connecting to console ${side}…` : `Console ${side} ${text}`;
+}
+
+/**
+ * The bar's line while Console B is in error (its pill "Error"), with the error's words (`error`,
+ * already in plain words): it goes with a notice such as "Saved.", which alone would read as all well
+ * while the pill says otherwise. Null while B is not in error.
+ */
+export function peerErrorLine(peer: Pick<WingSyncStatus["peer"], "state" | "lastActivityAt">, error: string | null): string | null {
+  if (peerPillState(peer) !== "error") {
+    return null;
+  }
+  return error ? `Console B is not answering: ${error}` : "Console B is not answering.";
 }
 
 function consoleDown(status: Pick<WingSyncStatus, "consoles" | "peer">, side: SyncSide): boolean {

@@ -392,6 +392,9 @@ describe("sync status additions", () => {
     expect(consoleLinkText(status(true, false), "A")).to.equal("not answering");
     expect(consoleLinkText(status(false, false, "error"), "B")).to.equal("not answering");
     expect(consoleLinkText({ ...status(true, false), consoleAttached: false }, "A")).to.equal("not attached");
+    // Console B not heard yet: connecting (the pill's "Connecting…"), never "attached".
+    expect(consoleLinkText(status(false, false), "B")).to.equal("connecting");
+    expect(consoleLinkText({ ...status(false, false), peer: { ...status(false, false).peer, lastActivityAt: "2026-01-01T00:00:00Z" } }, "B")).to.equal("attached");
     expect(consoleBlockReason(status(true, false), "connected")).to.equal("Console A is not answering: wait for it before comparing or syncing.");
     expect(consoleBlockReason(status(false, true, "error"), "error")).to.equal("Console B is not answering: wait for it before comparing or syncing.");
     expect(consoleBlockReason(status(true, true, "error"), "error")).to.equal("Consoles A and B are not answering: wait for them before comparing or syncing.");
