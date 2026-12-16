@@ -1,4 +1,4 @@
-import { useMemo, useState, type JSX } from "react";
+import { useMemo, useRef, useState, type JSX } from "react";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { LeaveGuard } from "../components/LeaveGuard.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
@@ -88,9 +88,17 @@ function approxTokens(bytes: number): number {
   return Math.round(bytes / 4);
 }
 
+/** A failed save of the tool selection, said with what failed (the server's reason after it). */
+export function toolsSaveErrorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return `Could not save the tool selection: ${message || "the server did not say why"}`;
+}
+
 export function ToolsPage(): JSX.Element {
   const query = useToolCatalogue();
   const mutation = useUpdateToolVisibility();
+  /** The save's error, at the top of the page: the bar's "Show what went wrong" brings it into view. */
+  const saveErrorRef = useRef<HTMLParagraphElement>(null);
   const confirm = useConfirm();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
@@ -276,7 +284,11 @@ export function ToolsPage(): JSX.Element {
           ))}
         </div>
 
-        {mutation.isError && <p className="error">{(mutation.error as Error).message}</p>}
+        {mutation.isError && (
+          <p className="error" id="tools-save-error" ref={saveErrorRef} tabIndex={-1}>
+            {toolsSaveErrorText(mutation.error)}
+          </p>
+        )}
         {!isDirty && mutation.isSuccess && <p className="success">Saved.</p>}
         <p className="tools-note">
           Connected MCP clients are notified immediately. A client that ignores that notification picks up the
@@ -349,6 +361,24 @@ export function ToolsPage(): JSX.Element {
       {isDirty && (
         <div className="save-bar" role="region" aria-label="Unsaved changes">
           <span>
+            {/* A failed save is said here too, where Save was pressed: its reason sits at the top of the page. */}
+            {mutation.isError && !mutation.isPending && (
+              <>
+                <strong className="error">Not saved.</strong>{" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  aria-controls="tools-save-error"
+                  onClick={() => {
+                    saveErrorRef.current?.scrollIntoView?.({ block: "center" });
+                    saveErrorRef.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  Show what went wrong
+                </button>{" "}
+                ·{" "}
+              </>
+            )}
             Unsaved changes · {enabledNames.size}/{data.totals.tools} tools, ≈{approxTokens(enabledBytes)} tokens
             {/* Mounted all along (a live region): read out when Save is held, and named by it. */}
             <SignInCheckingStatus id="tools-save-checking" shown={checkingSignIn} prefix=" · " />
