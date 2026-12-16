@@ -4556,8 +4556,29 @@ label.json-schema-form__field--checkbox {
   max-width: 100%;
 }
 
-.sync-grid > .sync-field:first-child {
+.sync-grid > .sync-field:first-child,
+.sync-grid > .sync-grid__cell:first-child {
   flex: 1 1 14rem;
+}
+
+/* A field and its error under it; the cells start level (an error grows its own cell downward). */
+.sync-grid:has(> .sync-grid__cell) {
+  align-items: flex-start;
+}
+
+.sync-grid__cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sync-grid__cell--narrow {
+  flex: 0 1 auto;
+  max-width: 20rem;
+}
+
+.sync-grid__cell .sync-field-error {
+  margin-bottom: 0;
 }
 
 .sync-field--narrow {

@@ -51,6 +51,7 @@ import {
   liveBusy as isLiveBusy,
   liveShownOn,
   livePeerUnsavedReason,
+  refusalStillShown,
   liveToggleLine,
   peerPillState,
   syncSaveProblems,
@@ -182,6 +183,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const [selectedRaw, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [preview, setPreview] = useState<SyncPreviewRequest | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Live sync not turned on for a problem of Console B's address (B is A itself): said as an alert and
+  // under its field, while the address it was found in is still the one typed.
+  const [onRefusal, setOnRefusal] = useState<{ message: string; field: "host" | "port"; peerHost: string; peerOscPort: number } | null>(null);
   const [comparedAt, setComparedAt] = useState<number | null>(null);
   // The Live switch's sequence (see reduceLiveToggle): the state for the render, the ref for the loop that must not wait for one.
   const [liveState, setLiveState] = useState<LiveToggleState>(LIVE_IDLE);
@@ -447,6 +451,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       return;
     }
     setNotice(null);
+    setOnRefusal(null);
     // Never toward the saved Console B while another one is typed: turnOn checks it over the settings
     // it starts from, once the Save in flight (which may be the one saving it) has settled, and for an
     // ON queued behind an OFF as well.
@@ -531,8 +536,10 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     }
     const next = { ...base, enabled: true };
     const bad = syncProblems(next, consoleA);
-    if (bad.length > 0) {
-      setNotice(bad[0]?.message ?? "Fix the connection settings first.");
+    const firstBad = bad[0];
+    if (firstBad) {
+      if (firstBad.field === "host" || firstBad.field === "port") setOnRefusal({ message: firstBad.message, field: firstBad.field, peerHost: next.peerHost, peerOscPort: next.peerOscPort });
+      else setNotice(firstBad.message);
       return;
     }
     const answered = await persist(live, next, riskySyncChanges(base, next), {
@@ -596,7 +603,16 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   // A refusal naming Console B's fields: by label, and under each field (as the Config tab does).
   const saveRefusal = save.isError ? syncSaveProblems(save.error.message) : null;
   const liveRefusal = live.isError ? syncSaveProblems(live.error.message) : null;
-  const fieldErrors = { ...(liveRefusal?.byField ?? {}), ...(saveRefusal?.byField ?? {}) };
+  // Each kept while its field still holds the value refused (as the Config tab does).
+  const onRefusalShown = onRefusal && refusalStillShown({ [onRefusal.field]: onRefusal.message }, onRefusal, draft)[onRefusal.field] !== undefined ? onRefusal : null;
+  // A problem found here about the host (B is A itself, sync on) marks it too, as a bad port marks the port.
+  const hostProblem = problemList.find((p) => p.field === "host");
+  const fieldErrors = {
+    ...(hostProblem ? { host: hostProblem.message } : {}),
+    ...(onRefusalShown ? { [onRefusalShown.field]: onRefusalShown.message } : {}),
+    ...refusalStillShown(liveRefusal?.byField ?? {}, live.variables?.config, draft),
+    ...refusalStillShown(saveRefusal?.byField ?? {}, save.variables?.config, draft),
+  };
   const saveError = save.isError ? plainError(new Error(saveRefusal?.text ?? save.error.message)) : null;
   const liveError = live.isError ? plainError(new Error(liveRefusal?.text ?? live.error.message)) : null;
   const compareError = compare.isError ? plainError(compare.error) : null;
@@ -607,11 +623,13 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         detail: liveError.text,
         raw: liveError.raw,
       }
-    : saveError
-      ? { lead: "Not saved.", detail: saveError.text, raw: saveError.raw }
-      : compareError
-        ? { lead: "Compare failed.", detail: compareError.text, raw: compareError.raw }
-        : null;
+    : onRefusalShown
+      ? { lead: "Live sync was not turned on.", detail: onRefusalShown.message, raw: null }
+      : saveError
+        ? { lead: "Not saved.", detail: saveError.text, raw: saveError.raw }
+        : compareError
+          ? { lead: "Compare failed.", detail: compareError.text, raw: compareError.raw }
+          : null;
   const first = problemList[0];
   const compareLine =
     compareStrips !== null && comparedAt !== null
@@ -997,49 +1015,54 @@ function ConnectionCard({
           {paused.label} <span aria-hidden="true">· {paused.secs} s left</span>
         </p>
       )}
+      {/* Each field with its error right under it: on a phone the two stack, and an error belongs to its own. */}
       <div className="sync-grid">
-        <label className="sync-field" htmlFor={hostId}>
-          <span>Host or IP address</span>
-          <input
-            id={hostId}
-            data-sync-field="host"
-            value={draft.peerHost}
-            placeholder="192.168.1.51"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            inputMode="url"
-            aria-invalid={hostRefused ? true : undefined}
-            aria-describedby={hostRefused ? hostErrorId : undefined}
-            onChange={(event) => onChange({ ...draft, peerHost: event.target.value })}
-          />
-        </label>
-        <label className="sync-field sync-field--narrow" htmlFor={portId}>
-          <span>OSC port</span>
-          <input
-            id={portId}
-            data-sync-field="port"
-            inputMode="numeric"
-            value={shownPort}
-            aria-invalid={portBad || portRefused !== undefined}
-            aria-describedby={portBad || portRefused !== undefined ? portErrorId : undefined}
-            onChange={(event) => {
-              setPortText(event.target.value);
-              onChange({ ...draft, peerOscPort: parseWhole(event.target.value) });
-            }}
-          />
-        </label>
+        <div className="sync-grid__cell">
+          <label className="sync-field" htmlFor={hostId}>
+            <span>Host or IP address</span>
+            <input
+              id={hostId}
+              data-sync-field="host"
+              value={draft.peerHost}
+              placeholder="192.168.1.51"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              inputMode="url"
+              aria-invalid={hostRefused ? true : undefined}
+              aria-describedby={hostRefused ? hostErrorId : undefined}
+              onChange={(event) => onChange({ ...draft, peerHost: event.target.value })}
+            />
+          </label>
+          {hostRefused && (
+            <p id={hostErrorId} className="sync-field-error">
+              {hostRefused}
+            </p>
+          )}
+        </div>
+        <div className="sync-grid__cell sync-grid__cell--narrow">
+          <label className="sync-field sync-field--narrow" htmlFor={portId}>
+            <span>OSC port</span>
+            <input
+              id={portId}
+              data-sync-field="port"
+              inputMode="numeric"
+              value={shownPort}
+              aria-invalid={portBad || portRefused !== undefined}
+              aria-describedby={portBad || portRefused !== undefined ? portErrorId : undefined}
+              onChange={(event) => {
+                setPortText(event.target.value);
+                onChange({ ...draft, peerOscPort: parseWhole(event.target.value) });
+              }}
+            />
+          </label>
+          {(portBad || portRefused !== undefined) && (
+            <p id={portErrorId} className="sync-field-error">
+              {portBad ? "The OSC port must be a whole number between 1 and 65535." : portRefused}
+            </p>
+          )}
+        </div>
       </div>
-      {hostRefused && (
-        <p id={hostErrorId} className="sync-field-error">
-          {hostRefused}
-        </p>
-      )}
-      {(portBad || portRefused !== undefined) && (
-        <p id={portErrorId} className="sync-field-error">
-          {portBad ? "The OSC port must be a whole number between 1 and 65535." : portRefused}
-        </p>
-      )}
       <dl className="kv-list">
         <dt>Connection</dt>
         <dd>

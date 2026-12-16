@@ -560,8 +560,27 @@ export function peerPillState(peer: { state: "disabled" | "connecting" | "connec
  */
 export function livePeerUnsavedReason(draft: Pick<WingSyncConfig, "peerHost" | "peerOscPort">, saved: Pick<WingSyncConfig, "peerHost" | "peerOscPort">): string | null {
   if (draft.peerHost.trim() === saved.peerHost.trim() && draft.peerOscPort === saved.peerOscPort) return null;
-  const savedAt = saved.peerHost.trim() ? `${saved.peerHost.trim()}:${saved.peerOscPort}` : "none";
-  return `Save the new Console B address first: Live sync would start toward the saved one (${savedAt}).`;
+  if (!saved.peerHost.trim()) return "No Console B address is saved yet: save this one first (Live sync starts toward the saved address).";
+  return `Save the new Console B address first: Live sync would start toward the saved one (${saved.peerHost.trim()}:${saved.peerOscPort}).`;
+}
+
+/**
+ * A refusal's errors by field (syncSaveProblems' `byField`), kept only for the fields that still hold
+ * the value refused (`sent`: the settings the refused request carried), as the Config tab does: a
+ * field corrected loses its error, and gets it back when the value refused is typed again.
+ */
+export function refusalStillShown(
+  byField: Partial<Record<"host" | "port", string>>,
+  sent: object | undefined,
+  draft: Pick<WingSyncConfig, "peerHost" | "peerOscPort">,
+): Partial<Record<"host" | "port", string>> {
+  const shown: Partial<Record<"host" | "port", string>> = {};
+  // A request without the field (an OFF: `{ enabled: false }`) refused it as it is typed.
+  const host = sent && "peerHost" in sent && typeof sent.peerHost === "string" ? sent.peerHost : undefined;
+  const port = sent && "peerOscPort" in sent && typeof sent.peerOscPort === "number" ? sent.peerOscPort : undefined;
+  if (byField.host !== undefined && (host === undefined || host.trim() === draft.peerHost.trim())) shown.host = byField.host;
+  if (byField.port !== undefined && (port === undefined || Object.is(port, draft.peerOscPort))) shown.port = byField.port;
+  return shown;
 }
 
 export interface FriendlyError {
