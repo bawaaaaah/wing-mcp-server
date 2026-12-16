@@ -101,34 +101,31 @@ export function TokenGate({ children }: { children: ReactNode }): JSX.Element {
 
     takeHashToken(location, history);
 
-    const token = getToken();
-    if (!token) {
-      setState("unauthenticated");
-      return;
-    }
+    // Checked until the answer is for the token stored then: a token changed while it was checked
+    // (another tab, ignored while loading: gateOnTokenChange) is checked in turn, rather than its
+    // operator given the drafts on the strength of the old token's answer.
+    for (;;) {
+      const token = getToken();
+      if (!token) {
+        setState("unauthenticated");
+        return;
+      }
 
-    try {
-      await apiFetch("/api/auth/verify");
-      // The token changed while it was checked (another tab, ignored while loading: gateOnTokenChange):
-      // the answer is the old token's, so the new one is checked in turn, rather than its operator
-      // given the drafts on the strength of another's token.
-      if (getToken() !== token) {
-        await verify();
-        return;
+      try {
+        await apiFetch("/api/auth/verify");
+        if (getToken() !== token) continue;
+        // Before the page shows: drafts another operator left at this desk are dropped (draft-owner.ts).
+        draftsSignedInAs(getPrincipal());
+        setState("authenticated");
+      } catch (err) {
+        // Changed meanwhile: what failed was the old token's check (cleared: the form, above).
+        if (getToken() !== token) continue;
+        // apiFetch already clears the stored token on a real 401. A network error or a
+        // 5xx doesn't mean the token is invalid — don't force the user back through the
+        // login form for what might be a transient blip.
+        setState(err instanceof ApiError && err.status === 401 ? "unauthenticated" : "error");
       }
-      // Before the page shows: drafts another operator left at this desk are dropped (draft-owner.ts).
-      draftsSignedInAs(getPrincipal());
-      setState("authenticated");
-    } catch (err) {
-      // Changed meanwhile: what failed was the old token's check; the new one is checked in turn.
-      if (getToken() !== token && getToken() !== null) {
-        await verify();
-        return;
-      }
-      // apiFetch already clears the stored token on a real 401. A network error or a
-      // 5xx doesn't mean the token is invalid — don't force the user back through the
-      // login form for what might be a transient blip.
-      setState(err instanceof ApiError && err.status === 401 ? "unauthenticated" : "error");
+      return;
     }
   }
 
