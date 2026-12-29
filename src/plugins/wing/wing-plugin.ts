@@ -98,6 +98,11 @@ function patchedConfig(current: WingConfig | null, patch: WingConfigPatch): { co
   return { config: { ...base, ...fields }, patch: fields };
 }
 
+/** `config`'s fields by name, for one that is not known until run time (an edit's path). A fresh object: writing to it leaves `config` as it is. */
+function configFields(config: WingConfig): Record<string, unknown> {
+  return { ...config };
+}
+
 /**
  * A whole plugin config sent to setConfig(), laid over `current`, the config in force when its turn
  * in the queue comes: each top-level field the body sends as it was in `arrivedOver` (the config in
@@ -123,9 +128,9 @@ function bodyOverConfigInForce(body: unknown, arrivedOver: WingConfig | null, cu
     return body;
   }
   const fields: Record<string, unknown> = { ...(body as Record<string, unknown>) };
-  const sent = parsed as unknown as Record<string, unknown>;
-  const before = arrivedOver as unknown as Record<string, unknown>;
-  const now = current as unknown as Record<string, unknown>;
+  const sent = configFields(parsed);
+  const before = configFields(arrivedOver);
+  const now = configFields(current);
   for (const key of Object.keys(fields)) {
     if (isDeepStrictEqual(sent[key], before[key])) {
       if (Object.hasOwn(now, key)) {
@@ -363,7 +368,7 @@ function settingDefault(fields: Record<string, unknown>, key: string): unknown {
   const without = { ...fields };
   delete without[key];
   try {
-    return (parseWingConfig(without) as unknown as Record<string, unknown>)[key] ?? null;
+    return configFields(parseWingConfig(without))[key] ?? null;
   } catch {
     return null;
   }
@@ -714,7 +719,7 @@ function problemsBesideSchema(previous: WingConfig | null, config: unknown, issu
   if (!previous || !isPlainObject(config)) {
     return [];
   }
-  const saved: Record<string, unknown> = { ...previous };
+  const saved = configFields(previous);
   const refused: SettingPath[] = [];
   const isRefused = (path: readonly PropertyKey[]): boolean => refused.some(([key, sub]) => path[0] === key && (sub === undefined || path[1] === undefined || path[1] === sub));
   const refuse = (list: readonly z.core.$ZodIssue[]): void => {
@@ -1236,7 +1241,7 @@ export class WingPlugin implements McpPlugin {
       // it reads `current` only and builds fresh objects (targets hold the checked values).
       await this.applyConfig((current) => {
         const base = current ?? defaultWingConfigFromEnv();
-        const fields = { ...(base as unknown as Record<string, unknown>) };
+        const fields = configFields(base);
         const conflicts: ConfigConflict[] = [];
         edits.forEach((edit, i) => {
           if (edit.expect === undefined) {
@@ -1283,7 +1288,7 @@ export class WingPlugin implements McpPlugin {
         }
         // The settings as they will be saved (defaults filled in): what the gates compare. Every refusal
         // at once (parseConfigChange), before show mode's question: a bad host used to hide a port clash.
-        const parsed = parseConfigChange(current, fields, this.opts.httpListen ?? null) as unknown as Record<string, unknown>;
+        const parsed = configFields(parseConfigChange(current, fields, this.opts.httpListen ?? null));
         const patch = Object.fromEntries(targets.map(targetField).map((key) => [key, parsed[key]])) as Partial<WingConfig>;
         const clearance = clearConfigChange(
           { previous: base, patch },
