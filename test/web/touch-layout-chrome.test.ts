@@ -64,6 +64,8 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
         [["plugins"], [{ id: "wing", name: "Wing", health: { status: "DEGRADED", errorMessage: error } }]],
       ],
     });
+    // The other cards' reads all answered before the page goes: an answer after it has nowhere to be drawn.
+    await m.act(() => new Promise((resolve) => setTimeout(resolve, 600)));
     const hint = m.container.querySelectorAll("span").find((e) => e.textContent === error);
     const className = hint?.getAttribute("class") ?? "";
     await m.unmount();

@@ -979,7 +979,7 @@ describe("wing sync (fourth review): plugin config", () => {
           () => undefined,
           (err: unknown) => err,
         );
-        expect(String(refused)).to.match(/^WingValueError: scopes: /);
+        expect(String(refused)).to.match(/^WingConfigValueError: scopes: /);
         expect((await again.ctx.sync.status({ compare: false })).configIssue).to.match(/no longer valid/);
         expect(again.disk().sync).to.deep.equal(rawSync);
         await again.save(again.ctx, { enabled: false }); // the panic switch

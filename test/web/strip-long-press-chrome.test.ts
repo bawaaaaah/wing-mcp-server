@@ -90,7 +90,7 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     await wait(400);
     expect(await menu(), "still open").to.equal("Ch 3 actions");
     expect(await log(), "nothing picked under the finger").to.deep.equal([]);
-    expect(await page.evaluate<string>(`String(getSelection())`), "no text selected").to.equal("");
+    expect(await page.evaluate<string>("String(getSelection())"), "no text selected").to.equal("");
   });
 
   it("with the browser's contextmenu (Android): the same menu, once", async () => {
