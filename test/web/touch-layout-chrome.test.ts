@@ -78,6 +78,29 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     expect(await p.evaluate<number>(`(() => { const e = document.getElementById("hint"); return e.scrollHeight - e.clientHeight; })()`), "hidden").to.be.at.most(1);
   });
 
+  it("small buttons a finger must hit: All and None, a strip's ⋯, the strip colours are 44 px both ways", async () => {
+    const swatches = '<button class="color-picker__swatch"></button>'.repeat(18);
+    const strip = (className: string) =>
+      `<div class="mixer-strip ${className}"><span class="mixer-strip__index">1</span><span class="mixer-strip__identity">Vox</span><span class="mixer-strip__buttons"><button class="mixer-mute">Mute</button><button class="mixer-solo">Solo</button><button class="mixer-solo strip-menu-button">⋯</button></span><span class="slider-control"><input type="range"></span></div>`;
+    for (const width of [390, 820, 1180]) {
+      const p = await show(
+        width,
+        `<div class="bridge-tab"><div class="safe-chips__head"><h4 class="safe-chips__title">Channels</h4><button class="link-button">All</button><button class="link-button">None</button></div></div>
+         <div class="color-picker">${swatches}</div>${strip("")}${strip("mixer-strip--stage")}`,
+      );
+      const got = await p.evaluate<{ small: string[]; over: number; wide: number }>(`(() => {
+        const small = [...document.querySelectorAll(".link-button, .strip-menu-button, .color-picker__swatch")].map((e) => [e.className, e.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44).map(([c, r]) => c + " " + r.width + "x" + r.height);
+        const over = Math.max(...[...document.querySelectorAll(".mixer-strip")].map((row) => row.querySelector(".strip-menu-button").getBoundingClientRect().right - (${width} > 1024 ? row.querySelector(".slider-control").getBoundingClientRect().left : row.getBoundingClientRect().right)));
+        return { small, over, wide: document.documentElement.scrollWidth };
+      })()`);
+      expect(got.small, `at ${width} px`).to.deep.equal([]);
+      expect(got.over, `the ⋯ at ${width} px keeps to the buttons' room`).to.be.at.most(0);
+      expect(got.wide, "no sideways scroll").to.be.at.most(width);
+      await page?.close();
+      page = null;
+    }
+  });
+
   it("Passkeys on a portrait tablet: a failed Remove leaves each name on one line", async () => {
     const row = (error: string) =>
       `<tr><td class="passkeys-table__name"><span class="name">FOH iPad Pro</span></td><td><code>wing.example.local</code></td><td>29/12/2026 10:15:00</td><td>29/12/2026 10:15:00</td><td class="passkeys-table__action"><button type="button" class="copy-button">Remove</button><div class="passkeys-table__error">${error}</div></td></tr>`;

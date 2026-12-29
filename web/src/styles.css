@@ -934,7 +934,7 @@ textarea:focus-visible {
 
 .mixer-strip {
   display: grid;
-  grid-template-columns: 2rem 9.5rem 8.6rem 1fr 1fr;
+  grid-template-columns: 2rem 9.5rem var(--strip-buttons, 8.6rem) 1fr 1fr;
   align-items: center;
   gap: 0.75rem;
   padding: 0.4rem 0.6rem;
@@ -3307,7 +3307,7 @@ label.json-schema-form__field--checkbox {
 
 /* Bus / main / matrix / DCA rows have no pan: the fader takes the room instead of half of it. */
 .mixer-strip--stage {
-  grid-template-columns: 2rem 9.5rem 8.6rem minmax(0, 44rem);
+  grid-template-columns: 2rem 9.5rem var(--strip-buttons, 8.6rem) minmax(0, 44rem);
 }
 
 @media (max-width: 760px) {
@@ -6108,6 +6108,20 @@ html {
     align-content: center;
   }
 
+  /* "All" and "None" by a kind's title: short words, a finger's square around each. */
+  .safe-chips__head .link-button {
+    min-width: 44px;
+  }
+
+  /* A strip's "⋯", as wide as it is tall; the strip's buttons get the room it takes. */
+  .strip-menu-button {
+    min-width: 44px;
+  }
+
+  .mixer-strip {
+    --strip-buttons: 9.7rem;
+  }
+
   /* Colour dots of the context menu: a 24px hit area. */
   .context-menu__swatch-row {
     grid-template-columns: repeat(9, 1.6rem);
@@ -6125,6 +6139,14 @@ html {
 .context-menu__swatch,
 .auto-eq__file input {
   min-height: 0;
+}
+
+/* The strip's colours (Identity): full size under a finger, 18 of them wrapping. */
+@media (pointer: coarse) {
+  .color-picker__swatch {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 /* A port field and its Apply button stay together on one line. */
