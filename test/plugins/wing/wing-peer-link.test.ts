@@ -2,6 +2,8 @@
 // opened only when its endpoint changes, sync attached and let go, the heartbeat counted only while
 // sync watches the client it was read from.
 
+import type { ConsoleFailure } from "../../../shared/console-failure.js";
+import { WingOscTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { expect } from "chai";
 import { PeerConsoleLink, type PeerLinkBridge, type PeerLinkClient, type PeerLinkSync } from "../../../src/plugins/wing/wing-peer-link.js";
 import type { SyncPeerState } from "../../../src/plugins/wing/wing-sync.js";
@@ -30,13 +32,17 @@ class FakePeer implements PeerLinkClient {
 
 class FakeSync implements PeerLinkSync<FakePeer> {
   readonly events: string[] = [];
+  /** The failure code given with each state or heartbeat that has one. */
+  readonly codes: string[] = [];
   attach(side: "B", client: FakePeer | null, opts?: { subscribe?: boolean }): void {
     this.events.push(`attach ${side} ${client?.name ?? "none"}${opts?.subscribe ? " subscribe" : ""}`);
   }
-  setPeerState(state: SyncPeerState, error?: string): void {
+  setPeerState(state: SyncPeerState, error?: string, failure?: ConsoleFailure | null): void {
+    this.codes.push(...(failure ? [failure.code] : []));
     this.events.push(`state ${state}${error ? ` ${error}` : ""}`);
   }
-  noteHeartbeat(side: "B", ok: boolean, error?: string): void {
+  noteHeartbeat(side: "B", ok: boolean, error?: string, failure?: ConsoleFailure | null): void {
+    this.codes.push(...(failure ? [failure.code] : []));
     this.events.push(`heartbeat ${side} ${String(ok)}${error ? ` ${error}` : ""}`);
   }
 }
@@ -111,6 +117,20 @@ describe("PeerConsoleLink", () => {
     link.settleSync(false);
     expect(sync.events, "already let go: only disabled").to.deep.equal(["state disabled"]);
     await link.disconnect();
+  });
+
+  it("gives sync the failure's code with its words: a refused connect, then a heartbeat not answered", async () => {
+    const { link, sync } = linkOf(5);
+    const refused = Object.assign(new Error("connect ECONNREFUSED 10.0.0.2:2223"), { code: "ECONNREFUSED", syscall: "connect" });
+    const unanswered = async (): Promise<never> => {
+      throw new WingOscTimeoutError("timed out");
+    };
+    await quiet(() => link.follow("10.0.0.2:2223", () => new FakePeer("b1", refused, unanswered), true));
+    link.settleSync(true);
+    expect(sync.codes).to.deep.equal(["ECONNREFUSED"]);
+    await waitFor(() => sync.codes.length > 1);
+    await link.disconnect();
+    expect(sync.codes[1]).to.equal("osc_timeout");
   });
 
   it("closes the client when nothing wants it any more, and says sync is disabled", async () => {

@@ -1,4 +1,6 @@
+import type { ConsoleFailure } from "#shared/console-failure.js";
 import { TimerSet } from "../../core/timer-set.js";
+import { consoleFailureOf } from "./wing-error-status.js";
 import { errorMessage } from "./wing-errors.js";
 import type { SyncPeerState } from "./wing-sync.js";
 
@@ -12,8 +14,8 @@ export interface PeerLinkClient {
 /** What the link tells the sync engine (WingSyncEngine is one): which client it has for B, and how B is doing. */
 export interface PeerLinkSync<C> {
   attach(side: "B", client: C | null, opts?: { subscribe?: boolean }): void;
-  setPeerState(state: SyncPeerState, error?: string): void;
-  noteHeartbeat(side: "B", ok: boolean, error?: string): void;
+  setPeerState(state: SyncPeerState, error?: string, failure?: ConsoleFailure | null): void;
+  noteHeartbeat(side: "B", ok: boolean, error?: string, failure?: ConsoleFailure | null): void;
 }
 
 /** What the link tells the bridge (WingBridge is one): the client it reads console B through. */
@@ -45,7 +47,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
   /** Whether the sync engine is attached to `client` (sync on), not only the bridge. */
   private syncAttached = false;
   /** Why `client` failed to connect, null when it did. */
-  private connectError: string | null = null;
+  private connectError: { message: string; failure: ConsoleFailure | null } | null = null;
 
   constructor(private readonly options: PeerConsoleLinkOptions<C>) {}
 
@@ -91,7 +93,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
       this.connectError = null;
     } catch (err) {
       console.error("[wing-plugin] failed to connect the console B (sync peer) client:", err);
-      this.connectError = errorMessage(err);
+      this.connectError = { message: errorMessage(err), failure: consoleFailureOf(err) };
     }
     this.options.bridge.attachPeerClient(created);
     this.startHeartbeat(created);
@@ -115,7 +117,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
     if (this.connectError === null) {
       this.options.sync.setPeerState("connected");
     } else {
-      this.options.sync.setPeerState("error", this.connectError);
+      this.options.sync.setPeerState("error", this.connectError.message, this.connectError.failure);
     }
     this.options.sync.attach("B", peer, { subscribe: true });
   }
@@ -148,7 +150,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
         // requests (one per strip at most), so a full one means B is not keeping up.
         (err: unknown) => {
           if (forSync()) {
-            this.options.sync.noteHeartbeat("B", false, errorMessage(err));
+            this.options.sync.noteHeartbeat("B", false, errorMessage(err), consoleFailureOf(err));
           }
         },
       );

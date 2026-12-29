@@ -3,6 +3,7 @@
 
 import { expect } from "chai";
 import { EventEmitter } from "node:events";
+import { WingOscTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { parseStoredWingConfig, WingConfigSchema, WingSyncConfigSchema, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
 import {
   edgesFor,
@@ -482,6 +483,36 @@ describe("wing sync: regressions", () => {
     const report = await engine.initialSync();
     expect(report.strips[0]?.changed).to.deep.equal([{ key: "eq.1g", current: 3.01, next: 3 }]);
     expect(B.state.get("/ch/1/eq/1g")).to.equal(3);
+    engine.stop();
+  });
+
+  it("a console that cannot be asked: its code beside the words, in the strip's row, the report and lastError", async () => {
+    const { engine, A, B } = setup({ strips: [{ kind: "ch", a: 1 }] }, { "/ch/1/eq/1g": 1 }, { "/ch/1/eq/1g": 2 });
+    const words = "WING OSC request timed out after 1000ms";
+    const failure = { code: "osc_timeout" };
+    const refuse = async (): Promise<never> => {
+      throw new WingOscTimeoutError(words);
+    };
+    const dump = B.dump.bind(B);
+    B.dump = refuse;
+    const row = (await engine.status({ compare: true })).strips[0];
+    expect(row).to.deep.include({ error: words, failure });
+    expect((await engine.initialSync()).strips[0]).to.deep.include({ status: "ERROR", error: words, failure });
+    expect((await engine.status()).lastError).to.deep.include({ failure });
+    B.dump = dump;
+    // A live write.
+    B.failures.push(new WingOscTimeoutError(words), new WingOscTimeoutError(words), new WingOscTimeoutError(words));
+    engine.resetCounters();
+    A.operator("/ch/1/eq/1g", 3);
+    await wait(50);
+    expect((await engine.status()).lastError).to.deep.include({ message: `/ch/1: ${words}`, failure });
+    // Any other error has no code.
+    engine.resetCounters();
+    B.dump = async () => {
+      throw new Error("a bug");
+    };
+    expect((await engine.initialSync()).strips[0]).to.include({ error: "a bug" }).and.not.have.property("failure");
+    expect((await engine.status()).lastError).to.not.have.property("failure");
     engine.stop();
   });
 

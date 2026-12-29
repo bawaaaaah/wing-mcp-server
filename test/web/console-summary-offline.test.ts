@@ -25,7 +25,7 @@ describe("Overview console cards while the console does not answer", function ()
 
   it("offline: scene, player and recorder say unknown, not 'No show loaded' / 'Not recording'", async () => {
     const { ConsoleSummary } = await loadDashboard<{ ConsoleSummary: unknown }>("components/ConsoleSummary.js");
-    mounted = await mountPage(ConsoleSummary, {}, { answer: () => ({ status: 502, body: { error: "WING OSC request timed out after 1000ms" } }) });
+    mounted = await mountPage(ConsoleSummary, {}, { answer: () => ({ status: 502, body: { error: "WING OSC request timed out after 1000ms", code: "osc_timeout" } }) });
     await settle(mounted, 600);
     const unknown = "Unknown (console not answering)";
     expect(hints(mounted)).to.deep.equal([unknown, unknown, unknown]);
@@ -60,7 +60,7 @@ describe("Overview console cards while the console does not answer", function ()
     const { ConsoleSummary } = await loadDashboard<{ ConsoleSummary: unknown }>("components/ConsoleSummary.js");
     let hang = false;
     const m = await mountPage(ConsoleSummary, {}, {
-      answer: () => (hang ? new Promise(() => undefined) : { status: 502, body: { error: "WING OSC request timed out after 1000ms" } }),
+      answer: () => (hang ? new Promise(() => undefined) : { status: 502, body: { error: "WING OSC request timed out after 1000ms", code: "osc_timeout" } }),
     });
     mounted = m;
     await settle(m, 600);

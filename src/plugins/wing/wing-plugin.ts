@@ -777,6 +777,7 @@ function patchRefusal(err: unknown): unknown {
   return new ConfigPatchError(answer.message, answer.status, {
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),
     ...(answer.code === undefined ? {} : { code: answer.code }),
+    ...(answer.host === undefined ? {} : { host: answer.host }),
     ...(answer.errors === undefined ? {} : { errors: answer.errors }),
   });
 }

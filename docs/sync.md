@@ -413,14 +413,18 @@ not chase each other.
 
 ### Status fields
 
+Where an error is that a console could not be asked, a `failure` says why as a code, beside the words:
+`{ code: "osc_timeout" }` (no answer in the OSC client's own time) or a socket error's code (`ECONNREFUSED`,
+`EHOSTUNREACH`...), with the `host` not found for `ENOTFOUND` and `EAI_AGAIN`.
+
 `GET /api/plugins/wing/sync` / `wing_sync_status` return, besides the settings and counters:
 `needsResync`, `peer.needsResync` and `resyncReason` (above), `configIssue` (string or null, sticky, see
 Validation), `offNotSaved` (string or null: why a panic OFF in force could not be saved, the last
 failure, the server's own tries included, see [Show mode](#show-mode); null once a save succeeds), `configWarning` (string or null: a saved `peerHost` that is not a well-formed hostname or IPv4 address, or is IPv6; a remark, nothing is repaired or turned off), `pausedKeys` (`[{ strip: "ch 1", key: "eq.1g", until: ISO time }]`), `lastError`
-(`{ at, message, edge?, strip?, repeated? }`, cleared by a counter reset), `counters` (`changesSeen`,
+(`{ at, message, failure?, edge?, strip?, repeated? }`, cleared by a counter reset), `counters` (`changesSeen`,
 `writes`, `keysWritten`, `echoesIgnored`, `skippedMatching`, `dropped`, `conflicts`, `errors`), `peer`
-(`host`, `port`, `state`, `lastActivityAt`, `error`, `needsResync`), `consoleAttached` / `peerAttached`,
-`strips` (one entry per synced strip, with `inSync` / `outOfSync` / `differing` after a compare), and `consoles`, what sync
+(`host`, `port`, `state`, `lastActivityAt`, `error`, `failure`, `needsResync`), `consoleAttached` / `peerAttached`,
+`strips` (one entry per synced strip, with `inSync` / `outOfSync` / `differing` after a compare, or `error` and `failure?`), and `consoles`, what sync
 has seen each console do with its writes (learned again when it is attached): `{ A: { pushesBack,
 silent, lastEchoLagMs, lastEchoBeforeAck }, B: { ... } }`. `pushesBack`: seen to push our writes
 back; `silent`: seen to leave one unanswered; `lastEchoLagMs`: how long after its acknowledgement the

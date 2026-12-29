@@ -1,3 +1,4 @@
+import { failureInBody } from "../../../shared/console-failure.js";
 import { clearToken, getToken } from "../auth/token-store.js";
 import { ApiError, errorCode, errorMessage, errorReasons, readableError } from "./api-error.js";
 import { liveConnection, LiveRequestError, type LiveResponse } from "./liveSocket.js";
@@ -70,7 +71,7 @@ function failure(status: number, body: unknown, fallback = ""): ApiError {
     clearToken();
   }
   const message = errorMessage(body) || fallback;
-  return new ApiError(message ? readableError(message) : `Request failed with status ${status}`, status, errorReasons(body), errorCode(body), body ?? null);
+  return new ApiError(message ? readableError(message, failureInBody(body)) : `Request failed with status ${status}`, status, errorReasons(body), errorCode(body), body ?? null);
 }
 
 function handleResponse<T>(status: number, body: unknown): T {

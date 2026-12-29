@@ -349,7 +349,7 @@ one reading of the error for both), the body being
 | 409 | A conflict: a setting changed since it was read (`PATCH .../config`). | `code: "config_conflict"`, `conflicts` |
 | 413 | Too large: a body over the limit, a config that would grow past what a save takes. | |
 | 422 | The request is well-formed but a value is refused (out of range, not a host, an unknown profile, console B the same as console A, a listen port another listener or a console on this machine holds...), every issue named in one answer. | `errors: {field, message}[]` (a config's settings refused; `error` lists them too) |
-| 502 | The console could not be reached (a socket error towards it included), or did not answer in time. | |
+| 502 | The console could not be reached (a socket error towards it included), or did not answer in time. | `code`: `osc_timeout`, or the socket error's (`ECONNREFUSED`, ...; `ENOTFOUND` and `EAI_AGAIN` with the `host` not found). None for the other cases |
 | 503 | The plugin is stopping (every route, `PUT .../sync/config` included). | |
 | 500 | The server's own failure (a file it could not write, a bug, any other error): always the same message, `Internal error: the server could not complete the request (see the server's log).`, the error itself in the server's log. A plugin's config save that throws an error the plugin does not map (no `configRefusal`, or one that returns nothing) is a 500 too. | `code` when the route names the case (`sync_off_not_saved`) |
 

@@ -2,6 +2,7 @@
 // not answered yet the connection line said "Console B attached" (the pill "Connecting…"), and once
 // it was in error the bar still said "Saved." under a red "Error" pill.
 
+import type { ConsoleFailure } from "../../shared/console-failure.js";
 import { expect } from "chai";
 import { mountPage, type FakeElement } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
@@ -10,7 +11,7 @@ import { WingSyncEngine } from "../../src/plugins/wing/wing-sync.js";
 
 type Component = (props: never) => unknown;
 type Page = Awaited<ReturnType<typeof mountPage>>;
-type Peer = { state: "disabled" | "connecting" | "connected" | "error"; lastActivityAt: string | null; error: string | null };
+type Peer = { state: "disabled" | "connecting" | "connected" | "error"; lastActivityAt: string | null; error: string | null; failure?: ConsoleFailure | null };
 
 const hostField = (p: Page): FakeElement => p.container.querySelectorAll("input").find((e) => e.getAttribute("data-sync-field") === "host") as FakeElement;
 const barText = (p: Page): string => p.container.querySelectorAll("section").find((e) => e.getAttribute("aria-label") === "Sync actions")?.textContent ?? "";
@@ -72,5 +73,12 @@ describe("Sync tab (mounted): Console B's state in the connection line and the b
     const bar = barText(p);
     expect(bar).to.include("Saved.");
     expect(bar).to.include("Console B is not answering: did not answer (timed out)");
+  });
+
+  it("console B in error with a failure code: said in the tab's words, in the bar and the status", async () => {
+    const p = await mount({ state: "error", lastActivityAt: null, error: "in other words", failure: { code: "ENOTFOUND", host: "wing-b.local" } });
+    expect(barText(p)).to.include("The address wing-b.local cannot be found. Check the host name.");
+    const values = p.container.querySelectorAll("dd").map((e) => e.textContent);
+    expect(values.filter((text) => text.startsWith("The address wing-b.local cannot be found. Check the host name."))).to.have.length(1);
   });
 });

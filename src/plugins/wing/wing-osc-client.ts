@@ -5,7 +5,7 @@ import type { OscArgument, OscMessage, OscRemoteInfo, UDPPort } from "osc";
 import { discoverWingConsoles, type WingDiscoveryResult } from "./wing-discovery.js";
 import { createDropReporter, createPortDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { isAudiblePath, isAudibleWrite, type WingJournalEntry, type WingWriteJournal } from "./wing-write-journal.js";
-import { errorMessage, WingError, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError, WingUnavailableError } from "./wing-errors.js";
+import { errorMessage, WingError, WingQueueOverflowError, WingQueueWaitTimeoutError, WingOscTimeoutError, WingUnavailableError } from "./wing-errors.js";
 import {
   assertBulkSetKey,
   assertStringFits,
@@ -344,7 +344,7 @@ export class WingOscClient extends EventEmitter {
           return;
         }
         settled = true;
-        reject(new WingUnavailableError(`Failed to open WING OSC UDP port: ${err.message}`));
+        reject(new WingUnavailableError(`Failed to open WING OSC UDP port: ${err.message}`, { cause: err }));
       };
 
       port.once("ready", onReady);
@@ -615,7 +615,7 @@ export class WingOscClient extends EventEmitter {
     } catch (err) {
       // The socket refused it at once (closed under us: ERR_SOCKET_DGRAM_NOT_RUNNING; EINVAL, EPERM...):
       // the console cannot be reached through it, as a route says (502), never a server failure (500).
-      throw err instanceof WingError ? err : new WingUnavailableError(`WING OSC send failed: ${errorMessage(err)}`);
+      throw err instanceof WingError ? err : new WingUnavailableError(`WING OSC send failed: ${errorMessage(err)}`, { cause: err });
     }
   }
 
@@ -691,14 +691,14 @@ export class WingOscClient extends EventEmitter {
     head.timer = setTimeout(() => {
       // Only a timeout can leave a reply in flight: a `send()` failure below never put anything on
       // the wire, and close() tears the socket down entirely.
-      this.failHead(new WingTimeoutError(`WING OSC request timed out after ${this.requestTimeoutMs}ms`), {
+      this.failHead(new WingOscTimeoutError(`WING OSC request timed out after ${this.requestTimeoutMs}ms`), {
         replyMayStillArrive: true,
       });
     }, this.requestTimeoutMs);
     try {
       head.send();
     } catch (err) {
-      this.failHead(err instanceof WingError ? err : new WingUnavailableError(`WING OSC send failed: ${errorMessage(err)}`));
+      this.failHead(err instanceof WingError ? err : new WingUnavailableError(`WING OSC send failed: ${errorMessage(err)}`, { cause: err }));
     }
   }
 

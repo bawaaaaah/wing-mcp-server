@@ -6,6 +6,7 @@
  */
 
 import type { z } from "zod";
+import { OSC_TIMEOUT } from "#shared/console-failure.js";
 import type { FieldProblem } from "#shared/field-problem.js";
 
 /** An error's message, or the thrown value as text when it is not an Error. */
@@ -29,8 +30,8 @@ export function shownReasons(reasons: readonly string[], max = 5): string {
 }
 
 export class WingError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = new.target.name;
   }
 
@@ -51,6 +52,11 @@ export class WingPluginStoppingError extends WingUnavailableError {}
 
 /** A request to the console did not receive a matching reply in time. */
 export class WingTimeoutError extends WingError {}
+
+/** A request sent to the console and not answered within the OSC client's own time. */
+export class WingOscTimeoutError extends WingTimeoutError {
+  override readonly code = OSC_TIMEOUT;
+}
 
 /** A request that waited too long in the client's queue and was dropped without ever being sent. */
 export class WingQueueWaitTimeoutError extends WingTimeoutError {}

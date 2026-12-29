@@ -3,6 +3,7 @@
 // are written out here and parsed by zod on the server (WingSyncConfigSchema, wing-config.ts):
 // test/web/sync-contract.types.ts checks both agree.
 
+import type { ConsoleFailure } from "./console-failure.js";
 import type { ConsoleId } from "./console-id.js";
 
 export type SyncScope =
@@ -53,11 +54,15 @@ export interface WingSyncStripStatus {
   /** With `compare`: the differing keys (dump names). */
   differing?: string[];
   error?: string;
+  /** `error` as a code, when a console could not be asked. */
+  failure?: ConsoleFailure;
 }
 
 export interface WingSyncLastError {
   at: string;
   message: string;
+  /** `message` as a code, when a console could not be asked. */
+  failure?: ConsoleFailure;
   edge?: SyncEdge;
   /** "ch 1": the strip by its index on A (`stripLabel`), whichever console the write went to. */
   strip?: string;
@@ -99,6 +104,8 @@ export interface WingSyncStatus {
     state: SyncPeerState;
     lastActivityAt: string | null;
     error: string | null;
+    /** `error` as a code, when it is that console B could not be asked. */
+    failure: ConsoleFailure | null;
     /**
      * Console B may differ from what sync carried: it came back after an error, or a write to it
      * failed or was dropped. Cleared like `needsResync`.
@@ -204,6 +211,8 @@ export interface WingSyncStripReport {
   /** "OK", "DRY RUN", "SKIPPED", "ERROR", or the console's own error ack. */
   status: string;
   error?: string;
+  /** `error` as a code, when a console could not be asked. */
+  failure?: ConsoleFailure;
 }
 
 export interface WingSyncReport {

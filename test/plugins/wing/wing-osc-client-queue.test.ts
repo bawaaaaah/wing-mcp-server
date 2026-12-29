@@ -68,6 +68,9 @@ describe("WingOscClient queue-wait deadline (nothing ever answers)", () => {
     expect(headResult.ok).to.equal(false);
     expect(headResult.error).to.be.instanceOf(WingTimeoutError);
     expect((headResult.error as Error).message).to.include("timed out after");
+    // Only a request that was sent says so by its code: the queued one never reached the console.
+    expect((headResult.error as WingTimeoutError).code).to.equal("osc_timeout");
+    expect((queuedResult.error as WingTimeoutError).code).to.equal(undefined);
   });
 
   it("does not apply the queue deadline to a request that goes straight to the head", async () => {

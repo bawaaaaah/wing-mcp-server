@@ -1,6 +1,7 @@
 // The dashboard API's error and what it reads of an error body, apart from the transport (client.ts,
 // which needs a browser) so that Node tests can load them.
 
+import { failureInBody, OSC_TIMEOUT, type ConsoleFailure } from "../../../shared/console-failure.js";
 import { bodyField, errorProblems, type FieldProblem } from "../../../shared/field-problem.js";
 
 export { errorProblems, type FieldProblem };
@@ -41,11 +42,15 @@ export class ApiError extends Error {
 
 /**
  * A server error as it reads to someone at the desk: without the exception's class name the route
- * stringified ("WingTimeoutError: …"), and an OSC timeout said plainly.
+ * stringified ("WingTimeoutError: …"), and an OSC timeout (`failure`: what its body says) said plainly.
  */
-export function readableError(message: string): string {
-  const text = message.replace(/^(?:Wing\w*Error|Error):\s*/, "");
-  return /OSC request timed out/i.test(text) ? "The console did not answer in time." : text;
+export function readableError(message: string, failure: ConsoleFailure | null): string {
+  return failure?.code === OSC_TIMEOUT ? "The console did not answer in time." : message.replace(/^(?:Wing\w*Error|Error):\s*/, "");
+}
+
+/** Why the console could not be asked, when that is what `error` is; null for any other error. */
+export function failureOf(error: unknown): ConsoleFailure | null {
+  return error instanceof ApiError ? failureInBody(error.body) : null;
 }
 
 /** The `error` a route answered with, when its body carries one. */

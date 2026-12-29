@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { isDeepStrictEqual } from "node:util";
+import type { ConsoleFailure } from "#shared/console-failure.js";
 import type {
   SyncEdge,
   SyncPeerState,
@@ -32,6 +33,7 @@ import {
 } from "./wing-config.js";
 import { errorMessage, exhaustive, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
 import { consoleAddress } from "./wing-console-address.js";
+import { consoleFailureOf } from "./wing-error-status.js";
 import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
 import { parseDumpNumber } from "./wing-value-codec.js";
 
@@ -147,6 +149,17 @@ export interface ResolvedStripSync {
   edges: SyncEdge[];
   /** Where the strip's settings came from: its own entry, `syncAll`, or nowhere (not synced). */
   origin: "strip" | "syncAll" | "none";
+}
+
+/** What a status or a report adds to an error's words when a console could not be asked: nothing for any other error. */
+function failureField(err: unknown): { failure?: ConsoleFailure } {
+  const failure = consoleFailureOf(err);
+  return failure ? { failure } : {};
+}
+
+/** An error as a status or a report tells it. */
+function toldError(err: unknown): { error: string; failure?: ConsoleFailure } {
+  return { error: errorMessage(err), ...failureField(err) };
 }
 
 const other = (side: SyncSide): SyncSide => (side === "A" ? "B" : "A");
@@ -866,6 +879,8 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private suppressedErrors = 0;
   private peerState: SyncPeerState = "disabled";
   private peerError: string | null = null;
+  /** `peerError` as a code (see consoleFailureOf). */
+  private peerFailure: ConsoleFailure | null = null;
   /** See WingSyncStatus.resyncReason. */
   private resyncReason: WingSyncResyncReason | null = null;
   /** Bumped by every reason to resync: a check that started before one came up does not clear the flag. */
@@ -1018,12 +1033,13 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * Reported in `status()`; the plugin owns console B's connection. B answering again after an
    * error may have missed pushes both ways: see `markDesynced`.
    */
-  setPeerState(state: SyncPeerState, error?: string): void {
+  setPeerState(state: SyncPeerState, error?: string, failure: ConsoleFailure | null = null): void {
     if (this.peerState === "error" && state === "connected") {
       this.markDesynced("B");
     }
     this.peerState = state;
     this.peerError = error ?? null;
+    this.peerFailure = failure;
   }
 
   /**
@@ -1033,7 +1049,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * row: a single miss is most often a busy console, and would make the resync flag flap. For console
    * B this also drives the peer state.
    */
-  noteHeartbeat(side: SyncSide, ok: boolean, error?: string): void {
+  noteHeartbeat(side: SyncSide, ok: boolean, error?: string, failure: ConsoleFailure | null = null): void {
     const state = this.sides[side];
     if (!ok) {
       state.heartbeatFailures++;
@@ -1043,7 +1059,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       if (state.heartbeatFailures >= SYNC_HEARTBEAT_FAILURES_FOR_DOWN) {
         state.down = true;
         if (side === "B") {
-          this.setPeerState("error", error ?? "console B does not answer");
+          this.setPeerState("error", error ?? "console B does not answer", failure);
         }
       }
       return;
@@ -1481,7 +1497,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
             comparedClean = false;
           }
         } catch (err) {
-          row.error = errorMessage(err);
+          Object.assign(row, toldError(err));
           comparedClean = false;
         }
       }
@@ -1509,6 +1525,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         state: this.peerState,
         lastActivityAt: lastActivity === null ? null : new Date(lastActivity).toISOString(),
         error: this.peerError,
+        failure: this.peerFailure,
         needsResync: this.sides.B.needsResync,
       },
       needsResync: this.sides.A.needsResync || this.sides.B.needsResync,
@@ -1701,7 +1718,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     strip: ResolvedStripSync,
     edge: SyncEdge,
     dryRun: boolean,
-  ): Promise<Pick<WingSyncStripReport, "changed" | "status" | "error">> {
+  ): Promise<Pick<WingSyncStripReport, "changed" | "status" | "error" | "failure">> {
     const generation = this.generation;
     const source: SyncSide = edge === "A->B" ? "A" : "B";
     const target = other(source);
@@ -1739,8 +1756,8 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         if (gone) {
           return { changed: [], status: "ERROR", error: gone };
         }
-        this.recordError({ message: `initial sync ${dstBase}: ${errorMessage(err)}`, edge, strip: label });
-        return { changed: [], status: "ERROR", error: errorMessage(err) };
+        this.recordError({ message: `initial sync ${dstBase}: ${errorMessage(err)}`, ...failureField(err), edge, strip: label });
+        return { changed: [], status: "ERROR", ...toldError(err) };
       }
       const goneAfterDump = replaced();
       if (goneAfterDump) {
@@ -1754,6 +1771,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       }
       let status = "OK";
       let error: string | undefined;
+      let failure: { failure?: ConsoleFailure } = {};
       const done: KeyDiff[] = [];
       const byKey = new Map(changed.map((c) => [c.key, c]));
       for (const chunk of orderedChunks(Object.fromEntries(changed.map((c) => [c.key, c.next])))) {
@@ -1809,7 +1827,8 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
           this.flagResync(target, "write-failed");
           status = "ERROR";
           error = errorMessage(err);
-          this.recordError({ message: `initial sync ${dstBase}: ${error}`, edge, strip: label });
+          failure = failureField(err);
+          this.recordError({ message: `initial sync ${dstBase}: ${error}`, ...failure, edge, strip: label });
           break;
         }
         const goneAtAck = replaced();
@@ -1837,7 +1856,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         const assignments = Object.fromEntries(done.map((c) => [c.key, c.next]));
         this.emitGuarded("write", { edge, base: dstBase, assignments });
       }
-      return { changed: done, status, ...(error !== undefined ? { error } : {}) };
+      return { changed: done, status, ...(error !== undefined ? { error } : {}), ...failure };
     } finally {
       await this.release(holdIds, epoch);
     }
@@ -2192,7 +2211,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
             this.uncertainWrite(target, remembered);
           }
           this.flagResync(target, "write-failed");
-          this.recordError({ message: `${entry.base}: ${errorMessage(err)}`, edge: entry.edge, strip: label });
+          this.recordError({ message: `${entry.base}: ${errorMessage(err)}`, ...failureField(err), edge: entry.edge, strip: label });
         }
       }
     } finally {

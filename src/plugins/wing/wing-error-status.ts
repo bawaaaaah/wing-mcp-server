@@ -4,28 +4,9 @@
 // 500 on a config save.
 
 import { z } from "zod";
+import { consoleFailure, isNetworkErrorCode, type ConsoleFailure } from "#shared/console-failure.js";
 import { INTERNAL_ERROR_MESSAGE } from "../../core/http-errors.js";
 import { errorMessage, formatZodIssues, WingConfigValueError, WingConfirmRequiredError, zodIssueProblem, type FieldProblem, WingError, WingPluginStoppingError, WingRequestError, WingShowModeGateError, WingValueError } from "./wing-errors.js";
-
-/**
- * The socket errors that mean the console (or the network to it) could not be reached: Node's own
- * system errors (they carry a `syscall`), never a file's (EACCES, ENOENT: the server's failure).
- */
-const NETWORK_ERROR_CODES = new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ECONNABORTED",
-  "EHOSTUNREACH",
-  "EHOSTDOWN",
-  "ENETUNREACH",
-  "ENETDOWN",
-  "ETIMEDOUT",
-  "EPIPE",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EADDRNOTAVAIL",
-  "EAFNOSUPPORT",
-]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
@@ -78,7 +59,20 @@ export function isNetworkError(err: unknown): err is Error {
     return false;
   }
   const all = errorAndCauses(err);
-  return all.some((e) => typeof e.syscall === "string") && all.some((e) => typeof e.code === "string" && NETWORK_ERROR_CODES.has(e.code));
+  return all.some((e) => typeof e.syscall === "string") && all.some((e) => isNetworkErrorCode(e.code));
+}
+
+/**
+ * Why the console could not be asked, as a code: a socket error towards it (its errno code, and the
+ * name not found), itself or as the cause of a WingError, or a request it did not answer in time
+ * (WingOscTimeoutError). Null for any other error.
+ */
+export function consoleFailureOf(err: unknown): ConsoleFailure | null {
+  if (err instanceof WingError) {
+    return consoleFailure(err.code) ?? consoleFailureOf(err.cause);
+  }
+  const cause = isNetworkError(err) ? errorAndCauses(err).find((e) => isNetworkErrorCode(e.code)) : undefined;
+  return cause ? consoleFailure(cause.code, cause.hostname) : null;
 }
 
 /** What an error is answered with: its status, the body's message and what it adds; `internal`: the server's own failure (log it, show INTERNAL_ERROR_MESSAGE). */
@@ -87,8 +81,10 @@ export interface ErrorStatus {
   message: string;
   /** Show mode's reasons (403 with a confirm to send). */
   reasons?: readonly string[];
-  /** WingError.code, when the error names its case. */
+  /** WingError.code when the error names its case, or a socket error's own (consoleFailureOf). */
   code?: string;
+  /** With a name that no resolver answers (`code` ENOTFOUND, EAI_AGAIN): that name. */
+  host?: string | null;
   /** A 422's settings refused, each with why (a ZodError's issues, a WingConfigValueError's problems); `message` lists them too. */
   errors?: readonly FieldProblem[];
   internal: boolean;
@@ -121,7 +117,7 @@ export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatu
     return { status: 500, message: `This server could not open its own socket (check its interface and port settings): ${err.message}`, internal: false };
   }
   if (isNetworkError(err)) {
-    return { status: 502, message: err.message, internal: false };
+    return { status: 502, message: err.message, ...consoleFailureOf(err), internal: false };
   }
   if (!(err instanceof WingError)) {
     return { status: 500, message: INTERNAL_ERROR_MESSAGE, internal: true };
@@ -130,7 +126,7 @@ export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatu
   return {
     status,
     message: errorMessage(err),
-    ...(err.code === undefined ? {} : { code: err.code }),
+    ...(err.code === undefined ? consoleFailureOf(err) : { code: err.code }),
     ...(err instanceof WingConfigValueError ? { errors: err.problems } : {}),
     internal: false,
   };

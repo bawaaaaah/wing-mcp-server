@@ -1,3 +1,4 @@
+import type { ConsoleFailure } from "../../../shared/console-failure.js";
 import { consoleHost, sameConsoleHost } from "../../../shared/console-host.js";
 import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart } from "../api/api-error.js";
 import type {
@@ -681,26 +682,36 @@ export interface FriendlyError {
   raw: string | null;
 }
 
-/** Network and DNS failures in plain words; anything else is the humanised server message. */
-export function friendlyError(message: string): FriendlyError {
+const CONSOLE_UNREACHABLE = "The console cannot be reached on the network.";
+
+/** The failures the tab has words for; the others (a connection reset) are said by the server's. */
+const FAILURE_TEXT: Readonly<Partial<Record<ConsoleFailure["code"], string>>> = {
+  ECONNREFUSED: "The console refused the connection. Check the address and port.",
+  ETIMEDOUT: CONSOLE_UNREACHABLE,
+  EHOSTUNREACH: CONSOLE_UNREACHABLE,
+  ENETUNREACH: CONSOLE_UNREACHABLE,
+  // Not the delay: that is one try's, of the many made while the tab said "Connecting…" for some 15 s.
+  osc_timeout: "The console did not answer: check that it is on, and its address and OSC port.",
+};
+
+function failureText(failure: ConsoleFailure): string | null {
+  return "host" in failure
+    ? `The address${failure.host === null ? "" : ` ${failure.host}`} cannot be found. Check the host name.`
+    : (FAILURE_TEXT[failure.code] ?? null);
+}
+
+/**
+ * A server message in plain words: `failure` when the server says by a code that a console could not be
+ * asked, the browser's own words for a server out of reach, else the message humanised.
+ */
+export function friendlyError(message: string, failure: ConsoleFailure | null = null): FriendlyError {
   const raw = message.trim();
+  const text = failure && failureText(failure);
+  if (text) {
+    return { text, raw };
+  }
   if (/^(?:failed to fetch|load failed|networkerror when attempting to fetch resource\.?)$/i.test(raw)) {
     return { text: "The dashboard cannot reach the server. Check the network.", raw };
-  }
-  const dns = /getaddrinfo\s+(?:ENOTFOUND|EAI_AGAIN)\s+(\S+)/.exec(raw);
-  if (dns) {
-    return { text: `The address ${dns[1]} cannot be found. Check the host name.`, raw };
-  }
-  if (/ECONNREFUSED/.test(raw)) {
-    return { text: "The console refused the connection. Check the address and port.", raw };
-  }
-  if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(raw)) {
-    return { text: "The console cannot be reached on the network.", raw };
-  }
-  // "WING OSC request timed out after 1000ms": the client's words, not the operator's.
-  // Not its delay either: that is one try's, of the many made while the tab said "Connecting…" for some 15 s.
-  if (/request timed out after \d+\s*ms/i.test(raw)) {
-    return { text: "The console did not answer: check that it is on, and its address and OSC port.", raw };
   }
   // "WingTimeoutError: console B did not answer…": the class name is the developer's, not the operator's.
   return { text: humaniseSyncText(raw.replace(/^(?:[A-Za-z]+\.)?[A-Z][A-Za-z]*(?:Error|Exception):\s+/, "")).replace(/\bconsole ([AB])\b/g, "Console $1"), raw: null };
@@ -721,8 +732,8 @@ export function stripLastErrorPrefix(message: string): string {
 }
 
 /** {@link stripLastErrorPrefix}, then in plain words. */
-export function lastErrorMessage(message: string): string {
-  return friendlyError(stripLastErrorPrefix(message)).text;
+export function lastErrorMessage(message: string, failure: ConsoleFailure | null = null): string {
+  return friendlyError(stripLastErrorPrefix(message), failure).text;
 }
 
 export type SyncBadgeTone = "ok" | "warn" | "error" | "idle";

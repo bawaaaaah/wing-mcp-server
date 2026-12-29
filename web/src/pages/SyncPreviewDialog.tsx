@@ -6,6 +6,7 @@ import {
   type WingSyncReport,
   type WingSyncStripReport,
 } from "../api/queries.js";
+import { failureOf } from "../api/api-error.js";
 import { differPhrase, formatDiffValue, friendlyError, humaniseSyncText, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
@@ -195,16 +196,16 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
         <div ref={reportRef} className="sync-dialog__report" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
           {reading && <p>Reading both consoles…</p>}
           {preview.isError && (
-            <p className="error" title={friendlyError(preview.error.message).raw ?? undefined}>
-              {friendlyError(preview.error.message).text}{" "}
+            <p className="error" title={friendlyError(preview.error.message, failureOf(preview.error)).raw ?? undefined}>
+              {friendlyError(preview.error.message, failureOf(preview.error)).text}{" "}
               <button type="button" onClick={() => runPreview({ dryRun: true, edge: edge === "default" ? undefined : edge, strips: request.strips })}>
                 Retry preview
               </button>
             </p>
           )}
           {apply.isError && (
-            <p ref={failureRef} tabIndex={-1} className="error" role="alert" title={friendlyError(apply.error.message).raw ?? undefined}>
-              Apply failed: {friendlyError(apply.error.message).text} Some values may already be written on the target console(s): retry, or close and run Compare.
+            <p ref={failureRef} tabIndex={-1} className="error" role="alert" title={friendlyError(apply.error.message, failureOf(apply.error)).raw ?? undefined}>
+              Apply failed: {friendlyError(apply.error.message, failureOf(apply.error)).text} Some values may already be written on the target console(s): retry, or close and run Compare.
             </p>
           )}
           {applying && <p>Applying…</p>}
@@ -273,7 +274,7 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
                   {strip.error ? "error" : strip.changed.length === 0 ? "identical" : applied ? `${strip.changed.length} written` : differPhrase(strip.changed.length)}
                 </span>
               </summary>
-              {strip.error && <p className="error">{friendlyError(strip.error).text}</p>}
+              {strip.error && <p className="error">{friendlyError(strip.error, strip.failure).text}</p>}
               {strip.changed.length > 0 && (
                 <table className="sync-diff__table">
                   <thead>

@@ -100,7 +100,7 @@ export async function respond(res: Response, run: () => Promise<unknown>, status
  * default (the console could not be reached or did not answer in time); PUT /sync/config passes 500,
  * its other failures being the server's. A 500 says a generic message, the error going to the log.
  * The error's `code` rides along when it has one (WingError.code: PUT /sync/config's OFF in force but
- * not saved).
+ * not saved; a ConsoleFailure's: the console out of reach, or not answering in time).
  */
 export function sendRouteError(res: Response, err: unknown, otherStatus: 500 | 502 = 502): void {
   const answer = statusOf(err, otherStatus);
@@ -111,6 +111,7 @@ export function sendRouteError(res: Response, err: unknown, otherStatus: 500 | 5
     error: answer.message,
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),
     ...(answer.code === undefined ? {} : { code: answer.code }),
+    ...(answer.host === undefined ? {} : { host: answer.host }),
     ...(answer.errors === undefined ? {} : { errors: answer.errors }),
   });
 }

@@ -1,3 +1,4 @@
+import type { ConsoleFailure } from "../../shared/console-failure.js";
 import { expect } from "chai";
 import type { WingSyncConfig, WingSyncStripStatus } from "../../shared/sync-dto.js";
 import {
@@ -302,9 +303,26 @@ describe("Sync tab model", () => {
   it("maps network errors to plain words and keeps the raw text", () => {
     expect(friendlyError("Failed to fetch")).to.deep.include({ raw: "Failed to fetch" });
     expect(friendlyError("Failed to fetch").text).to.match(/cannot reach the server/);
-    const dns = friendlyError("getaddrinfo ENOTFOUND wing-b.local");
-    expect(dns.text).to.match(/wing-b\.local.*cannot be found/);
-    expect(dns.raw).to.equal("getaddrinfo ENOTFOUND wing-b.local");
+    // A console that could not be asked: by the failure's code, whatever the words.
+    const unreachable = "The console cannot be reached on the network.";
+    const said: [ConsoleFailure, string][] = [
+      [{ code: "ENOTFOUND", host: "wing-b.local" }, "The address wing-b.local cannot be found. Check the host name."],
+      [{ code: "EAI_AGAIN", host: null }, "The address cannot be found. Check the host name."],
+      [{ code: "ECONNREFUSED" }, "The console refused the connection. Check the address and port."],
+      [{ code: "ETIMEDOUT" }, unreachable],
+      [{ code: "EHOSTUNREACH" }, unreachable],
+      [{ code: "ENETUNREACH" }, unreachable],
+      [{ code: "osc_timeout" }, "The console did not answer: check that it is on, and its address and OSC port."],
+      // No words of the tab's own: the server's.
+      [{ code: "ECONNRESET" }, "in other words"],
+    ];
+    for (const [failure, text] of said) {
+      expect(friendlyError("in other words", failure).text, failure.code).to.equal(text);
+      expect(lastErrorMessage("Last sync error at 12:00:01: in other words", failure), failure.code).to.equal(text);
+    }
+    expect(friendlyError("read ECONNRESET", { code: "ECONNREFUSED" }).raw).to.equal("read ECONNRESET");
+    // Without a code the words are not guessed at.
+    expect(friendlyError("connect ECONNREFUSED 10.0.0.2:2223").text).to.equal("connect ECONNREFUSED 10.0.0.2:2223");
     expect(friendlyError("Bulk-set timed out A->B")).to.deep.equal({ text: "Bulk-set timed out A → B", raw: null });
   });
 
@@ -386,7 +404,7 @@ describe("sync status additions", () => {
       consoleAttached: true,
       peerAttached: true,
       consoles: { A: { ...echo, down: aDown }, B: { ...echo, down: bDown } },
-      peer: { host: "10.0.0.2", port: 2223, state, lastActivityAt: null, error: null, needsResync: false },
+      peer: { host: "10.0.0.2", port: 2223, state, lastActivityAt: null, error: null, failure: null, needsResync: false },
     });
     expect(consoleLinkText(status(false, false), "A")).to.equal("attached");
     expect(consoleLinkText(status(true, false), "A")).to.equal("not answering");

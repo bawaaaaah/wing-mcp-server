@@ -89,7 +89,7 @@ describe("Dashboard routes: one status per kind of error", () => {
 
   it("502 for a socket error towards the console; a file's system error stays the server's 500", () => {
     const refused = Object.assign(new Error("connect ECONNREFUSED 10.0.0.2:2223"), { code: "ECONNREFUSED", syscall: "connect" });
-    expect(answered(refused)).to.deep.equal({ status: 502, body: { error: "connect ECONNREFUSED 10.0.0.2:2223" } });
+    expect(answered(refused)).to.deep.equal({ status: 502, body: { error: "connect ECONNREFUSED 10.0.0.2:2223", code: "ECONNREFUSED" } });
     const original = console.error;
     console.error = () => {};
     try {

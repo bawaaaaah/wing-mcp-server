@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type JSX, type SetStateAction } from "react";
-import { ApiError } from "../api/api-error.js";
+import type { ConsoleFailure } from "../../../shared/console-failure.js";
+import { ApiError, failureOf } from "../api/api-error.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
 import {
   useCachedWingSync,
@@ -151,7 +152,7 @@ function showRefusedField(field: "host" | "port"): void {
 
 /** An error as text for people: network failures in plain words, the raw message kept for a tooltip. */
 function plainError(error: Error | null | undefined): { text: string; raw: string | null } {
-  return friendlyError(error?.message ?? "");
+  return friendlyError(error?.message ?? "", failureOf(error));
 }
 
 /** The unsaved edits of the Sync settings, and the server's settings they started from. */
@@ -689,8 +690,8 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     ...saveRefusal?.byField,
   };
   // Every value refused corrected: nothing left to say, the bar says what is wrong or unsaved now.
-  const saveError = saveRefusal?.text != null ? plainError(new Error(saveRefusal.text)) : null;
-  const liveError = liveRefusal?.text != null ? plainError(new Error(liveRefusal.text)) : null;
+  const saveError = saveRefusal?.text != null ? friendlyError(saveRefusal.text, failureOf(save.error)) : null;
+  const liveError = liveRefusal?.text != null ? friendlyError(liveRefusal.text, failureOf(live.error)) : null;
   const compareError = compare.isError ? plainError(compare.error) : null;
   // A short sentence first; the detail (often a long server message) follows in smaller type. It wraps, never cut.
   const alert = liveError
@@ -721,7 +722,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   // What the line says, in order of what matters: a queued OFF, a message, why the buttons are dead, then the compare.
   // The reason wins over an old compare: its result no longer describes what the buttons would act on.
   // Console B in error: said with any notice ("Saved." alone read as all well under a red pill).
-  const peerDown = stale ? null : peerErrorLine(status.peer, status.peer.error ? plainError(new Error(status.peer.error)).text : null);
+  const peerDown = stale ? null : peerErrorLine(status.peer, status.peer.error ? friendlyError(status.peer.error, status.peer.failure).text : null);
   const lineText =
     problems.length > 0
       ? null
@@ -1034,8 +1035,8 @@ function Switch({
 }
 
 /** An error in plain words; the raw message (a DNS or fetch failure) stays on screen as a quiet detail line and in the tooltip. */
-function ErrorText({ message }: { message: string }): JSX.Element {
-  const { text, raw } = friendlyError(message);
+function ErrorText({ message, failure }: { message: string; failure?: ConsoleFailure | null }): JSX.Element {
+  const { text, raw } = friendlyError(message, failure);
   return (
     <span className="error sync-error-text" title={raw ?? undefined}>
       {text}
@@ -1179,7 +1180,7 @@ function ConnectionCard({
         <dt>Last activity</dt>
         <dd>{formatClock(peer.lastActivityAt)}</dd>
         <dt>Connection error</dt>
-        <dd>{peer.error ? <ErrorText message={peer.error} /> : "none"}</dd>
+        <dd>{peer.error ? <ErrorText message={peer.error} failure={peer.failure} /> : "none"}</dd>
         <dt>Last sync error</dt>
         <dd>
           {!lastError && status.lastError ? (
@@ -1193,10 +1194,10 @@ function ConnectionCard({
               </span>{" "}
               {resolvedAt !== null ? (
                 <span className="sync-resolved">
-                  {lastErrorMessage(lastError.message)} <strong>(resolved by your save at {formatClock(resolvedAt)})</strong>
+                  {lastErrorMessage(lastError.message, lastError.failure)} <strong>(resolved by your save at {formatClock(resolvedAt)})</strong>
                 </span>
               ) : (
-                <ErrorText message={stripLastErrorPrefix(lastError.message)} />
+                <ErrorText message={stripLastErrorPrefix(lastError.message)} failure={lastError.failure} />
               )}
               {repeatedSuffix(lastError.repeated) && (
                 <>
@@ -1671,7 +1672,7 @@ function StripRow({
           </select>
         </label>
         {!customScopes && <span className="sync-row__inherit">{defaultScopes.map((s) => SCOPE_LABEL[s]).join(", ") || "none"}</span>}
-        {status?.error && <ErrorText message={status.error} />}
+        {status?.error && <ErrorText message={status.error} failure={status.failure} />}
       </div>
 
       {customScopes && (
@@ -1720,7 +1721,7 @@ function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]
             {shown.map(({ key, failed: isFailed, s }) =>
               isFailed ? (
                 <li key={key} className="error">
-                  <strong>{stripLabel(s.kind, s.a)}</strong>: could not be read ({friendlyError(s.error ?? "").text})
+                  <strong>{stripLabel(s.kind, s.a)}</strong>: could not be read ({friendlyError(s.error ?? "", s.failure).text})
                 </li>
               ) : (
                 <li key={key}>

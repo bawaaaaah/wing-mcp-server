@@ -3,14 +3,15 @@
 // failures as the console out of reach, and GET /scenes answering a server bug as one.
 
 import { expect } from "chai";
+import { failureInBody, type ConsoleFailure } from "../../../shared/console-failure.js";
 import express from "express";
 import type { Server } from "node:http";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { INTERNAL_ERROR_MESSAGE } from "../../../src/core/http-errors.js";
 import { ConfigPatchError } from "../../../src/core/plugin.js";
 import { listenFailure } from "../../../src/plugins/wing/wing-bridge.js";
-import { errnoCode, isNetworkError, statusOf } from "../../../src/plugins/wing/wing-error-status.js";
-import { WingTimeoutError, WingUnavailableError } from "../../../src/plugins/wing/wing-errors.js";
+import { consoleFailureOf, errnoCode, isNetworkError, statusOf } from "../../../src/plugins/wing/wing-error-status.js";
+import { WingOscTimeoutError, WingTimeoutError, WingUnavailableError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { registerScenesPresetsRoutes } from "../../../src/plugins/wing/http-routes/scenes-presets.js";
@@ -32,6 +33,40 @@ describe("statusOf: one scale for routes and config saves", () => {
     expect(errnoCode(new Error("plain"))).to.equal(null);
     // A file's error (no syscall anywhere) stays the server's own.
     expect(isNetworkError(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))).to.equal(false);
+  });
+
+  it("consoleFailureOf: a code for each way a console cannot be asked, none for the rest; statusOf answers with it", () => {
+    const dns = Object.assign(new Error("getaddrinfo ENOTFOUND wing-b.local"), { code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "wing-b.local" });
+    const refused = Object.assign(new Error("connect ECONNREFUSED 10.0.0.2:2222"), { code: "ECONNREFUSED", syscall: "connect" });
+    const coded: [Error, ConsoleFailure][] = [
+      [dns, { code: "ENOTFOUND", host: "wing-b.local" }],
+      [refused, { code: "ECONNREFUSED" }],
+      [dualStackFailure(), { code: "EAFNOSUPPORT" }],
+      [new AggregateError([refused], "all failed"), { code: "ECONNREFUSED" }],
+      [new WingUnavailableError("WING OSC send failed: getaddrinfo ENOTFOUND wing-b.local", { cause: dns }), { code: "ENOTFOUND", host: "wing-b.local" }],
+      [new WingOscTimeoutError("WING OSC request timed out after 1000ms"), { code: "osc_timeout" }],
+    ];
+    for (const [err, failure] of coded) {
+      expect(consoleFailureOf(err), err.message).to.deep.equal(failure);
+      const { status, message, internal, ...said } = statusOf(err);
+      expect({ status, message, internal }, err.message).to.deep.equal({ status: 502, message: err.message, internal: false });
+      expect(said, err.message).to.deep.equal(failure);
+      // What a client reads back from the body is the failure itself.
+      expect(failureInBody({ error: message, ...said }), err.message).to.deep.equal(failure);
+    }
+    const others = [
+      new WingTimeoutError("console B did not answer the bulk-set"),
+      new Error("connect ECONNREFUSED, in words only"),
+      Object.assign(new Error("bind EADDRNOTAVAIL"), { code: "EADDRNOTAVAIL", syscall: "bind" }),
+      "ECONNREFUSED",
+      null,
+    ];
+    for (const err of others) {
+      expect(consoleFailureOf(err), String(err)).to.equal(null);
+    }
+    for (const body of [{ error: "x" }, { error: "x", code: "sync_off_not_saved" }, null, "osc_timeout"]) {
+      expect(failureInBody(body), JSON.stringify(body)).to.equal(null);
+    }
   });
 
   // Review of 4345fe8: EADDRNOTAVAIL / EAFNOSUPPORT on a bind (an interface that is not this
@@ -151,10 +186,10 @@ describe("GET /scenes: a failure answered for what it is", () => {
 
   it("the console out of reach: 502 with its own words", async () => {
     fail = () => {
-      throw new WingTimeoutError("WING OSC request timed out after 1000ms");
+      throw new WingOscTimeoutError("WING OSC request timed out after 1000ms");
     };
     const res = await fetch(`${base}/scenes`);
     expect(res.status).to.equal(502);
-    expect(((await res.json()) as { error: string }).error).to.equal("WING OSC request timed out after 1000ms");
+    expect(await res.json()).to.deep.equal({ error: "WING OSC request timed out after 1000ms", code: "osc_timeout" });
   });
 });

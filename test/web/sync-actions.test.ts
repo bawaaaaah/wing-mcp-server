@@ -314,6 +314,13 @@ describe("Sync tab actions: what the ON and a failed OFF say", () => {
       globalThis.fetch = async () => answer({ error: "disk full" });
       const other = await client.apiFetch("/test-only").then(() => null, (err: unknown) => err);
       expect((other as ApiError).code).to.equal(null);
+      // An OSC timeout is told by its code, not by its words.
+      const answered = async (body: unknown): Promise<string> => {
+        globalThis.fetch = async () => answer(body);
+        return client.apiFetch("/test-only").then(() => "no error", (err: Error) => err.message);
+      };
+      expect(await answered({ error: "in other words", code: "osc_timeout" })).to.equal("The console did not answer in time.");
+      expect(await answered({ error: "WingTimeoutError: console B did not answer" })).to.equal("console B did not answer");
     } finally {
       globalThis.fetch = realFetch;
     }

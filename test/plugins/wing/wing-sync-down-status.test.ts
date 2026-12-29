@@ -21,4 +21,17 @@ describe("sync status: a console taken as down", () => {
       expect((await engine.status()).consoles[side].down).to.equal(false);
     });
   }
+
+  it("says why as a code too (peer.failure), gone with the error", async () => {
+    const engine = new WingSyncEngine();
+    expect((await engine.status()).peer).to.include({ error: null, failure: null });
+    engine.setPeerState("error", "connect ECONNREFUSED 10.0.0.2:2223", { code: "ECONNREFUSED" });
+    expect((await engine.status()).peer).to.deep.include({ error: "connect ECONNREFUSED 10.0.0.2:2223", failure: { code: "ECONNREFUSED" } });
+    engine.setPeerState("connected");
+    expect((await engine.status()).peer).to.include({ error: null, failure: null });
+    for (let i = 0; i < SYNC_HEARTBEAT_FAILURES_FOR_DOWN; i++) {
+      engine.noteHeartbeat("B", false, "timed out", { code: "osc_timeout" });
+    }
+    expect((await engine.status()).peer).to.deep.include({ state: "error", error: "timed out", failure: { code: "osc_timeout" } });
+  });
 });
