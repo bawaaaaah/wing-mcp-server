@@ -63,8 +63,9 @@ const load = async () => (await import(pathToFileURL(script).href)) as DevServer
 
 describe("npm run dev", () => {
   it("sets NODE_ENV through a node wrapper, not a shell prefix; no concurrently (it killed the tree on top of Ctrl+C)", () => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string>; devDependencies: Record<string, string> };
     expect(pkg.scripts.dev).to.equal("node scripts/dev.mjs");
+    expect(pkg.devDependencies, "unused since").to.not.have.property("concurrently");
     expect(fs.readFileSync(path.join(root, "scripts", "dev.mjs"), "utf8")).to.include("dev-server.mjs");
     expect(pkg.scripts.dev).to.not.match(/\b[A-Z_]+=\S/);
   });
