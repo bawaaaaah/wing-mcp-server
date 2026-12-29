@@ -2,6 +2,7 @@
 // consoles are, how its devices are routed. What the running bridge (wing-bridge.ts), its listeners
 // and the changes made to it (wing-bridge-ops.ts) all read.
 
+import { matchProfile, type ClientIdentity } from "./wing-bridge-identity.js";
 import { bridgeHttpPortClash, type BridgeConsole, type BridgeProfile, type BridgeSafes, type HttpListen, type WingConfig } from "./wing-config.js";
 import { consoleHost } from "./wing-console-address.js";
 import { parseRoutingView, type BridgeRoutingView } from "./wing-show-mode.js";
@@ -126,4 +127,9 @@ export function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
     peerHost: consoleHost(s.peerHost ?? ""),
     peerOscPort: s.peerOscPort ?? 2223,
   };
+}
+
+/** The console `identity` reaches under `view` (the console it would be refused on counts as that one). */
+export function consoleUnder(view: BridgeRoutingView, identity: ClientIdentity): BridgeConsole {
+  return matchProfile(view.profiles, identity)?.console ?? view.defaultConsole;
 }
