@@ -3,7 +3,7 @@
 
 import { expect } from "chai";
 import { defaultSyncConfig } from "../../src/plugins/wing/wing-config.js";
-import type { WingSyncConfig } from "../../web/src/api/sync-types.js";
+import type { WingSyncConfig } from "../../shared/sync-dto.js";
 import { syncDraftPending } from "../../web/src/pages/sync-actions.js";
 import { UNSAVED_MARK, WING_TABS, wingTabsShown } from "../../web/src/pages/wing-tabs.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";

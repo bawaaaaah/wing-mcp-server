@@ -4,8 +4,11 @@
     "outDir": "dist",
     "rootDir": "src",
     "noEmit": false,
-    "declaration": true
+    "declaration": true,
+    // Built first (shared/tsconfig.json): read as declarations here, so src/ stays the only root
+    // and dist/index.js where it is.
+    "paths": { "#shared/*.js": ["./dist/shared/*.d.ts"] }
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "web", "test", "scripts"]
+  "exclude": ["node_modules", "dist", "web", "shared", "test", "scripts"]
 }

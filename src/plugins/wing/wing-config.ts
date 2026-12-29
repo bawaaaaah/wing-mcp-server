@@ -3,7 +3,8 @@ import os from "node:os";
 import { z } from "zod";
 import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
 import type { KeyedChannelScope } from "./wing-channel-copy.js";
-import { normalizePeerHost, resolverSpelling } from "./wing-console-address.js";
+import { canonicalHost, isLoopbackHost, normalizePeerHost, resolverSpelling, sameConsoleHost } from "#shared/console-host.js";
+import { CONSOLE_IDS, type ConsoleId } from "#shared/console-id.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import { formatZodIssues } from "./wing-errors.js";
 
@@ -88,9 +89,7 @@ export function emptyBridgeSafes(): BridgeSafes {
  * Which console a bridged device is served by: "A" is the top-level `host`, "B" the second console
  * of the Sync settings (`sync.peerHost`). See docs/bridge.md, "Two consoles".
  */
-/** The two consoles: "A" (this server's, the top-level `host`) and "B" (the Sync settings' peer). */
-export const CONSOLE_IDS = ["A", "B"] as const;
-export type ConsoleId = (typeof CONSOLE_IDS)[number];
+export { CONSOLE_IDS, type ConsoleId };
 export const BRIDGE_CONSOLES = CONSOLE_IDS;
 
 /** Why a device routed to a console without an address is refused (console B: no sync peer host). */
@@ -302,26 +301,6 @@ export const WingSyncConfigSchema = WingSyncConfigObject.superRefine((sync, ctx)
 });
 export type WingSyncConfig = z.infer<typeof WingSyncConfigSchema>;
 
-/**
- * Stands for 127.0.0.1 and its aliases (localhost, ::1) and the unspecified addresses (0.0.0.0, ::),
- * which reach the same sockets; not a possible hostname (it has a space). Another address of 127/8
- * (127.0.0.2) is kept as it is by canonicalHost, but isThisMachine takes it as this machine, and the
- * console comparisons go by isThisMachine (see syncPeerHostClash).
- */
-const LOOPBACK = "<this machine>";
-
-/**
- * resolverSpelling's reading of a host (normalised like peerHost, lower-cased, no trailing dot, one
- * IPv6 and one IPv4 spelling) with every spelling of this machine (LOCAL_HOSTS, "0:0:0:0:0:0:0:1" and
- * "localhost.localdomain" included) as one. The wider of the two layers (wing-console-address.ts): a
- * clash check fails closed, so it merges what may resolve alike; a key (consoleAddress, trimmed and
- * lower-cased only) does not, since a different spelling may reach another socket.
- */
-function canonicalHost(host: string): string {
-  const name = resolverSpelling(host);
-  return LOCAL_HOSTS.has(name) || name.endsWith(".localhost") ? LOOPBACK : name;
-}
-
 /** What "this machine" is besides loopback: its interface addresses and host name. */
 export interface MachineIdentity {
   addresses(): readonly string[];
@@ -371,16 +350,16 @@ function machineNames(): Set<string> {
 }
 
 /**
- * `host` reaches this machine: canonicalHost's LOOPBACK (localhost, *.localhost, ::1, the unspecified
- * addresses...), any address of 127/8 (each octet 0..255), one of this machine's interface addresses,
- * or its host name (as the OS gives it, see machineNames). By name only, never resolved: a name that merely resolves to this
- * machine (an /etc/hosts alias, a DNS record) is not recognised.
+ * `host` reaches this machine: isLoopbackHost (localhost, *.localhost, ::1, the unspecified addresses,
+ * any address of 127/8), one of this machine's interface addresses, or its host name (as the OS gives
+ * it, see machineNames). By name only, never resolved: a name that merely resolves to this machine (an
+ * /etc/hosts alias, a DNS record) is not recognised.
  */
 function isThisMachine(host: string): boolean {
-  const name = canonicalHost(host);
-  if (name === LOOPBACK || (net.isIPv4(name) && name.startsWith("127."))) {
+  if (isLoopbackHost(host)) {
     return true;
   }
+  const name = canonicalHost(host);
   return name !== "" && machineNames().has(name);
 }
 
@@ -406,12 +385,7 @@ export function syncPeerHostClash(
   if (!sync || !(sync.enabled || inUse)) {
     return null;
   }
-  const peer = canonicalHost(sync.peerHost);
-  if (!peer || sync.peerOscPort !== oscPort) {
-    return null;
-  }
-  const sameHost = peer === canonicalHost(host) || (isThisMachine(sync.peerHost) && isThisMachine(host));
-  if (!sameHost) {
+  if (sync.peerOscPort !== oscPort || !sameConsoleHost(sync.peerHost, host, isThisMachine)) {
     return null;
   }
   return "The second console's host and OSC port (peerHost, peerOscPort) must differ from this server's console (host, oscPort).";
@@ -475,19 +449,6 @@ export function defaultSyncConfig(): WingSyncConfig {
 export function syncTurnedOff(config: WingConfig): WingSyncConfig {
   return { ...(config.sync ?? defaultSyncConfig()), enabled: false };
 }
-
-const LOCAL_HOSTS = new Set([
-  "localhost",
-  "localhost.localdomain",
-  "localhost6",
-  "localhost6.localdomain6",
-  "ip6-localhost",
-  "ip6-loopback",
-  "127.0.0.1",
-  "::1",
-  "0.0.0.0",
-  "::",
-]);
 
 export const WingConfigSchema = z
   .object({

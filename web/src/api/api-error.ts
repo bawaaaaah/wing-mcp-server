@@ -1,11 +1,9 @@
 // The dashboard API's error and what it reads of an error body, apart from the transport (client.ts,
 // which needs a browser) so that Node tests can load them.
 
-/** One setting a 422 refuses, as the server lists it (`errors`): its dotted path ("host", "sync.peerHost") and why. */
-export interface FieldProblem {
-  readonly field: string;
-  readonly message: string;
-}
+import { bodyField, errorProblems, type FieldProblem } from "../../../shared/field-problem.js";
+
+export { errorProblems, type FieldProblem };
 
 /** One thing a refusal says: the setting it names (null: none), and the words about it. */
 export interface RefusalPart {
@@ -52,32 +50,20 @@ export function readableError(message: string): string {
 
 /** The `error` a route answered with, when its body carries one. */
 export function errorMessage(body: unknown): string {
-  return body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : "";
+  const error = bodyField(body, "error");
+  return typeof error === "string" ? error : "";
 }
 
 /** The `reasons` strings of an error body; null when it carries no such list (show mode's 403 always does). */
 export function errorReasons(body: unknown): string[] | null {
-  const reasons = body && typeof body === "object" ? (body as { reasons?: unknown }).reasons : undefined;
+  const reasons = bodyField(body, "reasons");
   return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : null;
 }
 
 /** The `code` of an error body, when it carries one as a string; null otherwise. */
 export function errorCode(body: unknown): string | null {
-  const code = body && typeof body === "object" ? (body as { code?: unknown }).code : undefined;
+  const code = bodyField(body, "code");
   return typeof code === "string" ? code : null;
-}
-
-/** The `errors` of an error body (a 422's settings refused), null when it carries no such list. */
-export function errorProblems(body: unknown): FieldProblem[] | null {
-  const errors = body && typeof body === "object" ? (body as { errors?: unknown }).errors : undefined;
-  if (!Array.isArray(errors)) {
-    return null;
-  }
-  const problems = errors.filter((e: unknown): e is FieldProblem => {
-    const { field, message } = (e ?? {}) as { field?: unknown; message?: unknown };
-    return typeof field === "string" && typeof message === "string";
-  });
-  return problems.length > 0 ? problems : null;
 }
 
 /** A part of a message that names a setting ("oscPort: ...", "sync.peerHost: ..."). */

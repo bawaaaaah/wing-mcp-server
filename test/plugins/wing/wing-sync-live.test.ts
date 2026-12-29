@@ -20,7 +20,7 @@ import {
   WingSyncEngine,
   type WingSyncEndpoint,
   type WingSyncEngineOptions,
-  type WingSyncError,
+  type WingSyncLastError,
   type WingSyncSubscription,
 } from "../../../src/plugins/wing/wing-sync.js";
 import { syncChangesNeedingConfirm } from "../../../src/plugins/wing/wing-show-mode.js";
@@ -173,8 +173,8 @@ function setup(patch: Record<string, unknown> = {}, opts: WingSyncEngineOptions 
   const B = new SerialConsole();
   engine.attach("A", A, { subscribe: true });
   engine.attach("B", B, { subscribe: true });
-  const errors: WingSyncError[] = [];
-  engine.on("sync-error", (e: WingSyncError) => errors.push(e));
+  const errors: WingSyncLastError[] = [];
+  engine.on("sync-error", (e: WingSyncLastError) => errors.push(e));
   return { engine, A, B, errors, advance: (ms: number) => void (t += ms) };
 }
 

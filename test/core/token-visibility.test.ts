@@ -101,7 +101,8 @@ describe("auth token visibility", () => {
         process.execPath,
         ["--import", tsxLoader, cliPath, "--print-token", "--config", path.join(dir, "config.json")],
         // cwd outside the repo, so cli.ts never auto-loads a developer's ./.env.
-        { cwd: dir, env: { PATH: process.env.PATH ?? "", ...env } },
+        // tsx then needs telling where the tsconfig.json is (its `paths`: "#shared/*").
+        { cwd: dir, env: { PATH: process.env.PATH ?? "", TSX_TSCONFIG_PATH: path.join(repoRoot, "tsconfig.json"), ...env } },
       );
       return stdout;
     }

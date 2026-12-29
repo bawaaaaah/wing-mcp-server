@@ -6,6 +6,7 @@
  */
 
 import type { z } from "zod";
+import type { FieldProblem } from "#shared/field-problem.js";
 
 /** An error's message, or the thrown value as text when it is not an Error. */
 export function errorMessage(err: unknown): string {
@@ -57,11 +58,7 @@ export class WingQueueWaitTimeoutError extends WingTimeoutError {}
 /** A value failed local validation (range, enum membership, type) before send. */
 export class WingValueError extends WingError {}
 
-/** A setting refused: its path ("host", "sync.peerHost") and why. */
-export interface FieldProblem {
-  readonly field: string;
-  readonly message: string;
-}
+export type { FieldProblem };
 
 /** "field: message", as formatZodIssues spells an issue (a message naming its field already is kept). */
 export function fieldProblemText(problem: FieldProblem): string {

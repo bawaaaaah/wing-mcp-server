@@ -1,5 +1,20 @@
 import { EventEmitter } from "node:events";
 import { isDeepStrictEqual } from "node:util";
+import type {
+  SyncEdge,
+  SyncPeerState,
+  SyncSide,
+  SyncStripDirection,
+  WingSyncConsoleEcho,
+  WingSyncCounters,
+  WingSyncLastError,
+  WingSyncPausedKey,
+  WingSyncReport,
+  WingSyncResyncReason,
+  WingSyncStatus,
+  WingSyncStripReport,
+  WingSyncStripStatus,
+} from "#shared/sync-dto.js";
 import {
   chunkBySection,
   diffTransfer,
@@ -10,8 +25,6 @@ import {
 import {
   SYNC_STRIP_COUNTS,
   SYNC_STRIP_KINDS,
-  type ConsoleId,
-  type SyncDirection,
   type SyncScope,
   type SyncStripKind,
   type WingSyncConfig,
@@ -99,9 +112,22 @@ import { parseDumpNumber } from "./wing-value-codec.js";
  * write to a key is in flight, no write to that key is skipped.
  */
 
-export type SyncSide = ConsoleId;
-export type SyncEdge = "A->B" | "B->A";
-export type SyncStripDirection = SyncDirection | "off";
+// What the engine reports is the payload the dashboard reads: one declaration, in shared/.
+export type {
+  SyncEdge,
+  SyncPeerState,
+  SyncSide,
+  SyncStripDirection,
+  WingSyncConsoleEcho,
+  WingSyncCounters,
+  WingSyncLastError,
+  WingSyncPausedKey,
+  WingSyncReport,
+  WingSyncResyncReason,
+  WingSyncStatus,
+  WingSyncStripReport,
+  WingSyncStripStatus,
+};
 
 export interface SyncStripRef {
   kind: SyncStripKind;
@@ -423,59 +449,6 @@ export interface WingSyncEndpoint {
   getLastActivityAt?(): number | null;
 }
 
-export type SyncPeerState = "disabled" | "connecting" | "connected" | "error";
-
-export interface WingSyncCounters {
-  /** Pushes seen on a synced strip under a synced scope. */
-  changesSeen: number;
-  /** Bulk-sets sent by live sync. */
-  writes: number;
-  /** Keys written by live sync. */
-  keysWritten: number;
-  /** Pushes recognised as the echo of our own write, or as the console's own way of storing it (a reaction). */
-  echoesIgnored: number;
-  /** Keys not written because the other console already held that value. */
-  skippedMatching: number;
-  /** Keys dropped because the other console was not attached, or the key was paused by the loop breaker. */
-  dropped: number;
-  /** Keys moved on both consoles within one debounce window, settled for the master (the slave's move dropped). */
-  conflicts: number;
-  errors: number;
-}
-
-export interface WingSyncError {
-  at: string;
-  message: string;
-  edge?: SyncEdge;
-  /** "ch 1": the strip by its index on A (`stripLabel`), whichever console the write went to. */
-  strip?: string;
-  /**
-   * Set on an error emitted for a burst: how many more errors (this one the latest) followed the
-   * previous emitted one within SYNC_ERROR_COALESCE_MS and were not emitted one by one.
-   */
-  repeated?: number;
-}
-
-export interface WingSyncStripReport {
-  kind: SyncStripKind;
-  a: number;
-  b: number;
-  edge: SyncEdge | null;
-  scopes: SyncScope[];
-  /** Keys of the target strip that differ (dry run) or were written. */
-  changed: KeyDiff[];
-  /** "OK", "DRY RUN", "SKIPPED", "ERROR", or the console's own error ack. */
-  status: string;
-  error?: string;
-}
-
-export interface WingSyncReport {
-  dryRun: boolean;
-  ok: boolean;
-  totalChanged: number;
-  strips: WingSyncStripReport[];
-}
-
 export interface WingSyncInitialOptions {
   /** Force one edge. Strips whose direction does not allow it are SKIPPED. Default: the strip's own, master -> slave for "both". */
   edge?: SyncEdge;
@@ -484,44 +457,8 @@ export interface WingSyncInitialOptions {
   strips?: SyncStripRef[];
 }
 
-export interface WingSyncStripStatus {
-  kind: SyncStripKind;
-  a: number;
-  b: number;
-  direction: SyncStripDirection;
-  edges: SyncEdge[];
-  scopes: SyncScope[];
-  origin: ResolvedStripSync["origin"];
-  /** With `compare`: keys under the strip's scopes that hold the same value on both consoles. */
-  inSync?: number;
-  outOfSync?: number;
-  /** With `compare`: the differing keys (dump names). */
-  differing?: string[];
-  error?: string;
-}
-
-export interface WingSyncPausedKey {
-  /** "ch 1": the strip by its index on A (`stripLabel`), as in `WingSyncError.strip`. */
-  strip: string;
-  /** Dump key, e.g. "eq.1g". */
-  key: string;
-  until: string;
-}
-
-/**
- * Why `needsResync` is set (WingSyncStatus.resyncReason): the most severe reason since the flag was
- * last cleared, the most recent among equals. From most to least severe:
- * - "console-replaced": another console (or a new connection to it) took one side's place.
- * - "peer-outage": a console was unreachable (heartbeat, peer error) or not attached when a write was due.
- * - "not-compared": sync was just turned on, pointed at another peer, or restarted: nothing compared yet.
- * - "write-failed": a sync write threw, timed out, was refused, or never got an answer.
- * - "paused-key": the loop breaker paused a key (moves of it are dropped while paused).
- * - "conflict": a move was dropped (both consoles moved a key at once, or sync overwrote it first).
- */
-export type SyncResyncReason = "not-compared" | "peer-outage" | "write-failed" | "conflict" | "paused-key" | "console-replaced";
-
-/** Severity of each SyncResyncReason, higher first wins (see SyncResyncReason). */
-const RESYNC_REASON_RANK: Record<SyncResyncReason, number> = {
+/** Severity of each WingSyncResyncReason, higher first wins (see WingSyncResyncReason). */
+const RESYNC_REASON_RANK: Record<WingSyncResyncReason, number> = {
   "console-replaced": 6,
   "peer-outage": 5,
   "not-compared": 4,
@@ -529,80 +466,6 @@ const RESYNC_REASON_RANK: Record<SyncResyncReason, number> = {
   "paused-key": 2,
   conflict: 1,
 };
-
-/** What sync has seen one console do with our writes (learned again whenever it is attached). */
-export interface WingSyncConsoleEcho {
-  /** Seen to push our writes back (an echo, or its own take on one): see the class doc. */
-  pushesBack: boolean;
-  /** Seen to leave one of our writes unanswered (no push of its key by SYNC_UNANSWERED_MS after its ack). */
-  silent: boolean;
-  /**
-   * The last push taken for the echo of our write: how long after the write's ack it came, or,
-   * when it came before the ack (`lastEchoBeforeAck`), how long after the write was sent. Null: none yet.
-   */
-  lastEchoLagMs: number | null;
-  lastEchoBeforeAck: boolean | null;
-  /**
-   * Taken as down: SYNC_HEARTBEAT_FAILURES_FOR_DOWN heartbeats missed in a row (console B's also sets
-   * `peer.state` to "error"). False again at its first answer.
-   */
-  down: boolean;
-}
-
-export interface WingSyncStatus {
-  enabled: boolean;
-  master: SyncSide;
-  peer: {
-    host: string;
-    port: number;
-    state: SyncPeerState;
-    lastActivityAt: string | null;
-    error: string | null;
-    /**
-     * Console B may differ from what sync carried: it came back after an error, or a write to it
-     * failed or was dropped. Cleared like `needsResync`.
-     */
-    needsResync: boolean;
-  };
-  /**
-   * Either console may hold values sync did not carry: sync was just turned on or pointed at another
-   * peer, console A was replaced (host changed), one console came back after being unreachable, a
-   * live write failed, timed out or was dropped, a move was dropped as a conflict, or the loop
-   * breaker paused a key. Cleared only by a
-   * check that verified something: a complete, real initial sync of every synced strip in which at
-   * least one strip was OK and none was SKIPPED or failed, or a status compare of at least one
-   * strip finding no difference; and never when the settings changed, or another resync reason
-   * came up, while that check ran.
-   */
-  needsResync: boolean;
-  /** Why `needsResync` is set (null when it is not): see SyncResyncReason. */
-  resyncReason: SyncResyncReason | null;
-  /**
-   * Why the saved sync settings could not be used as they are (repaired, sync turned off, at boot).
-   * Sticky: not cleared by `resetCounters` or by later errors, only once the sync settings are saved.
-   */
-  configIssue: string | null;
-  /**
-   * Why the last panic OFF could not be saved (its write failed, twice): sync is off, in force, but
-   * the stored settings still say on, so a restart would turn it back on. Null once a save succeeds
-   * (any setting: it saves the settings in force, off), and while nothing is pending.
-   */
-  offNotSaved: string | null;
-  /**
-   * A non-blocking remark on the current settings (today: a saved peerHost that is not a well-formed
-   * hostname or IP). Sync works as saved; this only says what to look at. Follows the settings.
-   */
-  configWarning: string | null;
-  consoleAttached: boolean;
-  peerAttached: boolean;
-  counters: WingSyncCounters;
-  lastError: WingSyncError | null;
-  /** Keys the loop breaker paused: not synced either way until `until`. */
-  pausedKeys: WingSyncPausedKey[];
-  /** Per console, how it answers our writes: for the first hardware test (docs/sync.md). */
-  consoles: Record<SyncSide, WingSyncConsoleEcho>;
-  strips: WingSyncStripStatus[];
-}
 
 export interface WingSyncEngineOptions {
   /** How long changes to one strip are gathered before being written. Default 30 ms. */
@@ -818,7 +681,7 @@ export interface WingSyncWrite {
 
 /** The engine's events and their arguments. */
 export interface WingSyncEngineEvents {
-  "sync-error": [WingSyncError];
+  "sync-error": [WingSyncLastError];
   write: [WingSyncWrite];
 }
 
@@ -953,7 +816,7 @@ class SyncSideState {
 
 /**
  * Emits "write" ({ edge, base, assignments }) after each live or initial write and "sync-error"
- * (WingSyncError) on a failed one — not "error", which would throw without a listener. Errors are
+ * (WingSyncLastError) on a failed one — not "error", which would throw without a listener. Errors are
  * rate-limited (SYNC_ERROR_COALESCE_MS); `status().counters.errors` counts every one.
  */
 export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
@@ -995,7 +858,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   /** Bumped by stop(): a lane or initial sync from before it must not touch what came after. */
   private epoch = 0;
   private counters = emptyCounters();
-  private lastError: WingSyncError | null = null;
+  private lastError: WingSyncLastError | null = null;
   private configIssue: string | null = null;
   private offNotSaved: string | null = null;
   /** Error rate limit: while the timer runs, errors are counted in `suppressed` instead of emitted. */
@@ -1004,7 +867,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
   private peerState: SyncPeerState = "disabled";
   private peerError: string | null = null;
   /** See WingSyncStatus.resyncReason. */
-  private resyncReason: SyncResyncReason | null = null;
+  private resyncReason: WingSyncResyncReason | null = null;
   /** Bumped by every reason to resync: a check that started before one came up does not clear the flag. */
   private resyncSerial = 0;
   /** Set by stop(): a write still in flight then must not report or publish anything. */
@@ -1680,7 +1543,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     this.lastError = null;
   }
 
-  private flagResync(side: SyncSide, reason: SyncResyncReason): void {
+  private flagResync(side: SyncSide, reason: WingSyncResyncReason): void {
     if (!this.sync?.enabled || this.stopped) {
       return;
     }
@@ -2698,7 +2561,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
    * SYNC_ERROR_COALESCE_MS: the first at once, the rest of a burst as one (the latest, with
    * `repeated`) when the interval ends. `urgent` ones (loop breaker, settings) are always emitted.
    */
-  private recordError(e: Omit<WingSyncError, "at" | "repeated">, opts: { urgent?: boolean } = {}): void {
+  private recordError(e: Omit<WingSyncLastError, "at" | "repeated">, opts: { urgent?: boolean } = {}): void {
     if (this.stopped) {
       return;
     }
@@ -2728,7 +2591,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     this.errorTimer.unref?.();
   }
 
-  private emitError(e: WingSyncError): void {
+  private emitError(e: WingSyncLastError): void {
     this.emitGuarded("sync-error", e);
   }
 

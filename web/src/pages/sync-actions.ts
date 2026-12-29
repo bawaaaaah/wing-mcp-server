@@ -2,7 +2,7 @@
 // from React so that they can be tested: WingSyncTab wires them to its mutations, state and line.
 
 import { ApiError } from "../api/api-error.js";
-import type { WingSyncConfig, WingSyncSettings } from "../api/sync-types.js";
+import type { WingSyncConfig, WingSyncSettings } from "../../../shared/sync-dto.js";
 import { offKeptServerSettings, riskySyncChanges, SYNC_OFF_REQUEST } from "./sync-model.js";
 
 /** The page's settings without `enabled`, which the Live switch alone sets: what a Save sends of them (see settingsToSaveOver). */

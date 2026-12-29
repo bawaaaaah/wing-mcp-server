@@ -1,6 +1,6 @@
-// Compile-time contract between the server's bridge payloads and the dashboard's copies of their
-// types (web/src/api/bridge-types.ts; web/src cannot import from src/), as sync-contract.types.ts is
-// for sync. Checked by `npm run typecheck` (root tsconfig includes test/**); nothing here runs.
+// Compile-time contract between the server's bridge payloads and what the dashboard reads of them
+// (shared/bridge-dto.ts, a part of the server's own types), as sync-contract.types.ts is for sync.
+// Checked by `npm run typecheck` (root tsconfig includes test/**); nothing here runs.
 
 import type { z } from "zod";
 import type { BRIDGE_CONFIGURE_SHAPE, BRIDGE_SAFES_SHAPE, BridgeStatus as ServerBridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
@@ -10,7 +10,7 @@ import type {
   BridgeProfile as WebBridgeProfile,
   BridgeSafesRequest as WebSafesRequest,
   BridgeStatus as WebBridgeStatus,
-} from "../../web/src/api/bridge-types.js";
+} from "../../shared/bridge-dto.js";
 
 /** Compiles only when `From` is assignable to `To`. */
 type Assignable<From extends To, To> = [From, To];

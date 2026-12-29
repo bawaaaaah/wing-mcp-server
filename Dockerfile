@@ -32,6 +32,7 @@ COPY package.json package-lock.json ./
 COPY web/package.json web/package.json
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY tsconfig.json tsconfig.build.json ./
+COPY shared shared
 COPY src src
 COPY web web
 RUN npm run build

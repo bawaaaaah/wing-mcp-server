@@ -1866,7 +1866,7 @@ export function useUpdateToolVisibility(): UseMutationResult<UpdateToolVisibilit
 
 // --- Bridge -------------------------------------------------------------------------------------
 // Tablets and OSC apps connected through the server, and the strips they may not change. The payload
-// types live in bridge-types.ts (checked against the server's).
+// types live in shared/bridge-dto.ts (checked against the server's).
 
 export type {
   BridgeSafeKind,
@@ -1879,8 +1879,8 @@ export type {
   BridgeStatus,
   BridgeConfigureRequest,
   BridgeSafesRequest,
-} from "./bridge-types.js";
-import type { BridgeConfigureRequest, BridgeProfile, BridgeSafesRequest, BridgeStatus } from "./bridge-types.js";
+} from "../../../shared/bridge-dto.js";
+import type { BridgeConfigureRequest, BridgeProfile, BridgeSafesRequest, BridgeStatus } from "../../../shared/bridge-dto.js";
 
 const BRIDGE_QUERY_KEY = ["wing-bridge"];
 
@@ -1931,10 +1931,10 @@ export function useSetBridgeSafes(): UseMutationResult<BridgeStatus, Error, Brid
 }
 
 // --- Two-console sync ----------------------------------------------------------------------------
-// Types live in sync-types.ts (no DOM imports, so the unit tests can load them).
+// Types live in shared/sync-dto.ts, the server's too.
 
-export type * from "./sync-types.js";
-import type { WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport, WingSyncSettings } from "./sync-types.js";
+export type * from "../../../shared/sync-dto.js";
+import type { WingSyncConfig, WingSyncNowRequest, WingSyncOverview, WingSyncReport, WingSyncSettings } from "../../../shared/sync-dto.js";
 
 const SYNC_QUERY_KEY = ["wing-sync"];
 

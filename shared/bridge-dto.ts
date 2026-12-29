@@ -1,9 +1,9 @@
-// The Bridge API's payloads (GET/POST /api/plugins/wing/bridge…), as the dashboard reads them. Mirrors
-// BridgeStatus in src/plugins/wing/wing-bridge.ts: no DOM and no React here, so the compile-time
-// contract (test/web/bridge-contract.types.ts) checks these against the server's types, as
-// test/web/sync-contract.types.ts does sync-types.ts. Tablets and OSC apps connected through the server, and the strips they may not change.
+// The Bridge API's payloads (GET/POST /api/plugins/wing/bridge…), as the dashboard reads them: tablets
+// and OSC apps connected through the server, and the strips they may not change. A part of the server's
+// own BridgeStatus (src/plugins/wing/wing-bridge.ts), which says more (the native proxy's per-console
+// detail, for one): test/web/bridge-contract.types.ts checks the server's fits here.
 
-import type { ConsoleId } from "./sync-types.js";
+import type { ConsoleId } from "./console-id.js";
 
 export type BridgeSafeKind = "ch" | "aux" | "bus" | "main" | "mtx" | "dca";
 export type BridgeSafes = Record<BridgeSafeKind, number[]>;

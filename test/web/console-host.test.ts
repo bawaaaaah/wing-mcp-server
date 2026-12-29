@@ -1,12 +1,12 @@
 // Review of 4345fe8: the Sync tab compared Console B's host trimmed only, the server trimmed and
 // lower-cased (consoleHost): "WING-B.local" retyped for a saved "wing-b.local" asked to save first,
-// though the server sees the same console. The dashboard's copy and the server's agree here.
+// though the server sees the same console. Both now read shared/console-host.ts.
 
 import { expect } from "chai";
 import { consoleHost as serverConsoleHost } from "../../src/plugins/wing/wing-console-address.js";
-import { consoleHost } from "../../web/src/api/console-host.js";
+import { consoleHost } from "../../shared/console-host.js";
 import { livePeerUnsavedReason, riskySyncChanges } from "../../web/src/pages/sync-model.js";
-import type { WingSyncConfig } from "../../web/src/api/sync-types.js";
+import type { WingSyncConfig } from "../../shared/sync-dto.js";
 import { WingSyncConfigSchema } from "../../src/plugins/wing/wing-config.js";
 
 const SPELLINGS = ["", "  ", "wing-b.local", "WING-B.local", " Wing-B.Local ", "wing-b.local.", "10.0.0.2", " 10.0.0.2\t", "[::1]", "::1", "FE80::1", "ÉCOLE.local", "localhost", "LocalHost"];

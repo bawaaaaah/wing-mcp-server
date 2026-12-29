@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { WingSyncConfig } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
-import type { SyncResyncReason, WingSyncReport, WingSyncStatus } from "../wing-sync.js";
+import type { WingSyncResyncReason, WingSyncReport, WingSyncStatus } from "../wing-sync.js";
 import {
   configureSync,
   configureSyncNotes,
@@ -37,7 +37,7 @@ function describeConfig(sync: WingSyncConfig | null): string {
 }
 
 /** Why a resync is needed, by `status.resyncReason`. */
-const RESYNC_REASON_TEXT: Record<SyncResyncReason, string> = {
+const RESYNC_REASON_TEXT: Record<WingSyncResyncReason, string> = {
   "console-replaced": "another console took one side's place",
   "peer-outage": "a console came back after being unreachable",
   "not-compared": "sync was just turned on or restarted, the consoles have not been compared",

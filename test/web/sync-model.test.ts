@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import type { WingSyncConfig, WingSyncStripStatus } from "../../web/src/api/sync-types.js";
+import type { WingSyncConfig, WingSyncStripStatus } from "../../shared/sync-dto.js";
 import {
   configIssueText,
   offKeptServerSettings,

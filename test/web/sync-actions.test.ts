@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { ApiError, errorCode } from "../../web/src/api/api-error.js";
-import type { WingSyncConfig } from "../../web/src/api/sync-types.js";
+import type { WingSyncConfig } from "../../shared/sync-dto.js";
 import {
   editsFromAfterSave,
   offFailedLead,

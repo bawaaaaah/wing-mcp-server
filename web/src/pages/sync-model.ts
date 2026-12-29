@@ -1,5 +1,5 @@
+import { consoleHost, sameConsoleHost } from "../../../shared/console-host.js";
 import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart } from "../api/api-error.js";
-import { consoleHost } from "../api/console-host.js";
 import type {
   SyncDirection,
   SyncEdge,
@@ -14,7 +14,7 @@ import type {
   WingSyncStatus,
   WingSyncStrip,
   WingSyncStripStatus,
-} from "../api/sync-types.js";
+} from "../../../shared/sync-dto.js";
 
 /** Pure helpers of the Sync tab (kept apart from the React code so they can be unit tested). */
 
@@ -352,25 +352,14 @@ export interface SyncProblem {
   field: string;
 }
 
-/** Every spelling of this machine, as the server reads them in its clash check (canonicalHost's LOOPBACK). */
-const THIS_MACHINE = new Set(["localhost", "localhost.localdomain", "localhost6", "localhost6.localdomain6", "ip6-localhost", "ip6-loopback", "::1", "0.0.0.0", "::"]);
-
-/** A host as the server's clash check compares it, as far as the page can tell without resolving: trimmed, lower-cased, no brackets or trailing dot, this machine as one. */
-function clashHost(host: string): string {
-  const name = host.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
-  return THIS_MACHINE.has(name) || name.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(name) ? "<this machine>" : name;
-}
-
 /**
  * Console B at console A's own host and OSC port (sync with itself): what the server refuses
- * (syncPeerHostClash) when sync is on, known here before the show-mode question is asked. A name that
- * only resolves to A is not known here: the server's refusal stays the safety net.
+ * (syncPeerHostClash) when sync is on, known here before the show-mode question is asked. By the
+ * server's own reading of a host (sameConsoleHost), less what only it knows: a name that resolves to A,
+ * or this server's interfaces and name. Its refusal stays the safety net.
  */
 export function peerIsConsoleA(config: Pick<WingSyncConfig, "peerHost" | "peerOscPort">, consoleA: { host: string; oscPort: number } | null | undefined): boolean {
-  if (!consoleA || !config.peerHost.trim() || config.peerOscPort !== consoleA.oscPort) {
-    return false;
-  }
-  return clashHost(config.peerHost) === clashHost(consoleA.host);
+  return !!consoleA && config.peerOscPort === consoleA.oscPort && sameConsoleHost(config.peerHost, consoleA.host);
 }
 
 /**
