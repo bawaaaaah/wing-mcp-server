@@ -4,6 +4,7 @@
 import { expect } from "chai";
 import { WingBridge, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
+import { ApiError } from "../../web/src/api/api-error.js";
 import { friendlyError, labelBridgeFields, refusedPortField } from "../../web/src/pages/bridge-tables.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
@@ -119,6 +120,12 @@ describe("Bridge tab: a refused setting said by its label", () => {
     expect(labelBridgeFields("bridgeNativePort: bridgeNativePort must be an integer between 1 and 65535 (got 0).")).to.equal("Native port: must be an integer between 1 and 65535 (got 0).");
     expect(labelBridgeFields("Console B has no host")).to.equal("Console B has no host");
     expect(friendlyError(new Error("bridgeNativePort: port 8787 is this server's own web and MCP port"))).to.match(/^Native port: port 8787/);
+  });
+
+  it("reads the server's errors[] rather than its message", () => {
+    const err = new ApiError("bridgeNativePort: taken; bridgeOscPort: free", 422, null, null, { errors: [{ field: "bridgeNativePort", message: "taken; bridgeOscPort: free" }] });
+    expect(refusedPortField(err)).to.equal("native");
+    expect(labelBridgeFields(err)).to.equal("Native port: taken; bridgeOscPort: free");
   });
 
   it("knows which port field a refusal is about", () => {

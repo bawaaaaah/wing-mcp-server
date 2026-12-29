@@ -1,6 +1,8 @@
 // Two consoles on the bridge ("Console A" / "Console B"), as the Bridge tab names them. No DOM and no
-// import of the API layer, so unit tests (and the server's typecheck) load it alone; the shapes are
-// the parts of BridgeStatus (api/queries.ts) it reads.
+// import of the API's transport, so unit tests (and the server's typecheck) load it alone; the shapes
+// are the parts of BridgeStatus (api/queries.ts) it reads.
+
+import { ApiError, partText, refusalParts, withoutKey, type RefusalPart } from "../api/api-error.js";
 
 export type Table = "A" | "B";
 
@@ -74,25 +76,21 @@ export const BRIDGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   bridgeDefaultConsole: "Devices no profile matches",
 };
 
+/** What `err` refuses, setting by setting (the server's list when it sent one), a leading "config." dropped. */
+function partsOf(err: unknown): RefusalPart[] {
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  return refusalParts(message, err instanceof ApiError ? err.problems : null).map((part) => ({ ...part, field: part.field?.replace(/^config\./, "") ?? null }));
+}
+
 /**
  * A refusal's "bridgeOscPort: bridgeOscPort must be..." as the tab says it: "OSC port: must be...",
  * each setting by its label, its key not repeated. Parts naming no bridge setting are kept.
  */
-export function labelBridgeFields(message: string): string {
-  return message
-    .split(/;\s+/)
+export function labelBridgeFields(refusal: unknown): string {
+  return partsOf(refusal)
     .map((part) => {
-      const match = /^(?:config\.)?([A-Za-z]\w*):\s*(.*)$/s.exec(part.trim());
-      const key = match?.[1];
-      const label = key === undefined ? undefined : BRIDGE_FIELD_LABELS[key];
-      if (!match || key === undefined || label === undefined) {
-        return part.trim();
-      }
-      let said = (match[2] ?? "").trim();
-      if (said.startsWith(`${key} `)) {
-        said = said.slice(key.length + 1);
-      }
-      return `${label}: ${said}`;
+      const label = part.field === null ? undefined : BRIDGE_FIELD_LABELS[part.field];
+      return part.field === null || label === undefined ? partText(part) : `${label}: ${withoutKey(part.message, part.field)}`;
     })
     .join("; ");
 }
@@ -104,19 +102,13 @@ export function friendlyError(err: unknown): string {
   if (status === 0 || /failed to fetch|networkerror|load failed|network request failed|fetch failed/i.test(message)) {
     return "Could not reach the server — nothing was changed";
   }
-  return cleanDetail(labelBridgeFields(message), 300);
+  return cleanDetail(labelBridgeFields(err), 300);
 }
 
 /** Which port field a refusal is about (its error shown there): the OSC or the native port, or null. */
 export function refusedPortField(err: unknown): "osc" | "native" | null {
-  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
-  if (/(?:^|;\s*)(?:config\.)?bridgeOscPort:/.test(message)) {
-    return "osc";
-  }
-  if (/(?:^|;\s*)(?:config\.)?bridgeNativePort:/.test(message)) {
-    return "native";
-  }
-  return null;
+  const named = new Set(partsOf(err).map((part) => part.field));
+  return named.has("bridgeOscPort") ? "osc" : named.has("bridgeNativePort") ? "native" : null;
 }
 
 export type PortField = "osc" | "native";

@@ -42,14 +42,14 @@ describe("Sync tab (mounted): Console B's fields and the server's refusals", fun
     page = null;
   });
 
-  async function refusedSave(): Promise<Page> {
+  async function refusedSave(refusal: object = { error: "peerHost: must not contain spaces, control or non-ASCII characters; peerOscPort: is reserved by console A" }): Promise<Page> {
     const saved = WingSyncConfigSchema.parse({ peerHost: "10.0.0.2" });
     const overview = await overviewOf(saved);
     const p = await mountPage(WingSyncTab, {}, {
       seed: [[["wing-sync"], overview]],
       answer: (path, init) => {
         if (path.endsWith("/sync/config") && init.method === "PUT") {
-          return { status: 422, body: { error: "peerHost: must not contain spaces, control or non-ASCII characters; peerOscPort: is reserved by console A" } };
+          return { status: 422, body: refusal };
         }
         if (path.includes("/sync")) {
           return overview;
@@ -85,6 +85,31 @@ describe("Sync tab (mounted): Console B's fields and the server's refusals", fun
     expect(describedText(p, field(p, "port"))).to.match(/reserved/);
     await p.type(field(p, "host"), "zz 28");
     expect(describedText(p, field(p, "host"))).to.match(/spaces/);
+  });
+
+  const bar = (p: Page): string => (p.container.querySelectorAll("section").find((e) => e.id === "sync-actions") as FakeElement).textContent ?? "";
+
+  // UI review of 77e3487: the bar kept "Not saved. Host or IP address: Must not contain spaces…" over the new problem.
+  it("the refused field corrected, then a bad port: the bar says the port, not the old refusal", async () => {
+    const p = await refusedSave({ error: "peerHost: must not contain spaces", errors: [{ field: "peerHost", message: "must not contain spaces" }] });
+    expect(bar(p)).to.include("Not saved. Host or IP address: Must not contain spaces");
+    await p.type(field(p, "host"), "10.0.0.9");
+    expect(bar(p)).to.not.include("Not saved");
+    await p.type(field(p, "port"), "0");
+    expect(bar(p)).to.not.include("Must not contain spaces");
+    expect(bar(p)).to.match(/port must be a whole number between 1 and 65535/i);
+    await p.type(field(p, "port"), "9127");
+    await p.type(field(p, "host"), "zz 28");
+    expect(bar(p), "typed back").to.include("Must not contain spaces");
+  });
+
+  it("reads the server's errors[]: a message holding '; ' stays whole, under its own field", async () => {
+    const p = await refusedSave({
+      error: "peerHost: not reachable; port: closed; peerOscPort: taken",
+      errors: [{ field: "peerHost", message: "not reachable; port: closed" }, { field: "sync.peerOscPort", message: "taken" }],
+    });
+    expect(describedText(p, field(p, "host"))).to.equal("Not reachable; port: closed");
+    expect(describedText(p, field(p, "port"))).to.equal("Taken");
   });
 
   it("Live sync refused because Console B is Console A: an alert, and the Host marked invalid", async () => {

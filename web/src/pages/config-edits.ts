@@ -1,3 +1,4 @@
+import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart } from "../api/api-error.js";
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
 import { sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "./show-mode-confirm.js";
 import { humaniseSyncText } from "./sync-model.js";
@@ -216,7 +217,7 @@ export type ConfigSaveStatus =
   | { state: "idle" }
   | { state: "saving"; reconnects: boolean }
   | { state: "saved" }
-  | { state: "error"; message: string; conflict: boolean; httpStatus?: number; sent?: ConfigDraft };
+  | { state: "error"; message: string; conflict: boolean; httpStatus?: number; problems?: readonly FieldProblem[] | null; sent?: ConfigDraft };
 
 /**
  * The status the server refuses a well-formed save's value with (each setting named in its message):
@@ -233,8 +234,8 @@ export const VALUE_REFUSED_STATUS = 422;
  */
 export const LEGACY_VALUE_REFUSED_STATUS = 400;
 
-/** A part of a refusal's message that names a setting ("oscPort: ...", "boxPresets.x: ..."). */
-const NAMES_A_SETTING = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:/;
+/** The form's setting a refusal's part is about (its field's first segment: "boxPresets.x" is boxPresets), null when it names none. */
+const settingOf = (part: RefusalPart): string | null => part.field?.split(".")[0] ?? null;
 
 /**
  * Whether a Save's error is the server refusing a value of the form: a 422 (VALUE_REFUSED_STATUS), or
@@ -252,9 +253,9 @@ export function isValueRefusal(status: ConfigSaveStatus, fields?: readonly strin
     return false;
   }
   const own = fields ? new Set(fields) : null;
-  return status.message.split(/;\s+/).some((part) => {
-    const key = NAMES_A_SETTING.exec(part.trim())?.[1];
-    return key !== undefined && (own === null || own.has(key));
+  return refusalParts(status.message, status.problems).some((part) => {
+    const key = settingOf(part);
+    return key !== null && (own === null || own.has(key));
   });
 }
 
@@ -299,25 +300,21 @@ export function configShowModeReasons(reasons: readonly string[]): string[] {
 }
 
 /**
- * A 422's message (the server's issues, "key: message; key: message") as the Config tab shows it:
- * each setting by its label rather than its key, not named twice ("oscPort: oscPort must be..." reads
- * "OSC port: must be..."), and by setting (`byField`) for the field to show it. Parts that name no
- * setting of the form are kept as they are.
+ * A 422 (what it says, refusalParts; or its message, cut up) as the Config tab shows it: each setting
+ * by its label rather than its key, not named twice ("oscPort: oscPort must be..." reads "OSC port:
+ * must be..."), and by setting (`byField`) for the field to show it. Parts that name no setting of the
+ * form are kept as they are.
  */
-export function configSaveProblems(message: string, fields: readonly string[], labelOf: (key: string) => string): { text: string; byField: Record<string, string> } {
+export function configSaveProblems(refusal: string | readonly RefusalPart[], fields: readonly string[], labelOf: (key: string) => string): { text: string; byField: Record<string, string> } {
   const own = new Set(fields);
   const byField: Record<string, string> = {};
-  const parts = message.split(/;\s+/).map((part) => {
-    const match = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:\s*(.*)$/s.exec(part.trim());
-    const key = match?.[1];
-    if (!match || key === undefined || !own.has(key)) {
-      return part.trim();
+  const parts = (typeof refusal === "string" ? refusalParts(refusal) : refusal).map((part) => {
+    const key = settingOf(part);
+    if (key === null || !own.has(key)) {
+      return partText(part);
     }
-    let said = (match[2] ?? "").trim();
-    if (said.startsWith(`${key} `)) {
-      said = said.slice(key.length + 1);
-    }
-    said = said.charAt(0).toUpperCase() + said.slice(1);
+    const why = withoutKey(part.message, key);
+    const said = why.charAt(0).toUpperCase() + why.slice(1);
     byField[key] = byField[key] ? `${byField[key]} ${said}` : said;
     return `${labelOf(key)}: ${said}`;
   });
@@ -344,17 +341,11 @@ export function configSaveFieldProblems(
   // others' errors stay, under their fields too. A part that names no setting of the form describes
   // the form as it was: out at the next edit (`editedSince`), whatever was edited.
   const own = new Set(fields);
-  const left = status.message
-    .split(/;\s+/)
-    .filter((part) => {
-      const key = /^([A-Za-z][\w]*)(?:\.[\w.]+)?:/.exec(part.trim())?.[1];
-      if (key === undefined || !own.has(key)) {
-        return !editedSince;
-      }
-      return !corrected.has(key);
-    })
-    .join("; ");
-  if (left.trim() === "") {
+  const left = refusalParts(status.message, status.problems).filter((part) => {
+    const key = settingOf(part);
+    return key === null || !own.has(key) ? !editedSince : !corrected.has(key);
+  });
+  if (left.every((part) => part.message === "")) {
     return null;
   }
   return configSaveProblems(left, fields, labelOf);

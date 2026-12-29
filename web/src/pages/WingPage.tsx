@@ -379,7 +379,7 @@ export function useConfigEdits(): ConfigEditsHolder {
         setStatus({
           state: "error",
           conflict,
-          ...(err instanceof ApiError ? { httpStatus: err.status } : {}),
+          ...(err instanceof ApiError ? { httpStatus: err.status, problems: err.problems } : {}),
           ...(sentDraft ? { sent: sentDraft } : {}),
           message: conflict
             ? "Not saved: a setting you edited was changed elsewhere meanwhile."

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type JSX, type SetStateAction } from "react";
+import { ApiError } from "../api/api-error.js";
 import { useUnsavedWarning } from "../components/unsaved.js";
 import {
   useCachedWingSync,
@@ -51,7 +52,7 @@ import {
   liveBusy as isLiveBusy,
   liveShownOn,
   livePeerUnsavedReason,
-  refusalStillShown,
+  correctedSince,
   liveToggleLine,
   peerErrorLine,
   peerPillState,
@@ -671,20 +672,25 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   const issue = configIssueText(status.configIssue);
 
   // A refusal naming Console B's fields: by label, and under each field (as the Config tab does).
-  const saveRefusal = save.isError ? syncSaveProblems(save.error.message) : null;
-  const liveRefusal = live.isError ? syncSaveProblems(live.error.message) : null;
-  // Each kept while its field still holds the value refused (as the Config tab does).
-  const onRefusalShown = onRefusal && refusalStillShown({ [onRefusal.field]: onRefusal.message }, onRefusal, draft)[onRefusal.field] !== undefined ? onRefusal : null;
+  // Each kept, there and in the bar, while its field still holds the value refused (as the Config tab does).
+  const refusal = (failed: { isError: boolean; error: Error | null; variables: { config: object } | undefined }): ReturnType<typeof syncSaveProblems> | null =>
+    failed.isError && failed.error
+      ? syncSaveProblems(failed.error.message, failed.error instanceof ApiError ? failed.error.problems : null, correctedSince(failed.variables?.config, draft))
+      : null;
+  const saveRefusal = refusal(save);
+  const liveRefusal = refusal(live);
+  const onRefusalShown = onRefusal && !correctedSince(onRefusal, draft).has(onRefusal.field) ? onRefusal : null;
   // A problem found here about the host (B is A itself, sync on) marks it too, as a bad port marks the port.
   const hostProblem = problemList.find((p) => p.field === "host");
   const fieldErrors = {
     ...(hostProblem ? { host: hostProblem.message } : {}),
     ...(onRefusalShown ? { [onRefusalShown.field]: onRefusalShown.message } : {}),
-    ...refusalStillShown(liveRefusal?.byField ?? {}, live.variables?.config, draft),
-    ...refusalStillShown(saveRefusal?.byField ?? {}, save.variables?.config, draft),
+    ...liveRefusal?.byField,
+    ...saveRefusal?.byField,
   };
-  const saveError = save.isError ? plainError(new Error(saveRefusal?.text ?? save.error.message)) : null;
-  const liveError = live.isError ? plainError(new Error(liveRefusal?.text ?? live.error.message)) : null;
+  // Every value refused corrected: nothing left to say, the bar says what is wrong or unsaved now.
+  const saveError = saveRefusal?.text != null ? plainError(new Error(saveRefusal.text)) : null;
+  const liveError = liveRefusal?.text != null ? plainError(new Error(liveRefusal.text)) : null;
   const compareError = compare.isError ? plainError(compare.error) : null;
   // A short sentence first; the detail (often a long server message) follows in smaller type. It wraps, never cut.
   const alert = liveError

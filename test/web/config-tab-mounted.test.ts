@@ -234,6 +234,36 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     expect(p.container.textContent).to.include("Not a host name");
   });
 
+  // Review of 77e3487: the 422's errors[] was read by nobody; the message was cut at "; ", a refusal
+  // that holds one said under no field, or under another.
+  it("reads the server's errors[]: every setting refused under its field, a message holding '; ' whole", async () => {
+    const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
+    const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+    function Page(): unknown {
+      return React.createElement(WingConfigTab, { held: useConfigEdits() });
+    }
+    const errors = [{ field: "host", message: "not a host name; host: try its address" }, { field: "meterUdpPort", message: "meterUdpPort is taken" }];
+    const p = await mountPage(Page, {}, {
+      seed: [[["plugin-config", "wing"], { config: { host: "console.local", meterUdpPort: 14135 }, schema }]],
+      answer: (_path, init) => (init.method === "PATCH" ? { status: 422, body: { error: errors.map((e) => `${e.field}: ${e.message}`).join("; "), errors } } : undefined),
+    });
+    page = p;
+    await p.type(input(p, "host"), "bad host");
+    await p.type(input(p, "meterUdpPort"), "3400");
+    await p.act(async () => {
+      const form = p.container.querySelector("form") as FakeElement;
+      form.dispatchEvent(fakeEvent("submit", form));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const under = (key: string): string => p.doc.getElementById((input(p, key).getAttribute("aria-describedby") ?? "").split(" ").at(-1) ?? "")?.textContent ?? "";
+    expect(under("host")).to.include("Not a host name; host: try its address");
+    expect(under("meterUdpPort")).to.include("Is taken");
+    // Corrected: both parts of its message go with it.
+    await p.type(input(p, "host"), "console2.local");
+    expect(p.container.textContent).to.not.include("try its address");
+    expect(p.container.textContent).to.include("Is taken");
+  });
+
   // The discovery port asks in show mode as the OSC and native ports do (a decision of the operator's).
   it("show mode asks before the discovery port moves: the server's reason said, saved with confirm: true on a yes", async () => {
     const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");

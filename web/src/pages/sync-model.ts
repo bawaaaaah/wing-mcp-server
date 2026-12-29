@@ -1,3 +1,4 @@
+import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart } from "../api/api-error.js";
 import { consoleHost } from "../api/console-host.js";
 import type {
   SyncDirection,
@@ -610,29 +611,41 @@ const SYNC_FIELD_OF: Readonly<Record<string, { field: "host" | "port"; label: st
   peerOscPort: { field: "port", label: "OSC port" },
 };
 
+/** Which of the Console B card's fields a refusal's part is about, null when none. */
+function syncFieldOf(part: RefusalPart): { field: "host" | "port"; label: string; key: string } | null {
+  const key = part.field?.replace(/^sync\./, "") ?? "";
+  const own = SYNC_FIELD_OF[key];
+  return own ? { ...own, key } : null;
+}
+
 /**
- * A refusal's message ("peerHost: peerHost must not contain spaces", "sync.peerOscPort: ...") as the
- * Sync tab says it: each field by its label, its key not repeated, and by field (`byField`) for the
- * Console B card to show under its input, as the Config tab does. Parts naming no such field are kept.
+ * A refusal (its message, and the server's list of `problems` when it sent one) as the Sync tab says
+ * it: each field by its label, its key not repeated, and by field (`byField`) for the Console B card
+ * to show under its input, as the Config tab does. Parts naming no such field are kept. `corrected`:
+ * the fields no longer holding the value refused, left out (null text: nothing left to say).
  */
-export function syncSaveProblems(message: string): { text: string; byField: Partial<Record<"host" | "port", string>> } {
+export function syncSaveProblems(
+  message: string,
+  problems?: readonly FieldProblem[] | null,
+  corrected: ReadonlySet<"host" | "port"> = new Set(),
+): { text: string | null; byField: Partial<Record<"host" | "port", string>> } {
   const byField: Partial<Record<"host" | "port", string>> = {};
-  const parts = message.split(/;\s+/).map((part) => {
-    const match = /^(?:sync\.)?([A-Za-z]\w*):\s*(.*)$/s.exec(part.trim());
-    const key = match?.[1];
-    const own = key === undefined ? undefined : SYNC_FIELD_OF[key];
-    if (!match || key === undefined || own === undefined) {
-      return part.trim();
+  const said: string[] = [];
+  for (const part of refusalParts(message, problems)) {
+    const own = syncFieldOf(part);
+    if (!own) {
+      said.push(partText(part));
+      continue;
     }
-    let said = (match[2] ?? "").trim();
-    if (said.startsWith(`${key} `)) {
-      said = said.slice(key.length + 1);
+    if (corrected.has(own.field)) {
+      continue;
     }
-    said = said.charAt(0).toUpperCase() + said.slice(1);
-    byField[own.field] = byField[own.field] ? `${byField[own.field]} ${said}` : said;
-    return `${own.label}: ${said}`;
-  });
-  return { text: parts.join(" "), byField };
+    const why = withoutKey(part.message, own.key);
+    const sentence = why.charAt(0).toUpperCase() + why.slice(1);
+    byField[own.field] = byField[own.field] ? `${byField[own.field]} ${sentence}` : sentence;
+    said.push(`${own.label}: ${sentence}`);
+  }
+  return { text: said.length === 0 ? null : said.join(" "), byField };
 }
 
 /** The Console B pill: "connected" before B ever answered is still connecting (the client is open, nothing heard). */
@@ -656,26 +669,20 @@ export function livePeerUnsavedReason(draft: Pick<WingSyncConfig, "peerHost" | "
 }
 
 /**
- * A refusal's errors by field (syncSaveProblems' `byField`), kept only for the fields that still hold
- * the value refused (`sent`: the settings the refused request carried), as the Config tab does: a
- * field corrected loses its error, and gets it back when the value refused is typed again.
+ * The fields that no longer hold the value refused (`sent`: the settings the refused request
+ * carried), as the Config tab reads them: a field corrected loses its error, and gets it back when the
+ * value refused is typed again.
  */
-export function refusalStillShown(
-  byField: Partial<Record<"host" | "port", string>>,
-  sent: object | undefined,
-  draft: Pick<WingSyncConfig, "peerHost" | "peerOscPort">,
-): Partial<Record<"host" | "port", string>> {
-  const shown: Partial<Record<"host" | "port", string>> = {};
+export function correctedSince(sent: object | undefined, draft: Pick<WingSyncConfig, "peerHost" | "peerOscPort">): Set<"host" | "port"> {
+  const corrected = new Set<"host" | "port">();
   // A request without the field (an OFF: `{ enabled: false }`) refused it as it is typed.
-  const host = sent && "peerHost" in sent && typeof sent.peerHost === "string" ? sent.peerHost : undefined;
-  const port = sent && "peerOscPort" in sent && typeof sent.peerOscPort === "number" ? sent.peerOscPort : undefined;
-  if (byField.host !== undefined && (host === undefined || host.trim() === draft.peerHost.trim())) {
-    shown.host = byField.host;
+  if (sent && "peerHost" in sent && typeof sent.peerHost === "string" && sent.peerHost.trim() !== draft.peerHost.trim()) {
+    corrected.add("host");
   }
-  if (byField.port !== undefined && (port === undefined || Object.is(port, draft.peerOscPort))) {
-    shown.port = byField.port;
+  if (sent && "peerOscPort" in sent && typeof sent.peerOscPort === "number" && !Object.is(sent.peerOscPort, draft.peerOscPort)) {
+    corrected.add("port");
   }
-  return shown;
+  return corrected;
 }
 
 export interface FriendlyError {
@@ -702,10 +709,9 @@ export function friendlyError(message: string): FriendlyError {
     return { text: "The console cannot be reached on the network.", raw };
   }
   // "WING OSC request timed out after 1000ms": the client's words, not the operator's.
-  const timedOut = /request timed out after (\d+)\s*ms/i.exec(raw);
-  if (timedOut) {
-    const secs = Number(timedOut[1]) / 1000;
-    return { text: `The console did not answer within ${secs} s: check that it is on, and its address and OSC port.`, raw };
+  // Not its delay either: that is one try's, of the many made while the tab said "Connecting…" for some 15 s.
+  if (/request timed out after \d+\s*ms/i.test(raw)) {
+    return { text: "The console did not answer: check that it is on, and its address and OSC port.", raw };
   }
   // "WingTimeoutError: console B did not answer…": the class name is the developer's, not the operator's.
   return { text: humaniseSyncText(raw.replace(/^(?:[A-Za-z]+\.)?[A-Z][A-Za-z]*(?:Error|Exception):\s+/, "")).replace(/\bconsole ([AB])\b/g, "Console $1"), raw: null };

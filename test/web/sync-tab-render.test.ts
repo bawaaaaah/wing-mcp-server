@@ -86,8 +86,9 @@ describe("Sync tab: Console B as the operator reads it", () => {
     expect(syncProblems({ ...on, enabled: false }, a)).to.deep.equal([]);
   });
 
+  // UI review of 77e3487: "did not answer within 1 s", after some 15 s of "Connecting to console B…".
   it("says a request that timed out in plain words", () => {
-    expect(friendlyError("WING OSC request timed out after 1000ms").text).to.equal("The console did not answer within 1 s: check that it is on, and its address and OSC port.");
+    expect(friendlyError("WING OSC request timed out after 1000ms").text).to.equal("The console did not answer: check that it is on, and its address and OSC port.");
   });
 
   it("names both addresses when Console B is typed but not saved", () => {
