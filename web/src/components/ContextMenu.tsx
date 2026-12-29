@@ -37,6 +37,7 @@ const EDGE_PX = 8;
  */
 export function ContextMenu({
   at,
+  held = false,
   label,
   title,
   subtitle,
@@ -44,6 +45,11 @@ export function ContextMenu({
   onClose,
 }: {
   at: { x: number; y: number };
+  /**
+   * Opened by a finger still down (a long press): a scroll that finger makes, drifting, does not close
+   * the menu it has just opened. The next gesture's does.
+   */
+  held?: boolean;
   label: string;
   title?: ReactNode;
   subtitle?: ReactNode;
@@ -56,6 +62,7 @@ export function ContextMenu({
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const heldRef = useRef(held);
 
   // Opened near the right or bottom edge, the menu moves back in rather than spilling off-screen.
   useLayoutEffect(() => {
@@ -82,18 +89,26 @@ export function ContextMenu({
       }
     };
     // The page moving under it would leave the menu pointing at the wrong row.
+    let opening = heldRef.current;
+    const nextGesture = () => {
+      opening = false;
+    };
     const onScroll = (event: Event) => {
-      if (!menuRef.current?.contains(event.target as Node)) {
+      if (!opening && !menuRef.current?.contains(event.target as Node)) {
         close();
       }
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("touchstart", nextGesture, { capture: true, passive: true });
+    window.addEventListener("wheel", nextGesture, { capture: true, passive: true });
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("touchstart", nextGesture, true);
+      window.removeEventListener("wheel", nextGesture, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
       // Back to the row (or button) it was opened from, unless something else took focus since.

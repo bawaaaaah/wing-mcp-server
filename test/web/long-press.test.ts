@@ -49,7 +49,7 @@ describe("long press (holdStep)", () => {
 
   it("a scroll, the browser taking the touch over, or a second finger ends the press", () => {
     expect(run(down, { type: "scroll" }, elapsed).opened).to.equal(0);
-    expect(run(down, { type: "cancel", pointerId: 1 }, elapsed).opened).to.equal(0);
+    expect(run(down, { type: "cancel" }, elapsed).opened).to.equal(0);
     expect(run(down, { ...down, pointerId: 2, starts: false }, elapsed).opened).to.equal(0);
   });
 
@@ -61,6 +61,9 @@ describe("long press (holdStep)", () => {
     expect(run({ type: "contextmenu" })).to.deep.equal({ opened: 1, stopped: false, phase: "idle" });
     expect(run(down, { type: "contextmenu" }, elapsed).opened, "the browser first").to.equal(1);
     expect(run(down, elapsed, { type: "contextmenu" }).opened, "the timer first").to.equal(1);
+    // The finger up, its touch end never come (the row drawn again under it): the Menu key opens it again.
+    expect(run(down, elapsed, { type: "up", pointerId: 1 }, { type: "contextmenu" }).opened, "the finger up").to.equal(2);
+    expect(run(down, elapsed, { type: "cancel" }, { type: "contextmenu" }).opened, "the touch cancelled").to.equal(2);
     // A press the touch end of which never came does not keep the next right-click from opening.
     expect(run(down, elapsed, { ...down, starts: false }, { type: "contextmenu" }).opened).to.equal(2);
   });

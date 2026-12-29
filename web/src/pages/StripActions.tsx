@@ -331,7 +331,7 @@ export function StripRow({
 }): JSX.Element {
   const { notify, toggleHelp } = useStripActions();
   const rowRef = useRef<HTMLDivElement | null>(null);
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; held?: boolean } | null>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const { strip, link } = controls;
   const index = strip.index;
@@ -461,7 +461,7 @@ export function StripRow({
     // The row takes the focus (as the mouse's press gives it), for the menu to give back on closing.
     rowRef.current?.focus({ preventScroll: true });
     list.select(index);
-    setMenuAt(at);
+    setMenuAt({ ...at, held: true });
   });
 
   function onContextMenu(event: MouseEvent<HTMLDivElement>) {
@@ -470,11 +470,12 @@ export function StripRow({
       return;
     }
     event.preventDefault();
-    if (!longPress.browserMenu()) {
+    const { opens: opensMenu, held } = longPress.browserMenu();
+    if (!opensMenu) {
       return;
     }
     list.select(index);
-    setMenuAt({ x: event.clientX, y: event.clientY });
+    setMenuAt({ x: event.clientX, y: event.clientY, held });
   }
 
   const entries: MenuEntry[] = [
@@ -585,6 +586,7 @@ export function StripRow({
       {menuAt && (
         <ContextMenu
           at={menuAt}
+          held={menuAt.held === true}
           label={`${title} actions`}
           title={
             <>

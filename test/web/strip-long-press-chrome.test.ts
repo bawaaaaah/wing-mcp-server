@@ -41,7 +41,7 @@ createRoot(document.getElementById("root")).render(<MemoryRouter><StripActionsPr
 interface Cdp {
   send(method: string, params: object): Promise<unknown>;
 }
-type TouchPage = PageLike & { context(): { newCDPSession(page: PageLike): Promise<Cdp> } };
+type TouchPage = PageLike & { on(event: "console", handler: (message: { type(): string; text(): string }) => void): void; context(): { newCDPSession(page: PageLike): Promise<Cdp> } };
 type TouchBrowser = { newPage(options: { viewport: { width: number; height: number }; hasTouch: boolean; isMobile: boolean }): Promise<TouchPage> };
 type Point = { x: number; y: number };
 
@@ -53,6 +53,8 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
   let script = "";
   let page: TouchPage;
   let cdp: Cdp;
+  /** What Chrome said against the page: errors, and its own "interventions" (a preventDefault ignored). */
+  let said: string[] = [];
 
   before(async function () {
     browser = await chromeOrSkip(this);
@@ -68,6 +70,12 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
   /** `ios`: the browser's own contextmenu never reaches the page. */
   async function open(ios: boolean): Promise<void> {
     page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+    said = [];
+    page.on("console", (message) => {
+      if (/error|warning/.test(message.type())) {
+        said.push(message.text());
+      }
+    });
     const hide = ios ? `window.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);` : "";
     await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script>${hide}</script><script>${script}</script></body></html>`);
     await frames(page);
@@ -101,6 +109,83 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     await wait(100);
     expect(await page.evaluate<number>(`document.querySelectorAll("[role=menu]").length`)).to.equal(1);
     expect(await menu()).to.equal("Ch 3 actions");
+  });
+
+  it("a second finger down anywhere (another strip, its buttons, its fader) ends the press", async () => {
+    await open(true);
+    const held = await middle("name-3");
+    for (const other of [await middle("name-5"), await middle("mute-5"), await middle("fader-5")]) {
+      await touch("touchStart", [held]);
+      await wait(100);
+      await touch("touchStart", [held, other]);
+      await wait(700);
+      expect(await menu()).to.equal(null);
+      await touch("touchEnd", []);
+      await wait(50);
+    }
+  });
+
+  for (const [name, ios, after] of [["no contextmenu (iOS), at once", true, 0], ["no contextmenu (iOS), later", true, 600], ["the browser's contextmenu (Android)", false, 0]] as const) {
+    it(`the finger drifting once the menu is open leaves it open, the page still: ${name}`, async () => {
+      await open(ios);
+      const at = await middle("name-6");
+      await touch("touchStart", [at]);
+      await wait(700 + after);
+      expect(await menu()).to.equal("Ch 6 actions");
+      for (let i = 1; i <= 8; i++) {
+        await touch("touchMove", [{ x: at.x, y: at.y - i * 15 }]);
+        await wait(16);
+      }
+      await touch("touchEnd", []);
+      await wait(200);
+      expect(await menu(), "still open").to.equal("Ch 6 actions");
+      expect(await page.evaluate<number>("scrollY"), "not scrolled").to.equal(0);
+      expect(await log(), "nothing picked").to.deep.equal([]);
+      expect(said, "said by Chrome").to.deep.equal([]);
+    });
+  }
+
+  it("a scroll the browser makes of the press all the same: no error, the menu left open until the next gesture", async () => {
+    await open(true);
+    // The browser that does not let a touch be kept from scrolling (iOS, a listener added once it has begun).
+    await page.evaluate(`void window.addEventListener("touchmove", (e) => e.stopImmediatePropagation(), { capture: true })`);
+    await touch("touchStart", [await middle("name-6")]);
+    await wait(700);
+    await page.evaluate(`window.scrollTo(0, 60)`);
+    await frames(page, 3);
+    expect(await menu(), "that finger's").to.equal("Ch 6 actions");
+    await page.evaluate(`(() => {
+      const end = new TouchEvent("touchend", { bubbles: true, cancelable: false });
+      document.getElementById("name-6").dispatchEvent(end);
+    })()`);
+    expect(said).to.deep.equal([]);
+    await touch("touchEnd", []);
+    await page.evaluate(`void window.dispatchEvent(new WheelEvent("wheel"))`);
+    await page.evaluate(`window.scrollTo(0, 120)`);
+    await frames(page, 3);
+    expect(await menu(), "the next one's").to.equal(null);
+  });
+
+  it("the touch cancelled, or lifted off a row drawn again: the Menu key opens the menu afterwards", async () => {
+    await open(false);
+    const key = `document.getElementById("name-3").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }))`;
+    const close = `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`;
+    const pointer = (type: string) =>
+      `document.getElementById("name-3").dispatchEvent(new PointerEvent("${type}", { bubbles: true, isPrimary: true, pointerType: "touch", pointerId: 7, clientX: 50, clientY: 50 }))`;
+    for (const end of [`document.getElementById("name-3").dispatchEvent(new TouchEvent("touchcancel", { bubbles: true }))`, pointer("pointerup")]) {
+      await page.evaluate(pointer("pointerdown"));
+      await wait(600);
+      expect(await menu(), end).to.equal("Ch 3 actions");
+      await page.evaluate(end);
+      await page.evaluate(close);
+      await frames(page);
+      expect(await menu(), "closed").to.equal(null);
+      await page.evaluate(key);
+      await frames(page);
+      expect(await menu(), end).to.equal("Ch 3 actions");
+      await page.evaluate(close);
+      await frames(page);
+    }
   });
 
   it("a scroll starting on a strip scrolls, and opens nothing", async () => {
