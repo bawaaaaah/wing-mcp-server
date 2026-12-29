@@ -69,6 +69,8 @@ describe("Bridge tab: port refusals (mounted)", function () {
     expect(native.getAttribute("aria-describedby")).to.equal("bridge-osc-port-error");
     // Not said twice (a generic line in the card).
     expect(m.container.textContent.split("must differ").length - 1).to.equal(1);
+    // The native port's own: maybe a swap, which this tab cannot send; where it can be is said.
+    expect(said?.textContent).to.include("To swap the two ports, change both in one save on the Config tab.");
     // Fixed by moving the native port instead: the clash is no longer shown.
     await m.type(native, "3222");
     expect(portField(m, "OSC port").getAttribute("aria-invalid")).to.equal(null);
@@ -87,7 +89,7 @@ describe("Bridge tab: port refusals (mounted)", function () {
     await m.type(portField(m, "Native port"), "8980");
     await m.click(applyButtons(m)[1] as FakeElement, 50);
     expect(portField(m, "Native port").getAttribute("aria-invalid")).to.equal("true");
-    expect(m.doc.getElementById("bridge-native-port-error")?.textContent).to.include("8980");
+    expect(m.doc.getElementById("bridge-native-port-error")?.textContent).to.include("8980").and.not.include("swap");
     await m.type(portField(m, "Native port"), "2222");
     await settle(m);
     expect(portField(m, "Native port").getAttribute("aria-invalid")).to.equal(null);

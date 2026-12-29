@@ -158,6 +158,24 @@ describe("Bridge tab: the device profile editor (mounted)", function () {
     expect((posts[0] as { safes: object }).safes).to.deep.equal({ ch: [], aux: [], bus: [], main: [1, 2, 3, 4], mtx: [], dca: [] });
   });
 
+  // Aria-disabled is not disabled: the click still comes, and used to clear the form's error.
+  it("All or None with nothing to do does nothing: what the form says stays", async () => {
+    const { m } = await mount();
+    await m.click(button(m, "New profile"), 30);
+    const form = editor(m) as FakeElement;
+    await m.type(form.querySelector("input") as FakeElement, "Drums");
+    await m.type(form.querySelectorAll("select").find((e) => e.querySelectorAll("option").some((o) => o.textContent === "Only these strips")) as FakeElement, "allow");
+    await m.click(button(m, "Save profile", form), 30);
+    const alert = () => form.querySelectorAll("p").find((e) => e.getAttribute("role") === "alert")?.textContent;
+    expect(alert()).to.include("Pick at least one strip");
+    const none = m.byLabel("Pick none of Mains") as FakeElement;
+    expect(none.getAttribute("aria-disabled")).to.equal("true");
+    await m.click(none);
+    expect(alert(), "nothing to unpick").to.include("Pick at least one strip");
+    await m.click(m.byLabel("Pick all Mains") as FakeElement);
+    expect(alert(), "strips picked").to.equal(undefined);
+  });
+
   // Review of 77e3487: the row of a profile just saved took the focus whenever it came to be listed.
   it("the saved row listed late does not take the focus from a new profile's name being typed", async () => {
     const { m, list } = await mount(false);

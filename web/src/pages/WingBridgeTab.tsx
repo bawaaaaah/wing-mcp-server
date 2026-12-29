@@ -104,7 +104,8 @@ type AskConfirm = ReturnType<typeof useConfirm>;
  */
 async function confirmAndSend(
   confirm: AskConfirm,
-  opts: { ask?: ConfirmOptions; showMode: boolean; apps: number; send: (confirmed: boolean) => Promise<unknown>; reset: () => void },
+  /** `apps`: the connected apps a change of console moves; absent for a change that moves none (a port, discovery). */
+  opts: { ask?: ConfirmOptions; showMode: boolean; apps?: number; send: (confirmed: boolean) => Promise<unknown>; reset: () => void },
 ): Promise<boolean> {
   if (opts.ask && !(await confirm(opts.ask))) {
     return false;
@@ -127,7 +128,7 @@ async function confirmAndSend(
                   ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
                   : "Show mode is on, and the settings this change depends on changed after it was confirmed: it needs a new confirmation."
                 : shown.length > 0
-                  ? "Show mode is on. This change moves devices to another console:"
+                  ? "Show mode is on. This change acts on the running show:"
                   : "Show mode is on. This change needs your confirmation."}
             </p>
             {shown.length > 0 && (
@@ -137,13 +138,15 @@ async function confirmAndSend(
                 ))}
               </ul>
             )}
-            <p>
-              {opts.apps === 0
-                ? "No connected app is affected."
-                : opts.apps === 1
-                  ? "1 connected app affected; it reconnects and then sees the other console."
-                  : `${opts.apps} connected apps affected; they reconnect and then see the other console.`}
-            </p>
+            {opts.apps !== undefined && (
+              <p>
+                {opts.apps === 0
+                  ? "No connected app is affected."
+                  : opts.apps === 1
+                    ? "1 connected app affected; it reconnects and then sees the other console."
+                    : `${opts.apps} connected apps affected; they reconnect and then see the other console.`}
+              </p>
+            )}
           </>
         ),
         confirmLabel: "Confirm and save",
@@ -187,7 +190,6 @@ function sendDisconnecting(
         }
       : {}),
     showMode,
-    apps: status.clients.length,
     send,
     reset,
   });
@@ -427,7 +429,7 @@ function portErrors(
   mutations: readonly ReturnType<typeof useConfigureBridge>[],
 ): Record<PortField, PortFieldError> & { clear: () => void } {
   const refusals = mutations.flatMap((m) => {
-    const refusal = m.isError ? portRefusal(m.error, m.variables) : null;
+    const refusal = m.isError ? portRefusal(m.error, m.variables, { osc: status.osc?.port, native: status.native.port }) : null;
     return refusal ? [refusal] : [];
   });
   const field = (name: PortField): PortFieldError => {
@@ -712,7 +714,6 @@ function NativeAppsSection({
               const native = event.target.checked;
               void confirmAndSend(confirm, {
                 showMode,
-                apps: status.clients.length,
                 send: (confirmed) => configure.mutateAsync({ native, ...(confirmed ? { confirm: true } : {}) }),
                 reset: configure.reset,
               });
@@ -725,7 +726,15 @@ function NativeAppsSection({
             type="checkbox"
             checked={status.discovery.enabled}
             disabled={configure.isPending || !status.native.enabled}
-            onChange={(event) => configure.mutate({ discovery: event.target.checked })}
+            onChange={(event) => {
+              // Turned back on after console A's discovery port moved, show mode asks, as for the native apps.
+              const discovery = event.target.checked;
+              void confirmAndSend(confirm, {
+                showMode,
+                send: (confirmed) => configure.mutateAsync({ discovery, ...(confirmed ? { confirm: true } : {}) }),
+                reset: configure.reset,
+              });
+            }}
           />
           <span>Answer discovery (apps list the bridge)</span>
         </label>
@@ -902,11 +911,15 @@ function StripGrid({
                     className="link-button"
                     aria-label={`Pick all ${title}`}
                     aria-disabled={onCount === strips.length}
-                    onClick={() => onSetKind(kind, strips.map((strip) => strip.index))}
+                    onClick={() => {
+                      if (onCount < strips.length) {
+                        onSetKind(kind, strips.map((strip) => strip.index));
+                      }
+                    }}
                   >
                     All
                   </button>
-                  <button type="button" className="link-button" aria-label={`Pick none of ${title}`} aria-disabled={onCount === 0} onClick={() => onSetKind(kind, [])}>
+                  <button type="button" className="link-button" aria-label={`Pick none of ${title}`} aria-disabled={onCount === 0} onClick={() => onCount > 0 && onSetKind(kind, [])}>
                     None
                   </button>
                 </>

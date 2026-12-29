@@ -129,9 +129,15 @@ const PORT_LABEL: Record<PortField, string> = { osc: "OSC port", native: "Native
  * A refusal of a port change (`sent`: what was sent), or null when the error is about no port. The
  * server names the field it checks: an OSC port typed equal to the native one (discovery on) comes
  * back under the native port's key, though the OSC port is what changed: both are marked then, and
- * the words, by the field typed, say what it clashes with.
+ * the words, by the field typed, say what it clashes with. `saved`: the ports in force. The port typed
+ * being the other one's, the operator may want them swapped, which this tab cannot do (it sends one
+ * port at a time): the words then say where both change in one save.
  */
-export function portRefusal(err: unknown, sent: { oscPort?: number; nativePort?: number } | undefined): PortRefusal | null {
+export function portRefusal(
+  err: unknown,
+  sent: { oscPort?: number; nativePort?: number } | undefined,
+  saved?: { osc: number | undefined; native: number | undefined },
+): PortRefusal | null {
   const named = refusedPortField(err);
   if (named === null) {
     return null;
@@ -144,6 +150,10 @@ export function portRefusal(err: unknown, sent: { oscPort?: number; nativePort?:
       const rest = text.slice(prefix.length);
       text = `Clashes with the ${PORT_LABEL[named].toLowerCase()}: ${/^[A-Z][a-z]/.test(rest) ? rest.charAt(0).toLowerCase() + rest.slice(1) : rest}`;
     }
+  }
+  const others = saved && (sent?.oscPort !== undefined ? sent.oscPort === saved.native : sent?.nativePort !== undefined && sent.nativePort === saved.osc);
+  if (others) {
+    text = `${text} To swap the two ports, change both in one save on the Config tab.`;
   }
   return { typed, fields: new Set<PortField>([typed, named]), text };
 }
