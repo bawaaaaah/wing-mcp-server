@@ -29,6 +29,7 @@ import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeP
 import { encodeInt, encodeNodeId } from "../../../src/plugins/wing/wing-native-codec.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
+import { bridgeInternals } from "./bridge-internals.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -117,13 +118,13 @@ describe("Bridge route decision (characterization)", () => {
   beforeEach(() => {
     arp = "";
     bridge = new WingBridge(new WingStateCache());
-    (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async () => arp);
+    (bridgeInternals(bridge) as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async () => arp);
   });
 
   afterEach(async () => {
     Date.now = realNow;
     restorePerf();
-    Object.assign(bridge as unknown as Record<string, unknown>, { osc: null, native: null });
+    Object.assign(bridgeInternals(bridge) as unknown as Record<string, unknown>, { osc: null, native: null });
     await bridge.close();
   });
 
@@ -144,7 +145,7 @@ describe("Bridge route decision (characterization)", () => {
     };
     const session = { id: 1, address: `${CLIENT.address}:5000`, transport: "tcp", userAgent: null, since: 0, requests: 0, writesForwarded: 0, writesBlocked: 0, metering: false, console: null };
     const noop = () => undefined;
-    Object.assign(bridge as unknown as Record<string, unknown>, {
+    Object.assign(bridgeInternals(bridge) as unknown as Record<string, unknown>, {
       osc: { getClients: () => [oscClient], getStats: () => ({ consoles: { A: { upstreamSockets: 0 }, B: { upstreamSockets: 0 } } }), recheckRoutes: noop },
       native: { getStatus: () => ({ sessions: [session], consoles: { A: null, B: null } }), recheckRoutes: noop },
     });

@@ -1,10 +1,11 @@
 import dgram from "node:dgram";
 import net from "node:net";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
+import { BridgeIdentityDirectory, type BridgeClient, type ConnectedClient } from "./wing-bridge-directory.js";
 import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
 import { consoleUnder, peerEndpointKey, routingViewOfSettings, type BridgeSettings } from "./wing-bridge-settings.js";
 import { BridgeConsoleSide, type BridgeSideHost, type MixStrip } from "./wing-bridge-side.js";
-import { clock as identityClock, GroupedLruMap, IDENTITIES_PER_ADDRESS, IDENTITY_CACHE_LIMIT, MAC_CACHE_MS, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
+import { matchProfile, parseDeviceModel } from "./wing-bridge-identity.js";
 import type { BridgeMeterStatus } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
@@ -188,22 +189,6 @@ export interface BridgeClientIdentityStatus {
 
 const MAX_RECENT_BLOCKS = 50;
 
-/**
- * One client's identity as known: `since` is when it was first seen (the hold counts from there),
- * `macFoundAt` when ARP last found its MAC (a MAC kept from an earlier answer lasts PROFILE_MAC_TTL_MS
- * from then, see liveIdentity). Its times are on the identity clock (see clock).
- */
-interface IdentityEntry {
-  identity: ClientIdentity | null;
-  /** NEVER: not answered yet. */
-  at: number;
-  looking: boolean;
-  since: number;
-  /** NEVER: never. */
-  macFoundAt: number;
-  /** The MAC it was answered until that aged out (see identify), while it is looked up again. */
-  lostMac?: string;
-}
 /** A push on one of these, for a safe strip, means its input patch changed: resolve it again. */
 const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
 /** How long console B's meter connection stays open after its last tablet stops metering. */
@@ -279,10 +264,6 @@ function sameConsole(started: BridgeSettings, live: BridgeSettings | null): Brid
   return live && consoleAddress(live.consoleHost, live.consoleNativePort) === consoleAddress(started.consoleHost, started.consoleNativePort) ? live : null;
 }
 
-function identityKey(client: { address: string; userAgent?: string }): string {
-  return `${client.address}|${client.userAgent ?? ""}`;
-}
-
 /** Which FX an insert holds: a mix profile may set that FX's parameters, so the bridge follows it. */
 const INSERT_PATH_RE = /^\/(bus|main|mtx)\/(\d+)\/(preins|postins)\/ins$/;
 
@@ -294,32 +275,6 @@ const MODEL_PATH_RE = /^(.*)\/\$?mdl$/i;
  * (ARP not answering yet) before it is refused. The native proxy holds a tablet as long.
  */
 export const IDENTIFY_HOLD_MS = 5000;
-
-/** While a needed MAC is unknown, the ARP table is asked again this often (it is a minute otherwise). */
-const MAC_RETRY_MS = 1000;
-/** ARP lookups that must all come back empty before the status warns that MACs cannot be read here. */
-const MAC_LOOKUPS_BEFORE_WARNING = 3;
-const IDENTITY_REFRESH_MS = 60_000;
-/**
- * How long a profile's MAC stays pinned to the IP ARP last found it at (see profileMacAt), and how
- * long a client's MAC is kept once ARP no longer finds it there (see liveIdentity).
- */
-const PROFILE_MAC_TTL_MS = 5 * 60_000;
-/** "Never" on the identity clock (its 0 is the process's start, not long ago). */
-const NEVER = Number.NEGATIVE_INFINITY;
-
-/** A MAC kept from an earlier answer that ARP has not found there for PROFILE_MAC_TTL_MS. */
-function macAged(entry: IdentityEntry | undefined, now: number): boolean {
-  return entry?.identity?.mac != null && now - entry.macFoundAt > PROFILE_MAC_TTL_MS;
-}
-
-/**
- * An entry's identity, none (not answered) once its MAC has aged (see macAged): never "no MAC",
- * which only ARP answering none means.
- */
-function liveIdentity(entry: IdentityEntry | undefined, now: number): ClientIdentity | null {
-  return macAged(entry, now) ? null : (entry?.identity ?? null);
-}
 
 /**
  * Tablets and OSC apps connect to this server instead of the console, so the console sees one
@@ -351,29 +306,8 @@ export class WingBridge {
   /** Console B's meter connection, opened for the first tablet on B that asks for meters. */
   private peerMeterClient: WingMeterClient | null = null;
   private peerMeterLinger: NodeJS.Timeout | null = null;
-  private readonly macResolver = new MacResolver();
-  /** Looks up again the clients whose MAC a profile needs and is not known (see updateMacRecheck). */
-  private macRecheck: NodeJS.Timeout | null = null;
-  /**
-   * Identities by "ip|user agent", looked up once (MAC from ARP) and refreshed after a minute (see identify). Capped
-   * (least recently used dropped): the user agent is client-supplied, so IDENTITIES_PER_ADDRESS per IP, and
-   * IDENTITY_CACHE_LIMIT IPs: a flood of user agents churns its own IP's entries, never another's. One
-   * pushed out meanwhile is answered from what ARP found at its IP lately (see lastFoundIdentity).
-   */
-  private readonly identities = new GroupedLruMap<string, IdentityEntry>(IDENTITY_CACHE_LIMIT, IDENTITIES_PER_ADDRESS, (key) => key.slice(0, key.indexOf("|")));
-  /**
-   * The IP each MAC a profile names was last seen at (from ARP): what isKnownDevice reads, so a
-   * device a profile names by MAC stays known however many user agents churn `identities`. Only
-   * profiles' MACs are kept (pruned on configure): bounded by the profiles. Forgotten
-   * PROFILE_MAC_TTL_MS after ARP last found it there: an IP reused by another device is not known for good.
-   */
-  private readonly profileMacAt = new Map<string, { ip: string; at: number }>();
-  /**
-   * Profiles' MACs a client at an IP was answered until they aged, which ARP then no longer found
-   * there: that client is served as unknown (no MAC), which the status warns about (see macWarnings)
-   * until ARP finds it again or PROFILE_MAC_TTL_MS after it last did not. Bounded by the profiles.
-   */
-  private readonly lostProfileMacs = new Map<string, { ip: string; at: number }>();
+  /** Who each client is, from its address, user agent and MAC. */
+  private readonly identities: BridgeIdentityDirectory;
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
   private readonly listenErrors: BridgeListenErrors = { osc: null, native: null, discovery: null };
@@ -385,10 +319,10 @@ export class WingBridge {
   /** Serializes listener restarts (and dry runs): two quick config saves must not race to bind the same port. */
   private chain: Promise<void> = Promise.resolve();
 
-  /** `now`: the clock identity ages are on (identityClock; a test's own). */
+  /** `now`: the clock identity ages are on (absent: the identity clock; a test's own). */
   constructor(
     private readonly cache: WingStateCache,
-    private readonly now: () => number = identityClock,
+    now?: () => number,
   ) {
     const host: BridgeSideHost = {
       configured: () => this.settings !== null,
@@ -401,6 +335,14 @@ export class WingBridge {
       onPush: (consoleId, msg) => this.osc?.handleConsolePush(msg.address, msg.args, consoleId),
       onChange: (consoleId, change) => this.onConsoleChange(consoleId, change),
     };
+    this.identities = new BridgeIdentityDirectory(
+      {
+        profiles: () => this.settings?.profiles ?? [],
+        connected: () => this.connectedClients(),
+        identityChanged: (address) => this.recheckRoutes(address),
+      },
+      now,
+    );
     // Console A's changes come from the plugin's own subscription (onParamChange); B's from the side's.
     this.sides = { A: new BridgeConsoleSide("A", host, { cache: this.cache, subscribes: false }), B: new BridgeConsoleSide("B", host, { cache: null, subscribes: true }) };
   }
@@ -418,17 +360,7 @@ export class WingBridge {
     if (consolesKey(previous) !== consolesKey(next)) {
       this.lastError = null;
     }
-    const macs = this.profileMacs();
-    for (const mac of [...this.profileMacAt.keys()]) {
-      if (!macs.has(mac)) {
-        this.profileMacAt.delete(mac);
-      }
-    }
-    for (const mac of [...this.lostProfileMacs.keys()]) {
-      if (!macs.has(mac)) {
-        this.lostProfileMacs.delete(mac);
-      }
-    }
+    this.identities.profilesChanged();
     const peerMoved = peerEndpointKey(previous) !== peerEndpointKey(next);
     if (peerMoved) {
       this.closePeerMeters();
@@ -459,7 +391,7 @@ export class WingBridge {
         side.cancelSourcesRetry();
       }
     }
-    this.updateMacRecheck();
+    this.identities.updateRecheck(next.enabled);
     const route = routingKey(next);
     if (route !== this.routingKeyInUse) {
       this.routingKeyInUse = route;
@@ -707,20 +639,19 @@ export class WingBridge {
    * once and only its policy waits (`pending`, writes refused meanwhile; an unknown MAC then means
    * "no MAC").
    */
-  decideRoute(client: { address: string; userAgent?: string }): RouteDecision {
+  decideRoute(client: BridgeClient): RouteDecision {
     const profiles = this.settings?.profiles ?? [];
     const fallback = this.settings?.defaultConsole ?? "A";
     if (profiles.length === 0) {
       return routedTo(fallback, POLICY_GLOBAL);
     }
     const routed = this.usesB();
-    const identity = this.identify(client);
+    const identity = this.identities.identify(client);
     if (!identity && !routed) {
       return routedTo(fallback, POLICY_PENDING);
     }
-    if (!identity || (routed && identity.mac === null && this.needsMac())) {
-      const since = this.identities.get(identityKey(client))?.since ?? this.now();
-      if (this.now() - since < IDENTIFY_HOLD_MS) {
+    if (!identity || (routed && identity.mac === null && this.identities.needsMac())) {
+      if (this.identities.heldFor(client) < IDENTIFY_HOLD_MS) {
         return ROUTE_IDENTIFYING;
       }
       if (identity === null) {
@@ -745,7 +676,7 @@ export class WingBridge {
    * routed there: null otherwise, so a write is never judged by the other console's rules). Null
    * too while the client is being identified or is refused: its writes are refused, never let through.
    */
-  policyFor(client: { address: string; userAgent?: string }, consoleId?: BridgeConsole): ClientPolicy | null {
+  policyFor(client: BridgeClient, consoleId?: BridgeConsole): ClientPolicy | null {
     // Never throws (it is read from socket handlers): anything not routed under a known policy is null.
     const route = this.decideRoute(client);
     switch (route.kind) {
@@ -787,249 +718,9 @@ export class WingBridge {
     }
   }
 
-  private needsMac(): boolean {
-    return (this.settings?.profiles ?? []).some((p) => p.match.mac);
-  }
-
-  /**
-   * The client's identity. Its MAC is looked up (ARP) the first time it is seen, profiles or not, so
-   * the Bridge tab can show it and a profile can be keyed on it, then refreshed every minute — every
-   * second while a profile needs it and it is not known. A MAC once known is kept when a refresh
-   * finds nothing (an ARP entry ages out while the device is idle), for PROFILE_MAC_TTL_MS after ARP
-   * last found it (see liveIdentity); another MAC replaces it at once, and unpins any other MAC there.
-   * Returns null (being identified) only while a profile needs the MAC and no lookup has answered
-   * since the client was first seen or since its MAC aged (a lookup not started yet, past the
-   * resolver's caps, is asked again at the client's next datagram or retry); `{ mac: null }` only
-   * once ARP answered none. While ARP keeps answering none where a profile's MAC was, the status
-   * warns of it (see lostProfileMacs). A change from what was answered re-checks the routes of the
-   * clients at that address only.
-   * `lane`: "reserved" for a client that is no forgery (a tablet holding a TCP session), which may
-   * use the lookups kept in reserve (see MacResolver.tryLookup), as an IP a profile names always may.
-   */
-  private identify(client: { address: string; userAgent?: string }, lane: "normal" | "reserved" = "normal"): ClientIdentity | null {
-    const model = parseDeviceModel(client.userAgent);
-    const key = identityKey(client);
-    let entry = this.identities.get(key);
-    // Its MAC aged (a device quiet for minutes, nothing looked it up): it is identified again, held
-    // from now and looked up at once; until ARP answers it is answered nothing (a profile keyed on
-    // MAC: identifying), never "no MAC" (judged by the global safes, or refused for good).
-    if (entry && macAged(entry, this.now())) {
-      entry = { identity: null, at: NEVER, looking: entry.looking, since: this.now(), macFoundAt: NEVER, lostMac: entry.identity?.mac ?? undefined };
-      this.identities.set(key, entry);
-    }
-    const needsMac = this.needsMac();
-    const live = liveIdentity(entry, this.now());
-    const refreshMs = needsMac && live && live.mac === null ? MAC_RETRY_MS : IDENTITY_REFRESH_MS;
-    // What this call answers if it knows nothing of its own: what ARP found at the address lately
-    // (within its cache's minute: the device found then is likely the one still there).
-    const fallback = this.lastFoundIdentity(client.address, model, MAC_CACHE_MS);
-    const due = (!entry || this.now() - entry.at > refreshMs) && !entry?.looking;
-    const lookup = due ? this.macResolver.tryLookup(client.address, lane === "reserved" || this.profileIps().has(client.address)) : null;
-    // Refused (the resolver's caps): first seen now all the same, so the hold counts from here.
-    if (due && lookup === null && !entry) {
-      this.identities.set(key, { identity: null, at: NEVER, looking: false, since: this.now(), macFoundAt: NEVER });
-    }
-    if (lookup !== null) {
-      const since = entry?.since ?? this.now();
-      this.identities.set(key, { identity: entry?.identity ?? null, at: entry?.at ?? NEVER, looking: true, since, macFoundAt: entry?.macFoundAt ?? NEVER, lostMac: entry?.lostMac });
-      void lookup.then((found) => {
-        const current = this.identities.get(key);
-        const previous = liveIdentity(current, this.now());
-        const mac = found ?? previous?.mac ?? null;
-        const macFoundAt = found !== null ? this.now() : (current?.macFoundAt ?? NEVER);
-        // The MAC ARP no longer finds there: kept while it answers none (each answer renews the
-        // warning below), also one that aged while this lookup ran.
-        const lostMac = found !== null ? undefined : (current?.lostMac ?? (macAged(current, this.now()) ? (current?.identity?.mac ?? undefined) : undefined));
-        this.identities.set(key, { identity: { ip: client.address, mac, model }, at: this.now(), looking: false, since, macFoundAt, lostMac });
-        // Seen there only when ARP found it now (not a MAC kept from an earlier answer): only the MAC
-        // found stays pinned to that IP (another one found there: DHCP gave it to another device).
-        if (found !== null) {
-          for (const [pinned, pin] of this.profileMacAt) {
-            if (pin.ip === client.address) {
-              this.profileMacAt.delete(pinned);
-            }
-          }
-          if (this.profileMacs().has(found)) {
-            this.profileMacAt.set(found, { ip: client.address, at: this.now() });
-          }
-          for (const [lost, seen] of this.lostProfileMacs) {
-            if (lost === found || seen.ip === client.address) {
-              this.lostProfileMacs.delete(lost);
-            }
-          }
-        } else if (lostMac && this.profileMacs().has(lostMac)) {
-          // A profile's MAC ARP no longer finds there: what is at that IP is served as unknown, said in the status.
-          this.lostProfileMacs.set(lostMac, { ip: client.address, at: this.now() });
-        }
-        // What identify() answered meanwhile: being identified while a profile needs the MAC, else no MAC.
-        const answered = previous ?? fallback ?? (needsMac ? null : { mac: null, model });
-        if (!answered || answered.mac !== mac || answered.model !== model) {
-          this.recheckRoutes(client.address);
-        }
-      });
-    }
-    const known = liveIdentity(this.identities.get(key), this.now()) ?? fallback;
-    if (known) {
-      return known;
-    }
-    return needsMac ? null : { ip: client.address, mac: null, model };
-  }
-
-  /**
-   * What ARP found at `ip` within `maxAgeMs`, for a client whose own entry is gone or not answered
-   * yet: null if nothing. Routing reads it for MAC_CACHE_MS (a minute on, the IP may be another
-   * device's: it is looked up again instead); isKnownDevice as long as a pin lasts (PROFILE_MAC_TTL_MS).
-   */
-  private lastFoundIdentity(ip: string, model: string | null, maxAgeMs: number): ClientIdentity | null {
-    const mac = this.macResolver.lastFound(ip, maxAgeMs);
-    return mac === null ? null : { ip, mac, model };
-  }
-
-  /**
-   * The client's identity as known, nothing looked up: its own entry, else what ARP found at its IP
-   * within `maxAgeMs` (see lastFoundIdentity).
-   */
-  private cachedIdentity(client: { address: string; userAgent?: string }, maxAgeMs: number): ClientIdentity | null {
-    return liveIdentity(this.identities.get(identityKey(client)), this.now()) ?? this.lastFoundIdentity(client.address, parseDeviceModel(client.userAgent), maxAgeMs);
-  }
-
-  /**
-   * While the bridge is on and a profile keys on MAC, the connected clients whose MAC is not known
-   * yet are looked up again every MAC_RETRY_MS, whether or not they send anything: an OSC app that
-   * was refused (MAC unknown) and then stays quiet is served as soon as its MAC shows up in the ARP
-   * table, not at its next message. Those whose MAC is known are looked up again every minute (see
-   * identify), so a profile's MAC stays pinned for a connected device ARP still finds, idle or not.
-   * Nothing is sent to the device to make it appear.
-   */
-  private updateMacRecheck(): void {
-    const wanted = !!this.settings?.enabled && this.needsMac();
-    if (!wanted) {
-      this.stopMacRecheck();
-      return;
-    }
-    if (this.macRecheck) {
-      return;
-    }
-    this.macRecheck = setInterval(() => this.recheckUnknownMacs(), MAC_RETRY_MS);
-    this.macRecheck.unref?.();
-  }
-
-  private stopMacRecheck(): void {
-    if (this.macRecheck) {
-      clearInterval(this.macRecheck);
-    }
-    this.macRecheck = null;
-  }
-
-  private recheckUnknownMacs(): void {
-    const clients = [
-      ...(this.osc?.getClients() ?? []).map((c) => ({ address: c.address, userAgent: undefined as string | undefined, session: false })),
-      ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined, session: true })),
-    ];
-    // The longest unanswered first (never answered, or refused by the lookup caps, first of all): the
-    // caps let a few lookups run at once, and every client gets its turn, not the first few listed.
-    const lastAnswered = (client: { address: string; userAgent?: string }) => this.identities.get(identityKey(client))?.at ?? NEVER;
-    // Compared, not subtracted: NEVER - NEVER is NaN, which no sort reads as "equal".
-    const order = clients.map((client) => ({ client, at: lastAnswered(client) })).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    // identify() asks ARP again once the last answer is older than MAC_RETRY_MS (a minute for a MAC
-    // known: a device still connected, idle maybe, keeps its profile's MAC pinned there while ARP
-    // finds it). A tablet holding a TCP session is no forgery: it may use the lookups kept in reserve.
-    for (const { client } of order) {
-      this.identify(client, client.session ? "reserved" : "normal");
-    }
-  }
-
-  /**
-   * See BridgeStatus.warnings: MAC lookups that never find anything while a profile needs one, and
-   * profiles' MACs ARP no longer finds where a client was known by them (see lostProfileMacs).
-   */
-  private macWarnings(): string[] {
-    if (!this.needsMac()) {
-      return [];
-    }
-    const lost: string[] = [];
-    for (const [mac, seen] of this.lostProfileMacs) {
-      if (this.now() - seen.at > PROFILE_MAC_TTL_MS) {
-        this.lostProfileMacs.delete(mac);
-        continue;
-      }
-      const names = (this.settings?.profiles ?? []).filter((p) => normalizeMac(p.match.mac) === mac).map((p) => `"${p.name}"`);
-      lost.push(
-        `profile ${names.join(", ")}'s MAC ${mac} is no longer in this server's ARP table at ${seen.ip} (not found for over ${PROFILE_MAC_TTL_MS / 60_000} minutes): ` +
-          "a device there is served as unknown (no MAC) until ARP finds it again",
-      );
-    }
-    const { lookups, found } = this.macResolver.stats;
-    if (lookups < MAC_LOOKUPS_BEFORE_WARNING || found > 0) {
-      return lost;
-    }
-    return [
-      ...lost,
-      `a profile is keyed on MAC address, but none of this server's ${lookups} ARP lookups found one: the devices may be on another subnet, behind NAT, ` +
-        "or this server cannot read its ARP table (/proc/net/arp, or the arp tool). Devices those profiles route to another console are refused; key them on IP instead.",
-    ];
-  }
-
-  /**
-   * A device some profile names by IP or MAC, from what is known of it (nothing is looked up): when a
-   * transport's client cap is reached, its connection is never closed for an unknown one. A model
-   * alone does not count: any client can send one. Nor does an IP a profile names with a MAC while that
-   * MAC is not found there: a forger at an absent device's IP is not taken for it.
-   */
-  isKnownDevice(client: { address: string; userAgent?: string }): boolean {
-    const naming = (this.settings?.profiles ?? []).filter((p) => p.match.ip || p.match.mac);
-    if (naming.length === 0) {
-      return false;
-    }
-    const cached = this.cachedIdentity(client, PROFILE_MAC_TTL_MS);
-    const model = cached?.model ?? parseDeviceModel(client.userAgent);
-    const identities = [cached ?? { ip: client.address, mac: null, model }];
-    // A profile's MAC last seen at this IP, whatever the cache still holds of this user agent.
-    for (const [mac, seen] of this.profileMacAt) {
-      if (this.now() - seen.at > PROFILE_MAC_TTL_MS) {
-        this.profileMacAt.delete(mac);
-      } else if (seen.ip === client.address) {
-        identities.push({ ip: client.address, mac, model });
-      }
-    }
-    return identities.some((identity) => naming.some((profile) => matchProfile([profile], identity) !== null));
-  }
-
-  /**
-   * For the OSC listener at its global cap: a newcomer whose MAC a profile may name, not known yet, is
-   * answered from the last read of the whole neighbour table, or the next (see MacResolver.tryHeldLookup:
-   * one read answers every newcomer waiting, reads start 200 ms apart, so a flood of forged ones neither
-   * runs `arp` without end nor keeps a real one waiting); an IP a profile names is looked up in the reserved
-   * lane. This resolves once that answered (a MAC found is kept, so isKnownDevice reads it); null when
-   * there is nothing to wait for (no profile keys on MAC, or no lookup is due or could start).
-   */
-  private whenIdentified(client: { address: string }): Promise<void> | null {
-    if (!this.needsMac()) {
-      return null;
-    }
-    if (this.profileIps().has(client.address)) {
-      this.identify(client, "reserved");
-      // Once it settles, the resolver holds the answer: cachedIdentity reads it (see lastFoundIdentity).
-      return this.macResolver.running(client.address)?.then(() => undefined) ?? null;
-    }
-    return this.macResolver.tryHeldLookup(client.address)?.then(() => undefined) ?? null;
-  }
-
-  /** The IPs the profiles name: their lookups may use those kept in reserve. */
-  private profileIps(): Set<string> {
-    return new Set((this.settings?.profiles ?? []).flatMap((profile) => (profile.match.ip ? [profile.match.ip] : [])));
-  }
-
-  /** The MACs the profiles name, normalised as ARP's are. */
-  private profileMacs(): Set<string> {
-    const macs = new Set<string>();
-    for (const profile of this.settings?.profiles ?? []) {
-      const mac = normalizeMac(profile.match.mac);
-      if (mac) {
-        macs.add(mac);
-      }
-    }
-    return macs;
+  /** Whether `client` is a device some profile names, from what is known of it (see BridgeIdentityDirectory.isKnown). */
+  isKnownDevice(client: BridgeClient): boolean {
+    return this.identities.isKnown(client);
   }
 
   /** Re-routes every connected client, or those at `address` (OSC re-pointed, native let go when its console changed). */
@@ -1038,8 +729,16 @@ export class WingBridge {
     this.native?.recheckRoutes(address);
   }
 
-  private identityStatus(client: { address: string; userAgent?: string }): BridgeClientIdentityStatus {
-    const identity = this.identify(client);
+  /** The clients connected now, as the identity directory reads them. */
+  private connectedClients(): ConnectedClient[] {
+    return [
+      ...(this.osc?.getClients() ?? []).map((c) => ({ address: c.address, userAgent: undefined, session: false })),
+      ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined, session: true })),
+    ];
+  }
+
+  private identityStatus(client: BridgeClient): BridgeClientIdentityStatus {
+    const identity = this.identities.identify(client);
     const route = this.decideRoute(client);
     const model = identity?.model ?? parseDeviceModel(client.userAgent);
     return { mac: identity?.mac ?? null, model, profile: statusProfile(route) };
@@ -1054,12 +753,8 @@ export class WingBridge {
       lastActive: this.lastActiveRouting,
       movedClients: (before, after) => {
         const moved = new Set<string>();
-        const seen = [
-          ...(this.osc?.getClients() ?? []).map((c) => ({ address: c.address, userAgent: undefined as string | undefined })),
-          ...(this.native?.getStatus().sessions ?? []).map((s) => ({ address: s.address.replace(/:\d+$/, ""), userAgent: s.userAgent ?? undefined })),
-        ];
-        for (const client of seen) {
-          const identity = this.cachedIdentity(client, PROFILE_MAC_TTL_MS) ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
+        for (const client of this.connectedClients()) {
+          const identity = this.identities.cached(client) ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
           const from = consoleUnder(before, identity);
           const to = consoleUnder(after, identity);
           if (from !== to) {
@@ -1145,7 +840,7 @@ export class WingBridge {
       consoles: { A: consoleStatus("A"), B: consoleStatus("B") },
       clients,
       recentBlocks: [...this.recentBlocks].reverse(),
-      warnings: [...bridgeWarnings(s), ...this.macWarnings()],
+      warnings: [...bridgeWarnings(s), ...this.identities.warnings()],
       listenErrors: { ...this.listenErrors },
       listenError: this.listenErrorSummary(),
       lastError: this.lastError,
@@ -1173,7 +868,7 @@ export class WingBridge {
   async close(): Promise<void> {
     this.attachClient(null);
     this.attachPeerClient(null);
-    this.stopMacRecheck();
+    this.identities.stopRecheck();
     // A patch read still running (or a retry due) must not land, nor schedule another, once closed.
     for (const side of Object.values(this.sides)) {
       side.abandonSourceReads();
@@ -1295,7 +990,7 @@ export class WingBridge {
         hasSafes: () => this.hasRestrictions(),
         policyFor: (client, consoleId) => this.policyFor(client, consoleId),
         routeFor: (client) => this.decideRoute(client),
-        isKnown: (client) => this.isKnownDevice(client),
+        isKnown: (client) => this.identities.isKnown(client),
         walkTargets: (consoleId) => {
           if (!isConsoleId(consoleId)) {
             return [];
@@ -1406,8 +1101,8 @@ export class WingBridge {
       peer: this.peerOscEndpoint(),
       routeFor: (client) => this.decideRoute(client),
       getPolicy: (client, consoleId) => this.policyFor(client, consoleId),
-      isKnown: (client) => this.isKnownDevice(client),
-      identify: (client) => this.whenIdentified(client),
+      isKnown: (client) => this.identities.isKnown(client),
+      identify: (client) => this.identities.whenIdentified(client),
       onBlocked: (blocked) => this.noteBlocked(blocked),
     });
     try {
