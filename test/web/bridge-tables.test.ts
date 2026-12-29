@@ -5,6 +5,7 @@ import {
   consoleState,
   disconnectQuestion,
   friendlyError,
+  nativeErrorText,
   safesText,
   unreachableNote,
   routingProblems,
@@ -108,6 +109,30 @@ describe("bridge tables (two consoles)", () => {
     // The routing banner keeps reading the primary state.
     const routed = { ...(mk("unreachable", { native: native("connected") }) as object), defaultConsole: "B" as const, profiles: [] };
     expect(routingProblems(routed as never)).to.deep.equal([]);
+  });
+
+  it("says a native link's failure by its code; an older server's, sent with none, by what its message starts with", () => {
+    const said: [string, Parameters<typeof nativeErrorText>[1], string][] = [
+      ["cannot reach console B: connect ECONNREFUSED 10.0.0.2:2222", { code: "ECONNREFUSED" }, "refused the connection (10.0.0.2:2222)"],
+      ["connect ETIMEDOUT 10.0.0.2:2222", { code: "ETIMEDOUT" }, "did not answer (timed out) (10.0.0.2:2222)"],
+      ["connect EHOSTUNREACH 10.0.0.2:2222 - Local (10.0.0.9:0)", { code: "EHOSTUNREACH" }, "cannot be reached (no route to it) (10.0.0.2:2222 - Local (10.0.0.9:0))"],
+      ["read ECONNRESET", { code: "ECONNRESET" }, "closed the connection"],
+      ["cannot reach console A: getaddrinfo ENOTFOUND desk.local", { code: "ENOTFOUND", host: "desk.local" }, "address not found (desk.local)"],
+      // A code the page has no words for, or another way of saying one: as the server says it.
+      ["write EPIPE", { code: "EPIPE" }, "write EPIPE"],
+      ["write ECONNRESET", { code: "ECONNRESET" }, "write ECONNRESET"],
+      // Each address of a name tried: no message of its own, the code says it.
+      ["cannot reach console B: ", { code: "ECONNREFUSED" }, "refused the connection"],
+    ];
+    for (const [message, failure, words] of said) {
+      expect(nativeErrorText(message, failure), message).to.equal(words);
+    }
+    for (const [message, , words] of said.slice(0, -1)) {
+      expect(nativeErrorText(message), `older server: ${message}`).to.equal(words);
+    }
+    // The server says there is no code: the message is not read for one.
+    expect(nativeErrorText("no answer from 10.0.0.2:2222 within 5.0 s", null)).to.equal("no answer from 10.0.0.2:2222 within 5.0 s");
+    expect(nativeErrorText("ETIMEDOUT", null)).to.equal("ETIMEDOUT");
   });
 
   it("does not keep a console unreachable on a stale native error once OSC answers and no tablet is on it", () => {

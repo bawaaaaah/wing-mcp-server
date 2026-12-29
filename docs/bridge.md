@@ -500,7 +500,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   one of `mac_unknown`, `mac_not_looked_up`, `console_unset` (with its `console`),
   `route_lookup_failed`, `route_invalid`), and per table: its address, profiles, clients, native link,
   node map and safes state. A table's native `lastError` is the last failure of its connection and is
-  cleared when it connects again, and sits at `consoles.A.native.lastError` / `consoles.B.native.lastError`;
+  cleared when it connects again, and sits at `consoles.A.native.lastError` / `consoles.B.native.lastError`,
+  with `failure` beside it: the socket error's own code (`{ code: "ECONNREFUSED" }`, with the `host` not found
+  for `ENOTFOUND` and `EAI_AGAIN`), null when it has none (no answer in time) or nothing failed;
   `consoles.<A|B>.native.notice` (`{ message, at }`, `at` in milliseconds since the epoch, null when
   there is none) holds informational events kept apart from failures ("console moved to …: its tablets
   were let go", "console no longer configured: its tablets were let go"). `consoles.<A|B>.oscReachable`

@@ -15,6 +15,7 @@
 // - With safes set, a write to a protected node never leaves the bridge; the node is read back
 //   instead, which snaps the tablet's control back to the real value.
 
+import type { ConsoleFailure } from "#shared/console-failure.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { EventEmitter } from "node:events";
 import http from "node:http";
@@ -42,6 +43,7 @@ import { plainIpv4 } from "./wing-bridge-discovery.js";
 import { clock, crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js";
 import type { ConsoleId } from "./wing-config.js";
 import { failedRouteLookup, invalidRouteRefusal, providedRoute, providedRouteForBound, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
+import { consoleFailureOf } from "./wing-error-status.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
 import { consoleAddress, consoleLabel } from "./wing-console-address.js";
 
@@ -238,6 +240,8 @@ export interface NativeConsoleStatus {
   map: NativeMapStatus;
   /** The last failure of this console's connection; null once it connects again. */
   lastError: string | null;
+  /** `lastError` as a code (see consoleFailureOf); null when it has none (no answer in time, say), or with no failure. */
+  failure?: ConsoleFailure | null;
   /** The last informational event (console moved, ...), kept apart from failures. */
   notice: NativeLaneNotice | null;
 }
@@ -986,8 +990,8 @@ class ConsoleLane {
   mapState: NativeMapStatus["state"] = "idle";
   mapStale = false;
   mapError: string | null = null;
-  /** What went wrong with this console's connection; cleared when it connects. */
-  lastError: string | null = null;
+  /** What went wrong with this console's connection, and as a code when it has one; cleared when it connects. */
+  private failed: { message: string; failure: ConsoleFailure | null } | null = null;
   /** Something the operator should know that is not a failure ("console moved to ..."). */
   notice: NativeLaneNotice | null = null;
   /**
@@ -1017,7 +1021,7 @@ class ConsoleLane {
     this.upstream.on("open", () => {
       // Whatever went wrong before is over. The map and connection now belong to this address, even
       // with no safes (a map learned from tablets' own listings must be reset if the console moves).
-      this.lastError = null;
+      this.failed = null;
       this.boundTo = this.upstream.endpointKey;
     });
     this.upstream.on("value", (id: number, value: Buffer) => this.broadcast(Buffer.concat([encodeNodeId(id), value])));
@@ -1028,8 +1032,8 @@ class ConsoleLane {
         this.map.markComplete(request.targetId);
       }
     });
-    this.upstream.on("error", (err: Error) => (this.lastError = err.message));
-    this.upstream.on("desync", () => (this.lastError = "replies from the console stopped matching requests; reconnecting"));
+    this.upstream.on("error", (err: Error) => this.noteFailure(err.message, err));
+    this.upstream.on("desync", () => this.noteFailure("replies from the console stopped matching requests; reconnecting"));
     this.upstream.on("closed", () => {
       // Every tablet's view now lags the console; closing makes them reconnect and resync, as after a
       // console reboot. The map is kept: ids are stable for a firmware.
@@ -1126,9 +1130,15 @@ class ConsoleLane {
       upstream: this.upstream.state,
       sessions: this.sessions.size,
       map: { state: this.mapState, nodes: this.map.size, stale: this.mapStale, lastError: this.mapError },
-      lastError: this.lastError,
+      lastError: this.failed?.message ?? null,
+      failure: this.failed?.failure ?? null,
       notice: this.notice,
     };
+  }
+
+  /** This console's connection failed: `message` says it, `err` (when an error did it) gives its code. */
+  noteFailure(message: string, err?: unknown): void {
+    this.failed = { message, failure: consoleFailureOf(err) };
   }
 
   /** What is protected, or the console, changed: the map is walked again (now, when tablets are on it). */
@@ -1835,7 +1845,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
       },
       (err: unknown) => {
         const message = `cannot reach console ${lane.consoleId}: ${errorMessage(err)}`;
-        lane.lastError = message;
+        lane.noteFailure(message, err);
         // Refused with the reason, never left waiting (its lane's other tablets go too: see "closed").
         this.noteSessionError(session, message);
         session.close();
