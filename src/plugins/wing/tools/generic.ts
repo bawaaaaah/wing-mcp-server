@@ -50,7 +50,8 @@ async function withPathHint<T>(ctx: WingPluginContext, path: string, fn: () => P
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof WingTimeoutError) {
+    // Not when the socket said why (a cause): the path has nothing to do with it.
+    if (err instanceof WingTimeoutError && err.cause === undefined) {
       throw new WingTimeoutError(`${err.message} for ${path} — the console does not answer an unknown path.${await pathHint(ctx, path)}`);
     }
     throw err;

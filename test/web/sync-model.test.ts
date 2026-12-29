@@ -312,6 +312,7 @@ describe("Sync tab model", () => {
       [{ code: "ETIMEDOUT" }, unreachable],
       [{ code: "EHOSTUNREACH" }, unreachable],
       [{ code: "ENETUNREACH" }, unreachable],
+      [{ code: "EACCES" }, "The console has an address this server may not send to (a broadcast address, a firewall). Check the address."],
       [{ code: "osc_timeout" }, "The console did not answer: check that it is on, and its address and OSC port."],
       // No words of the tab's own: the server's.
       [{ code: "ECONNRESET" }, "in other words"],

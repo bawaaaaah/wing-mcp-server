@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
+import { consoleFailureOf } from "../../../src/plugins/wing/wing-error-status.js";
 import { WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import {
   WingOscClient,
@@ -329,6 +330,38 @@ describe("WingOscClient (against a real WingMockServer over loopback UDP)", () =
         expect(error).to.be.instanceOf(WingTimeoutError);
       } finally {
         await deadClient.close();
+      }
+    });
+
+    // The socket says why a datagram could not go only after send() returned: it was logged and lost, and
+    // every one of these read as "did not answer" (the Sync tab's Console B, a route's 502).
+    it("a datagram the socket could not send: the request times out with the socket's reason, until something is heard", async () => {
+      const cases: [NodeJS.ErrnoException & { hostname?: string }, object][] = [
+        [Object.assign(new Error("getaddrinfo ENOTFOUND nope.invalid"), { code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "nope.invalid" }), { code: "ENOTFOUND", host: "nope.invalid" }],
+        [Object.assign(new Error("send EHOSTUNREACH 10.0.0.9:2223"), { code: "EHOSTUNREACH", syscall: "send" }), { code: "EHOSTUNREACH" }],
+        [Object.assign(new Error("send ENETUNREACH 10.0.0.9:2223"), { code: "ENETUNREACH", syscall: "send" }), { code: "ENETUNREACH" }],
+        [Object.assign(new Error("send EACCES 10.0.0.255:2223"), { code: "EACCES", syscall: "send" }), { code: "EACCES" }],
+      ];
+      type Sender = { send: (...args: unknown[]) => void };
+      for (const [reason, failure] of cases) {
+        const unreachable = new WingOscClient({ host: "127.0.0.1", port: await getClosedPort(), requestTimeoutMs: 100 });
+        await unreachable.connect();
+        try {
+          const { socket } = (unreachable as unknown as { udpPort: { socket: Sender } }).udpPort;
+          const send = socket.send.bind(socket);
+          socket.send = (...args) => void setImmediate(() => (args.at(-1) as (err: Error) => void)(reason));
+          const rejection = (): Promise<unknown> => unreachable.get("/ch/1/fdr").then(() => null, (err: unknown) => err);
+          const err = await rejection();
+          expect(err, reason.message).to.be.instanceOf(WingTimeoutError);
+          expect((err as Error).message).to.equal(`The console could not be reached: ${reason.message}`);
+          expect(consoleFailureOf(err), reason.message).to.deep.equal(failure);
+          // Heard since: a request not answered then is not that socket error's doing.
+          socket.send = send;
+          (unreachable as unknown as { lastActivityAt: number }).lastActivityAt = Date.now() + 1;
+          expect(consoleFailureOf(await rejection()), "heard since").to.deep.equal({ code: "osc_timeout" });
+        } finally {
+          await unreachable.close();
+        }
       }
     });
   });

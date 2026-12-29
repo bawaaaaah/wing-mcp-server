@@ -722,7 +722,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
   // What the line says, in order of what matters: a queued OFF, a message, why the buttons are dead, then the compare.
   // The reason wins over an old compare: its result no longer describes what the buttons would act on.
   // Console B in error: said with any notice ("Saved." alone read as all well under a red pill).
-  const peerDown = stale ? null : peerErrorLine(status.peer, status.peer.error ? friendlyError(status.peer.error, status.peer.failure).text : null);
+  const peerDown = stale ? null : peerErrorLine(status.peer, status.peer.error ? friendlyError(status.peer.error, status.peer.failure).text : null, status.peer.failure);
   const lineText =
     problems.length > 0
       ? null

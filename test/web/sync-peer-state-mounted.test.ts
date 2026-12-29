@@ -77,8 +77,13 @@ describe("Sync tab (mounted): Console B's state in the connection line and the b
 
   it("console B in error with a failure code: said in the tab's words, in the bar and the status", async () => {
     const p = await mount({ state: "error", lastActivityAt: null, error: "in other words", failure: { code: "ENOTFOUND", host: "wing-b.local" } });
-    expect(barText(p)).to.include("The address wing-b.local cannot be found. Check the host name.");
+    expect(barText(p)).to.include("Console B's address wing-b.local cannot be found. Check the host name.");
     const values = p.container.querySelectorAll("dd").map((e) => e.textContent);
     expect(values.filter((text) => text.startsWith("The address wing-b.local cannot be found. Check the host name."))).to.have.length(1);
+  });
+
+  it("console B silent: said once (not 'Console B is not answering: The console did not answer')", async () => {
+    const p = await mount({ state: "error", lastActivityAt: null, error: "WING OSC request timed out after 1000ms", failure: { code: "osc_timeout" } });
+    expect(barText(p)).to.include("Console B did not answer: check that it is on, and its address and OSC port.").and.not.include("is not answering: The console");
   });
 });

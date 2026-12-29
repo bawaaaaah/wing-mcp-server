@@ -45,6 +45,8 @@ describe("statusOf: one scale for routes and config saves", () => {
       [new AggregateError([refused], "all failed"), { code: "ECONNREFUSED" }],
       [new WingUnavailableError("WING OSC send failed: getaddrinfo ENOTFOUND wing-b.local", { cause: dns }), { code: "ENOTFOUND", host: "wing-b.local" }],
       [new WingOscTimeoutError("WING OSC request timed out after 1000ms"), { code: "osc_timeout" }],
+      [new WingOscTimeoutError("The console could not be reached: getaddrinfo ENOTFOUND wing-b.local", { cause: dns }), { code: "ENOTFOUND", host: "wing-b.local" }],
+      [Object.assign(new Error("send EACCES 10.0.0.255:2223"), { code: "EACCES", syscall: "send" }), { code: "EACCES" }],
     ];
     for (const [err, failure] of coded) {
       expect(consoleFailureOf(err), err.message).to.deep.equal(failure);
@@ -58,6 +60,8 @@ describe("statusOf: one scale for routes and config saves", () => {
       new WingTimeoutError("console B did not answer the bulk-set"),
       new Error("connect ECONNREFUSED, in words only"),
       Object.assign(new Error("bind EADDRNOTAVAIL"), { code: "EADDRNOTAVAIL", syscall: "bind" }),
+      // A file's, not the network's.
+      Object.assign(new Error("EACCES: permission denied, open '/x'"), { code: "EACCES", syscall: "open" }),
       "ECONNREFUSED",
       null,
     ];

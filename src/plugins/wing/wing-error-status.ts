@@ -4,7 +4,7 @@
 // 500 on a config save.
 
 import { z } from "zod";
-import { consoleFailure, isNetworkErrorCode, type ConsoleFailure } from "#shared/console-failure.js";
+import { consoleFailure, isNetworkErrorCode, OSC_TIMEOUT, type ConsoleFailure } from "#shared/console-failure.js";
 import { INTERNAL_ERROR_MESSAGE } from "../../core/http-errors.js";
 import { errorMessage, formatZodIssues, WingConfigValueError, WingConfirmRequiredError, zodIssueProblem, type FieldProblem, WingError, WingPluginStoppingError, WingRequestError, WingShowModeGateError, WingValueError } from "./wing-errors.js";
 
@@ -48,6 +48,17 @@ export function isLocalSocketError(err: unknown): err is Error {
   return err instanceof Error && errorAndCauses(err).some((e) => typeof e.syscall === "string" && LOCAL_SOCKET_SYSCALLS.has(e.syscall) && typeof e.code === "string" && LOCAL_SOCKET_CODES.has(e.code));
 }
 
+/** The system calls that reach for the console from a socket already open. */
+const REMOTE_SOCKET_SYSCALLS = new Set(["connect", "send", "sendmsg"]);
+
+/**
+ * An error whose code says the network, or the console, could not be reached. EACCES is one only on a
+ * connect or a send (an address this machine may not send to, a broadcast one): elsewhere it is a file's.
+ */
+function hasNetworkCode(e: Record<string, unknown>): boolean {
+  return isNetworkErrorCode(e.code) && (e.code !== "EACCES" || (typeof e.syscall === "string" && REMOTE_SOCKET_SYSCALLS.has(e.syscall)));
+}
+
 /**
  * `err` is a socket error towards the console (see NETWORK_ERROR_CODES): 502, as a WingUnavailableError.
  * A system error (a `syscall` on it or on one it holds), with a network code on it or on one it holds:
@@ -59,19 +70,21 @@ export function isNetworkError(err: unknown): err is Error {
     return false;
   }
   const all = errorAndCauses(err);
-  return all.some((e) => typeof e.syscall === "string") && all.some((e) => isNetworkErrorCode(e.code));
+  return all.some((e) => typeof e.syscall === "string") && all.some(hasNetworkCode);
 }
 
 /**
  * Why the console could not be asked, as a code: a socket error towards it (its errno code, and the
  * name not found), itself or as the cause of a WingError, or a request it did not answer in time
- * (WingOscTimeoutError). Null for any other error.
+ * (WingOscTimeoutError; its cause's code when the socket said why). Null for any other error.
  */
 export function consoleFailureOf(err: unknown): ConsoleFailure | null {
   if (err instanceof WingError) {
-    return consoleFailure(err.code) ?? consoleFailureOf(err.cause);
+    const own = consoleFailure(err.code);
+    // Not answered in time, the socket having said why: that is the failure.
+    return own === null || own.code === OSC_TIMEOUT ? (consoleFailureOf(err.cause) ?? own) : own;
   }
-  const cause = isNetworkError(err) ? errorAndCauses(err).find((e) => isNetworkErrorCode(e.code)) : undefined;
+  const cause = isNetworkError(err) ? errorAndCauses(err).find(hasNetworkCode) : undefined;
   return cause ? consoleFailure(cause.code, cause.hostname) : null;
 }
 
@@ -126,7 +139,7 @@ export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatu
   return {
     status,
     message: errorMessage(err),
-    ...(err.code === undefined ? consoleFailureOf(err) : { code: err.code }),
+    ...(err.code === undefined || err.code === OSC_TIMEOUT ? consoleFailureOf(err) : { code: err.code }),
     ...(err instanceof WingConfigValueError ? { errors: err.problems } : {}),
     internal: false,
   };

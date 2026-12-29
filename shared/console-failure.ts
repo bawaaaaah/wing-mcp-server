@@ -15,6 +15,8 @@ export const NETWORK_ERROR_CODES = [
   "EAI_AGAIN",
   "EADDRNOTAVAIL",
   "EAFNOSUPPORT",
+  /** On a connect or a send only (an address this machine may not send to); on a file it is not the network's. */
+  "EACCES",
 ] as const;
 export type NetworkErrorCode = (typeof NETWORK_ERROR_CODES)[number];
 

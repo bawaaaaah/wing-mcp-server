@@ -237,6 +237,12 @@ function canonicalizeShadowAddress(address: string): string {
 
 
 /**
+ * How long a socket error explains the requests not answered after it: a name's lookup may fail well after
+ * the request it was for timed out (a resolver that does not answer), and the next request's then says why.
+ */
+const SOCKET_ERROR_MEMORY_MS = 10_000;
+
+/**
  * OSC control-plane client for a WING console (UDP, default port 2223).
  *
  * Implements a single FIFO in-flight-request queue: the WING OSC protocol
@@ -299,6 +305,12 @@ export class WingOscClient extends EventEmitter {
    * perfectly healthy connection as an error just because nobody happened to ask it anything.
    */
   private lastActivityAt: number | null = null;
+  /**
+   * The socket's last error, and when: a datagram that could not be sent (the host's name not found, no
+   * route to it, an address this machine may not send to) is said by the socket only, after send()
+   * returned. The request it carried times out: why is told from here (unanswered).
+   */
+  private lastSocketError: { error: Error; at: number } | null = null;
 
   constructor(opts: WingOscClientOptions) {
     super();
@@ -336,6 +348,7 @@ export class WingOscClient extends EventEmitter {
         port.on("message", this.handleMessage);
         port.on("error", (err: Error) => {
           console.error("[wing-osc-client] socket error:", err);
+          this.lastSocketError = { error: err, at: Date.now() };
         });
         resolve();
       };
@@ -691,7 +704,7 @@ export class WingOscClient extends EventEmitter {
     head.timer = setTimeout(() => {
       // Only a timeout can leave a reply in flight: a `send()` failure below never put anything on
       // the wire, and close() tears the socket down entirely.
-      this.failHead(new WingOscTimeoutError(`WING OSC request timed out after ${this.requestTimeoutMs}ms`), {
+      this.failHead(this.unanswered(), {
         replyMayStillArrive: true,
       });
     }, this.requestTimeoutMs);
@@ -700,6 +713,15 @@ export class WingOscClient extends EventEmitter {
     } catch (err) {
       this.failHead(err instanceof WingError ? err : new WingUnavailableError(`WING OSC send failed: ${errorMessage(err)}`, { cause: err }));
     }
+  }
+
+  /** A request not answered in time: with the socket's own error when it is why (nothing heard since it). */
+  private unanswered(): WingOscTimeoutError {
+    const socket = this.lastSocketError;
+    if (socket && Date.now() - socket.at <= SOCKET_ERROR_MEMORY_MS && (this.lastActivityAt === null || this.lastActivityAt < socket.at)) {
+      return new WingOscTimeoutError(`The console could not be reached: ${socket.error.message}`, { cause: socket.error });
+    }
+    return new WingOscTimeoutError(`WING OSC request timed out after ${this.requestTimeoutMs}ms`);
   }
 
   private resolveHead(msg: { address: string; args: OscArgument[] }): void {

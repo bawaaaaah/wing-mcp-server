@@ -468,12 +468,16 @@ export function consoleLinkLabel(status: Pick<WingSyncStatus, "consoleAttached" 
 
 /**
  * The bar's line while Console B is in error (its pill "Error"), with the error's words (`error`,
- * already in plain words): it goes with a notice such as "Saved.", which alone would read as all well
+ * already in plain words; `failure`: its code, said of Console B by name): it goes with a notice such as "Saved.", which alone would read as all well
  * while the pill says otherwise. Null while B is not in error.
  */
-export function peerErrorLine(peer: Pick<WingSyncStatus["peer"], "state" | "lastActivityAt">, error: string | null): string | null {
+export function peerErrorLine(peer: Pick<WingSyncStatus["peer"], "state" | "lastActivityAt">, error: string | null, failure: ConsoleFailure | null = null): string | null {
   if (peerPillState(peer) !== "error") {
     return null;
+  }
+  const named = failure && failureText(failure, "Console B");
+  if (named) {
+    return named;
   }
   return error ? `Console B is not answering: ${error}` : "Console B is not answering.";
 }
@@ -682,22 +686,29 @@ export interface FriendlyError {
   raw: string | null;
 }
 
-const CONSOLE_UNREACHABLE = "The console cannot be reached on the network.";
+const CONSOLE_UNREACHABLE = "cannot be reached on the network.";
 
-/** The failures the tab has words for; the others (a connection reset) are said by the server's. */
+/** The failures the tab has words for, said of a console; the others (a connection reset) are said by the server's. */
 const FAILURE_TEXT: Readonly<Partial<Record<ConsoleFailure["code"], string>>> = {
-  ECONNREFUSED: "The console refused the connection. Check the address and port.",
+  ECONNREFUSED: "refused the connection. Check the address and port.",
   ETIMEDOUT: CONSOLE_UNREACHABLE,
   EHOSTUNREACH: CONSOLE_UNREACHABLE,
+  EHOSTDOWN: CONSOLE_UNREACHABLE,
   ENETUNREACH: CONSOLE_UNREACHABLE,
+  ENETDOWN: CONSOLE_UNREACHABLE,
+  EACCES: "has an address this server may not send to (a broadcast address, a firewall). Check the address.",
   // Not the delay: that is one try's, of the many made while the tab said "Connecting…" for some 15 s.
-  osc_timeout: "The console did not answer: check that it is on, and its address and OSC port.",
+  osc_timeout: "did not answer: check that it is on, and its address and OSC port.",
 };
 
-function failureText(failure: ConsoleFailure): string | null {
-  return "host" in failure
-    ? `The address${failure.host === null ? "" : ` ${failure.host}`} cannot be found. Check the host name.`
-    : (FAILURE_TEXT[failure.code] ?? null);
+/** `failure` in plain words, of `console` ("Console B") when the page knows which. */
+function failureText(failure: ConsoleFailure, console?: string): string | null {
+  if ("host" in failure) {
+    const host = failure.host === null ? "" : ` ${failure.host}`;
+    return `${console === undefined ? "The" : `${console}'s`} address${host} cannot be found. Check the host name.`;
+  }
+  const what = FAILURE_TEXT[failure.code];
+  return what === undefined ? null : `${console ?? "The console"} ${what}`;
 }
 
 /**
