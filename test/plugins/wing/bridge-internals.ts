@@ -3,7 +3,8 @@
 // bridge does not depend on which part holds it.
 
 import type { GroupedLruMap, MacResolver, ClientIdentity } from "../../../src/plugins/wing/wing-bridge-identity.js";
-import type { WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import type { ListenerKind } from "../../../src/plugins/wing/wing-bridge-listeners.js";
+import type { BridgeSettings, WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 
 type Client = { address: string; userAgent?: string };
 
@@ -17,10 +18,18 @@ interface DirectoryInternals {
   warnings(): string[];
 }
 
+/** BridgeListeners' own. */
+interface ListenersInternals {
+  live: Record<ListenerKind, unknown>;
+  restartListener(kind: ListenerKind, settings: BridgeSettings): Promise<void>;
+  stopListener(kind: ListenerKind): Promise<void>;
+}
+
 /** The bridge's parts, read (and replaced) through: never a copy. The caller names what it uses of them (`as unknown as`). */
 export function bridgeInternals(bridge: WingBridge): object {
-  const own = bridge as unknown as { identities: DirectoryInternals; osc: unknown; native: unknown };
-  const directory = own.identities;
+  const own = bridge as unknown as { identities: DirectoryInternals; listeners: ListenersInternals };
+  const { identities: directory, listeners } = own;
+  const restart = listeners.restartListener.bind(listeners);
   return {
     get macResolver() {
       return directory.macResolver;
@@ -38,16 +47,24 @@ export function bridgeInternals(bridge: WingBridge): object {
     recheckUnknownMacs: () => directory.recheckUnknownMacs(),
     macWarnings: () => directory.warnings(),
     get osc() {
-      return own.osc;
+      return listeners.live.osc;
     },
     set osc(listener) {
-      own.osc = listener;
+      listeners.live.osc = listener;
     },
     get native() {
-      return own.native;
+      return listeners.live.native;
     },
     set native(listener) {
-      own.native = listener;
+      listeners.live.native = listener;
     },
+    /** The OSC listener's restart alone: replaced, the other listeners' stay as they are. */
+    get restartOsc() {
+      return (settings: BridgeSettings) => restart("osc", settings);
+    },
+    set restartOsc(replacement) {
+      listeners.restartListener = (kind, settings) => (kind === "osc" ? replacement(settings) : restart(kind, settings));
+    },
+    stopOsc: () => listeners.stopListener("osc"),
   };
 }

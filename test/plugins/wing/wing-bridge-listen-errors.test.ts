@@ -15,6 +15,7 @@ import { emptyBridgeSafes, WingConfigSchema, type HttpListen, type WingConfig } 
 import { fieldProblemText, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import { validateConfigChange, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
+import { bridgeInternals } from "./bridge-internals.js";
 
 async function takenTcpPort(): Promise<{ port: number; release: () => Promise<void> }> {
   const server = net.createServer();
@@ -412,7 +413,7 @@ describe("The bridge's dry run, judged on what the save changes", () => {
     await bridge.configure(first);
     // Another console: the listener restarts on the same port; the dry run is sent once it is stopped.
     // A slow restart: stopped, then started 50 ms later (the window a real one has while it closes and binds).
-    const inner = bridge as unknown as { osc: unknown; restartOsc(s: BridgeSettings): Promise<void>; stopOsc(): Promise<void> };
+    const inner = bridgeInternals(bridge) as unknown as { osc: unknown; restartOsc(s: BridgeSettings): Promise<void>; stopOsc(): Promise<void> };
     const restart = inner.restartOsc.bind(bridge);
     inner.restartOsc = async (next) => {
       await inner.stopOsc();
@@ -471,7 +472,7 @@ describe("The bridge's dry run, judged on what the save changes", () => {
     await bridge.configure(s);
     expect(bridge.getStatus().listenErrors.osc).to.not.equal(null);
     await new Promise<void>((resolve) => udp.close(() => resolve()));
-    const inner = bridge as unknown as { restartOsc(s: BridgeSettings): Promise<void> };
+    const inner = bridgeInternals(bridge) as unknown as { restartOsc(s: BridgeSettings): Promise<void> };
     const restart = inner.restartOsc.bind(bridge);
     let restarts = 0;
     inner.restartOsc = (next) => {

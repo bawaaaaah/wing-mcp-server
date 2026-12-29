@@ -1,12 +1,11 @@
-import dgram from "node:dgram";
-import net from "node:net";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { BridgeIdentityDirectory, type BridgeClient, type ConnectedClient } from "./wing-bridge-directory.js";
+import { BridgeListeners, type BridgeListenErrors } from "./wing-bridge-listeners.js";
 import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
 import { consoleUnder, peerEndpointKey, routingViewOfSettings, type BridgeSettings } from "./wing-bridge-settings.js";
 import { BridgeConsoleSide, type BridgeSideHost, type MixStrip } from "./wing-bridge-side.js";
 import { matchProfile, parseDeviceModel } from "./wing-bridge-identity.js";
-import type { BridgeMeterStatus } from "./wing-bridge-meters.js";
+import type { BridgeMeterStatus, WingBridgeMeters } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
 import {
@@ -27,12 +26,12 @@ import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { BRIDGE_CONSOLES, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes } from "./wing-config.js";
 import { consoleAddress } from "./wing-console-address.js";
-import { errnoCode } from "./wing-error-status.js";
 import { errorMessage, exhaustive, type FieldProblem } from "./wing-errors.js";
 import type { WingOscClient, WingParamChange } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
 import type { BridgeRoutingGateOptions, BridgeRoutingView } from "./wing-show-mode.js";
 
+export { listenFailure, type BridgeListenErrors } from "./wing-bridge-listeners.js";
 export {
   applyProfilesChange,
   applySafesChange,
@@ -117,68 +116,6 @@ export interface BridgeStatus {
   lastError: string | null;
 }
 
-/** BridgeStatus.listenErrors: one per listener, each shown next to its own port. */
-export interface BridgeListenErrors {
-  osc: string | null;
-  native: string | null;
-  discovery: string | null;
-}
-
-/**
- * Why a listener could not bind, in the operator's words: the code's meaning first, Node's message
- * (which names the address) after it.
- */
-export function listenFailure(what: string, port: number, err: unknown): string {
-  return `The ${what} could not listen: ${listenFailureReason(port, err)}.`;
-}
-
-/** listenFailure's reason alone (a dry run says it as "would not listen"). */
-function listenFailureReason(port: number, err: unknown): string {
-  const code = errnoCode(err);
-  return (
-    code === "EADDRINUSE"
-      ? `port ${port} is already in use (by another program, or by this server itself): pick another port`
-      : code === "EACCES"
-        ? `this server may not use port ${port} (ports under 1024 need administrator rights): pick a port above 1024`
-        : code === "EADDRNOTAVAIL"
-          ? "the bridge's interface address is not one of this machine's: check the bridge interface"
-          : errorMessage(err)
-  );
-}
-
-/** The bridge's three listeners. */
-type ListenerKind = "osc" | "native" | "discovery";
-
-/** Where a listener binds: its protocol, port (as configured: 0 is any) and interface address. */
-interface ListenerEndpoint {
-  protocol: "tcp" | "udp";
-  port: number;
-  host: string;
-}
-
-function sameEndpoint(a: ListenerEndpoint, b: ListenerEndpoint): boolean {
-  return a.protocol === b.protocol && a.port === b.port && a.host === b.host;
-}
-
-/** Binds a throwaway socket on `port` and closes it at once: null when it could bind, the error otherwise. */
-async function probeBind(protocol: "tcp" | "udp", port: number, host: string): Promise<unknown> {
-  if (protocol === "tcp") {
-    const server = net.createServer();
-    return new Promise<unknown>((resolve) => {
-      server.once("error", (err) => resolve(err));
-      server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(null)));
-    });
-  }
-  const socket = dgram.createSocket({ type: "udp4", reuseAddr: false });
-  return new Promise<unknown>((resolve) => {
-    socket.once("error", (err) => {
-      socket.close();
-      resolve(err);
-    });
-    socket.bind({ port, address: host, exclusive: true }, () => socket.close(() => resolve(null)));
-  });
-}
-
 /** Who a client is, as far as the bridge can tell, and which profile that gives it. */
 export interface BridgeClientIdentityStatus {
   mac: string | null;
@@ -193,30 +130,6 @@ const MAX_RECENT_BLOCKS = 50;
 const CONN_PATH_RE = /^\/(ch|aux)\/(\d+)\/in\/conn\/(grp|in|altgrp|altin)$/;
 /** How long console B's meter connection stays open after its last tablet stops metering. */
 const PEER_METER_LINGER_MS = 30_000;
-
-/**
- * Only these change what the OSC listener is: the rest (safes, protection, routing) apply in place.
- * Every console host in a key goes through consoleAddress: "WING.local" retyped as "wing.local" is
- * the same console and restarts nothing (its tablets stay connected).
- */
-function listenerKey(s: BridgeSettings): string {
-  return JSON.stringify([s.enabled && s.osc, s.oscPort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleOscPort)]);
-}
-
-function nativeKey(s: BridgeSettings): string {
-  return JSON.stringify([s.enabled && s.native, s.nativePort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleNativePort), s.nativeRefusal ?? null]);
-}
-
-function discoveryKey(s: BridgeSettings): string {
-  return JSON.stringify([
-    s.enabled && s.native && s.discovery,
-    s.nativePort,
-    consoleAddress(s.consoleHost, s.consoleDiscoveryPort),
-    s.name,
-    s.advertiseHost,
-    s.serialMode,
-  ]);
-}
 
 /**
  * What the bridge's `lastError` (console B's meters, a console's subscription or I/O sizes) is about:
@@ -293,12 +206,7 @@ export const IDENTIFY_HOLD_MS = 5000;
  */
 export class WingBridge {
   private settings: BridgeSettings | null = null;
-  private osc: WingBridgeOsc | null = null;
-  private oscKey = "";
-  private native: WingNativeProxy | null = null;
-  private nativeKeyInUse = "";
-  private discovery: WingDiscoveryResponder | null = null;
-  private discoveryKeyInUse = "";
+  private readonly listeners: BridgeListeners<{ osc: WingBridgeOsc; native: WingNativeProxy; discovery: WingDiscoveryResponder }>;
   private routingKeyInUse = "";
   /** How devices were routed when the bridge was last on (in this process): see bridgeRoutingChangesNeedingConfirm. */
   private lastActiveRouting: BridgeRoutingView | null = null;
@@ -310,14 +218,6 @@ export class WingBridge {
   private readonly identities: BridgeIdentityDirectory;
   private readonly recentBlocks: BridgeBlockedWrite[] = [];
   private lastError: string | null = null;
-  private readonly listenErrors: BridgeListenErrors = { osc: null, native: null, discovery: null };
-  /**
-   * Where each listener was last started (live or failed: its listen error then says why), null while
-   * it is off or was not tried: a dry run only tries what a save changes against these (probeListeners).
-   */
-  private readonly endpoints: Record<ListenerKind, ListenerEndpoint | null> = { osc: null, native: null, discovery: null };
-  /** Serializes listener restarts (and dry runs): two quick config saves must not race to bind the same port. */
-  private chain: Promise<void> = Promise.resolve();
 
   /** `now`: the clock identity ages are on (absent: the identity clock; a test's own). */
   constructor(
@@ -343,8 +243,37 @@ export class WingBridge {
       },
       now,
     );
+    this.listeners = new BridgeListeners({
+      osc: {
+        create: (settings) => this.createOsc(settings),
+        stop: (osc) => osc.close(),
+        // Console B may have moved while the listener was starting.
+        started: (osc) => osc.setPeer(this.peerOscEndpoint()),
+        kept: (osc, settings) => osc.retype(settings.consoleHost, this.peerOscEndpoint()),
+      },
+      native: { create: (settings) => this.createNative(settings), stop: (native) => native.stop() },
+      discovery: {
+        create: (settings) => this.createDiscovery(settings),
+        stop: (discovery) => discovery.close(),
+        started: (discovery) => this.setMeterSender((packet, port, address) => discovery.send(packet, port, address)),
+        stopping: () => this.setMeterSender(null),
+      },
+    });
     // Console A's changes come from the plugin's own subscription (onParamChange); B's from the side's.
     this.sides = { A: new BridgeConsoleSide("A", host, { cache: this.cache, subscribes: false }), B: new BridgeConsoleSide("B", host, { cache: null, subscribes: true }) };
+  }
+
+  /** The OSC listener, null while it is not listening; as the two below. */
+  private get osc(): WingBridgeOsc | null {
+    return this.listeners.get("osc");
+  }
+
+  private get native(): WingNativeProxy | null {
+    return this.listeners.get("native");
+  }
+
+  private get discovery(): WingDiscoveryResponder | null {
+    return this.listeners.get("discovery");
   }
 
   /** Console A's side (the single-console bridge, as before). */
@@ -401,116 +330,15 @@ export class WingBridge {
       osc?.recheckRoutes();
       this.native?.recheckRoutes();
     }
-    const steps: (() => Promise<void>)[] = [];
-    // Which listeners this save restarts, told in the queue by its first step: every one of them is
-    // stopped before any starts, so one may take a port another gives up (the OSC and native ports
-    // swapped with discovery on), as the dry run counts on (probeListeners).
-    const restart = { osc: false, native: false, discovery: false };
-    // A listener that failed to bind is tried again at the next save, its settings unchanged or not
-    // (the port may have been freed meanwhile); one refused (nativeRefusal) only says so again. Its
-    // listen error is read in the queue, not here: a restart queued ahead (an earlier save) may clear
-    // it first, and two quick saves would otherwise restart the listener twice.
-    const key = listenerKey(next);
-    const oscChanged = key !== this.oscKey;
-    this.oscKey = key;
-    const nKey = nativeKey(next);
-    const nativeChanged = nKey !== this.nativeKeyInUse;
-    this.nativeKeyInUse = nKey;
-    const dKey = discoveryKey(next);
-    const discoveryChanged = dKey !== this.discoveryKeyInUse;
-    this.discoveryKeyInUse = dKey;
-    steps.push(async () => {
-      restart.osc = oscChanged || this.listenErrors.osc !== null;
-      restart.native = nativeChanged || this.listenErrors.native !== null;
-      // The responder announces the native port: it follows the native listener (restartDiscovery).
-      restart.discovery = discoveryChanged || restart.native || this.listenErrors.discovery !== null;
-      await Promise.all([restart.osc && this.stopOsc(), restart.native && this.stopNative(), restart.discovery && this.stopDiscovery()]);
-    });
-    steps.push(async () => {
-      if (restart.osc) {
-        await this.restartOsc(next);
-      } else {
-        // Behind a restart still running, it retypes the listener that restart starts.
-        this.osc?.retype(next.consoleHost, this.peerOscEndpoint());
-      }
-    });
-    steps.push(async () => {
-      if (restart.native) {
-        await this.restartNative(next);
-      }
-    });
-    steps.push(async () => {
-      if (restart.discovery) {
-        await this.restartDiscovery(next);
-      }
-    });
-    for (const step of steps) {
-      const run = this.chain.then(step);
-      this.chain = run.catch(() => undefined);
-    }
-    return this.chain;
+    return this.listeners.apply(next);
   }
 
   /**
-   * Whether `next`'s listeners could bind (a dry run), judged only on what the save changes: a listener
-   * whose endpoint (protocol, port, interface) is the one it was last started on is not tried (live,
-   * the save restarts it as is; failed, its listen error already says why, and refusing every other
-   * change for it would leave the dashboard no way out). A changed one is tried on a throwaway socket,
-   * closed at once: its port on its interface, or, when the port is one the save frees first (held by a
-   * live listener of the same protocol, this one or another, that does not keep it: the save stops all
-   * it restarts before starting any), port 0 on the new interface (it exists on this machine). Run in the restart queue: a restart still running has its
-   * listeners as they will be, never half-stopped. Null when all could; otherwise why the first could
-   * not, and its setting.
+   * Whether `next`'s listeners could bind (a dry run), judged only on what the save changes (see
+   * BridgeListeners.probe): null when all could; otherwise why the first could not, and its setting.
    */
   probeListeners(next: BridgeSettings): Promise<FieldProblem | null> {
-    const run = this.chain.then(() => this.probeChanged(next));
-    this.chain = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  }
-
-  private async probeChanged(next: BridgeSettings): Promise<FieldProblem | null> {
-    if (!next.enabled) {
-      return null;
-    }
-    const host = next.bindAddress || "0.0.0.0";
-    const checks: { kind: ListenerKind; field: string; what: string; endpoint: ListenerEndpoint }[] = [];
-    if (next.osc) {
-      checks.push({ kind: "osc", field: "bridgeOscPort", what: "OSC bridge", endpoint: { protocol: "udp", port: next.oscPort, host } });
-    }
-    if (next.native && next.consoleHost && !next.nativeRefusal) {
-      checks.push({ kind: "native", field: "bridgeNativePort", what: "native bridge", endpoint: { protocol: "tcp", port: next.nativePort, host } });
-      if (next.discovery) {
-        checks.push({ kind: "discovery", field: "bridgeNativePort", what: "discovery responder (UDP)", endpoint: { protocol: "udp", port: next.nativePort, host: "0.0.0.0" } });
-      }
-    }
-    const live = { osc: this.osc !== null, native: this.native !== null, discovery: this.discovery !== null };
-    // The endpoints the save frees before binding any: each live listener's, unless it is started there again.
-    const freedEndpoints = (Object.keys(this.endpoints) as ListenerKind[]).flatMap((kind) => {
-      const held = live[kind] ? this.endpoints[kind] : null;
-      const again = checks.find((check) => check.kind === kind)?.endpoint;
-      return held && !(again && sameEndpoint(held, again)) ? [held] : [];
-    });
-    for (const check of checks) {
-      const wanted = check.endpoint;
-      const current = this.endpoints[check.kind];
-      if (current && sameEndpoint(current, wanted)) {
-        continue;
-      }
-      const onPort = freedEndpoints.filter((e) => e.protocol === wanted.protocol && e.port === wanted.port);
-      const freed = onPort.find((e) => e.host === wanted.host) ?? onPort[0] ?? null;
-      if (freed && freed.host === wanted.host) {
-        continue;
-      }
-      // Freed on another interface: only that the new interface is one of this machine's is tried.
-      const err = await probeBind(wanted.protocol, freed ? 0 : wanted.port, wanted.host);
-      if (err) {
-        return { field: check.field, message: `the ${check.what} would not listen: ${listenFailureReason(wanted.port, err)}.` };
-      }
-    }
-    return null;
+    return this.listeners.probe(next);
   }
 
   /**
@@ -518,8 +346,7 @@ export class WingBridge {
    * when they all do. The one reading for every summary: the status tool, the health check, the status.
    */
   listenErrorSummary(): string | null {
-    const errors = [this.listenErrors.osc, this.listenErrors.native, this.listenErrors.discovery].filter((e): e is string => e !== null);
-    return errors.length > 0 ? errors.join(" ") : null;
+    return this.listeners.errorSummary();
   }
 
   /** The plugin's current meter client (null while disconnected): tablets on console A get their meters from it. */
@@ -552,9 +379,9 @@ export class WingBridge {
   }
 
   private onConsoleChange(consoleId: BridgeConsole, change: WingParamChange): void {
-    const model = MODEL_PATH_RE.exec(change.path);
-    if (model && this.native && this.hasRestrictions()) {
-      this.native.forgetSubtree(model[1], consoleId);
+    const processor = MODEL_PATH_RE.exec(change.path)?.[1];
+    if (processor !== undefined && this.native && this.hasRestrictions()) {
+      this.native.forgetSubtree(processor, consoleId);
     }
     const insert = INSERT_PATH_RE.exec(change.path);
     if (insert && this.mixStrips().some((strip) => strip.kind === insert[1] && strip.index === Number(insert[2]))) {
@@ -841,7 +668,7 @@ export class WingBridge {
       clients,
       recentBlocks: [...this.recentBlocks].reverse(),
       warnings: [...bridgeWarnings(s), ...this.identities.warnings()],
-      listenErrors: { ...this.listenErrors },
+      listenErrors: { ...this.listeners.errors },
       listenError: this.listenErrorSummary(),
       lastError: this.lastError,
     };
@@ -873,20 +700,8 @@ export class WingBridge {
     for (const side of Object.values(this.sides)) {
       side.abandonSourceReads();
     }
-    this.oscKey = "";
-    this.nativeKeyInUse = "";
-    this.discoveryKeyInUse = "";
     this.routingKeyInUse = "";
-    const run = this.chain.then(async () => {
-      await this.stopOsc();
-      await this.stopNative();
-      await this.stopDiscovery();
-      this.endpoints.osc = null;
-      this.endpoints.native = null;
-      this.endpoints.discovery = null;
-    });
-    this.chain = run.catch(() => undefined);
-    await this.chain;
+    await this.listeners.close();
     for (const side of Object.values(this.sides)) {
       side.close();
     }
@@ -965,19 +780,29 @@ export class WingBridge {
     }
   }
 
-  private async restartNative(settings: BridgeSettings): Promise<void> {
-    await this.stopNative();
-    this.listenErrors.native = null;
-    this.endpoints.native = null;
-    if (!settings.enabled || !settings.native || !settings.consoleHost) {
-      return;
+  /** Every tablet's meters go out from the discovery responder's socket (the port the tablet knows), none while it is not listening. */
+  private setMeterSender(send: Parameters<WingBridgeMeters["setSender"]>[0]): void {
+    for (const side of Object.values(this.sides)) {
+      side.meters.setSender(send);
     }
-    if (settings.nativeRefusal) {
-      // Never bound: at startup the HTTP server is not listening yet, and the bridge would take its port.
-      this.listenErrors.native = `The native bridge was not started: ${settings.nativeRefusal.replace(/^bridgeNativePort: /, "")}`;
-      console.error(`[wing-bridge] native bridge not started on port ${settings.nativePort}: it is this server's own HTTP port`);
-      return;
-    }
+  }
+
+  private createOsc(settings: BridgeSettings): WingBridgeOsc {
+    return new WingBridgeOsc({
+      port: settings.oscPort,
+      bindAddress: settings.bindAddress,
+      consoleHost: settings.consoleHost,
+      consolePort: settings.consoleOscPort,
+      peer: this.peerOscEndpoint(),
+      routeFor: (client) => this.decideRoute(client),
+      getPolicy: (client, consoleId) => this.policyFor(client, consoleId),
+      isKnown: (client) => this.identities.isKnown(client),
+      identify: (client) => this.identities.whenIdentified(client),
+      onBlocked: (blocked) => this.noteBlocked(blocked),
+    });
+  }
+
+  private createNative(settings: BridgeSettings): WingNativeProxy {
     const native = new WingNativeProxy({
       // As typed now when it is still the same console (a case retyped restarts nothing): the status shows it.
       consoleHost: () => sameConsole(settings, this.settings)?.consoleHost ?? settings.consoleHost,
@@ -1019,40 +844,12 @@ export class WingBridge {
         console: entry.console,
       }),
     );
-    this.endpoints.native = { protocol: "tcp", port: settings.nativePort, host: settings.bindAddress || "0.0.0.0" };
-    try {
-      await native.start();
-      this.native = native;
-    } catch (err) {
-      await native.stop().catch(() => undefined);
-      this.listenErrors.native = listenFailure("native bridge", settings.nativePort, err);
-      console.error(`[wing-bridge] native bridge could not listen on port ${settings.nativePort}: ${errorMessage(err)}`);
-    }
+    return native;
   }
 
-  private async stopNative(): Promise<void> {
-    const native = this.native;
-    this.native = null;
-    if (native) {
-      await native.stop();
-    }
-  }
-
-  private async restartDiscovery(settings: BridgeSettings): Promise<void> {
-    await this.stopDiscovery();
-    this.listenErrors.discovery = null;
-    this.endpoints.discovery = null;
-    if (!settings.enabled || !settings.native || !settings.discovery || !settings.consoleHost) {
-      return;
-    }
-    // It announces the native port: not while the native listener is not listening (refused as this
-    // server's own HTTP port, or failed to bind), whose listen error says why. Restarted with it.
-    if (this.native === null) {
-      this.listenErrors.discovery = "Discovery is not answered, so tablets do not list the bridge: it announces the native bridge, which is not listening.";
-      return;
-    }
+  private createDiscovery(settings: BridgeSettings): WingDiscoveryResponder {
     // One advertised bridge, whichever consoles its tablets end up on: it answers as console A.
-    const discovery = new WingDiscoveryResponder({
+    return new WingDiscoveryResponder({
       port: settings.nativePort,
       consoleHost: settings.consoleHost,
       consoleDiscoveryPort: settings.consoleDiscoveryPort,
@@ -1060,69 +857,6 @@ export class WingBridge {
       advertiseHost: settings.advertiseHost,
       serialMode: settings.serialMode,
     });
-    this.endpoints.discovery = { protocol: "udp", port: settings.nativePort, host: "0.0.0.0" };
-    try {
-      await discovery.start();
-      this.discovery = discovery;
-      for (const side of Object.values(this.sides)) {
-        side.meters.setSender((packet, port, address) => discovery.send(packet, port, address));
-      }
-    } catch (err) {
-      await discovery.close().catch(() => undefined);
-      this.listenErrors.discovery = listenFailure("discovery responder (UDP)", settings.nativePort, err);
-      console.error(`[wing-bridge] discovery could not listen on UDP ${settings.nativePort}: ${errorMessage(err)}`);
-    }
-  }
-
-  private async stopDiscovery(): Promise<void> {
-    const discovery = this.discovery;
-    this.discovery = null;
-    for (const side of Object.values(this.sides)) {
-      side.meters.setSender(null);
-    }
-    if (discovery) {
-      await discovery.close();
-    }
-  }
-
-  private async restartOsc(settings: BridgeSettings): Promise<void> {
-    await this.stopOsc();
-    this.listenErrors.osc = null;
-    this.endpoints.osc = null;
-    if (!settings.enabled || !settings.osc) {
-      return;
-    }
-    this.endpoints.osc = { protocol: "udp", port: settings.oscPort, host: settings.bindAddress || "0.0.0.0" };
-    const osc = new WingBridgeOsc({
-      port: settings.oscPort,
-      bindAddress: settings.bindAddress,
-      consoleHost: settings.consoleHost,
-      consolePort: settings.consoleOscPort,
-      peer: this.peerOscEndpoint(),
-      routeFor: (client) => this.decideRoute(client),
-      getPolicy: (client, consoleId) => this.policyFor(client, consoleId),
-      isKnown: (client) => this.identities.isKnown(client),
-      identify: (client) => this.identities.whenIdentified(client),
-      onBlocked: (blocked) => this.noteBlocked(blocked),
-    });
-    try {
-      await osc.start();
-      this.osc = osc;
-      // Console B may have moved while the listener was starting.
-      await osc.setPeer(this.peerOscEndpoint());
-    } catch (err) {
-      await osc.close().catch(() => undefined);
-      this.listenErrors.osc = listenFailure("OSC bridge", settings.oscPort, err);
-      console.error(`[wing-bridge] OSC bridge could not listen on port ${settings.oscPort}: ${errorMessage(err)}`);
-    }
-  }
-
-  private async stopOsc(): Promise<void> {
-    const osc = this.osc;
-    this.osc = null;
-    if (osc) {
-      await osc.close();
-    }
   }
 
   private noteBlocked(blocked: BridgeBlockedWrite): void {
