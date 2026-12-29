@@ -337,7 +337,7 @@ export function ToolsPage(): JSX.Element {
                 return (
                   <li className="tool-group-list__item" key={group.id}>
                     <div className="tool-group-list__row">
-                      <label className="json-schema-form__field--checkbox">
+                      <label className="json-schema-form__field json-schema-form__field--checkbox">
                         <input
                           type="checkbox"
                           checked={allOn}
@@ -363,7 +363,7 @@ export function ToolsPage(): JSX.Element {
                       <ul className="tool-list">
                         {groupTools.map((tool) => (
                           <li className="tool-list__item" key={tool.name}>
-                            <label className="json-schema-form__field--checkbox">
+                            <label className="json-schema-form__field json-schema-form__field--checkbox">
                               <input
                                 type="checkbox"
                                 checked={enabledNames.has(tool.name)}

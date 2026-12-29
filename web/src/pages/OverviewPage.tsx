@@ -45,7 +45,8 @@ export function OverviewPage(): JSX.Element {
               <span className="stat__value">
                 <HealthBadge status={plugin.health.status} />
               </span>
-              <span className="stat__hint" title={plugin.health.errorMessage ?? undefined}>
+              {/* An error is said whole: its end is what to do about it. */}
+              <span className={plugin.health.errorMessage ? "stat__hint stat__hint--whole" : "stat__hint"} title={plugin.health.errorMessage ?? undefined}>
                 {plugin.health.errorMessage ?? "Running normally"}
               </span>
             </div>

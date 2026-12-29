@@ -63,4 +63,18 @@ describe("Tools page: a Save that fails is said in the Save bar", function () {
     await m.click(show);
     expect(m.container.ownerDocument?.activeElement ?? null).to.equal(reason);
   });
+
+  // UI review of 77e3487: these labels lacked the class the alignment is written for (checkbox-align-chrome.test.ts),
+  // the box some 10 px above its text on a touch screen.
+  it("the group and tool checkboxes are laid out as every form's are", async () => {
+    const { ToolsPage } = await loadDashboard<{ ToolsPage: Component }>("pages/ToolsPage.js");
+    const m = await mountPage(ToolsPage, {}, { seed: [[["tools"], CATALOGUE]] });
+    unmount = () => m.unmount();
+    await m.click(m.byText("Show tools").find((e) => e.tagName === "BUTTON") as FakeElement);
+    const labels = m.container.querySelectorAll("label").filter((e) => e.querySelector("input")?.getAttribute("type") === "checkbox");
+    expect(labels).to.have.length(2);
+    for (const label of labels) {
+      expect(label.getAttribute("class")).to.equal("json-schema-form__field json-schema-form__field--checkbox");
+    }
+  });
 });

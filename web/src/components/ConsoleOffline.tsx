@@ -1,9 +1,10 @@
 import { useEffect, useRef, type JSX } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePluginConfig, usePlugins, type PluginSummary } from "../api/queries.js";
 import { useLiveStatus } from "../api/useLive.js";
 import type { LiveStatus } from "../api/liveSocket.js";
+import { wingTabFromAddress } from "../pages/wing-tabs.js";
 
 type WingHealth = PluginSummary["health"];
 
@@ -23,10 +24,11 @@ export function bannerHealth(health: WingHealth | undefined, socket: LiveStatus,
 /**
  * The banner's first sentence. The meter client unable to listen on its port (the health's
  * `meterListenError`) is this server's setting, not the console answering intermittently: said so,
- * with nothing about the console (`aboutConsole` false: no "check that it is on").
+ * with nothing about the console (`aboutConsole` false: no "check that it is on"). Only while the console
+ * answers (DEGRADED): one that is down is the first thing to say, whatever became of the meter port.
  */
 export function bannerHeadline(health: WingHealth): { text: string; aboutConsole: boolean } {
-  if (typeof health.detail?.meterListenError === "string") {
+  if (health.status === "DEGRADED" && typeof health.detail?.meterListenError === "string") {
     return { text: "Meters are off: this server cannot listen on its meter port.", aboutConsole: false };
   }
   return { text: health.status === "DEGRADED" ? "The console is answering intermittently." : "The console is not answering.", aboutConsole: true };
@@ -69,34 +71,62 @@ export function ConsoleOfflineBanner(): JSX.Element | null {
   const health = bannerHealth(plugins.data?.find((plugin) => plugin.id === "wing")?.health, socket, plugins.isError);
   const config = usePluginConfig("wing");
   const queryClient = useQueryClient();
+  const [params] = useSearchParams();
   if (!health || health.status === "HEALTHY") {
     return null;
   }
 
   const { host, oscPort } = (config.data?.config ?? {}) as { host?: string; oscPort?: number };
+  return (
+    <ConsoleBanner
+      health={health}
+      address={host ? `${host}${oscPort ? `:${oscPort}` : ""}` : null}
+      onConfigTab={wingTabFromAddress(params.get("tab")) === "config"}
+      onRetry={() => void queryClient.invalidateQueries()}
+    />
+  );
+}
+
+/** The banner itself: what is wrong, and only the ways out that lead somewhere from here. */
+export function ConsoleBanner({
+  health,
+  address,
+  onConfigTab,
+  onRetry,
+}: {
+  health: WingHealth;
+  address: string | null;
+  onConfigTab: boolean;
+  onRetry: () => void;
+}): JSX.Element {
   const degraded = health.status === "DEGRADED";
   const headline = bannerHeadline(health);
   return (
     <div className={degraded ? "console-banner console-banner--warn" : "console-banner"} role="alert">
       <div className="console-banner__text">
         <strong>{headline.text}</strong>{" "}
-        {headline.aboutConsole && host ? (
+        {headline.aboutConsole && address ? (
           <>
-            The server is looking for it at <code>{host}{oscPort ? `:${oscPort}` : ""}</code>.{" "}
+            The server is looking for it at <code>{address}</code>.{" "}
           </>
         ) : null}
         {headline.aboutConsole
           ? "Check that it is on and on the same network, or change its address in the configuration. Everything reloads once it answers again."
-          : "Everything else works; change the port in the configuration."}
+          : `Everything else works; change the port ${onConfigTab ? "below" : "in the configuration"}.`}
         {health.errorMessage && <small className="console-banner__detail">{health.errorMessage}</small>}
       </div>
       <div className="console-banner__actions">
-        <button type="button" onClick={() => void queryClient.invalidateQueries()}>
-          Retry now
-        </button>
-        <Link to="/wing?tab=config" className="console-banner__link">
-          Configuration
-        </Link>
+        {/* Reading everything again finds a console that is back; it frees no port of this server. */}
+        {headline.aboutConsole && (
+          <button type="button" onClick={onRetry}>
+            Retry now
+          </button>
+        )}
+        {!onConfigTab && (
+          <Link to="/wing?tab=config" className="console-banner__link">
+            Configuration
+          </Link>
+        )}
       </div>
     </div>
   );

@@ -693,6 +693,12 @@ textarea:focus-visible {
   overflow: hidden;
 }
 
+.stat__hint--whole {
+  display: block;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
 .kv-list {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -4436,6 +4442,14 @@ label.json-schema-form__field--checkbox {
     align-items: center;
   }
 
+  /* A link-button inside a sentence: still 44px to tap, but the line keeps its own height (the button's
+     padding is taken back by its margin; it made the sync bar's refusal look double-spaced). */
+  p .link-button {
+    min-height: 0;
+    padding-block: 12px;
+    margin-block: -12px;
+  }
+
   input[type="checkbox"],
   input[type="radio"] {
     width: 1.375rem;
@@ -5812,6 +5826,23 @@ html {
   margin: 0.35rem 0 0;
   max-width: 22rem;
   overflow-wrap: anywhere;
+}
+
+/* Wider than a phone, the error is as narrow as the button's column allows: it took the room of the Name
+   and Last used columns on a portrait tablet ("FOH / iPad" on two lines). */
+@media (min-width: 601px) {
+  .passkeys-table__action {
+    width: 14rem;
+  }
+
+  .passkeys-table__error .error {
+    width: 0;
+    min-width: 100%;
+  }
+
+  .passkeys-table__name {
+    min-width: 10rem;
+  }
 }
 
 @media (max-width: 600px) {
