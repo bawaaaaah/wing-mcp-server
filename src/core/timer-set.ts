@@ -7,7 +7,7 @@
  * Meant for timers whose lifecycle is plain start/stop; one keyed by something (a strip, a path) is
  * better kept in its own map.
  */
-export class TimerSet {
+export class TimerSet implements Disposable {
   private readonly live = new Set<NodeJS.Timeout>();
 
   /** Runs `fn` once after `ms`, unless cleared first. */
@@ -39,6 +39,11 @@ export class TimerSet {
       clearTimeout(timer);
     }
     this.live.clear();
+  }
+
+  /** clearAll(), for a set held by `using`. */
+  [Symbol.dispose](): void {
+    this.clearAll();
   }
 
   /** Whether `timer` is pending in this set (a timeout not fired yet, an interval not cleared). */

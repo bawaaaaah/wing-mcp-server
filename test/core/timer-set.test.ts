@@ -73,6 +73,20 @@ describe("TimerSet", () => {
   });
 });
 
+describe("TimerSet held by `using`", () => {
+  it("clears its timers when the block ends", () => {
+    let held: TimerSet;
+    {
+      using timers = new TimerSet();
+      timers.timeout(() => {}, 1_000);
+      timers.interval(() => {}, 1_000);
+      expect(timers.size).to.equal(2);
+      held = timers;
+    }
+    expect(held.size).to.equal(0);
+  });
+});
+
 describe("TimerSet owners: nothing pending once stopped", () => {
   it("the OSC bridge's close() clears its sweep (and any snap-back or hold)", async () => {
     const bridge = new WingBridgeOsc({

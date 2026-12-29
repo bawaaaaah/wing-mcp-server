@@ -37,10 +37,12 @@ export interface PeerConsoleLinkOptions<C> {
  * reopened only when its endpoint (`key`) changes, with its heartbeat. Sync is attached to it only
  * while sync is on.
  */
-export class PeerConsoleLink<C extends PeerLinkClient> {
+export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposable {
   private current: C | null = null;
   /** "host:port" `client` was made for, to reconnect only when that changes. */
   private key = "";
+  /** Counts the disconnects: a follow() waiting for one goes no further when another came meanwhile. */
+  private disconnects = 0;
   private heartbeat: NodeJS.Timeout | null = null;
   /** The link's timers (the heartbeat), all cleared with the client (disconnect). */
   private readonly timers = new TimerSet();
@@ -69,32 +71,46 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
   /**
    * Makes the client the one for `wanted` (its key; empty: none wanted): when that changed, the
    * previous one is closed and, when `create` is given, a new one is opened, connected (a failure is
-   * kept for the sync status), handed to the bridge and given its heartbeat. False when the link was
-   * just closed (nothing wanted any more): sync is then disabled and nothing else is to be done.
+   * kept for the sync status), handed to the bridge and given its heartbeat. False when nothing
+   * else is to be done: the link was just closed (nothing wanted any more, sync is then disabled), or a
+   * later follow() or disconnect() took over while this one waited (its client, if any, is closed).
    * `syncOn`: sync is on, so its peer state says it is connecting meanwhile.
    */
   async follow(wanted: string, create: (() => C) | null, syncOn: boolean): Promise<boolean> {
     if (wanted === this.key) {
       return true;
     }
-    await this.disconnect();
+    const closed = this.disconnect();
+    const mine = this.disconnects;
+    // Said before the wait, for a follow() of another endpoint meanwhile to see that this one is on its way.
+    this.key = create ? wanted : "";
+    await closed;
+    if (this.disconnects !== mine) {
+      return false;
+    }
     if (!create) {
       this.options.sync.setPeerState("disabled");
       return false;
     }
-    this.key = wanted;
     const created = create();
     this.current = created;
     if (syncOn) {
       this.options.sync.setPeerState("connecting");
     }
+    let connectError: typeof this.connectError = null;
     try {
       await created.connect();
-      this.connectError = null;
     } catch (err) {
       console.error("[wing-plugin] failed to connect the console B (sync peer) client:", err);
-      this.connectError = { message: errorMessage(err), failure: consoleFailureOf(err) };
+      connectError = { message: errorMessage(err), failure: consoleFailureOf(err) };
     }
+    if (this.current !== created) {
+      // Let go of while it connected. Closed again: the socket it has just opened was not there to
+      // close then.
+      await this.closeClient(created);
+      return false;
+    }
+    this.connectError = connectError;
     this.options.bridge.attachPeerClient(created);
     this.startHeartbeat(created);
     return true;
@@ -159,6 +175,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
 
   /** Closes the client: sync and the bridge let go of it first, and its heartbeat stops. */
   async disconnect(): Promise<void> {
+    this.disconnects += 1;
     // Every timer of the link goes with its client (the heartbeat is the one it arms today).
     this.timers.clearAll();
     this.heartbeat = null;
@@ -169,9 +186,17 @@ export class PeerConsoleLink<C extends PeerLinkClient> {
     this.key = "";
     const peer = this.current;
     this.current = null;
-    if (!peer) {
-      return;
+    if (peer) {
+      await this.closeClient(peer);
     }
+  }
+
+  /** disconnect(), for a link held by `await using`. */
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.disconnect();
+  }
+
+  private async closeClient(peer: C): Promise<void> {
     try {
       await peer.close();
     } catch (err) {

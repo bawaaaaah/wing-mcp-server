@@ -3,6 +3,7 @@
 // retries while some patch is unknown, and the policies built from what was read.
 
 import { expect } from "chai";
+import type { TimerSet } from "../../../src/core/timer-set.js";
 import { EventEmitter } from "node:events";
 import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type MixStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole } from "../../../src/plugins/wing/wing-config.js";
@@ -127,6 +128,18 @@ describe("BridgeConsoleSide", () => {
     expect(side.reachability(Date.now())).to.deep.equal({ oscReachable: "unknown", oscLastAnswerAt: null });
     expect(side.safesState(0)).to.equal("none");
     side.close();
+  });
+
+  it("held by `using`, is closed when the block ends: nothing of its own stays pending", async () => {
+    let timers: { readonly size: number };
+    {
+      using side = sideOf("A", new FakeHost());
+      const own = (side as unknown as { timers: TimerSet }).timers;
+      own.timeout(() => undefined, 60_000);
+      timers = own;
+      expect(timers.size).to.equal(1);
+    }
+    expect(timers.size).to.equal(0);
   });
 
   it("reads its safe strips' patches from its client, then the policy protects that input", async () => {

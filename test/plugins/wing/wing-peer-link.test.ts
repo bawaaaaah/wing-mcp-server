@@ -9,20 +9,30 @@ import { PeerConsoleLink, type PeerLinkBridge, type PeerLinkClient, type PeerLin
 import type { SyncPeerState } from "../../../src/plugins/wing/wing-sync.js";
 
 class FakePeer implements PeerLinkClient {
-  closed = false;
+  /** Times it was closed. */
+  closes = 0;
+  /** While set, connect() waits for it. */
+  connecting: Promise<void> | null = null;
+  /** While set, close() waits for it. */
+  closing: Promise<void> | null = null;
   reads = 0;
   constructor(
     readonly name: string,
     private readonly connectError: Error | null = null,
     private readonly read: () => Promise<unknown> = async () => "WING",
   ) {}
+  get closed(): boolean {
+    return this.closes > 0;
+  }
   async connect(): Promise<void> {
+    await this.connecting;
     if (this.connectError) {
       throw this.connectError;
     }
   }
   async close(): Promise<void> {
-    this.closed = true;
+    this.closes += 1;
+    await this.closing;
   }
   get(): Promise<unknown> {
     this.reads += 1;
@@ -131,6 +141,97 @@ describe("PeerConsoleLink", () => {
     await waitFor(() => sync.codes.length > 1);
     await link.disconnect();
     expect(sync.codes[1]).to.equal("osc_timeout");
+  });
+
+  /** A promise and what settles it: a connect (or a close) that ends when the test says so. */
+  function deferred(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    return { promise: new Promise<void>((done) => (resolve = done)), resolve };
+  }
+
+  it("a connect that ends after disconnect() is let go of: its client closed, nothing attached, no heartbeat", async () => {
+    const { link, sync, bridge } = linkOf();
+    const peer = new FakePeer("b1");
+    const connect = deferred();
+    peer.connecting = connect.promise;
+    const following = link.follow("10.0.0.2:2223", () => peer, true);
+    await waitFor(() => link.client === peer);
+    await link.disconnect();
+    sync.events.length = 0;
+    connect.resolve();
+    expect(await following, "nothing else to do").to.equal(false);
+    expect(peer.closes, "again: the socket the connect opened after the first").to.equal(2);
+    expect(link.client).to.equal(null);
+    expect(link.heartbeatTimer).to.equal(null);
+    expect(bridge.attached.filter((name) => name !== null)).to.deep.equal([]);
+    expect(sync.events).to.deep.equal([]);
+  });
+
+  it("a follow() during the connect of another takes over, whichever ends first", async () => {
+    for (const firstEndsLast of [true, false]) {
+      const { link, bridge } = linkOf();
+      const [first, second] = [new FakePeer("b1", new Error("refused")), new FakePeer("b2")];
+      const [one, two] = [deferred(), deferred()];
+      first.connecting = one.promise;
+      second.connecting = two.promise;
+      await quiet(async () => {
+        const superseded = link.follow("10.0.0.2:2223", () => first, true);
+        await waitFor(() => link.client === first);
+        const latest = link.follow("10.0.0.3:2223", () => second, true);
+        await waitFor(() => link.client === second);
+        for (const end of firstEndsLast ? [two, one] : [one, two]) {
+          end.resolve();
+          await sleep(5);
+        }
+        expect(await superseded).to.equal(false);
+        expect(await latest).to.equal(true);
+      });
+      expect(link.client).to.equal(second);
+      expect(second.closed).to.equal(false);
+      expect(bridge.attached.filter((name) => name !== null)).to.deep.equal(["b2"]);
+      // The first's refusal is not the second's.
+      link.settleSync(true);
+      expect(link.syncIsAttached).to.equal(true);
+      expect((link as unknown as { connectError: unknown }).connectError).to.equal(null);
+      expect((link as unknown as { timers: { size: number } }).timers.size, "one heartbeat").to.equal(1);
+      await link.disconnect();
+    }
+  });
+
+  it("a follow() waiting for the previous client to close opens nothing once another, or a disconnect, came", async () => {
+    const takeovers: ((link: PeerConsoleLink<FakePeer>) => Promise<unknown>)[] = [
+      (link) => link.disconnect(),
+      (link) => link.follow("", null, false),
+      (link) => link.follow("10.0.0.4:2223", () => new FakePeer("b3"), true),
+    ];
+    for (const [i, takeOver] of takeovers.entries()) {
+      const { link } = linkOf();
+      const old = new FakePeer("b1");
+      const close = deferred();
+      old.closing = close.promise;
+      await link.follow("10.0.0.2:2223", () => old, true);
+      let opened = 0;
+      const waiting = link.follow("10.0.0.3:2223", () => {
+        opened += 1;
+        return new FakePeer("b2");
+      }, true);
+      await takeOver(link);
+      close.resolve();
+      expect(await waiting, `takeover ${i}`).to.equal(false);
+      expect(opened, `takeover ${i}`).to.equal(0);
+      expect(link.client?.name, `takeover ${i}`).to.equal(i === 2 ? "b3" : undefined);
+      await link.disconnect();
+    }
+  });
+
+  it("held by `await using`, is disconnected when the block ends", async () => {
+    const peer = new FakePeer("b1");
+    {
+      await using link = linkOf().link;
+      await link.follow("10.0.0.2:2223", () => peer, true);
+      expect(peer.closed).to.equal(false);
+    }
+    expect(peer.closes).to.equal(1);
   });
 
   it("closes the client when nothing wants it any more, and says sync is disabled", async () => {

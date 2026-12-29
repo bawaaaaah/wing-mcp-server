@@ -101,7 +101,7 @@ export interface BridgeSideOptions {
  * strips are patched from and which FX its mix strips hold (both differ between consoles), the
  * policies built from them, and the meter fan-out for its tablets.
  */
-export class BridgeConsoleSide {
+export class BridgeConsoleSide implements Disposable {
   private current: BridgeSideClient | null = null;
   /** When `client` was attached (Date.now()): a client that never answered is unreachable only after a while. */
   private attachedAt = 0;
@@ -380,6 +380,11 @@ export class BridgeConsoleSide {
     this.clearSourcesRetry();
     // Whatever else of the side's own is pending: none outlives the bridge.
     this.timers.clearAll();
+  }
+
+  /** close(), for a side held by `using`. */
+  [Symbol.dispose](): void {
+    this.close();
   }
 
   private async readSources(kind: "ch" | "aux", index: number): Promise<StripSources | undefined> {
