@@ -20,7 +20,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { bridgeHttpPortClash, configLeafSettings, meterUdpPortClash, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -621,12 +621,14 @@ export function configChangeProblems(previous: WingConfig | null, next: WingConf
     problems.push({ field: "bridgeNativePort", message: httpClash });
   }
   // The meter listen port on a UDP port the bridge or a console on this machine holds: refused when
-  // this change brings it (the meter client would fail to bind and try again forever).
-  // Reported on the meter port when it moved, else on the setting that moved onto it.
-  const meterClash = meterUdpPortClash(next);
-  if (meterClash && (!previous || meterUdpPortClash(previous) === null)) {
-    const field = previous && previous.meterUdpPort === next.meterUdpPort ? meterClash.other : "meterUdpPort";
-    problems.push({ field, message: meterClash.message });
+  // this change brings it (the meter client would fail to bind and try again forever), a clash saved
+  // already with another setting or on another port not excusing it.
+  // Reported on the meter port when it moved (once), else on each setting that moved onto it.
+  const before = previous ? meterUdpPortClashes(previous) : [];
+  const clashes = meterUdpPortClashes(next).filter((clash) => !before.some((old) => old.other === clash.other && old.port === clash.port));
+  const meterStayed = previous !== null && previous.meterUdpPort === next.meterUdpPort;
+  for (const clash of meterStayed ? clashes : clashes.slice(0, 1)) {
+    problems.push({ field: meterStayed ? clash.other : "meterUdpPort", message: clash.message });
   }
   return problems;
 }
@@ -659,33 +661,85 @@ export function parseConfigChange(previous: WingConfig | null, config: unknown, 
   return parsed;
 }
 
-/** See parseConfigChange: the refusals the change also meets, with the settings the schema refused as saved. */
-function problemsBesideSchema(previous: WingConfig | null, config: unknown, issues: readonly z.core.$ZodIssue[], http: HttpListen | null): FieldProblem[] {
-  if (!previous || typeof config !== "object" || config === null || Array.isArray(config)) {
-    return [];
+/** Where a refused setting sits: a top-level key, or one of a section's own (["sync", "peerHost"]). */
+type SettingPath = readonly [string] | readonly [string, string];
+
+/** The setting `issue` refuses, as `config` and `saved` hold it: one of a section both have, else the top-level key. Null: the root. */
+function refusedSetting(issue: z.core.$ZodIssue, config: Record<string, unknown>, saved: Record<string, unknown>): SettingPath | null {
+  const [key, sub] = issue.path;
+  if (typeof key !== "string") {
+    return null;
   }
-  const refused = new Set(issues.map((issue) => issue.path[0]).filter((key): key is string => typeof key === "string"));
-  if (refused.size === 0) {
-    return [];
+  return typeof sub === "string" && isPlainObject(config[key]) && isPlainObject(saved[key]) ? [key, sub] : [key];
+}
+
+/** `target[key]` as `saved` has it (deleted when it has none). */
+function putBack(target: Record<string, unknown>, saved: Record<string, unknown>, key: string): void {
+  if (Object.hasOwn(saved, key)) {
+    target[key] = saved[key];
+  } else {
+    delete target[key];
   }
-  const asSaved: Record<string, unknown> = { ...config };
-  const saved: Record<string, unknown> = { ...previous };
-  for (const key of refused) {
-    if (Object.hasOwn(saved, key)) {
-      asSaved[key] = saved[key];
+}
+
+/** `config` with each of `settings` as `saved` has it. A fresh object, sections included. */
+function withSettingsAsSaved(config: Record<string, unknown>, saved: Record<string, unknown>, settings: readonly SettingPath[]): Record<string, unknown> {
+  const out = { ...config };
+  for (const [key, sub] of settings) {
+    const section = out[key];
+    const savedSection = saved[key];
+    if (sub !== undefined && isPlainObject(section) && isPlainObject(savedSection)) {
+      const copy = { ...section };
+      putBack(copy, savedSection, sub);
+      out[key] = copy;
     } else {
-      delete asSaved[key];
+      putBack(out, saved, key);
     }
   }
-  const said = new Set(issues.map((issue) => `${issue.path.join(".")}\u0000${issue.message}`));
-  const again = WingConfigSchema.safeParse(asSaved);
-  if (!again.success) {
-    // Issues the schema raises only now (a rule across settings), on settings not refused already.
-    return again.error.issues
-      .filter((issue) => !refused.has(String(issue.path[0])) && !said.has(`${issue.path.join(".")}\u0000${issue.message}`))
-      .map((issue) => zodIssueProblem(issue, "config"));
+  return out;
+}
+
+/**
+ * See parseConfigChange: the refusals the change also meets, with the settings the schema refused as
+ * saved. Only the setting refused is put back, not its whole section (a bad sync.peerHost does not hide
+ * sync.peerOscPort's clash); what the schema refuses once they are is refused too, and put back in turn,
+ * until the checks beyond the schema can run.
+ */
+function problemsBesideSchema(previous: WingConfig | null, config: unknown, issues: readonly z.core.$ZodIssue[], http: HttpListen | null): FieldProblem[] {
+  if (!previous || !isPlainObject(config)) {
+    return [];
   }
-  return configChangeProblems(previous, again.data, http).filter((p) => !refused.has(p.field.split(".")[0] ?? ""));
+  const saved: Record<string, unknown> = { ...previous };
+  const refused: SettingPath[] = [];
+  const isRefused = (path: readonly PropertyKey[]): boolean => refused.some(([key, sub]) => path[0] === key && (sub === undefined || path[1] === undefined || path[1] === sub));
+  const refuse = (list: readonly z.core.$ZodIssue[]): void => {
+    for (const issue of list) {
+      const setting = refusedSetting(issue, config, saved);
+      if (setting && !isRefused(setting)) {
+        refused.push(setting);
+      }
+    }
+  };
+  refuse(issues);
+  const problems: FieldProblem[] = [];
+  // Each turn puts back at least one more setting, or returns.
+  while (refused.length > 0) {
+    const again = WingConfigSchema.safeParse(withSettingsAsSaved(config, saved, refused));
+    if (again.success) {
+      return [...problems, ...configChangeProblems(previous, again.data, http).filter((p) => !isRefused(p.field.split(".")))];
+    }
+    const found = again.error.issues.filter((issue) => !isRefused(issue.path));
+    if (found.length === 0) {
+      return problems;
+    }
+    problems.push(...found.map((issue) => zodIssueProblem(issue, "config")));
+    const before = refused.length;
+    refuse(found);
+    if (refused.length === before) {
+      return problems;
+    }
+  }
+  return problems;
 }
 
 /**
@@ -1220,8 +1274,9 @@ export class WingPlugin implements McpPlugin {
         if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
           throw new ConfigPatchError(`The config would grow too large (over ${Math.round(MAX_CONFIG_JSON_BYTES / 1024)} KB): delete a preset or shorten its boxes' names first.`, 413);
         }
-        // The settings as they will be saved (defaults filled in): what the gates compare.
-        const parsed = parseWingConfig(fields) as unknown as Record<string, unknown>;
+        // The settings as they will be saved (defaults filled in): what the gates compare. Every refusal
+        // at once (parseConfigChange), before show mode's question: a bad host used to hide a port clash.
+        const parsed = parseConfigChange(current, fields, this.opts.httpListen ?? null) as unknown as Record<string, unknown>;
         const patch = Object.fromEntries(targets.map(targetField).map((key) => [key, parsed[key]])) as Partial<WingConfig>;
         const clearance = clearConfigChange(
           { previous: base, patch },

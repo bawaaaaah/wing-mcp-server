@@ -62,6 +62,22 @@ describe("Config refusals", () => {
     });
   });
 
+  // Review of 77e3487: only "was there any clash before" was asked, so a port already in one clash
+  // moved into another one was saved.
+  describe("a meter port clash saved already", () => {
+    it("does not excuse another one: the meter port moved onto another taken port, or another setting moved onto it", () => {
+      const saved = { ...stored(), meterUdpPort: 8941 };
+      expect(refusedFields(thrown(() => validateConfigChange(saved, { ...saved, meterUdpPort: 8947 }, null)))).to.deep.equal(["meterUdpPort"]);
+      expect(refusedFields(thrown(() => validateConfigChange(saved, { ...saved, meterUdpPort: 8940 }, null)))).to.deep.equal(["meterUdpPort"]);
+      expect(refusedFields(thrown(() => validateConfigChange(saved, { ...saved, discoveryPort: 8941 }, null)))).to.deep.equal(["discoveryPort"]);
+    });
+
+    it("is reported on each setting that moved onto the meter port in one save", () => {
+      const err = thrown(() => validateConfigChange(stored(), { ...stored(), discoveryPort: 8943, bridgeOscPort: 8943 }, null));
+      expect(refusedFields(err)).to.deep.equal(["bridgeOscPort", "discoveryPort"]);
+    });
+  });
+
   describe("every refusal in one answer", () => {
     it("validateConfigChange lists each setting it refuses (a new bad host and a meter port clash)", () => {
       const err = thrown(() => validateConfigChange(stored(), { ...stored(), host: "::1", meterUdpPort: 8947 }, null));
@@ -87,6 +103,47 @@ describe("Config refusals", () => {
       const err = thrown(() => parseConfigChange(stored(), { ...stored(), oscPort: 0 }, null));
       expect(refusedFields(err)).to.deep.equal(["oscPort"]);
       expect(statusOf(err).message).to.equal("oscPort: oscPort must be an integer between 1 and 65535 (got 0).");
+    });
+
+    // Review of 77e3487: the whole `sync` section was put back as saved, hiding the clash on its port.
+    it("a sync setting the schema refuses does not hide a clash on another of the section", () => {
+      const synced = WingConfigSchema.parse({ ...stored(), sync: { peerHost: "127.0.0.1", peerOscPort: 8950 } });
+      const err = thrown(() => parseConfigChange(synced, { ...synced, sync: { ...synced.sync, scopes: [], peerOscPort: 8943 } }, null));
+      expect(refusedFields(err)).to.deep.equal(["sync.scopes", "sync.peerOscPort"]);
+    });
+
+    it("what the schema refuses only once the first refusals are out does not hide the checks beyond it", () => {
+      // The bad host hides the bridge port on the console's own, which hides nothing more now.
+      const err = thrown(() => parseConfigChange(stored(), { ...stored(), host: "bad host!", bridgeOscPort: 8941, meterUdpPort: 8940 }, null));
+      expect(refusedFields(err)).to.deep.equal(["host", "bridgeOscPort", "meterUdpPort"]);
+    });
+
+    // UI review of 77e3487: patchConfig parsed the config itself, before parseConfigChange could.
+    it("the Config tab's PATCH answers them all: a bad host and two port conflicts in one Save", async () => {
+      let config: unknown = { ...stored(), warmCacheOnConnect: false, bridgeEnabled: false };
+      const plugin = new WingPlugin({ get: () => config, set: async (c: unknown) => void (config = c) }, new EventBus());
+      const original = console.error;
+      console.error = () => {};
+      try {
+        await plugin.start();
+        const err = await plugin
+          .patchConfig([
+            { path: ["host"], value: "bad host!" },
+            { path: ["meterUdpPort"], value: 8941 },
+            { path: ["bridgeOscPort"], value: 8941 },
+            { path: ["bridgeEnabled"], value: true },
+          ])
+          .then(
+            () => null,
+            (e: unknown) => e as { status: number; details: { errors?: { field: string }[] } },
+          );
+        expect(err?.status).to.equal(422);
+        expect(err?.details.errors?.map((e) => e.field)).to.deep.equal(["host", "bridgeOscPort", "meterUdpPort"]);
+        expect(config).to.deep.include({ host: "127.0.0.1", bridgeOscPort: 8947 });
+      } finally {
+        await plugin.stop();
+        console.error = original;
+      }
     });
 
     it("the plugin's save answers them all in one 422 with errors[]", async () => {

@@ -965,6 +965,8 @@ export function bridgeHttpPortClash(
 export interface MeterUdpPortClash {
   /** The other setting holding the port (the one to report the clash on when the meter port was not changed). */
   other: "bridgeOscPort" | "bridgeNativePort" | "oscPort" | "discoveryPort" | "sync.peerOscPort";
+  /** The port both want. */
+  port: number;
   /** Why, naming both settings (no field prefix: see validateConfigChange). */
   message: string;
 }
@@ -975,36 +977,39 @@ export interface MeterUdpPortClash {
  * on), its WING? responder on the native port (bridgeNative and bridgeDiscovery on), or console A's or
  * console B's OSC or discovery port when that console runs on this machine. The meter client would
  * fail to bind (EADDRINUSE) and try again forever. Fails closed, as syncPeerBridgeClash: an interface
- * of the bridge's own (bridgeBindAddress) is not taken as keeping them apart. Null when fine.
+ * of the bridge's own (bridgeBindAddress) is not taken as keeping them apart. Every clash (one per other
+ * setting), so that a new one is told from one already saved. [] when fine.
  */
-export function meterUdpPortClash(
+export function meterUdpPortClashes(
   config: Pick<
     WingConfig,
     "host" | "oscPort" | "discoveryPort" | "meterUdpPort" | "bridgeEnabled" | "bridgeOsc" | "bridgeOscPort" | "bridgeNative" | "bridgeNativePort" | "bridgeDiscovery" | "sync"
   >,
-): MeterUdpPortClash | null {
+): MeterUdpPortClash[] {
   const port = config.meterUdpPort;
-  const clash = (other: MeterUdpPortClash["other"], what: string): MeterUdpPortClash => ({
+  const clashes: MeterUdpPortClash[] = [];
+  const clash = (other: MeterUdpPortClash["other"], what: string): number => clashes.push({
     other,
+    port,
     message: `UDP port ${port} is both the meter port (meterUdpPort) and ${what}, so the meters could not be received: pick another port for one of them (e.g. meter port 14135).`,
   });
   if (config.bridgeEnabled && config.bridgeOsc && config.bridgeOscPort === port) {
-    return clash("bridgeOscPort", "the bridge's OSC port (bridgeOscPort)");
+    clash("bridgeOscPort", "the bridge's OSC port (bridgeOscPort)");
   }
   if (config.bridgeEnabled && config.bridgeNative && config.bridgeDiscovery && config.bridgeNativePort === port) {
-    return clash("bridgeNativePort", "where the bridge answers discovery (bridgeNativePort)");
+    clash("bridgeNativePort", "where the bridge answers discovery (bridgeNativePort)");
   }
   if (isThisMachine(config.host) && config.oscPort === port) {
-    return clash("oscPort", "the OSC port of the console, which runs on this machine (oscPort)");
+    clash("oscPort", "the OSC port of the console, which runs on this machine (oscPort)");
   }
   if (isThisMachine(config.host) && config.discoveryPort === port) {
-    return clash("discoveryPort", "the discovery port of the console, which runs on this machine (discoveryPort)");
+    clash("discoveryPort", "the discovery port of the console, which runs on this machine (discoveryPort)");
   }
   const peer = config.sync;
   if (peer?.peerHost && isThisMachine(peer.peerHost) && peer.peerOscPort === port) {
-    return clash("sync.peerOscPort", "the OSC port of the second console, which runs on this machine (sync.peerOscPort)");
+    clash("sync.peerOscPort", "the OSC port of the second console, which runs on this machine (sync.peerOscPort)");
   }
-  return null;
+  return clashes;
 }
 
 /**
