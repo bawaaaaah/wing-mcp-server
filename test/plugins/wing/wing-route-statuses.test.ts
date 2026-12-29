@@ -58,7 +58,7 @@ describe("Dashboard routes: one status per kind of error", () => {
       status: 403,
       body: { error: "Show mode is on", reasons: ["turns sync on"] },
     });
-    const gate = answered(new WingSyncShowModeGateError(["turns sync on"]));
+    const gate = answered(new WingSyncShowModeGateError([{ kind: "other", text: "turns sync on" }]));
     expect(gate.status).to.equal(403);
     expect(gate.body).to.not.have.property("reasons");
   });

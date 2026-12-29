@@ -18,7 +18,7 @@ import { WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
-import { bridgeRoutingChangesNeedingConfirm, syncChangesNeedingConfirm } from "../../../src/plugins/wing/wing-show-mode.js";
+import { bridgeRoutingChangesNeedingConfirm, syncChangesNeedingConfirm } from "./gate-reasons.js";
 import { encodeNodeId, TOKEN_DATA_REQUEST, TOKEN_DEF_REQUEST, TOKEN_ROOT } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 import { WingMockServer } from "./wing-mock-server.js";

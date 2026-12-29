@@ -473,7 +473,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   ran with counts too: that port is kept in `bridgeLastActiveRouting.lastNativePort`), and table A's
   discovery port (`discoveryPort`) while the bridge answers discovery (it asks table A there who it is,
   so moved, tablets no longer find the bridge; turned back on at another port counts too, kept in
-  `lastDiscoveryPort`); and turning the bridge back on with a routing that
+  `lastDiscoveryPort`), as its `host` then does even with every device on B (the bridge answers in A's
+  name); and turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. Turning the bridge off is never gated. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. The same

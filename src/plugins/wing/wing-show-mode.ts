@@ -29,6 +29,32 @@ import { shownReasons, WingConfirmRequiredError, WingShowModeGateError } from ".
 import { listSyncedStrips } from "./wing-sync.js";
 
 // ---------------------------------------------------------------------------------------------
+// A gate's reason.
+
+/**
+ * One thing a change would newly do live: its words, and what kind of change it is, which decides the
+ * advice of the refusals (a refusal never reads the words back).
+ */
+export type GateReason = { readonly text: string } & (
+  | {
+      /**
+       * - "sync-console-a": console A replaced (host or OSC port) under a running sync;
+       * - "console-a": console A's address changing under the devices routed to it;
+       * - "discovery-host": console A's host changing while the bridge answers discovery in its name,
+       *   no device being routed to it;
+       * - "bridge-on": the bridge turned on with another routing than it last ran with;
+       * - "other": the rest.
+       */
+      readonly kind: "sync-console-a" | "console-a" | "discovery-host" | "bridge-on" | "other";
+    }
+  /** The native or the discovery port only; `backOn`: not in use before, it is being turned back on at another port. */
+  | { readonly kind: "port"; readonly port: "native" | "discovery"; readonly backOn: boolean }
+);
+
+const other = (text: string): GateReason => ({ kind: "other", text });
+const textsOf = (reasons: readonly GateReason[]): string[] => reasons.map((reason) => reason.text);
+
+// ---------------------------------------------------------------------------------------------
 // The sync gate's reasons.
 
 const peerAddress = (sync: WingSyncConfig): string => consoleAddress(sync.peerHost, sync.peerOscPort);
@@ -39,9 +65,6 @@ interface ConsoleAAddress {
   oscPort: number;
 }
 const consoleAAddress = (config: ConsoleAAddress): ConsoleAAddress => ({ host: consoleHost(config.host), oscPort: config.oscPort });
-
-const CONSOLE_A_HOST_CHANGED = "console A host changed";
-const changesConsoleA = (reason: string): boolean => reason === CONSOLE_A_HOST_CHANGED || reason.startsWith("console A OSC port changed");
 
 /**
  * What going from `previous` to `next` would newly carry between the consoles, live: sync turned
@@ -57,32 +80,32 @@ export function syncChangesNeedingConfirm(
   previous: WingSyncConfig | null | undefined,
   next: WingSyncConfig,
   consoleA?: { before: ConsoleAAddress; after: ConsoleAAddress },
-): string[] {
+): GateReason[] {
   if (!next.enabled) {
     return [];
   }
   const before = previous ?? defaultSyncConfig();
-  const reasons: string[] = [];
+  const reasons: GateReason[] = [];
   if (!before.enabled) {
-    reasons.push("turns sync on");
+    reasons.push(other("turns sync on"));
   } else {
     if (consoleA) {
       const was = consoleAAddress(consoleA.before);
       const now = consoleAAddress(consoleA.after);
       if (was.host !== now.host) {
-        reasons.push(CONSOLE_A_HOST_CHANGED);
+        reasons.push({ kind: "sync-console-a", text: "console A host changed" });
       } else if (was.oscPort !== now.oscPort) {
-        reasons.push(`console A OSC port changed (${was.oscPort} -> ${now.oscPort})`);
+        reasons.push({ kind: "sync-console-a", text: `console A OSC port changed (${was.oscPort} -> ${now.oscPort})` });
       }
     }
     if (before.master !== next.master) {
-      reasons.push(`master ${before.master} -> ${next.master}`);
+      reasons.push(other(`master ${before.master} -> ${next.master}`));
     }
     if (before.direction !== next.direction) {
-      reasons.push(`direction ${before.direction} -> ${next.direction}`);
+      reasons.push(other(`direction ${before.direction} -> ${next.direction}`));
     }
     if (peerAddress(before) !== peerAddress(next)) {
-      reasons.push(`peer changed (${before.peerHost}:${before.peerOscPort} -> ${next.peerHost}:${next.peerOscPort})`);
+      reasons.push(other(`peer changed (${before.peerHost}:${before.peerOscPort} -> ${next.peerHost}:${next.peerOscPort})`));
     }
   }
   const old = new Map(listSyncedStrips(before.enabled ? before : undefined).map((s) => [`${s.kind}:${s.a}`, s]));
@@ -90,16 +113,16 @@ export function syncChangesNeedingConfirm(
     const label = `${s.kind} ${s.a}`;
     const was = old.get(`${s.kind}:${s.a}`);
     if (!was || was.b !== s.b) {
-      reasons.push(`${label} starts syncing to ${s.kind} ${s.b}`);
+      reasons.push(other(`${label} starts syncing to ${s.kind} ${s.b}`));
       continue;
     }
     const edges = s.edges.filter((e) => !was.edges.includes(e));
     if (edges.length > 0) {
-      reasons.push(`${label} gains ${edges.join(", ")}`);
+      reasons.push(other(`${label} gains ${edges.join(", ")}`));
     }
     const scopes = s.scopes.filter((sc) => !was.scopes.includes(sc));
     if (scopes.length > 0) {
-      reasons.push(`${label} gains ${scopes.join(", ")}`);
+      reasons.push(other(`${label} gains ${scopes.join(", ")}`));
     }
   }
   return reasons;
@@ -111,15 +134,16 @@ export function syncChangesNeedingConfirm(
  * PATCH (403, WingConfigPatchConfirmRequiredError) do.
  */
 export class WingSyncShowModeGateError extends WingShowModeGateError {
-  constructor(reasons: string[]) {
-    const shown = shownReasons(reasons);
-    const addressOnly = reasons.every(changesConsoleA);
+  constructor(reasons: readonly GateReason[]) {
+    const texts = textsOf(reasons);
+    const shown = shownReasons(texts);
+    const addressOnly = reasons.every((reason) => reason.kind === "sync-console-a");
     super(
       `Show mode is on and this config change makes one console follow the other live (${shown}). ` +
         (addressOnly
           ? "Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's address."
           : "Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config."),
-      reasons,
+      texts,
     );
   }
 }
@@ -217,29 +241,29 @@ export function lastActiveRoutingFor(previous: WingConfig | null | undefined, ne
 
 /** A console port only a part of the native bridge uses: where the views keep it, and the words of its reasons. */
 interface BridgedPort {
+  readonly port: "native" | "discovery";
   /** In a view: the port in use, and the one last used while it is not (records only). */
   readonly key: "nativePort" | "discoveryPort";
   readonly lastKey: "lastNativePort" | "lastDiscoveryPort";
   /** The port `config` has the running bridge use; undefined when it uses none. */
   readonly inUse: (config: WingConfig) => number | undefined;
-  readonly what: string;
   /** Said of the part turned back on at another port than it last ran with. */
   readonly backOn: string;
 }
 
 const NATIVE_PORT: BridgedPort = {
+  port: "native",
   key: "nativePort",
   lastKey: "lastNativePort",
   inUse: (config) => (config.bridgeNative ? config.meterTcpPort : undefined),
-  what: "native port",
   backOn: "native bridge turned back on at another port",
 };
 
 const DISCOVERY_PORT: BridgedPort = {
+  port: "discovery",
   key: "discoveryPort",
   lastKey: "lastDiscoveryPort",
   inUse: (config) => (config.bridgeNative && config.bridgeDiscovery ? config.discoveryPort : undefined),
-  what: "discovery port",
   backOn: "discovery turned back on at another port",
 };
 
@@ -296,12 +320,14 @@ function portMoved(before: BridgeRoutingView, after: BridgeRoutingView, port: Br
 }
 
 /**
- * "native port 2222 -> 2300", and when it was not in use before (its port read from the record), that
- * it is being turned back on: the advice then differs (see WingBridgeShowModeGateError).
+ * "console A moved (10.0.0.1 native port 2222 -> 2300) while …", and when the port was not in use
+ * before (read from the record), that it is being turned back on: the advice then differs (see
+ * WingBridgeShowModeGateError).
  */
-function portChange(before: BridgeRoutingView, after: BridgeRoutingView, port: BridgedPort): string {
-  const change = `${port.what} ${before[port.key] ?? before[port.lastKey]} -> ${after[port.key]}`;
-  return before[port.key] === undefined ? `${change}: ${port.backOn}` : change;
+function portChange(before: BridgeRoutingView, after: BridgeRoutingView, port: BridgedPort, moved: { console: BridgeConsole; host: string; while: string }): GateReason {
+  const backOn = before[port.key] === undefined;
+  const change = `${port.port} port ${before[port.key] ?? before[port.lastKey]} -> ${after[port.key]}${backOn ? `: ${port.backOn}` : ""}`;
+  return { kind: "port", port: port.port, backOn, text: `console ${moved.console} moved (${moved.host} ${change}) while ${moved.while}` };
 }
 
 function matchKey(match: BridgeProfile["match"]): string {
@@ -327,8 +353,8 @@ export interface BridgeRoutingGateOptions {
  * - console A's address (host, or OSC port when both views know it) while devices are routed to it,
  *   console B's while devices are routed to it, and the native port both serve tablets at while the
  *   native bridge is on before and after;
- * - console A's discovery port while the bridge answers discovery before and after, wherever the
- *   devices are routed (it answers as console A for all of them);
+ * - console A's host or discovery port while the bridge answers discovery before and after, wherever
+ *   the devices are routed (it answers as console A for all of them);
  * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`).
  * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
  * bridge off is never gated, and with every device on console A before and after, profile edits move
@@ -338,7 +364,7 @@ export function bridgeRoutingChangesNeedingConfirm(
   previous: WingConfig | null | undefined,
   next: WingConfig,
   gate: BridgeRoutingGateOptions | (() => BridgeRoutingGateOptions) = {},
-): string[] {
+): GateReason[] {
   if (!previous || !next.bridgeEnabled) {
     return [];
   }
@@ -355,108 +381,127 @@ export function bridgeRoutingChangesNeedingConfirm(
     lastDiscoveryPort: ran.discoveryPort ?? recordedPort(previous, DISCOVERY_PORT),
   };
   const after = routingViewOfConfig(next);
-  const reasons: string[] = [];
+  const reasons: GateReason[] = [];
   const turnedOn = !previous.bridgeEnabled;
   const twoConsoles = viewRoutesToB(before) || viewRoutesToB(after);
   if (twoConsoles) {
     if (before.defaultConsole !== after.defaultConsole) {
-      reasons.push(`default console ${before.defaultConsole} -> ${after.defaultConsole}`);
+      reasons.push(other(`default console ${before.defaultConsole} -> ${after.defaultConsole}`));
     }
     const was = new Map(before.profiles.map((p) => [p.id, p]));
     const now = new Map(after.profiles.map((p) => [p.id, p]));
     for (const profile of after.profiles) {
       const old = was.get(profile.id);
       if (!old) {
-        reasons.push(`new profile "${profile.name}" on console ${profile.console}`);
+        reasons.push(other(`new profile "${profile.name}" on console ${profile.console}`));
         continue;
       }
       if (old.console !== profile.console) {
-        reasons.push(`profile "${profile.name}" console ${old.console} -> ${profile.console}`);
+        reasons.push(other(`profile "${profile.name}" console ${old.console} -> ${profile.console}`));
       }
       if (matchKey(old.match) !== matchKey(profile.match)) {
-        reasons.push(`profile "${profile.name}" now matches other devices (console ${profile.console})`);
+        reasons.push(other(`profile "${profile.name}" now matches other devices (console ${profile.console})`));
       }
     }
     for (const profile of before.profiles) {
       if (!now.has(profile.id)) {
-        reasons.push(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`);
+        reasons.push(other(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`));
       }
     }
     const order = (v: BridgeRoutingView) => v.profiles.filter((p) => was.has(p.id) && now.has(p.id)).map((p) => p.id).join("\u0000");
     if (order(before) !== order(after)) {
-      reasons.push("profiles reordered: a tie between equally specific profiles may now go the other way");
+      reasons.push(other("profiles reordered: a tie between equally specific profiles may now go the other way"));
     }
   }
-  if (before.host && viewRoutesToA(before) && viewRoutesToA(after)) {
-    if (before.host !== after.host) {
-      reasons.push(`console A moved (${before.host} -> ${after.host || "none"}) while devices are routed to it`);
-    } else if (before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
-      // A port missing on either side (a record saved by an older server) is not compared.
-      reasons.push(`console A moved (${before.host}:${before.oscPort} -> ${after.host}:${after.oscPort}) while devices are routed to it`);
+  const routedToA = viewRoutesToA(before) && viewRoutesToA(after);
+  if (before.host && before.host !== after.host) {
+    const moved = `console A moved (${before.host} -> ${after.host || "none"})`;
+    if (routedToA) {
+      reasons.push({ kind: "console-a", text: `${moved} while devices are routed to it` });
+    } else if (before.discoveryPort !== undefined && after.discoveryPort !== undefined) {
+      // Every device on console B: the bridge still answers discovery as console A, now another one.
+      reasons.push({ kind: "discovery-host", text: `${moved} while tablets find the bridge through it` });
     }
-    if (before.host === after.host && portMoved(before, after, NATIVE_PORT)) {
-      reasons.push(`console A moved (${before.host} ${portChange(before, after, NATIVE_PORT)}) while devices are routed to it`);
+  } else if (before.host) {
+    const host = before.host;
+    // A port missing on either side (a record saved by an older server) is not compared.
+    if (routedToA && before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
+      reasons.push({ kind: "console-a", text: `console A moved (${host}:${before.oscPort} -> ${host}:${after.oscPort}) while devices are routed to it` });
     }
-  }
-  if (before.host && before.host === after.host && portMoved(before, after, DISCOVERY_PORT)) {
-    reasons.push(`console A moved (${before.host} ${portChange(before, after, DISCOVERY_PORT)}) while tablets find the bridge through it`);
+    if (routedToA && portMoved(before, after, NATIVE_PORT)) {
+      reasons.push(portChange(before, after, NATIVE_PORT, { console: "A", host, while: "devices are routed to it" }));
+    }
+    if (portMoved(before, after, DISCOVERY_PORT)) {
+      reasons.push(portChange(before, after, DISCOVERY_PORT, { console: "A", host, while: "tablets find the bridge through it" }));
+    }
   }
   const peer = (v: BridgeRoutingView) => consoleAddress(v.peerHost, v.peerOscPort);
   // No host for B before: the devices already routed to B were turned away (fail closed), and setting
   // one lets them reach B, which is what routing them there asked for (confirmed then, in show mode).
   // Nobody is moved off a console they were on, so it asks for nothing here.
   if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after)) {
-    reasons.push(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`);
+    reasons.push(other(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`));
   } else if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && portMoved(before, after, NATIVE_PORT)) {
-    reasons.push(`console B moved (${before.peerHost} ${portChange(before, after, NATIVE_PORT)}) while devices are routed to it`);
+    reasons.push(portChange(before, after, NATIVE_PORT, { console: "B", host: before.peerHost, while: "devices are routed to it" }));
   }
   if (reasons.length === 0) {
     return [];
   }
   if (turnedOn) {
-    reasons.unshift("bridge turned on with a routing other than the one it last ran with");
+    reasons.unshift({ kind: "bridge-on", text: "bridge turned on with a routing other than the one it last ran with" });
   }
   const moved = opts.movedClients?.(before, after) ?? [];
   if (moved.length > 0) {
-    reasons.push(`connected now and moving: ${moved.join(", ")}`);
+    reasons.push(other(`connected now and moving: ${moved.join(", ")}`));
   }
   return reasons;
 }
-
-/** A "console A/B moved" reason that is the native or the discovery port only (bridgeRoutingChangesNeedingConfirm). */
-const PORT_ONLY_MOVE = /^console [AB] moved \(\S+ (native|discovery) port \d+ -> \d+(?:: [^)]*)?\)/;
-const isPortOnlyMove = (reason: string): boolean => PORT_ONLY_MOVE.test(reason);
-/** One of them where it was not in use before: it is being turned back on at another port. */
-const isBackOn = (reason: string): boolean => isPortOnlyMove(reason) && [NATIVE_PORT, DISCOVERY_PORT].some((port) => reason.includes(`: ${port.backOn})`));
 
 /**
  * The whole-config route (PUT) refusing, in show mode, a change that moves bridged devices to
  * another console: that route has no `confirm`; the bridge routes and tools do.
  */
 export class WingBridgeShowModeGateError extends WingShowModeGateError {
-  constructor(reasons: string[]) {
-    const shown = shownReasons(reasons);
+  constructor(reasons: readonly GateReason[]) {
+    const texts = textsOf(reasons);
+    super(`Show mode is on and ${WingBridgeShowModeGateError.advice(reasons, shownReasons(texts))}`, texts);
+  }
+
+  /** What is changing, and how to make the change. */
+  private static advice(reasons: readonly GateReason[], shown: string): string {
+    const has = (kind: GateReason["kind"]): boolean => reasons.some((reason) => reason.kind === kind);
+    const generic =
+      `this config change moves bridged devices to another console (${shown}). ` +
+      "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.";
     // Turning the bridge on is what is refused then: the Bridge tab confirms it, as any other.
-    const turnedOn = reasons.some((r) => r.startsWith("bridge turned on"));
+    if (has("bridge-on")) {
+      return generic;
+    }
+    // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
+    if (has("console-a")) {
+      return `console A's address is changing while bridged devices are routed to it (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`;
+    }
+    if (has("discovery-host")) {
+      return `console A's address is changing while the bridge answers discovery in its name (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`;
+    }
+    const ports = reasons.filter((reason) => reason.kind === "port");
+    if (ports.length === 0) {
+      return generic;
+    }
     // The native port named when it is among the ports moved, else the discovery port.
-    const native = reasons.some((r) => PORT_ONLY_MOVE.exec(r)?.[1] === "native");
-    super(
-      reasons.some((r) => r.startsWith("console A moved") && !isPortOnlyMove(r)) && !turnedOn
-        ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
-          `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). ` +
-            "Turn show mode off or the bridge off to move console A, then turn it back on."
-        : reasons.some(isBackOn) && !turnedOn && !reasons.some((r) => isPortOnlyMove(r) && !isBackOn(r))
-          ? // Back on at another port: turning the bridge off and on would be refused again (another
-            // routing than it last ran with), so the way is the Bridge tab's confirm.
-            `Show mode is on and ${native ? "the native bridge" : "the bridge's discovery"} is being turned back on at another port than the one bridged tablets last used (${shown}). ` +
-            "Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config."
-          : reasons.some(isPortOnlyMove) && !turnedOn
-          ? // Nor the consoles' native port (meterTcpPort) or discovery port: the same dead end.
-            `Show mode is on and ${native ? "the consoles' native port is changing while bridged tablets are routed to them" : "console A's discovery port is changing while the bridge answers discovery with it"} (${shown}). ` +
-            "Turn show mode off or the bridge off to change it, then turn it back on."
-          : `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
-            "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
-      reasons,
+    const native = ports.some((reason) => reason.port === "native");
+    // Back on at another port: turning the bridge off and on would be refused again (another routing
+    // than it last ran with), so the way is the Bridge tab's confirm.
+    if (ports.every((reason) => reason.backOn)) {
+      return (
+        `${native ? "the native bridge" : "the bridge's discovery"} is being turned back on at another port than the one bridged tablets last used (${shown}). ` +
+        "Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config."
+      );
+    }
+    // Nor the consoles' native port (meterTcpPort) or discovery port: the same dead end.
+    return (
+      `${native ? "the consoles' native port is changing while bridged tablets are routed to them" : "console A's discovery port is changing while the bridge answers discovery with it"} (${shown}). ` +
+      "Turn show mode off or the bridge off to change it, then turn it back on."
     );
   }
 }
@@ -488,15 +533,15 @@ export interface ConfigGate {
    */
   inputs(config: WingConfig): unknown;
   /** What `change` would newly do live. [] without touching `sources` when nothing can. */
-  reasons(change: ConfigChange, sources: ConfigGateSources): string[];
+  reasons(change: ConfigChange, sources: ConfigGateSources): GateReason[];
   /** Its refusal on the whole-config route (PUT), which has no confirm. */
-  refusal(reasons: string[]): WingShowModeGateError;
+  refusal(reasons: readonly GateReason[]): WingShowModeGateError;
 }
 
 const SYNC_GATE: ConfigGate = Object.freeze({
   id: "sync",
   inputs: (config: WingConfig): unknown => ({ consoleA: consoleAAddress(config), sync: config.sync ?? null }),
-  reasons({ previous, next }: ConfigChange): string[] {
+  reasons({ previous, next }: ConfigChange): GateReason[] {
     if (!next.sync) {
       return [];
     }
@@ -504,7 +549,7 @@ const SYNC_GATE: ConfigGate = Object.freeze({
     // neither console is known to match the other any more.
     return syncChangesNeedingConfirm(previous?.sync, next.sync, previous ? { before: previous, after: next } : undefined);
   },
-  refusal: (reasons: string[]): WingShowModeGateError => new WingSyncShowModeGateError(reasons),
+  refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingSyncShowModeGateError(reasons),
 });
 
 const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
@@ -519,8 +564,8 @@ const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
     lastNativePort: config.bridgeEnabled && NATIVE_PORT.inUse(config) !== undefined ? null : (recordedPort(config, NATIVE_PORT) ?? null),
     lastDiscoveryPort: config.bridgeEnabled && DISCOVERY_PORT.inUse(config) !== undefined ? null : (recordedPort(config, DISCOVERY_PORT) ?? null),
   }),
-  reasons: ({ previous, next }: ConfigChange, sources: ConfigGateSources): string[] => bridgeRoutingChangesNeedingConfirm(previous, next, sources.bridgeRouting),
-  refusal: (reasons: string[]): WingShowModeGateError => new WingBridgeShowModeGateError(reasons),
+  reasons: ({ previous, next }: ConfigChange, sources: ConfigGateSources): GateReason[] => bridgeRoutingChangesNeedingConfirm(previous, next, sources.bridgeRouting),
+  refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingBridgeShowModeGateError(reasons),
 });
 
 /**
@@ -598,9 +643,9 @@ function spend(value: unknown): ClearedChange | undefined {
   return cleared;
 }
 
-/** Every gate's reasons for `change`, in registry order. */
+/** Every gate's reasons for `change`, in registry order, in words. */
 function reasonsOf(change: ConfigChange, sources: ConfigGateSources): string[] {
-  return CONFIG_GATES.flatMap((gate) => gate.reasons(change, sources));
+  return CONFIG_GATES.flatMap((gate) => textsOf(gate.reasons(change, sources)));
 }
 
 /**

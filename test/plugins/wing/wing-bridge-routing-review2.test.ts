@@ -293,7 +293,7 @@ while True:
       expect(message).to.match(/turn show mode off or the bridge off to move console A/i);
       expect(message).to.not.match(/wing_bridge_\* tools/);
       // Other routing changes still point at the bridge tools.
-      expect(new WingBridgeShowModeGateError(["default console A -> B"]).message).to.match(/wing_bridge_\* tools with confirm: true/);
+      expect(new WingBridgeShowModeGateError([{ kind: "other", text: "default console A -> B" }]).message).to.match(/wing_bridge_\* tools with confirm: true/);
     });
   });
 

@@ -20,8 +20,10 @@ import {
   type ConfigGateId,
   type ConfigGateSources,
   type ConfigPatchChange,
+  type GateReason,
   type ShowModeClearance,
 } from "../../../src/plugins/wing/wing-show-mode.js";
+import { reason } from "./gate-reasons.js";
 import { WingSyncConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
@@ -390,7 +392,7 @@ describe("show mode gate registry", () => {
 
   it("keeps the two refusals apart: confirmable (403, send again with confirm) and generic-route (403 without reasons), siblings under WingValueError", () => {
     const confirmable = [new WingSyncConfirmRequiredError(["r"]), new WingConfigChangedMeanwhileError(["r"])];
-    const generic = [new WingSyncShowModeGateError(["r"]), new WingBridgeShowModeGateError(["r"])];
+    const generic = [new WingSyncShowModeGateError([reason("r")]), new WingBridgeShowModeGateError([reason("r")])];
     for (const err of confirmable) {
       expect(err).to.be.instanceOf(WingConfirmRequiredError).and.instanceOf(WingValueError).and.not.instanceOf(WingShowModeGateError);
     }
@@ -404,7 +406,8 @@ describe("show mode gate registry", () => {
 
 describe("show mode: console A replaced under sync", () => {
   const syncGate = CONFIG_GATES.find((gate) => gate.id === "sync")!;
-  const reasons = (next: Partial<WingConfig>): string[] => syncGate.reasons({ previous: config({ sync: SYNC_ON }), next: config({ sync: SYNC_ON, ...next }) }, untouchable);
+  const found = (next: Partial<WingConfig>): GateReason[] => syncGate.reasons({ previous: config({ sync: SYNC_ON }), next: config({ sync: SYNC_ON, ...next }) }, untouchable);
+  const reasons = (next: Partial<WingConfig>): string[] => found(next).map((r) => r.text);
 
   it("counts a change of console A's OSC port, as it reads it, like a change of its host", () => {
     expect(reasons({ oscPort: 2224 })).to.deep.equal(["console A OSC port changed (2223 -> 2224)"]);
@@ -414,7 +417,7 @@ describe("show mode: console A replaced under sync", () => {
   });
 
   it("refuses a port-only change on the generic route with the turn-sync-off advice", () => {
-    const err = new WingSyncShowModeGateError(reasons({ oscPort: 2224 }));
+    const err = new WingSyncShowModeGateError(found({ oscPort: 2224 }));
     expect(err.message).to.match(/Turn sync off .* before changing console A's address\.$/);
   });
 });

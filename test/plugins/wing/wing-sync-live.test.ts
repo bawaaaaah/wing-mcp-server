@@ -23,7 +23,7 @@ import {
   type WingSyncLastError,
   type WingSyncSubscription,
 } from "../../../src/plugins/wing/wing-sync.js";
-import { syncChangesNeedingConfirm } from "../../../src/plugins/wing/wing-show-mode.js";
+import { syncChangesNeedingConfirm } from "./gate-reasons.js";
 import { validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 

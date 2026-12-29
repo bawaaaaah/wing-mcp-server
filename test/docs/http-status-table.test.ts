@@ -74,7 +74,7 @@ describe("docs/configuration.md: the HTTP status table matches the routes", () =
       socket,
       new WingPluginStoppingError("stopping"),
       new Error("a bug"),
-      new WingSyncShowModeGateError(["x"]),
+      new WingSyncShowModeGateError([{ kind: "other", text: "x" }]),
       zodError(),
     ];
     expect(errors.map((err) => statusOf(err))).to.deep.equal([400, 422, 403, 502, 502, 502, 503, 500, 403, 422]);

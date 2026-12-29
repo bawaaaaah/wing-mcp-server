@@ -83,6 +83,7 @@ import {
 } from "../../../src/plugins/wing/wing-show-mode.js";
 import { saveSyncConfig, WingSyncConfirmRequiredError, WingSyncOffSettingsConfirmRequiredError } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { assertShowModeAllows } from "../../../src/plugins/wing/wing-write.js";
+import { reason } from "./gate-reasons.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
 
@@ -90,7 +91,7 @@ import { WingMockServer } from "./wing-mock-server.js";
 // The messages, byte for byte. Literal text on purpose: a refactor that rewords one fails here.
 // ---------------------------------------------------------------------------------------------
 
-type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M4c" | "M5" | "M6" | "M7" | "M8";
+type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M4c" | "M4d" | "M5" | "M6" | "M7" | "M8";
 
 /** `shown` is the reasons as the errors list them: "a; b" (the matrix rows stay under six reasons). */
 const MESSAGE: Record<MessageId, (shown: string) => string> = {
@@ -110,6 +111,8 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
     `Show mode is on and this config change moves bridged devices to another console (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
   M4c: (shown) =>
     `Show mode is on and console A's discovery port is changing while the bridge answers discovery with it (${shown}). Turn show mode off or the bridge off to change it, then turn it back on.`,
+  M4d: (shown) =>
+    `Show mode is on and console A's address is changing while the bridge answers discovery in its name (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`,
   M5: () => "Show mode is on and this write is audible (/sync (strip writes on both consoles)). Confirm with the operator, then call again with confirm: true.",
   M6: () => "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).",
   M7: () => "Show mode is on and wing_channel_set_fader changes the sound. Confirm with the operator, then call again with confirm: true.",
@@ -127,6 +130,7 @@ const MESSAGE_CLASS: Partial<Record<MessageId, abstract new (...args: never[]) =
   M4a: WingBridgeShowModeGateError,
   M4b: WingBridgeShowModeGateError,
   M4c: WingBridgeShowModeGateError,
+  M4d: WingBridgeShowModeGateError,
   M8: WingConfigChangedMeanwhileError,
 };
 
@@ -158,7 +162,7 @@ describe("show-mode matrix: the messages, byte for byte", () => {
     },
     {
       name: "M2a WingSyncShowModeGateError, console A's host only",
-      make: (r) => new WingSyncShowModeGateError(r),
+      make: (r) => new WingSyncShowModeGateError(r.map((text) => reason(text, "sync-console-a"))),
       one: ["console A host changed"],
       oneText:
         "Show mode is on and this config change makes one console follow the other live (console A host changed). Turn sync off (Sync tab, or PUT /api/plugins/wing/sync/config with enabled: false) or show mode off before changing console A's address.",
@@ -168,7 +172,7 @@ describe("show-mode matrix: the messages, byte for byte", () => {
     },
     {
       name: "M2b WingSyncShowModeGateError",
-      make: (r) => new WingSyncShowModeGateError(r),
+      make: (r) => new WingSyncShowModeGateError(r.map((text) => reason(text))),
       one: ["turns sync on"],
       oneText:
         "Show mode is on and this config change makes one console follow the other live (turns sync on). Change sync settings through the Sync tab (PUT /api/plugins/wing/sync/config with confirm: true), not the plugin config.",
@@ -190,7 +194,7 @@ describe("show-mode matrix: the messages, byte for byte", () => {
     },
     {
       name: "M4a WingBridgeShowModeGateError, console A moving",
-      make: (r) => new WingBridgeShowModeGateError(r),
+      make: (r) => new WingBridgeShowModeGateError(r.map((text) => reason(text, "console-a"))),
       one: ["console A moved (10.0.0.1 -> 10.0.0.9) while devices are routed to it"],
       oneText:
         "Show mode is on and console A's address is changing while bridged devices are routed to it (console A moved (10.0.0.1 -> 10.0.0.9) while devices are routed to it). Turn show mode off or the bridge off to move console A, then turn it back on.",
@@ -200,7 +204,7 @@ describe("show-mode matrix: the messages, byte for byte", () => {
     },
     {
       name: "M4b WingBridgeShowModeGateError",
-      make: (r) => new WingBridgeShowModeGateError(r),
+      make: (r) => new WingBridgeShowModeGateError(r.map((text) => reason(text))),
       one: ["default console A -> B"],
       oneText:
         "Show mode is on and this config change moves bridged devices to another console (default console A -> B). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
@@ -242,13 +246,14 @@ describe("show-mode matrix: the messages, byte for byte", () => {
   }
 
   it("the variant of M2 is chosen by the reasons: host-only gives M2a, anything else with it gives M2b", () => {
-    expect(new WingSyncShowModeGateError(["console A host changed", "console A host changed"]).message).to.equal(MESSAGE.M2a("console A host changed; console A host changed"));
-    expect(new WingSyncShowModeGateError(["console A host changed", "master A -> B"]).message).to.equal(MESSAGE.M2b("console A host changed; master A -> B"));
+    const host = reason("console A host changed", "sync-console-a");
+    expect(new WingSyncShowModeGateError([host, host]).message).to.equal(MESSAGE.M2a("console A host changed; console A host changed"));
+    expect(new WingSyncShowModeGateError([host, reason("master A -> B")]).message).to.equal(MESSAGE.M2b("console A host changed; master A -> B"));
   });
 
   it("the variant of M4 is chosen by the reasons: any 'console A moved' gives M4a", () => {
     const moved = "console A moved (a -> b) while devices are routed to it";
-    expect(new WingBridgeShowModeGateError(["default console A -> B", moved]).message).to.equal(MESSAGE.M4a(`default console A -> B; ${moved}`));
+    expect(new WingBridgeShowModeGateError([reason("default console A -> B"), reason(moved, "console-a")]).message).to.equal(MESSAGE.M4a(`default console A -> B; ${moved}`));
   });
 
   it("the builders above agree with the literal texts (a sanity check of the table itself)", () => {
@@ -384,6 +389,8 @@ const STRIP = (kind: string, a: number): Json => ({ kind, a, direction: "inherit
 const ROUTED_TO_B = { bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [MON_B] };
 /** The native bridge on, answering discovery as console A (its port: boot's bridgeNativePort). */
 const BRIDGE_DISCOVERY = { bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, discoveryPort: 2222, sync: SYNC_OFF };
+/** The same, every device routed to console B. */
+const DISCOVERY_ALL_ON_B = { ...BRIDGE_DISCOVERY, bridgeDefaultConsole: "B" };
 const BRIDGE_ON = { bridgeEnabled: true, sync: SYNC_OFF };
 
 // ---- rows -----------------------------------------------------------------------------------
@@ -446,6 +453,7 @@ const withSync = (c: WingConfig, sync: Json): Json => ({ ...c, sync: { ...c.sync
 
 const CONSOLE_B_MOVED = "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it";
 const CONSOLE_A_CLEARED = "console A moved (127.0.0.1 -> none) while devices are routed to it";
+const CONSOLE_A_CLEARED_DISCOVERY = "console A moved (127.0.0.1 -> none) while tablets find the bridge through it";
 
 const DISCOVERY_MOVED = "console A moved (127.0.0.1 discovery port 2222 -> 2300) while tablets find the bridge through it";
 const DISCOVERY_BACK_ON = "console A moved (127.0.0.1 discovery port 2222 -> 2300: discovery turned back on at another port) while tablets find the bridge through it";
@@ -855,6 +863,22 @@ const CASES: Case[] = [
     id: "P12.K12-off", path: "P12 PUT /config", change: "the discovery port changed while the bridge does not answer discovery: nothing live uses it",
     given: { ...BRIDGE_DISCOVERY, bridgeDiscovery: false }, send: generic((c) => ({ ...c, discoveryPort: 2300 })),
     columns: [on(saved(["discoveryPort", 2300]))],
+  },
+  {
+    // ADDED: every device on console B: console A's host was not gated, alone or with its discovery port.
+    id: "P12.K13", path: "P12 PUT /config", change: "K13 console A's host changed, every device on B, while the bridge answers discovery in A's name",
+    given: DISCOVERY_ALL_ON_B, send: generic((c) => ({ ...c, host: "" })),
+    columns: [off(saved(["host", ""])), on(refused("M4d", CONSOLE_A_CLEARED_DISCOVERY))],
+  },
+  {
+    id: "P12.K13+K12", path: "P12 PUT /config", change: "K13 + K12 the host and the discovery port in one save",
+    given: DISCOVERY_ALL_ON_B, send: generic((c) => ({ ...c, host: "", discoveryPort: 2300 })),
+    columns: [on(refused("M4d", CONSOLE_A_CLEARED_DISCOVERY))],
+  },
+  {
+    id: "P12.K13-off", path: "P12 PUT /config", change: "the same host change while the bridge does not answer discovery: nothing live uses console A",
+    given: { ...DISCOVERY_ALL_ON_B, bridgeDiscovery: false }, send: generic((c) => ({ ...c, host: "" })),
+    columns: [on(saved(["host", ""]))],
   },
   {
     id: "P12.K7", path: "P12 PUT /config", change: "K7 default console A -> B",

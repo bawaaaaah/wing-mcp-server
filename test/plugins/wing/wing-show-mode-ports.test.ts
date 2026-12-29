@@ -15,6 +15,7 @@ import {
   WingSyncShowModeGateError,
   type ConfigGateSources,
 } from "../../../src/plugins/wing/wing-show-mode.js";
+import { portReason, reason } from "./gate-reasons.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = WingSyncConfigSchema.parse({ enabled: false, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
@@ -139,20 +140,20 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
   });
 
   it("a native port change refused on the generic route says how to make it (the bridge tools cannot), not to use them", () => {
-    expect(new WingBridgeShowModeGateError([NATIVE_A, NATIVE_B]).message).to.equal(
+    expect(new WingBridgeShowModeGateError([portReason("native", NATIVE_A), portReason("native", NATIVE_B)]).message).to.equal(
       `Show mode is on and the consoles' native port is changing while bridged tablets are routed to them (${NATIVE_A}; ${NATIVE_B}). ` +
         "Turn show mode off or the bridge off to change it, then turn it back on.",
     );
     // The native bridge turned back on at a moved port: turning the bridge off and on would be refused
     // again (a routing other than the one it last ran with), so the advice is the Bridge tab's confirm.
-    expect(new WingBridgeShowModeGateError([NATIVE_A_ON, NATIVE_B_ON]).message).to.equal(
+    expect(new WingBridgeShowModeGateError([portReason("native", NATIVE_A_ON, true), portReason("native", NATIVE_B_ON, true)]).message).to.equal(
       `Show mode is on and the native bridge is being turned back on at another port than the one bridged tablets last used (${NATIVE_A_ON}; ${NATIVE_B_ON}). ` +
         "Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
     );
     // Console A's address moving as well: console A's own text.
-    expect(new WingBridgeShowModeGateError([OSC_A_BRIDGE, NATIVE_B]).message).to.match(/^Show mode is on and console A's address is changing/);
+    expect(new WingBridgeShowModeGateError([reason(OSC_A_BRIDGE, "console-a"), portReason("native", NATIVE_B)]).message).to.match(/^Show mode is on and console A's address is changing/);
     // Turned on in the same save: the Bridge tab confirms it.
-    expect(new WingBridgeShowModeGateError(["bridge turned on with a routing other than the one it last ran with", NATIVE_A]).message).to.match(
+    expect(new WingBridgeShowModeGateError([reason("bridge turned on with a routing other than the one it last ran with", "bridge-on"), portReason("native", NATIVE_A)]).message).to.match(
       /wing_bridge_\* tools with confirm: true/,
     );
   });
@@ -177,6 +178,19 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       });
     }
 
+    it("console A's host changed while the bridge answers discovery in its name, every device on B: asked, alone or with the port", () => {
+      const base = config({ ...NATIVE_ON, bridgeDiscovery: true, bridgeDefaultConsole: "B" });
+      const moved = { gate: "bridge", reasons: ["console A moved (10.0.0.1 -> 10.0.0.9) while tablets find the bridge through it"] };
+      expect(outcome(base, { host: "10.0.0.9" })).to.deep.equal(moved);
+      expect(outcome(base, { host: "10.0.0.9", discoveryPort: 2300 })).to.deep.equal(moved);
+      expect(outcome({ ...base, bridgeDiscovery: false }, { host: "10.0.0.9" })).to.equal("saved");
+      // With devices on A, its move under them is what is said (once).
+      expect(outcome({ ...base, bridgeDefaultConsole: "A" }, { host: "10.0.0.9" })).to.deep.equal({
+        gate: "bridge",
+        reasons: ["console A moved (10.0.0.1 -> 10.0.0.9) while devices are routed to it"],
+      });
+    });
+
     it("moved while discovery (or the native bridge) is off, then turned back on: asked then; back at the same port it is not", () => {
       for (const part of ["bridgeDiscovery", "bridgeNative"] as const) {
         const ran = config({ ...NATIVE_ON, bridgeDiscovery: true });
@@ -196,9 +210,9 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       expect(gate.inputs({ ...on, discoveryPort: 2300 })).to.not.deep.equal(gate.inputs(on));
       const off = { ...on, bridgeDiscovery: false };
       expect(gate.inputs({ ...off, discoveryPort: 2300 })).to.deep.equal(gate.inputs(off));
-      expect(new WingBridgeShowModeGateError([DISCOVERY_ON]).message).to.match(/^Show mode is on and the bridge's discovery is being turned back on .*Turn it on through the Bridge tab/);
+      expect(new WingBridgeShowModeGateError([portReason("discovery", DISCOVERY_ON, true)]).message).to.match(/^Show mode is on and the bridge's discovery is being turned back on .*Turn it on through the Bridge tab/);
       // With the native port moved too, that is the one named, every reason listed.
-      expect(new WingBridgeShowModeGateError([NATIVE_A, DISCOVERY]).message).to.match(/^Show mode is on and the consoles' native port is changing .*discovery port 2222 -> 2300/);
+      expect(new WingBridgeShowModeGateError([portReason("native", NATIVE_A), portReason("discovery", DISCOVERY)]).message).to.match(/^Show mode is on and the consoles' native port is changing .*discovery port 2222 -> 2300/);
     });
   });
 });
