@@ -65,7 +65,7 @@ jobs:
           node -e '
             const [pkg] = require("./pack.json");
             const files = new Set(pkg.files.map((f) => f.path));
-            const required = ["dist/index.js", "dist/cli.js", "dist/shared/console-host.js", "web/dist/index.html", ".env.sample"];
+            const required = ["dist/index.js", "dist/cli.js", "dist/package.json", "dist/shared/console-host.js", "web/dist/index.html", ".env.sample"];
             const missing = required.filter((f) => !files.has(f));
             if (missing.length) {
               console.error("::error::missing from the npm tarball: " + missing.join(", "));

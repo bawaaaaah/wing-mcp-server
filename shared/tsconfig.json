@@ -1,8 +1,9 @@
 {
   // What the server and the dashboard share: no Node, no DOM (`types` and `lib` below), under the
   // strictest flags of the two. Compiled to dist/shared by `npm run build`; the server's sources import
-  // it as "#shared/<file>.js" (package.json `imports` once built, tsconfig.json `paths` before), the
-  // dashboard's by its relative path.
+  // it as "#shared/<file>.js", the dashboard's by its relative path. That name is resolved by the nearest
+  // package.json's `imports`, wherever the server is started from: the root's (shared/*.ts) for src/, and
+  // for what is built in dist/ its own (dist-package.json, copied to dist/package.json: dist/shared/*.js).
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "rootDir": ".",

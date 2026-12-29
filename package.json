@@ -31,10 +31,7 @@
     "./package.json": "./package.json"
   },
   "imports": {
-    "#shared/*.js": {
-      "types": "./dist/shared/*.d.ts",
-      "default": "./dist/shared/*.js"
-    }
+    "#shared/*.js": "./shared/*.ts"
   },
   "bin": {
     "wing-mcp-server": "./dist/cli.js"
@@ -64,7 +61,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "tsc -p shared/tsconfig.json --noEmit false && tsc -p tsconfig.build.json && npm run build -w web",
+    "build": "tsc -p shared/tsconfig.json --noEmit false && node -e \"require('node:fs').copyFileSync('shared/dist-package.json', 'dist/package.json')\" && tsc -p tsconfig.build.json && npm run build -w web",
     "start": "node dist/index.js",
     "test": "mocha 'test/**/*.test.ts'",
     "test:chrome": "REQUIRE_CHROME=1 mocha 'test/web/*chrome*.test.ts'",

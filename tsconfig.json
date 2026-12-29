@@ -19,8 +19,7 @@
     "sourceMap": true,
     "verbatimModuleSyntax": false,
     "noEmit": true,
-    "types": ["node", "mocha", "chai"],
-    "paths": { "#shared/*.js": ["./shared/*.ts"] }
+    "types": ["node", "mocha", "chai"]
   },
   "include": ["src/**/*.ts", "shared/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules", "dist", "web"]

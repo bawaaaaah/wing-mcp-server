@@ -19,8 +19,6 @@ const cliPath = path.join(repoRoot, "src/cli.ts");
 // the *child's* cwd, which is a mkdtemp outside the repo below (see the comment on `dir`) precisely
 // so it has no node_modules of its own to find "tsx" in.
 const tsxLoader = path.join(repoRoot, "node_modules/tsx/dist/loader.mjs");
-// tsx looks for tsconfig.json from the child's cwd too: its `paths` say where "#shared/*" is.
-const tsxEnv = { TSX_TSCONFIG_PATH: path.join(repoRoot, "tsconfig.json") };
 
 describe("wing-mcp-server --stdio (spawned CLI)", () => {
   let dir: string;
@@ -43,7 +41,7 @@ describe("wing-mcp-server --stdio (spawned CLI)", () => {
       // StdioClientTransport does not inherit the parent's environment — only
       // getDefaultEnvironment()'s short allowlist — so MCP_CONFIG_PATH must be passed explicitly or
       // this would write into the repo's real ./data/config.json.
-      env: { ...getDefaultEnvironment(), ...tsxEnv, MCP_CONFIG_PATH: path.join(dir, "config.json"), ...extraEnv },
+      env: { ...getDefaultEnvironment(), MCP_CONFIG_PATH: path.join(dir, "config.json"), ...extraEnv },
       cwd: dir,
       stderr,
     });
@@ -104,7 +102,7 @@ describe("wing-mcp-server --stdio (spawned CLI)", () => {
       new StdioClientTransport({
         command: process.execPath,
         args: ["--import", tsxLoader, cliPath, "--stdio"],
-        env: { ...getDefaultEnvironment(), ...tsxEnv, MCP_CONFIG_PATH: path.join(dir, "config.json"), PORT: "0" },
+        env: { ...getDefaultEnvironment(), MCP_CONFIG_PATH: path.join(dir, "config.json"), PORT: "0" },
         cwd: dir,
         stderr: "ignore",
       }),
@@ -140,7 +138,7 @@ describe("wing-mcp-server --stdio (spawned CLI)", () => {
     const clientTransport = new StdioClientTransport({
       command: process.execPath,
       args: ["--import", tsxLoader, cliPath, "--stdio"],
-      env: { ...getDefaultEnvironment(), ...tsxEnv, MCP_CONFIG_PATH: path.join(dir, "config.json"), PORT: "0" },
+      env: { ...getDefaultEnvironment(), MCP_CONFIG_PATH: path.join(dir, "config.json"), PORT: "0" },
       cwd: dir,
       stderr: "pipe",
     });
@@ -196,7 +194,6 @@ describe("wing-mcp-server --stdio (spawned CLI)", () => {
         args: ["--import", tsxLoader, cliPath, "--stdio"],
         env: {
           ...getDefaultEnvironment(),
-          ...tsxEnv,
           MCP_CONFIG_PATH: path.join(dir, "config.json"),
           PORT: String(busyPort),
         },

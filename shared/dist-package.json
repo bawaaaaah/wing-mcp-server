@@ -1,0 +1,6 @@
+{
+  "type": "module",
+  "imports": {
+    "#shared/*.js": "./shared/*.js"
+  }
+}
