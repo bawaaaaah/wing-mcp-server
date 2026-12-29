@@ -78,6 +78,28 @@ describe("Config refusals", () => {
     });
   });
 
+  describe("the bridge's interface", () => {
+    // Review of 77e3487: only "localhost" was compared with an address, so a name that may be the web
+    // port's own interface was saved, and the native bridge took or lost the port at the next start.
+    it("a name on the web port of an address is refused: it may be that address", () => {
+      const http = { port: 3100, host: "192.168.1.5" };
+      const native = (bridgeBindAddress: string): WingConfig => ({ ...stored(), bridgeNative: true, bridgeNativePort: 3100, bridgeBindAddress });
+      expect(refusedFields(thrown(() => validateConfigChange(stored(), native("tablets.lan"), http)))).to.deep.equal(["bridgeNativePort"]);
+      expect(() => validateConfigChange(stored(), native("10.0.0.5"), http)).to.not.throw();
+      expect(() => validateConfigChange(stored(), native("localhost"), http)).to.not.throw();
+      expect(refusedFields(thrown(() => validateConfigChange(stored(), native("tablets.lan"), { port: 3100, host: "desk.lan" })))).to.deep.equal(["bridgeNativePort"]);
+    });
+
+    it("an IPv6 address is refused with the OSC bridge on (IPv4 sockets), new only", () => {
+      const v6 = { ...stored(), bridgeBindAddress: "fd00::5" };
+      const err = thrown(() => validateConfigChange(stored(), v6, null));
+      expect(refusedFields(err)).to.deep.equal(["bridgeBindAddress"]);
+      expect((err as Error).message).to.match(/is an IPv6 address/);
+      expect(() => validateConfigChange(v6, { ...v6, showMode: true }, null)).to.not.throw();
+      expect(() => validateConfigChange(stored(), { ...v6, bridgeOsc: false }, null)).to.not.throw();
+    });
+  });
+
   describe("every refusal in one answer", () => {
     it("validateConfigChange lists each setting it refuses (a new bad host and a meter port clash)", () => {
       const err = thrown(() => validateConfigChange(stored(), { ...stored(), host: "::1", meterUdpPort: 8947 }, null));

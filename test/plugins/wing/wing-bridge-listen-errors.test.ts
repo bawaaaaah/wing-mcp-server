@@ -170,7 +170,7 @@ describe("The native bridge on this server's own HTTP port", () => {
   // Review of 4345fe8: 127.0.0.1 and ::1 were both "loopback", refused on one port though two
   // sockets there never meet.
   it("IPv4 and IPv6 loopback do not meet; a wildcard meets its own family (\"::\" dual-stack: both)", () => {
-    const config = (bind: string) => WingConfigSchema.parse({ host: "", bridgeEnabled: true, bridgeNative: true, bridgeNativePort: 8970, bridgeBindAddress: bind });
+    const config = (bind: string) => WingConfigSchema.parse({ host: "", bridgeEnabled: true, bridgeOsc: false, bridgeNative: true, bridgeNativePort: 8970, bridgeBindAddress: bind });
     const clash = (bind: string, httpHost: string) => () => validateConfigChange(null, config(bind), { port: 8970, host: httpHost });
     expect(clash("127.0.0.1", "::1")).to.not.throw();
     expect(clash("::1", "127.0.0.1")).to.not.throw();
@@ -497,6 +497,8 @@ describe("The discovery responder and the native listener", () => {
     const port = await freePort("tcp");
     await bridge.configure(settings({ discovery: true, consoleDiscoveryPort: await freePort("udp"), nativePort: port, nativeRefusal: `bridgeNativePort: port ${port} is this server's own web and MCP port` }));
     expect(bridge.getStatus().listenErrors.native).to.match(/^The native bridge was not started/);
+    // Said, not only left out (review of 77e3487): no error of its own told why no tablet finds it.
+    expect(bridge.getStatus().listenErrors.discovery).to.match(/^Discovery is not answered, .* the native bridge, which is not listening/);
     expect(bridge.getStatus().discovery.responder).to.equal(null);
   });
 
@@ -509,6 +511,7 @@ describe("The discovery responder and the native listener", () => {
     await taken.release();
     await bridge.configure(s);
     expect(bridge.getStatus().listenErrors.native).to.equal(null);
+    expect(bridge.getStatus().listenErrors.discovery).to.equal(null);
     expect(bridge.getStatus().discovery.responder).to.not.equal(null);
   });
 });

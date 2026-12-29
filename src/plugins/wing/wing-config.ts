@@ -917,9 +917,9 @@ function scopeFamilies(scope: BindScope): readonly (4 | 6)[] {
 
 /**
  * Whether two listeners on one TCP port would meet: either binds every interface of a family the other
- * may bind in, or both bind the same address. 127.0.0.1 and ::1 do not meet (another family); a name is
- * taken as meeting any address of its families it may resolve to ("localhost" either loopback; any
- * other name only the same name or a wildcard), so a doubtful case is refused.
+ * may bind in, or both bind the same address. 127.0.0.1 and ::1 do not meet (another family), and
+ * "localhost" is either loopback only; any other name may resolve to any address, so it is taken as
+ * meeting every address and name: a doubtful case is refused.
  */
 function bindsOverlap(a: string, b: string): boolean {
   const x = bindScope(a);
@@ -931,13 +931,13 @@ function bindsOverlap(a: string, b: string): boolean {
   if (x.kind === "any" || y.kind === "any" || x.kind === "v4-any" || y.kind === "v4-any") {
     return true;
   }
-  if (x.kind === "name" && y.kind === "name") {
-    return x.name === y.name;
-  }
   if (x.kind === "name" || y.kind === "name") {
     const named = x.kind === "name" ? x : (y as Extract<BindScope, { kind: "name" }>);
-    const other = x.kind === "address" ? x : (y as Extract<BindScope, { kind: "address" }>);
-    return named.name === "localhost" && (other.address === "127.0.0.1" || other.address === "::1");
+    const other = named === x ? y : x;
+    if (other.kind === "address" && named.name === "localhost") {
+      return other.address === "127.0.0.1" || other.address === "::1";
+    }
+    return true;
   }
   return x.family === y.family && x.address === y.address;
 }
@@ -959,6 +959,17 @@ export function bridgeHttpPortClash(
     return null;
   }
   return `bridgeNativePort: port ${http.port} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
+}
+
+/**
+ * The bridge's interface set to an IPv6 address with the OSC bridge on: its sockets are IPv4 only, as
+ * the console's are, so it could never listen there. Null when fine.
+ */
+export function bridgeBindFamilyProblem(config: Pick<WingConfig, "bridgeEnabled" | "bridgeOsc" | "bridgeBindAddress">): string | null {
+  if (!config.bridgeEnabled || !config.bridgeOsc || net.isIP(resolverSpelling(config.bridgeBindAddress)) !== 6) {
+    return null;
+  }
+  return `"${config.bridgeBindAddress}" is an IPv6 address: the bridge listens for OSC apps on IPv4 only, so use this machine's IPv4 address, or leave it empty for every interface.`;
 }
 
 /** The meter listen port on a port held by something else: that setting, and why. */

@@ -20,7 +20,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { bridgeBindFamilyProblem, bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -619,6 +619,11 @@ export function configChangeProblems(previous: WingConfig | null, next: WingConf
   const httpClash = bridgeHttpPortClash(next, http);
   if (httpClash && (!previous || bridgeHttpPortClash(previous, http) === null)) {
     problems.push({ field: "bridgeNativePort", message: httpClash });
+  }
+  // An IPv6 interface the OSC bridge cannot listen on: refused when new, as the hosts are.
+  const bindFamily = bridgeBindFamilyProblem(next);
+  if (bindFamily && (!previous || bridgeBindFamilyProblem(previous) !== bindFamily)) {
+    problems.push({ field: "bridgeBindAddress", message: bindFamily });
   }
   // The meter listen port on a UDP port the bridge or a console on this machine holds: refused when
   // this change brings it (the meter client would fail to bind and try again forever), a clash saved

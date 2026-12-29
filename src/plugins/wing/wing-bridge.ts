@@ -1426,6 +1426,7 @@ export class WingBridge {
     // It announces the native port: not while the native listener is not listening (refused as this
     // server's own HTTP port, or failed to bind), whose listen error says why. Restarted with it.
     if (this.native === null) {
+      this.listenErrors.discovery = "Discovery is not answered, so tablets do not list the bridge: it announces the native bridge, which is not listening.";
       return;
     }
     // One advertised bridge, whichever consoles its tablets end up on: it answers as console A.
