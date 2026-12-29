@@ -233,4 +233,36 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     expect(p.container.textContent).to.not.include("the config file is not writable");
     expect(p.container.textContent).to.include("Not a host name");
   });
+
+  // The discovery port asks in show mode as the OSC and native ports do (a decision of the operator's).
+  it("show mode asks before the discovery port moves: the server's reason said, saved with confirm: true on a yes", async () => {
+    const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
+    const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+    function Page(): unknown {
+      return React.createElement(WingConfigTab, { held: useConfigEdits() });
+    }
+    const withPort = { type: "object", properties: { host: { type: "string" }, discoveryPort: { type: "integer" } } };
+    const p = await mountPage(Page, {}, {
+      seed: [[["plugin-config", "wing"], { config: { host: "console.local", discoveryPort: 2222 }, schema: withPort }]],
+      answer: (_path, init) =>
+        init.method !== "PATCH"
+          ? undefined
+          : (init.body as { confirm?: boolean }).confirm === true
+            ? { config: { host: "console.local", discoveryPort: 2300 }, schema: withPort }
+            : { status: 403, body: { error: "Show mode is on", reasons: ["console A moved (console.local discovery port 2222 -> 2300) while tablets find the bridge through it"] } },
+    });
+    page = p;
+    await p.type(input(p, "discoveryPort"), "2300");
+    await p.act(async () => {
+      const form = p.container.querySelector("form") as FakeElement;
+      form.dispatchEvent(fakeEvent("submit", form));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const dialog = p.doc.body.querySelector("dialog") as FakeElement;
+    expect(dialog.textContent).to.include("Console A moved (console.local discovery port 2222 → 2300) while tablets find the bridge through it");
+    await p.click(p.byText("Confirm and save").find((e) => e.tagName === "BUTTON") as FakeElement);
+    const sent = p.requests.filter((r) => r.method === "PATCH").map((r) => r.body as { confirm?: boolean });
+    expect(sent.map((b) => b.confirm === true)).to.deep.equal([false, true]);
+    expect(p.container.textContent).to.include("Saved.");
+  });
 });

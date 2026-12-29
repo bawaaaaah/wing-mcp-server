@@ -147,10 +147,18 @@ export interface BridgeRoutingView {
   nativePort?: number | undefined;
   /**
    * Recorded only (config.bridgeLastActiveRouting) while the native bridge is off: the native port it
-   * last ran with, so turning it back on after the port moved is a move (see recordedNativePort).
+   * last ran with, so turning it back on after the port moved is a move (see recordedPort).
    * Absent: not known (never on, or a record saved by an older server).
    */
   lastNativePort?: number | undefined;
+  /**
+   * Console A's discovery port (config.discoveryPort), only while the bridge answers discovery
+   * (native bridge and discovery on): it asks console A there who it is, and tablets no longer find the
+   * bridge when that is not where the console answers. Absent: not compared.
+   */
+  discoveryPort?: number | undefined;
+  /** Recorded only, as lastNativePort: the discovery port the bridge last answered discovery with, while it does not. */
+  lastDiscoveryPort?: number | undefined;
   defaultConsole: BridgeConsole;
   profiles: Pick<BridgeProfile, "id" | "name" | "match" | "console">[];
   peerHost: string;
@@ -162,6 +170,8 @@ const BridgeRoutingViewSchema = z.object({
   oscPort: z.number().optional(),
   nativePort: z.number().optional(),
   lastNativePort: z.number().optional(),
+  discoveryPort: z.number().optional(),
+  lastDiscoveryPort: z.number().optional(),
   defaultConsole: z.enum(BRIDGE_CONSOLES),
   profiles: z.array(
     z.object({
@@ -192,24 +202,64 @@ export function lastActiveRoutingFor(previous: WingConfig | null | undefined, ne
   if (!view) {
     return undefined;
   }
-  // The native bridge off: the port it last ran with is carried over, save after save.
-  const lastNativePort = view.nativePort === undefined && previous ? recordedNativePort(previous) : undefined;
+  // The native bridge (or its discovery) off: the port it last ran with is carried over, save after save.
+  const lastNativePort = view.nativePort === undefined && previous ? recordedPort(previous, NATIVE_PORT) : undefined;
+  const lastDiscoveryPort = view.discoveryPort === undefined && previous ? recordedPort(previous, DISCOVERY_PORT) : undefined;
   const rest: Record<string, unknown> = { ...view };
   delete rest.lastNativePort;
-  return lastNativePort === undefined ? rest : { ...rest, lastNativePort };
+  delete rest.lastDiscoveryPort;
+  return {
+    ...rest,
+    ...(lastNativePort === undefined ? {} : { lastNativePort }),
+    ...(lastDiscoveryPort === undefined ? {} : { lastDiscoveryPort }),
+  };
 }
 
+/** A console port only a part of the native bridge uses: where the views keep it, and the words of its reasons. */
+interface BridgedPort {
+  /** In a view: the port in use, and the one last used while it is not (records only). */
+  readonly key: "nativePort" | "discoveryPort";
+  readonly lastKey: "lastNativePort" | "lastDiscoveryPort";
+  /** The port `config` has the running bridge use; undefined when it uses none. */
+  readonly inUse: (config: WingConfig) => number | undefined;
+  readonly what: string;
+  /** Said of the part turned back on at another port than it last ran with. */
+  readonly backOn: string;
+}
+
+const NATIVE_PORT: BridgedPort = {
+  key: "nativePort",
+  lastKey: "lastNativePort",
+  inUse: (config) => (config.bridgeNative ? config.meterTcpPort : undefined),
+  what: "native port",
+  backOn: "native bridge turned back on at another port",
+};
+
+const DISCOVERY_PORT: BridgedPort = {
+  key: "discoveryPort",
+  lastKey: "lastDiscoveryPort",
+  inUse: (config) => (config.bridgeNative && config.bridgeDiscovery ? config.discoveryPort : undefined),
+  what: "discovery port",
+  backOn: "discovery turned back on at another port",
+};
+
 /**
- * The native port the native bridge runs with in `config` (meterTcpPort, while the bridge and its
- * native side are on), else the one it last ran with as recorded (config.bridgeLastActiveRouting),
- * else undefined.
+ * The port the bridge runs with in `config` (BridgedPort.inUse, while the bridge is on), else the one
+ * it last ran with as recorded (config.bridgeLastActiveRouting), else undefined.
  */
-function recordedNativePort(config: WingConfig): number | undefined {
-  if (config.bridgeEnabled && config.bridgeNative) {
-    return config.meterTcpPort;
+function recordedPort(config: WingConfig, port: BridgedPort): number | undefined {
+  const inUse = config.bridgeEnabled ? port.inUse(config) : undefined;
+  if (inUse !== undefined) {
+    return inUse;
   }
   const recorded = parseRoutingView(config.bridgeLastActiveRouting);
-  return recorded?.nativePort ?? recorded?.lastNativePort;
+  return recorded?.[port.key] ?? recorded?.[port.lastKey];
+}
+
+function portsInUse(config: WingConfig): Pick<BridgeRoutingView, "nativePort" | "discoveryPort"> {
+  const nativePort = NATIVE_PORT.inUse(config);
+  const discoveryPort = DISCOVERY_PORT.inUse(config);
+  return { ...(nativePort === undefined ? {} : { nativePort }), ...(discoveryPort === undefined ? {} : { discoveryPort }) };
 }
 
 /**
@@ -220,7 +270,7 @@ export function routingViewOfConfig(config: WingConfig): BridgeRoutingView {
   return {
     host: consoleHost(config.host),
     oscPort: config.oscPort,
-    ...(config.bridgeNative ? { nativePort: config.meterTcpPort } : {}),
+    ...portsInUse(config),
     defaultConsole: config.bridgeDefaultConsole,
     profiles: config.bridgeProfiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
     peerHost: consoleHost(config.sync?.peerHost ?? ""),
@@ -237,24 +287,22 @@ function viewRoutesToA(view: BridgeRoutingView): boolean {
 }
 
 /**
- * The native port changed: the native bridge on after, at another port than the one it runs with
- * before or, off before, last ran with (BridgeRoutingView.lastNativePort). Not known before: not compared.
+ * `port` changed: in use after, at another port than the one it runs with before or, not in use
+ * before, last ran with (BridgeRoutingView.lastNativePort, lastDiscoveryPort). Not known before: not compared.
  */
-function nativePortMoved(before: BridgeRoutingView, after: BridgeRoutingView): boolean {
-  const was = before.nativePort ?? before.lastNativePort;
-  return was !== undefined && after.nativePort !== undefined && was !== after.nativePort;
+function portMoved(before: BridgeRoutingView, after: BridgeRoutingView, port: BridgedPort): boolean {
+  const was = before[port.key] ?? before[port.lastKey];
+  return was !== undefined && after[port.key] !== undefined && was !== after[port.key];
 }
 
 /**
- * "2222 -> 2300", and when the native bridge was off before (its port read from the record), that it
- * is being turned back on: the advice then differs (see WingBridgeShowModeGateError).
+ * "native port 2222 -> 2300", and when it was not in use before (its port read from the record), that
+ * it is being turned back on: the advice then differs (see WingBridgeShowModeGateError).
  */
-function nativePortChange(before: BridgeRoutingView, after: BridgeRoutingView): string {
-  const change = `${before.nativePort ?? before.lastNativePort} -> ${after.nativePort}`;
-  return before.nativePort === undefined ? `${change}: ${NATIVE_BACK_ON}` : change;
+function portChange(before: BridgeRoutingView, after: BridgeRoutingView, port: BridgedPort): string {
+  const change = `${port.what} ${before[port.key] ?? before[port.lastKey]} -> ${after[port.key]}`;
+  return before[port.key] === undefined ? `${change}: ${port.backOn}` : change;
 }
-
-const NATIVE_BACK_ON = "native bridge turned back on at another port";
 
 function matchKey(match: BridgeProfile["match"]): string {
   return JSON.stringify([match.ip ?? "", match.mac ? (normalizeMac(match.mac) ?? match.mac) : "", (match.model ?? "").toLowerCase()]);
@@ -279,6 +327,8 @@ export interface BridgeRoutingGateOptions {
  * - console A's address (host, or OSC port when both views know it) while devices are routed to it,
  *   console B's while devices are routed to it, and the native port both serve tablets at while the
  *   native bridge is on before and after;
+ * - console A's discovery port while the bridge answers discovery before and after, wherever the
+ *   devices are routed (it answers as console A for all of them);
  * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`).
  * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
  * bridge off is never gated, and with every device on console A before and after, profile edits move
@@ -298,8 +348,12 @@ export function bridgeRoutingChangesNeedingConfirm(
   if (!ran) {
     return [];
   }
-  // The native port the native bridge last ran with, when it is off now (kept in the config's record).
-  const before: BridgeRoutingView = { ...ran, lastNativePort: ran.nativePort ?? recordedNativePort(previous) };
+  // The native and discovery ports the native bridge last ran with, when it is off now (kept in the config's record).
+  const before: BridgeRoutingView = {
+    ...ran,
+    lastNativePort: ran.nativePort ?? recordedPort(previous, NATIVE_PORT),
+    lastDiscoveryPort: ran.discoveryPort ?? recordedPort(previous, DISCOVERY_PORT),
+  };
   const after = routingViewOfConfig(next);
   const reasons: string[] = [];
   const turnedOn = !previous.bridgeEnabled;
@@ -340,9 +394,12 @@ export function bridgeRoutingChangesNeedingConfirm(
       // A port missing on either side (a record saved by an older server) is not compared.
       reasons.push(`console A moved (${before.host}:${before.oscPort} -> ${after.host}:${after.oscPort}) while devices are routed to it`);
     }
-    if (before.host === after.host && nativePortMoved(before, after)) {
-      reasons.push(`console A moved (${before.host} native port ${nativePortChange(before, after)}) while devices are routed to it`);
+    if (before.host === after.host && portMoved(before, after, NATIVE_PORT)) {
+      reasons.push(`console A moved (${before.host} ${portChange(before, after, NATIVE_PORT)}) while devices are routed to it`);
     }
+  }
+  if (before.host && before.host === after.host && portMoved(before, after, DISCOVERY_PORT)) {
+    reasons.push(`console A moved (${before.host} ${portChange(before, after, DISCOVERY_PORT)}) while tablets find the bridge through it`);
   }
   const peer = (v: BridgeRoutingView) => consoleAddress(v.peerHost, v.peerOscPort);
   // No host for B before: the devices already routed to B were turned away (fail closed), and setting
@@ -350,8 +407,8 @@ export function bridgeRoutingChangesNeedingConfirm(
   // Nobody is moved off a console they were on, so it asks for nothing here.
   if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after)) {
     reasons.push(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`);
-  } else if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && nativePortMoved(before, after)) {
-    reasons.push(`console B moved (${before.peerHost} native port ${nativePortChange(before, after)}) while devices are routed to it`);
+  } else if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && portMoved(before, after, NATIVE_PORT)) {
+    reasons.push(`console B moved (${before.peerHost} ${portChange(before, after, NATIVE_PORT)}) while devices are routed to it`);
   }
   if (reasons.length === 0) {
     return [];
@@ -366,10 +423,11 @@ export function bridgeRoutingChangesNeedingConfirm(
   return reasons;
 }
 
-/** A "console A/B moved" reason that is the native port only (bridgeRoutingChangesNeedingConfirm). */
-const NATIVE_PORT_MOVE = /^console [AB] moved \(\S+ native port \d+ -> \d+(?:: [^)]*)?\)/;
-/** One of them where the native bridge was off before: it is being turned back on at another port. */
-const isNativeBackOn = (reason: string): boolean => NATIVE_PORT_MOVE.test(reason) && reason.includes(`: ${NATIVE_BACK_ON})`);
+/** A "console A/B moved" reason that is the native or the discovery port only (bridgeRoutingChangesNeedingConfirm). */
+const PORT_ONLY_MOVE = /^console [AB] moved \(\S+ (native|discovery) port \d+ -> \d+(?:: [^)]*)?\)/;
+const isPortOnlyMove = (reason: string): boolean => PORT_ONLY_MOVE.test(reason);
+/** One of them where it was not in use before: it is being turned back on at another port. */
+const isBackOn = (reason: string): boolean => isPortOnlyMove(reason) && [NATIVE_PORT, DISCOVERY_PORT].some((port) => reason.includes(`: ${port.backOn})`));
 
 /**
  * The whole-config route (PUT) refusing, in show mode, a change that moves bridged devices to
@@ -380,19 +438,21 @@ export class WingBridgeShowModeGateError extends WingShowModeGateError {
     const shown = shownReasons(reasons);
     // Turning the bridge on is what is refused then: the Bridge tab confirms it, as any other.
     const turnedOn = reasons.some((r) => r.startsWith("bridge turned on"));
+    // The native port named when it is among the ports moved, else the discovery port.
+    const native = reasons.some((r) => PORT_ONLY_MOVE.exec(r)?.[1] === "native");
     super(
-      reasons.some((r) => r.startsWith("console A moved") && !NATIVE_PORT_MOVE.test(r)) && !turnedOn
+      reasons.some((r) => r.startsWith("console A moved") && !isPortOnlyMove(r)) && !turnedOn
         ? // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
           `Show mode is on and console A's address is changing while bridged devices are routed to it (${shown}). ` +
             "Turn show mode off or the bridge off to move console A, then turn it back on."
-        : reasons.some(isNativeBackOn) && !turnedOn && !reasons.some((r) => NATIVE_PORT_MOVE.test(r) && !isNativeBackOn(r))
-          ? // The native bridge back on at another port: turning the bridge off and on would be refused
-            // again (another routing than it last ran with), so the way is the Bridge tab's confirm.
-            `Show mode is on and the native bridge is being turned back on at another port than the one bridged tablets last used (${shown}). ` +
+        : reasons.some(isBackOn) && !turnedOn && !reasons.some((r) => isPortOnlyMove(r) && !isBackOn(r))
+          ? // Back on at another port: turning the bridge off and on would be refused again (another
+            // routing than it last ran with), so the way is the Bridge tab's confirm.
+            `Show mode is on and ${native ? "the native bridge" : "the bridge's discovery"} is being turned back on at another port than the one bridged tablets last used (${shown}). ` +
             "Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config."
-          : reasons.some((r) => NATIVE_PORT_MOVE.test(r)) && !turnedOn
-          ? // Nor the consoles' native port (meterTcpPort): the same dead end.
-            `Show mode is on and the consoles' native port is changing while bridged tablets are routed to them (${shown}). ` +
+          : reasons.some(isPortOnlyMove) && !turnedOn
+          ? // Nor the consoles' native port (meterTcpPort) or discovery port: the same dead end.
+            `Show mode is on and ${native ? "the consoles' native port is changing while bridged tablets are routed to them" : "console A's discovery port is changing while the bridge answers discovery with it"} (${shown}). ` +
             "Turn show mode off or the bridge off to change it, then turn it back on."
           : `Show mode is on and this config change moves bridged devices to another console (${shown}). ` +
             "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.",
@@ -456,7 +516,8 @@ const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
     // While it is off, turning it on is compared with the routing it last ran with.
     lastRan: config.bridgeEnabled ? null : parseRoutingView(config.bridgeLastActiveRouting),
     // While the native bridge is off, turning it on is compared with the port it last ran with.
-    lastNativePort: config.bridgeEnabled && config.bridgeNative ? null : (recordedNativePort(config) ?? null),
+    lastNativePort: config.bridgeEnabled && NATIVE_PORT.inUse(config) !== undefined ? null : (recordedPort(config, NATIVE_PORT) ?? null),
+    lastDiscoveryPort: config.bridgeEnabled && DISCOVERY_PORT.inUse(config) !== undefined ? null : (recordedPort(config, DISCOVERY_PORT) ?? null),
   }),
   reasons: ({ previous, next }: ConfigChange, sources: ConfigGateSources): string[] => bridgeRoutingChangesNeedingConfirm(previous, next, sources.bridgeRouting),
   refusal: (reasons: string[]): WingShowModeGateError => new WingBridgeShowModeGateError(reasons),

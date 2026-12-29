@@ -66,6 +66,8 @@ const NATIVE_A_ON = "console A moved (10.0.0.1 native port 2222 -> 2300: native 
 const NATIVE_B_ON = "console B moved (10.0.0.2 native port 2222 -> 2300: native bridge turned back on at another port) while devices are routed to it";
 
 /** Expected, per live state: [oscPort 2223 -> 2224, meterTcpPort 2222 -> 2300]. */
+const DISCOVERY = "console A moved (10.0.0.1 discovery port 2222 -> 2300) while tablets find the bridge through it";
+const DISCOVERY_ON = "console A moved (10.0.0.1 discovery port 2222 -> 2300: discovery turned back on at another port) while tablets find the bridge through it";
 const EXPECTED: Record<string, [ReturnType<typeof outcome>, ReturnType<typeof outcome>]> = {
   "nothing live (sync off, bridge off)": ["saved", "saved"],
   "sync on": [{ gate: "sync", reasons: [OSC_A_SYNC] }, "saved"],
@@ -153,5 +155,50 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     expect(new WingBridgeShowModeGateError(["bridge turned on with a routing other than the one it last ran with", NATIVE_A]).message).to.match(
       /wing_bridge_\* tools with confirm: true/,
     );
+  });
+
+  // The port the bridge asks console A who it is (discoveryPort): moved live, tablets no longer find the
+  // bridge. It had no gate, unlike the two above.
+  describe("console A's discovery port", () => {
+    const NATIVE_ON: Partial<WingConfig> = { sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true };
+    const ROWS: { name: string; over: Partial<WingConfig>; expected: ReturnType<typeof outcome> }[] = [
+      { name: "bridge off", over: { sync: SYNC_ON }, expected: "saved" },
+      { name: "OSC bridge only", over: { sync: SYNC_OFF, bridgeEnabled: true }, expected: "saved" },
+      { name: "native bridge, discovery not answered", over: { ...NATIVE_ON, bridgeDiscovery: false }, expected: "saved" },
+      { name: "native bridge answering discovery, devices on A", over: { ...NATIVE_ON, bridgeDiscovery: true }, expected: { gate: "bridge", reasons: [DISCOVERY] } },
+      // It answers as console A whichever console its tablets end up on.
+      { name: "native bridge answering discovery, devices on B only", over: { ...NATIVE_ON, bridgeDiscovery: true, bridgeDefaultConsole: "B" }, expected: { gate: "bridge", reasons: [DISCOVERY] } },
+    ];
+    for (const { name, over, expected } of ROWS) {
+      it(`${name}: ${JSON.stringify(expected)}`, () => {
+        const base = config(over);
+        expect(outcome(base, { discoveryPort: 2300 })).to.deep.equal(expected);
+        expect(outcome({ ...base, showMode: false }, { discoveryPort: 2300 })).to.equal("saved");
+      });
+    }
+
+    it("moved while discovery (or the native bridge) is off, then turned back on: asked then; back at the same port it is not", () => {
+      for (const part of ["bridgeDiscovery", "bridgeNative"] as const) {
+        const ran = config({ ...NATIVE_ON, bridgeDiscovery: true });
+        const off = { ...ran, [part]: false };
+        off.bridgeLastActiveRouting = lastActiveRoutingFor(ran, off);
+        const moved = { ...off, discoveryPort: 2300 };
+        moved.bridgeLastActiveRouting = lastActiveRoutingFor(off, moved);
+        expect(outcome(off, { discoveryPort: 2300 }), part).to.equal("saved");
+        expect(outcome(moved, { [part]: true }), part).to.deep.equal({ gate: "bridge", reasons: [DISCOVERY_ON] });
+        expect(outcome(off, { [part]: true }), part).to.equal("saved");
+      }
+    });
+
+    it("the gate reads it only while it is used (inputs), and the generic route says how to make the change", () => {
+      const gate = CONFIG_GATES.find((g) => g.id === "bridge-routing")!;
+      const on = config({ ...NATIVE_ON, bridgeDiscovery: true });
+      expect(gate.inputs({ ...on, discoveryPort: 2300 })).to.not.deep.equal(gate.inputs(on));
+      const off = { ...on, bridgeDiscovery: false };
+      expect(gate.inputs({ ...off, discoveryPort: 2300 })).to.deep.equal(gate.inputs(off));
+      expect(new WingBridgeShowModeGateError([DISCOVERY_ON]).message).to.match(/^Show mode is on and the bridge's discovery is being turned back on .*Turn it on through the Bridge tab/);
+      // With the native port moved too, that is the one named, every reason listed.
+      expect(new WingBridgeShowModeGateError([NATIVE_A, DISCOVERY]).message).to.match(/^Show mode is on and the consoles' native port is changing .*discovery port 2222 -> 2300/);
+    });
   });
 });

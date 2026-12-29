@@ -590,6 +590,18 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  it("in show mode, the discovery port asks as the OSC and native ports do, while the bridge answers discovery", async () => {
+    await withPlugin({ showMode: true, warmCacheOnConnect: false, host: "127.0.0.1", discoveryPort: 2222, bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeNativePort: await freeUdpPort() }, async ({ plugin, disk, writes }) => {
+      const err = await rejection(plugin.patchConfig([{ path: ["discoveryPort"], value: 2300 }]));
+      expect(err).to.be.instanceOf(ConfigPatchError);
+      expect((err as ConfigPatchError).status).to.equal(403);
+      expect((err as ConfigPatchError).details.reasons).to.deep.equal(["console A moved (127.0.0.1 discovery port 2222 -> 2300) while tablets find the bridge through it"]);
+      expect(writes()).to.equal(0);
+      await plugin.patchConfig([{ path: ["discoveryPort"], value: 2300 }], { confirm: true });
+      expect(disk().discoveryPort).to.equal(2300);
+    });
+  });
+
   it("the whole-config PUT: a body that is no object (an array, a string, null) is malformed, 400 not 422", async () => {
     await withPlugin({}, async ({ plugin, writes }) => {
       for (const body of [[], ["host"], "host=10.0.0.2", null, 3]) {
