@@ -546,6 +546,10 @@ export class WingBridge {
       this.native?.recheckRoutes();
     }
     const steps: (() => Promise<void>)[] = [];
+    // Which listeners this save restarts, told in the queue by its first step: every one of them is
+    // stopped before any starts, so one may take a port another gives up (the OSC and native ports
+    // swapped with discovery on), as the dry run counts on (probeListeners).
+    const restart = { osc: false, native: false, discovery: false };
     // A listener that failed to bind is tried again at the next save, its settings unchanged or not
     // (the port may have been freed meanwhile); one refused (nativeRefusal) only says so again. Its
     // listen error is read in the queue, not here: a restart queued ahead (an earlier save) may clear
@@ -553,30 +557,34 @@ export class WingBridge {
     const key = listenerKey(next);
     const oscChanged = key !== this.oscKey;
     this.oscKey = key;
+    const nKey = nativeKey(next);
+    const nativeChanged = nKey !== this.nativeKeyInUse;
+    this.nativeKeyInUse = nKey;
+    const dKey = discoveryKey(next);
+    const discoveryChanged = dKey !== this.discoveryKeyInUse;
+    this.discoveryKeyInUse = dKey;
     steps.push(async () => {
-      if (oscChanged || this.listenErrors.osc !== null) {
+      restart.osc = oscChanged || this.listenErrors.osc !== null;
+      restart.native = nativeChanged || this.listenErrors.native !== null;
+      // The responder announces the native port: it follows the native listener (restartDiscovery).
+      restart.discovery = discoveryChanged || restart.native || this.listenErrors.discovery !== null;
+      await Promise.all([restart.osc && this.stopOsc(), restart.native && this.stopNative(), restart.discovery && this.stopDiscovery()]);
+    });
+    steps.push(async () => {
+      if (restart.osc) {
         await this.restartOsc(next);
       } else {
         // Behind a restart still running, it retypes the listener that restart starts.
         this.osc?.retype(next.consoleHost, this.peerOscEndpoint());
       }
     });
-    const nKey = nativeKey(next);
-    const nativeChanged = nKey !== this.nativeKeyInUse;
-    this.nativeKeyInUse = nKey;
-    let nativeRestarted = false;
     steps.push(async () => {
-      if (nativeChanged || this.listenErrors.native !== null) {
-        nativeRestarted = true;
+      if (restart.native) {
         await this.restartNative(next);
       }
     });
-    const dKey = discoveryKey(next);
-    const discoveryChanged = dKey !== this.discoveryKeyInUse;
-    this.discoveryKeyInUse = dKey;
-    // The responder announces the native port: it follows the native listener (restartDiscovery).
     steps.push(async () => {
-      if (discoveryChanged || nativeRestarted || this.listenErrors.discovery !== null) {
+      if (restart.discovery) {
         await this.restartDiscovery(next);
       }
     });
@@ -592,9 +600,9 @@ export class WingBridge {
    * whose endpoint (protocol, port, interface) is the one it was last started on is not tried (live,
    * the save restarts it as is; failed, its listen error already says why, and refusing every other
    * change for it would leave the dashboard no way out). A changed one is tried on a throwaway socket,
-   * closed at once: its port on its interface, or, when the port is one the save frees first (this
-   * listener's own, or a live listener's of the same protocol on the same interface), port 0 on the new
-   * interface (it exists on this machine). Run in the restart queue: a restart still running has its
+   * closed at once: its port on its interface, or, when the port is one the save frees first (held by a
+   * live listener of the same protocol, this one or another, that does not keep it: the save stops all
+   * it restarts before starting any), port 0 on the new interface (it exists on this machine). Run in the restart queue: a restart still running has its
    * listeners as they will be, never half-stopped. Null when all could; otherwise why the first could
    * not, naming its setting.
    */
@@ -623,20 +631,20 @@ export class WingBridge {
       }
     }
     const live = { osc: this.osc !== null, native: this.native !== null, discovery: this.discovery !== null };
+    // The endpoints the save frees before binding any: each live listener's, unless it is started there again.
+    const freedEndpoints = (Object.keys(this.endpoints) as ListenerKind[]).flatMap((kind) => {
+      const held = live[kind] ? this.endpoints[kind] : null;
+      const again = checks.find((check) => check.kind === kind)?.endpoint;
+      return held && !(again && sameEndpoint(held, again)) ? [held] : [];
+    });
     for (const check of checks) {
       const wanted = check.endpoint;
       const current = this.endpoints[check.kind];
       if (current && sameEndpoint(current, wanted)) {
         continue;
       }
-      // A port the save frees before binding it again: this listener's own (live, it is stopped first),
-      // or a live listener's of the same protocol on the same interface.
-      const freed =
-        (current && live[check.kind] && current.port === wanted.port ? current : null) ??
-        (Object.keys(this.endpoints) as ListenerKind[])
-          .map((kind) => (live[kind] ? this.endpoints[kind] : null))
-          .find((e) => e !== null && e.protocol === wanted.protocol && e.port === wanted.port && e.host === wanted.host) ??
-        null;
+      const onPort = freedEndpoints.filter((e) => e.protocol === wanted.protocol && e.port === wanted.port);
+      const freed = onPort.find((e) => e.host === wanted.host) ?? onPort[0] ?? null;
       if (freed && freed.host === wanted.host) {
         continue;
       }

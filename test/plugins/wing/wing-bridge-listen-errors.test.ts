@@ -428,6 +428,35 @@ describe("The bridge's dry run, judged on what the save changes", () => {
     expect(bridge.getStatus().osc?.enabled).to.equal(true);
   });
 
+  // Review of 77e3487: the dry run counted a port another listener held as free, but the save started
+  // the OSC listener before stopping that one: it passed, then the OSC bridge stayed down.
+  it("ports that change hands in one save: the dry run passes and every listener is up after it", async () => {
+    const [a, b] = [await freePort("udp"), await freePort("udp")];
+    for (const bindAddress of ["", "127.0.0.1"]) {
+      const base = settings({ osc: true, oscPort: a, nativePort: b, discovery: true, consoleDiscoveryPort: 8959, bindAddress });
+      await bridge.configure(base);
+      expect(bridge.getStatus().listenError).to.equal(null);
+      // Swapped (discovery answers on UDP at the native port).
+      const swapped = { ...base, oscPort: b, nativePort: a };
+      expect(await bridge.probeListeners(swapped), `swap, ${bindAddress}`).to.equal(null);
+      await bridge.configure(swapped);
+      expect(bridge.getStatus().listenError, `swap, ${bindAddress}`).to.equal(null);
+      // Discovery off, the OSC listener moved onto its port.
+      const taken = { ...swapped, discovery: false, oscPort: a };
+      expect(await bridge.probeListeners(taken), `discovery's port, ${bindAddress}`).to.equal(null);
+      await bridge.configure(taken);
+      expect(bridge.getStatus().listenError, `discovery's port, ${bindAddress}`).to.equal(null);
+      expect(bridge.getStatus().osc?.enabled).to.equal(true);
+    }
+  });
+
+  it("a port another listener keeps is not counted as free", async () => {
+    const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: await freePort("udp"), discovery: true, consoleDiscoveryPort: 8959 });
+    await bridge.configure(base);
+    expect(bridge.getStatus().listenError).to.equal(null);
+    expect(await bridge.probeListeners({ ...base, oscPort: base.nativePort })).to.match(/^bridgeOscPort: the OSC bridge would not listen: port \d+ is already in use/);
+  });
+
   it("two quick saves after a failure restart the listener once (the error is read in the queue)", async () => {
     const udp = dgram.createSocket("udp4");
     await new Promise<void>((resolve) => udp.bind(0, "127.0.0.1", () => resolve()));
