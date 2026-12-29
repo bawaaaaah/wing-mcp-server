@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type JSX } from "react";
+import { Fragment, useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import {
   useBridgeStatus,
   useShowMode,
@@ -839,36 +839,80 @@ function NativeAppsSection({
   );
 }
 
+/** The arrows, Home and End in a toolbar of buttons: the focus moves, going round at the ends. */
+function moveInToolbar(event: KeyboardEvent<HTMLDivElement>): void {
+  const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+  const at = buttons.indexOf(event.target as HTMLButtonElement);
+  const next =
+    event.key === "ArrowRight" || event.key === "ArrowDown" ? (at + 1) % buttons.length
+    : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (at - 1 + buttons.length) % buttons.length
+    : event.key === "Home" ? 0
+    : event.key === "End" ? buttons.length - 1
+    : -1;
+  if (at < 0 || next < 0 || event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+  event.preventDefault();
+  buttons[next]?.focus();
+}
+
 /**
  * Every strip as a chip, with its name and colour from the console, grouped by kind; a click toggles
- * it. Shared by the global list and the profile editor.
+ * it. Shared by the global list and the profile editor. Each kind is one Tab stop (a toolbar): the
+ * arrows, Home and End move between its strips, so that the keyboard crosses the grid in a few presses
+ * rather than one per strip.
  */
 function StripGrid({
   isOn,
   onToggle,
+  onSetKind,
   describe,
   locks,
 }: {
   isOn: (kind: BridgeSafeKind, index: number) => boolean;
   onToggle: (kind: BridgeSafeKind, index: number) => void;
+  /** Sets a whole kind at once (`indexes` of it on, [] for none): "All" and "None" by each title. Absent: not offered. */
+  onSetKind?: (kind: BridgeSafeKind, indexes: number[]) => void;
   /** Tooltip text for a chip that is on. */
   describe: (kind: BridgeSafeKind) => string;
   /** A chip that is on protects its strip (safes), rather than allowing it (an allow list): it shows a lock. */
   locks: boolean;
 }) {
   const mixer = useMixerState();
+  // The strip of each kind Tab goes to: the last one focused, the first until then.
+  const [tabStop, setTabStop] = useState<Partial<Record<BridgeSafeKind, number>>>({});
   return (
     <>
       {SECTIONS.map(({ kind, list, title, short, count }) => {
         const strips: { index: number; name: string; col?: number }[] =
           (mixer.data?.[list] as { index: number; name: string; col?: number }[] | undefined) ??
           Array.from({ length: count }, (_, i) => ({ index: i + 1, name: "" }));
+        const stop = strips.some((strip) => strip.index === tabStop[kind]) ? tabStop[kind] : strips[0]?.index;
+        const onCount = strips.filter((strip) => isOn(kind, strip.index)).length;
         return (
           <div key={kind}>
-            <h4 className="safe-chips__title" title={`A safe ${title.toLowerCase()} entry locks ${SAFE_HELP[kind]}.`}>
-              {title}
-            </h4>
-            <div className="safe-chips">
+            <div className="safe-chips__head">
+              <h4 className="safe-chips__title" title={`A safe ${title.toLowerCase()} entry locks ${SAFE_HELP[kind]}.`}>
+                {title}
+              </h4>
+              {onSetKind && (
+                <>
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-label={`Pick all ${title}`}
+                    aria-disabled={onCount === strips.length}
+                    onClick={() => onSetKind(kind, strips.map((strip) => strip.index))}
+                  >
+                    All
+                  </button>
+                  <button type="button" className="link-button" aria-label={`Pick none of ${title}`} aria-disabled={onCount === 0} onClick={() => onSetKind(kind, [])}>
+                    None
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="safe-chips" role="toolbar" aria-label={title} onKeyDown={moveInToolbar}>
               {strips.map((strip) => {
                 const on = isOn(kind, strip.index);
                 const hex = strip.col !== undefined ? wingColorHex(strip.col) : undefined;
@@ -878,6 +922,8 @@ function StripGrid({
                     type="button"
                     className={on ? (locks ? "safe-chip safe-chip--on safe-chip--locked" : "safe-chip safe-chip--on") : "safe-chip"}
                     style={hex ? { borderLeftColor: hex } : undefined}
+                    tabIndex={strip.index === stop ? 0 : -1}
+                    onFocus={() => setTabStop((prev) => (prev[kind] === strip.index ? prev : { ...prev, [kind]: strip.index }))}
                     aria-pressed={on}
                     title={`${short} ${strip.index}${on ? ` — ${describe(kind)}` : ""}`}
                     onClick={() => onToggle(kind, strip.index)}
@@ -1002,6 +1048,12 @@ function slug(text: string): string {
   );
 }
 
+/**
+ * A new profile's rights: the global safes and nothing more, until strips are picked. It used to open on
+ * "Only these strips" with none, which no Save takes.
+ */
+const NEW_PROFILE_RIGHTS = { mode: "safes", scope: "mix", applyGlobal: true, allow: emptySafes(), safes: emptySafes() } as const satisfies Partial<BridgeProfile>;
+
 /** A slug from the name that no existing profile has. */
 function uniqueId(name: string, existing: readonly BridgeProfile[]): string {
   let id = slug(name);
@@ -1019,11 +1071,7 @@ function profileFromClient(client: BridgeClient, defaultConsole: BridgeConsole):
     id: "", // computed when saved
     name,
     match: { ...match, ...(client.identity.model ? { model: client.identity.model } : {}) },
-    mode: "allow",
-    scope: "mix",
-    applyGlobal: true,
-    allow: emptySafes(),
-    safes: emptySafes(),
+    ...NEW_PROFILE_RIGHTS,
     // Kept on the table it is on now: a profile is a change of rights, not of console.
     // A client being identified or refused has no console (null): the default table, as it would get.
     console: client.console ?? defaultConsole,
@@ -1147,30 +1195,28 @@ function DeviceProfilesCard({
   /**
    * The profile whose row takes the focus once the editor is closed (saved, or cancelled: its Edit
    * button), "" for "New profile": the editor's buttons are gone, the focus must not fall to the page.
-   * A row saved new may only be listed once the status is read again: "New profile" holds it meanwhile.
+   * A row saved new may only be listed once the status is read again: "New profile" holds the focus
+   * meanwhile (`held`), and gives up the row as soon as the operator is somewhere else (a new profile's
+   * name being typed): the row appearing must not take the focus from there.
    */
-  const focusAfterEditor = useRef<string | null>(null);
+  const focusAfterEditor = useRef<{ id: string; held: boolean } | null>(null);
   useEffect(() => {
-    const id = focusAfterEditor.current;
-    if (id === null) {
-      return;
-    }
-    const edit = id === "" ? null : cardRef.current?.querySelector<HTMLButtonElement>(`[data-profile-edit="${CSS.escape(id)}"]`);
-    if (edit) {
-      focusAfterEditor.current = null;
-      edit.focus();
+    const wanted = focusAfterEditor.current;
+    if (wanted === null) {
       return;
     }
     const active = document.activeElement;
-    if (!active || active === document.body || !active.isConnected) {
-      newRef.current?.focus();
-    }
-    if (id === "") {
+    const nowhere = !active || active === document.body || !active.isConnected;
+    if (wanted.held ? active !== newRef.current : !nowhere) {
       focusAfterEditor.current = null;
+      return;
     }
+    const edit = wanted.id === "" ? null : cardRef.current?.querySelector<HTMLButtonElement>(`[data-profile-edit="${CSS.escape(wanted.id)}"]`);
+    (edit ?? newRef.current)?.focus();
+    focusAfterEditor.current = edit || wanted.id === "" ? null : { id: wanted.id, held: true };
   });
   function editorDone(profileId: string): void {
-    focusAfterEditor.current = profileId;
+    focusAfterEditor.current = { id: profileId, held: false };
     closeDraft();
   }
   const remove = useDeleteBridgeProfile();
@@ -1234,7 +1280,7 @@ function DeviceProfilesCard({
           type="button"
           ref={newRef}
           onClick={() =>
-            openDraft({ id: "", name: "", match: {}, mode: "allow", scope: "mix", applyGlobal: true, allow: emptySafes(), safes: emptySafes(), console: status.defaultConsole }, true)
+            openDraft({ id: "", name: "", match: {}, ...NEW_PROFILE_RIGHTS, console: status.defaultConsole }, true)
           }
         >
           New profile
@@ -1354,9 +1400,10 @@ function ProfileEditor({
     }
   }, [save.isError, save.error, formError]);
 
+  const nothingAllowed = profile.mode === "allow" && SECTIONS.every(({ kind }) => strips[kind].length === 0);
   function submit() {
     // "Only these strips" with none would let the device change nothing ("only nothing"): the server refuses it too.
-    if (profile.mode === "allow" && SECTIONS.every(({ kind }) => strips[kind].length === 0)) {
+    if (nothingAllowed) {
       setFormError("Pick at least one strip this device may change, or choose “Extra safe strips” to protect strips instead.");
       return;
     }
@@ -1481,11 +1528,16 @@ function ProfileEditor({
       <p className="card-hint">
         {profile.mode === "allow"
           ? "Strip numbers this device may change; everything else is read-only for it. For a bus, main or matrix that includes every send into it."
-          : "Strip numbers this device may not change, on top of the global safes."}
+          : "Strip numbers this device may not change, on top of the global safes. None picked: the global safes only."}
+        {nothingAllowed && <strong> None picked yet: pick at least one before saving.</strong>}
       </p>
       <StripGrid
         isOn={(kind, index) => strips[kind].includes(index)}
         onToggle={toggle}
+        onSetKind={(kind, indexes) => {
+          setFormError(null);
+          setStrips((prev) => ({ ...prev, [kind]: indexes }));
+        }}
         locks={profile.mode !== "allow"}
         describe={() => (profile.mode === "allow" ? "this device may change it" : "safe for this device")}
       />

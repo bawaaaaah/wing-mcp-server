@@ -7,7 +7,7 @@ import { expect } from "chai";
 import { WingBridge, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
 import { BridgeProfileSchema } from "../../src/plugins/wing/wing-config.js";
-import { mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
+import { fakeEvent, mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
 
 const button = (m: Mounted, text: string, within?: FakeElement): FakeElement => {
@@ -33,7 +33,8 @@ describe("Bridge tab: the device profile editor (mounted)", function () {
 
   const base: BridgeStatus = { ...new WingBridge(new WingStateCache()).getStatus(), enabled: false };
 
-  async function mount(): Promise<{ m: Mounted; posts: unknown[] }> {
+  /** `listed` false: the server's answers do not list the profile saved (its status is read again later: `list`). */
+  async function mount(listed = true): Promise<{ m: Mounted; posts: unknown[]; list: () => Promise<void> }> {
     let status = base;
     const posts: unknown[] = [];
     const m = await mountPage(WingBridgeTab, {}, {
@@ -41,17 +42,24 @@ describe("Bridge tab: the device profile editor (mounted)", function () {
       answer: (path, init) => {
         if (path.endsWith("/bridge/profiles") && init.method === "POST") {
           posts.push(init.body);
+          const before = status;
           status = { ...status, profiles: [...status.profiles, BridgeProfileSchema.parse(init.body)] };
-          return status;
+          return listed ? status : before;
         }
         if (path.endsWith("/bridge")) {
-          return status;
+          return listed ? status : base;
         }
         return undefined;
       },
     });
     mounted = m;
-    return { m, posts };
+    const list = () =>
+      m.act(async () => {
+        listed = true;
+        m.client.setQueryData(["wing-bridge"], status);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    return { m, posts, list };
   }
 
   it("'New profile': the editor is scrolled into view and its first field (Name) focused", async () => {
@@ -76,6 +84,10 @@ describe("Bridge tab: the device profile editor (mounted)", function () {
     await m.click(button(m, "New profile"), 30);
     const form = editor(m) as FakeElement;
     await m.type(form.querySelector("input") as FakeElement, "Drums");
+    const rights = form.querySelectorAll("select").find((e) => e.querySelectorAll("option").some((o) => o.textContent === "Only these strips")) as FakeElement;
+    expect(form.textContent).to.not.include("None picked yet");
+    await m.type(rights, "allow");
+    expect(form.textContent, "said before Save").to.include("None picked yet: pick at least one before saving.");
     await m.click(button(m, "Save profile", form), 30);
     expect(posts).to.have.length(0);
     const alert = form.querySelectorAll("p").find((e) => e.getAttribute("role") === "alert");
@@ -103,5 +115,70 @@ describe("Bridge tab: the device profile editor (mounted)", function () {
     await m.click(button(m, "New profile"), 30);
     await m.click(button(m, "Cancel", editor(m) as FakeElement), 30);
     expect(m.doc.activeElement.textContent).to.equal("New profile");
+  });
+
+  // UI review of 77e3487: a new profile opened on "Only these strips" with none, which no Save takes.
+  it("a new profile saves as it opens: the global safes and no more", async () => {
+    const { m, posts } = await mount();
+    await m.click(button(m, "New profile"), 30);
+    const form = editor(m) as FakeElement;
+    await m.type(form.querySelector("input") as FakeElement, "Drums");
+    await m.click(button(m, "Save profile", form), 60);
+    expect(posts).to.have.length(1);
+    expect(posts[0]).to.deep.include({ name: "Drums", mode: "safes", safes: { ch: [], aux: [], bus: [], main: [], mtx: [], dca: [] } });
+  });
+
+  // UI review of 77e3487: 100 Tab presses from Name to "Save profile", one per strip.
+  it("the strips: one Tab stop per kind, the arrows move inside it; All and None pick a whole kind", async () => {
+    const { m, posts } = await mount();
+    await m.click(button(m, "New profile"), 30);
+    const form = editor(m) as FakeElement;
+    await m.type(form.querySelector("input") as FakeElement, "Drums");
+    const toolbars = form.querySelectorAll("div").filter((e) => e.getAttribute("role") === "toolbar");
+    expect(toolbars.map((e) => e.getAttribute("aria-label"))).to.deep.equal(["Channels", "Aux", "Buses", "Mains", "Matrices", "DCAs"]);
+    const stops = (bar: FakeElement): string[] => bar.querySelectorAll("button").filter((e) => e.getAttribute("tabindex") === "0").map((e) => e.textContent ?? "");
+    expect(toolbars.map(stops)).to.deep.equal([["Ch 1"], ["Aux 1"], ["Bus 1"], ["Main 1"], ["Mtx 1"], ["DCA 1"]]);
+    const channels = toolbars[0] as FakeElement;
+    const press = (key: string) => m.act(() => m.doc.activeElement.dispatchEvent(Object.assign(fakeEvent("keydown", m.doc.activeElement), { key })));
+    button(m, "Ch 1", form).focus();
+    await press("ArrowRight");
+    expect(m.doc.activeElement.textContent).to.equal("Ch 2");
+    await press("End");
+    expect(m.doc.activeElement.textContent).to.equal("Ch 40");
+    await press("ArrowRight");
+    expect(m.doc.activeElement.textContent, "round").to.equal("Ch 1");
+    await press("ArrowLeft");
+    // The stand-in DOM moves the focus without saying so: said here, as a browser does.
+    await m.act(() => m.doc.activeElement.dispatchEvent(fakeEvent("focusin", m.doc.activeElement)));
+    expect(stops(channels), "Tab comes back to the last one").to.deep.equal(["Ch 40"]);
+    await m.click(m.byLabel("Pick all Mains") as FakeElement);
+    await m.click(m.byLabel("Pick all Aux") as FakeElement);
+    await m.click(m.byLabel("Pick none of Aux") as FakeElement);
+    await m.click(button(m, "Save profile", form), 60);
+    expect((posts[0] as { safes: object }).safes).to.deep.equal({ ch: [], aux: [], bus: [], main: [1, 2, 3, 4], mtx: [], dca: [] });
+  });
+
+  // Review of 77e3487: the row of a profile just saved took the focus whenever it came to be listed.
+  it("the saved row listed late does not take the focus from a new profile's name being typed", async () => {
+    const { m, list } = await mount(false);
+    await m.click(button(m, "New profile"), 30);
+    await m.type(editor(m)?.querySelector("input") as FakeElement, "Drums");
+    await m.click(button(m, "Save profile", editor(m) as FakeElement), 60);
+    expect(m.doc.activeElement.textContent, "held until the row is listed").to.equal("New profile");
+    await m.click(button(m, "New profile"), 30);
+    const name = editor(m)?.querySelector("input") as FakeElement;
+    expect(m.doc.activeElement).to.equal(name);
+    await list();
+    expect(m.container.textContent, "listed").to.include("extra safes: none");
+    expect(m.doc.activeElement, "still typing").to.equal(name);
+  });
+
+  it("the saved row listed late, nothing else touched: it takes the focus from 'New profile'", async () => {
+    const { m, list } = await mount(false);
+    await m.click(button(m, "New profile"), 30);
+    await m.type(editor(m)?.querySelector("input") as FakeElement, "Drums");
+    await m.click(button(m, "Save profile", editor(m) as FakeElement), 60);
+    await list();
+    expect(m.doc.activeElement.getAttribute("aria-label")).to.equal("Edit profile Drums");
   });
 });

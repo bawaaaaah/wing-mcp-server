@@ -3538,6 +3538,18 @@ label.json-schema-form__field--checkbox {
   color: var(--text-muted);
 }
 
+/* A kind's title, with All and None beside it in the profile editor. */
+.safe-chips__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+.safe-chips__head .link-button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .safe-chips {
   display: flex;
   flex-wrap: wrap;
