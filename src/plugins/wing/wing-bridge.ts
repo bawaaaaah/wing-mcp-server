@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
+import { bridgeRoutingIssue, bridgeSettingsFromConfig, peerEndpointKey, routingViewOfSettings, type BridgeSettings } from "./wing-bridge-settings.js";
 import { BridgeConsoleSide, type BridgeSideHost, type MixStrip } from "./wing-bridge-side.js";
 import { clock as identityClock, GroupedLruMap, IDENTITIES_PER_ADDRESS, IDENTITY_CACHE_LIMIT, MAC_CACHE_MS, MacResolver, matchProfile, normalizeMac, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import type { BridgeMeterStatus } from "./wing-bridge-meters.js";
@@ -25,57 +26,18 @@ import {
 } from "./wing-bridge-route.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
-import { BRIDGE_CONSOLES, bridgeHttpPortClash, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type HttpListen, type WingConfig } from "./wing-config.js";
-import { consoleAddress, consoleHost } from "./wing-console-address.js";
+import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
+import { consoleAddress } from "./wing-console-address.js";
 import { errnoCode } from "./wing-error-status.js";
 import { errorMessage, exhaustive, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
-import { clearConfigChange, parseRoutingView, type BridgeRoutingGateOptions, type BridgeRoutingView } from "./wing-show-mode.js";
+import { clearConfigChange, type BridgeRoutingGateOptions, type BridgeRoutingView } from "./wing-show-mode.js";
 
-/** The bridge settings in force, plus where the consoles are (the proxies forward there). */
-export interface BridgeSettings {
-  enabled: boolean;
-  osc: boolean;
-  native: boolean;
-  oscPort: number;
-  nativePort: number;
-  discovery: boolean;
-  bindAddress: string;
-  name: string;
-  advertiseHost: string;
-  serialMode: "derived" | "real";
-  protectGlobal: boolean;
-  safes: BridgeSafes;
-  safesMode: "blacklist" | "whitelist";
-  safesScope: "mix" | "full";
-  profiles: BridgeProfile[];
-  consoleHost: string;
-  consoleOscPort: number;
-  /** The console's native TCP port (the server's meter connection uses it too). */
-  consoleNativePort: number;
-  consoleDiscoveryPort: number;
-  /** The console a device no profile matches is served by. Absent: "A". */
-  defaultConsole?: BridgeConsole;
-  /** Extra browser origins allowed on the native WebSocket (WING-Q's own always is). Absent: none. */
-  allowedOrigins?: string[];
-  /**
-   * How devices were routed when the bridge was last on, as saved (config.bridgeLastActiveRouting):
-   * the show-mode gate compares turning it on with that, across restarts. Absent: not known.
-   */
-  lastActiveRouting?: BridgeRoutingView | null;
-  /** Console B (the Sync settings' peer); empty: not configured, devices routed to it are refused. */
-  peerHost?: string;
-  peerOscPort?: number;
-  peerNativePort?: number;
-  /**
-   * Why the native listener must not bind (it is this server's own HTTP port, see bridgeHttpPortClash):
-   * reported as its listen error, the port never taken. Absent or null: it binds.
-   */
-  nativeRefusal?: string | null;
-}
+export { bridgeNeedsPeer, bridgeRoutesToB, bridgeRoutingIssue, bridgeSettingsFromConfig, type BridgeSettings } from "./wing-bridge-settings.js";
+export { BRIDGE_OSC_ANSWER_WITHIN_MS, oscReachability } from "./wing-bridge-side.js";
 
 /** One console as the bridge sees it: where it is, and what of the bridge is on it. */
 export interface BridgeConsoleStatus {
@@ -213,50 +175,6 @@ export interface BridgeClientIdentityStatus {
   profile: string | null | undefined;
 }
 
-/** `http`: where this server's own HTTP endpoint listens (null: not served), so the native bridge never takes its port. */
-export function bridgeSettingsFromConfig(config: WingConfig, http: HttpListen | null = null): BridgeSettings {
-  return {
-    enabled: config.bridgeEnabled,
-    osc: config.bridgeOsc,
-    native: config.bridgeNative,
-    oscPort: config.bridgeOscPort,
-    nativePort: config.bridgeNativePort,
-    discovery: config.bridgeDiscovery,
-    bindAddress: config.bridgeBindAddress,
-    name: config.bridgeName,
-    advertiseHost: config.bridgeAdvertiseHost,
-    serialMode: config.bridgeSerialMode,
-    protectGlobal: config.bridgeProtectGlobal,
-    safes: config.bridgeSafes,
-    safesMode: config.bridgeSafesMode,
-    safesScope: config.bridgeSafesScope,
-    profiles: config.bridgeProfiles,
-    consoleHost: config.host,
-    consoleOscPort: config.oscPort,
-    consoleNativePort: config.meterTcpPort,
-    consoleDiscoveryPort: config.discoveryPort,
-    defaultConsole: config.bridgeDefaultConsole,
-    allowedOrigins: config.bridgeAllowedOrigins,
-    lastActiveRouting: parseRoutingView(config.bridgeLastActiveRouting),
-    // Whether or not sync itself is on: the peer is where console B is.
-    peerHost: config.sync?.peerHost ?? "",
-    peerOscPort: config.sync?.peerOscPort ?? 2223,
-    // Console B's native port is not configurable: the WING serves it where console A does.
-    peerNativePort: config.meterTcpPort,
-    nativeRefusal: bridgeHttpPortClash(config, http),
-  };
-}
-
-/** True when the bridge sends anything to console B: some device is routed there. */
-export function bridgeRoutesToB(config: Pick<WingConfig, "bridgeDefaultConsole" | "bridgeProfiles">): boolean {
-  return config.bridgeDefaultConsole === "B" || config.bridgeProfiles.some((p) => p.console === "B");
-}
-
-/** The bridge needs an OSC connection to console B (pushes, safes' input patches, I/O sizes). */
-export function bridgeNeedsPeer(config: WingConfig): boolean {
-  return config.bridgeEnabled && (config.bridgeOsc || config.bridgeNative) && bridgeRoutesToB(config) && !!config.sync?.peerHost;
-}
-
 const MAX_RECENT_BLOCKS = 50;
 
 /**
@@ -354,11 +272,6 @@ function identityKey(client: { address: string; userAgent?: string }): string {
   return `${client.address}|${client.userAgent ?? ""}`;
 }
 
-function peerEndpointKey(s: BridgeSettings | null): string {
-  const host = s?.peerHost ? consoleHost(s.peerHost) : "";
-  return s && host ? JSON.stringify([host, s.peerOscPort ?? 2223, s.peerNativePort ?? s.consoleNativePort]) : "";
-}
-
 /** Which FX an insert holds: a mix profile may set that FX's parameters, so the bridge follows it. */
 const INSERT_PATH_RE = /^\/(bus|main|mtx)\/(\d+)\/(preins|postins)\/ins$/;
 
@@ -370,7 +283,6 @@ const MODEL_PATH_RE = /^(.*)\/\$?mdl$/i;
  * (ARP not answering yet) before it is refused. The native proxy holds a tablet as long.
  */
 export const IDENTIFY_HOLD_MS = 5000;
-export { BRIDGE_OSC_ANSWER_WITHIN_MS, oscReachability } from "./wing-bridge-side.js";
 
 /** While a needed MAC is unknown, the ARP table is asked again this often (it is a minute otherwise). */
 const MAC_RETRY_MS = 1000;
@@ -1655,19 +1567,6 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
   return next;
 }
 
-function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
-  return {
-    host: consoleHost(s.consoleHost),
-    oscPort: s.consoleOscPort,
-    ...(s.native ? { nativePort: s.consoleNativePort } : {}),
-    ...(s.native && s.discovery ? { discoveryPort: s.consoleDiscoveryPort } : {}),
-    defaultConsole: s.defaultConsole ?? "A",
-    profiles: s.profiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
-    peerHost: consoleHost(s.peerHost ?? ""),
-    peerOscPort: s.peerOscPort ?? 2223,
-  };
-}
-
 /** The console `identity` reaches under `view` (the console it would be refused on counts as that one). */
 export function consoleUnder(view: BridgeRoutingView, identity: ClientIdentity): BridgeConsole {
   return matchProfile(view.profiles, identity)?.console ?? view.defaultConsole;
@@ -1679,22 +1578,6 @@ export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
     const shown = shownReasons(reasons);
     super(`Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`, reasons);
   }
-}
-
-/**
- * Console B is where the Sync settings say it is: routing a device there with no peer host would
- * leave it refused everything. Refused at save time while the bridge is on; allowed while it is
- * off (as sync allows an empty peer while off), and refused at run time either way (fail closed).
- */
-export function bridgeRoutingIssue(config: WingConfig): string | null {
-  if (!config.bridgeEnabled || !bridgeRoutesToB(config) || config.sync?.peerHost) {
-    return null;
-  }
-  const where = [
-    ...(config.bridgeDefaultConsole === "B" ? ["the default console"] : []),
-    ...config.bridgeProfiles.filter((p) => p.console === "B").map((p) => `profile "${p.name}"`),
-  ].join(", ");
-  return `Console B is the Sync settings' second console, and it has no host (sync.peerHost) yet: set it in the Sync tab first (sync may stay off), or turn the bridge off to save this anyway. Routed to B: ${where}.`;
 }
 
 /** The config's schema refusing the change, as the value error the tools and the routes read (its settings in `problems`); any other error as it is. */
