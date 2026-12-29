@@ -1,0 +1,139 @@
+// A long press on a mixer strip, in a real Chrome with touch: opens the strip's menu as its "⋯" does.
+// iOS sends no `contextmenu`, so on an iPad only "⋯" opened it. That is imitated here by keeping
+// Chrome's own (Android's) contextmenu from the page; another case lets it through.
+//
+// Skipped, saying why, when no Chromium can be started (chrome.ts); REQUIRE_CHROME=1 fails instead.
+
+import { expect } from "chai";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { bundle, chromeOrSkip, frames, type BrowserLike, type PageLike } from "./chrome.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const css = fs.readFileSync(path.join(here, "../../web/src/styles.css"), "utf8");
+
+const ENTRY = `
+import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { StripActionsProvider, StripRow, useStripList } from "./pages/StripActions";
+window.log = [];
+const INDICES = Array.from({ length: 40 }, (_, i) => i + 1);
+function Strips() {
+  const list = useStripList("ch", INDICES);
+  return INDICES.map((index) => (
+    <StripRow key={index} list={list} className="mixer-strip" controls={{
+      strip: { kind: "ch", index }, name: "Vox " + index, col: 1, muted: false, soloed: false, fader: 0,
+      toggleMute: () => window.log.push("mute " + index), toggleSolo() {}, setFader() {}, setColor() {}, rename: async () => ({ ok: true }),
+    }}>
+      {({ name, menuButton }) => (<>
+        <span className="mixer-strip__index">{index}</span>
+        <span className="mixer-strip__identity" id={"name-" + index}>{name}</span>
+        <span className="mixer-strip__buttons"><button id={"mute-" + index} onClick={() => window.log.push("tap " + index)}>Mute</button>{menuButton}</span>
+        <input type="range" id={"fader-" + index} />
+      </>)}
+    </StripRow>
+  ));
+}
+createRoot(document.getElementById("root")).render(<MemoryRouter><StripActionsProvider><Strips /></StripActionsProvider></MemoryRouter>);
+`;
+
+interface Cdp {
+  send(method: string, params: object): Promise<unknown>;
+}
+type TouchPage = PageLike & { context(): { newCDPSession(page: PageLike): Promise<Cdp> } };
+type TouchBrowser = { newPage(options: { viewport: { width: number; height: number }; hasTouch: boolean; isMobile: boolean }): Promise<TouchPage> };
+type Point = { x: number; y: number };
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)", function () {
+  this.timeout(60_000);
+  let browser: BrowserLike | null = null;
+  let script = "";
+  let page: TouchPage;
+  let cdp: Cdp;
+
+  before(async function () {
+    browser = await chromeOrSkip(this);
+    script = await bundle({ contents: ENTRY });
+  });
+  after(async () => {
+    await browser?.close();
+  });
+  afterEach(async () => {
+    await page?.close();
+  });
+
+  /** `ios`: the browser's own contextmenu never reaches the page. */
+  async function open(ios: boolean): Promise<void> {
+    page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+    const hide = ios ? `window.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);` : "";
+    await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script>${hide}</script><script>${script}</script></body></html>`);
+    await frames(page);
+    cdp = await page.context().newCDPSession(page);
+  }
+  const middle = (id: string) => page.evaluate<Point>(`(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return { x: r.x + Math.min(r.width / 2, 20), y: r.y + r.height / 2 }; })()`);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: Point[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+  const menu = () => page.evaluate<string | null>(`document.querySelector("[role=menu]")?.getAttribute("aria-label") ?? null`);
+  const log = () => page.evaluate<string[]>("window.log");
+
+  it("no contextmenu (iOS): held on the name, the menu opens at that strip and stays once the finger lifts", async () => {
+    await open(true);
+    const at = await middle("name-3");
+    await touch("touchStart", [at]);
+    await wait(250);
+    expect(await menu(), "not yet").to.equal(null);
+    await wait(500);
+    expect(await menu()).to.equal("Ch 3 actions");
+    await touch("touchEnd", []);
+    await wait(400);
+    expect(await menu(), "still open").to.equal("Ch 3 actions");
+    expect(await log(), "nothing picked under the finger").to.deep.equal([]);
+    expect(await page.evaluate<string>(`String(getSelection())`), "no text selected").to.equal("");
+  });
+
+  it("with the browser's contextmenu (Android): the same menu, once", async () => {
+    await open(false);
+    await touch("touchStart", [await middle("name-3")]);
+    await wait(900);
+    await touch("touchEnd", []);
+    await wait(100);
+    expect(await page.evaluate<number>(`document.querySelectorAll("[role=menu]").length`)).to.equal(1);
+    expect(await menu()).to.equal("Ch 3 actions");
+  });
+
+  it("a scroll starting on a strip scrolls, and opens nothing", async () => {
+    await open(true);
+    const at = await middle("name-8");
+    await touch("touchStart", [at]);
+    for (let i = 1; i <= 8; i++) {
+      await touch("touchMove", [{ x: at.x, y: at.y - i * 20 }]);
+    }
+    await wait(700);
+    expect(await menu()).to.equal(null);
+    await touch("touchEnd", []);
+    expect(await page.evaluate<number>("scrollY"), "the page scrolled").to.be.greaterThan(50);
+  });
+
+  it("a button is tapped as before; a finger held on it or on the fader opens nothing", async () => {
+    await open(true);
+    await touch("touchStart", [await middle("mute-2")]);
+    await touch("touchEnd", []);
+    await wait(400);
+    expect(await log()).to.deep.equal(["tap 2"]);
+    for (const id of ["mute-2", "fader-2"]) {
+      await touch("touchStart", [await middle(id)]);
+      await wait(700);
+      expect(await menu(), id).to.equal(null);
+      await touch("touchEnd", []);
+    }
+  });
+
+  it("the strip's text is not selectable by touch, the rename field's is", async () => {
+    await open(true);
+    const select = (selector: string) => page.evaluate<string>(`getComputedStyle(document.querySelector("${selector}")).userSelect`);
+    expect(await select("#name-1")).to.equal("none");
+    expect(await select("#fader-1")).to.equal("text");
+  });
+});

@@ -3632,6 +3632,21 @@ label.json-schema-form__field--checkbox {
 
 /* --- Strip selection, right-click menu and shortcuts ---------------------------------------- */
 
+/* A long press on a strip opens its menu: iOS must not select its name or show its callout instead. The
+   rename field keeps its own selection (Safari types nothing in a field with user-select: none). */
+@media (pointer: coarse) {
+  .strip-hold {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .strip-hold input {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
 .mixer-strip:focus {
   outline: none;
 }

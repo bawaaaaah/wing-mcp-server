@@ -14,6 +14,7 @@ import {
 import type { WingAck } from "../api/queries.js";
 import { useUrlStrip, type StripKind, type StripRef } from "../api/useUrlStrip.js";
 import { ContextMenu, type MenuEntry } from "../components/ContextMenu.js";
+import { useLongPress } from "../components/long-press.js";
 import { WING_COLORS } from "../components/ParamPanel.js";
 import { faderDbToPosition, faderPositionToDb } from "../components/SliderControl.js";
 
@@ -171,7 +172,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ["Shift+F2", "Rename the source a linked strip follows"],
   ["L", "Link name, colour and icon to the source"],
   ["E · R · I", "Open its EQ / Gate / Dyn, Sends, Identity"],
-  ["Right-click · ⋯ · Shift+F10", "All of the strip's actions"],
+  ["Right-click · long press · ⋯ · Shift+F10", "All of the strip's actions"],
   ["?", "Show or hide this list"],
 ];
 
@@ -309,7 +310,7 @@ type Renaming = "strip" | "source" | null;
 
 /**
  * One strip of a list, with everything a mouse or keyboard can do to it besides its own controls:
- * click to select it, right-click (or ⋯, or Shift+F10) for its menu, the shortcuts of SHORTCUTS,
+ * click to select it, right-click (or a long press, ⋯, or Shift+F10) for its menu, the shortcuts of SHORTCUTS,
  * and renaming in place. A strip whose name follows its source (`clink`) cannot be renamed — the
  * name written would be the strip's own, which the console doesn't show while linked, even with
  * nothing patched — so Rename says why and points at renaming the source or unlinking instead.
@@ -456,12 +457,22 @@ export function StripRow({
     event.preventDefault();
   }
 
+  const longPress = useLongPress((at) => {
+    // The row takes the focus (as the mouse's press gives it), for the menu to give back on closing.
+    rowRef.current?.focus({ preventScroll: true });
+    list.select(index);
+    setMenuAt(at);
+  });
+
   function onContextMenu(event: MouseEvent<HTMLDivElement>) {
     // The rename field keeps the browser's own menu (paste, spelling).
     if ((event.target as HTMLElement).matches("input:not([type=range])")) {
       return;
     }
     event.preventDefault();
+    if (!longPress.browserMenu()) {
+      return;
+    }
     list.select(index);
     setMenuAt({ x: event.clientX, y: event.clientY });
   }
@@ -543,7 +554,7 @@ export function StripRow({
       aria-label={`${title} actions`}
       aria-haspopup="menu"
       aria-expanded={menuAt !== null}
-      title="Actions (right-click the strip)"
+      title="Actions (right-click or long-press the strip)"
       onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect();
         setMenuAt({ x: rect.left, y: rect.bottom + 4 });
@@ -559,7 +570,7 @@ export function StripRow({
         rowRef.current = el;
         list.rowRef(index)(el);
       }}
-      className={selected ? `${className} mixer-strip--selected` : className}
+      className={`${className} strip-hold${selected ? " mixer-strip--selected" : ""}`}
       style={style}
       role="group"
       aria-label={`${title}${controls.name ? `, ${controls.name}` : ""}`}
@@ -568,6 +579,7 @@ export function StripRow({
       onFocus={() => list.select(index)}
       onKeyDown={onKeyDown}
       onContextMenu={onContextMenu}
+      {...longPress.handlers}
     >
       {children({ name: nameNode, menuButton })}
       {menuAt && (
