@@ -119,7 +119,7 @@ function captureTools(config: WingConfig, journal: WingWriteJournal): CapturedTo
     oscMirror: throwingProxy("oscMirror"),
     bridge: throwingProxy("bridge"),
     httpListen: null,
-    validateConfigChange: () => undefined,
+    parseConfigChange: (next: unknown) => next as WingConfig,
     sync: throwingProxy("sync"),
   };
   registerWingTools(server, ctx);

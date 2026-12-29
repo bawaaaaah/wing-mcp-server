@@ -24,10 +24,10 @@ import {
 } from "./wing-bridge-route.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
-import { BRIDGE_CONSOLES, bridgeHttpPortClash, BridgeProfileSchema, emptyBridgeSafes, WingConfigSchema, type BridgeConsole, type BridgeProfile, type BridgeSafes, type HttpListen, type WingConfig } from "./wing-config.js";
+import { BRIDGE_CONSOLES, bridgeHttpPortClash, BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type HttpListen, type WingConfig } from "./wing-config.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { errnoCode } from "./wing-error-status.js";
-import { errorMessage, exhaustive, formatZodIssues, shownReasons, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
+import { errorMessage, exhaustive, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import type { WingOscClient, WingParamChange } from "./wing-osc-client.js";
@@ -604,9 +604,9 @@ export class WingBridge {
    * live listener of the same protocol, this one or another, that does not keep it: the save stops all
    * it restarts before starting any), port 0 on the new interface (it exists on this machine). Run in the restart queue: a restart still running has its
    * listeners as they will be, never half-stopped. Null when all could; otherwise why the first could
-   * not, naming its setting.
+   * not, and its setting.
    */
-  probeListeners(next: BridgeSettings): Promise<string | null> {
+  probeListeners(next: BridgeSettings): Promise<FieldProblem | null> {
     const run = this.chain.then(() => this.probeChanged(next));
     this.chain = run.then(
       () => undefined,
@@ -615,7 +615,7 @@ export class WingBridge {
     return run;
   }
 
-  private async probeChanged(next: BridgeSettings): Promise<string | null> {
+  private async probeChanged(next: BridgeSettings): Promise<FieldProblem | null> {
     if (!next.enabled) {
       return null;
     }
@@ -651,7 +651,7 @@ export class WingBridge {
       // Freed on another interface: only that the new interface is one of this machine's is tried.
       const err = await probeBind(wanted.protocol, freed ? 0 : wanted.port, wanted.host);
       if (err) {
-        return `${check.field}: the ${check.what} would not listen: ${listenFailureReason(wanted.port, err)}.`;
+        return { field: check.field, message: `the ${check.what} would not listen: ${listenFailureReason(wanted.port, err)}.` };
       }
     }
     return null;
@@ -1693,6 +1693,11 @@ export function bridgeRoutingIssue(config: WingConfig): string | null {
   return `Console B is the Sync settings' second console, and it has no host (sync.peerHost) yet: set it in the Sync tab first (sync may stay off), or turn the bridge off to save this anyway. Routed to B: ${where}.`;
 }
 
+/** The config's schema refusing the change, as the value error the tools and the routes read (its settings in `problems`); any other error as it is. */
+function asConfigValueError(err: unknown): unknown {
+  return err instanceof z.ZodError ? WingConfigValueError.fromIssues(err.issues, "config") : err;
+}
+
 async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { confirm?: boolean | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeStatus> {
   const current = ctx.getConfig();
   const fields = typeof patch === "function" ? patch(current) : patch;
@@ -1704,16 +1709,17 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
   }
   if (opts.dryRun) {
     // What the save would refuse, before the dashboard asks the operator anything (a port move drops apps).
-    const parsed = WingConfigSchema.safeParse(next);
-    if (!parsed.success) {
-      throw new WingValueError(formatZodIssues(parsed.error.issues, "config"));
+    // Its schema and its checks beyond it (hosts, the HTTP port), over the config in force, every refusal at once.
+    let parsed: WingConfig;
+    try {
+      parsed = ctx.parseConfigChange(next);
+    } catch (err) {
+      throw asConfigValueError(err);
     }
-    // The save's own checks beyond the schema (hosts, the HTTP port), over the config in force.
-    ctx.validateConfigChange(parsed.data);
     // A port taken (by another program): tried for real, as the save would, on a socket closed at once.
-    const taken = await ctx.bridge.probeListeners(bridgeSettingsFromConfig(parsed.data, ctx.httpListen));
+    const taken = await ctx.bridge.probeListeners(bridgeSettingsFromConfig(parsed, ctx.httpListen));
     if (taken) {
-      throw new WingValueError(taken);
+      throw new WingConfigValueError([taken]);
     }
     return ctx.bridge.getStatus();
   }
@@ -1727,10 +1733,7 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
     // Checked here (confirm given, or nothing re-pointed); the plugin checks again only if the config changed first.
     await ctx.updateConfig(patch, { clearance });
   } catch (err) {
-    if (err instanceof z.ZodError) {
-      throw new WingValueError(formatZodIssues(err.issues, "config"));
-    }
-    throw err;
+    throw asConfigValueError(err);
   }
   return ctx.bridge.getStatus();
 }

@@ -82,6 +82,12 @@ export class WingConfigValueError extends WingValueError {
   constructor(readonly problems: readonly [FieldProblem, ...FieldProblem[]]) {
     super(problems.map(fieldProblemText).join("; "));
   }
+
+  /** A schema's refusal as this error, `root` naming an issue on the root: every issue, in `problems` and in the message. */
+  static fromIssues(issues: readonly z.core.$ZodIssue[], root: string): WingConfigValueError {
+    const [first, ...rest] = issues.map((issue) => zodIssueProblem(issue, root));
+    return new WingConfigValueError([first ?? { field: root, message: "invalid" }, ...rest]);
+  }
 }
 
 /**

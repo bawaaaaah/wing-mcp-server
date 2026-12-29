@@ -83,7 +83,7 @@ describe("WING REST routes", () => {
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
       httpListen: null,
-      validateConfigChange: () => undefined,
+      parseConfigChange: (next: unknown) => next as WingConfig,
       sync: new WingSyncEngine(),
     };
     const app = express();

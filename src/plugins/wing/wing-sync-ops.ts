@@ -17,7 +17,7 @@ import {
   syncTurnedOff,
 } from "./wing-config.js";
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
-import { formatZodIssues, shownReasons, WingConfirmRequiredError, WingRequestError, WingValueError } from "./wing-errors.js";
+import { formatZodIssues, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingRequestError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import { clearConfigChange, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
@@ -72,26 +72,31 @@ export function validateSyncConfig(ctx: WingPluginContext, candidate: unknown): 
 function parseSyncConfig(candidate: unknown): WingSyncConfig {
   const parsed = WingSyncConfigSchema.safeParse(candidate);
   if (!parsed.success) {
-    throw new WingValueError(describeSyncIssues(parsed.error));
+    throw WingConfigValueError.fromIssues(parsed.error.issues, "sync");
   }
   return parsed.data;
 }
 
-/** The rest of validateSyncConfig, on settings the schema parsed. */
+/** The rest of validateSyncConfig, on settings the schema parsed: every refusal at once. */
 function checkSyncConfig(ctx: WingPluginContext, sync: WingSyncConfig): WingSyncConfig {
   const config = ctx.getConfig();
+  const problems: FieldProblem[] = [];
   const clash = syncPeerHostClash(config.host, sync, config.oscPort);
   if (clash) {
-    throw new WingValueError(`peerHost: ${clash}`);
+    problems.push({ field: "peerHost", message: clash });
   }
   const bridgeClash = syncPeerBridgeClash({ ...config, sync }, bridgeRoutesToB(config));
   if (bridgeClash) {
-    throw new WingValueError(`${bridgeClash.field}: ${bridgeClash.message}`);
+    problems.push({ field: bridgeClash.field, message: bridgeClash.message });
   }
   // A malformed name is refused when it is new; one already saved stays (and is only warned about).
   const format = peerHostFormatProblem(sync.peerHost);
   if (format && sync.peerHost !== readSyncConfig(ctx)?.peerHost) {
-    throw new WingValueError(format);
+    problems.push({ field: "peerHost", message: format });
+  }
+  const [first, ...rest] = problems;
+  if (first) {
+    throw new WingConfigValueError([first, ...rest]);
   }
   return sync;
 }
@@ -229,7 +234,7 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: { conf
   } catch (err) {
     // The whole plugin config refusing it (a rule across sections): a value error, like the bridge's.
     if (err instanceof z.ZodError) {
-      throw new WingValueError(describeSyncIssues(err));
+      throw WingConfigValueError.fromIssues(err.issues, "sync");
     }
     throw err;
   }

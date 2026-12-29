@@ -419,8 +419,8 @@ export interface WingPluginContext {
   bridge: WingBridge;
   /** Where this server's own HTTP endpoint listens (null: not served): the native bridge may not take its port. */
   httpListen: HttpListen | null;
-  /** validateConfigChange over the config in force: what a save of `next` would refuse beyond the schema (throws WingValueError). */
-  validateConfigChange(next: WingConfig): void;
+  /** parseConfigChange over the config in force: `next` as a save would take it, or everything it would be refused for (a ZodError or a WingConfigValueError). */
+  parseConfigChange(next: unknown): WingConfig;
   /**
    * Two-console sync (wing-sync.ts). Always present; inert while `sync.enabled` is off. Only what
    * the sync tools and routes call (wing-sync-ops.ts); the plugin drives the rest.
@@ -727,21 +727,22 @@ function problemsBesideSchema(previous: WingConfig | null, config: unknown, issu
   };
   refuse(issues);
   const problems: FieldProblem[] = [];
+  const beyond = (next: WingConfig): FieldProblem[] => configChangeProblems(previous, next, http).filter((p) => !isRefused(p.field.split(".")));
   // Each turn puts back at least one more setting, or returns.
   while (refused.length > 0) {
-    const again = WingConfigSchema.safeParse(withSettingsAsSaved(config, saved, refused));
+    const asSaved = withSettingsAsSaved(config, saved, refused);
+    const again = WingConfigSchema.safeParse(asSaved);
     if (again.success) {
-      return [...problems, ...configChangeProblems(previous, again.data, http).filter((p) => !isRefused(p.field.split(".")))];
+      return [...problems, ...beyond(again.data)];
     }
     const found = again.error.issues.filter((issue) => !isRefused(issue.path));
-    if (found.length === 0) {
-      return problems;
-    }
-    problems.push(...found.map((issue) => zodIssueProblem(issue, "config")));
     const before = refused.length;
+    problems.push(...found.map((issue) => zodIssueProblem(issue, "config")));
     refuse(found);
     if (refused.length === before) {
-      return problems;
+      // What is left is about settings put back already (a saved port that clashes too, now that the
+      // bridge is on): every setting holds a value of its kind, so the other checks can read them.
+      return found.some((issue) => typeof issue.path[0] !== "string") ? problems : [...problems, ...beyond({ ...previous, ...asSaved })];
     }
   }
   return problems;
@@ -2012,7 +2013,7 @@ export class WingPlugin implements McpPlugin {
       oscMirror: this.oscMirror,
       bridge: this.bridge,
       httpListen: this.opts.httpListen ?? null,
-      validateConfigChange: (next) => validateConfigChange(this.config, next, this.opts.httpListen ?? null),
+      parseConfigChange: (next) => parseConfigChange(this.config, next, this.opts.httpListen ?? null),
       sync: this.syncEngine,
     };
   }

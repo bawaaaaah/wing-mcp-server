@@ -12,7 +12,7 @@ import net from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge.js";
 import { emptyBridgeSafes, WingConfigSchema, type HttpListen, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
-import { WingValueError } from "../../../src/plugins/wing/wing-errors.js";
+import { fieldProblemText, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import { validateConfigChange, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 
@@ -362,6 +362,12 @@ async function freePort(protocol: "tcp" | "udp"): Promise<number> {
   return port;
 }
 
+/** The dry run's refusal as the 422 says it ("field: why"), null when none. */
+async function probed(bridge: WingBridge, next: BridgeSettings): Promise<string | null> {
+  const problem = await bridge.probeListeners(next);
+  return problem === null ? null : fieldProblemText(problem);
+}
+
 // Review of 4345fe8: the dry run tried every listener of the target config, so one already failing
 // (another program on the native port) refused any dry run, even a name; a new interface at the same
 // port was never tried; it ran beside a restart, binding the port the restart was about to take.
@@ -388,17 +394,17 @@ describe("The bridge's dry run, judged on what the save changes", () => {
     const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: taken.port });
     await bridge.configure(base);
     expect(bridge.getStatus().listenErrors.native).to.not.equal(null);
-    expect(await bridge.probeListeners({ ...base, name: "FOH" })).to.equal(null);
-    expect(await bridge.probeListeners({ ...base, oscPort: await freePort("udp") })).to.equal(null);
-    expect(await bridge.probeListeners({ ...base, nativePort: other.port })).to.match(new RegExp(`^bridgeNativePort: the native bridge would not listen: port ${other.port} is already in use`));
+    expect(await probed(bridge, { ...base, name: "FOH" })).to.equal(null);
+    expect(await probed(bridge, { ...base, oscPort: await freePort("udp") })).to.equal(null);
+    expect(await probed(bridge, { ...base, nativePort: other.port })).to.match(new RegExp(`^bridgeNativePort: the native bridge would not listen: port ${other.port} is already in use`));
   });
 
   it("a new interface at the same ports is tried: one that is not this machine's is refused", async () => {
     const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: await freePort("tcp") });
     await bridge.configure(base);
     expect(bridge.getStatus().listenError).to.equal(null);
-    expect(await bridge.probeListeners({ ...base, bindAddress: "203.0.113.9" })).to.match(/would not listen: the bridge's interface address is not one of this machine's/);
-    expect(await bridge.probeListeners({ ...base, bindAddress: "0.0.0.0" })).to.equal(null);
+    expect(await probed(bridge, { ...base, bindAddress: "203.0.113.9" })).to.match(/would not listen: the bridge's interface address is not one of this machine's/);
+    expect(await probed(bridge, { ...base, bindAddress: "0.0.0.0" })).to.equal(null);
   });
 
   it("a dry run sent while a restart runs waits for it (never binds the port the restart takes)", async () => {
@@ -420,7 +426,7 @@ describe("The bridge's dry run, judged on what the save changes", () => {
       await Promise.resolve();
     }
     expect(inner.osc).to.equal(null);
-    expect(await bridge.probeListeners(s)).to.equal(null);
+    expect(await probed(bridge, s)).to.equal(null);
     // Answered once the restart is done, never while the listener is down.
     expect(restarted).to.equal(true);
     await saving;
@@ -438,12 +444,12 @@ describe("The bridge's dry run, judged on what the save changes", () => {
       expect(bridge.getStatus().listenError).to.equal(null);
       // Swapped (discovery answers on UDP at the native port).
       const swapped = { ...base, oscPort: b, nativePort: a };
-      expect(await bridge.probeListeners(swapped), `swap, ${bindAddress}`).to.equal(null);
+      expect(await probed(bridge, swapped), `swap, ${bindAddress}`).to.equal(null);
       await bridge.configure(swapped);
       expect(bridge.getStatus().listenError, `swap, ${bindAddress}`).to.equal(null);
       // Discovery off, the OSC listener moved onto its port.
       const taken = { ...swapped, discovery: false, oscPort: a };
-      expect(await bridge.probeListeners(taken), `discovery's port, ${bindAddress}`).to.equal(null);
+      expect(await probed(bridge, taken), `discovery's port, ${bindAddress}`).to.equal(null);
       await bridge.configure(taken);
       expect(bridge.getStatus().listenError, `discovery's port, ${bindAddress}`).to.equal(null);
       expect(bridge.getStatus().osc?.enabled).to.equal(true);
@@ -454,7 +460,7 @@ describe("The bridge's dry run, judged on what the save changes", () => {
     const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: await freePort("udp"), discovery: true, consoleDiscoveryPort: 8959 });
     await bridge.configure(base);
     expect(bridge.getStatus().listenError).to.equal(null);
-    expect(await bridge.probeListeners({ ...base, oscPort: base.nativePort })).to.match(/^bridgeOscPort: the OSC bridge would not listen: port \d+ is already in use/);
+    expect(await probed(bridge, { ...base, oscPort: base.nativePort })).to.match(/^bridgeOscPort: the OSC bridge would not listen: port \d+ is already in use/);
   });
 
   it("two quick saves after a failure restart the listener once (the error is read in the queue)", async () => {

@@ -99,7 +99,7 @@ describe("wing_set_send (real client, mock console)", () => {
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
       httpListen: null,
-      validateConfigChange: () => undefined,
+      parseConfigChange: (next: unknown) => next as WingConfig,
       sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });
@@ -334,7 +334,7 @@ describe("wing_bulk_set on a write the console rejects part-way (real client, mo
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
       httpListen: null,
-      validateConfigChange: () => undefined,
+      parseConfigChange: (next: unknown) => next as WingConfig,
       sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });

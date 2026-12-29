@@ -8,10 +8,12 @@ import dgram from "node:dgram";
 import net from "node:net";
 import { z } from "zod";
 import { EventBus } from "../../../src/core/event-bus.js";
-import { WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { defaultSyncConfig, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { statusOf } from "../../../src/plugins/wing/wing-error-status.js";
 import { WingConfigValueError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
-import { parseConfigChange, validateConfigChange, WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
+import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import { parseConfigChange, validateConfigChange, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 /** The settings a 422 names, from statusOf's `errors`. */
 function refusedFields(err: unknown): string[] {
@@ -237,6 +239,61 @@ describe("Config refusals", () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       expect(said).to.equal(`Meters are not received: this server cannot listen on UDP port ${udpPort} (Meter UDP port): another program, or another listener of this server, already uses it. Pick another meter UDP port in the Config tab.`);
+    });
+  });
+});
+
+// Review of 77e3487: the Bridge and Sync routes turned the schema's refusal into a message alone, so a
+// client had to cut it up to know which setting to mark; the bridge's dry run stopped at the first.
+describe("errors[] on the Bridge and Sync paths' refusals", () => {
+  const base = (): WingConfig => WingConfigSchema.parse({ host: "127.0.0.1", oscPort: 8941, discoveryPort: 8940, meterUdpPort: 8943, bridgeOsc: true, warmCacheOnConnect: false });
+  async function withCtx(run: (ctx: WingPluginContext) => Promise<void>): Promise<void> {
+    let config: unknown = base();
+    const plugin = new WingPlugin({ get: () => config, set: async (c: unknown) => void (config = c) }, new EventBus());
+    const original = console.error;
+    console.error = () => {};
+    try {
+      await plugin.start();
+      await run((plugin as unknown as { buildContext(): WingPluginContext }).buildContext());
+    } finally {
+      await plugin.stop();
+      console.error = original;
+    }
+  }
+  const refusal = (run: () => Promise<unknown>): Promise<unknown> => run().then(() => null, (err: unknown) => err);
+
+  it("a bridge dry run and the save list the same settings, the ones beyond the schema included", async () => {
+    await withCtx(async (ctx) => {
+      // The native port on the console's own (the schema), the OSC port on the meter's (beyond it).
+      const change = { enabled: true, native: true, discovery: true, nativePort: 8941, oscPort: 8943 };
+      for (const dryRun of [true, false]) {
+        const err = await refusal(() => configureBridge(ctx, { ...change, dryRun }));
+        expect(statusOf(err).status, `dryRun ${dryRun}`).to.equal(422);
+        expect(refusedFields(err), `dryRun ${dryRun}`).to.deep.equal(["bridgeNativePort", "bridgeOscPort"]);
+      }
+    });
+  });
+
+  it("a port taken by another program, found by the dry run", async () => {
+    const held = dgram.createSocket("udp4");
+    await new Promise<void>((resolve) => held.bind(0, () => resolve()));
+    try {
+      await withCtx(async (ctx) => {
+        const err = await refusal(() => configureBridge(ctx, { enabled: true, oscPort: held.address().port, dryRun: true }));
+        expect(refusedFields(err)).to.deep.equal(["bridgeOscPort"]);
+        expect((err as Error).message).to.match(/^bridgeOscPort: the OSC bridge would not listen/);
+      });
+    } finally {
+      await new Promise<void>((resolve) => held.close(() => resolve()));
+    }
+  });
+
+  it("the sync settings: the schema's, and a malformed host by its field", async () => {
+    await withCtx(async (ctx) => {
+      expect(refusedFields(thrown(() => validateSyncConfig(ctx, { ...defaultSyncConfig(), peerOscPort: 0 })))).to.deep.equal(["peerOscPort"]);
+      const err = thrown(() => validateSyncConfig(ctx, { ...defaultSyncConfig(), peerHost: "a..b" }));
+      expect(refusedFields(err)).to.deep.equal(["peerHost"]);
+      expect((err as Error).message).to.match(/^peerHost: peerHost "a..b" is not a valid hostname/);
     });
   });
 });

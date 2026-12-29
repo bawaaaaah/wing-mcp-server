@@ -651,7 +651,7 @@ function createFakeContext(presetDir: string): {
     oscMirror,
     bridge: new WingBridge(new WingStateCache()),
     httpListen: null,
-    validateConfigChange: () => undefined,
+    parseConfigChange: (next: unknown) => next as WingConfig,
     sync: new WingSyncEngine(),
     journal: new WingWriteJournal(),
     updateConfig: async (patch) => {

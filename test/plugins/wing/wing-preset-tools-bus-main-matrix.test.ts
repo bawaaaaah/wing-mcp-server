@@ -244,7 +244,7 @@ function createFakeContext(
     oscMirror: new WingOscMirror(),
     bridge: new WingBridge(new WingStateCache()),
     httpListen: null,
-    validateConfigChange: () => undefined,
+    parseConfigChange: (next: unknown) => next as ReturnType<WingPluginContext["parseConfigChange"]>,
     sync: new WingSyncEngine(),
   };
   return { ctx, handle };

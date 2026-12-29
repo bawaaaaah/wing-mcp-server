@@ -311,7 +311,7 @@ describe("verified writes and undo (real client, mock console)", () => {
       oscMirror: new WingOscMirror(),
       bridge: new WingBridge(new WingStateCache()),
       httpListen: null,
-      validateConfigChange: () => undefined,
+      parseConfigChange: (next: unknown) => next as WingConfig,
       sync: new WingSyncEngine(),
     };
     server = new McpServer({ name: "t", version: "0" });
