@@ -4,6 +4,7 @@
 // detail, for one): test/web/bridge-contract.types.ts checks the server's fits here.
 
 import type { ConsoleId } from "./console-id.js";
+import type { RouteRefusal } from "./route-refusal.js";
 
 export type BridgeSafeKind = "ch" | "aux" | "bus" | "main" | "mtx" | "dca";
 export type BridgeSafes = Record<BridgeSafeKind, number[]>;
@@ -23,6 +24,8 @@ export interface BridgeClient {
   /** The console serving it; null while it is being identified or refused (`routeError` says why). */
   console?: BridgeConsole | null;
   routeError?: string | null;
+  /** `routeError` as a code, for the page to say in its own words; absent from an older server. */
+  routeRefusal?: RouteRefusal | null;
   /** MAC (ARP), model (WING-Q's user agent) and the matched profile id; profile undefined while identifying. */
   identity: { mac: string | null; model: string | null; profile?: string | null };
 }

@@ -5,7 +5,9 @@
 // `routed` decision whose policy is `global` or `profile` lets a write through, and a value of no
 // known kind at run time (a cast, a test double, plain JS) is refused, never served.
 
+import type { RouteRefusal } from "#shared/route-refusal.js";
 import { CONSOLE_IDS, unconfiguredConsoleRefusal, type ConsoleId } from "./wing-config.js";
+import { errorMessage } from "./wing-errors.js";
 
 /** Which safes judge a routed client's writes. */
 export type RoutePolicy =
@@ -20,8 +22,8 @@ export type RoutePolicy =
 export type TransportRoute =
   /** Held while it is being identified: nothing of it goes upstream, its writes are refused. */
   | { readonly kind: "identifying" }
-  /** No console may serve it; `reason` is shown to the operator. */
-  | { readonly kind: "refused"; readonly reason: string }
+  /** No console may serve it; `reason` is shown to the operator, `refusal` says it by a code. */
+  | { readonly kind: "refused"; readonly reason: string; readonly refusal: RouteRefusal }
   | { readonly kind: "routed"; readonly console: ConsoleId };
 
 /** The bridge's full decision: a TransportRoute whose routed case also says which policy judges writes. */
@@ -33,8 +35,18 @@ export const ROUTE_IDENTIFYING: { readonly kind: "identifying" } = Object.freeze
 export const POLICY_PENDING: RoutePolicy = Object.freeze({ kind: "pending" });
 export const POLICY_GLOBAL: RoutePolicy = Object.freeze({ kind: "global" });
 
-export function refusedRoute(reason: string): { readonly kind: "refused"; readonly reason: string } {
-  return { kind: "refused", reason };
+export function refusedRoute(refusal: RouteRefusal, reason: string): Extract<TransportRoute, { kind: "refused" }> {
+  return { kind: "refused", reason, refusal };
+}
+
+/** `route`, of no known kind, refused (see invalidRouteRefusal). */
+export function invalidRoute(route: unknown): Extract<TransportRoute, { kind: "refused" }> {
+  return refusedRoute({ code: "route_invalid" }, invalidRouteRefusal(route));
+}
+
+/** A lookup that threw refuses the client: `err` is why. */
+export function failedRouteLookup(err: unknown): Extract<TransportRoute, { kind: "refused" }> {
+  return refusedRoute({ code: "route_lookup_failed" }, `route lookup failed: ${errorMessage(err)}`);
 }
 
 /** A transport's route to `consoleId`. */
@@ -62,7 +74,7 @@ export function providedRoute(route: TransportRoute | null | undefined): Transpo
  * nothing for it is no reason to keep serving it.
  */
 export function providedRouteForBound(route: TransportRoute | null | undefined): TransportRoute {
-  return route ?? refusedRoute(invalidRouteRefusal(route));
+  return route ?? invalidRoute(route);
 }
 
 /** Why a route of no known kind is refused (the default branch of a transport's switch). */
@@ -107,9 +119,9 @@ export function requireConfigured(route: TransportRoute, configured: (consoleId:
   }
   const consoleId: unknown = route.console;
   if (!isConsoleId(consoleId)) {
-    return refusedRoute(typeof consoleId === "string" ? unconfiguredConsoleRefusal(consoleId.slice(0, 40) as ConsoleId) : invalidRouteRefusal(route));
+    return typeof consoleId === "string" ? refusedRoute({ code: "route_invalid" }, unconfiguredConsoleRefusal(consoleId.slice(0, 40) as ConsoleId)) : invalidRoute(route);
   }
-  return configured(consoleId) ? route : refusedRoute(unconfiguredConsoleRefusal(consoleId));
+  return configured(consoleId) ? route : refusedRoute({ code: "console_unset", console: consoleId }, unconfiguredConsoleRefusal(consoleId));
 }
 
 /**

@@ -1,6 +1,7 @@
 import dgram from "node:dgram";
 import { TimerSet } from "../../core/timer-set.js";
 import type { AddressInfo } from "node:net";
+import type { RouteRefusal } from "#shared/route-refusal.js";
 import osc from "osc";
 import type { OscArgument } from "osc";
 import { normalizeBridgePath, type ClientPolicy } from "./wing-bridge-safes.js";
@@ -17,8 +18,11 @@ import { WING_DYNAMICS_MODELS } from "./wing-plugin-catalog.js";
 import { INSERT_FX_OPTIONS, POST_INSERT_MODES } from "./wing-insert.js";
 import { GEDI_PERMUTATIONS } from "./wing-proc-order.js";
 import type { ConsoleId } from "./wing-config.js";
-import { invalidRouteRefusal, providedRoute, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
+import { failedRouteLookup, invalidRoute, providedRoute, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
+
+/** A route that serves its client from no console. */
+type RefusedRoute = Extract<TransportRoute, { kind: "refused" }>;
 
 export type BridgeSubscriptionMode = "/*s" | "/*S";
 
@@ -36,6 +40,8 @@ export interface BridgeOscClientInfo {
   console: OscConsoleId | null;
   /** Why it is refused everything (its console is not configured, ...); null when it is not. */
   routeError: string | null;
+  /** `routeError` as a code; null with it. */
+  routeRefusal: RouteRefusal | null;
 }
 
 export interface BridgeBlockedWrite {
@@ -1131,6 +1137,7 @@ export class WingBridgeOsc {
       subscription: client.subscription && client.subscriptionExpiresAt > now ? client.subscription : null,
       console: client.console,
       routeError: client.routeError,
+      routeRefusal: client.routeRefusal,
     }));
   }
 
@@ -1262,20 +1269,20 @@ export class WingBridgeOsc {
   }
 
   /** Where `asked` sends an app, or why nowhere (a console with no endpoint refuses). */
-  private decide(asked: TransportRoute): { next: OscConsoleId | null; refusal: string | null } {
+  private decide(asked: TransportRoute): { next: OscConsoleId | null; refused: RefusedRoute | null } {
     // Only A and B have an endpoint slot (requireConfigured asks about nothing else).
     const route = requireConfigured(asked, (consoleId) => Object.hasOwn(this.endpoints, consoleId) && this.endpoints[consoleId] !== null);
     switch (route.kind) {
       case "identifying":
-        return { next: null, refusal: null };
+        return { next: null, refused: null };
       case "refused":
-        return { next: null, refusal: route.reason };
+        return { next: null, refused: route };
       case "routed":
-        return { next: route.console, refusal: null };
+        return { next: route.console, refused: null };
       default:
         // A route of no known kind (a cast, plain JS): refused, never thrown from the socket handler.
         exhaustive(route);
-        return { next: null, refusal: invalidRouteRefusal(route) };
+        return { next: null, refused: invalidRoute(route) };
     }
   }
 
@@ -1295,17 +1302,17 @@ export class WingBridgeOsc {
       }
       asked = providedRoute(provided);
     } catch (err) {
-      asked = refusedRoute(`route lookup failed: ${errorMessage(err)}`);
+      asked = failedRouteLookup(err);
     }
     let next: OscConsoleId | null;
-    let refusal: string | null;
+    let refused: RefusedRoute | null;
     try {
-      ({ next, refusal } = this.decide(asked));
+      ({ next, refused } = this.decide(asked));
     } catch (err) {
       // A route that cannot even be read (a `kind` getter that throws): refused, never thrown from
       // the socket handler.
       next = null;
-      refusal = `route could not be read: ${errorMessage(err)}`;
+      refused = refusedRoute({ code: "route_invalid" }, `route could not be read: ${errorMessage(err)}`);
     }
     if (next !== client.console) {
       // Re-pointed, refused, or being identified (again): no console's pushes, replies or snap-back
@@ -1314,9 +1321,10 @@ export class WingBridgeOsc {
       client.snapBacks.clear();
       client.console = next;
     }
-    client.routeError = refusal;
-    if (refusal !== null) {
-      this.lastError = `${client.address}:${client.port}: ${refusal}`;
+    client.routeError = refused?.reason ?? null;
+    client.routeRefusal = refused?.refusal ?? null;
+    if (refused !== null) {
+      this.lastError = `${client.address}:${client.port}: ${refused.reason}`;
     }
     return next;
   }
@@ -1477,6 +1485,7 @@ export class WingBridgeOsc {
         answeredAt: 0,
         console: null,
         routeError: null,
+        routeRefusal: null,
       };
       this.clients.set(key, client);
     }

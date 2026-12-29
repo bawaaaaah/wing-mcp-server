@@ -41,7 +41,7 @@ import type { ClientPolicy } from "./wing-bridge-safes.js";
 import { plainIpv4 } from "./wing-bridge-discovery.js";
 import { clock, crowdVictim, truncateUserAgent } from "./wing-bridge-identity.js";
 import type { ConsoleId } from "./wing-config.js";
-import { invalidRouteRefusal, providedRoute, providedRouteForBound, refusedRoute, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
+import { failedRouteLookup, invalidRouteRefusal, providedRoute, providedRouteForBound, requireConfigured, routedTo, type TransportRoute } from "./wing-bridge-route.js";
 import { errorMessage, exhaustive } from "./wing-errors.js";
 import { consoleAddress, consoleLabel } from "./wing-console-address.js";
 
@@ -1598,7 +1598,7 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     try {
       route = safety.routeFor ? (bound ? providedRouteForBound : providedRoute)(safety.routeFor(session.client)) : routedTo("A");
     } catch (err) {
-      return refusedRoute(`route lookup failed: ${errorMessage(err)}`);
+      return failedRouteLookup(err);
     }
     // Only A and B have a lane (requireConfigured asks about nothing else).
     return requireConfigured(route, (consoleId) => Object.hasOwn(this.lanes, consoleId) && this.lanes[consoleId].endpointKey() !== null);

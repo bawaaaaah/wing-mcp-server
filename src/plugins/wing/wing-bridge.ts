@@ -14,13 +14,14 @@ import {
   POLICY_PENDING,
   ROUTE_IDENTIFYING,
   assertNever,
-  invalidRouteRefusal,
+  invalidRoute,
   isConsoleId,
   refusedRoute,
   requireConfigured,
   routedTo,
   type RouteDecision,
   type RoutePolicy,
+  type TransportRoute,
 } from "./wing-bridge-route.js";
 import type { WingDiscoveryResult } from "./wing-discovery.js";
 import { WingMeterClient } from "./wing-meter-client.js";
@@ -801,11 +802,13 @@ export class WingBridge {
       }
       if (identity === null) {
         return refusedRoute(
+          { code: "mac_not_looked_up" },
           "MAC address not looked up yet (too many ARP lookups waiting: a crowd of new addresses) while a profile keyed on MAC decides its console: " +
             "refused rather than served by the default console",
         );
       }
       return refusedRoute(
+        { code: "mac_unknown" },
         "MAC address unknown (not in this server's ARP table: another subnet, NAT or no arp tool) while a profile keyed on MAC decides its console: " +
           "refused rather than served by the default console",
       );
@@ -1167,7 +1170,7 @@ export class WingBridge {
     const clients: BridgeStatus["clients"] = [
       ...(this.osc?.getClients() ?? []).map((client) => ({ ...client, transport: "osc" as const, identity: this.identityStatus(client) })),
       ...(nativeStatus?.sessions ?? []).map((session) => {
-        const blocked = session.console === null ? this.nativeRouteError(session) : null;
+        const refused = session.console === null ? this.nativeRefusal(session) : null;
         return {
           address: session.address.replace(/:\d+$/, ""),
           port: Number(session.address.split(":").pop()),
@@ -1178,7 +1181,8 @@ export class WingBridge {
           writesBlocked: session.writesBlocked,
           subscription: null,
           console: session.console,
-          routeError: blocked,
+          routeError: refused?.reason ?? null,
+          routeRefusal: refused?.refusal ?? null,
           transport: "native" as const,
           identity: this.identityStatus({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined }),
         };
@@ -1226,7 +1230,7 @@ export class WingBridge {
   }
 
   /** Why a native tablet not tied to a console is held: being identified, or its console is not configured. */
-  private nativeRouteError(session: { address: string; userAgent: string | null }): string | null {
+  private nativeRefusal(session: { address: string; userAgent: string | null }): Extract<TransportRoute, { kind: "refused" }> | null {
     const decided = this.decideRoute({ address: session.address.replace(/:\d+$/, ""), userAgent: session.userAgent ?? undefined });
     // The transports' rule, from this side: a console with no endpoint refuses (A always has one here,
     // B once it has an address; requireConfigured refuses any other id before asking).
@@ -1236,10 +1240,10 @@ export class WingBridge {
       case "routed":
         return null;
       case "refused":
-        return route.reason;
+        return route;
       default:
         exhaustive(route);
-        return invalidRouteRefusal(route);
+        return invalidRoute(route);
     }
   }
 

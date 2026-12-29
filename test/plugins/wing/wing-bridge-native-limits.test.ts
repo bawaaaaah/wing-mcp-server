@@ -559,7 +559,7 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
     }
 
     for (const [what, route] of [
-      ["refused", () => refusedRoute("not for this bridge")],
+      ["refused", () => refusedRoute({ code: "mac_unknown" }, "not for this bridge")],
       ["never identified", () => ROUTE_IDENTIFYING],
     ] as const) {
       it(`a full house: a newcomer that is then ${what} costs no tablet its slot`, async () => {

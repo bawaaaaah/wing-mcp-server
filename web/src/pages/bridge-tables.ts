@@ -2,6 +2,7 @@
 // import of the API's transport, so unit tests (and the server's typecheck) load it alone; the shapes
 // are the parts of BridgeStatus (api/queries.ts) it reads.
 
+import type { RouteRefusal } from "../../../shared/route-refusal.js";
 import { ApiError, partText, refusalParts, withoutKey, type RefusalPart } from "../api/api-error.js";
 
 export type Table = "A" | "B";
@@ -355,30 +356,33 @@ export function routingProblemText(p: RoutingProblem): string {
 }
 
 /**
- * /no .*host/i without its backtracking (quadratic over a long run of "no "): a "no " before a later
- * "host". `text` has its whitespace collapsed (no line break for `.` to stop at).
+ * Why a device is refused, in a few words: by the refusal's code where the page has better words than
+ * the server's ("routed to console B, which is not configured (no sync peer host)"), else `raw`, its
+ * prefix dropped and cut to fit.
  */
-function saysNoHost(text: string): boolean {
-  const lower = text.toLowerCase();
-  const no = lower.indexOf("no ");
-  return no !== -1 && lower.lastIndexOf("host") >= no + 3;
+export function shortRouteError(raw: string, refusal?: RouteRefusal | null): string {
+  switch (refusal?.code) {
+    case "mac_unknown":
+      return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
+    case "console_unset":
+      return `Refused: Console ${refusal.console} has no address`;
+    case "mac_not_looked_up":
+    case "route_lookup_failed":
+    case "route_invalid":
+    case undefined:
+      return `Refused: ${shortReason(raw)}`;
+  }
 }
 
-/** The raw refusal ("routed to console B, which is not configured (no sync peer host)") in a few words. */
-export function shortRouteError(raw: string): string {
+/**
+ * "routed to console B, handshake failed" as "handshake failed": the prefix dropped only when what is left
+ * stands alone (not empty, not a clause that continues it: "which did not answer", "and ...").
+ */
+function shortReason(raw: string): string {
   const error = raw.replace(/\s+/g, " ").trim();
-  const id = /console ([AB])\b/i.exec(error)?.[1]?.toUpperCase();
-  if (/MAC address unknown/i.test(error)) {
-    return "Refused: MAC unknown here, and a MAC-keyed profile decides its console. Key that profile on IP.";
-  }
-  if (/not configured/i.test(error) || saysNoHost(error)) {
-    return `Refused: Console ${id ?? "B"} has no address`;
-  }
-  // "routed to console B, handshake failed": drop the prefix only when what is left stands alone (not empty,
-  // not a clause that continues the prefix: "which did not answer", "and ...").
   const rest = error.replace(/^routed to console [AB]\b[,:;]? ?/i, "");
   const text = normalizeConsoleNames(rest === "" || /^(?:which|whose|that|and|but)\b/i.test(rest) ? error : rest);
-  return `Refused: ${text.length > 80 ? `${text.slice(0, 79)}…` : text}`;
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
 /** Connected apps, as the status lists them, that a routing change would move. */

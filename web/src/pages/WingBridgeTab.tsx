@@ -1161,7 +1161,7 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
                     {refused && client.routeError && (
                       <tr className="client-row__reason">
                         <td colSpan={8} className="error" title={client.routeError}>
-                          {shortRouteError(client.routeError)}
+                          {shortRouteError(client.routeError, client.routeRefusal)}
                         </td>
                       </tr>
                     )}

@@ -3,6 +3,7 @@
 // says, which policy judges its writes, and what the status shows of it. Plus the transports'
 // refusals: a route refused by the bridge and a route to a console that is not configured.
 
+import type { RouteRefusal } from "../../../shared/route-refusal.js";
 import { expect } from "chai";
 import dgram from "node:dgram";
 import osc from "osc";
@@ -139,6 +140,7 @@ describe("Bridge route decision (characterization)", () => {
       subscription: null,
       console: null,
       routeError: null,
+      routeRefusal: null,
     };
     const session = { id: 1, address: `${CLIENT.address}:5000`, transport: "tcp", userAgent: null, since: 0, requests: 0, writesForwarded: 0, writesBlocked: 0, metering: false, console: null };
     const noop = () => undefined;
@@ -165,6 +167,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: oscStatus?.identity?.profile,
       nativeProfile: nativeStatus?.identity?.profile,
       nativeRouteError: nativeStatus?.routeError,
+      nativeRouteRefusal: nativeStatus?.routeRefusal,
     };
   }
 
@@ -179,6 +182,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: null,
       nativeProfile: null,
       nativeRouteError: null,
+      nativeRouteRefusal: null,
     });
   });
 
@@ -193,6 +197,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: null,
       nativeProfile: null,
       nativeRouteError: null,
+      nativeRouteRefusal: null,
     });
   });
 
@@ -202,6 +207,7 @@ describe("Bridge route decision (characterization)", () => {
     const seen = observe();
     expect(seen.route).to.deep.equal(routedTo("B", POLICY_GLOBAL));
     expect(seen.nativeRouteError).to.equal(B_NOT_CONFIGURED);
+    expect(seen.nativeRouteRefusal).to.deep.equal({ code: "console_unset", console: "B" });
   });
 
   it("S2: everything on one console, identity pending: routed, no policy, profile unknown", async () => {
@@ -216,6 +222,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: undefined,
       nativeProfile: undefined,
       nativeRouteError: null,
+      nativeRouteRefusal: null,
     });
   });
 
@@ -230,6 +237,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: undefined,
       nativeProfile: undefined,
       nativeRouteError: null,
+      nativeRouteRefusal: null,
     });
   });
 
@@ -246,6 +254,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: undefined,
       nativeProfile: undefined,
       nativeRouteError: null,
+      nativeRouteRefusal: null,
     });
   });
 
@@ -258,13 +267,14 @@ describe("Bridge route decision (characterization)", () => {
     Date.now = () => t0 + 6000;
     performance.now = () => realPerf() + 6000;
     expect(observe()).to.deep.equal({
-      route: refusedRoute(MAC_UNKNOWN),
+      route: refusedRoute({ code: "mac_unknown" }, MAC_UNKNOWN),
       policy: "none",
       policyOnA: "none",
       policyOnB: "none",
       oscProfile: null,
       nativeProfile: null,
       nativeRouteError: MAC_UNKNOWN,
+      nativeRouteRefusal: { code: "mac_unknown" },
     });
   });
 
@@ -277,7 +287,7 @@ describe("Bridge route decision (characterization)", () => {
     Date.now = () => t0 - 3_600_000;
     expect(observe().route).to.deep.equal(ROUTE_IDENTIFYING);
     performance.now = () => realPerf() + 6000;
-    expect(observe().route).to.deep.equal(refusedRoute(MAC_UNKNOWN));
+    expect(observe().route).to.deep.equal(refusedRoute({ code: "mac_unknown" }, MAC_UNKNOWN));
   });
 
   it("S5: a wall clock run ahead of the monotonic one (a suspend) ends the hold as far: refused", async () => {
@@ -287,7 +297,7 @@ describe("Bridge route decision (characterization)", () => {
     await sleep(5);
     const t0 = realNow();
     Date.now = () => t0 + 6000;
-    expect(observe().route).to.deep.equal(refusedRoute(MAC_UNKNOWN));
+    expect(observe().route).to.deep.equal(refusedRoute({ code: "mac_unknown" }, MAC_UNKNOWN));
   });
 
   it("S6: a profile matches: its console and its policy, none on the other console", async () => {
@@ -304,6 +314,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: "mon",
       nativeProfile: "mon",
       nativeRouteError: null,
+      nativeRouteRefusal: null,
     });
   });
 
@@ -313,6 +324,7 @@ describe("Bridge route decision (characterization)", () => {
     const seen = observe();
     expect(seen.route).to.deep.equal(routedTo("B", { kind: "profile", id: "mon" }));
     expect(seen.nativeRouteError).to.equal(B_NOT_CONFIGURED);
+    expect(seen.nativeRouteRefusal).to.deep.equal({ code: "console_unset", console: "B" });
   });
 
   it("S6: a profile whose policy is not built (yet): no policy, never the console's global safes", async () => {
@@ -368,6 +380,7 @@ describe("Bridge route decision (characterization)", () => {
       Object.assign(bridge, { decideRoute: () => routedTo(consoleId as BridgeConsole, POLICY_GLOBAL) });
       const native = bridge.getStatus().clients.find((c) => c.transport === "native");
       expect(native?.routeError, consoleId).to.equal(`routed to console ${consoleId}, which is not configured`);
+      expect(native?.routeRefusal, consoleId).to.deep.equal({ code: "route_invalid" });
     }
   });
 
@@ -412,6 +425,7 @@ describe("Bridge route decision (characterization)", () => {
       oscProfile: null,
       nativeProfile: null,
       nativeRouteError: null,
+      nativeRouteRefusal: null,
     });
   });
 });
@@ -433,7 +447,7 @@ describe("Transport refusals (characterization)", () => {
     }
     const msg = (address: string, args: OscArgument[] = []) => Buffer.from(osc.writeMessage({ address, args }, { metadata: true }));
 
-    async function refusedApp(route: TransportRoute, expected: string): Promise<void> {
+    async function refusedApp(route: TransportRoute, expected: string, refusal: RouteRefusal): Promise<void> {
       const A = await udp();
       const app = await udp();
       const blocked: BridgeBlockedWrite[] = [];
@@ -457,7 +471,7 @@ describe("Transport refusals (characterization)", () => {
         expect(A.got).to.deep.equal([]);
         expect(app.got).to.deep.equal([]);
         expect(blocked[0]).to.deep.include({ console: null, path: "/ch/3/fdr", reason: expected });
-        expect(bridge.getClients()[0]).to.deep.include({ console: null, routeError: expected });
+        expect(bridge.getClients()[0]).to.deep.include({ console: null, routeError: expected, routeRefusal: refusal });
         expect(bridge.getStats()).to.deep.include({ lastError: `127.0.0.1:${app.port}: ${expected}`, upstreamSockets: 0 });
       } finally {
         await bridge.close();
@@ -468,11 +482,11 @@ describe("Transport refusals (characterization)", () => {
     }
 
     it("refuses an app the bridge refuses, with the bridge's reason, and reaches no console", async () => {
-      await refusedApp(refusedRoute("refused for a test"), "refused for a test");
+      await refusedApp(refusedRoute({ code: "mac_not_looked_up" }, "refused for a test"), "refused for a test", { code: "mac_not_looked_up" });
     });
 
     it("refuses an app routed to console B while B is not configured, with the one sentence", async () => {
-      await refusedApp(routedTo("B"), B_NOT_CONFIGURED);
+      await refusedApp(routedTo("B"), B_NOT_CONFIGURED, { code: "console_unset", console: "B" });
     });
   });
 
@@ -505,7 +519,7 @@ describe("Transport refusals (characterization)", () => {
     }
 
     it("lets go of a tablet the bridge refuses, with the bridge's reason, and opens no console", async () => {
-      await refusedTablet(refusedRoute("refused for a test"), "refused for a test");
+      await refusedTablet(refusedRoute({ code: "mac_unknown" }, "refused for a test"), "refused for a test");
     });
 
     it("lets go of a tablet routed to console B while B is not configured, with the one sentence", async () => {
@@ -529,12 +543,12 @@ describe("Route contract (fail closed)", () => {
       return true;
     };
     for (const consoleId of ["C", "constructor", "__proto__", "toString", "hasOwnProperty", ""]) {
-      expect(requireConfigured(routedTo(consoleId as BridgeConsole), yes), consoleId).to.deep.equal(refusedRoute(`routed to console ${consoleId}, which is not configured`));
+      expect(requireConfigured(routedTo(consoleId as BridgeConsole), yes), consoleId).to.deep.equal(refusedRoute({ code: "route_invalid" }, `routed to console ${consoleId}, which is not configured`));
     }
-    expect(requireConfigured({ kind: "routed", console: 7 } as unknown as TransportRoute, yes)).to.deep.equal(refusedRoute(invalidRouteRefusal({ kind: "routed", console: 7 })));
+    expect(requireConfigured({ kind: "routed", console: 7 } as unknown as TransportRoute, yes)).to.deep.equal(refusedRoute({ code: "route_invalid" }, invalidRouteRefusal({ kind: "routed", console: 7 })));
     expect(asked).to.deep.equal([]);
     expect(requireConfigured(routedTo("A"), yes)).to.deep.equal(routedTo("A"));
-    expect(requireConfigured(routedTo("B"), () => false)).to.deep.equal(refusedRoute(B_NOT_CONFIGURED));
+    expect(requireConfigured(routedTo("B"), () => false)).to.deep.equal(refusedRoute({ code: "console_unset", console: "B" }, B_NOT_CONFIGURED));
     expect(asked).to.deep.equal(["A"]);
   });
 
@@ -632,7 +646,7 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
         const clients = bridge.getClients();
         expect(clients).to.have.length(2);
         for (const client of clients) {
-          expect(client).to.deep.include({ console: null, routeError: "route lookup failed: lookup broke" });
+          expect(client).to.deep.include({ console: null, routeError: "route lookup failed: lookup broke", routeRefusal: { code: "route_lookup_failed" } });
         }
         expect(bridge.getStats()).to.deep.include({ upstreamSockets: 0 });
         for (const app of apps) {
@@ -688,7 +702,7 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
       it(`routeFor returning ${label}: held as identifying, nothing reaches console A or B, and the lookup is shown`, async () => {
         const seen = await run(value);
         expect(seen.blocked).to.deep.include({ console: null, path: "/ch/3/fdr", reason: "identifying the device" });
-        expect(seen.client).to.deep.include({ console: null, routeError: null });
+        expect(seen.client).to.deep.include({ console: null, routeError: null, routeRefusal: null });
         expect(seen.lastError).to.match(new RegExp(`: no route given \\(${label}\\): held as identifying$`));
       });
     }
@@ -698,7 +712,7 @@ describe("Malformed routes from a provided routeFor (fail closed)", () => {
         const seen = await run(value);
         expect(seen.blocked).to.deep.include({ console: null, path: "/ch/3/fdr" });
         expect(seen.blocked?.reason).to.match(expected);
-        expect(seen.client).to.deep.include({ console: null, routeError: seen.blocked?.reason });
+        expect(seen.client).to.deep.include({ console: null, routeError: seen.blocked?.reason, routeRefusal: { code: "route_invalid" } });
         expect(seen.lastError).to.match(new RegExp(`: ${seen.blocked?.reason.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
       });
     }

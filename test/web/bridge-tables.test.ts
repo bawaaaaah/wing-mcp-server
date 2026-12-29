@@ -156,7 +156,15 @@ describe("bridge tables (two consoles)", () => {
   });
 
   it("shortens a refusal and counts the apps a routing change moves", () => {
-    expect(shortRouteError("routed to console B, which is not configured (no sync peer host)")).to.equal("Refused: Console B has no address");
+    // By the refusal's code, whatever the server's words.
+    expect(shortRouteError("in other words", { code: "console_unset", console: "B" })).to.equal("Refused: Console B has no address");
+    expect(shortRouteError("in other words", { code: "console_unset", console: "A" })).to.equal("Refused: Console A has no address");
+    expect(shortRouteError("in other words", { code: "mac_unknown" })).to.match(/^Refused: MAC unknown here.*Key that profile on IP\.$/);
+    // The server's own words for the rest, and with no code (an older server).
+    for (const code of ["mac_not_looked_up", "route_lookup_failed", "route_invalid"] as const) {
+      expect(shortRouteError("route lookup failed: lookup broke", { code }), code).to.equal("Refused: route lookup failed: lookup broke");
+    }
+    expect(shortRouteError("routed to console B, which is not configured", null)).to.equal("Refused: routed to Console B, which is not configured");
     // The prefix goes only when the rest stands alone: never "Refused: which did not answer".
     expect(shortRouteError("routed to console B, which did not answer")).to.equal("Refused: routed to Console B, which did not answer");
     expect(shortRouteError("routed to console B: socket closed")).to.equal("Refused: socket closed");
@@ -172,7 +180,6 @@ describe("bridge tables (two consoles)", () => {
     cleanDetail("a" + " ".repeat(200000) + "(b");
     expect(Date.now() - t0).to.be.below(500);
     expect(shortRouteError("routed to console A, handshake failed")).to.equal("Refused: handshake failed");
-    expect(shortRouteError("routed to console B: MAC address unknown (no ARP entry)")).to.match(/^Refused: MAC unknown here.*Key that profile on IP\.$/);
     const longDetail = routingProblemText({ console: "B", kind: "unreachable", profiles: ["A1", "A2", "A3", "A4", "A5"], isDefault: false, detail: "x".repeat(120) });
     expect(longDetail).to.not.match(/…\./);
     expect(longDetail).to.include("5 profiles (A1, A2, A3, and 2 more)");
@@ -207,9 +214,6 @@ describe("bridge tables (two consoles)", () => {
       expect(time(() => shortRouteError(text)), `shortRouteError ${text.slice(0, 12)}`).to.be.below(250);
       expect(time(() => cleanDetail(text, 300)), `cleanDetail ${text.slice(0, 12)}`).to.be.below(250);
     }
-    // The same answers as before on the short ones.
-    expect(shortRouteError("no " + "x ".repeat(10) + "host")).to.equal("Refused: Console B has no address");
-    expect(shortRouteError("routed to console A: no peer host")).to.equal("Refused: Console A has no address");
     expect(shortRouteError("host unreachable, no route")).to.equal("Refused: host unreachable, no route");
   });
 });

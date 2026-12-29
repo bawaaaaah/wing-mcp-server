@@ -54,6 +54,34 @@ describe("Bridge tab at rest", () => {
     expect(chipClass(allowed, "Ch 2")).to.equal("safe-chip safe-chip--on");
   });
 
+  it("says why a device is refused by the refusal's code, the server's words in the tooltip", async () => {
+    const html = await render(
+      serverStatus((s) => ({
+        ...s,
+        enabled: true,
+        clients: [
+          {
+            transport: "osc",
+            address: "10.0.0.9",
+            port: 9000,
+            firstSeenAt: 0,
+            lastSeenAt: 0,
+            messages: 1,
+            writesForwarded: 0,
+            writesBlocked: 0,
+            subscription: null,
+            console: null,
+            routeError: "the server's own words",
+            routeRefusal: { code: "console_unset", console: "B" },
+            identity: { mac: null, model: null, profile: null },
+          },
+        ],
+      })),
+    );
+    expect(html).to.include("Refused: Console B has no address");
+    expect(html).to.match(/title="the server(?:&#x27;|')s own words"/);
+  });
+
   it("separates the time of the last OSC answer from the unreachable state's words", async () => {
     const html = await render(
       serverStatus((s) => ({

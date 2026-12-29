@@ -1626,6 +1626,7 @@ describe("wing-bridge-identity", () => {
       const route = bridge.decideRoute(target);
       expect(route.kind).to.equal("refused");
       expect(route.kind === "refused" ? route.reason : "").to.match(/^MAC address not looked up yet .*refused rather than served by the default console$/);
+      expect(route.kind === "refused" ? route.refusal : null).to.deep.equal({ code: "mac_not_looked_up" });
     } finally {
       Date.now = realNow;
       await bridge.close();

@@ -496,7 +496,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   bridge turned on with another routing than it last ran with). A `403` without a `reasons` list (a
   token without the right, a proxy) is an error, shown as one, never a question.
 - **Status.** `wing_bridge_status`, `GET /api/plugins/wing/bridge` and the Bridge tab list each client's
-  table (and why it is refused, if it is), and per table: its address, profiles, clients, native link,
+  table (and why it is refused, if it is: `routeError` in words, `routeRefusal` as `{ code }`, `code`
+  one of `mac_unknown`, `mac_not_looked_up`, `console_unset` (with its `console`),
+  `route_lookup_failed`, `route_invalid`), and per table: its address, profiles, clients, native link,
   node map and safes state. A table's native `lastError` is the last failure of its connection and is
   cleared when it connects again, and sits at `consoles.A.native.lastError` / `consoles.B.native.lastError`;
   `consoles.<A|B>.native.notice` (`{ message, at }`, `at` in milliseconds since the epoch, null when
