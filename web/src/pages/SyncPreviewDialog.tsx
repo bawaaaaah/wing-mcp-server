@@ -7,7 +7,7 @@ import {
   type WingSyncStripReport,
 } from "../api/queries.js";
 import { failureOf } from "../api/api-error.js";
-import { differPhrase, formatDiffValue, friendlyError, humaniseSyncText, reportSummary, stripLabel } from "./sync-model.js";
+import { differPhrase, formatDiffValue, friendlyError, humaniseSyncText, NO_STRIP_TO_SYNC, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
   /** Only these strips (index on A); every synced strip when absent. */
@@ -247,7 +247,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
 
 function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; applied: boolean; summaryRef: React.Ref<HTMLParagraphElement> }): JSX.Element {
   if (report.strips.length === 0) {
-    return <p>No strip is set to sync. Add strips or turn on “Sync all channels and aux”.</p>;
+    return <p>{NO_STRIP_TO_SYNC}</p>;
   }
   return (
     <>

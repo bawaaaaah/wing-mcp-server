@@ -434,6 +434,7 @@ describe("Config tab: what the bar and the show-mode question say", () => {
       byField: { host: "Not a host name" },
       parts: [{ field: "host", label: "Console IP address", said: "Not a host name" }, { field: null, said: "something else went wrong" }],
     });
+    expect(configSaveProblems("oscPort: UDP port 1 is both the OSC port and the console's (host) or the desk's (stage).", FIELDS, label).text, "another setting named by its key").to.include("the console's (Console IP address) or the desk's (stage)");
     expect(configSaveProblems("The change could not be saved.", FIELDS, label).byField).to.deep.equal({});
   });
 

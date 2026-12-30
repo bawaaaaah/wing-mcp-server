@@ -36,6 +36,21 @@ describe("Console offline banner", () => {
     expect(bannerHeadline({ status: "DEGRADED" })).to.deep.equal({ text: "The console is answering intermittently.", aboutConsole: true });
   });
 
+  // UI review: the Meter TCP port closed read "The console is answering intermittently", OSC answering all along.
+  it("the console's meter connection down: said so, the Meter TCP port to check, no Retry, nothing of a console answering or not", async () => {
+    for (const meterStatus of ["disconnected", "reconnecting"]) {
+      const health: Health = { status: "DEGRADED", errorMessage: `Meter client is ${meterStatus}.`, detail: { meterStatus } };
+      expect(bannerHeadline(health)).to.deep.equal({ text: "Meters are off: the meter connection to the console is down.", aboutConsole: false });
+      const { ConsoleBanner } = await loadDashboard<{ ConsoleBanner: unknown }>("components/ConsoleOffline.js");
+      const m = await mountPage(ConsoleBanner, { health, address: "192.0.2.1:2223", onConfigTab: true, onRetry: () => undefined });
+      expect(m.container.textContent).to.include("The server keeps trying. If the rest of the page works, check the Meter TCP port below;").and.not.include("Meter client");
+      expect(m.container.querySelectorAll("button")).to.deep.equal([]);
+      await m.unmount();
+    }
+    const both: Health = { status: "ERROR", errorMessage: "No OSC activity", detail: { meterStatus: "disconnected" } };
+    expect(bannerHeadline(both).text).to.equal("The console is not answering.");
+  });
+
   // Review of 77e3487: a console switched off after the meter port failed read "Everything else works".
   it("a console not answering comes first, whatever the meter port", () => {
     const both: Health = { status: "ERROR", errorMessage: "No OSC activity", detail: { meterListenError: "Meters are not received: …" } };
@@ -132,10 +147,10 @@ describe("Console offline banner", () => {
   it("the Meters tab does not say 'connected' while no meters can come", async () => {
     const { WingMetersTab } = await loadDashboard<{ WingMetersTab: unknown }>("pages/WingPage.js");
     const { liveConnection } = await loadDashboard<{ liveConnection: (channel: string) => { getStatus: () => string } }>("api/liveSocket.js");
-    const pill = async (health: Health): Promise<string> => {
+    const pill = async (health: Health, frame = false): Promise<string> => {
       const connections = ["stream", "control"].map((channel) => liveConnection(channel));
       for (const connection of connections) {
-        Object.assign(connection, { getStatus: () => "open", onStatus: () => () => undefined, subscribe: () => () => undefined });
+        Object.assign(connection, { getStatus: () => "open", onStatus: () => () => undefined, subscribe: (topic: string, handlers: { onEvent: (data: object, ack: object) => void }) => (frame && topic === "wing:meters" && queueMicrotask(() => handlers.onEvent({ frames: [] }, { columns: {}, scale: 1 })), () => undefined) });
       }
       const m = await mountPage(WingMetersTab, {}, { seed: [[["plugins"], [{ id: "wing", name: "Wing", health }]]] });
       // The other reads all answered (a 404) before the page goes.
@@ -153,7 +168,11 @@ describe("Console offline banner", () => {
     };
     expect(await pill(offline)).to.equal("No meters: the console is not answering.");
     expect(await pill({ status: "DEGRADED", detail: { meterListenError: "…" } })).to.include("cannot listen on its meter port");
-    expect(await pill({ status: "HEALTHY" })).to.equal("Live stream connected");
-    expect(await pill({ status: "DEGRADED" })).to.equal("Live stream connected");
+    // UI review: green for some 20 s over "Waiting for meter data…", the health not yet saying why.
+    expect(await pill({ status: "HEALTHY" })).to.equal("Waiting for the console's meters…");
+    expect(await pill({ status: "DEGRADED", detail: { meterStatus: "disconnected" } })).to.equal("Meters are off: the meter connection to the console is down.");
+    // Meters come: said, whatever the last health read says.
+    expect(await pill({ status: "HEALTHY" }, true)).to.equal("Live stream connected");
+    expect(await pill(offline, true)).to.equal("Live stream connected");
   });
 });

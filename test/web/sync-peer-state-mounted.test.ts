@@ -36,8 +36,8 @@ describe("Sync tab (mounted): Console B's state in the connection line and the b
     page = null;
   });
 
-  async function mount(peer: Peer): Promise<Page> {
-    let current = WingSyncConfigSchema.parse({ peerHost: "10.0.0.2" });
+  async function mount(peer: Peer, enabled = false): Promise<Page> {
+    let current = WingSyncConfigSchema.parse({ peerHost: "10.0.0.2", enabled });
     const overview = await overviewOf(current, peer);
     page = await mountPage(WingSyncTab, {}, {
       seed: [[["wing-sync"], overview]],
@@ -84,6 +84,16 @@ describe("Sync tab (mounted): Console B's state in the connection line and the b
 
   it("console B silent: said once (not 'Console B is not answering: The console did not answer')", async () => {
     const p = await mount({ state: "error", lastActivityAt: null, error: "WING OSC request timed out after 1000ms", failure: { code: "osc_timeout" } });
-    expect(barText(p)).to.include("Console B did not answer: check that it is on, and its address and OSC port.").and.not.include("is not answering: The console");
+    expect(barText(p)).to.include("Console B did not answer: check that it is on, and its address and OSC port. Still trying.").and.not.include("is not answering: The console");
+  });
+
+  // UI review: "everything is in sync (0 match)" and "the consoles match" with no strip listed.
+  it("Compare with no strip listed: nothing to compare, in the bar, the card and the hint, as Sync now says it", async () => {
+    const p = await mount({ state: "connected", lastActivityAt: new Date().toISOString(), error: null }, true);
+    await p.click(p.byText("Compare").find((e) => e.tagName === "BUTTON") as FakeElement, 60);
+    expect(barText(p)).to.include("nothing to compare, no strip is set to sync");
+    const said = p.container.textContent ?? "";
+    expect(said).to.include("Nothing to compare. No strip is set to sync. Add strips or turn on");
+    expect(said).to.not.match(/everything (?:is )?in sync|consoles match/u);
   });
 });

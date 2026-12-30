@@ -32,6 +32,7 @@ import {
   type WingSubscriptionGap,
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
+import { judgedAsSavedNote, type JUDGED_HOSTS } from "#shared/field-problem.js";
 import { errorMessage, formatZodIssues, WingConfigValueError, WingPluginStoppingError, zodIssueProblem, type FieldProblem, WingQueueOverflowError, WingRequestError, WingSyncOffNotSavedError, WingValueError } from "./wing-errors.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { errnoCode, isLocalSocketError, statusOf } from "./wing-error-status.js";
@@ -697,11 +698,11 @@ const PORT_SETTINGS: ReadonlySet<string> = new Set(["oscPort", "discoveryPort", 
 
 /**
  * The hosts, whose saved value is judged (whether a console runs on this machine), and said to be when a
- * refusal rests on it: what the page calls each, and a name of no console here, to tell that it does.
+ * refusal rests on it (judgedAsSavedNote): each, and a name of no console here, to tell that it does.
  */
-const HOST_SETTINGS: Readonly<Record<string, { label: string; elsewhere: string }>> = {
-  host: { label: "the console's host", elsewhere: "console-a.invalid" },
-  "sync.peerHost": { label: "the second console's host", elsewhere: "console-b.invalid" },
+const HOST_SETTINGS: Readonly<Record<string, { setting: keyof typeof JUDGED_HOSTS; elsewhere: string }>> = {
+  host: { setting: "host", elsewhere: "console-a.invalid" },
+  "sync.peerHost": { setting: "sync.peerHost", elsewhere: "console-b.invalid" },
 };
 
 /** "sync.peerHost" as its path. */
@@ -778,10 +779,10 @@ function problemsBesideSchema(previous: WingConfig | null, config: unknown, issu
   const key = (p: FieldProblem): string => `${p.field}: ${p.message}`;
   const rests = Object.entries(HOST_SETTINGS)
     .filter(([name]) => issues.some((issue) => issue.path.join(".") === name))
-    .map(([name, { label }]) => {
+    .map(([name, { setting }]) => {
       const without = new Set(problemsWithRefusedPutBack(previous, config, issues, http, name).map(key));
       const value = settingAt(saved, settingPath(name));
-      return { on: (p: FieldProblem) => !without.has(key(p)), said: ` (Judged with ${label} as currently saved, "${String(value)}": the new one is refused.)` };
+      return { on: (p: FieldProblem) => !without.has(key(p)), said: judgedAsSavedNote(setting, String(value)) };
     });
   return problems.map((p) => ({ field: p.field, message: p.message + rests.filter((r) => r.on(p)).map((r) => r.said).join("") }));
 }

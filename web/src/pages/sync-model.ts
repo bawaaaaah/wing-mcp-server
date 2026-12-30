@@ -1,5 +1,6 @@
 import type { ConsoleFailure } from "../../../shared/console-failure.js";
 import { consoleHost, sameConsoleHost } from "../../../shared/console-host.js";
+import { withoutStaleHostNotes } from "../../../shared/field-problem.js";
 import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart } from "../api/api-error.js";
 import type {
   SyncDirection,
@@ -427,10 +428,14 @@ const RESYNC_REASON_TEXT: Record<WingSyncResyncReason, string> = {
  * The hint under "Needs resync". After a compare it says what the compare found; before one it names the
  * server's reason when it sent one, else the first time (nothing compared yet) reads differently from after an outage.
  * What to do next ("run Compare, then Sync now") only while those buttons work (`actionable`, true when
- * left out): while they are off, the bar says why, and the hint only says what happened.
+ * left out): while they are off, the bar says why, and the hint only says what happened. `noStrip`: the
+ * compare had no strip to compare, so the consoles are not said to match.
  */
-export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean; reason?: WingSyncResyncReason | null; actionable?: boolean }): string {
+export function resyncHint(opts: { compared: boolean; differs: boolean; afterOutage: boolean; reason?: WingSyncResyncReason | null; actionable?: boolean; noStrip?: boolean }): string {
   const act = opts.actionable !== false;
+  if (opts.compared && opts.noStrip === true) {
+    return "Nothing was compared: no strip is set to sync.";
+  }
   if (opts.differs) {
     return act ? "The compare found differences: use Sync now… to bring Console B back in step." : "The compare found differences.";
   }
@@ -477,7 +482,8 @@ export function peerErrorLine(peer: Pick<WingSyncStatus["peer"], "state" | "last
   }
   const named = failure && failureText(failure, "Console B");
   if (named) {
-    return named;
+    // Silent, not refused: the server goes on asking, and says so when it answers.
+    return failure.code === "osc_timeout" ? `${named} Still trying.` : named;
   }
   return error ? `Console B is not answering: ${error}` : "Console B is not answering.";
 }
@@ -634,7 +640,9 @@ export function syncSaveProblems(
     if (corrected.has(own.field)) {
       continue;
     }
-    const why = withoutKey(part.message, own.key);
+    // The note that it was judged with the saved host goes once the host refused is corrected.
+    const judged = withoutStaleHostNotes(part.message, (setting) => setting !== "sync.peerHost" || !corrected.has("host"));
+    const why = withoutKey(judged, own.key);
     const sentence = why.charAt(0).toUpperCase() + why.slice(1);
     byField[own.field] = byField[own.field] ? `${byField[own.field]} ${sentence}` : sentence;
     said.push(`${own.label}: ${sentence}`);
@@ -793,6 +801,9 @@ export function compareTotals(strips: readonly WingSyncStripStatus[]): { inSync:
   return { inSync, outOfSync, compared };
 }
 
+/** What Compare and Sync now say with no strip to work on. */
+export const NO_STRIP_TO_SYNC = "No strip is set to sync. Add strips or turn on “Sync all channels and aux”.";
+
 /** "1 value differs" / "4 values differ"; another noun for other things: "1 strip differs". */
 export function differPhrase(count: number, noun = "value"): string {
   return `${plural(count, noun)} ${count === 1 ? "differs" : "differ"}`;
@@ -800,7 +811,8 @@ export function differPhrase(count: number, noun = "value"): string {
 
 /**
  * The compare result for the action bar, shortest and most important first: what could not be read,
- * then how many values differ ("1 not read · 154 differ" / "everything in sync").
+ * then how many values differ ("1 not read · 154 differ" / "everything in sync"). In sync is only said
+ * of strips read: none compared, there is nothing to say it of.
  */
 export function compareHeadline(strips: readonly WingSyncStripStatus[]): string {
   const totals = compareTotals(strips);
@@ -809,7 +821,11 @@ export function compareHeadline(strips: readonly WingSyncStripStatus[]): string 
   if (failed > 0) {
     parts.push(`${failed} not read`);
   }
-  parts.push(totals.outOfSync === 0 ? "everything in sync" : differPhrase(totals.outOfSync));
+  if (totals.compared > 0) {
+    parts.push(totals.outOfSync === 0 ? "everything in sync" : differPhrase(totals.outOfSync));
+  } else if (failed === 0) {
+    parts.push("nothing to compare, no strip is set to sync");
+  }
   return parts.join(" · ");
 }
 

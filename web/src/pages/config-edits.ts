@@ -1,4 +1,5 @@
 import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart } from "../api/api-error.js";
+import { withoutStaleHostNotes } from "../../../shared/field-problem.js";
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
 import { sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "./show-mode-confirm.js";
 import { humaniseSyncText } from "./sync-model.js";
@@ -323,7 +324,8 @@ export function configSaveProblems(refusal: string | readonly RefusalPart[], fie
       return { field: null, said: partText(part) };
     }
     const why = withoutKey(part.message, key);
-    const said = why.charAt(0).toUpperCase() + why.slice(1);
+    // A setting the server names by its key in passing ("the meter port (meterUdpPort)"): by its label.
+    const said = (why.charAt(0).toUpperCase() + why.slice(1)).replace(/\((\w+)\)/g, (all, named: string) => (own.has(named) ? `(${labelOf(named)})` : all));
     byField[key] = byField[key] ? `${byField[key]} ${said}` : said;
     return { field: key, label: labelOf(key), said };
   });
@@ -357,7 +359,10 @@ export function configSaveFieldProblems(
   if (left.every((part) => part.message === "")) {
     return null;
   }
-  return configSaveProblems(left, fields, labelOf);
+  // "Judged with the console's host as saved: the new one is refused" goes with that refusal.
+  const hosts = new Set(left.map((part) => part.field));
+  const now = left.map((part) => ({ ...part, message: withoutStaleHostNotes(part.message, (setting) => hosts.has(setting)) }));
+  return configSaveProblems(now, fields, labelOf);
 }
 
 /**

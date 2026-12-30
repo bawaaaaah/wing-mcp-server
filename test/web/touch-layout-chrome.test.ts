@@ -59,7 +59,7 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     const why = `[...document.querySelectorAll(".config-refusals__why")].map((e) => e.getClientRects().length > 0)`;
     const p = await show(390, bar(true));
     expect(await p.evaluate(why)).to.deep.equal([false, false, false]);
-    expect(await p.evaluate<number>(`document.querySelector("p").getBoundingClientRect().height`), "two lines at most").to.be.lessThan(52);
+    expect(await p.evaluate<number>(`document.querySelector("p").getBoundingClientRect().height`), "two rows of 44 px at most").to.be.at.most(92);
     await p.close();
     const single = await show(390, bar(false));
     expect(await single.evaluate(why)).to.deep.equal([true]);
@@ -126,7 +126,7 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
          <div class="color-picker">${swatches}</div>${strip("")}${strip("mixer-strip--stage")}`,
       );
       const got = await p.evaluate<{ small: string[]; over: number; wide: number }>(`(() => {
-        const small = [...document.querySelectorAll(".link-button, .strip-menu-button, .color-picker__swatch")].map((e) => [e.className, e.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44).map(([c, r]) => c + " " + r.width + "x" + r.height);
+        const small = [...document.querySelectorAll(".link-button, .mixer-solo, .strip-menu-button, .color-picker__swatch")].map((e) => [e.className, e.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44).map(([c, r]) => c + " " + r.width + "x" + r.height);
         const over = Math.max(...[...document.querySelectorAll(".mixer-strip")].map((row) => row.querySelector(".strip-menu-button").getBoundingClientRect().right - (${width} > 1024 ? row.querySelector(".slider-control").getBoundingClientRect().left : row.getBoundingClientRect().right)));
         return { small, over, wide: document.documentElement.scrollWidth };
       })()`);

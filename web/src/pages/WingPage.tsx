@@ -431,11 +431,12 @@ function shownValue(value: unknown): string {
 
 /**
  * Why a Save was refused, in the bar: each setting named by a button that goes to it (its field is often far
- * above). Several on a phone: the names only, so the sticky bar stays low; why is said under each field.
+ * above). Several on a phone, three or more on a tablet too: the names only, so the sticky bar stays low;
+ * why is said under each field.
  */
 function ConfigRefusals({ parts, onShow }: { parts: readonly ConfigSaveProblem[]; onShow: (key: string) => void }): JSX.Element {
   return (
-    <span className={parts.length > 1 ? "config-refusals config-refusals--many" : "config-refusals"}>
+    <span className={`config-refusals${parts.length > 1 ? " config-refusals--many" : ""}${parts.length > 2 ? " config-refusals--several" : ""}`}>
       Not saved:
       {parts.map((part, i) => (
         <Fragment key={i}>
@@ -892,6 +893,8 @@ function RtaSourceSelector() {
 /** Short meter labels for strips with no name: the meter grid has room for ~7 characters. */
 const METER_TYPE_SHORT: Record<string, string> = { channel: "Ch", aux: "Aux", bus: "Bus", main: "Main", matrix: "Mtx", dca: "DCA" };
 const METER_GROUP_TITLES: Record<string, string> = { channel: "Channels", aux: "Aux", bus: "Buses", main: "Mains", matrix: "Matrices", dca: "DCAs" };
+/** No meter frame for this long (the console sends about ten a second): none are coming. */
+const METERS_SILENT_MS = 3_000;
 
 export function WingMetersTab(): JSX.Element {
   const stateQuery = useWingState();
@@ -930,6 +933,22 @@ export function WingMetersTab(): JSX.Element {
   const status = useLiveStatus("stream");
   // The stream is this server's: open with the console off too, when "connected" would be read as the console's.
   const metersOff = useMetersOffReason();
+  // Whether meters come now: a console gone silent is told by the health only after a while (15 s, then the
+  // next read of it), and one that is back as late.
+  const lastMeters = useRef(Number.NEGATIVE_INFINITY);
+  const [flowing, setFlowing] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => setFlowing(performance.now() - lastMeters.current < METERS_SILENT_MS), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const pill =
+    status !== "open"
+      ? { tone: "warn", text: "Connecting to the live stream…" }
+      : flowing
+        ? { tone: "ok", text: "Live stream connected" }
+        : metersOff !== null
+          ? { tone: "error", text: metersOff.startsWith("Meters are off") ? metersOff : `No meters: ${metersOff.charAt(0).toLowerCase()}${metersOff.slice(1)}` }
+          : { tone: "warn", text: "Waiting for the console's meters…" };
   const rta = useRta();
 
   // Readings go straight into each group's canvas store — no React render per meter frame. State
@@ -938,6 +957,8 @@ export function WingMetersTab(): JSX.Element {
   const [types, setTypes] = useState<string[]>([]);
 
   useStripMeters("all", (readings) => {
+    lastMeters.current = performance.now();
+    setFlowing(true);
     const touched = new Set<MeterGridStore>();
     let newType = false;
     for (const reading of readings) {
@@ -962,9 +983,9 @@ export function WingMetersTab(): JSX.Element {
 
   return (
     <section className="card">
-      <p className={"status-pill status-pill--" + (status !== "open" ? "warn" : metersOff !== null ? "error" : "ok")}>
+      <p className={"status-pill status-pill--" + pill.tone}>
         <span className="status-pill__dot" />
-        {status !== "open" ? "Connecting to the live stream…" : metersOff !== null ? `No meters: ${metersOff.charAt(0).toLowerCase()}${metersOff.slice(1)}` : "Live stream connected"}
+        {pill.text}
       </p>
 
       <h3>RTA</h3>

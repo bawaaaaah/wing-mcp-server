@@ -344,6 +344,9 @@ describe("Sync tab model", () => {
     expect(compareHeadline([st({ inSync: 5, outOfSync: 3 }), st({ a: 2, inSync: 1, outOfSync: 1 }), st({ a: 3, error: "x" })])).to.equal(
       "1 not read · 4 values differ",
     );
+    // UI review: "everything in sync" of no strip at all, or of strips none of which could be read.
+    expect(compareHeadline([])).to.equal("nothing to compare, no strip is set to sync");
+    expect(compareHeadline([st({ error: "x" })])).to.equal("1 not read");
   });
 
   it("counts only the selected strips that actually sync", () => {
@@ -389,6 +392,7 @@ describe("sync status additions", () => {
     expect(resyncHint({ compared: false, differs: false, afterOutage: true })).to.match(/changed while disconnected/u);
     expect(resyncHint({ compared: true, differs: true, afterOutage: false })).to.equal("The compare found differences: use Sync now… to bring Console B back in step.");
     expect(resyncHint({ compared: true, differs: false, afterOutage: true })).to.match(/consoles match/u);
+    expect(resyncHint({ compared: true, noStrip: true, differs: false, afterOutage: true })).to.equal("Nothing was compared: no strip is set to sync.");
   });
 
   it("resyncHint asks for Compare only while Compare can run: otherwise it only says what happened", () => {
