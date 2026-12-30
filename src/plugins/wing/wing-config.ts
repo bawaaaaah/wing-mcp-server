@@ -553,7 +553,7 @@ export const WingConfigSchema = z
   .superRefine((config, ctx) => {
     for (const field of CONFIG_PORT_FIELDS) {
       const value = config[field];
-      if (!Number.isInteger(value) || value < 1 || value > 65535) {
+      if (!isPort(value)) {
         ctx.addIssue({ code: "custom", path: [field], message: `${field} must be an integer between 1 and 65535 (got ${value}).` });
       }
     }
@@ -979,6 +979,10 @@ export function meterUdpPortClashes(
 ): MeterUdpPortClash[] {
   const port = config.meterUdpPort;
   const clashes: MeterUdpPortClash[] = [];
+  // Out of range, it is refused as such.
+  if (!isPort(port)) {
+    return clashes;
+  }
   const clash = (other: MeterUdpPortClash["other"], what: string): number => clashes.push({
     other,
     port,
@@ -1003,6 +1007,11 @@ export function meterUdpPortClashes(
   return clashes;
 }
 
+/** Whether `value` is a port something can listen on. */
+function isPort(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
 /**
  * Port clashes the bridge would only discover when binding, reported at save time instead. The
  * console's own ports matter only when the console runs on this machine (fake-wing in development):
@@ -1013,9 +1022,12 @@ function refineBridge(
   ctx: z.RefinementCtx,
 ): void {
   const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  // A port out of range is refused as such: nothing listens on it, so it clashes with nothing.
+  const oscPort = isPort(config.bridgeOscPort) && config.bridgeOsc ? config.bridgeOscPort : null;
+  const nativePort = isPort(config.bridgeNativePort) && config.bridgeNative ? config.bridgeNativePort : null;
   // The OSC bridge is UDP, the native one TCP: the same number is no clash, except with the native
   // bridge's WING? responder (discovery), UDP on the native port.
-  if (config.bridgeOsc && config.bridgeNative && config.bridgeDiscovery && config.bridgeOscPort === config.bridgeNativePort) {
+  if (oscPort !== null && config.bridgeDiscovery && oscPort === nativePort) {
     issue("bridgeNativePort", "With discovery on, the bridge's OSC and native ports must differ (both listen on UDP).");
   }
   const consoleIsLocal = isThisMachine(config.host);
@@ -1026,12 +1038,11 @@ function refineBridge(
   // bridgeOscPort; the native bridge TCP on bridgeNativePort, its WING? responder UDP there (native and
   // discovery both on; discovery alone listens on nothing). The console: UDP OSC and discovery, TCP native.
   const consoleUdp = new Set([config.oscPort, config.discoveryPort]);
-  const nativeTaken = (config.bridgeNative && config.meterTcpPort === config.bridgeNativePort) || (config.bridgeNative && config.bridgeDiscovery && consoleUdp.has(config.bridgeNativePort));
-  if (config.bridgeOsc && consoleUdp.has(config.bridgeOscPort)) {
-    issue("bridgeOscPort", `The console runs on this machine and already uses port ${config.bridgeOscPort}: pick another bridge OSC port (e.g. 3223).`);
+  if (oscPort !== null && consoleUdp.has(oscPort)) {
+    issue("bridgeOscPort", `The console runs on this machine and already uses port ${oscPort}: pick another bridge OSC port (e.g. 3223).`);
   }
-  if (nativeTaken) {
-    issue("bridgeNativePort", `The console runs on this machine and already uses port ${config.bridgeNativePort}: pick another bridge native port (e.g. 3222).`);
+  if (nativePort !== null && (config.meterTcpPort === nativePort || (config.bridgeDiscovery && consoleUdp.has(nativePort)))) {
+    issue("bridgeNativePort", `The console runs on this machine and already uses port ${nativePort}: pick another bridge native port (e.g. 3222).`);
   }
 }
 

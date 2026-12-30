@@ -8,7 +8,7 @@ import dgram from "node:dgram";
 import net from "node:net";
 import { z } from "zod";
 import { EventBus } from "../../../src/core/event-bus.js";
-import { defaultSyncConfig, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { defaultSyncConfig, meterUdpPortClashes, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { statusOf } from "../../../src/plugins/wing/wing-error-status.js";
 import { WingConfigValueError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
@@ -30,6 +30,16 @@ function thrown(run: () => unknown): unknown {
 }
 
 describe("Config refusals", () => {
+  // UI review: 70000 typed as a port "already uses port 70000: pick another", beside what is wrong with it.
+  it("a port out of range is refused as such only, never as one already in use", () => {
+    const over = { host: "127.0.0.1", bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, oscPort: 70000, meterTcpPort: 70000, meterUdpPort: 70000, bridgeOscPort: 70000, bridgeNativePort: 70000 };
+    const refused = WingConfigSchema.safeParse(over).error?.issues ?? [];
+    expect(refused.map(({ path: [field], message }) => [field, message])).to.have.deep.members(
+      ["oscPort", "meterTcpPort", "meterUdpPort", "bridgeOscPort", "bridgeNativePort"].map((field) => [field, `${field} must be an integer between 1 and 65535 (got 70000).`]),
+    );
+    expect(meterUdpPortClashes({ ...WingConfigSchema.parse({ host: "127.0.0.1" }), oscPort: 70000, meterUdpPort: 70000 })).to.deep.equal([]);
+  });
+
   // Console A runs on this machine (a simulator on 127.0.0.1:8941), the bridge's OSC apps on 8947.
   const stored = (): WingConfig => WingConfigSchema.parse({ host: "127.0.0.1", oscPort: 8941, discoveryPort: 8940, meterUdpPort: 8943, bridgeEnabled: true, bridgeOscPort: 8947 });
 
