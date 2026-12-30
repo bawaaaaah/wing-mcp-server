@@ -1,9 +1,10 @@
-import { useEffect, useRef, type JSX } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type MouseEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePluginConfig, usePlugins, type PluginSummary } from "../api/queries.js";
 import { useLiveStatus } from "../api/useLive.js";
 import type { LiveStatus } from "../api/liveSocket.js";
+import { formatClock } from "../pages/sync-model.js";
 import { wingTabFromAddress } from "../pages/wing-tabs.js";
 
 type WingHealth = PluginSummary["health"];
@@ -39,6 +40,28 @@ function useWingHealth() {
   const plugins = usePlugins();
   return plugins.data?.find((plugin) => plugin.id === "wing")?.health;
 }
+
+/**
+ * Why no meters can come although the live stream to this server is open (the Meters tab's pill): the
+ * console not answering, or this server unable to listen for them. Null: they can.
+ */
+export function metersOffReason(health: WingHealth | undefined): string | null {
+  if (!health) {
+    return null;
+  }
+  const { text, aboutConsole } = bannerHeadline(health);
+  return health.status === "ERROR" || !aboutConsole ? text : null;
+}
+
+/** metersOffReason of what the server says now (see bannerHealth). */
+export function useMetersOffReason(): string | null {
+  const plugins = usePlugins();
+  const socket = useLiveStatus("control");
+  return metersOffReason(bannerHealth(plugins.data?.find((plugin) => plugin.id === "wing")?.health, socket, plugins.isError));
+}
+
+/** How long Retry waits for everything to be read again (each read of a silent console is tried several times). */
+const RETRY_WAIT_MS = 5_000;
 
 /**
  * Reloads everything the dashboard read once the console answers again: while it was away every
@@ -82,7 +105,11 @@ export function ConsoleOfflineBanner(): JSX.Element | null {
       health={health}
       address={host ? `${host}${oscPort ? `:${oscPort}` : ""}` : null}
       onConfigTab={wingTabFromAddress(params.get("tab")) === "config"}
-      onRetry={() => void queryClient.invalidateQueries()}
+      onRetry={async () => {
+        await Promise.race([queryClient.invalidateQueries(), new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS))]);
+        // The health read with the rest was the one from before the console was asked again.
+        await queryClient.refetchQueries({ queryKey: ["plugins"] });
+      }}
     />
   );
 }
@@ -97,13 +124,48 @@ export function ConsoleBanner({
   health: WingHealth;
   address: string | null;
   onConfigTab: boolean;
-  onRetry: () => void;
+  /** Asks the console again; settles once the health shown is from after it. */
+  onRetry: () => void | Promise<void>;
 }): JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  const [retry, setRetry] = useState<{ busy: boolean; at: string | null }>({ busy: false, at: null });
+  async function askAgain(): Promise<void> {
+    if (retry.busy) {
+      return;
+    }
+    setRetry({ busy: true, at: null });
+    try {
+      await onRetry();
+    } finally {
+      setRetry({ busy: false, at: new Date().toISOString() });
+    }
+  }
+  // The console answers again: the banner goes, with the focus when it is on Retry. To the page, not lost.
+  useLayoutEffect(() => {
+    const banner = ref.current;
+    return () => {
+      if (banner?.contains(document.activeElement)) {
+        document.getElementById("main")?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  // The link followed here is gone on the Config tab: the focus goes to that tab, not to the top of the page.
+  const followed = useRef(false);
+  useEffect(() => {
+    if (onConfigTab && followed.current) {
+      document.getElementById("wing-tab-config")?.focus({ preventScroll: true });
+    }
+    followed.current = false;
+  }, [onConfigTab]);
+  function followConfig(event: MouseEvent): void {
+    // Opened in another browser tab: nothing moves here.
+    followed.current = !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+  }
   const degraded = health.status === "DEGRADED";
   const headline = bannerHeadline(health);
   return (
-    <div className={degraded ? "console-banner console-banner--warn" : "console-banner"} role="alert">
-      <div className="console-banner__text">
+    <div className={degraded ? "console-banner console-banner--warn" : "console-banner"} ref={ref}>
+      <div className="console-banner__text" role="alert">
         <strong>{headline.text}</strong>{" "}
         {headline.aboutConsole && address ? (
           <>
@@ -118,12 +180,17 @@ export function ConsoleBanner({
       <div className="console-banner__actions">
         {/* Reading everything again finds a console that is back; it frees no port of this server. */}
         {headline.aboutConsole && (
-          <button type="button" onClick={onRetry}>
-            Retry now
+          // aria-disabled, not disabled: pressed, it keeps the focus.
+          <button type="button" aria-disabled={retry.busy} aria-busy={retry.busy} data-pending={retry.busy || undefined} onClick={() => void askAgain()}>
+            {retry.busy ? "Checking…" : "Retry now"}
           </button>
         )}
+        {/* Mounted all along (a live region): how the retry ended, read out alone. */}
+        <span className="console-banner__result" role="status">
+          {headline.aboutConsole && retry.at !== null ? `${degraded ? "Still intermittent" : "Still no answer"} at ${formatClock(retry.at)}.` : ""}
+        </span>
         {!onConfigTab && (
-          <Link to="/wing?tab=config" className="console-banner__link">
+          <Link to="/wing?tab=config" className="console-banner__link" onClick={followConfig}>
             Configuration
           </Link>
         )}

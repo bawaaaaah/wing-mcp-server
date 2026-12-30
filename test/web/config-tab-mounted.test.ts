@@ -225,6 +225,21 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     expect(p.doc.activeElement.textContent, "the message focused").to.include("Not saved: Meter UDP port");
   });
 
+  // Review of 344a933: several settings refused, only the first one scrolled to: the bar named the others,
+  // with no way to them.
+  it("a 422: each setting named in the bar is a button to its field", async () => {
+    const p = await refused("host: not a host name; the file is not writable; meterUdpPort: meterUdpPort must be between 1 and 65535");
+    const bar = p.doc.getElementById("config-actions") as FakeElement;
+    expect(bar.textContent).to.include("Not saved: Console IP address: Not a host name").and.include("the file is not writable").and.include("Meter UDP port: Must be between");
+    const links = bar.querySelectorAll("button").filter((b) => b.getAttribute("class") === "link-button");
+    expect(links.map((b) => b.textContent)).to.deep.equal(["Console IP address", "Meter UDP port"]);
+    const scrolled: unknown[] = [];
+    Object.assign(input(p, "meterUdpPort"), { scrollIntoView: (options: unknown) => void scrolled.push(options) });
+    await p.click(links[1] as FakeElement);
+    expect(p.doc.activeElement).to.equal(input(p, "meterUdpPort"));
+    expect(scrolled).to.deep.equal([{ block: "center" }]);
+  });
+
   // An error that names no setting of the form stayed whatever was edited.
   it("an error naming no setting goes at the next edit; the settings' own stay", async () => {
     const p = await refused("the config file is not writable; host: not a host name");

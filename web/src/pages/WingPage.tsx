@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/api-error.js";
@@ -40,7 +40,7 @@ import { useConfirm, useConfirmSceneRecall } from "../components/ConfirmDialog.j
 import { JsonSchemaForm, type JsonSchemaFieldHints } from "../components/JsonSchemaForm.js";
 import { MeterGrid, MeterGridStore } from "../components/MeterGrid.js";
 import { RtaSpectrum } from "../components/RtaSpectrum.js";
-import { ConsoleOfflineBanner } from "../components/ConsoleOffline.js";
+import { ConsoleOfflineBanner, useMetersOffReason } from "../components/ConsoleOffline.js";
 import { WingAutoEqTab } from "./WingAutoEqTab.js";
 import { WingBridgeTab } from "./WingBridgeTab.js";
 import { useSyncEdits, WingSyncTab } from "./WingSyncTab.js";
@@ -71,6 +71,7 @@ import {
   configSaveInFlight,
   configFieldsChanged,
   configSaveFieldProblems,
+  type ConfigSaveProblem,
   configSaveReconnects,
   configShowModeReasons,
   isValueRefusal,
@@ -428,6 +429,33 @@ function shownValue(value: unknown): string {
   return typeof value === "string" ? `“${value}”` : JSON.stringify(value);
 }
 
+/**
+ * Why a Save was refused, in the bar: each setting named by a button that goes to it (its field is often far
+ * above). Several on a phone: the names only, so the sticky bar stays low; why is said under each field.
+ */
+function ConfigRefusals({ parts, onShow }: { parts: readonly ConfigSaveProblem[]; onShow: (key: string) => void }): JSX.Element {
+  return (
+    <span className={parts.length > 1 ? "config-refusals config-refusals--many" : "config-refusals"}>
+      Not saved:
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {" "}
+          {part.field === null ? (
+            part.said
+          ) : (
+            <span className="config-refusals__one">
+              <button type="button" className="link-button" onClick={() => onShow(part.field)}>
+                {part.label}
+              </button>
+              <span className="config-refusals__why">: {part.said}</span>
+            </span>
+          )}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; current: Record<string, unknown>; schema: Parameters<typeof JsonSchemaForm>[0]["schema"] }) {
   const discover = useWingDiscover();
   const { draft, status } = held;
@@ -582,6 +610,13 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     };
   }, []);
 
+  /** A setting refused, from its name in the bar: in the middle of the page (the bar covers its bottom), and focused. */
+  function showField(key: string): void {
+    const field = document.getElementById(formId)?.querySelector<HTMLElement>(`[data-field="${CSS.escape(key)}"]`);
+    field?.scrollIntoView?.({ block: "center" });
+    field?.focus({ preventScroll: true });
+  }
+
   const conflicts = configConflicts(draft, current);
   const edited = useMemo(() => new Set(Object.keys(draft ?? {})), [draft]);
   const label = (key: string): string => CONFIG_HINTS[key]?.label ?? key;
@@ -690,7 +725,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
             </p>
           ) : status.state === "error" && configSaveErrorShown(status, conflicts.length) && !refusalCorrected ? (
             <p className="error" ref={errorRef} tabIndex={-1}>
-              {problems ? `Not saved: ${problems.text}` : status.message}
+              {problems ? <ConfigRefusals parts={problems.parts} onShow={showField} /> : status.message}
             </p>
           ) : isSaving ? (
             // What the draft holds is on its way (saved, or the console reconnecting to it): not "Unsaved";
@@ -858,7 +893,7 @@ function RtaSourceSelector() {
 const METER_TYPE_SHORT: Record<string, string> = { channel: "Ch", aux: "Aux", bus: "Bus", main: "Main", matrix: "Mtx", dca: "DCA" };
 const METER_GROUP_TITLES: Record<string, string> = { channel: "Channels", aux: "Aux", bus: "Buses", main: "Mains", matrix: "Matrices", dca: "DCAs" };
 
-function WingMetersTab() {
+export function WingMetersTab(): JSX.Element {
   const stateQuery = useWingState();
   // Names for every strip type come from the full mixer snapshot (already loaded by the Mixer tab
   // in most sessions); the lighter state cache only knows the channels it has warmed.
@@ -893,6 +928,8 @@ function WingMetersTab() {
   nameByKeyRef.current = nameByKey;
 
   const status = useLiveStatus("stream");
+  // The stream is this server's: open with the console off too, when "connected" would be read as the console's.
+  const metersOff = useMetersOffReason();
   const rta = useRta();
 
   // Readings go straight into each group's canvas store — no React render per meter frame. State
@@ -925,9 +962,9 @@ function WingMetersTab() {
 
   return (
     <section className="card">
-      <p className={"status-pill status-pill--" + (status === "open" ? "ok" : "warn")}>
+      <p className={"status-pill status-pill--" + (status !== "open" ? "warn" : metersOff !== null ? "error" : "ok")}>
         <span className="status-pill__dot" />
-        {status === "open" ? "Live stream connected" : "Connecting to the live stream…"}
+        {status !== "open" ? "Connecting to the live stream…" : metersOff !== null ? `No meters: ${metersOff.charAt(0).toLowerCase()}${metersOff.slice(1)}` : "Live stream connected"}
       </p>
 
       <h3>RTA</h3>

@@ -2549,7 +2549,7 @@ label.json-schema-form__field--checkbox {
 
 .tool-group-list__row > .tool-group-list__meta {
   grid-area: meta;
-  padding-left: 1.5rem;
+  padding-left: var(--tool-indent);
   font-size: 0.78rem;
 }
 
@@ -2559,7 +2559,7 @@ label.json-schema-form__field--checkbox {
 }
 
 .tool-group-list__description {
-  padding-left: 1.5rem;
+  padding-left: var(--tool-indent);
 }
 
 /* --- EQ response curve ------------------------------------------------------------------- */
@@ -3511,6 +3511,15 @@ label.json-schema-form__field--checkbox {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+}
+
+.console-banner__actions button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.console-banner__result {
+  font-size: 0.85rem;
 }
 
 .console-banner__link {
@@ -6252,6 +6261,15 @@ html {
   .config-actions__long {
     display: none;
   }
+
+  /* Several settings refused: their names, each a link to its field, which says why. */
+  .config-refusals--many .config-refusals__why {
+    display: none;
+  }
+
+  .config-refusals--many .config-refusals__one:not(:last-child)::after {
+    content: ",";
+  }
 }
 
 /* A config-conflict note or a refused value focused from the bar: visible where it lands. */
@@ -6297,4 +6315,26 @@ html {
 .json-schema-form__save[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+/* Tools: a group's count and description start under its name (--tool-indent: the checkbox and the gap after it),
+   and a label's box and text sit on the middle of its row. */
+.tool-group-list {
+  --tool-indent: calc(1.1rem + 0.5rem);
+}
+
+.tool-group-list .json-schema-form__field.json-schema-form__field--checkbox {
+  align-items: center;
+}
+
+.tool-group-list .json-schema-form__field--checkbox > input[type="checkbox"] {
+  align-self: center;
+  margin: 0;
+}
+
+/* A group's label grown to 44px to tap: it reaches over the count under it, rather than push it down. */
+@media (pointer: coarse) {
+  .tool-group-list__row > label {
+    margin-block: calc((1.25rem - 44px) / 2);
+  }
 }

@@ -299,26 +299,35 @@ export function configShowModeReasons(reasons: readonly string[]): string[] {
   return [...new Set(plain.map((reason) => reason.charAt(0).toUpperCase() + reason.slice(1)))];
 }
 
+/** One refusal of a 422: of a setting of the form (its key and label), or of none (`field` null). */
+export type ConfigSaveProblem = { readonly field: string; readonly label: string; readonly said: string } | { readonly field: null; readonly said: string };
+
+export interface ConfigSaveProblems {
+  readonly text: string;
+  readonly byField: Record<string, string>;
+  readonly parts: readonly ConfigSaveProblem[];
+}
+
 /**
  * A 422 (what it says, refusalParts; or its message, cut up) as the Config tab shows it: each setting
  * by its label rather than its key, not named twice ("oscPort: oscPort must be..." reads "OSC port:
  * must be..."), and by setting (`byField`) for the field to show it. Parts that name no setting of the
- * form are kept as they are.
+ * form are kept as they are. `parts`: the same one by one, each with the setting to go to.
  */
-export function configSaveProblems(refusal: string | readonly RefusalPart[], fields: readonly string[], labelOf: (key: string) => string): { text: string; byField: Record<string, string> } {
+export function configSaveProblems(refusal: string | readonly RefusalPart[], fields: readonly string[], labelOf: (key: string) => string): ConfigSaveProblems {
   const own = new Set(fields);
   const byField: Record<string, string> = {};
-  const parts = (typeof refusal === "string" ? refusalParts(refusal) : refusal).map((part) => {
+  const parts = (typeof refusal === "string" ? refusalParts(refusal) : refusal).map((part): ConfigSaveProblem => {
     const key = settingOf(part);
     if (key === null || !own.has(key)) {
-      return partText(part);
+      return { field: null, said: partText(part) };
     }
     const why = withoutKey(part.message, key);
     const said = why.charAt(0).toUpperCase() + why.slice(1);
     byField[key] = byField[key] ? `${byField[key]} ${said}` : said;
-    return `${labelOf(key)}: ${said}`;
+    return { field: key, label: labelOf(key), said };
   });
-  return { text: parts.join(" "), byField };
+  return { text: parts.map((p) => (p.field === null ? p.said : `${p.label}: ${p.said}`)).join(" "), byField, parts };
 }
 
 /**
@@ -333,7 +342,7 @@ export function configSaveFieldProblems(
   labelOf: (key: string) => string,
   corrected: ReadonlySet<string> = new Set(),
   editedSince = corrected.size > 0,
-): { text: string; byField: Record<string, string> } | null {
+): ConfigSaveProblems | null {
   if (status.state !== "error" || status.conflict || !isValueRefusal(status, fields) || !configSaveErrorShown(status, listed)) {
     return null;
   }

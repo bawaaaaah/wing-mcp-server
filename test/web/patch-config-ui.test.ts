@@ -167,7 +167,7 @@ describe("Config tab (UI review)", () => {
   it("a corrected setting's refusal goes; the others' stay, under their fields and in the bar", () => {
     expect(configFieldsChanged({ host: "bad host", meterUdpPort: 70000 }, { host: "bad host", meterUdpPort: 14135 }, FIELDS)).to.deep.equal(["meterUdpPort"]);
     const left = configSaveFieldProblems(refused, 0, FIELDS, label, new Set(["meterUdpPort"]));
-    expect(left).to.deep.equal({ text: "Console IP address: Not a host name", byField: { host: "Not a host name" } });
+    expect(left).to.deep.include({ text: "Console IP address: Not a host name", byField: { host: "Not a host name" } });
     expect(configSaveFieldProblems(refused, 0, FIELDS, label, new Set(["meterUdpPort", "host"]))).to.equal(null);
     expect(Object.keys(configSaveFieldProblems(refused, 0, FIELDS, label)?.byField ?? {})).to.deep.equal(["meterUdpPort", "host"]);
   });

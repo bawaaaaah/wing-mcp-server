@@ -2,10 +2,10 @@
 // state a view from before the dashboard lost the server.
 
 import { expect } from "chai";
-import { mountPage, type FakeElement } from "./mount-dashboard.js";
+import { mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
 
-type Health = { status: "HEALTHY" | "DEGRADED" | "UNHEALTHY"; errorMessage?: string; detail?: Record<string, unknown> };
+type Health = { status: "HEALTHY" | "DEGRADED" | "ERROR"; errorMessage?: string; detail?: Record<string, unknown> };
 type BannerHeadline = (health: Health) => { text: string; aboutConsole: boolean };
 type BannerHealth = (health: Health | undefined, socket: "idle" | "connecting" | "open", refreshFailed: boolean) => Health | undefined;
 
@@ -17,7 +17,7 @@ describe("Console offline banner", () => {
     ({ bannerHealth, bannerHeadline } = await loadDashboard<{ bannerHealth: BannerHealth; bannerHeadline: BannerHeadline }>("components/ConsoleOffline.js"));
   });
 
-  const offline: Health = { status: "UNHEALTHY", errorMessage: "No OSC activity in the last 15s." };
+  const offline: Health = { status: "ERROR", errorMessage: "No OSC activity in the last 15s." };
 
   it("states the console's health while the server answers", () => {
     expect(bannerHealth(offline, "open", false)).to.equal(offline);
@@ -38,7 +38,7 @@ describe("Console offline banner", () => {
 
   // Review of 77e3487: a console switched off after the meter port failed read "Everything else works".
   it("a console not answering comes first, whatever the meter port", () => {
-    const both: Health = { status: "UNHEALTHY", errorMessage: "No OSC activity", detail: { meterListenError: "Meters are not received: …" } };
+    const both: Health = { status: "ERROR", errorMessage: "No OSC activity", detail: { meterListenError: "Meters are not received: …" } };
     expect(bannerHeadline(both)).to.deep.equal({ text: "The console is not answering.", aboutConsole: true });
   });
 
@@ -61,5 +61,99 @@ describe("Console offline banner", () => {
     const onConfig = await offers(meterPort, true);
     expect(onConfig.controls).to.deep.equal([]);
     expect(onConfig.text).to.include("change the port below.");
+  });
+
+  type Banner = { ConsoleBanner: unknown };
+  const button = (m: Mounted): FakeElement => m.container.querySelector("button") as FakeElement;
+
+  // UI review of 344a933: Retry gave no sign of having been pressed.
+  it("Retry now says it is asking, keeps the focus, then how it ended", async () => {
+    const { ConsoleBanner } = await loadDashboard<Banner>("components/ConsoleOffline.js");
+    let asked = 0;
+    let settle = (): void => undefined;
+    const onRetry = () => {
+      asked++;
+      return new Promise<void>((resolve) => (settle = resolve));
+    };
+    const m = await mountPage(ConsoleBanner, { health: offline, address: null, onConfigTab: true, onRetry });
+    try {
+      const said = () => m.container.querySelector('[role="status"]')?.textContent;
+      expect(said()).to.equal("");
+      button(m).focus();
+      await m.click(button(m));
+      expect(button(m).textContent).to.equal("Checking…");
+      expect(button(m).getAttribute("aria-disabled")).to.equal("true");
+      await m.click(button(m));
+      expect(asked, "a second press while it asks").to.equal(1);
+      await m.act(async () => {
+        settle();
+        await Promise.resolve();
+      });
+      expect(button(m).textContent).to.equal("Retry now");
+      expect(m.doc.activeElement).to.equal(button(m));
+      expect(said()).to.match(/^Still no answer at \d.*\.$/);
+    } finally {
+      await m.unmount();
+    }
+  });
+
+  // UI review of 344a933: Enter on "Configuration" left the focus on <body>, the link being gone there.
+  it("Configuration gives the focus to the Config tab; the banner gone with the focus gives it to the page", async () => {
+    const { ConsoleBanner } = await loadDashboard<Banner>("components/ConsoleOffline.js");
+    const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+    const Page = ({ config, down }: { config: boolean; down: boolean }): unknown =>
+      React.createElement(
+        "main",
+        { id: "main", tabIndex: -1 },
+        down ? React.createElement(ConsoleBanner, { health: offline, address: null, onConfigTab: config, onRetry: () => undefined }) : null,
+        React.createElement("button", { id: "wing-tab-config" }, "Config"),
+      );
+    const m = await mountPage(Page, { config: false, down: true });
+    try {
+      const link = m.container.querySelector("a") as FakeElement;
+      link.focus();
+      await m.click(link);
+      await m.setProps({ config: true, down: true });
+      expect(m.doc.activeElement.id).to.equal("wing-tab-config");
+      button(m).focus();
+      await m.setProps({ config: true, down: false });
+      expect(m.doc.activeElement.id).to.equal("main");
+      // The tab reached another way: the focus stays where it is.
+      await m.setProps({ config: false, down: true });
+      button(m).focus();
+      await m.setProps({ config: true, down: true });
+      expect(m.doc.activeElement).to.equal(button(m));
+    } finally {
+      await m.unmount();
+    }
+  });
+
+  // UI review of 344a933: a green "Live stream connected" over empty meters, the console switched off.
+  it("the Meters tab does not say 'connected' while no meters can come", async () => {
+    const { WingMetersTab } = await loadDashboard<{ WingMetersTab: unknown }>("pages/WingPage.js");
+    const { liveConnection } = await loadDashboard<{ liveConnection: (channel: string) => { getStatus: () => string } }>("api/liveSocket.js");
+    const pill = async (health: Health): Promise<string> => {
+      const connections = ["stream", "control"].map((channel) => liveConnection(channel));
+      for (const connection of connections) {
+        Object.assign(connection, { getStatus: () => "open", onStatus: () => () => undefined, subscribe: () => () => undefined });
+      }
+      const m = await mountPage(WingMetersTab, {}, { seed: [[["plugins"], [{ id: "wing", name: "Wing", health }]]] });
+      // The other reads all answered (a 404) before the page goes.
+      await m.act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      try {
+        return m.container.querySelectorAll("p").find((e) => (e.getAttribute("class") ?? "").includes("status-pill"))?.textContent ?? "";
+      } finally {
+        await m.unmount();
+        for (const connection of connections as unknown as Record<string, unknown>[]) {
+          delete connection.getStatus;
+          delete connection.onStatus;
+          delete connection.subscribe;
+        }
+      }
+    };
+    expect(await pill(offline)).to.equal("No meters: the console is not answering.");
+    expect(await pill({ status: "DEGRADED", detail: { meterListenError: "…" } })).to.include("cannot listen on its meter port");
+    expect(await pill({ status: "HEALTHY" })).to.equal("Live stream connected");
+    expect(await pill({ status: "DEGRADED" })).to.equal("Live stream connected");
   });
 });

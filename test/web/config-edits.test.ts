@@ -427,10 +427,12 @@ describe("Config tab: what the bar and the show-mode question say", () => {
     expect(configSaveProblems("oscPort: oscPort must be an integer between 1 and 65535.", FIELDS, label)).to.deep.equal({
       text: "OSC port: Must be an integer between 1 and 65535.",
       byField: { oscPort: "Must be an integer between 1 and 65535." },
+      parts: [{ field: "oscPort", label: "OSC port", said: "Must be an integer between 1 and 65535." }],
     });
     expect(configSaveProblems("host: not a host name; something else went wrong", FIELDS, label)).to.deep.equal({
       text: "Console IP address: Not a host name. something else went wrong".replace(". something", " something"),
       byField: { host: "Not a host name" },
+      parts: [{ field: "host", label: "Console IP address", said: "Not a host name" }, { field: null, said: "something else went wrong" }],
     });
     expect(configSaveProblems("The change could not be saved.", FIELDS, label).byField).to.deep.equal({});
   });
@@ -441,7 +443,7 @@ describe("Config tab: what the bar and the show-mode question say", () => {
   // could not read (no value of the form to point at), so it is said as it is, like a 502 or a 500.
   it("puts only a 422 under the fields: a 400, a 502, a 500 or a network error is said as it is", () => {
     const error = (httpStatus: number | undefined) => ({ state: "error" as const, message: "host: the console did not answer", conflict: false, ...(httpStatus === undefined ? {} : { httpStatus }) });
-    expect(configSaveFieldProblems(error(422), 0, FIELDS, label)).to.deep.equal({ text: "Console IP address: The console did not answer", byField: { host: "The console did not answer" } });
+    expect(configSaveFieldProblems(error(422), 0, FIELDS, label)).to.deep.include({ text: "Console IP address: The console did not answer", byField: { host: "The console did not answer" } });
     for (const httpStatus of [502, 500, 503, 403, undefined]) {
       expect(configSaveFieldProblems(error(httpStatus), 0, FIELDS, label), String(httpStatus)).to.equal(null);
     }
@@ -455,7 +457,7 @@ describe("Config tab: what the bar and the show-mode question say", () => {
     const error = (httpStatus: number, message: string) => ({ state: "error" as const, message, conflict: false, httpStatus });
     expect(isValueRefusal(error(400, "oscPort: oscPort must be an integer between 1 and 65535"), FIELDS)).to.equal(true);
     expect(isValueRefusal(error(422, "oscPort: must be an integer"), FIELDS)).to.equal(true);
-    expect(configSaveFieldProblems(error(400, "oscPort: oscPort must be an integer between 1 and 65535"), 0, FIELDS, label)).to.deep.equal({
+    expect(configSaveFieldProblems(error(400, "oscPort: oscPort must be an integer between 1 and 65535"), 0, FIELDS, label)).to.deep.include({
       text: "OSC port: Must be an integer between 1 and 65535",
       byField: { oscPort: "Must be an integer between 1 and 65535" },
     });

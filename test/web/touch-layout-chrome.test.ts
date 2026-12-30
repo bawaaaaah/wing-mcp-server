@@ -52,6 +52,21 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     expect(got.button, "to tap").to.be.at.least(40);
   });
 
+  it("Config: several settings refused, the bar lists their names on a phone, why under each field; one, or a wider screen, says it all", async () => {
+    const one = (id: string) => `<span class="config-refusals__one"><button type="button" class="link-button">${id}</button><span class="config-refusals__why">: ${"The console runs on this machine and already uses this port. ".repeat(2)}</span></span>`;
+    const bar = (many: boolean) =>
+      `<div class="card config-actions"><div class="config-actions__line"><p class="error"><span class="config-refusals${many ? " config-refusals--many" : ""}">Not saved: ${many ? [one("Console IP address"), one("OSC port"), one("Meter UDP port")].join(" ") : one("OSC port")}</span></p></div></div>`;
+    const why = `[...document.querySelectorAll(".config-refusals__why")].map((e) => e.getClientRects().length > 0)`;
+    const p = await show(390, bar(true));
+    expect(await p.evaluate(why)).to.deep.equal([false, false, false]);
+    expect(await p.evaluate<number>(`document.querySelector("p").getBoundingClientRect().height`), "two lines at most").to.be.lessThan(52);
+    await p.close();
+    const single = await show(390, bar(false));
+    expect(await single.evaluate(why)).to.deep.equal([true]);
+    await single.close();
+    expect(await (await show(820, bar(true))).evaluate(why)).to.deep.equal([true, true, true]);
+  });
+
   it("Overview: a plugin's error is shown whole", async () => {
     const { OverviewPage } = await loadDashboard<{ OverviewPage: unknown }>("pages/OverviewPage.js");
     const error = "Meters are not received: this server cannot listen on UDP port 14135 (already used by another program). Pick another meter UDP port in the configuration, or stop the program that uses it.";
@@ -76,6 +91,28 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     }
     const p = await show(1180, `<div style="width: 220px"><div class="stat"><span class="${className}" id="hint">${error}</span></div></div>`);
     expect(await p.evaluate<number>(`(() => { const e = document.getElementById("hint"); return e.scrollHeight - e.clientHeight; })()`), "hidden").to.be.at.most(1);
+  });
+
+  // UI review of 344a933: the count and description 8 px left of the name, and a gap under the name, whose
+  // label had grown to 44 px.
+  it("Tools: a group's count follows its name, under it, the label still 44 px to tap", async () => {
+    const field = (name: string) => `<label class="json-schema-form__field json-schema-form__field--checkbox"><input type="checkbox"><span class="name">${name}</span></label>`;
+    for (const width of [390, 820]) {
+      const p = await show(
+        width,
+        `<ul class="tool-group-list"><li class="tool-group-list__item"><div class="tool-group-list__row">${field("Mutes")}<span class="tool-group-list__meta">3/3 tools</span><button type="button" class="tool-group-list__expand">Hide tools</button></div><p class="tool-group-list__description">Mute groups</p></li></ul>`,
+      );
+      const got = await p.evaluate<{ gap: number; count: number; description: number; label: number }>(`(() => {
+        const text = (selector) => { const r = document.createRange(); r.selectNodeContents(document.querySelector(selector)); return r.getBoundingClientRect(); };
+        const name = text(".name"), count = text(".tool-group-list__meta"), description = text(".tool-group-list__description");
+        return { gap: count.top - name.bottom, count: Math.abs(count.left - name.left), description: Math.abs(description.left - name.left), label: document.querySelector("label").getBoundingClientRect().height };
+      })()`);
+      expect(got.gap, `${width}: the gap under the name`).to.be.within(-1, 8);
+      expect(got.count, `${width}: the count's offset`).to.be.at.most(1);
+      expect(got.description, `${width}: the description's offset`).to.be.at.most(1);
+      expect(got.label, `${width}: to tap`).to.be.at.least(44);
+      await p.close();
+    }
   });
 
   it("small buttons a finger must hit: All and None, a strip's ⋯, the strip colours are 44 px both ways", async () => {
