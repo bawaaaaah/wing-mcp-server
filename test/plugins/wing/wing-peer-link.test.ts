@@ -147,7 +147,7 @@ describe("PeerConsoleLink", () => {
   it("asks console B as soon as sync watches it, and again shortly after a miss; no more than that before the heartbeat", async () => {
     const link = (read: () => Promise<unknown>) => {
       const sync = new FakeSync();
-      return { sync, peer: new FakePeer("b1", null, read), link: new PeerConsoleLink<FakePeer>({ sync, bridge: new FakeBridge(), heartbeatPath: "/x", heartbeatIntervalMs: 60_000, firstAnswerRetryMs: 10 }) };
+      return { sync, peer: new FakePeer("b1", null, read), link: new PeerConsoleLink<FakePeer>({ sync, bridge: new FakeBridge(), heartbeatPath: "/x", heartbeatIntervalMs: 60_000, firstAnswerRetryMs: 50 }) };
     };
     const misses = (sync: FakeSync): number => sync.events.filter((e) => e === "heartbeat B false timeout").length;
     const silent = link(async () => {
@@ -156,14 +156,14 @@ describe("PeerConsoleLink", () => {
     await silent.link.follow("10.0.0.2:2223", () => silent.peer, true);
     silent.link.settleSync(true);
     await waitFor(() => misses(silent.sync) === 2);
-    await sleep(40);
+    await sleep(120);
     expect(silent.peer.reads).to.equal(2);
     // Let go of between the two: the second read is not made.
     silent.link.settleSync(false);
     silent.link.settleSync(true);
     await waitFor(() => misses(silent.sync) === 3);
     silent.link.settleSync(false);
-    await sleep(40);
+    await sleep(120);
     expect(silent.peer.reads).to.equal(3);
     await silent.link.disconnect();
 
@@ -171,7 +171,7 @@ describe("PeerConsoleLink", () => {
     await there.link.follow("10.0.0.2:2223", () => there.peer, true);
     there.link.settleSync(true);
     await waitFor(() => there.sync.events.includes("heartbeat B true"));
-    await sleep(40);
+    await sleep(120);
     expect(there.peer.reads).to.equal(1);
     await there.link.disconnect();
   });
@@ -181,6 +181,36 @@ describe("PeerConsoleLink", () => {
     let resolve!: () => void;
     return { promise: new Promise<void>((done) => (resolve = done)), resolve };
   }
+
+  it("sync off then on with a read in flight: that read is not the new attachment's, neither a miss nor another retry", async () => {
+    const sync = new FakeSync();
+    const reads: { reject: (err: Error) => void }[] = [];
+    const peer = new FakePeer("b1", null, () => {
+      const read = new Promise<void>((_, reject) => reads.push({ reject }));
+      return read;
+    });
+    const link = new PeerConsoleLink<FakePeer>({ sync, bridge: new FakeBridge(), heartbeatPath: "/x", heartbeatIntervalMs: 60_000, firstAnswerRetryMs: 50 });
+    const heard = (): string[] => sync.events.filter((e) => e.startsWith("heartbeat"));
+    await link.follow("10.0.0.2:2223", () => peer, true);
+    link.settleSync(true);
+    link.settleSync(false);
+    link.settleSync(true);
+    expect(reads.length, "one read per attachment").to.equal(2);
+    // The first attachment's, then the second's own.
+    reads[0]!.reject(new Error("timeout"));
+    await sleep(120);
+    expect(heard(), "not counted").to.deep.equal([]);
+    expect(peer.reads, "and not asked again for it").to.equal(2);
+    reads[1]!.reject(new Error("timeout"));
+    await waitFor(() => peer.reads === 3);
+    expect(heard(), "one miss of its own so far").to.deep.equal(["heartbeat B false timeout"]);
+    reads[2]!.reject(new Error("timeout"));
+    await waitFor(() => heard().length === 2);
+    await sleep(120);
+    expect(peer.reads, "one retry").to.equal(3);
+    expect((link as unknown as { timers: { size: number } }).timers.size, "the heartbeat alone").to.equal(1);
+    await link.disconnect();
+  });
 
   it("a connect that ends after disconnect() is let go of: its client closed, nothing attached, no heartbeat", async () => {
     const { link, sync, bridge } = linkOf();

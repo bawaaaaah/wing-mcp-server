@@ -53,8 +53,11 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
   private readonly timers = new TimerSet();
   /** The second of askUntilAnswered's reads, while it waits. */
   private firstAnswerRetry: NodeJS.Timeout | null = null;
-  /** Whether the sync engine is attached to `client` (sync on), not only the bridge. */
-  private syncAttached = false;
+  /**
+   * The sync engine's attachment to `client` (sync on), null while only the bridge uses it. Another one
+   * each time sync is attached: a read sent before then is not the new attachment's.
+   */
+  private attachment: symbol | null = null;
   /** Why `client` failed to connect, null when it did. */
   private connectError: { message: string; failure: ConsoleFailure | null } | null = null;
 
@@ -72,7 +75,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
 
   /** Whether the sync engine is attached to the client. */
   get syncIsAttached(): boolean {
-    return this.syncAttached;
+    return this.attachment !== null;
   }
 
   /**
@@ -126,9 +129,9 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
   /** Sync attached to the client when `attach` (and there is one), let go of it otherwise. */
   settleSync(attach: boolean): void {
     const peer = this.current;
-    if (attach && peer && !this.syncAttached) {
+    if (attach && peer && !this.syncIsAttached) {
       this.attachSync(peer);
-    } else if (!attach && this.syncAttached) {
+    } else if (!attach && this.syncIsAttached) {
       this.detachSync();
     } else if (!attach) {
       this.options.sync.setPeerState("disabled");
@@ -136,7 +139,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
   }
 
   private attachSync(peer: C): void {
-    this.syncAttached = true;
+    this.attachment = Symbol("sync attachment");
     if (this.connectError === null) {
       this.options.sync.setPeerState("connected");
     } else {
@@ -153,6 +156,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
    */
   private askUntilAnswered(peer: C): void {
     this.readHeartbeat(peer, () => {
+      this.timers.clear(this.firstAnswerRetry);
       this.firstAnswerRetry = this.timers.timeout(() => this.readHeartbeat(peer), this.options.firstAnswerRetryMs ?? FIRST_ANSWER_RETRY_MS);
     });
   }
@@ -162,7 +166,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
     this.timers.clear(this.firstAnswerRetry);
     this.firstAnswerRetry = null;
     this.options.sync.attach("B", null);
-    this.syncAttached = false;
+    this.attachment = null;
     this.options.sync.setPeerState("disabled");
   }
 
@@ -170,9 +174,10 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
    * Console B's heartbeat, for as long as its client is open (sync on, or the bridge routing a device
    * to B). The subscription only pushes on a change, so an idle B would look silent: the same cheap
    * read as console A's keeps its last-activity time meaningful, in the sync status and in the
-   * bridge's (BridgeConsoleStatus.oscReachable). Sync hears it only while attached: a read still in
-   * flight when sync lets go of B (detachSync) or B's client is replaced (disconnect) answers for a
-   * peer sync no longer watches, and must not count for the next one.
+   * bridge's (BridgeConsoleStatus.oscReachable). Sync hears it only in the attachment it was sent in: a
+   * read still in flight when sync lets go of B (detachSync) or B's client is replaced (disconnect)
+   * answers for a peer sync no longer watches, and must not count for the next one, nor for the same
+   * B watched again (sync off, then on).
    */
   private startHeartbeat(peer: C): void {
     this.heartbeat = this.timers.interval(() => this.readHeartbeat(peer), this.options.heartbeatIntervalMs);
@@ -180,7 +185,8 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
 
   /** One heartbeat of `peer` (see startHeartbeat); `missed`: called when sync counted it as a miss. */
   private readHeartbeat(peer: C, missed?: () => void): void {
-    const forSync = (): boolean => this.current === peer && this.syncAttached;
+    const { attachment } = this;
+    const forSync = (): boolean => attachment !== null && this.attachment === attachment;
     peer.get(this.options.heartbeatPath).then(
       () => {
         if (forSync()) {
@@ -204,9 +210,10 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
     // Every timer of the link goes with its client (the heartbeat is the one it arms today).
     this.timers.clearAll();
     this.heartbeat = null;
+    this.firstAnswerRetry = null;
     this.options.sync.attach("B", null);
     this.options.bridge.attachPeerClient(null);
-    this.syncAttached = false;
+    this.attachment = null;
     this.connectError = null;
     this.key = "";
     const peer = this.current;
