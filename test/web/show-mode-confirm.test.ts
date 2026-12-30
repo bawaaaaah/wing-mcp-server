@@ -3,7 +3,7 @@ import { expect } from "chai";
 import { ApiError, errorReasons } from "../../web/src/api/api-error.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import { CONFIG_GATES, lastActiveRoutingFor, parseRoutingView } from "../../src/plugins/wing/wing-show-mode.js";
-import { confirmation, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown, showModeToldOf, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
+import { confirmation, sendWithShowModeConfirm, showModeQuestion, showModeReasonsOf, showModeReasonsShown, showModeToldOf, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
 
 describe("show mode's question (Bridge and Sync tabs): a change refused with 403", () => {
   /** Show mode's refusal, as the fake server throws it. */
@@ -173,6 +173,39 @@ describe("show mode's question: only show mode's 403 is one (showModeReasonsOf, 
 // UI review: the question told a change not made yet as done ("Console A moved"), and did not say that
 // the apps are cut off when every one of them is on console B.
 // What the page rewords is worded by the server: these take the reasons the gates find, not copies of them.
+describe("show mode's question, in the words of every tab (showModeQuestion)", () => {
+  const refusal = (over: Partial<ShowModeRefusal> = {}): ShowModeRefusal => ({ reasons: ["default console A -> B"], afterConfirm: true, ...over });
+
+  // Review: the second question said the count the page took at the click, beside the server's newer reasons.
+  it("counts the devices as the server does now, not as the page did; an older server's 403 has the page's only", () => {
+    expect(showModeQuestion(refusal({ moving: { A: 0, B: 3 } }), "first", { apps: 1 })).to.deep.equal({
+      title: "Show mode asks for a new confirmation",
+      intro: "Show mode is on, and this change does more than when you confirmed it. What it does now:",
+      reasons: ["Default Console A → B"],
+      notes: ["3 connected apps affected; they reconnect and then see the other console."],
+    });
+    expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first", { apps: 1 }).notes).to.deep.equal(["No connected app changes console."]);
+    expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first").notes, "no move asked about: nothing to count").to.deep.equal([]);
+    expect(showModeQuestion(refusal(), "first", { apps: 1 }).notes).to.deep.equal(["1 connected app affected; it reconnects and then sees the other console."]);
+  });
+
+  it("who is cut off, unless a reason says it already; a first question in its page's words", () => {
+    expect(showModeQuestion(refusal({ devices: 2, afterConfirm: false }), "first")).to.deep.include({ title: "Show mode asks for a confirmation", intro: "first", notes: ["2 connected devices will be cut off."] });
+    const off = "native apps will no longer be served: 2 connected tablets will be disconnected";
+    expect(showModeQuestion(refusal({ devices: 2, reasons: [off] }), "first").notes).to.deep.equal([]);
+    expect(showModeQuestion(refusal({ devices: 0 }), "first", { note: "The bridge is off." }).notes).to.deep.equal(["The bridge is off."]);
+    expect(showModeQuestion(refusal({ reasons: [] }), "first").intro).to.equal("Show mode is on, and this change does more than when you confirmed it: it needs a new confirmation.");
+  });
+
+  it("what the server told is sent back only when it is a list of what it tells", () => {
+    const told = [{ ask: "a" }, { ask: "b", devices: 2 }];
+    expect(showModeToldOf({ status: 403, body: { told } })).to.deep.equal(told);
+    for (const wrong of ["a", [1], [{ ask: 1 }], [{ ask: "a", devices: "2" }], [null]]) {
+      expect(showModeToldOf({ status: 403, body: { told: wrong } }), JSON.stringify(wrong)).to.equal(undefined);
+    }
+  });
+});
+
 describe("show mode's reasons as the question lists them (every tab)", () => {
   const config = (over: Record<string, unknown> = {}): WingConfig =>
     WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, sync: { enabled: true, peerHost: "10.0.0.2" }, ...over });

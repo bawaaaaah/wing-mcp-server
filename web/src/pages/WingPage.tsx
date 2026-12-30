@@ -81,7 +81,7 @@ import {
   type ConfigDraft,
   type ConfigSaveStatus,
 } from "./config-edits.js";
-import { devicesCutOffText, showModeReasonsShown } from "./show-mode-confirm.js";
+import { showModeQuestion } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -348,29 +348,29 @@ export function useConfigEdits(): ConfigEditsHolder {
     saveConfigDraft(configDraftStore, (edits) =>
       patchConfirmingShowMode(edits, {
         patch: (sent, confirmation) => patchPluginConfig("wing", sent, confirmation),
-        ask: ({ reasons, afterConfirm, devices }) =>
-          confirm({
-            title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
+        ask: (asked) => {
+          const { title, intro, reasons, notes } = showModeQuestion(asked, "Show mode is on. Saving these settings acts on the running show:");
+          return confirm({
+            title,
             message: (
               <>
-                <p>
-                  {afterConfirm
-                    ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
-                    : "Show mode is on. Saving these settings acts on the running show:"}
-                </p>
+                <p>{intro}</p>
                 {reasons.length > 0 && (
                   <ul>
-                    {showModeReasonsShown(reasons).map((reason) => (
+                    {reasons.map((reason) => (
                       <li key={reason}>{reason}</li>
                     ))}
                   </ul>
                 )}
-                {devicesCutOffText(devices) !== null && <p>{devicesCutOffText(devices)}</p>}
+                {notes.map((note) => (
+                  <p key={note}>{note}</p>
+                ))}
               </>
             ),
             confirmLabel: "Confirm and save",
             danger: true,
-          }),
+          });
+        },
       }),
     )
       .then(async (saved) => {

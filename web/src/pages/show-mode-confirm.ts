@@ -2,7 +2,7 @@
 // show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
 // has said yes.
 
-import type { ChangeAsks, Confirmation, ToldAsk } from "../../../shared/change-asks.js";
+import type { ChangeAsks, Confirmation, MovingDevices, ToldAsk } from "../../../shared/change-asks.js";
 import { bodyField } from "../../../shared/field-problem.js";
 import { plural } from "./bridge-tables.js";
 import { humaniseSyncText } from "./sync-model.js";
@@ -18,6 +18,8 @@ export interface ShowModeRefusal {
   afterConfirm: boolean;
   /** How many connected devices the change cuts off, 0 included; absent when the server did not say. */
   devices?: number;
+  /** How many go to each console, none included; absent when the server did not say (an older one). */
+  moving?: MovingDevices;
 }
 
 /**
@@ -42,7 +44,22 @@ export function showModeDevicesOf(err: unknown): number | undefined {
 /** What the server's 403 says a yes to its reasons is sent back with; undefined from one that does not (an older server's). */
 export function showModeToldOf(err: unknown): readonly ToldAsk[] | undefined {
   const told = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "told") : undefined;
-  return Array.isArray(told) ? (told as readonly ToldAsk[]) : undefined;
+  return Array.isArray(told) && told.every(isToldAsk) ? told : undefined;
+}
+
+function isToldAsk(value: unknown): value is ToldAsk {
+  const devices = bodyField(value, "devices");
+  return typeof bodyField(value, "ask") === "string" && (devices === undefined || typeof devices === "number");
+}
+
+/** How many connected devices the server said go to each console: none when it told what the change does and named none. */
+function showModeMovingOf(err: unknown): MovingDevices | undefined {
+  const moving = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "moving") : undefined;
+  const [A, B] = [bodyField(moving, "A"), bodyField(moving, "B")];
+  if (typeof A === "number" && typeof B === "number") {
+    return { A, B };
+  }
+  return showModeToldOf(err) === undefined ? undefined : { A: 0, B: 0 };
 }
 
 /**
@@ -122,6 +139,41 @@ export async function askServerFirst(probe: () => Promise<{ asks?: ChangeAsks }>
   }
 }
 
+/** Show mode's question over a refusal, in the words of every tab: its title, what comes before the reasons, them, and what comes after. */
+export interface ShowModeQuestion {
+  title: string;
+  intro: string;
+  reasons: string[];
+  notes: string[];
+}
+
+/**
+ * `first`: the intro of a first question (a change already confirmed has its own). `apps`: the connected apps the page
+ * read as changing console, said only when the server does not count them itself: its count is the one of now.
+ * `note`: said instead of any count.
+ */
+export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps, note }: { apps?: number | undefined; note?: string | undefined } = {}): ShowModeQuestion {
+  const reasons = showModeReasonsShown(refusal.reasons);
+  const more = "Show mode is on, and this change does more than when you confirmed it";
+  const intro = refusal.afterConfirm
+    ? `${more}${reasons.length > 0 ? ". What it does now:" : ": it needs a new confirmation."}`
+    : reasons.length > 0
+      ? first
+      : "Show mode is on. This change needs your confirmation.";
+  const moved = refusal.moving ? refusal.moving.A + refusal.moving.B : apps;
+  // A reason that counts the devices disconnected says it already.
+  const cutOff = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) ? null : devicesCutOffText(refusal.devices);
+  const counts = [...(cutOff === null ? [] : [cutOff]), ...(moved !== undefined && (moved > 0 || apps !== undefined) ? [movedText(moved)] : [])];
+  return { title: `Show mode asks for a ${refusal.afterConfirm ? "new " : ""}confirmation`, intro, reasons, notes: note === undefined ? counts : [note] };
+}
+
+function movedText(apps: number): string {
+  if (apps === 0) {
+    return "No connected app changes console.";
+  }
+  return `${plural(apps, "connected app")} affected; ${apps === 1 ? "it reconnects and then sees" : "they reconnect and then see"} the other console.`;
+}
+
 /** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */
 export type ShowModeSendOutcome = "saved" | "declined" | "failed";
 
@@ -161,7 +213,8 @@ export async function sendWithShowModeConfirm(opts: {
       }
       opts.reset();
       const counted = showModeDevicesOf(err);
-      if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(counted === undefined ? {} : { devices: counted }) }))) {
+      const moving = showModeMovingOf(err);
+      if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(counted === undefined ? {} : { devices: counted }), ...(moving === undefined ? {} : { moving }) }))) {
         return "declined";
       }
       confirmed = true;

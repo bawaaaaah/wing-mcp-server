@@ -83,7 +83,7 @@ import {
   type LiveToggleState,
 } from "./sync-model.js";
 import type { ChangeAsks } from "../../../shared/change-asks.js";
-import { askServerFirst, confirmation, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
+import { askServerFirst, confirmation, sendWithShowModeConfirm, showModeQuestion, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
 import {
   editsFromAfterSave,
   offFailedLead,
@@ -409,21 +409,14 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       },
       refusalOf: showModeReasonsOf,
       reset: () => mutation.reset(),
-      ask: async ({ reasons, afterConfirm }) => {
+      ask: async (asked) => {
         if (offWanted()) {
           return false;
         }
-        const shown = showModeReasonsShown(reasons);
+        const { title, intro, reasons, notes } = showModeQuestion(asked, "Show mode is on. This change needs your confirmation for these reasons:");
         return confirm({
-          title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
-          message: confirmBody(
-            shown,
-            afterConfirm
-              ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
-              : shown.length > 0
-                ? "Show mode is on. This change needs your confirmation for these reasons:"
-                : "Show mode is on. This change needs your confirmation.",
-          ),
+          title,
+          message: confirmBody(reasons, intro, notes.join(" ")),
           confirmLabel: "Confirm and save",
           danger: true,
         });

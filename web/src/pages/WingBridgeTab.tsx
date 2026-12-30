@@ -48,7 +48,7 @@ import {
   type PortField,
 } from "./bridge-tables.js";
 import type { ChangeAsks, ToldAsk } from "../../../shared/change-asks.js";
-import { askServerFirst, confirmation, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
+import { askServerFirst, confirmation, sendWithShowModeConfirm, showModeQuestion, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
 
 /** The profile the editor opens on: a new one (`isNew`, possibly from a connected app) or an existing one. */
 interface Draft {
@@ -146,39 +146,23 @@ async function confirmAndSend(
     send: opts.send,
     reset: opts.reset,
     refusalOf: showModeReasonsOf,
-    ask: ({ reasons, afterConfirm }) => {
-      const shown = showModeReasonsShown(reasons);
-      const list = shown.length > 0 && (
-        <ul>
-          {shown.map((reason) => (
-            <li key={reason}>{reason}</li>
-          ))}
-        </ul>
-      );
+    ask: (refusal) => {
+      const { title, intro, reasons, notes } = showModeQuestion(refusal, "Show mode is on. This change acts on the running show:", { apps: opts.apps, note: opts.note });
       return confirm({
-        title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
+        title,
         message: (
           <>
-            <p>
-              {afterConfirm
-                ? shown.length > 0
-                  ? "Show mode is on, and the settings this change depends on changed after it was confirmed. What it does now:"
-                  : "Show mode is on, and the settings this change depends on changed after it was confirmed: it needs a new confirmation."
-                : shown.length > 0
-                  ? "Show mode is on. This change acts on the running show:"
-                  : "Show mode is on. This change needs your confirmation."}
-            </p>
-            {list}
-            {opts.note !== undefined && <p>{opts.note}</p>}
-            {opts.apps !== undefined && (
-              <p>
-                {opts.apps === 0
-                  ? "No connected app is affected."
-                  : opts.apps === 1
-                    ? "1 connected app affected; it reconnects and then sees the other console."
-                    : `${opts.apps} connected apps affected; they reconnect and then see the other console.`}
-              </p>
+            <p>{intro}</p>
+            {reasons.length > 0 && (
+              <ul>
+                {reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
             )}
+            {notes.map((note) => (
+              <p key={note}>{note}</p>
+            ))}
           </>
         ),
         confirmLabel: "Confirm and save",

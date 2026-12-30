@@ -290,7 +290,7 @@ describe("Config tab: Save in show mode", () => {
       [edits, {}],
       [edits, { confirm: true, confirmedDevices: 2, confirmedAsks: told }],
     ]);
-    expect(asked).to.deep.equal([{ reasons: ["console A host changed"], afterConfirm: false, devices: 2 }]);
+    expect(asked).to.deep.equal([{ reasons: ["console A host changed"], afterConfirm: false, devices: 2, moving: { A: 0, B: 0 } }]);
   });
 
   it("a No saves nothing (the draft kept); any other error is the save's error", async () => {

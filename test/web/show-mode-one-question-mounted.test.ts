@@ -23,8 +23,8 @@ async function answered(run: Promise<unknown>): Promise<unknown> {
     return await run;
   } catch (err) {
     expect(err).to.be.instanceOf(WingConfirmRequiredError);
-    const { message, reasons, devices, told } = err as WingConfirmRequiredError;
-    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }), ...(told === undefined ? {} : { told }) } };
+    const { message, reasons, devices, moving, told } = err as WingConfirmRequiredError;
+    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }) } };
   }
 }
 
@@ -136,7 +136,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     const told = { confirmedAsks: [{ ask: "the native bridge's port changed (2222 -> 3222): its tablets are cut off" }] };
     expect(posts).to.deep.equal([{ nativePort: 3222 }, { nativePort: 3222, confirm: true, confirmedDevices: 0, ...told }]);
     expect(config().bridgeNativePort, "nobody cut off yet").to.equal(2222);
-    expect(dialog(m)).to.include("3 connected devices more than when this was confirmed");
+    expect(dialog(m)).to.include("3 connected devices more than when this was confirmed").and.include("3 connected devices will be cut off.").and.include("does more than when you confirmed it");
     await m.click(button(m, "Confirm and save"), 50);
     expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3, confirmedAsks: [...told.confirmedAsks, { ask: "cut off", devices: 3 }] });
     expect(config().bridgeNativePort).to.equal(3222);
@@ -178,6 +178,8 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     await m.click(button(m, "Move and save"), 50);
     expect(config().bridgeProfiles[0]?.console, "nobody moved yet").to.equal("A");
     expect(dialog(m)).to.include("Show mode asks for a new confirmation").and.include("10.0.0.20: A → B, 10.0.0.21: A → B, 10.0.0.22: A → B");
+    // Review: "1 connected app affected", as counted at the click, and settings said changed that nobody had.
+    expect(dialog(m)).to.include("this change does more than when you confirmed it. What it does now:").and.include("3 connected apps affected; they reconnect").and.not.match(/1 connected app|settings/);
     await m.click(button(m, "Confirm and save"), 50);
     expect(posts).to.have.length(2);
     expect(config().bridgeProfiles[0]?.console).to.equal("B");
@@ -427,7 +429,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       expect(dialog(m)).to.include("No connected device is cut off right now.");
       connected = 2;
       await m.click(button(m, "Confirm and save"), 50);
-      expect(dialog(m)).to.include("2 connected devices will be cut off.");
+      expect(dialog(m)).to.include("2 connected devices will be cut off.").and.include("does more than when you confirmed it").and.not.include("settings this change depends on");
       await m.click(button(m, "Confirm and save"), 50);
       expect(bodies.map(({ confirmedAsks }) => confirmedAsks), "with what each question was asked for").to.deep.equal([undefined, [{ ask: "console A moved 0123456789abcdef" }], [{ ask: "console A moved 0123456789abcdef" }]]);
       expect(bodies.map(({ confirm, confirmedDevices }) => [confirm, confirmedDevices])).to.deep.equal([[undefined, undefined], [true, 0], [true, 2]]);
