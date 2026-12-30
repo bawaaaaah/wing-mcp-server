@@ -27,6 +27,7 @@
 // wing-bridge.ts, wing-sync-ops.ts and wing-plugin.ts import this file.
 
 import { isDeepStrictEqual } from "node:util";
+import type { ChangeAsks } from "#shared/change-asks.js";
 import type { WingConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, type WingShowModeGateError } from "./wing-errors.js";
 import {
@@ -343,6 +344,17 @@ export class WingConfigPatchConfirmRequiredError extends WingConfirmRequiredErro
       devices,
     );
   }
+}
+
+/**
+ * What every gate finds in `patch` laid over `previous`, for a dry run: the same whether show mode is on
+ * or not (`showMode` says which), so that whoever asks before sending has everything a 403 would say,
+ * even when what it read of show mode is out of date. Refuses nothing, clears nothing.
+ */
+export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources): ChangeAsks {
+  const gated = changeOf(change);
+  const devices = devicesCutOff(gated, sources);
+  return { showMode: showModeApplies(gated), reasons: textsOf(reasonsOf(gated, sources)), ...(devices === undefined ? {} : { devices }) };
 }
 
 /**

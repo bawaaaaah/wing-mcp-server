@@ -505,3 +505,13 @@ export function disconnectText(change: DisconnectingChange, dropped: number): st
     ? `No ${which} app is connected now; apps must then use port ${change.to}.`
     : `${plural(dropped, `connected ${which} app`)} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`;
 }
+
+/**
+ * The server's reasons that the question of a profile's move to another console does not say already: the
+ * move itself, and the connected apps that move with it. Those are kept when the profile now recognises
+ * other devices too: the apps named are then not only the ones the question counts.
+ */
+export function reasonsBesideMove(reasons: readonly string[]): string[] {
+  const others = reasons.some((reason) => /^profile ".*" now matches other devices/.test(reason));
+  return reasons.filter((reason) => !/^profile ".*" console [AB] -> [AB]$/.test(reason) && (others || !reason.startsWith("connected now and moving: ")));
+}

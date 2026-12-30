@@ -2,6 +2,7 @@
 // show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
 // has said yes.
 
+import type { ChangeAsks } from "../../../shared/change-asks.js";
 import { bodyField } from "../../../shared/field-problem.js";
 import { humaniseSyncText } from "./sync-model.js";
 
@@ -76,6 +77,22 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
     return text.charAt(0).toUpperCase() + text.slice(1);
   });
   return [...new Set(shown.filter((text) => text !== ""))];
+}
+
+/**
+ * What the server asks about a change (a dry run's `asks`), read before the page asks its own question of
+ * one that does more than that question says: whatever the page knows of show mode, which may be out of
+ * date. Null when the server refused the change: nothing to ask, its reason is in the mutation's error.
+ * The mutation is reset once answered, nothing having been saved.
+ */
+export async function askServerFirst(probe: () => Promise<{ asks?: ChangeAsks }>, reset: () => void): Promise<ChangeAsks | null> {
+  try {
+    const { asks } = await probe();
+    reset();
+    return asks ?? { showMode: false, reasons: [] };
+  } catch {
+    return null;
+  }
 }
 
 /** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */

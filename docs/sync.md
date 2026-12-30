@@ -195,7 +195,11 @@ While show mode is on, `wing_sync_configure`, `wing_sync_strip_set` and `PUT ...
 
 Narrowing (removing strips or scopes, turning sync off) needs none. The route
 answers `403 { error, reasons: string[] }` without it; `confirm` is sent in the config body itself
-(`{ ...syncConfig, confirm: true }`) and is never stored. A real `POST .../sync/now` asks for
+(`{ ...syncConfig, confirm: true }`) and is never stored. `dryRun: true` in that body saves nothing and
+turns nothing off: a change a save would refuse is refused alike, and any other answers the settings in
+force as `config`, with `asks: { showMode, reasons, devices? }`, what the `403` would list (the bridge's
+reasons included), show mode on or off. The Sync tab asks this first of a Save that moves console B, so
+its one question says all it does. A real `POST .../sync/now` asks for
 `confirm: true` too, with the same `403` (`reasons`: what is rewritten, and where). Other dashboard writes bypass show mode (see [bridge.md](bridge.md)).
 
 A change is checked against the settings in force when it arrives, then applied in turn with every

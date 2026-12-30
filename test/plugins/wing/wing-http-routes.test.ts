@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
-import { bridgeConfigDefaults, syncTurnedOff, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { BridgeProfileSchema, bridgeConfigDefaults, syncTurnedOff, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingMeterClient } from "../../../src/plugins/wing/wing-meter-client.js";
 import { WingMicCalibrationStore } from "../../../src/plugins/wing/wing-mic-calibration-store.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT, MUTEGROUP_COUNT } from "../../../src/plugins/wing/wing-node-paths.js";
@@ -454,6 +454,48 @@ describe("WING REST routes", () => {
 
       const status = (await (await fetch(base + "/bridge")).json()) as Record<string, unknown>;
       expect(status).to.include.keys("defaultConsole", "consoles");
+    });
+  });
+
+  describe("dryRun: what a change does, asked of the server before anything is saved", () => {
+    const SYNC = { ...WingSyncConfigSchema.parse({ scopes: ["fader"], strips: [{ kind: "ch", a: 1 }] }), enabled: true, peerHost: "10.0.0.2" };
+    const mon = { id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "A" };
+    async function put(body: unknown) {
+      const res = await fetch(base + "/sync/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    }
+
+    for (const showMode of [true, false]) {
+      it(`show mode ${showMode ? "on" : "off"}: its reasons all the same, nothing saved`, async () => {
+        patchConfig({ showMode, bridgeEnabled: true, bridgeDefaultConsole: "B", sync: SYNC, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });
+        const before = currentConfig();
+        const profile = await post("/bridge/profiles", { ...mon, console: "B", confirm: true, dryRun: true });
+        expect(profile.status).to.equal(200);
+        expect(profile.body.asks).to.deep.equal({ showMode, reasons: ['profile "Monitors" console A -> B'] });
+        const bridge = await post("/bridge", { defaultConsole: "A", dryRun: true });
+        expect(bridge.body.asks).to.deep.equal({ showMode, reasons: ["default console B -> A"] });
+        const { enabled: _enabled, ...settings } = SYNC;
+        const moved = await put({ ...settings, peerHost: "10.0.0.3", confirm: true, dryRun: true });
+        expect(moved.status).to.equal(200);
+        expect(moved.body).to.deep.equal({
+          config: SYNC,
+          asks: { showMode, reasons: ["peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"] },
+        });
+        expect((await put({ ...settings, peerHost: "10.0.0.2", dryRun: true })).body.asks).to.deep.equal({ showMode, reasons: [] });
+        // The OFF too is only looked at.
+        for (const off of [{ enabled: false }, { ...SYNC, enabled: false }]) {
+          expect((await put({ ...off, dryRun: true })).body).to.deep.equal({ config: SYNC, asks: { showMode, reasons: [] } });
+        }
+        expect(currentConfig(), "never saved").to.equal(before);
+      });
+    }
+
+    it("refuses what a save would, before any question", async () => {
+      patchConfig({ bridgeEnabled: true, showMode: true, sync: { ...SYNC, peerHost: "" } });
+      expect((await post("/bridge/profiles", { ...mon, console: "B", dryRun: true })).status).to.equal(422);
+      expect((await put({ ...SYNC, peerHost: "bad host!", dryRun: true })).status).to.equal(422);
+      expect((await put({ peerHost: "10.0.0.3", dryRun: true })).status, "settings missing").to.equal(400);
+      expect((await put({ ...SYNC, enabled: false, peerHost: "10.0.0.3", confirm: true, dryRun: true })).status, "an OFF with other changes, as without confirm").to.equal(422);
     });
   });
 

@@ -55,7 +55,8 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   /**
    * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
    * A change that moves devices to another console (a profile's `console`), or lets them change less, answers 403 in show mode
-   * without `confirm: true` (DELETE: `?confirm=1`; 404 for an id no profile has). Console B needs sync.peerHost while the bridge is on (422).
+   * without `confirm: true` (DELETE: `?confirm=1`; 404 for an id no profile has). POST with `dryRun: true` saves
+   * nothing: the refusals of a save, else the status with `asks`, what show mode asks about the change, on or off. Console B needs sync.peerHost while the bridge is on (422).
    */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_PROFILES_SHAPE, req, res);
@@ -70,7 +71,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
       res.status(400).json({ error: formatZodIssues(parsed.error.issues, "profile") });
       return;
     }
-    await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { confirm: confirmed(req) }));
+    await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { confirm: confirmed(req), dryRun: (req.body as Record<string, unknown>).dryRun === true }));
   });
   router.delete("/bridge/profiles/:id", async (req: Request, res: Response) => {
     const id = String(req.params.id);

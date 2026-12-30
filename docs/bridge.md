@@ -506,8 +506,11 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   count: those of the OSC or native listener that stops or restarts, not the tablets that would no longer find
   the bridge in their list (a name changed cuts nobody off: no `devices` then). The Bridge and Config tabs always
   send it. A change that does more than the page's own question says (a profile's rights edited together with
-  its console, console B moved from the Sync tab under bridged devices) is sent without `confirm` first, and
-  the one question asked shows the server's reasons too. And
+  its console, console B moved from the Sync tab under bridged devices) is first sent with `dryRun: true`
+  (`POST /bridge`, `POST /bridge/profiles`, `PUT .../sync/config`): nothing is saved, and the answer's
+  `asks` (`{ showMode, reasons, devices? }`) is what the `403` would say, show mode on or off, so that what the
+  page last read of show mode decides nothing. The page then asks its one question, with those reasons it does
+  not say already, and its yes is sent as `confirm: true`. And
   turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. With every device
@@ -586,9 +589,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   moves to a new port or interface tried on a throwaway socket closed at once, so a port another
   program holds, or an interface that is not this machine's, is said too; a listener left as it is is
   not tried, even one failing (its listen error says why already), and the bridge's own live ports
-  count as free on the same interface; run after any restart still going; nothing saved, nothing
-  asked), so a port the server refuses or cannot have is said by its field before the question. A
-  forecast, not a promise: a save never refuses a taken port (it reports the listener's error), and
+  count as free on the same interface; run after any restart still going; nothing saved), so a port the server refuses or cannot have is said by its field before the question. A
+  forecast (whose `asks` says what show mode asks about the change), not a promise: a save never refuses a taken port (it reports the listener's error), and
   is judged later, over the config then in force, show mode included. The native port may not be this server's
   own web and MCP port (`PORT`) on an interface the web server listens on (`MCP_BIND_HOST`; distinct
   interfaces are fine, 127.0.0.1 and ::1 included; `::` is taken as covering IPv4 too): refused with 422, and one already saved is never bound at startup (the bridge
@@ -648,7 +650,7 @@ Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
 | `GET /bridge` | the status above |
 | `POST /bridge` | `wing_bridge_configure` |
 | `PUT /bridge/safes`, `POST /bridge/safes` | replace the safes, or add / remove (`mode`); `403` in show mode when a strip is unmarked while the marked ones are the only ones writable |
-| `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one (`404` for an id no profile has) |
+| `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one (`404` for an id no profile has). `POST` with `dryRun: true` saves nothing: the refusals of a save, or the status with `asks` |
 
 A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
 `403 { error, reasons: string[], devices?: number }` (`devices`: how many connected ones it cuts off) until `confirm: true` is sent (in the body, or `?confirm=1` for the

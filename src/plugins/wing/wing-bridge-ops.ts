@@ -4,6 +4,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import type { ChangeAsks } from "#shared/change-asks.js";
 import type { BridgeStatus } from "./wing-bridge.js";
 import { countSafes } from "./wing-bridge-safes.js";
 import { bridgeRoutingIssue, bridgeSettingsFromConfig, profileMacProblems } from "./wing-bridge-settings.js";
@@ -11,7 +12,7 @@ import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProf
 import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { bridgeChangeEffect, clearConfigChange, confirmedDevicesNote } from "./wing-show-mode.js";
+import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote } from "./wing-show-mode.js";
 
 /** What `wing_bridge_configure` and `POST /bridge` accept. */
 export const BRIDGE_CONFIGURE_SHAPE = {
@@ -53,7 +54,7 @@ export const BRIDGE_CONFIGURE_SHAPE = {
     .optional()
     .describe(
       "Only check the change (the same refusals as a save: the native port on this server's own HTTP port, console B unset...; " +
-        "and each listener it moves to a new port or interface tried on a throwaway socket, closed at once: a port taken) and answer the status as it is: nothing saved, no show-mode question. " +
+        "and each listener it moves to a new port or interface tried on a throwaway socket, closed at once: a port taken) and answer the status as it is, with `asks`: { showMode, reasons, devices }, what show mode asks about it (the reasons and devices of its refusal), show mode on or off. Nothing saved. " +
         "A forecast, not a promise: the save may still be refused (show mode, another client's save meanwhile) or pass where this refused (a save never refuses a taken port: it reports the listener's error).",
     ),
 };
@@ -114,7 +115,10 @@ function asConfigValueError(err: unknown): unknown {
   return err instanceof z.ZodError ? WingConfigValueError.fromIssues(err.issues, "config") : err;
 }
 
-async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { confirm?: boolean | undefined; confirmedDevices?: number | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeStatus> {
+/** A bridge change's answer: the status and, after a dry run, what show mode asks about the change. */
+export type BridgeChangeAnswer = BridgeStatus & { asks?: ChangeAsks };
+
+async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { confirm?: boolean | undefined; confirmedDevices?: number | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeChangeAnswer> {
   const current = ctx.getConfig();
   const fields = typeof patch === "function" ? patch(current) : patch;
   const next = { ...current, ...fields } as WingConfig;
@@ -123,6 +127,7 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
   if (routingIssue && (bridgeRoutingIssue(current) === null || "bridgeProfiles" in fields || "bridgeDefaultConsole" in fields)) {
     throw new WingValueError(routingIssue);
   }
+  const sources = { bridgeRouting: () => ctx.bridge.routingGate() };
   if (opts.dryRun) {
     // What the save would refuse, before the dashboard asks the operator anything (a port move drops apps).
     // Its schema and its checks beyond it (hosts, the HTTP port), over the config in force, every refusal at once.
@@ -137,12 +142,12 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
     if (taken) {
       throw new WingConfigValueError([taken]);
     }
-    return ctx.bridge.getStatus();
+    return { ...ctx.bridge.getStatus(), asks: changeAsks({ previous: current, patch: fields }, sources) };
   }
   // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds the bridge gates' reasons.
   const clearance = clearConfigChange(
     { previous: current, patch: fields },
-    { bridgeRouting: () => ctx.bridge.routingGate() },
+    sources,
     {
       confirm: opts.confirm,
       confirmedDevices: opts.confirmedDevices,
@@ -158,7 +163,7 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
   return ctx.bridge.getStatus();
 }
 
-export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureInput): Promise<BridgeStatus> {
+export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureInput): Promise<BridgeChangeAnswer> {
   const patch: Partial<WingConfig> = {};
   if (input.enabled !== undefined) {
     patch.bridgeEnabled = input.enabled;
@@ -245,8 +250,8 @@ export function setBridgeProfiles(
   mode: BridgeProfilesMode,
   profiles?: BridgeProfile[],
   ids?: string[],
-  opts: { confirm?: boolean | undefined } = {},
-): Promise<BridgeStatus> {
+  opts: { confirm?: boolean | undefined; dryRun?: boolean | undefined } = {},
+): Promise<BridgeChangeAnswer> {
   if (mode === "remove" && !ids?.length) {
     throw new WingValueError("remove needs `ids`.");
   }

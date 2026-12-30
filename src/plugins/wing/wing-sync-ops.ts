@@ -4,6 +4,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import type { ChangeAsks } from "#shared/change-asks.js";
 import {
   SYNC_STRIP_COUNTS,
   SYNC_STRIP_KINDS,
@@ -19,7 +20,7 @@ import {
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingRequestError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { clearConfigChange, type ShowModeClearance } from "./wing-show-mode.js";
+import { changeAsks, clearConfigChange, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 
@@ -120,17 +121,20 @@ const SYNC_CONFIG_REQUIRED_FIELDS = (Object.keys(WingSyncConfigSchema.shape) as 
  * `enabled` left out keeps sync as it is. `enabled: false` with `confirm: true` may leave settings out:
  * with some missing it is the OFF, which saves none of them (see saveSyncConfig). A body that is not
  * a JSON object, or one missing a setting, is refused (WingRequestError: 400 on the route).
+ * `dryRun: true` is taken out too: the change is then read as sent without `confirm`.
  */
-export function syncConfigFromBody(body: unknown): { config: Record<string, unknown>; confirm: boolean } {
+export function syncConfigFromBody(body: unknown): { config: Record<string, unknown>; confirm: boolean; dryRun: boolean } {
   if (!isRecord(body)) {
     throw new WingRequestError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
-  const { confirm, ...fields } = body;
+  const { confirm: confirmField, dryRun: dryRunField, ...fields } = body;
+  const dryRun = dryRunField === true;
+  const confirm = confirmField === true && !dryRun;
   if (isOffAsAsked(fields)) {
-    return { config: { enabled: false }, confirm: confirm === true };
+    return { config: { enabled: false }, confirm, dryRun };
   }
-  if (fields.enabled === false && confirm === true) {
-    return { config: fields, confirm: true };
+  if (fields.enabled === false && confirm) {
+    return { config: fields, confirm, dryRun };
   }
   const missing = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => !Object.hasOwn(fields, key));
   if (missing.length > 0) {
@@ -139,7 +143,7 @@ export function syncConfigFromBody(body: unknown): { config: Record<string, unkn
         'or send { "enabled": false } alone to turn sync off and keep the settings).',
     );
   }
-  return { config: fields, confirm: confirm === true };
+  return { config: fields, confirm, dryRun };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -263,21 +267,51 @@ export async function saveSyncConfig(ctx: WingPluginContext, candidate: unknown,
   if (opts.confirm === true && isRecord(candidate) && candidate.enabled === false) {
     return saveConfirmedOff(ctx, candidate, base);
   }
+  const next = settingsOver(ctx, candidate, base);
+  if (next === "off") {
+    return saveSyncOff(ctx);
+  }
+  const changed = Object.fromEntries(changedFields(next, base).map((key) => [key, next[key]]));
+  return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), opts);
+}
+
+/**
+ * The settings `candidate` (whole, or without `enabled`) makes over `base`, those of the moment, checked;
+ * "off" when it turns sync off and changes nothing else. Refused as saveSyncConfig says.
+ */
+function settingsOver(ctx: WingPluginContext, candidate: unknown, base: WingSyncConfig): WingSyncConfig | "off" {
   const settings = isRecord(candidate) && !Object.hasOwn(candidate, "enabled") ? { ...candidate, enabled: base.enabled } : candidate;
   const parsed = parseSyncConfig(settings);
   if (base.enabled && !parsed.enabled) {
     const others = changedFields(parsed, base).filter((key) => key !== "enabled");
     if (others.length === 0) {
-      return saveSyncOff(ctx);
+      return "off";
     }
     throw new WingValueError(
       `enabled: false with other changes (${others.join(", ")}): refused, as these may be settings copied before sync was turned on. ` +
         'Send { "enabled": false } alone to turn sync off, and the settings without enabled to change them.',
     );
   }
-  const next = checkSyncConfig(ctx, parsed);
-  const changed = Object.fromEntries(changedFields(next, base).map((key) => [key, next[key]]));
-  return saveSyncEdit(ctx, (sync) => ({ ...sync, ...changed }), opts);
+  return checkSyncConfig(ctx, parsed);
+}
+
+/**
+ * What show mode asks about saving `candidate` (its reasons, show mode on or off), nothing saved nor
+ * turned off: the refusals of the save itself (saveSyncConfig without `confirm`, the whole config's
+ * included) come first. An OFF asks nothing.
+ */
+function syncConfigAsks(ctx: WingPluginContext, candidate: unknown): ChangeAsks {
+  const current = ctx.getConfig();
+  const next = isOffAsAsked(candidate) ? "off" : settingsOver(ctx, candidate, current.sync ?? defaultSyncConfig());
+  if (next === "off") {
+    return { showMode: current.showMode, reasons: [] };
+  }
+  try {
+    ctx.parseConfigChange({ ...current, sync: next });
+  } catch (err) {
+    throw err instanceof z.ZodError ? WingConfigValueError.fromIssues(err.issues, "sync") : err;
+  }
+  return changeAsks({ previous: current, patch: { sync: next } }, { bridgeRouting: () => ctx.bridge.routingGate() });
 }
 
 /**
@@ -308,6 +342,8 @@ export interface SyncConfigAnswer {
   ignored?: string[];
   /** The same, said as wing_sync_configure says it. */
   note?: string;
+  /** After a dry run (`config`: the settings in force): what show mode asks about the change. */
+  asks?: ChangeAsks;
 }
 
 /**
@@ -317,8 +353,11 @@ export interface SyncConfigAnswer {
  * spelled otherwise (a host with a space around it) is as it was.
  */
 export async function putSyncConfig(ctx: WingPluginContext, body: unknown): Promise<SyncConfigAnswer> {
-  const { config, confirm } = syncConfigFromBody(body);
+  const { config, confirm, dryRun } = syncConfigFromBody(body);
   const arrivedOver = readSyncConfig(ctx) ?? defaultSyncConfig();
+  if (dryRun) {
+    return { config: arrivedOver, asks: syncConfigAsks(ctx, config) };
+  }
   const saved = await saveSyncConfig(ctx, config, { confirm });
   const ignored = SYNC_CONFIG_REQUIRED_FIELDS.filter((key) => {
     if (!Object.hasOwn(config, key)) {

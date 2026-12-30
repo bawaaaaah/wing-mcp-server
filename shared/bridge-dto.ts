@@ -170,7 +170,7 @@ export interface BridgeConfigureRequest {
   confirm?: boolean;
   /** With it: how many connected devices the operator was told are cut off; more by then, asked again. */
   confirmedDevices?: number;
-  /** Only check the change (422 for what a save would refuse); nothing saved, nothing asked. */
+  /** Only check the change (422 for what a save would refuse); nothing saved, what show mode asks about it answered (`asks`). */
   dryRun?: boolean;
 }
 

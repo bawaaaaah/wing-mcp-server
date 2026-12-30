@@ -1882,6 +1882,7 @@ export type {
   BridgeSafesRequest,
 } from "../../../shared/bridge-dto.js";
 import type { BridgeConfigureRequest, BridgeProfile, BridgeSafesRequest, BridgeStatus } from "../../../shared/bridge-dto.js";
+import type { ChangeAsks } from "../../../shared/change-asks.js";
 
 const BRIDGE_QUERY_KEY = ["wing-bridge"];
 
@@ -1895,7 +1896,7 @@ export function useBridgeStatus(): UseQueryResult<BridgeStatus> {
 }
 
 /** Both bridge writes persist into the plugin config, so the Config tab's copy is refreshed too. */
-function useBridgeMutation<T>(send: (body: T) => Promise<BridgeStatus>): UseMutationResult<BridgeStatus, Error, T, unknown> {
+function useBridgeMutation<T, R extends BridgeStatus = BridgeStatus>(send: (body: T) => Promise<R>): UseMutationResult<R, Error, T, unknown> {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: send,
@@ -1912,10 +1913,15 @@ export function useConfigureBridge(): UseMutationResult<BridgeStatus, Error, Bri
   );
 }
 
-/** `confirm`: show mode answers 403 (with `reasons`) when the save moves devices to another console. */
-export function useSaveBridgeProfile(): UseMutationResult<BridgeStatus, Error, BridgeProfile & { confirm?: boolean }, unknown> {
-  return useBridgeMutation((profile: BridgeProfile & { confirm?: boolean }) =>
-    apiFetch<BridgeStatus>("/api/plugins/wing/bridge/profiles", { method: "POST", body: JSON.stringify(profile) }),
+/**
+ * `confirm`: show mode answers 403 (with `reasons`) when the save moves devices to another console.
+ * `dryRun`: nothing saved, the answer's `asks` says what show mode asks about it, on or off.
+ */
+export type SaveBridgeProfileRequest = BridgeProfile & { confirm?: boolean; dryRun?: boolean };
+
+export function useSaveBridgeProfile(): UseMutationResult<BridgeStatus & { asks?: ChangeAsks }, Error, SaveBridgeProfileRequest, unknown> {
+  return useBridgeMutation((profile: SaveBridgeProfileRequest) =>
+    apiFetch<BridgeStatus & { asks?: ChangeAsks }>("/api/plugins/wing/bridge/profiles", { method: "POST", body: JSON.stringify(profile) }),
   );
 }
 
@@ -1980,17 +1986,22 @@ export interface SaveWingSyncConfigRequest {
   config: WingSyncConfig | WingSyncSettings | { enabled: false };
   /** Sent as `confirm: true` in the body, only after the operator accepted the confirmation. */
   confirm: boolean;
+  /** Nothing saved: the answer's `asks` says what show mode asks about the change, on or off. */
+  dryRun?: boolean;
 }
 
-export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncConfig }, Error, SaveWingSyncConfigRequest, unknown> {
+export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncConfig; asks?: ChangeAsks }, Error, SaveWingSyncConfigRequest, unknown> {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ config, confirm }: SaveWingSyncConfigRequest) =>
-      apiFetch<{ config: WingSyncConfig }>("/api/plugins/wing/sync/config", {
+    mutationFn: ({ config, confirm, dryRun }: SaveWingSyncConfigRequest) =>
+      apiFetch<{ config: WingSyncConfig; asks?: ChangeAsks }>("/api/plugins/wing/sync/config", {
         method: "PUT",
-        body: JSON.stringify(confirm ? { ...config, confirm: true } : config),
+        body: JSON.stringify({ ...config, ...(confirm ? { confirm: true } : {}), ...(dryRun ? { dryRun: true } : {}) }),
       }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, { dryRun }) => {
+      if (dryRun) {
+        return; // nothing saved
+      }
       // Show the saved values at once; the invalidation below then refreshes the status.
       queryClient.setQueryData<WingSyncOverview>(SYNC_QUERY_KEY, (old) => (old ? { ...old, config: saved.config } : old));
       void queryClient.invalidateQueries({ queryKey: SYNC_QUERY_KEY });

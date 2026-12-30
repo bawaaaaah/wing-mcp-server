@@ -28,6 +28,7 @@ import {
   consoleState,
   friendlyError,
   portRefusal,
+  reasonsBesideMove,
   plural,
   safesText,
   unreachableNote,
@@ -46,7 +47,8 @@ import {
   type DisconnectingChange,
   type PortField,
 } from "./bridge-tables.js";
-import { sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
+import type { ChangeAsks } from "../../../shared/change-asks.js";
+import { askServerFirst, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
 
 /** The profile the editor opens on: a new one (`isNew`, possibly from a connected app) or an existing one. */
 interface Draft {
@@ -108,9 +110,9 @@ type AskConfirm = ReturnType<typeof useConfirm>;
  * settings the change depends on changed after it was confirmed (see sendWithShowModeConfirm). That
  * 403 is a question, not an error, so the mutation is reset and nothing stays on screen after a
  * Cancel. A 403 without show mode's reasons (a token without the right) is an error, shown as one.
- * A change that does more than `ask` says (`beyond`) is sent without `confirm` first in show mode, so
- * that the server says all it does: `ask` is then shown once, those reasons in it, and only its yes is
- * sent as a confirmation.
+ * A change that does more than `ask` says (`probe`) is first asked about of the server, which saves nothing
+ * and says all it does, show mode on or off (what the page read of it may be out of date): `ask` is then
+ * shown once, what the server adds in it, and its yes is sent as the confirmation.
  */
 async function confirmAndSend(
   confirm: AskConfirm,
@@ -118,7 +120,8 @@ async function confirmAndSend(
   opts: {
     ask?: ConfirmOptions;
     showMode: boolean;
-    beyond?: boolean;
+    /** The change as a dry run, when it may do more than `ask` says. */
+    probe?: () => Promise<{ asks?: ChangeAsks }>;
     apps?: number;
     /** Said under show mode's reasons, instead of `apps`. */
     note?: string;
@@ -128,14 +131,16 @@ async function confirmAndSend(
     reset: () => void;
   },
 ): Promise<boolean> {
-  // Asked with the server's reasons in it, once it has said them.
-  const merged = opts.beyond && opts.showMode ? opts.ask : undefined;
-  if (opts.ask && !merged && !(await confirm(opts.ask))) {
+  const probed = opts.ask && opts.probe ? await askServerFirst(opts.probe, opts.reset) : undefined;
+  if (probed === null) {
+    return false;
+  }
+  if (opts.ask && !(await confirm(probed ? withServerReasons(opts.ask, probed, opts.showMode) : opts.ask))) {
     return false;
   }
   const outcome = await sendWithShowModeConfirm({
-    confirmed: opts.ask !== undefined && opts.showMode && !merged,
-    devices: opts.devices?.(),
+    confirmed: opts.ask !== undefined && (opts.showMode || probed !== undefined),
+    devices: opts.devices?.() ?? probed?.devices,
     send: opts.send,
     reset: opts.reset,
     refusalOf: showModeReasonsOf,
@@ -148,18 +153,6 @@ async function confirmAndSend(
           ))}
         </ul>
       );
-      if (merged && !afterConfirm) {
-        return confirm({
-          ...merged,
-          message: (
-            <>
-              {merged.message}
-              {list && <p>What this change does to the running show:</p>}
-              {list}
-            </>
-          ),
-        });
-      }
       return confirm({
         title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
         message: (
@@ -192,6 +185,30 @@ async function confirmAndSend(
     },
   });
   return outcome === "saved";
+}
+
+/** The page's question `ask` with what the server says of the change beside it (`asks`): what `ask` says already left out. */
+function withServerReasons(ask: ConfirmOptions, asks: ChangeAsks, showMode: boolean): ConfirmOptions {
+  const shown = showModeReasonsShown(reasonsBesideMove(asks.reasons));
+  return {
+    ...ask,
+    message: (
+      <>
+        {ask.message}
+        {asks.showMode && !showMode && <p>Show mode is on.</p>}
+        {shown.length > 0 && (
+          <>
+            <p>What this change also does:</p>
+            <ul>
+              {shown.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </>
+    ),
+  };
 }
 
 /** The operator's yes as the bridge route takes it, with how many devices the question said are cut off. */
@@ -1600,7 +1617,7 @@ function ProfileEditor({
       ...(ask ? { ask } : {}),
       showMode,
       // Its question says the move alone: rights or criteria edited with it are the server's to tell.
-      beyond: changesMoreThanConsole(next, status.profiles),
+      ...(changesMoreThanConsole(next, status.profiles) ? { probe: () => save.mutateAsync({ ...next, dryRun: true }) } : {}),
       // Rights alone changed, or a new profile: no app is known to change console.
       ...(!isNew && from !== to ? { apps } : {}),
       send: (confirmed) => save.mutateAsync(confirmed ? { ...next, confirm: true } : next),

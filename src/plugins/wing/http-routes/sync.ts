@@ -8,7 +8,9 @@
 // - PUT /sync/config when the change makes more follow live (sync turned on, master, direction or
 //   peer console changed, a strip starting to sync, a new edge or any new scope on a syncing strip;
 //   see syncChangesNeedingConfirm).
-//   `confirm` rides in the config body itself and is never persisted.
+//   `confirm` rides in the config body itself and is never persisted; so does `dryRun: true`: the
+//   refusals of a save, else the settings in force with `asks`, what show mode asks about the change,
+//   on or off. Nothing is saved, nor turned off.
 //
 // PUT /sync/config replaces the whole settings (every field required but `enabled`: left out, sync
 // stays as it is), except `{ "enabled": false }` alone, the OFF: it turns off the settings in force

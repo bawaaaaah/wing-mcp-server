@@ -82,7 +82,7 @@ import {
   type LiveToggleEvent,
   type LiveToggleState,
 } from "./sync-model.js";
-import { sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
+import { askServerFirst, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
 import {
   editsFromAfterSave,
   offFailedLead,
@@ -349,8 +349,8 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
    * dialog: ours (the edit looks risky) or, whenever the server answers 403 in show mode (after
    * `confirm: true` too: the settings the change depends on changed since), one that shows the
    * server's own reasons (see sendWithShowModeConfirm). `beyond`: the edit may do more than `lines` say
-   * (bridged devices on the console B it moves): in show mode it is sent without `confirm` first, and our
-   * dialog shown once, with what the server adds. Resolves with the settings the server
+   * (bridged devices on the console B it moves): the server is asked first what it does (nothing saved), show mode
+   * on or off as far as the page knows, and our dialog shown once, with what the server adds. Resolves with the settings the server
    * answered once saved, null when nothing was saved.
    */
   async function persist(
@@ -360,42 +360,50 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     labels: { title: string; confirmLabel: string; intro?: string },
     beyond = false,
   ): Promise<WingSyncConfig | null> {
-    const askOwn = (said: readonly string[]): Promise<boolean> =>
+    // The operator already hit the panic OFF: it must not wait behind a question about this save.
+    const offWanted = (): boolean => {
+      if (liveRef.current.offWanted) {
+        abandonedRef.current = true;
+      }
+      return liveRef.current.offWanted;
+    };
+    const askOwn = (said: readonly string[], showModeOn: boolean): Promise<boolean> =>
       confirm({
         title: labels.title,
         message: confirmBody(
           said,
           labels.intro,
           "Sync is live: the next change on a strip may overwrite values on the other console.",
-          riskShowModeNote(showMode, labels.confirmLabel),
+          riskShowModeNote(showModeOn, labels.confirmLabel),
         ),
         confirmLabel: labels.confirmLabel,
         danger: true,
       });
-    const merged = beyond && showMode && lines.length > 0;
-    let confirmed = false;
-    if (lines.length > 0 && !merged) {
-      if (!(await askOwn(lines))) {
+    if (lines.length > 0) {
+      const asks = beyond ? await askServerFirst(() => mutation.mutateAsync({ config, confirm: false, dryRun: true }), () => mutation.reset()) : undefined;
+      if (asks === null) {
+        saveFailedRef.current ||= mutation === save;
         return null;
       }
-      confirmed = true;
+      if (asks && offWanted()) {
+        return null;
+      }
+      const said = [...lines, ...showModeReasonsShown(reasonsBesideSync(asks?.reasons ?? []))];
+      if (!(await askOwn(said, showMode || asks?.showMode === true))) {
+        return null;
+      }
     }
     let answered: WingSyncConfig | null = null;
     const outcome = await sendWithShowModeConfirm({
-      confirmed,
+      confirmed: lines.length > 0,
       send: async (withConfirm) => {
         answered = (await mutation.mutateAsync({ config, confirm: withConfirm })).config;
       },
       refusalOf: showModeReasonsOf,
       reset: () => mutation.reset(),
       ask: async ({ reasons, afterConfirm }) => {
-        // The operator already hit the panic OFF: it must not wait behind a question about this save.
-        if (liveRef.current.offWanted) {
-          abandonedRef.current = true;
+        if (offWanted()) {
           return false;
-        }
-        if (merged && !afterConfirm) {
-          return askOwn([...lines, ...showModeReasonsShown(reasonsBesideSync(reasons))]);
         }
         const shown = showModeReasonsShown(reasons);
         return confirm({
