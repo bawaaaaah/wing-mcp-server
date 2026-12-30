@@ -555,6 +555,14 @@ describe("wing sync routes", () => {
     await start(true);
     expect((await send("PUT", "/sync/config", syncBody({ confirm: true }))).status).to.equal(200);
     expect((await send("POST", "/sync/now", {})).status).to.equal(403);
+    // Strips asked for that do not sync, or not that way, are skipped: the count is the most it can be.
+    for (const [body, reason] of [
+      [{ strips: [{ kind: "ch", a: 1 }] }, "1 strip will be rewritten on the console its direction targets"],
+      [{ strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2 }], edge: "A->B" }, "up to 2 strips will be rewritten on console B"],
+      [{ strips: [{ kind: "ch", a: 1 }], edge: "B->A" }, "up to 1 strip will be rewritten on console A"],
+    ] as const) {
+      expect((await send("POST", "/sync/now", body)).body).to.deep.include({ reasons: [reason] });
+    }
     expect((await send("POST", "/sync/now", { dryRun: true })).status).to.equal(200);
     expect((await send("POST", "/sync/now", { confirm: true })).status).to.equal(200);
     expect(rig.B.state.get("/ch/1/eq/1g")).to.equal(3);

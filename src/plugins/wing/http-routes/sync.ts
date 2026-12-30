@@ -27,10 +27,24 @@ import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
 import { WingConfirmRequiredError } from "../wing-errors.js";
 import type { WingPluginContext } from "../wing-plugin.js";
+import { listSyncedStrips } from "../wing-sync.js";
 import { describeSyncIssues, putSyncConfig, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE } from "../wing-sync-ops.js";
 import { respond, sendRouteError } from "./shared.js";
 
 const SyncNowBody = z.object(SYNC_NOW_SHAPE);
+
+/**
+ * What a run rewrites, for show mode's question: of the strips asked for, those not synced (or not in
+ * the direction asked for) are skipped, so their count is only the most it can be ("up to").
+ */
+function rewrittenStrips(ctx: WingPluginContext, { strips, edge }: z.infer<typeof SyncNowBody>): string {
+  if (strips === undefined) {
+    return "every synced strip";
+  }
+  const synced = listSyncedStrips(ctx.getConfig().sync);
+  const all = strips.every((ref) => synced.some((s) => s.kind === ref.kind && s.a === ref.a && (edge === undefined || s.edges.includes(edge))));
+  return `${all ? "" : "up to "}${strips.length} strip${strips.length === 1 ? "" : "s"}`;
+}
 
 export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void {
   router.get("/sync", async (req: Request, res: Response) => {
@@ -55,7 +69,7 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
     const body = parsed.data;
     if (!body.dryRun && ctx.getConfig().showMode && body.confirm !== true) {
       const target = body.edge === undefined ? "the console its direction targets" : `console ${body.edge === "A->B" ? "B" : "A"}`;
-      const which = body.strips === undefined ? "every synced strip" : `${body.strips.length} strip${body.strips.length === 1 ? "" : "s"}`;
+      const which = rewrittenStrips(ctx, body);
       sendRouteError(
         res,
         new WingConfirmRequiredError("Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).", [`${which} will be rewritten on ${target}`]),
