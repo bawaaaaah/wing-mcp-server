@@ -445,6 +445,12 @@ describe("WING REST routes", () => {
       // Removing a profile whose devices then change console is gated too.
       expect((await fetch(base + "/bridge/profiles/mon", { method: "DELETE" })).status).to.equal(403);
       expect((await fetch(base + "/bridge/profiles/mon?confirm=1", { method: "DELETE" })).status).to.equal(200);
+      // Gone already: said, and nothing saved (it answered 200, the bridge's listeners started again).
+      const before = currentConfig();
+      const gone = await fetch(base + "/bridge/profiles/mon?confirm=1", { method: "DELETE" });
+      expect(gone.status).to.equal(404);
+      expect(await gone.json()).to.deep.equal({ error: 'No device profile with the id "mon" exists.' });
+      expect(currentConfig(), "the same config, not saved again").to.equal(before);
 
       const status = (await (await fetch(base + "/bridge")).json()) as Record<string, unknown>;
       expect(status).to.include.keys("defaultConsole", "consoles");

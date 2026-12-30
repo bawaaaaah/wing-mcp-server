@@ -55,7 +55,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   /**
    * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
    * A change that moves devices to another console (a profile's `console`), or lets them change less, answers 403 in show mode
-   * without `confirm: true` (DELETE: `?confirm=1`). Console B needs sync.peerHost while the bridge is on (422).
+   * without `confirm: true` (DELETE: `?confirm=1`; 404 for an id no profile has). Console B needs sync.peerHost while the bridge is on (422).
    */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_PROFILES_SHAPE, req, res);
@@ -73,6 +73,12 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { confirm: confirmed(req) }));
   });
   router.delete("/bridge/profiles/:id", async (req: Request, res: Response) => {
-    await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [String(req.params.id)], { confirm: confirmed(req) }));
+    const id = String(req.params.id);
+    // Nothing to remove: not a save (which also starts the bridge's listeners again) answered 200.
+    if (!ctx.getConfig().bridgeProfiles.some((profile) => profile.id === id)) {
+      res.status(404).json({ error: `No device profile with the id "${id}" exists.` });
+      return;
+    }
+    await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [id], { confirm: confirmed(req) }));
   });
 }

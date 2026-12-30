@@ -637,6 +637,41 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  // A value of the wrong type, or a preset's name, was refused before the rest was looked at: one save per error.
+  const PRESET = { A: [{ range: [1, 8] as [number, number], device: "DL32" }] };
+  it("every value refused in one 422, the ones refused before the schema with the schema's and the checks' beyond it", async () => {
+    await withPlugin({ bridgeEnabled: true, boxPresets: { Keep: PRESET } }, async ({ plugin, disk, writes }) => {
+      const refused = async (edits: Parameters<WingPlugin["patchConfig"]>[0]) => {
+        const err = (await rejection(plugin.patchConfig(edits))) as ConfigPatchError;
+        expect(err, JSON.stringify(edits)).to.be.instanceOf(ConfigPatchError).and.include({ status: 422 });
+        return { fields: ((err.details as { errors: { field: string }[] }).errors ?? []).map(({ field }) => field), message: err.message };
+      };
+      const all = await refused([
+        { path: ["host"], value: null },
+        { path: ["bridgeName"], value: { on: true } },
+        { path: ["boxMap"], value: { A: [{ range: [1, 8], device: "x".repeat(61) }] } },
+        { path: ["boxPresets", " New "], value: PRESET },
+        { path: ["boxPresets", "y".repeat(61)], value: PRESET },
+        { path: ["boxPresets", "Bad"], value: 3 },
+        { path: ["oscPort"], value: 70000 },
+        { path: ["bridgeBindAddress"], value: "::1" },
+      ]);
+      expect(all.fields).to.deep.equal(["host", "bridgeName", "boxMap.A.0.device", "boxPresets.Bad", "boxPresets", "boxPresets", "oscPort", "bridgeBindAddress"]);
+      expect(all.message).to.match(/host has no default.*bridgeName: a string.*may not start or end with whitespace.*at most 60 characters.*oscPort must be/s);
+      expect(writes()).to.equal(0);
+      // Too many presets, with the rest.
+      const many = Array.from({ length: 64 }, (_, i) => ({ path: ["boxPresets", `P${i}`], value: PRESET }));
+      expect((await refused([...many, { path: ["oscPort"], value: 70000 }])).fields).to.deep.equal(["boxPresets", "oscPort"]);
+      // A path it does not edit is still a request it cannot read, whatever else is refused.
+      expect(((await rejection(plugin.patchConfig([{ path: ["host"], value: null }, { path: ["nope"], value: 1 }]))) as ConfigPatchError).status).to.equal(400);
+      // A conflict beside a value refused: the value first; alone, the conflict.
+      const stale = { path: ["bridgeName"], value: "FOH", expect: "other" };
+      expect((await refused([stale, { path: ["host"], value: null }])).fields).to.deep.equal(["host"]);
+      expect(await rejection(plugin.patchConfig([stale]))).to.be.instanceOf(ConfigConflictError);
+      expect(disk().boxPresets).to.deep.equal({ Keep: PRESET });
+    });
+  });
+
   // The Config tab's save had no number to send back: tablets connecting while its question was open were cut off unasked.
   it("in show mode, says how many devices it cuts off, and asks again when more are by the time it is confirmed", async () => {
     await withPlugin({ showMode: true, bridgeEnabled: true }, async ({ ctx, plugin, disk, writes }) => {
