@@ -62,6 +62,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc -p shared/tsconfig.json --noEmit false && node -e \"require('node:fs').copyFileSync('shared/dist-package.json', 'dist/package.json')\" && tsc -p tsconfig.build.json && npm run build -w web",
+    "prestart": "node scripts/check-dist.mjs",
     "start": "node dist/index.js",
     "test": "mocha 'test/**/*.test.ts'",
     "test:chrome": "REQUIRE_CHROME=1 mocha 'test/web/*chrome*.test.ts'",

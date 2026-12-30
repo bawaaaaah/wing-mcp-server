@@ -156,7 +156,7 @@ final class StatusController: NSObject, NSMenuDelegate {
   // MARK: Actions
 
   @objc private func startServer() {
-    if FileManager.default.fileExists(atPath: AppSettings.entryPointURL.path) {
+    if AppSettings.isBuilt {
       supervisor.start()
     } else {
       rebuildAndRestart()
@@ -168,7 +168,11 @@ final class StatusController: NSObject, NSMenuDelegate {
   }
 
   @objc private func restartServer() {
-    supervisor.restart()
+    if AppSettings.isBuilt {
+      supervisor.restart()
+    } else {
+      rebuildAndRestart()
+    }
   }
 
   /// The running server keeps serving during the build and is only restarted once it succeeds.

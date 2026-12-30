@@ -27,6 +27,12 @@ enum AppSettings {
   }
 
   static var entryPointURL: URL { repoURL.appendingPathComponent("dist/index.js") }
+  /// Whether `npm run build` made the dist/ there is: without its own package.json (a build by an earlier
+  /// version, then a `git pull`), node cannot load it (scripts/check-dist.mjs says the same to `npm start`).
+  static var isBuilt: Bool {
+    let fm = FileManager.default
+    return fm.fileExists(atPath: entryPointURL.path) && fm.fileExists(atPath: repoURL.appendingPathComponent("dist/package.json").path)
+  }
   static var dataURL: URL { repoURL.appendingPathComponent("data", isDirectory: true) }
   static var logURL: URL { dataURL.appendingPathComponent("prod.log") }
   static var pidURL: URL { dataURL.appendingPathComponent("menubar.pid") }

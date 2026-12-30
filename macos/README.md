@@ -4,7 +4,8 @@ A small menu bar app that runs this checkout's server and keeps it running. It h
 Its menu can:
 
 - **Start / Stop** the server (`node dist/index.js` in the checkout, with its state in `data/`),
-- **Restart** it,
+- **Restart** it (Start and Restart build first when there is no usable build: none yet, or one left by an
+  earlier version after a `git pull`),
 - **Rebuild & Restart**: runs `npm run build`. The running server keeps serving during the build
   and only restarts if the build succeeds. If it fails, an alert shows the end of the output.
 - **Open Dashboard** (`http://localhost:<port>`) and **Open Public URL** (`server.publicUrl` from
