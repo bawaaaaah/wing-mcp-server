@@ -17,6 +17,7 @@ import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingRequestError } from "../../../src/plugins/wing/wing-errors.js";
 import { MAX_CONFIG_JSON_BYTES, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { saveSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 import { freeNativePort } from "./free-native-port.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
@@ -748,6 +749,25 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       expect(writes()).to.equal(0);
       await plugin.patchConfig(edits, { confirm: true, confirmedDevices: 2 });
       expect(disk().bridgeOscPort).to.equal(port);
+    });
+  });
+
+  // Review: the yes went as a bare `confirm: true`, for whatever the change did by the time it applied.
+  it("in show mode, a yes to what was told covers no more: sync turned on meanwhile is asked about", async () => {
+    await withPlugin({ showMode: true, host: "127.0.0.1", bridgeEnabled: true, sync: { ...SYNC_ON, enabled: false } }, async ({ ctx, plugin, disk }) => {
+      const edits = [{ path: ["host"], value: "127.0.0.3" }];
+      const first = (await rejection(plugin.patchConfig(edits))) as ConfigPatchError;
+      expect(first.details.reasons).to.deep.equal(["console A moved (127.0.0.1 -> 127.0.0.3) while devices are routed to it"]);
+      await saveSyncConfig(ctx, SYNC_ON, { confirm: true });
+      const told = first.details.told as { ask: string }[];
+      const second = (await rejection(plugin.patchConfig(edits, { confirm: true, confirmedDevices: 0, confirmedAsks: told }))) as ConfigPatchError;
+      expect(second).to.be.instanceOf(ConfigPatchError);
+      expect(second.status).to.equal(403);
+      expect(second.details.reasons).to.deep.equal(["console A host changed", ...(first.details.reasons as string[])]);
+      expect(second.message).to.include("does more than what was confirmed");
+      expect(disk().host, "not saved").to.equal("127.0.0.1");
+      await plugin.patchConfig(edits, { confirm: true, confirmedAsks: second.details.told as { ask: string }[] });
+      expect(disk().host).to.equal("127.0.0.3");
     });
   });
 

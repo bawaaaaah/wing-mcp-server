@@ -9,6 +9,14 @@ export interface ToldAsk {
   readonly devices?: number | undefined;
 }
 
+/** What the operator's yes was given for, as sent with `confirm: true`: each compared with what the change does by then; undefined: not said. */
+export interface Confirmation {
+  readonly confirm?: boolean | undefined;
+  /** How many connected devices they were told are cut off (a 403's `devices`). */
+  readonly confirmedDevices?: number | undefined;
+  readonly confirmedAsks?: readonly ToldAsk[] | undefined;
+}
+
 /** How many connected devices a change sends to each console. */
 export type MovingDevices = Readonly<Record<"A" | "B", number>>;
 

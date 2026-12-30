@@ -413,7 +413,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         bodies.push(body);
         return body.confirm === true && (body.confirmedDevices as number) >= connected
           ? { config: { oscPort: 9000 } }
-          : { status: 403, body: { error: "Show mode is on", reasons: ["console A moved (10.0.0.1:2223 -> 10.0.0.1:9000) while devices are routed to it"], devices: connected } };
+          : { status: 403, body: { error: "Show mode is on", reasons: ["console A moved (10.0.0.1:2223 -> 10.0.0.1:9000) while devices are routed to it"], devices: connected, told: [{ ask: "console A moved 0123456789abcdef" }] } };
       },
     });
     mounted = m;
@@ -429,6 +429,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       await m.click(button(m, "Confirm and save"), 50);
       expect(dialog(m)).to.include("2 connected devices will be cut off.");
       await m.click(button(m, "Confirm and save"), 50);
+      expect(bodies.map(({ confirmedAsks }) => confirmedAsks), "with what each question was asked for").to.deep.equal([undefined, [{ ask: "console A moved 0123456789abcdef" }], [{ ask: "console A moved 0123456789abcdef" }]]);
       expect(bodies.map(({ confirm, confirmedDevices }) => [confirm, confirmedDevices])).to.deep.equal([[undefined, undefined], [true, 0], [true, 2]]);
     } finally {
       configDraftStore.discard();

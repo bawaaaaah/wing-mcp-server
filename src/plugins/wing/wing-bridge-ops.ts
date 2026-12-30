@@ -4,7 +4,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { ChangeAsks } from "#shared/change-asks.js";
+import type { ChangeAsks, Confirmation } from "#shared/change-asks.js";
 import type { BridgeStatus } from "./wing-bridge.js";
 import { countSafes } from "./wing-bridge-safes.js";
 import { bridgeRoutingIssue, bridgeSettingsFromConfig, profileMacProblems } from "./wing-bridge-settings.js";
@@ -12,7 +12,7 @@ import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProf
 import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingNotFoundError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote, HOW_KEYS, type Confirmation } from "./wing-show-mode.js";
+import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote, HOW_KEYS } from "./wing-show-mode.js";
 
 /** What `wing_bridge_configure` and `POST /bridge` accept. */
 export const BRIDGE_CONFIGURE_SHAPE = {

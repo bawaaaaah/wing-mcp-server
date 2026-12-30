@@ -9,6 +9,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { AuthMiddleware } from "./auth.js";
 import { createAuthMiddleware } from "./auth.js";
+import { CONFIRMED_ASKS } from "./confirmed-asks.js";
 import type { ConfigStore } from "./config-store.js";
 import { refuseQueryDryRun } from "./dry-run.js";
 import type { EventBus } from "./event-bus.js";
@@ -58,6 +59,8 @@ const ConfigPatchBodySchema = z
     confirm: z.boolean().optional(),
     // With it: how many connected devices they were told are cut off (that 403's `devices`).
     confirmedDevices: z.number().int().min(0).optional(),
+    // And what they were told it does (its `told`).
+    confirmedAsks: CONFIRMED_ASKS,
   })
   .strict();
 
@@ -746,14 +749,14 @@ export class McpGatewayServer {
         const parsed = ConfigPatchBodySchema.safeParse(req.body);
         if (!parsed.success) {
           const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
-          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...], confirm?, confirmedDevices? }: ${issues}`));
+          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...], confirm?, confirmedDevices?, confirmedAsks? }: ${issues}`));
           return;
         }
-        const { edits, confirm, confirmedDevices } = parsed.data;
+        const { edits, ...confirmation } = parsed.data;
         try {
           await plugin.patchConfig(
             edits.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) })),
-            { ...(confirm === undefined ? {} : { confirm }), ...(confirmedDevices === undefined ? {} : { confirmedDevices }) },
+            confirmation,
           );
           res.status(200).json({ config: plugin.getConfig() });
         } catch (err) {

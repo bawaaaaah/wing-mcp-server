@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { getEnvString } from "../../core/env.js";
+import type { Confirmation } from "#shared/change-asks.js";
 import { ConfigConflictError, ConfigPatchError, sameSettingValue, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
 import { throttleMerge } from "../../core/throttle.js";
 import type { PluginToolCatalogue } from "../../core/tool-catalogue.js";
@@ -983,6 +984,8 @@ function patchRefusal(err: unknown): unknown {
   return new ConfigPatchError(answer.message, answer.status, {
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),
     ...(answer.devices === undefined ? {} : { devices: answer.devices }),
+    ...(answer.moving === undefined ? {} : { moving: answer.moving }),
+    ...(answer.told === undefined ? {} : { told: answer.told }),
     ...(answer.code === undefined ? {} : { code: answer.code }),
     ...(answer.host === undefined ? {} : { host: answer.host }),
     ...(answer.errors === undefined ? {} : { errors: answer.errors }),
@@ -1434,10 +1437,10 @@ export class WingPlugin implements McpPlugin {
    * setConfig, every value refused in one answer. A conflict alone is answered first, what else would be
    * refused depending on which values are kept; not one beside an edit that no config could take. Show mode's gates run in the queue, on the change applied: what they find is refused
    * with its reasons (403), and saved when sent again with `confirm: true`, as the Sync and Bridge
-   * routes do; with `confirmedDevices`, asked again when it cuts off more connected devices than that.
+   * routes do; with `confirmedDevices` and `confirmedAsks` (what the refusal said), asked again when it does more than that.
    * Every refusal is a ConfigPatchError with the status the route answers (patchRefusal).
    */
-  async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean; confirmedDevices?: number } = {}): Promise<void> {
+  async patchConfig(edits: readonly ConfigLeafEdit[], opts: Confirmation = {}): Promise<void> {
     try {
       const { sets, refused } = patchTargets(edits);
       // Called twice (see applyConfig): over the config of the moment, to refuse an invalid change at
@@ -1506,7 +1509,7 @@ export class WingPlugin implements McpPlugin {
         const clearance = clearConfigChange(
           { previous: base, patch },
           { bridgeRouting: () => this.bridge.routingGate() },
-          { confirm: opts.confirm, confirmedDevices: opts.confirmedDevices, refuse: (reasons, _typed, devices) => new WingConfigPatchConfirmRequiredError(reasons, devices) },
+          { ...opts, refuse: (reasons, _typed, devices) => new WingConfigPatchConfirmRequiredError(reasons, devices) },
         );
         return { config: fields, patch, clearance };
       });

@@ -28,7 +28,8 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { ChangeAsks, MovingDevices, ToldAsk } from "#shared/change-asks.js";
+import type { ChangeAsks, Confirmation, MovingDevices, ToldAsk } from "#shared/change-asks.js";
+import { CONFIRMED_ASKS } from "../../core/confirmed-asks.js";
 import type { WingConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, type WingShowModeGateError } from "./wing-errors.js";
 import {
@@ -188,9 +189,6 @@ export interface ShowModeClearance {
   readonly confirmed: boolean;
 }
 
-/** What a change asked about beforehand was told to do, in a body (`confirmedAsks`: a dry run's `asks.told`, a 403's `told`). */
-export const CONFIRMED_ASKS = z.array(z.object({ ask: z.string(), devices: z.number().int().min(0).optional() })).optional();
-
 /**
  * How a change is made, in the body of the routes that take it beside the change itself: `dryRun`, only looked
  * at (a boolean, or it is refused: "true" read as false would save what the client asked to look at), and what
@@ -218,13 +216,6 @@ interface ClearedChange extends ConfigPatchChange {
   readonly confirmedDevices: number | undefined;
   /** What the operator was told it does (beyondTold). */
   readonly confirmedAsks: readonly ToldAsk[] | undefined;
-}
-
-/** What the operator's yes was given for, as sent with `confirm: true`: each compared with what the change does by then; undefined: not said. */
-export interface Confirmation {
-  readonly confirm?: boolean | undefined;
-  readonly confirmedDevices?: number | undefined;
-  readonly confirmedAsks?: readonly ToldAsk[] | undefined;
 }
 
 // One registry per instance of this module: the plugin, the bridge and the sync paths must load the

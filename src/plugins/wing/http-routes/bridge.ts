@@ -4,6 +4,7 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
+import { CONFIRMED_ASKS } from "../../../core/confirmed-asks.js";
 import {
   BRIDGE_CONFIGURE_SHAPE,
   BRIDGE_PROFILES_SHAPE,
@@ -17,7 +18,7 @@ import {
 import { BridgeProfileSchema } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { formatZodIssues } from "../wing-errors.js";
-import { CONFIRMED_ASKS, HOW_KEYS, HOW_SHAPE } from "../wing-show-mode.js";
+import { HOW_KEYS, HOW_SHAPE } from "../wing-show-mode.js";
 import { parseStrictBodyOr400, respond } from "./shared.js";
 
 /** `confirm` for show mode: in the body (`confirm: true`) or the query (`?confirm=1`). */

@@ -4,7 +4,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { ChangeAsks, ToldAsk } from "#shared/change-asks.js";
+import type { ChangeAsks, Confirmation, ToldAsk } from "#shared/change-asks.js";
 import {
   SYNC_STRIP_COUNTS,
   SYNC_STRIP_KINDS,
@@ -20,7 +20,7 @@ import {
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingRequestError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { changeAsks, clearConfigChange, HOW_KEYS, HOW_SHAPE, type Confirmation, type ShowModeClearance } from "./wing-show-mode.js";
+import { changeAsks, clearConfigChange, HOW_KEYS, HOW_SHAPE, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 

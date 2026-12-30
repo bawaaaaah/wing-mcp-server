@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Router } from "express";
+import type { Confirmation } from "#shared/change-asks.js";
 import type { PluginToolCatalogue } from "./tool-catalogue.js";
 
 export interface PluginHealth {
@@ -81,7 +82,7 @@ export class ConfigConflictError extends Error {
  * A config save refused with a status of its own (PUT and PATCH /api/plugins/:id/config answer it,
  * with `details` in the body), as every route of the gateway uses them: 400 a request that cannot be
  * read as a change; 422 a well-formed change with a value refused; 403 a change show mode asks the
- * operator about (`details.reasons`, and `details.devices` when it cuts connected ones off; sent again with `confirm: true`, as the Sync and Bridge routes
+ * operator about (`details.reasons`, `details.devices` when it cuts connected ones off, and `details.told`, sent back as `confirmedAsks`; sent again with `confirm: true`, as the Sync and Bridge routes
  * take it) or refuses on a route without a confirm (no `reasons` then); 413 a change that would grow
  * the config past what a whole-config save takes; 500 the config could not be written (a message
  * that says nothing of the server's internals); 502 the device could not be reached; 503 the plugin
@@ -129,7 +130,7 @@ export interface McpPlugin {
    * 403 (ConfigPatchError) asked about, for `confirmedDevices` connected devices cut off (its `devices`). Refusals: ConfigConflictError (409), ConfigPatchError (its
    * status), anything else as configRefusal reads it. Absent: the route answers 405.
    */
-  patchConfig?(edits: readonly ConfigLeafEdit[], opts?: { confirm?: boolean; confirmedDevices?: number }): Promise<void>;
+  patchConfig?(edits: readonly ConfigLeafEdit[], opts?: Confirmation): Promise<void>;
   /**
    * How the config routes (PUT and PATCH /api/plugins/:id/config) answer an error setConfig or
    * patchConfig threw that is neither a ConfigConflictError nor a ConfigPatchError: the plugin's own

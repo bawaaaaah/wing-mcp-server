@@ -509,7 +509,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   count it, the reasons name it. The Bridge and Config tabs always
   send it. A confirmation may also say what it was given for: a `403` answers its reasons for the server to
   recognise too (`told`, a list a client keeps as it is), and `confirmedAsks`, that list, beside `confirm: true`
-  (`POST /bridge`, the profiles' and safe strips' routes, `PUT .../sync/config`), is compared with what the
+  (`POST /bridge`, the profiles' and safe strips' routes, `PUT .../sync/config`,
+  `PATCH /api/plugins/wing/config`), is compared with what the
   change does as it applies: something new is a `403` again, with every reason it has then, and so is what reads
   the same but is not the change that was told (each of `told` holds what it goes from and to, not the words
   alone: a profile another client pointed elsewhere meanwhile, another profile of the same name, console B left

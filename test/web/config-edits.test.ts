@@ -268,16 +268,17 @@ describe("Config tab: a Save refused with 409", () => {
 
 describe("Config tab: Save in show mode", () => {
   const edits: ConfigPatchEdit[] = [{ path: ["host"], value: "10.0.0.9", expect: "10.0.0.1" }];
-  const refusal = Object.assign(new Error("Show mode is on"), { status: 403, reasons: ["console A host changed"] });
+  const told = [{ ask: "console A host changed 0123456789abcdef" }];
+  const refusal = Object.assign(new Error("Show mode is on"), { status: 403, reasons: ["console A host changed"], body: { devices: 2, told } });
 
   // Before, PATCH answered show mode with a 400 the tab could only show: "change it from another tab".
-  it("asks with the server's reasons, then sends the same edits again with confirm: true", async () => {
-    const sent: [ConfigPatchEdit[], boolean][] = [];
+  it("asks with the server's reasons, then sends the same edits again, confirmed for what was asked", async () => {
+    const sent: [ConfigPatchEdit[], object][] = [];
     const asked: unknown[] = [];
     const answer = await patchConfirmingShowMode(edits, {
       patch: async (e, confirm) => {
         sent.push([e, confirm]);
-        if (!confirm) {
+        if (!confirm.confirm) {
           throw refusal;
         }
         return { ...saved0, host: "10.0.0.9" };
@@ -286,10 +287,10 @@ describe("Config tab: Save in show mode", () => {
     });
     expect(answer.host).to.equal("10.0.0.9");
     expect(sent).to.deep.equal([
-      [edits, false],
-      [edits, true],
+      [edits, {}],
+      [edits, { confirm: true, confirmedDevices: 2, confirmedAsks: told }],
     ]);
-    expect(asked).to.deep.equal([{ reasons: ["console A host changed"], afterConfirm: false }]);
+    expect(asked).to.deep.equal([{ reasons: ["console A host changed"], afterConfirm: false, devices: 2 }]);
   });
 
   it("a No saves nothing (the draft kept); any other error is the save's error", async () => {

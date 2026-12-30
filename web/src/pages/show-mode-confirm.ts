@@ -2,7 +2,7 @@
 // show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
 // has said yes.
 
-import type { ChangeAsks, ToldAsk } from "../../../shared/change-asks.js";
+import type { ChangeAsks, Confirmation, ToldAsk } from "../../../shared/change-asks.js";
 import { bodyField } from "../../../shared/field-problem.js";
 import { plural } from "./bridge-tables.js";
 import { humaniseSyncText } from "./sync-model.js";
@@ -50,7 +50,7 @@ export function showModeToldOf(err: unknown): readonly ToldAsk[] | undefined {
  * said are cut off and what the server said the change does, where it said so: more by the time it is saved, it
  * asks again rather than save what nobody was asked about.
  */
-export function confirmation(confirmed: boolean, devices?: number, told?: readonly ToldAsk[]): { confirm?: true; confirmedDevices?: number; confirmedAsks?: readonly ToldAsk[] } {
+export function confirmation(confirmed: boolean, devices?: number, told?: readonly ToldAsk[]): Confirmation {
   return confirmed ? { confirm: true, ...(devices === undefined ? {} : { confirmedDevices: devices }), ...(told === undefined ? {} : { confirmedAsks: told }) } : {};
 }
 
