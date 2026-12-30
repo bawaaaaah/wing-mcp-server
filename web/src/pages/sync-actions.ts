@@ -117,6 +117,19 @@ export function saveRisks(sent: WingSyncSettings, base: WingSyncConfig): string[
   return riskySyncChanges(base, { ...sent, enabled: base.enabled });
 }
 
+/** Whether `sent` moves console B: what the bridge serves there then moves too, which saveRisks does not know. */
+export function movesConsoleB(sent: WingSyncSettings, base: WingSyncConfig): boolean {
+  return !sameSetting("peerHost", sent.peerHost, base.peerHost) || !sameSetting("peerOscPort", sent.peerOscPort, base.peerOscPort);
+}
+
+/**
+ * Show mode's `reasons` that are not sync's own (the bridge's: devices routed to console B, cut off or
+ * moved): sync's are what saveRisks says already, in the tab's words (syncChangesNeedingConfirm).
+ */
+export function reasonsBesideSync(reasons: readonly string[]): string[] {
+  return reasons.filter((reason) => !/^(?:turns sync on$|master [AB] -> |direction \w+ -> |peer changed \(|\w+ \d+ (?:starts syncing to|gains) )/.test(reason));
+}
+
 /**
  * The line the risk dialog ("Change a running sync?", "Turn live sync on?") adds while show mode is
  * on: accepting it sends `confirm: true`, so show mode does not stop the save (it asks again only when

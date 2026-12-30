@@ -1,0 +1,266 @@
+// Show mode's question, one per change, with everything the change does in it (mounted): a page's own
+// question sent `confirm: true` at once, so what the server had to say beyond it (a profile's rights edited
+// with its console, bridged devices on the console B a sync edit moves) was never shown; and the number of
+// devices a question was answered for was lost when it was 0, or on the Config tab.
+
+import { expect } from "chai";
+import { configureBridge, setBridgeProfiles, setBridgeSafes, WingBridge, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
+import { BridgeProfileSchema, WingConfigSchema, WingSyncConfigSchema, type BridgeProfile, type WingConfig } from "../../src/plugins/wing/wing-config.js";
+import { WingConfirmRequiredError } from "../../src/plugins/wing/wing-errors.js";
+import type { WingPluginContext } from "../../src/plugins/wing/wing-plugin.js";
+import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
+import { putSyncConfig } from "../../src/plugins/wing/wing-sync-ops.js";
+import { WingSyncEngine } from "../../src/plugins/wing/wing-sync.js";
+import { fakeEvent, mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
+import { loadDashboard } from "./render-dashboard.js";
+
+type Body = Record<string, unknown>;
+
+/** A 403 as the routes answer show mode's refusal; any other error fails the test. */
+async function answered(run: Promise<unknown>): Promise<unknown> {
+  try {
+    return await run;
+  } catch (err) {
+    expect(err).to.be.instanceOf(WingConfirmRequiredError);
+    const { message, reasons, devices } = err as WingConfirmRequiredError;
+    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }) } };
+  }
+}
+
+describe("show mode's question: one per change, all it does in it (mounted)", function () {
+  this.timeout(10000);
+  let WingBridgeTab: unknown;
+  let WingSyncTab: unknown;
+  let mounted: Mounted | null = null;
+  before(async () => {
+    ({ WingBridgeTab } = await loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js"));
+    ({ WingSyncTab } = await loadDashboard<{ WingSyncTab: unknown }>("pages/WingSyncTab.js"));
+  });
+  afterEach(async () => {
+    await mounted?.unmount();
+    mounted = null;
+  });
+
+  const button = (m: Mounted, text: string): FakeElement => {
+    const found = m.doc.body.querySelectorAll("button").find((e) => e.textContent === text);
+    if (!found) {
+      throw new Error(`no button ${text}`);
+    }
+    return found;
+  };
+  const dialog = (m: Mounted): string | null => {
+    const found = m.doc.body.querySelector("dialog");
+    return found?.open ? (found.textContent ?? "") : null;
+  };
+  const select = (m: Mounted, label: string): FakeElement => m.container.querySelectorAll("select").filter((e) => e.parentNode?.textContent.startsWith(label)).at(-1) as FakeElement;
+
+  const DRUMS = BridgeProfileSchema.parse({ id: "drums", name: "Drums", match: { ip: "10.0.0.20" }, mode: "allow", scope: "full", allow: { bus: [3] }, console: "A" });
+
+  /** The Bridge tab on a server in show mode with a console B, `tablets.n` tablets (10.0.0.20 on) connected. */
+  async function bridgeTab(tablets: { n: number }, over: Partial<WingConfig> = {}) {
+    let config = WingConfigSchema.parse({
+      host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeNative: true, bridgeProfiles: [DRUMS],
+      sync: { enabled: false, peerHost: "10.0.0.2", master: "A", direction: "both", scopes: ["fader"], syncAll: false, strips: [] }, ...over,
+    });
+    const server = new WingBridge(new WingStateCache()).getStatus();
+    const identities = () => Array.from({ length: tablets.n }, (_, i) => ({ ip: `10.0.0.${i + 20}`, mac: null, model: "iPad" }));
+    const status = (): BridgeStatus => ({
+      ...server,
+      enabled: config.bridgeEnabled, profiles: config.bridgeProfiles, safes: config.bridgeSafes, safesMode: config.bridgeSafesMode,
+      safeCount: config.bridgeSafes.ch.length, native: { ...server.native, enabled: true, port: config.bridgeNativePort },
+      consoles: { A: { ...server.consoles.A, configured: true, host: "10.0.0.1" }, B: { ...server.consoles.B, configured: true, host: "10.0.0.2" } },
+      clients: identities().map(({ ip, mac, model }) => ({
+        transport: "native", address: ip, connectedAt: 0, lastActivity: 0, connections: 1, blocked: 0,
+        identity: { mac, model, profile: config.bridgeProfiles.find((p) => p.match.ip === ip)?.id ?? null, console: "A" },
+      })) as unknown as BridgeStatus["clients"],
+    });
+    const ctx = {
+      getConfig: () => config,
+      updateConfig: async (patch: Partial<WingConfig> | ((now: WingConfig) => Partial<WingConfig>)) => (config = { ...config, ...(typeof patch === "function" ? patch(config) : patch) }),
+      bridge: { getStatus: status, routingGate: () => ({ connected: () => ({ osc: 0, native: tablets.n }), identities }) },
+    } as unknown as WingPluginContext;
+    const posts: Body[] = [];
+    const m = await mountPage(WingBridgeTab, {}, {
+      seed: [[["wing-bridge"], status()], [["plugin-config", "wing"], { config }]],
+      answer: (path, init) => {
+        if (init.method !== "POST") {
+          return path.endsWith("/bridge") ? status() : undefined;
+        }
+        const body = init.body as Body;
+        if (body.dryRun === true) {
+          return status();
+        }
+        posts.push(body);
+        if (path.endsWith("/bridge/profiles")) {
+          return answered(setBridgeProfiles(ctx, "upsert", [BridgeProfileSchema.parse(body)], undefined, { confirm: body.confirm === true }));
+        }
+        if (path.endsWith("/bridge/safes")) {
+          return answered(setBridgeSafes(ctx, "replace", {}, { confirm: body.confirm === true }));
+        }
+        return answered(configureBridge(ctx, body as BridgeConfigureInput));
+      },
+    });
+    mounted = m;
+    return { m, posts, config: () => config };
+  }
+
+  // Review: the count 0 was dropped on its way, and the yes went without it.
+  it("asked with nobody connected, tablets connecting while it is open: asked again, with them", async () => {
+    const tablets = { n: 0 };
+    const { m, posts, config } = await bridgeTab(tablets);
+    const port = m.container.querySelectorAll("input").filter((e) => e.type === "number")[1] as FakeElement;
+    await m.type(port, "3222");
+    await m.click(m.container.querySelectorAll("button").filter((e) => e.textContent === "Apply port").at(-1) as FakeElement, 50);
+    expect(dialog(m)).to.include("native bridge's port will change");
+    tablets.n = 3;
+    await m.click(button(m, "Confirm and save"), 50);
+    expect(posts).to.deep.equal([{ nativePort: 3222 }, { nativePort: 3222, confirm: true, confirmedDevices: 0 }]);
+    expect(config().bridgeNativePort, "nobody cut off yet").to.equal(2222);
+    expect(dialog(m)).to.include("3 connected devices more than when this was confirmed");
+    await m.click(button(m, "Confirm and save"), 50);
+    expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3 });
+    expect(config().bridgeNativePort).to.equal(3222);
+  });
+
+  async function editDrums(m: Mounted, edit: () => Promise<void>): Promise<void> {
+    await m.click(m.container.querySelectorAll("button").find((e) => e.getAttribute("data-profile-edit") === "drums") as FakeElement, 50);
+    await edit();
+    await m.click(button(m, "Save profile"), 50);
+  }
+
+  it("a profile moved to console B alone: the page's question, its yes sent as the confirmation", async () => {
+    const { m, posts, config } = await bridgeTab({ n: 1 });
+    await editDrums(m, () => m.type(select(m, "Console"), "B"));
+    expect(posts, "nothing sent before the answer").to.deep.equal([]);
+    expect(dialog(m)).to.include("Move “Drums” to Console B?");
+    await m.click(button(m, "Move and save"), 50);
+    expect(posts.map((p) => p.confirm)).to.deep.equal([true]);
+    expect(config().bridgeProfiles[0]?.console).to.equal("B");
+    expect(dialog(m)).to.equal(null);
+  });
+
+  it("moved and restricted at once: one question, the move and what the server says of its rights in it", async () => {
+    const { m, posts, config } = await bridgeTab({ n: 1 });
+    const move = async (): Promise<void> => {
+      await m.type(select(m, "Console"), "B");
+      await m.type(select(m, "On them"), "mix");
+    };
+    await editDrums(m, move);
+    expect(posts.map((p) => p.confirm), "asked of the server first").to.deep.equal([undefined]);
+    const asked = dialog(m);
+    expect(asked).to.include("Move “Drums” to Console B?").and.include("1 connected app will reconnect to");
+    expect(asked).to.include("Profile \"Drums\" will let its devices change less: more of the console will become read-only for them");
+    expect(asked, "no API text").to.not.include("confirm: true");
+    await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Cancel") as FakeElement, 50);
+    expect(posts).to.have.length(1);
+    expect(config().bridgeProfiles).to.deep.equal([DRUMS]);
+    await m.click(button(m, "Save profile"), 50);
+    await m.click(button(m, "Move and save"), 50);
+    expect(posts.map((p) => p.confirm)).to.deep.equal([undefined, undefined, true]);
+    expect(config().bridgeProfiles[0]).to.include({ console: "B", scope: "mix" } satisfies Partial<BridgeProfile>);
+    expect(dialog(m), "asked once").to.equal(null);
+  });
+
+  // UI review: the question of "Clear all" said neither that show mode is on nor who it touches.
+  for (const [showMode, n, said] of [[true, 2, "Show mode is on. 2 connected apps are affected, at once."], [true, 0, "Show mode is on. No connected app is affected now."], [false, 2, null]] as const) {
+    it(`"Clear all", show mode ${showMode ? "on" : "off"}, ${n} connected: ${said ?? "nothing said of it"}`, async () => {
+      const { m } = await bridgeTab({ n }, { showMode, bridgeSafes: { ch: [1, 2], aux: [], bus: [], main: [], mtx: [], dca: [] } });
+      await m.click(button(m, "Clear all"), 50);
+      expect(dialog(m)).to.include("Clear all 2 safe strips?");
+      if (said === null) {
+        expect(dialog(m)).to.not.include("Show mode");
+      } else {
+        expect(dialog(m)).to.include(said);
+      }
+    });
+  }
+
+  it("\"Clear all\" counts the apps the global strips apply to: not one whose profile has a list of its own alone", async () => {
+    const { m } = await bridgeTab({ n: 2 }, { bridgeProfiles: [{ ...DRUMS, applyGlobal: false }], bridgeSafes: { ch: [1, 2], aux: [], bus: [], main: [], mtx: [], dca: [] } });
+    await m.click(button(m, "Clear all"), 50);
+    expect(dialog(m)).to.include("1 connected app is affected, at once.");
+  });
+
+  describe("the Sync tab: console B moved under a running sync", () => {
+    async function syncTab(over: Partial<WingConfig>) {
+      let config = WingConfigSchema.parse({
+        host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeNative: true, ...over,
+        sync: WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["fader"], strips: [{ kind: "ch", a: 1 }] }),
+      });
+      const ctx = {
+        getConfig: () => config,
+        updateConfig: async (patch: (now: WingConfig) => Partial<WingConfig>) => (config = { ...config, ...patch(config) }),
+        bridge: { routingGate: () => ({ connected: () => ({ osc: 0, native: 2 }) }) },
+      } as unknown as WingPluginContext;
+      const engine = new WingSyncEngine();
+      const overview = async () => ({ config: config.sync, status: await engine.status() });
+      const puts: Body[] = [];
+      const m = await mountPage(WingSyncTab, {}, {
+        seed: [[["wing-sync"], await overview()], [["plugin-config", "wing"], { config }]],
+        answer: (path, init) => {
+          if (path.endsWith("/sync/config") && init.method === "PUT") {
+            puts.push(init.body as Body);
+            return answered(putSyncConfig(ctx, init.body));
+          }
+          return path.includes("/sync") ? overview() : undefined;
+        },
+      });
+      mounted = m;
+      const field = (name: string): FakeElement => m.container.querySelectorAll("input").find((e) => e.getAttribute("data-sync-field") === name) as FakeElement;
+      return { m, puts, field, config: () => config, save: () => m.click(button(m, "Save changes"), 60) };
+    }
+
+    it("with devices routed to it: one question, that they are cut off in it, then confirmed", async () => {
+      const { m, puts, field, config, save } = await syncTab({ bridgeDefaultConsole: "B" });
+      await m.type(field("host"), "10.0.0.3");
+      await save();
+      expect(puts.map((p) => p.confirm), "asked of the server first").to.deep.equal([undefined]);
+      const asked = dialog(m);
+      expect(asked).to.include("Change a running sync?").and.include("Console B changes from 10.0.0.2 to 10.0.0.3");
+      expect(asked).to.include("Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected devices are cut off");
+      expect(asked, "sync's own said once, in the tab's words").to.not.match(/peer/i);
+      const yes = m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Save changes") as FakeElement;
+      await m.click(yes, 60);
+      expect(puts.map((p) => p.confirm)).to.deep.equal([undefined, true]);
+      expect(config().sync?.peerHost).to.equal("10.0.0.3");
+      expect(dialog(m), "asked once").to.equal(null);
+    });
+  });
+
+  it("the Config tab sends back how many devices its question was for", async () => {
+    const { WingConfigTab, useConfigEdits } = await loadDashboard<{ WingConfigTab: unknown; useConfigEdits: () => object }>("pages/WingPage.js");
+    const { configDraftStore } = await loadDashboard<{ configDraftStore: { discard: () => void } }>("pages/config-edits.js");
+    const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+    const Page = (): unknown => React.createElement(WingConfigTab, { held: useConfigEdits() });
+    const bodies: Body[] = [];
+    let connected = 0;
+    const m = await mountPage(Page, {}, {
+      seed: [[["plugin-config", "wing"], { config: { oscPort: 2223 }, schema: { type: "object", properties: { oscPort: { type: "integer" } } } }]],
+      answer: (_path, init) => {
+        if (init.method !== "PATCH") {
+          return undefined;
+        }
+        const body = init.body as Body;
+        bodies.push(body);
+        return body.confirm === true && (body.confirmedDevices as number) >= connected
+          ? { config: { oscPort: 9000 } }
+          : { status: 403, body: { error: "Show mode is on", reasons: ["console A moved (10.0.0.1:2223 -> 10.0.0.1:9000) while devices are routed to it"], devices: connected } };
+      },
+    });
+    mounted = m;
+    try {
+      await m.type(m.container.querySelectorAll("input").find((e) => e.id.endsWith("-oscPort")) as FakeElement, "9000");
+      await m.act(async () => {
+        const form = m.container.querySelector("form") as FakeElement;
+        form.dispatchEvent(fakeEvent("submit", form));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+      connected = 2;
+      await m.click(button(m, "Confirm and save"), 50);
+      await m.click(button(m, "Confirm and save"), 50);
+      expect(bodies.map(({ confirm, confirmedDevices }) => [confirm, confirmedDevices])).to.deep.equal([[undefined, undefined], [true, 0], [true, 2]]);
+    } finally {
+      configDraftStore.discard();
+    }
+  });
+});

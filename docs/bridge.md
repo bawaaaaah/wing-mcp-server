@@ -467,7 +467,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   plugin config route has no `confirm` and refuses it): while a device is routed to B before or after,
   any change to the default table or to a profile's table, criteria (IP, MAC, model) or place in the
   list, and a profile added or removed (a more specific one takes devices from another); moving table A
-  (`host`, or its OSC port `oscPort`) or B (`sync.peerHost`, `sync.peerOscPort`) while devices use it,
+  (`host`, or, while the OSC bridge is on, its OSC port `oscPort`, which native apps do not use) or B (`sync.peerHost`, `sync.peerOscPort`) while devices use it,
   and, while native apps are on before and after, the consoles' native port (`meterTcpPort`, A's and
   B's) while devices use that table (native apps turned back on at another port than the one they last
   ran with counts too: that port is kept in `bridgeLastActiveRouting.lastNativePort`), and table A's
@@ -499,9 +499,15 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   discovery the tablets (they stay connected, but will not find the bridge in their list again); nobody
   connected, nothing is asked. Who is connected is read again as the change is applied: a tablet that
   connects while it waits for another save is not cut off unasked. A confirmation may say how many devices
-  it was given for (`confirmedDevices`, beside `confirm: true` in `POST /bridge` and `wing_bridge_configure`;
-  the `403` gives the count as `devices`): when more are connected to what is turned off or moved by the time
-  it applies, it is asked again. The Bridge tab always says it. And
+  it was given for (`confirmedDevices`, beside `confirm: true` in `POST /bridge`, `wing_bridge_configure` and
+  `PATCH /api/plugins/wing/config`; the `403` gives the count as `devices`, `0` when nobody is connected, and
+  its message, all a tool's caller sees, says which number to send): when more are connected to what is
+  turned off or moved by the time it applies, it is asked again. Only devices that lose their connection
+  count: those of the OSC or native listener that stops or restarts, not the tablets that would no longer find
+  the bridge in their list (a name changed cuts nobody off: no `devices` then). The Bridge and Config tabs always
+  send it. A change that does more than the page's own question says (a profile's rights edited together with
+  its console, console B moved from the Sync tab under bridged devices) is sent without `confirm` first, and
+  the one question asked shows the server's reasons too. And
   turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. With every device

@@ -428,6 +428,15 @@ export function affectedClients(
   return clients.filter((c) => ("profileId" in who ? c.identity.profile === who.profileId : c.identity.profile === null)).length;
 }
 
+/** Connected apps the global list of strips applies to: all but those whose profile has a list of its own alone. */
+export function globalListClients(
+  clients: readonly { identity: { profile?: string | null } }[],
+  profiles: readonly { id: string; mode: "allow" | "safes"; applyGlobal: boolean }[],
+): number {
+  const own = new Set(profiles.filter(({ mode, applyGlobal }) => mode === "allow" && !applyGlobal).map(({ id }) => id));
+  return clients.filter(({ identity }) => !own.has(identity.profile ?? "")).length;
+}
+
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }

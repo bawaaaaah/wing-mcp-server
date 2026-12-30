@@ -41,6 +41,7 @@ import {
   disconnectQuestion,
   disconnectText,
   droppedApps,
+  globalListClients,
   type ConsoleState,
   type DisconnectingChange,
   type PortField,
@@ -107,6 +108,9 @@ type AskConfirm = ReturnType<typeof useConfirm>;
  * settings the change depends on changed after it was confirmed (see sendWithShowModeConfirm). That
  * 403 is a question, not an error, so the mutation is reset and nothing stays on screen after a
  * Cancel. A 403 without show mode's reasons (a token without the right) is an error, shown as one.
+ * A change that does more than `ask` says (`beyond`) is sent without `confirm` first in show mode, so
+ * that the server says all it does: `ask` is then shown once, those reasons in it, and only its yes is
+ * sent as a confirmation.
  */
 async function confirmAndSend(
   confirm: AskConfirm,
@@ -114,6 +118,7 @@ async function confirmAndSend(
   opts: {
     ask?: ConfirmOptions;
     showMode: boolean;
+    beyond?: boolean;
     apps?: number;
     /** Said under show mode's reasons, instead of `apps`. */
     note?: string;
@@ -123,17 +128,38 @@ async function confirmAndSend(
     reset: () => void;
   },
 ): Promise<boolean> {
-  if (opts.ask && !(await confirm(opts.ask))) {
+  // Asked with the server's reasons in it, once it has said them.
+  const merged = opts.beyond && opts.showMode ? opts.ask : undefined;
+  if (opts.ask && !merged && !(await confirm(opts.ask))) {
     return false;
   }
   const outcome = await sendWithShowModeConfirm({
-    confirmed: opts.ask !== undefined && opts.showMode,
+    confirmed: opts.ask !== undefined && opts.showMode && !merged,
     devices: opts.devices?.(),
     send: opts.send,
     reset: opts.reset,
     refusalOf: showModeReasonsOf,
     ask: ({ reasons, afterConfirm }) => {
       const shown = showModeReasonsShown(reasons);
+      const list = shown.length > 0 && (
+        <ul>
+          {shown.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      );
+      if (merged && !afterConfirm) {
+        return confirm({
+          ...merged,
+          message: (
+            <>
+              {merged.message}
+              {list && <p>What this change does to the running show:</p>}
+              {list}
+            </>
+          ),
+        });
+      }
       return confirm({
         title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
         message: (
@@ -147,13 +173,7 @@ async function confirmAndSend(
                   ? "Show mode is on. This change acts on the running show:"
                   : "Show mode is on. This change needs your confirmation."}
             </p>
-            {shown.length > 0 && (
-              <ul>
-                {shown.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
-            )}
+            {list}
             {opts.note !== undefined && <p>{opts.note}</p>}
             {opts.apps !== undefined && (
               <p>
@@ -1077,13 +1097,25 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
             if (nothingToClear) {
               return;
             }
+            const apps = globalListClients(status.clients, status.profiles);
+            const inShow = showMode && (
+              <p>
+                Show mode is on. {apps === 0 ? "No connected app is affected now." : `${plural(apps, "connected app")} ${apps === 1 ? "is" : "are"} affected, at once.`}
+              </p>
+            );
             void confirmAndSend(confirm, {
               ask: {
                 title: clearSafesTitle(status.safeCount, whitelist),
                 message: whitelist ? (
-                  <p>With no strip allowed, bridged apps can change nothing until you mark strips again.</p>
+                  <>
+                    <p>With no strip allowed, bridged apps can change nothing until you mark strips again.</p>
+                    {inShow}
+                  </>
                 ) : (
-                  <p>Bridged apps can then change every strip, including the ones protected now.</p>
+                  <>
+                    <p>Bridged apps can then change every strip, including the ones protected now.</p>
+                    {inShow}
+                  </>
                 ),
                 confirmLabel: "Clear all",
                 danger: true,
@@ -1443,6 +1475,13 @@ function DeviceProfilesCard({
   );
 }
 
+/** Whether `next` changes more of the profile the server has than its console and its name: its rights, or the devices it recognises. */
+function changesMoreThanConsole(next: BridgeProfile, saved: readonly BridgeProfile[]): boolean {
+  const was = saved.find(({ id }) => id === next.id);
+  const rest = ({ name: _name, console: _console, match, ...rights }: BridgeProfile): string =>
+    JSON.stringify([match.ip ?? null, match.mac ?? null, match.model ?? null, rights.mode, rights.scope, rights.applyGlobal, SECTIONS.map(({ kind }) => [rights.allow[kind], rights.safes[kind]])]);
+  return was === undefined || rest(was) !== rest(next);
+}
 
 function ProfileEditor({
   initial,
@@ -1560,6 +1599,8 @@ function ProfileEditor({
     void confirmAndSend(confirm, {
       ...(ask ? { ask } : {}),
       showMode,
+      // Its question says the move alone: rights or criteria edited with it are the server's to tell.
+      beyond: changesMoreThanConsole(next, status.profiles),
       // Rights alone changed, or a new profile: no app is known to change console.
       ...(!isNew && from !== to ? { apps } : {}),
       send: (confirmed) => save.mutateAsync(confirmed ? { ...next, confirm: true } : next),

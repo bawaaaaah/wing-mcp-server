@@ -88,6 +88,8 @@ import {
   offFailedLead,
   onBase,
   onOutcomeNotice,
+  movesConsoleB,
+  reasonsBesideSync,
   riskShowModeNote,
   sameSettings,
   syncDraftPending,
@@ -346,7 +348,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
    * Saves `config` through `mutation`. `confirm: true` goes out only after the operator accepted a
    * dialog: ours (the edit looks risky) or, whenever the server answers 403 in show mode (after
    * `confirm: true` too: the settings the change depends on changed since), one that shows the
-   * server's own reasons (see sendWithShowModeConfirm). Resolves with the settings the server
+   * server's own reasons (see sendWithShowModeConfirm). `beyond`: the edit may do more than `lines` say
+   * (bridged devices on the console B it moves): in show mode it is sent without `confirm` first, and our
+   * dialog shown once, with what the server adds. Resolves with the settings the server
    * answered once saved, null when nothing was saved.
    */
   async function persist(
@@ -354,13 +358,13 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     config: SaveWingSyncConfigRequest["config"],
     lines: readonly string[],
     labels: { title: string; confirmLabel: string; intro?: string },
+    beyond = false,
   ): Promise<WingSyncConfig | null> {
-    let confirmed = false;
-    if (lines.length > 0) {
-      const ok = await confirm({
+    const askOwn = (said: readonly string[]): Promise<boolean> =>
+      confirm({
         title: labels.title,
         message: confirmBody(
-          lines,
+          said,
           labels.intro,
           "Sync is live: the next change on a strip may overwrite values on the other console.",
           riskShowModeNote(showMode, labels.confirmLabel),
@@ -368,7 +372,10 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         confirmLabel: labels.confirmLabel,
         danger: true,
       });
-      if (!ok) {
+    const merged = beyond && showMode && lines.length > 0;
+    let confirmed = false;
+    if (lines.length > 0 && !merged) {
+      if (!(await askOwn(lines))) {
         return null;
       }
       confirmed = true;
@@ -386,6 +393,9 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         if (liveRef.current.offWanted) {
           abandonedRef.current = true;
           return false;
+        }
+        if (merged && !afterConfirm) {
+          return askOwn([...lines, ...showModeReasonsShown(reasonsBesideSync(reasons))]);
         }
         const shown = showModeReasonsShown(reasons);
         return confirm({
@@ -426,7 +436,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     const started = editsFrom ?? base;
     const offsBefore = offsSentRef.current;
     const sent = settingsToSaveOver(draft, started, base);
-    const run = persist(save, sent, saveRisks(sent, base), { title: "Change a running sync?", confirmLabel: "Save changes" });
+    const run = persist(save, sent, saveRisks(sent, base), { title: "Change a running sync?", confirmLabel: "Save changes" }, movesConsoleB(sent, base));
     savingRef.current = run;
     let answered: WingSyncConfig | null = null;
     try {
