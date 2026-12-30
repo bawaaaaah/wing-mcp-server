@@ -29,16 +29,20 @@ export function tabPanelProps(idBase: string, value: string): { id: string; role
 export function TabList<T extends string>({ tabs, value, onChange, className = "tabs", label, idBase }: TabListProps<T>): JSX.Element {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // A strip that scrolls sideways (4+ tabs on a 712px tablet): the selected tab is always in view.
   const activeIndex = tabs.findIndex(([id]) => id === value);
   const activeText = tabs[activeIndex]?.[1];
+  // Another tab selected from further down the page (a link to another section): the page comes back to the
+  // strip. Not as the page opens: a strip under the fold (Connect, on a phone) hid the page's title.
+  const shownIndex = useRef(activeIndex);
   useEffect(() => {
     const active = buttons.current[activeIndex];
-    if (active && typeof active.scrollIntoView === "function") {
+    if (shownIndex.current !== activeIndex && active && typeof active.scrollIntoView === "function") {
       active.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+    shownIndex.current = activeIndex;
   }, [activeIndex]);
-  // Again when its label grows ("Sync" -> "Sync •" once it holds a draft): it would end past the edge.
+  // A strip that scrolls sideways (4+ tabs on a 712px tablet): the selected tab is always in view, again
+  // when its label grows ("Sync" -> "Sync •" once it holds a draft): it would end past the edge.
   // The strip alone, sideways: the operator is editing further down, and the page must not move. Inside
   // its border, with room for the tab's focus ring, which the strip cuts off too.
   useEffect(() => {

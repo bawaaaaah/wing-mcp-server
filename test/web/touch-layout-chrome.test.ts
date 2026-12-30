@@ -170,6 +170,38 @@ createRoot(document.getElementById("root")).render(<MeterGrid store={store} />);
     expect(await p.evaluate(drawn), "drawn").to.equal(true);
   });
 
+  // UI review: 153 px down at 360 px, the title hidden: the strip of clients, under the fold, brought the page to it.
+  it("Connect opens at its top on a phone, the selected client in view in its strip", async () => {
+    const script = await bundle({
+      contents: `import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ConnectGuidePage } from "./pages/ConnectGuidePage";
+window.start = (client) => createRoot(document.getElementById("root")).render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false } } })}><MemoryRouter initialEntries={["/connect?client=" + client]}><ConnectGuidePage /></MemoryRouter></QueryClientProvider>);`,
+    });
+    for (const client of ["claude-code", "raw-http"]) {
+      const p = (page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true }));
+      await p.route("http://wing.test/**", (route) =>
+        route.fulfill({
+          body: `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><main class="layout__content"><div id="root"></div></main><script>${script}</script></body></html>`,
+          contentType: "text/html",
+        }),
+      );
+      await p.goto("http://wing.test/");
+      await p.evaluate(`void start(${JSON.stringify(client)})`);
+      await frames(p, 6);
+      const got = await p.evaluate<{ y: number; below: boolean; tab: string; inStrip: boolean }>(`(() => {
+        const strip = document.querySelector("[role=tablist]"), tab = strip.querySelector("[aria-selected=true]");
+        const s = strip.getBoundingClientRect(), t = tab.getBoundingClientRect();
+        return { y: scrollY, below: s.bottom > innerHeight, tab: tab.textContent, inStrip: t.left >= s.left && t.right <= s.right };
+      })()`);
+      expect(got.y, `${client}: scrolled`).to.equal(0);
+      expect(got.below, "a strip under the fold, or this checks nothing").to.equal(true);
+      expect(got.inStrip, `${got.tab}: in view, sideways`).to.equal(true);
+      await p.close();
+    }
+  });
+
   // UI review: the pill kept its sentence on one line, and the page scrolled sideways (406 px at 390).
   it("Meters: the pill that says why no meter comes stays within a phone", async () => {
     const { metersOffReason } = await loadDashboard<{ metersOffReason: (health: object) => string | null }>("components/ConsoleOffline.js");
