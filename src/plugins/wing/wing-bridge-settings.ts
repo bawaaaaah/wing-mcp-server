@@ -117,11 +117,14 @@ export function peerEndpointKey(s: BridgeSettings | null): string {
 
 /** How devices are routed under `s`, as the show-mode gate compares it. */
 export function routingViewOfSettings(s: BridgeSettings): BridgeRoutingView {
+  const host = consoleHost(s.consoleHost);
+  // Without console A's address the native bridge does not run.
+  const native = s.native && host !== "";
   return {
-    host: consoleHost(s.consoleHost),
+    host,
     oscPort: s.consoleOscPort,
-    ...(s.native ? { nativePort: s.consoleNativePort } : {}),
-    ...(s.native && s.discovery ? { discoveryPort: s.consoleDiscoveryPort } : {}),
+    ...(native ? { nativePort: s.consoleNativePort } : {}),
+    ...(native && s.discovery ? { discoveryPort: s.consoleDiscoveryPort } : {}),
     defaultConsole: s.defaultConsole ?? "A",
     profiles: s.profiles.map(({ id, name, match, console }) => ({ id, name, match, console })),
     peerHost: consoleHost(s.peerHost ?? ""),

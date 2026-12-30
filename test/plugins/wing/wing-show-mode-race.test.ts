@@ -63,10 +63,11 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingSyncOffNotSavedError, WingUnavailableError, WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { bridgeRecord } from "./gate-reasons.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin, type WingPluginContext, type WingPluginOptions } from "../../../src/plugins/wing/wing-plugin.js";
-import { clearConfigChange, type ConfigGateSources, routingViewOfConfig, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
+import { clearConfigChange, type ConfigGateSources, WingBridgeShowModeGateError, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
 import {
   configureSync,
   putSyncConfig,
@@ -268,12 +269,12 @@ type ToolHandler = (args: Record<string, unknown>, extra: unknown) => Promise<{ 
 
 /** The sync MCP tools' handlers, over `ctx`. */
 /**
- * `config` as a save leaves it: with the routing the bridge last ran with (lastActiveRoutingFor),
+ * `config` as a save leaves it: with the routing the bridge last ran with (bridgeRecord),
  * its own while the bridge is on, else `previous`'s when that had it on.
  */
 function asSaved(config: WingConfig, previous: WingConfig): WingConfig {
   const ran = config.bridgeEnabled ? config : previous.bridgeEnabled ? previous : null;
-  return ran ? { ...config, bridgeLastActiveRouting: { ...routingViewOfConfig(ran) } } : config;
+  return ran ? { ...config, bridgeLastActiveRouting: bridgeRecord(ran) } : config;
 }
 
 function syncTools(ctx: WingPluginContext): Map<string, ToolHandler> {

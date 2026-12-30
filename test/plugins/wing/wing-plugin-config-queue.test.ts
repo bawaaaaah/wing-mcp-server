@@ -16,10 +16,11 @@ import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { EventBus } from "../../../src/core/event-bus.js";
+import { bridgeRecord } from "./gate-reasons.js";
 import { configureBridge, setBridgeProfiles, setBridgeSafes } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
-import { routingViewOfConfig, WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
+import { WingSyncShowModeGateError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { configureSync, putSyncConfig, saveSyncConfig, setSyncStrip } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
@@ -31,12 +32,12 @@ const DRUMS_A = BridgeProfileSchema.parse({ id: "drums", name: "Drums", match: {
 const SHOW_ROUTED_TO_B = { showMode: true, bridgeEnabled: true, sync: SYNC_OFF, bridgeProfiles: [MON_B] };
 
 /**
- * `config` as a save leaves it: with the routing the bridge last ran with (lastActiveRoutingFor),
+ * `config` as a save leaves it: with the routing the bridge last ran with (bridgeRecord),
  * its own while the bridge is on, else `previous`'s when that had it on.
  */
 function asSaved(config: WingConfig, previous: WingConfig): WingConfig {
   const ran = config.bridgeEnabled ? config : previous.bridgeEnabled ? previous : null;
-  return ran ? { ...config, bridgeLastActiveRouting: { ...routingViewOfConfig(ran) } } : config;
+  return ran ? { ...config, bridgeLastActiveRouting: bridgeRecord(ran) } : config;
 }
 
 async function freeUdpPort(): Promise<number> {

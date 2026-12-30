@@ -478,9 +478,15 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   discovery announces, since every device connected to that listener is cut off, whichever table it is
   on: table A's `host` or `oscPort` even with every device on B, the bridge's own ports
   (`bridgeOscPort`, `bridgeNativePort`) and interface (`bridgeBindAddress`), and, while discovery is
-  answered, `bridgeName`, `bridgeAdvertiseHost` and `bridgeSerialMode`. A part of the bridge (OSC, native
-  apps, discovery) turned off, then on again after table A moved, asks too: the address each part last
-  ran for is kept in `bridgeLastActiveRouting.lastConsoleA`. Turning a part off never asks. And turning the bridge back on with a routing that
+  answered, `bridgeName`, `bridgeAdvertiseHost` and `bridgeSerialMode`. Not when that listener is on but
+  not listening (its port taken, or this server's own: `listenErrors`): nobody is connected to it, so its
+  port is corrected without a question. A part of the bridge (OSC, native apps, discovery), or the whole
+  bridge, turned off, then on again after table A moved or any of these settings changed asks as changing
+  them while it runs does: table A's address and the settings each part last ran with are kept in
+  `bridgeLastActiveRouting.lastConsoleA` and `.lastListeners`. A part that never ran asks nothing when it
+  is turned on. Giving table A its first address asks only while devices routed to B are on the OSC
+  bridge, which restarts: with everyone on A, or the OSC bridge off, it cuts nobody off. Turning a part
+  off never asks. And turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. Turning the bridge off is never gated. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. The same
@@ -494,7 +500,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check and its turn to be applied, the change is checked again on the config then in force: what it
   then moves asks for confirmation as above. After `confirm: true`, a save that changed anything the
   check reads (console A or B, the default console, a profile's criteria or console, the bridge turned
-  on or off, the routing it last ran with while it is off, show mode) answers `403` with every reason it has now, even when they read as before (a
+  on or off, the routing it last ran with while it is off, a listener's settings, show mode) answers `403` with every reason it has now, even when they read as before (a
   profile matching other devices, or more devices behind console B, gives the same words); one that
   changed nothing it reads (safes, a profile's name) does not. The Bridge tab then shows those reasons and asks
   again: it never sends the change again on the confirmation given for what it did before. It asks
@@ -572,8 +578,11 @@ Limits:
   in the config (`bridgeLastActiveRouting`, kept by the server: a saved body's own value is ignored), so
   it holds across a restart. A config last saved with the bridge on records it on its next save; one that
   was off before this record existed has none, and turning the bridge on is then compared with nothing.
-  A record saved before it kept console A's OSC port, the native port and the discovery port has none
-  of them: only the hosts are compared then.
+  A record saved by an older server lacks what it did not keep yet (console A's OSC port, the native and
+  discovery ports, `lastConsoleA`, `lastListeners`), and only that is not compared: a listener's port
+  changed while it was off is then not asked for once, until a save made while it runs records it. An
+  optional part of the record that cannot be read (a config file edited by hand) is left out alone, the
+  others still counting; when the routing itself cannot be read, turning the bridge on asks.
 - Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so
   nothing moves from one table to the other. Intentional.

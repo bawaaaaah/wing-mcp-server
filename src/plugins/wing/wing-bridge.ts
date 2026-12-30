@@ -578,6 +578,8 @@ export class WingBridge {
   routingGate(): BridgeRoutingGateOptions {
     return {
       lastActive: this.lastActiveRouting,
+      // By its error, not by whether it listens: one a save is restarting is listening for the gate.
+      idle: (listener) => this.listeners.errors[listener] !== null,
       movedClients: (before, after) => {
         const moved = new Set<string>();
         for (const client of this.connectedClients()) {
