@@ -166,6 +166,79 @@ const BridgeRoutingViewSchema = RecordedPartsSchema.extend({
   ...DeviceRoutingSchema.shape,
 });
 
+/**
+ * The optional parts a record may hold, as its `parts` names those it does. A record that does not say which
+ * (an older server's: no `version`, no `parts`) is read without the ones it lacks; in one that does, a part it
+ * names that is gone or cannot be read is lost (lostParts), and show mode asks rather than not compare it.
+ */
+const RECORD_PARTS = [
+  "oscPort", "nativePort", "lastNativePort", "discoveryPort", "lastDiscoveryPort",
+  "lastConsoleA.osc", "lastConsoleA.native", "lastConsoleA.discovery",
+  "lastListeners", "lastListeners.osc", "lastListeners.native", "lastListeners.discovery",
+  "lastRights", "lastRights.safes", "lastRights.profiles",
+  "lastRouting",
+] as const;
+export type RecordPart = (typeof RECORD_PARTS)[number];
+const RECORD_VERSION = 1;
+
+/** `parts`' part, undefined when it has none. */
+function partIn(parts: object, part: RecordPart): unknown {
+  return part.split(".").reduce<unknown>((within, key) => (within as Record<string, unknown> | undefined)?.[key], parts);
+}
+
+/**
+ * The parts `config`'s record (config.bridgeLastActiveRouting) says it holds and that cannot be read from
+ * it: a config file edited by hand, or damaged. Which ones it holds not being readable either, every part
+ * it lacks. None for an older server's record, nor for one with no routing in it (unreadableRecord).
+ */
+export function lostParts(config: WingConfig): RecordPart[] {
+  const { version, parts } = config.bridgeLastActiveRouting ?? {};
+  if (version === undefined && parts === undefined) {
+    return [];
+  }
+  const read = recordedParts(config);
+  const lacking = RECORD_PARTS.filter((part) => partIn(read, part) === undefined);
+  return typeof version === "number" && Array.isArray(parts) ? lacking.filter((part) => parts.includes(part)) : lacking;
+}
+
+/**
+ * Of the parts lost in `previous`'s record, before a save, those still not known once the bridge has run as
+ * `ran`: what a listener off there last ran with, and where devices went with none on. Kept as lost in the
+ * record saved, never made up from what is left: turning that listener on asks, whatever was saved since.
+ */
+function stillLost(previous: WingConfig, ran: WingConfig): RecordPart[] {
+  const lost = lostParts(previous);
+  // Off in `ran`, and not running until this save: that one's settings are `previous`'s own.
+  const off = BRIDGE_LISTENERS.filter((listener) => !listener.on(ran) && !(previous.bridgeEnabled && listener.on(previous))).map(({ kind }) => kind);
+  const parts = new Set<RecordPart>();
+  for (const part of lost) {
+    if (part === "oscPort") {
+      // With the host, the console A of the listeners that ran as the bridge was turned off (recordedConsoleA).
+      (previous.bridgeEnabled ? [] : off).forEach((kind) => parts.add(`lastConsoleA.${kind}`));
+    } else if (part === "nativePort" || part === "lastNativePort") {
+      off.filter((kind) => kind === "native").forEach(() => parts.add("lastNativePort"));
+    } else if (part === "discoveryPort" || part === "lastDiscoveryPort") {
+      off.filter((kind) => kind === "discovery").forEach(() => parts.add("lastDiscoveryPort"));
+    } else if (part === "lastRouting" ? off.length === BRIDGE_LISTENERS.length : off.some((kind) => part.endsWith(`.${kind}`))) {
+      parts.add(part);
+    }
+  }
+  return [...parts];
+}
+
+/** `record` as it is saved, saying which parts it holds; `lost` ones left out of it and named all the same. */
+function sealed(record: BridgeRoutingView, lost: readonly RecordPart[]): Record<string, unknown> {
+  const saved = asSaved<Record<string, unknown>>({ ...record });
+  for (const part of lost) {
+    const [key = "", kind] = part.split(".");
+    const within = kind === undefined ? saved : saved[key];
+    if (typeof within === "object" && within !== null) {
+      delete (within as Record<string, unknown>)[kind ?? key];
+    }
+  }
+  return { ...saved, version: RECORD_VERSION, parts: RECORD_PARTS.filter((part) => lost.includes(part) || partIn(saved, part) !== undefined) };
+}
+
 /** `value` as it is once saved: without its undefined fields. */
 function asSaved<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -194,9 +267,9 @@ export function unreadableRecord(config: WingConfig): boolean {
  * What config.bridgeLastActiveRouting is after saving `next` over `previous`: the routing of `next`
  * while the bridge is on, the routing it ran with when this save turns it off, and otherwise what
  * was recorded before — never what the saved body carries (it is the server's record, not a
- * setting). One that cannot be read stays as it is while the bridge is off: another save does not
- * make it a bridge that never ran. Undefined: nothing is known. `confirmed`: show mode asked about this
- * save and the operator said yes (assertConfigChangeAllowed), see lastListenersOf.
+ * setting). One that cannot be read, or a part of it (lostParts), stays as it is while the bridge is off:
+ * another save does not make it a bridge that never ran. Undefined: nothing is known. `confirmed`: show
+ * mode asked about this save and the operator said yes (assertConfigChangeAllowed), see lastListenersOf.
  */
 export function lastActiveRoutingFor(
   previous: WingConfig | null | undefined,
@@ -206,13 +279,13 @@ export function lastActiveRoutingFor(
   // The config the bridge runs or last ran with; null: neither, the record stays.
   const ran = next.bridgeEnabled ? next : previous?.bridgeEnabled ? previous : null;
   const view = ran ? routingViewOfConfig(ran) : parseRoutingView(previous?.bridgeLastActiveRouting);
-  if (!view) {
+  if (!view || (!ran && previous && lostParts(previous).length > 0)) {
     return previous?.bridgeLastActiveRouting;
   }
   // The native bridge (or its discovery) off: the port it last ran with is carried over, save after save.
   const lastNativePort = view.nativePort === undefined && previous ? recordedPort(previous, NATIVE_PORT) : undefined;
   const lastDiscoveryPort = view.discoveryPort === undefined && previous ? recordedPort(previous, DISCOVERY_PORT) : undefined;
-  return asSaved({
+  const record: BridgeRoutingView = {
     ...view,
     lastNativePort,
     lastDiscoveryPort,
@@ -220,7 +293,8 @@ export function lastActiveRoutingFor(
     lastListeners: ran ? lastListenersOf(ran, previous, confirmed) : view.lastListeners,
     lastRights: ran ? rightsOf(ran) : view.lastRights,
     lastRouting: ran ? (listenersRun(ran) || !previous ? undefined : lastRoutingOf(previous)) : view.lastRouting,
-  });
+  };
+  return sealed(record, ran && previous ? stillLost(previous, ran) : []);
 }
 
 /** The bridge's listeners, in the order they are started, and the words of their reasons. */

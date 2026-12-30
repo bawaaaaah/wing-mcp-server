@@ -632,9 +632,11 @@ Limits:
   A record saved by an older server lacks what it did not keep yet. Without `lastListeners`, nothing says
   what a part that is off last ran with: turning it on asks once, whatever changed or not, until a save
   made while it runs records it. Console A's OSC port and the native and discovery ports, missing, are not
-  compared. An optional part of the record that cannot be read (a config file edited by hand) counts as
-  missing, the others still read; when the routing itself cannot be read (or the record is not an object,
-  which the server's log says at startup), turning the bridge on asks.
+  compared. The record now names the optional parts it holds (`version`, `parts`): one of those gone or that
+  cannot be read (a config file edited by hand) is lost, not missing, the others still read, and turning the
+  bridge on, or the part of it that it concerns, asks, saying so, until a save made while that part runs
+  records it again. When the routing itself cannot be read (or the record is not an object, which the server's
+  log says at startup), turning the bridge on asks.
 - Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so
   nothing moves from one table to the other. Intentional.

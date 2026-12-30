@@ -10,6 +10,7 @@ import {
   DISCOVERY_PORT,
   lastRoutingOf,
   listenersRun,
+  lostParts,
   NATIVE_PORT,
   recordedConsoleA,
   recordedParts,
@@ -21,6 +22,7 @@ import {
   type BridgeListener,
   type BridgeRoutingView,
   type ListenerSettings,
+  type RecordPart,
 } from "./bridge-record.js";
 import { consoleAAddress, type ConsoleAAddress } from "./console-a.js";
 import { bridgeChangeEffect, counted, onlyListenerSettings, other, textsOf, type GateReason } from "./gate-reason.js";
@@ -430,7 +432,9 @@ function peerMoved(change: RoutingChange): boolean {
 function peerReasons(change: RoutingChange): GateReason[] {
   const { before, after } = change;
   if (peerMoved(change)) {
-    return [other(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`)];
+    // The port alone: said, "10.0.0.2 -> 10.0.0.2" telling nothing.
+    const [from, to] = before.peerHost === after.peerHost ? [`:${before.peerOscPort}`, `:${after.peerOscPort}`] : ["", ""];
+    return [other(`console B moved (${before.peerHost}${from} -> ${after.peerHost || "none"}${to}) while devices are routed to it`)];
   }
   return devicesStayOnB(change) && portMoved(before, after, NATIVE_PORT)
     ? [portChange(before, after, NATIVE_PORT, { console: "B", host: before.peerHost, while: "devices are routed to it" })]
@@ -469,6 +473,40 @@ function backOnReasons(change: RoutingChange, reasons: readonly GateReason[], re
 }
 
 /**
+ * A listener turned on whose last run the record held and no longer says (lostParts): nothing is compared
+ * with a part that is gone, so it is asked about as such. What concerns only a listener that stays off, or
+ * one that has run all along, is not.
+ */
+function lostRecordReasons(previous: WingConfig, next: WingConfig): GateReason[] {
+  const kinds = BRIDGE_LISTENERS.filter((listener) => listener.on(next) && !(previous.bridgeEnabled && listener.on(previous))).map(({ kind }) => kind);
+  const concerns = (part: RecordPart): boolean => {
+    switch (part) {
+      case "lastListeners":
+        return true;
+      case "oscPort":
+        // What the bridge ran with as it was turned off; running, the config says it.
+        return !previous.bridgeEnabled;
+      case "lastRouting":
+        return !listenersRun(previous);
+      case "nativePort":
+      case "lastNativePort":
+        return kinds.includes("native");
+      case "discoveryPort":
+      case "lastDiscoveryPort":
+        return kinds.includes("discovery");
+      default:
+        // "lastRights…" is the rights gate's.
+        return kinds.some((kind) => part.endsWith(`.${kind}`));
+    }
+  };
+  if (kinds.length === 0 || !lostParts(previous).some(concerns)) {
+    return [];
+  }
+  const turnedOn = previous.bridgeEnabled ? "a part of the bridge turned back on" : "bridge turned on";
+  return [{ kind: "bridge-on", text: `${turnedOn}, and part of what it last ran with cannot be read from the saved config: its devices may go to another console, or no longer find it` }];
+}
+
+/**
  * What going from `previous` to `next` would move to another console, live, while the bridge is on:
  * - with a device routed to console B before or after, any change to what decides routing — the
  *   default console, a profile's console, criteria (IP, MAC, model) or place in the list, a profile
@@ -483,7 +521,7 @@ function backOnReasons(change: RoutingChange, reasons: readonly GateReason[], re
  *   restarts, and its apps are cut off (one with a listen error too, though nobody is on it: apps retry
  *   the address it had);
  * - a listener turned back on for another console A, or with other settings, than it last ran for
- *   (lastConsoleA, lastListeners), or without those settings being known;
+ *   (lastConsoleA, lastListeners), or without those settings being known, or part of the record being lost;
  * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`);
  * - the bridge, or a part of it, turned off while devices are connected to it (`connected`).
  * A console moving, or the devices' routing changing, asks nothing while no listener is on, before (the
@@ -524,11 +562,12 @@ export function bridgeRoutingChangesNeedingConfirm(
     ...peer,
     ...untoldPortReasons(change, consoleA, peer),
   ];
+  const lost = lostRecordReasons(previous, next);
   if (reasons.length === 0) {
-    return [];
+    return lost;
   }
   const moved = opts.movedClients?.(change.before, change.after) ?? [];
-  return [...backOnReasons(change, reasons, rerouted.length > 0), ...reasons, ...(moved.length > 0 ? [other(`connected now and moving: ${moved.join(", ")}`)] : [])];
+  return [...lost, ...backOnReasons(change, reasons, rerouted.length > 0), ...reasons, ...(moved.length > 0 ? [other(`connected now and moving: ${moved.join(", ")}`)] : [])];
 }
 
 /**

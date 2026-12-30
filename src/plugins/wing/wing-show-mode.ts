@@ -34,6 +34,7 @@ import {
   DISCOVERY_PORT,
   lastRoutingOf,
   listenersRun,
+  lostParts,
   NATIVE_PORT,
   parseRoutingView,
   recordedConsoleA,
@@ -114,6 +115,8 @@ const BRIDGE_ROUTING_GATE: ConfigGate<"bridge-routing"> = Object.freeze({
     bridgeEnabled: config.bridgeEnabled,
     routing: routingViewOfConfig(config),
     // While it is off, turning it on is compared with the routing it last ran with.
+    // What of its last run is lost, which is asked for as such.
+    lost: lostParts(config),
     lastRan: config.bridgeEnabled ? null : { routing: parseRoutingView(config.bridgeLastActiveRouting), unreadable: unreadableRecord(config) },
     // While none of its listeners runs, turning one on is compared with where devices went when one last did.
     lastRouting: listenersRun(config) ? null : (lastRoutingOf(config) ?? null),
@@ -139,7 +142,7 @@ const rightsReasons = ({ previous, next }: ConfigChange, sources: ConfigGateSour
 const BRIDGE_RIGHTS_GATE: ConfigGate<"bridge-rights"> = Object.freeze({
   id: "bridge-rights",
   // The strips marked for everyone among them: what a profile takes away depends on them (one that applies them again).
-  inputs: (config: WingConfig): unknown => ({ bridgeEnabled: config.bridgeEnabled, was: recordedRights(config) ?? null, now: rightsOf(config) }),
+  inputs: (config: WingConfig): unknown => ({ bridgeEnabled: config.bridgeEnabled, lost: lostParts(config), was: recordedRights(config) ?? null, now: rightsOf(config) }),
   reasons: rightsReasons,
   // A device connected since, which the change restricts. Nothing else is new: the configs are the ones it was cleared for.
   liveReasons: rightsReasons,

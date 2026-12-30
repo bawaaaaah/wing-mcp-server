@@ -1,3 +1,4 @@
+import { bridgeRoutingChangesNeedingConfirm, olderRecord } from "../plugins/wing/gate-reasons.js";
 import { expect } from "chai";
 import { ApiError, errorReasons } from "../../web/src/api/api-error.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
@@ -204,11 +205,18 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
 
   // Review of dc1689b: "Turned on (OSC bridge), and the settings…" had no subject.
   it("turned on, what it last ran with not being recorded (an older server's config): a sentence, saying what is", () => {
-    const older = { ...lastActiveRoutingFor(null, config()), lastListeners: undefined };
+    const older = olderRecord(lastActiveRoutingFor(null, config()), "lastListeners");
     const off = { ...config({ bridgeOsc: false }), bridgeLastActiveRouting: older };
     expect(asked(off, { bridgeOsc: true })).to.deep.equal([
       "The OSC bridge is turned on, and the saved config does not say what settings it last ran with: apps set to other ones may no longer reach the bridge",
     ]);
+  });
+
+  it("console B's port changed alone: the ports said, not the same address twice", () => {
+    const now = config({ bridgeDefaultConsole: "B" });
+    const moved = { ...now, sync: { ...now.sync!, peerOscPort: 2224 } };
+    expect(bridgeRoutingChangesNeedingConfirm(now, moved)).to.deep.equal(["console B moved (10.0.0.2:2223 -> 10.0.0.2:2224) while devices are routed to it"]);
+    expect(asked(now, { sync: moved.sync })).to.deep.equal(["Console B will move (10.0.0.2:2223 → 10.0.0.2:2224) while devices are routed to it: connected OSC apps are cut off"]);
   });
 
   it("left in the past where it is: a part of the bridge, or the bridge, turned back on after console A moved", () => {

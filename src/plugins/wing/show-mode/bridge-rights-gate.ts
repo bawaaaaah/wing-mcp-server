@@ -6,7 +6,7 @@ import { matchProfile, normalizeMac, type ClientIdentity } from "../wing-bridge-
 import { countSafes, mergedSafes, rightsLost, stripsRemoved, writableUnder, type DeviceRights, type GlobalSafes } from "../wing-bridge-safes.js";
 import { emptyBridgeSafes, type WingConfig } from "../wing-config.js";
 import { shownReasons, WingShowModeGateError } from "../wing-errors.js";
-import { recordedRights, rightsOf, type BridgeRights, type ProfileRightsView } from "./bridge-record.js";
+import { lostParts, recordedRights, rightsOf, type BridgeRights, type ProfileRightsView } from "./bridge-record.js";
 import { WingBridgeShowModeGateError } from "./bridge-routing-gate.js";
 import { bridgeChangeEffect, counted, textsOf, type GateReason } from "./gate-reason.js";
 
@@ -109,6 +109,7 @@ function markedAlready(was: ProfileRightsView | null, now: ProfileRightsView | n
  * - a strip made safe is not asked, for everyone or in a profile's own list of extra safe strips: one
  *   strip at a time, during a show, is what those lists are for;
  * - scene recall and /cfg locked is asked even with no strip safe yet: marking one later asks nothing.
+ * Asked too: the bridge turned on when that part of what is recorded of its last run is lost (lostParts).
  */
 export function bridgeRightsChangesNeedingConfirm(
   previous: WingConfig | null | undefined,
@@ -120,8 +121,13 @@ export function bridgeRightsChangesNeedingConfirm(
   }
   const now = rightsOf(next);
   const was = rightsBefore(previous, now);
+  // Turned on, the record having held what they could change and no longer saying it.
+  const lostRights: GateReason[] =
+    !previous.bridgeEnabled && lostParts(previous).some((part) => part.startsWith("lastRights"))
+      ? [{ kind: "rights", text: "what bridged apps could change when the bridge last ran cannot be read from the saved config: more of the console may become read-only for them" }]
+      : [];
   if (!was || isDeepStrictEqual(was, now)) {
-    return [];
+    return lostRights;
   }
   const bothProtected = was.safesMode === "blacklist" && now.safesMode === "blacklist";
   const [globalWas, globalNow] = [{ ...globalSafesOf(was), ...(bothProtected ? { safes: mergedSafes(was.safes, now.safes) } : {}) }, globalSafesOf(now)];
@@ -148,7 +154,7 @@ export function bridgeRightsChangesNeedingConfirm(
     }
   }
   const lossTexts = globalLossTexts(was, now);
-  return [...GLOBAL_LOSSES.filter((loss) => byGlobal.has(loss)).map((loss): GateReason => ({ kind: "rights", text: lossTexts[loss] + connectedNote(byGlobal.get(loss) ?? 0) })), ...byProfile];
+  return [...lostRights, ...GLOBAL_LOSSES.filter((loss) => byGlobal.has(loss)).map((loss): GateReason => ({ kind: "rights", text: lossTexts[loss] + connectedNote(byGlobal.get(loss) ?? 0) })), ...byProfile];
 }
 
 /** What of the global safes takes rights away. */

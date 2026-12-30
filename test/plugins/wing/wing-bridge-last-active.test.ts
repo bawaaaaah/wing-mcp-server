@@ -6,7 +6,7 @@ import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { bridgeSettingsFromConfig, configureBridge, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
 import { bridgeRightsChangesNeedingConfirm, lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
-import { bridgeRecord, bridgeRoutingChangesNeedingConfirm } from "./gate-reasons.js";
+import { bridgeRecord, olderRecord, bridgeRoutingChangesNeedingConfirm } from "./gate-reasons.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { emptyBridgeSafes, parseStoredWingConfig, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
@@ -307,6 +307,7 @@ describe("lastActiveRoutingFor", () => {
       host: "10.0.0.1", oscPort: 2223, defaultConsole: "A", profiles: [], peerHost: "", peerOscPort: 2223,
       lastListeners: { osc: { port: on.bridgeOscPort, bindAddress: "" } },
       lastRights: { safesMode: "blacklist", safesScope: "mix", protectGlobal: true, safes: emptyBridgeSafes(), profiles: [] },
+      version: 1, parts: ["oscPort", "lastListeners", "lastListeners.osc", "lastRights", "lastRights.safes", "lastRights.profiles"],
     };
     expect(lastActiveRoutingFor(null, on)).to.deep.equal(record);
     expect(bridgeRecord(on)).to.deep.equal(record);
@@ -331,13 +332,15 @@ describe("lastActiveRoutingFor", () => {
       native: { port: 9001, bindAddress: "10.0.0.5" },
       discovery: { name: "FOH", advertiseHost: "10.0.0.6", serialMode: "real" },
     };
+    const LISTENERS_AND_RIGHTS = ["lastListeners", "lastListeners.osc", "lastListeners.native", "lastListeners.discovery", "lastRights", "lastRights.safes", "lastRights.profiles"];
     const first = lastActiveRoutingFor(null, all);
-    expect(first).to.deep.equal({ ...view, nativePort: 2222, discoveryPort: 2222, lastListeners });
+    expect(first).to.deep.equal({ ...view, nativePort: 2222, discoveryPort: 2222, lastListeners, version: 1, parts: ["oscPort", "nativePort", "discoveryPort", ...LISTENERS_AND_RIGHTS] });
     // The native bridge (and its discovery) off, everything of it and console A's OSC port changed.
     const off = { ...all, bridgeNative: false, bridgeNativePort: 9999, bridgeName: "X", oscPort: 2224, meterTcpPort: 2300, discoveryPort: 2301 };
     const second = lastActiveRoutingFor({ ...all, bridgeLastActiveRouting: first }, off);
     const consoleA = { host: "10.0.0.1", oscPort: 2223 };
-    const expected = { ...view, oscPort: 2224, lastNativePort: 2222, lastDiscoveryPort: 2222, lastConsoleA: { native: consoleA, discovery: consoleA }, lastListeners };
+    const expected = { ...view, oscPort: 2224, lastNativePort: 2222, lastDiscoveryPort: 2222, lastConsoleA: { native: consoleA, discovery: consoleA }, lastListeners,
+      version: 1, parts: ["oscPort", "lastNativePort", "lastDiscoveryPort", "lastConsoleA.native", "lastConsoleA.discovery", ...LISTENERS_AND_RIGHTS] };
     expect(second).to.deep.equal(expected);
     // Then the whole bridge: the same record, whatever is saved while it is off.
     const third = lastActiveRoutingFor({ ...off, bridgeLastActiveRouting: second }, { ...off, bridgeEnabled: false, bridgeOscPort: 9998 });
@@ -481,7 +484,7 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
     const EVERYONE = { bridgeProfiles: [{ id: "all", name: "Everyone", match: {}, mode: "allow", allow: { bus: [3] } }] };
     const ASKED = 'profile "Everyone" will apply to every device no other profile recognises: they will only be able to change the strips it lists';
     const rights = (saved: WingConfig): string[] => bridgeRightsChangesNeedingConfirm(saved, { ...saved, bridgeEnabled: true }).map(({ text }) => text);
-    const record = JSON.parse(JSON.stringify(lastActiveRoutingFor(null, config({})))) as Record<string, unknown>;
+    const record = olderRecord(lastActiveRoutingFor(null, config({})));
     const without = (from: unknown, ...keys: string[]) => Object.fromEntries(Object.entries(from as object).filter(([key]) => !keys.includes(key)));
     const older = without(record, "lastRouting", "lastRights");
     const global = without(record.lastRights, "profiles", "safes");
@@ -496,6 +499,113 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
       const again = { ...on, bridgeEnabled: false };
       expect(rights({ ...again, bridgeLastActiveRouting: lastActiveRoutingFor(on, again) }), text).to.deep.equal([]);
     }
+  });
+
+  // Review: a part damaged in the file read as one an older server did not keep: turning the bridge on compared
+  // nothing with it and asked nothing.
+  describe("a part this version's record held, gone or unreadable: asked, never 'not compared'", () => {
+    const LOST = "bridge turned on, and part of what it last ran with cannot be read from the saved config: its devices may go to another console, or no longer find it";
+    const LOST_PART = LOST.replace("bridge turned on", "a part of the bridge turned back on");
+    const LOST_RIGHTS = "what bridged apps could change when the bridge last ran cannot be read from the saved config: more of the console may become read-only for them";
+    type Json = Record<string, unknown>;
+    const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+    /** What the file holds once `next` is saved over `previous`, read as at startup. */
+    const stored = (previous: WingConfig | null, next: WingConfig): WingConfig =>
+      parseStoredWingConfig(copy({ ...next, bridgeLastActiveRouting: lastActiveRoutingFor(previous, next) }))!.config;
+    const damaged = (off: WingConfig, part: string, how: "gone" | "unreadable"): WingConfig => {
+      const record = copy(off.bridgeLastActiveRouting) as Json;
+      const keys = part.split(".");
+      const last = keys.pop() as string;
+      const within = keys.reduce<Json>((at, key) => at[key] as Json, record);
+      if (how === "gone") {
+        delete within[last];
+      } else {
+        within[last] = [["?"]];
+      }
+      return { ...off, bridgeLastActiveRouting: record };
+    };
+    const asked = (off: WingConfig, patch: Partial<WingConfig>): string[] => {
+      const next = { ...off, ...patch };
+      return [...bridgeRoutingChangesNeedingConfirm(off, next, { lastActive: parseRoutingView(off.bridgeLastActiveRouting) }), ...bridgeRightsChangesNeedingConfirm(off, next).map(({ text }) => text)];
+    };
+    const ON = { bridgeEnabled: true };
+    const all = config({});
+    // Every listener ran as the bridge was turned off; then two of them turned off before it; then none on.
+    const ran = stored(all, { ...all, bridgeEnabled: false });
+    const oscAlone = stored(all, { ...all, bridgeNative: false });
+    const nativeLast = stored(oscAlone, { ...oscAlone, bridgeEnabled: false });
+    const nobody = stored(all, { ...all, bridgeNative: false, bridgeOsc: false });
+    const noListener = stored(nobody, { ...nobody, bridgeEnabled: false });
+    const partsOf = (at: WingConfig): string[] => (at.bridgeLastActiveRouting as { parts: string[] }).parts;
+
+    it("each of its parts, in each state a record is saved in", () => {
+      const seen = new Set<string>();
+      for (const [name, off] of Object.entries({ ran, nativeLast, noListener })) {
+        const on = { ...ON, bridgeNative: true, bridgeOsc: true };
+        expect(asked(off, on), `${name}, whole`).to.deep.equal([]);
+        for (const part of partsOf(off)) {
+          for (const how of ["gone", "unreadable"] as const) {
+            seen.add(part);
+            const found = asked(damaged(off, part, how), on);
+            const what = `${name}: ${part} ${how}: ${JSON.stringify(found)}`;
+            expect(found, what).to.not.be.empty;
+            if (part.startsWith("lastRights")) {
+              expect(found, what).to.deep.equal([LOST_RIGHTS]);
+            } else if (how === "gone") {
+              expect(found, what).to.include(LOST);
+            }
+          }
+        }
+      }
+      expect([...seen].sort(), "every optional part met").to.deep.equal([
+        "discoveryPort", "lastConsoleA.discovery", "lastConsoleA.native", "lastConsoleA.osc", "lastDiscoveryPort", "lastListeners", "lastListeners.discovery", "lastListeners.native",
+        "lastListeners.osc", "lastNativePort", "lastRights", "lastRights.profiles", "lastRights.safes", "lastRouting", "nativePort", "oscPort",
+      ]);
+    });
+
+    it("what says which parts it holds, damaged: each it lacks counts as lost; both gone, an older server's record", () => {
+      for (const [how, record] of [["parts", { parts: undefined }], ["parts", { parts: "x" }], ["version", { version: undefined }], ["version", { version: "1" }]] as const) {
+        const off = { ...ran, bridgeLastActiveRouting: { ...ran.bridgeLastActiveRouting, ...record } };
+        expect(asked(off, ON), `${how} ${JSON.stringify(record)}`).to.include(LOST);
+      }
+      expect(asked({ ...ran, bridgeLastActiveRouting: olderRecord(ran.bridgeLastActiveRouting) }, ON)).to.deep.equal([]);
+      expect(asked({ ...ran, bridgeLastActiveRouting: olderRecord(ran.bridgeLastActiveRouting, "lastRights", "discoveryPort") }, ON)).to.deep.equal([]);
+    });
+
+    it("stays lost through the saves made while the bridge is off; known again once it has run", () => {
+      const off = damaged(ran, "nativePort", "gone");
+      const renamed = stored(off, { ...off, bridgeName: "X" });
+      expect(asked({ ...renamed, bridgeName: "" }, ON)).to.deep.equal([LOST]);
+      const on = stored(off, { ...off, ...ON });
+      const again = stored(on, { ...on, bridgeEnabled: false });
+      expect(asked(again, ON)).to.deep.equal([]);
+    });
+
+    it("the bridge turned on without the listener it concerns: asked when that one is turned on, whatever was saved between", () => {
+      const native = { bridgeNative: true };
+      for (const [from, part] of [[ran, "nativePort"], [ran, "oscPort"], [nativeLast, "lastNativePort"], [nativeLast, "lastConsoleA.native"], [nativeLast, "lastListeners.native"]] as const) {
+        const off = damaged(from, part, "gone");
+        const on = stored(off, { ...off, ...ON, bridgeNative: false });
+        expect(asked(on, native), part).to.deep.equal([LOST_PART]);
+        const renamed = stored(on, { ...on, oscMirrorPort: 9100 });
+        expect(asked(renamed, native), `${part}, after another save`).to.deep.equal([LOST_PART]);
+        const restarted = stored(renamed, { ...renamed, bridgeEnabled: false });
+        expect(asked(restarted, { ...ON, ...native }), `${part}, the bridge off and on`).to.deep.equal([LOST]);
+        const known = stored(renamed, { ...renamed, ...native });
+        const offAgain = stored(known, { ...known, bridgeNative: false });
+        expect(asked(offAgain, native), `${part}, once it has run`).to.deep.equal([]);
+      }
+    });
+
+    it("damaged while the bridge runs: what runs is known from the config, and stays so when turned off", () => {
+      for (const part of partsOf(ran)) {
+        const on = damaged({ ...ran, ...ON }, part, "gone");
+        for (const patch of [{ bridgeNative: false }, { bridgeOsc: false }, { bridgeEnabled: false }]) {
+          const off = stored(on, { ...on, ...patch });
+          expect(asked(off, { bridgeNative: true, bridgeOsc: true, bridgeEnabled: true }), `${part} ${JSON.stringify(patch)}`).to.deep.equal([]);
+        }
+      }
+    });
   });
 
   it("a stored record that is no object: loaded as one that cannot be read, so turning the bridge on is asked; the other settings are kept", () => {

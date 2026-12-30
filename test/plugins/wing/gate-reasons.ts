@@ -13,7 +13,7 @@ import type { GateReason } from "../../../src/plugins/wing/wing-show-mode.js";
 export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & { lastListeners?: Record<string, unknown> } = {}): Record<string, unknown> {
   const native = config.bridgeNative && config.host !== "";
   const discovery = native && config.bridgeDiscovery;
-  return {
+  const record: Record<string, unknown> = {
     host: config.host,
     oscPort: config.oscPort,
     ...(native ? { nativePort: config.meterTcpPort } : {}),
@@ -37,6 +37,14 @@ export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & 
       ...(discovery ? { discovery: { name: config.bridgeName, advertiseHost: config.bridgeAdvertiseHost, serialMode: config.bridgeSerialMode } } : {}),
     },
   };
+  // The optional parts it holds, named: one gone later is lost, not an older server's record.
+  const held = Object.keys(record).flatMap((key) => {
+    const inside = (key === "lastConsoleA" || key === "lastListeners" ? ["osc", "native", "discovery"] : key === "lastRights" ? ["safes", "profiles"] : []).filter((name) => name in (record[key] as object)).map((name) => `${key}.${name}`);
+    return ["host", "defaultConsole", "profiles", "peerHost", "peerOscPort"].includes(key) ? [] : key === "lastConsoleA" ? inside : [key, ...inside];
+  });
+  const ORDER = ["oscPort", "nativePort", "lastNativePort", "discoveryPort", "lastDiscoveryPort", "lastConsoleA", "lastListeners", "lastRights", "lastRouting"];
+  const at = (part: string): number => ORDER.indexOf(part.split(".")[0] ?? "");
+  return { ...record, version: 1, parts: held.sort((a, b) => at(a) - at(b)) };
 }
 
 /** A reason of a given kind (without a port of its own). */
@@ -49,3 +57,8 @@ export const bridgeRoutingChangesNeedingConfirm = (...args: Parameters<typeof sh
   texts(showMode.bridgeRoutingChangesNeedingConfirm(...args));
 
 export const syncChangesNeedingConfirm = (...args: Parameters<typeof showMode.syncChangesNeedingConfirm>): string[] => texts(showMode.syncChangesNeedingConfirm(...args));
+
+/** `record` as a server from before `version` and `parts` saved it: what it lacks was not kept yet, not lost. */
+export function olderRecord(record: Record<string, unknown> | undefined, ...lacking: string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !["version", "parts", ...lacking].includes(key)));
+}

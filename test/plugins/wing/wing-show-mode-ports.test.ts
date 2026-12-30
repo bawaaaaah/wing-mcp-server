@@ -21,7 +21,7 @@ import {
   type ConnectedDevices,
   type BridgeRoutingView,
 } from "../../../src/plugins/wing/wing-show-mode.js";
-import { portReason, reason } from "./gate-reasons.js";
+import { olderRecord, portReason, reason } from "./gate-reasons.js";
 import { someoneLoses } from "./rights-oracle.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
@@ -519,15 +519,17 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     }
   });
 
-  it("a record saved by an older server says nothing of the rights: turning the bridge on is not asked about them; unreadable, neither", () => {
+  it("a record saved by an older server says nothing of the rights: turning the bridge on is not asked about them; unreadable, neither; lost from a record that held them, asked", () => {
     const ran = config({ sync: SYNC_OFF, bridgeEnabled: true });
     const off = { ...ran, bridgeEnabled: false, bridgeSafesMode: "whitelist" as const };
     const record = JSON.parse(JSON.stringify(lastActiveRoutingFor(ran, off))) as Record<string, unknown>;
     const on = (bridgeLastActiveRouting: Record<string, unknown>) => outcome({ ...off, bridgeLastActiveRouting }, { bridgeEnabled: true }, parseRoutingView(bridgeLastActiveRouting));
     expect(on(record)).to.deep.equal({ gate: "rights", reasons: ["only marked strips will be writable, and none is marked: everything will become read-only for bridged apps"] });
-    const older = Object.fromEntries(Object.entries(record).filter(([part]) => part !== "lastRights"));
-    expect(on(older)).to.equal("saved");
-    expect(on({ ...record, lastRights: { safesMode: "?" } })).to.equal("saved");
+    expect(on(olderRecord(record, "lastRights"))).to.equal("saved");
+    expect(on({ ...olderRecord(record), lastRights: { safesMode: "?" } })).to.equal("saved");
+    const lost = { gate: "rights", reasons: ["what bridged apps could change when the bridge last ran cannot be read from the saved config: more of the console may become read-only for them"] };
+    expect(on({ ...record, lastRights: undefined })).to.deep.equal(lost);
+    expect(on({ ...record, lastRights: { safesMode: "?" } })).to.deep.equal(lost);
   });
 
   it("the bridge gate reads console A's OSC port, and the native port while the native bridge is on (inputs)", () => {
