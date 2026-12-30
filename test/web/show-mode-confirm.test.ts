@@ -3,7 +3,7 @@ import { expect } from "chai";
 import { ApiError, errorReasons } from "../../web/src/api/api-error.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import { CONFIG_GATES, lastActiveRoutingFor, parseRoutingView } from "../../src/plugins/wing/wing-show-mode.js";
-import { sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
+import { confirmation, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown, showModeToldOf, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
 
 describe("show mode's question (Bridge and Sync tabs): a change refused with 403", () => {
   /** Show mode's refusal, as the fake server throws it. */
@@ -89,6 +89,35 @@ describe("show mode's question (Bridge and Sync tabs): a change refused with 403
       ],
       resets: 2,
     });
+  });
+
+  it("each yes says what it was given for: the page's own question, then each refusal's", async () => {
+    const refusal = (told: unknown, devices?: number) => Object.assign(new Refused(MOVED), { body: { told, devices } });
+    const answers = [refusal([{ ask: "b", devices: 2 }], 2), refusal(undefined)];
+    const sent: object[] = [];
+    await sendWithShowModeConfirm({
+      confirmed: true, devices: 1, told: [{ ask: "a" }],
+      send: async (...how) => {
+        sent.push(confirmation(...how));
+        const answer = answers.shift();
+        if (answer) {
+          throw answer;
+        }
+      },
+      refusalOf: (err) => (err instanceof Refused ? err.reasons : null), reset: () => undefined, ask: async () => true,
+    });
+    expect(sent).to.deep.equal([
+      { confirm: true, confirmedDevices: 1, confirmedAsks: [{ ask: "a" }] },
+      { confirm: true, confirmedDevices: 2, confirmedAsks: [{ ask: "b", devices: 2 }] },
+      // An older server, which does not say: nothing made up.
+      { confirm: true },
+    ]);
+    expect(confirmation(false, 1, [{ ask: "a" }]), "nobody asked yet").to.deep.equal({});
+    expect(showModeToldOf(null)).to.equal(undefined);
+  });
+
+  it("a profile pointed at other devices \"will match\" them: nothing is done yet", () => {
+    expect(showModeReasonsShown(['profile "Drums" now matches other devices (console B)'])).to.deep.equal(['Profile "Drums" will match other devices (Console B)']);
   });
 
   for (const confirmed of [true, false]) {

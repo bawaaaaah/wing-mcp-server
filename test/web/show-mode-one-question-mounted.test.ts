@@ -4,7 +4,7 @@
 // devices a question was answered for was lost when it was 0, or on the Config tab.
 
 import { expect } from "chai";
-import { configureBridge, setBridgeProfiles, setBridgeSafes, WingBridge, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
+import { configureBridge, setBridgeProfiles, setBridgeSafes, WingBridge, type BridgeChangeHow, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
 import type { BridgeRoutingView } from "../../src/plugins/wing/wing-show-mode.js";
 import { BridgeProfileSchema, WingConfigSchema, WingSyncConfigSchema, type BridgeProfile, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import { WingConfirmRequiredError } from "../../src/plugins/wing/wing-errors.js";
@@ -23,8 +23,8 @@ async function answered(run: Promise<unknown>): Promise<unknown> {
     return await run;
   } catch (err) {
     expect(err).to.be.instanceOf(WingConfirmRequiredError);
-    const { message, reasons, devices } = err as WingConfirmRequiredError;
-    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }) } };
+    const { message, reasons, devices, told } = err as WingConfirmRequiredError;
+    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }), ...(told === undefined ? {} : { told }) } };
   }
 }
 
@@ -64,6 +64,9 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       sync: { enabled: false, peerHost: "10.0.0.2", master: "A", direction: "both", scopes: ["fader"], syncAll: false, strips: [] }, ...over,
     });
     const server = new WingBridge(new WingStateCache()).getStatus();
+    /** A profile here recognises an IP or a model (every tablet is an iPad). */
+    const consoleOf = ({ profiles, defaultConsole }: Pick<BridgeRoutingView, "profiles" | "defaultConsole">, ip: string) =>
+      profiles.find((p) => p.match.ip === ip || p.match.model === "iPad")?.console ?? defaultConsole;
     const identities = () => Array.from({ length: tablets.n }, (_, i) => ({ ip: `10.0.0.${i + 20}`, mac: null, model: "iPad" }));
     const status = (): BridgeStatus => ({
       ...server,
@@ -72,7 +75,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       consoles: { A: { ...server.consoles.A, configured: true, host: "10.0.0.1" }, B: { ...server.consoles.B, configured: true, host: "10.0.0.2" } },
       clients: identities().map(({ ip, mac, model }) => ({
         transport: "native", address: ip, connectedAt: 0, lastActivity: 0, connections: 1, blocked: 0,
-        identity: { mac, model, profile: config.bridgeProfiles.find((p) => p.match.ip === ip)?.id ?? null, console: "A" },
+        identity: { mac, model, profile: config.bridgeProfiles.find((p) => p.match.ip === ip || p.match.model === "iPad")?.id ?? null, console: "A" },
       })) as unknown as BridgeStatus["clients"],
     });
     const ctx = {
@@ -85,7 +88,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         routingGate: () => ({
           connected: () => ({ osc: 0, native: tablets.n }), identities,
           movedClients: (before: BridgeRoutingView, after: BridgeRoutingView) =>
-            before.profiles[0]?.console === after.profiles[0]?.console ? [] : identities().slice(0, 1).map(({ ip }) => `${ip}: A -> B`),
+            identities().flatMap(({ ip }) => (consoleOf(before, ip) === consoleOf(after, ip) ? [] : [`${ip}: ${consoleOf(before, ip)} -> ${consoleOf(after, ip)}`])),
         }),
       },
     } as unknown as WingPluginContext;
@@ -105,7 +108,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         }
         posts.push(body);
         if (path.endsWith("/bridge/profiles")) {
-          return answered(setBridgeProfiles(ctx, "upsert", [BridgeProfileSchema.parse(body)], undefined, { confirm: body.confirm === true }));
+          return answered(setBridgeProfiles(ctx, "upsert", [BridgeProfileSchema.parse(body)], undefined, { ...(body as BridgeChangeHow), confirm: body.confirm === true }));
         }
         if (path.endsWith("/bridge/safes")) {
           return answered(setBridgeSafes(ctx, "replace", {}, { confirm: body.confirm === true }));
@@ -114,7 +117,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       },
     });
     mounted = m;
-    return { m, posts, probes, config: () => config };
+    return { m, posts, probes, config: () => config, elsewhere: (patch: Partial<WingConfig>) => void (config = { ...config, ...patch }) };
   }
 
   // Review: the count 0 was dropped on its way, and the yes went without it.
@@ -127,11 +130,12 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     expect(dialog(m)).to.include("native bridge's port will change");
     tablets.n = 3;
     await m.click(button(m, "Confirm and save"), 50);
-    expect(posts).to.deep.equal([{ nativePort: 3222 }, { nativePort: 3222, confirm: true, confirmedDevices: 0 }]);
+    const told = { confirmedAsks: [{ ask: "the native bridge's port changed (2222 -> 3222): its tablets are cut off" }] };
+    expect(posts).to.deep.equal([{ nativePort: 3222 }, { nativePort: 3222, confirm: true, confirmedDevices: 0, ...told }]);
     expect(config().bridgeNativePort, "nobody cut off yet").to.equal(2222);
     expect(dialog(m)).to.include("3 connected devices more than when this was confirmed");
     await m.click(button(m, "Confirm and save"), 50);
-    expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3 });
+    expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3, ...told });
     expect(config().bridgeNativePort).to.equal(3222);
   });
 
@@ -142,14 +146,75 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
   }
 
   it("a profile moved to console B alone: the page's question, its yes sent as the confirmation", async () => {
-    const { m, posts, config } = await bridgeTab({ n: 1 });
+    const { m, posts, probes, config } = await bridgeTab({ n: 1 });
     await editDrums(m, () => m.type(select(m, "Console"), "B"));
-    expect(posts, "nothing sent before the answer").to.deep.equal([]);
+    expect([posts.length, probes.length], "asked of the server first, nothing sent to save").to.deep.equal([0, 1]);
     expect(dialog(m)).to.include("Move “Drums” to Console B?");
     await m.click(button(m, "Move and save"), 50);
     expect(posts.map((p) => p.confirm)).to.deep.equal([true]);
+    expect(posts[0]?.confirmedAsks, "with what the server said it does").to.deep.equal([{ ask: 'profile "Drums" console A -> B' }, { ask: "moving: 10.0.0.20: A -> B", devices: 1 }]);
     expect(config().bridgeProfiles[0]?.console).to.equal("B");
     expect(dialog(m)).to.equal(null);
+  });
+
+  const IPADS = { ...DRUMS, match: { model: "iPad" } };
+
+  // Review: the yes went as a bare `confirm: true`, for whatever the change did by the time it was sent.
+  it("tablets connecting while it is open: a second question, with them, and only then saved", async () => {
+    const tablets = { n: 1 };
+    const { m, posts, config } = await bridgeTab(tablets, { bridgeProfiles: [IPADS] });
+    await editDrums(m, () => m.type(select(m, "Console"), "B"));
+    expect(dialog(m)).to.include("1 connected app will reconnect to");
+    tablets.n = 3;
+    await m.click(button(m, "Move and save"), 50);
+    expect(config().bridgeProfiles[0]?.console, "nobody moved yet").to.equal("A");
+    expect(dialog(m)).to.include("Show mode asks for a new confirmation").and.include("10.0.0.20: A → B, 10.0.0.21: A → B, 10.0.0.22: A → B");
+    await m.click(button(m, "Confirm and save"), 50);
+    expect(posts).to.have.length(2);
+    expect(config().bridgeProfiles[0]?.console).to.equal("B");
+    expect(dialog(m)).to.equal(null);
+  });
+
+  it("one leaving while it is open: nothing new, no second question", async () => {
+    const tablets = { n: 2 };
+    const { m, config } = await bridgeTab(tablets, { bridgeProfiles: [IPADS] });
+    await editDrums(m, () => m.type(select(m, "Console"), "B"));
+    tablets.n = 1;
+    await m.click(button(m, "Move and save"), 50);
+    expect(config().bridgeProfiles[0]?.console).to.equal("B");
+    expect(dialog(m)).to.equal(null);
+  });
+
+  it("the profile edited by another client while it is open: a second question, saying what the save does now", async () => {
+    const { m, config, elsewhere } = await bridgeTab({ n: 1 });
+    await editDrums(m, () => m.type(select(m, "Console"), "B"));
+    expect(dialog(m)).to.not.include("change less");
+    // More strips given to it: this save, made from the page's copy, takes them back.
+    elsewhere({ bridgeProfiles: [{ ...DRUMS, allow: { ...DRUMS.allow, ch: [1, 2] } }] });
+    await m.click(button(m, "Move and save"), 50);
+    expect(config().bridgeProfiles[0]?.allow.ch, "not overwritten yet").to.deep.equal([1, 2]);
+    expect(dialog(m)).to.include("Show mode asks for a new confirmation").and.include("will let its devices change less");
+    await m.click(button(m, "Confirm and save"), 50);
+    expect(config().bridgeProfiles[0]).to.include({ console: "B" });
+    expect(dialog(m)).to.equal(null);
+  });
+
+  it("more apps on it than the page last read: the server's count, and which they are", async () => {
+    const tablets = { n: 1 };
+    const { m } = await bridgeTab(tablets, { bridgeProfiles: [IPADS] });
+    tablets.n = 2;
+    await editDrums(m, () => m.type(select(m, "Console"), "B"));
+    expect(dialog(m)).to.include("2 connected apps will reconnect to").and.include("Connected now and moving: 10.0.0.20: A → B, 10.0.0.21: A → B");
+  });
+
+  it("moved and pointed at another device: the app it no longer matches is not said to move", async () => {
+    const { m } = await bridgeTab({ n: 1 });
+    await editDrums(m, async () => {
+      await m.type(select(m, "Console"), "B");
+      await m.type(m.container.querySelectorAll("input").find((e) => e.getAttribute("placeholder") === "192.168.20.20") as FakeElement, "10.0.0.99");
+    });
+    expect(dialog(m)).to.include("No connected app goes to Console B now.").and.not.include("will reconnect");
+    expect(dialog(m)).to.include('Profile "Drums" will match other devices').and.not.include("now matches");
   });
 
   it("moved and restricted at once: one question, the move and what the server says of its rights in it", async () => {
@@ -254,7 +319,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       });
       mounted = m;
       const field = (name: string): FakeElement => m.container.querySelectorAll("input").find((e) => e.getAttribute("data-sync-field") === name) as FakeElement;
-      return { m, puts, field, config: () => config, save: () => m.click(button(m, "Save changes"), 60) };
+      return { m, puts, field, config: () => config, elsewhere: (patch: Partial<WingConfig>) => void (config = { ...config, ...patch }), save: () => m.click(button(m, "Save changes"), 60) };
     }
 
     it("with devices routed to it: one question, that they are cut off in it, then confirmed", async () => {
@@ -264,13 +329,36 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       expect(puts, "asked of the server first, nothing sent to save").to.deep.equal([]);
       const asked = dialog(m);
       expect(asked).to.include("Change a running sync?").and.include("Console B changes from 10.0.0.2 to 10.0.0.3");
-      expect(asked).to.include("Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected devices are cut off");
+      expect(asked).to.include("Connected devices routed to Console B will be cut off.").and.not.include("Console B will move");
       expect(asked, "sync's own said once, in the tab's words").to.not.match(/peer/i);
       const yes = m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Save changes") as FakeElement;
       await m.click(yes, 60);
       expect(puts.map((p) => p.confirm)).to.deep.equal([true]);
       expect(config().sync?.peerHost).to.equal("10.0.0.3");
       expect(dialog(m), "asked once").to.equal(null);
+    });
+
+    it("its OSC port alone: the OSC apps are who is cut off", async () => {
+      const { m, field, save } = await syncTab({ bridgeDefaultConsole: "B" });
+      await m.type(field("port"), "2224");
+      await save();
+      expect(dialog(m)).to.include("Console B's OSC port changes from 2223 to 2224.").and.include("Connected OSC apps routed to Console B will be cut off.").and.not.include("will move");
+    });
+
+    it("a device routed to it by another client while the question is open: a second one, with it", async () => {
+      const { m, puts, field, config, elsewhere, save } = await syncTab({});
+      await m.type(field("host"), "10.0.0.3");
+      await save();
+      expect(dialog(m)).to.include("Change a running sync?").and.not.include("cut off");
+      elsewhere({ bridgeDefaultConsole: "B" });
+      const yes = m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Save changes") as FakeElement;
+      await m.click(yes, 60);
+      expect(config().sync?.peerHost, "not saved yet").to.equal("10.0.0.2");
+      expect(dialog(m)).to.include("Show mode asks for a new confirmation").and.include("connected devices are cut off");
+      await m.click(button(m, "Confirm and save"), 60);
+      expect(puts).to.have.length(2);
+      expect(config().sync?.peerHost).to.equal("10.0.0.3");
+      expect(dialog(m)).to.equal(null);
     });
 
     for (const showMode of [true, false]) {
@@ -280,7 +368,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         await save();
         expect(puts).to.deep.equal([]);
         expect(config().sync?.peerHost).to.equal("10.0.0.2");
-        expect(dialog(m)).to.include("Console B changes from").and.include("connected devices are cut off").and.include("Show mode is on.");
+        expect(dialog(m)).to.include("Console B changes from").and.include("will be cut off.").and.include("Show mode is on.");
         await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Cancel") as FakeElement, 60);
         expect(puts).to.deep.equal([]);
       });

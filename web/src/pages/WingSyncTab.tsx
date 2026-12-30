@@ -82,13 +82,15 @@ import {
   type LiveToggleEvent,
   type LiveToggleState,
 } from "./sync-model.js";
-import { askServerFirst, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
+import type { ChangeAsks } from "../../../shared/change-asks.js";
+import { askServerFirst, confirmation, sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
 import {
   editsFromAfterSave,
   offFailedLead,
   onBase,
   onOutcomeNotice,
   movesConsoleB,
+  besideConsoleBLine,
   reasonsBesideSync,
   riskShowModeNote,
   sameSettings,
@@ -379,6 +381,8 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         confirmLabel: labels.confirmLabel,
         danger: true,
       });
+    /** What the server said the change does, for the yes to our question to say what it is given to. */
+    let told: ChangeAsks | undefined;
     if (lines.length > 0) {
       const asks = beyond ? await askServerFirst(() => mutation.mutateAsync({ config, confirm: false, dryRun: true }), () => mutation.reset()) : undefined;
       if (asks === null) {
@@ -388,7 +392,8 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       if (asks && offWanted()) {
         return null;
       }
-      const said = [...lines, ...showModeReasonsShown(reasonsBesideSync(asks?.reasons ?? []))];
+      told = asks;
+      const said = [...lines, ...besideConsoleBLine(lines, showModeReasonsShown(reasonsBesideSync(asks?.reasons ?? [])))];
       if (!(await askOwn(said, showMode || asks?.showMode === true))) {
         return null;
       }
@@ -396,8 +401,11 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     let answered: WingSyncConfig | null = null;
     const outcome = await sendWithShowModeConfirm({
       confirmed: lines.length > 0,
-      send: async (withConfirm) => {
-        answered = (await mutation.mutateAsync({ config, confirm: withConfirm })).config;
+      devices: told?.devices,
+      told: told?.told,
+      send: async (withConfirm, devices, asked) => {
+        const { confirmedDevices, confirmedAsks } = confirmation(withConfirm, devices, asked);
+        answered = (await mutation.mutateAsync({ config, confirm: withConfirm, confirmedDevices, confirmedAsks })).config;
       },
       refusalOf: showModeReasonsOf,
       reset: () => mutation.reset(),

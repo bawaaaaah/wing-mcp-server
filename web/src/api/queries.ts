@@ -1882,7 +1882,7 @@ export type {
   BridgeSafesRequest,
 } from "../../../shared/bridge-dto.js";
 import type { BridgeConfigureRequest, BridgeProfile, BridgeSafesRequest, BridgeStatus } from "../../../shared/bridge-dto.js";
-import type { ChangeAsks } from "../../../shared/change-asks.js";
+import type { ChangeAsks, ToldAsk } from "../../../shared/change-asks.js";
 
 const BRIDGE_QUERY_KEY = ["wing-bridge"];
 
@@ -1915,9 +1915,10 @@ export function useConfigureBridge(): UseMutationResult<BridgeStatus, Error, Bri
 
 /**
  * `confirm`: show mode answers 403 (with `reasons`) when the save moves devices to another console.
+ * `confirmedDevices`, `confirmedAsks`: with it, what the operator was told the change does, more by then being asked again.
  * `dryRun`: nothing saved, the answer's `asks` says what show mode asks about it, on or off.
  */
-export type SaveBridgeProfileRequest = BridgeProfile & { confirm?: boolean; dryRun?: boolean };
+export type SaveBridgeProfileRequest = BridgeProfile & { confirm?: boolean; confirmedDevices?: number; confirmedAsks?: readonly ToldAsk[]; dryRun?: boolean };
 
 export function useSaveBridgeProfile(): UseMutationResult<BridgeStatus & { asks?: ChangeAsks }, Error, SaveBridgeProfileRequest, unknown> {
   return useBridgeMutation((profile: SaveBridgeProfileRequest) =>
@@ -1986,6 +1987,9 @@ export interface SaveWingSyncConfigRequest {
   config: WingSyncConfig | WingSyncSettings | { enabled: false };
   /** Sent as `confirm: true` in the body, only after the operator accepted the confirmation. */
   confirm: boolean;
+  /** With it: how many devices the operator was told are cut off, and what the change does; more by then, 403 again. */
+  confirmedDevices?: number | undefined;
+  confirmedAsks?: readonly ToldAsk[] | undefined;
   /** Nothing saved: the answer's `asks` says what show mode asks about the change, on or off. */
   dryRun?: boolean;
 }
@@ -1993,10 +1997,10 @@ export interface SaveWingSyncConfigRequest {
 export function useSaveWingSyncConfig(): UseMutationResult<{ config: WingSyncConfig; asks?: ChangeAsks }, Error, SaveWingSyncConfigRequest, unknown> {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ config, confirm, dryRun }: SaveWingSyncConfigRequest) =>
+    mutationFn: ({ config, confirm, confirmedDevices, confirmedAsks, dryRun }: SaveWingSyncConfigRequest) =>
       apiFetch<{ config: WingSyncConfig; asks?: ChangeAsks }>("/api/plugins/wing/sync/config", {
         method: "PUT",
-        body: JSON.stringify({ ...config, ...(confirm ? { confirm: true } : {}), ...(dryRun ? { dryRun: true } : {}) }),
+        body: JSON.stringify({ ...config, ...(confirm ? { confirm: true, confirmedDevices, confirmedAsks } : {}), ...(dryRun ? { dryRun: true } : {}) }),
       }),
     onSuccess: (saved, { dryRun }) => {
       if (dryRun) {

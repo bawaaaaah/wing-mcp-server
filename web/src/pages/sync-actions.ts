@@ -131,6 +131,19 @@ export function reasonsBesideSync(reasons: readonly string[]): string[] {
 }
 
 /**
+ * The server's `reasons`, as shown (showModeReasonsShown), beside the page's own `lines`: where those say already
+ * that Console B's address or port changes, the server's line keeps only what they do not say, who is cut off.
+ */
+export function besideConsoleBLine(lines: readonly string[], reasons: readonly string[]): string[] {
+  if (!lines.some((line) => /^Console B(?:'s OSC port)? changes from /.test(line))) {
+    return [...reasons];
+  }
+  return reasons.map((reason) =>
+    reason.replace(/^Console B will move \([^)]*\) while devices are routed to it: connected (.+) are cut off$/, "Connected $1 routed to Console B will be cut off."),
+  );
+}
+
+/**
  * The line the risk dialog ("Change a running sync?", "Turn live sync on?") adds while show mode is
  * on: accepting it sends `confirm: true`, so show mode does not stop the save (it asks again only when
  * the settings changed after the confirmation). The Sync now dialog says the same. Null while off.

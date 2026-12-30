@@ -2,7 +2,7 @@
 // show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
 // has said yes.
 
-import type { ChangeAsks } from "../../../shared/change-asks.js";
+import type { ChangeAsks, ToldAsk } from "../../../shared/change-asks.js";
 import { bodyField } from "../../../shared/field-problem.js";
 import { plural } from "./bridge-tables.js";
 import { humaniseSyncText } from "./sync-model.js";
@@ -39,6 +39,21 @@ export function showModeDevicesOf(err: unknown): number | undefined {
   return typeof devices === "number" ? devices : undefined;
 }
 
+/** What the server's 403 says a yes to its reasons is sent back with; undefined from one that does not (an older server's). */
+export function showModeToldOf(err: unknown): readonly ToldAsk[] | undefined {
+  const told = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "told") : undefined;
+  return Array.isArray(told) ? (told as readonly ToldAsk[]) : undefined;
+}
+
+/**
+ * The operator's yes as the Bridge and Sync routes take it: `confirm: true`, with how many devices the question
+ * said are cut off and what the server said the change does, where it said so: more by the time it is saved, it
+ * asks again rather than save what nobody was asked about.
+ */
+export function confirmation(confirmed: boolean, devices?: number, told?: readonly ToldAsk[]): { confirm?: true; confirmedDevices?: number; confirmedAsks?: readonly ToldAsk[] } {
+  return confirmed ? { confirm: true, ...(devices === undefined ? {} : { confirmedDevices: devices }), ...(told === undefined ? {} : { confirmedAsks: told }) } : {};
+}
+
 /** Who the change cuts off, as the question says it; null when the server did not say. */
 export function devicesCutOffText(devices: number | undefined): string | null {
   if (devices === undefined) {
@@ -51,6 +66,7 @@ export function devicesCutOffText(devices: number | undefined): string | null {
 const NOT_DONE_YET: readonly (readonly [RegExp, string])[] = [
   [/^(console [AB]) moved(?= \()/i, "$1 will move"],
   [/^((?:console A (?:host|OSC port)|peer|console A's discovery port|the bridge's [a-z ]+|the (?:OSC|native) bridge's [a-z ]+)) changed\b/i, "$1 will change"],
+  [/^(profile ".*") now matches(?= other devices )/, "$1 will match"],
   [/^(profile ".*") removed(?=: its devices go)/, "$1 will be removed"],
 ];
 
@@ -100,7 +116,7 @@ export async function askServerFirst(probe: () => Promise<{ asks?: ChangeAsks }>
   try {
     const { asks } = await probe();
     reset();
-    return asks ?? { showMode: false, reasons: [] };
+    return asks ?? { showMode: false, reasons: [], told: [] };
   } catch {
     return null;
   }
@@ -119,22 +135,24 @@ export type ShowModeSendOutcome = "saved" | "declined" | "failed";
  * it), the page's own question answered or not: the server's reasons are what the operator confirms.
  * Any other error is never sent again, and not reset (it stays on screen).
  * `send` gets, with a yes, how many connected devices the question answered said are cut off (`devices`
- * for the page's own, else what the refusal said; undefined: none said): the server asks again when
- * there are more by then.
+ * for the page's own, else what the refusal said; undefined: none said), and what it said the change does
+ * (`told`, the same way): the server asks again when there is more by then.
  */
 export async function sendWithShowModeConfirm(opts: {
   confirmed: boolean;
   devices?: number | undefined;
-  send: (confirmed: boolean, devices?: number) => Promise<unknown>;
+  told?: readonly ToldAsk[] | undefined;
+  send: (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => Promise<unknown>;
   refusalOf: (err: unknown) => readonly string[] | null;
   reset: () => void;
   ask: (refusal: ShowModeRefusal) => Promise<boolean>;
 }): Promise<ShowModeSendOutcome> {
   let confirmed = opts.confirmed;
   let devices = opts.devices;
+  let told = opts.told;
   for (;;) {
     try {
-      await opts.send(confirmed, devices);
+      await opts.send(confirmed, devices, told);
       return "saved";
     } catch (err) {
       const reasons = opts.refusalOf(err);
@@ -148,6 +166,7 @@ export async function sendWithShowModeConfirm(opts: {
       }
       confirmed = true;
       devices = counted;
+      told = showModeToldOf(err);
     }
   }
 }

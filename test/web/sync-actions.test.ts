@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { ApiError, errorCode } from "../../web/src/api/api-error.js";
 import type { WingSyncConfig } from "../../shared/sync-dto.js";
 import {
+  besideConsoleBLine,
   editsFromAfterSave,
   offFailedLead,
   onBase,
@@ -48,6 +49,20 @@ async function settle(): Promise<void> {
     await Promise.resolve();
   }
 }
+
+describe("Sync tab actions: the server's reasons beside the page's own lines", () => {
+  const reasons = ["Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected OSC apps are cut off", "Another one"];
+
+  it("Console B's change is said once: the server's line keeps who is cut off", () => {
+    for (const line of ["Console B changes from 10.0.0.2 to 10.0.0.3.", "Console B's OSC port changes from 2223 to 2224."]) {
+      expect(besideConsoleBLine([line], reasons)).to.deep.equal(["Connected OSC apps routed to Console B will be cut off.", "Another one"]);
+    }
+  });
+
+  it("not said by the page: the server's line whole", () => {
+    expect(besideConsoleBLine(["Sync will be turned on."], reasons)).to.deep.equal(reasons);
+  });
+});
 
 describe("Sync tab actions: the Save sends the settings without `enabled`", () => {
   it("settingsToSave leaves `enabled` out (the switch alone turns sync on or off), everything else kept", () => {
