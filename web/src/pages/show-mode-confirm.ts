@@ -2,7 +2,7 @@
 // show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
 // has said yes.
 
-import type { ChangeAsks, Confirmation, MovingDevices, ToldAsk } from "../../../shared/change-asks.js";
+import type { AskedAgain, ChangeAsks, Confirmation, MovingDevices, ToldAsk } from "../../../shared/change-asks.js";
 import { bodyField } from "../../../shared/field-problem.js";
 import { plural } from "./bridge-tables.js";
 import { humaniseSyncText } from "./sync-model.js";
@@ -11,11 +11,13 @@ import { humaniseSyncText } from "./sync-model.js";
 export interface ShowModeRefusal {
   /** The server's reasons (what the change does now). */
   reasons: readonly string[];
-  /**
-   * The change refused already carried `confirm: true`: the settings it depends on changed after the
-   * operator confirmed it, so what it does now needs a new confirmation.
-   */
+  /** The change refused already carried `confirm: true`: what it does now needs a new confirmation. */
   afterConfirm: boolean;
+  /**
+   * With it, why: the server says (AskedAgain), but that it does nothing the operator was not shown, to no more
+   * devices, is seen here only ("other_state": it starts from another one).
+   */
+  why?: AskedAgain | "other_state";
   /** How many connected devices the change cuts off, 0 included; absent when the server did not say. */
   devices?: number;
   /** How many go to each console, none included; absent when the server did not say (an older one). */
@@ -45,6 +47,27 @@ export function showModeDevicesOf(err: unknown): number | undefined {
 export function showModeToldOf(err: unknown): readonly ToldAsk[] | undefined {
   const told = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "told") : undefined;
   return Array.isArray(told) && told.every(isToldAsk) ? told : undefined;
+}
+
+/** Why the server asks again about a change already confirmed; undefined when it does not say (an older one's). */
+function askedAgainOf(err: unknown): AskedAgain | undefined {
+  const code = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "code") : undefined;
+  return code === "changed_meanwhile" || code === "more_than_confirmed" ? code : undefined;
+}
+
+/** What the operator said yes to, and what the server asks about now. */
+interface Asked {
+  reasons: readonly string[] | undefined;
+  devices: number | undefined;
+  told: readonly ToldAsk[] | undefined;
+}
+
+/** Whether `now` says nothing that `then` did not, to no more connected devices: its question must not say that it does more. */
+function saysNoMore(then: Asked, now: Asked): boolean {
+  const devicesThen = new Map((then.told ?? []).map(({ ask, devices }) => [ask, devices ?? 0]));
+  const more = (now.devices ?? 0) > (then.devices ?? 0) || (now.told ?? []).some(({ ask, devices = 0 }) => devicesThen.has(ask) && devices > (devicesThen.get(ask) ?? 0));
+  const reasons = now.reasons ?? [];
+  return !more && reasons.length > 0 && reasons.every((reason) => then.reasons?.includes(reason));
 }
 
 function isToldAsk(value: unknown): value is ToldAsk {
@@ -154,9 +177,8 @@ export interface ShowModeQuestion {
  */
 export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps, note }: { apps?: number | undefined; note?: string | undefined } = {}): ShowModeQuestion {
   const reasons = showModeReasonsShown(refusal.reasons);
-  const more = "Show mode is on, and this change does more than when you confirmed it";
   const intro = refusal.afterConfirm
-    ? `${more}${reasons.length > 0 ? ". What it does now:" : ": it needs a new confirmation."}`
+    ? introAgain(refusal.why, reasons.length > 0)
     : reasons.length > 0
       ? first
       : "Show mode is on. This change needs your confirmation.";
@@ -165,6 +187,17 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
   const cutOff = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) ? null : devicesCutOffText(refusal.devices);
   const counts = [...(cutOff === null ? [] : [cutOff]), ...(moved !== undefined && (moved > 0 || apps !== undefined) ? [movedText(moved)] : [])];
   return { title: `Show mode asks for a ${refusal.afterConfirm ? "new " : ""}confirmation`, intro, reasons, notes: note === undefined ? counts : [note] };
+}
+
+/** What comes before the reasons of a question asked again: why it is. */
+function introAgain(why: ShowModeRefusal["why"], listed: boolean): string {
+  if (why === "changed_meanwhile") {
+    return "Show mode asks again: what this change depends on changed since you confirmed it.";
+  }
+  if (why === "other_state") {
+    return "Show mode asks again: the state this change starts from changed since you confirmed it. What it does now:";
+  }
+  return `Show mode is on, and this change does more than when you confirmed it${listed ? ". What it does now:" : ": it needs a new confirmation."}`;
 }
 
 function movedText(apps: number): string {
@@ -183,28 +216,29 @@ export type ShowModeSendOutcome = "saved" | "declined" | "failed";
  * Whenever show mode refuses it (`refusalOf`: the server's reasons for a 403, null for any other
  * error), the mutation is reset and the operator is asked with those reasons (`ask`), and it is sent
  * again, with `confirm: true`, only on a yes. Never silently: not after `confirm: true` (the settings
- * it depends on changed since), nor when it went without (show mode turned on since the page read
+ * it depends on changed since, or it does more: the question says which), nor when it went without (show mode turned on since the page read
  * it), the page's own question answered or not: the server's reasons are what the operator confirms.
  * Any other error is never sent again, and not reset (it stays on screen).
  * `send` gets, with a yes, how many connected devices the question answered said are cut off (`devices`
  * for the page's own, else what the refusal said; undefined: none said), and what it said the change does
- * (`told`, the same way): the server asks again when there is more by then.
+ * (`told`, the same way): the server asks again when there is more by then. `reasons`: the server's, that the page's own
+ * question was made of.
  */
 export async function sendWithShowModeConfirm(opts: {
   confirmed: boolean;
   devices?: number | undefined;
   told?: readonly ToldAsk[] | undefined;
+  reasons?: readonly string[] | undefined;
   send: (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => Promise<unknown>;
   refusalOf: (err: unknown) => readonly string[] | null;
   reset: () => void;
   ask: (refusal: ShowModeRefusal) => Promise<boolean>;
 }): Promise<ShowModeSendOutcome> {
   let confirmed = opts.confirmed;
-  let devices = opts.devices;
-  let told = opts.told;
+  let asked: Asked = { reasons: opts.reasons, devices: opts.devices, told: opts.told };
   for (;;) {
     try {
-      await opts.send(confirmed, devices, told);
+      await opts.send(confirmed, asked.devices, asked.told);
       return "saved";
     } catch (err) {
       const reasons = opts.refusalOf(err);
@@ -212,14 +246,15 @@ export async function sendWithShowModeConfirm(opts: {
         return "failed";
       }
       opts.reset();
-      const counted = showModeDevicesOf(err);
+      const now: Asked = { reasons, devices: showModeDevicesOf(err), told: showModeToldOf(err) };
+      const again = askedAgainOf(err);
+      const why = !confirmed ? undefined : again !== "changed_meanwhile" && saysNoMore(asked, now) ? "other_state" : again;
       const moving = showModeMovingOf(err);
-      if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(counted === undefined ? {} : { devices: counted }), ...(moving === undefined ? {} : { moving }) }))) {
+      if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(why === undefined ? {} : { why }), ...(now.devices === undefined ? {} : { devices: now.devices }), ...(moving === undefined ? {} : { moving }) }))) {
         return "declined";
       }
       confirmed = true;
-      devices = counted;
-      told = showModeToldOf(err);
+      asked = now;
     }
   }
 }

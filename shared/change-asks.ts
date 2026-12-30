@@ -17,6 +17,12 @@ export interface Confirmation {
   readonly confirmedAsks?: readonly ToldAsk[] | undefined;
 }
 
+/**
+ * Why a change already confirmed is refused with a 403 again (its `code`): the settings it depends on changed while it
+ * waited to be saved, or it does something the yes was not given for, or to more connected devices.
+ */
+export type AskedAgain = "changed_meanwhile" | "more_than_confirmed";
+
 /** How many connected devices a change sends to each console. */
 export type MovingDevices = Readonly<Record<"A" | "B", number>>;
 

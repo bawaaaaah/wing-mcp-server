@@ -23,8 +23,8 @@ async function answered(run: Promise<unknown>): Promise<unknown> {
     return await run;
   } catch (err) {
     expect(err).to.be.instanceOf(WingConfirmRequiredError);
-    const { message, reasons, devices, moving, told } = err as WingConfirmRequiredError;
-    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }) } };
+    const { message, reasons, devices, moving, told, code } = err as WingConfirmRequiredError;
+    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }), ...(code === undefined ? {} : { code }) } };
   }
 }
 

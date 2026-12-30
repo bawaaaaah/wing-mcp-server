@@ -28,7 +28,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { ChangeAsks, Confirmation, MovingDevices, ToldAsk } from "#shared/change-asks.js";
+import type { AskedAgain, ChangeAsks, Confirmation, MovingDevices, ToldAsk } from "#shared/change-asks.js";
 import { CONFIRMED_ASKS } from "../../core/confirmed-asks.js";
 import type { WingConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, type WingShowModeGateError } from "./wing-errors.js";
@@ -308,7 +308,9 @@ function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { c
   const reasons = reasonsOf(change, sources);
   if (devices !== undefined && confirmedDevices !== undefined && devices > confirmedDevices) {
     const more = devices - confirmedDevices;
-    return telling(refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices), reasons, devices);
+    const refusal = refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices);
+    // The path's own refusal, tagged: a first question has no code.
+    return telling(Object.assign(refusal, { code: "more_than_confirmed" satisfies AskedAgain }), reasons, devices);
   }
   return confirmedAsks !== undefined && beyondTold(toldWith(reasons, devices), confirmedAsks) ? telling(new WingMoreThanConfirmedError(textsOf(reasons), devices), reasons, devices) : null;
 }
@@ -353,6 +355,8 @@ function sameForTheGates(confirmed: ConfigPatchChange, previous: WingConfig | nu
  * now, for the operator to review (403 with the reasons on a route).
  */
 export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
+  override readonly code = "changed_meanwhile" satisfies AskedAgain;
+
   constructor(reasons: string[], devices?: number) {
     super(
       `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing and rights, show mode) changed after it was confirmed: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
@@ -369,6 +373,8 @@ export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
  * nothing tells apart here. Refused with every reason it has now.
  */
 export class WingMoreThanConfirmedError extends WingConfirmRequiredError {
+  override readonly code = "more_than_confirmed" satisfies AskedAgain;
+
   constructor(reasons: string[], devices?: number) {
     super(
       `Show mode is on and this change does more than what was confirmed (something confirmedAsks does not list, or to more connected devices): what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +

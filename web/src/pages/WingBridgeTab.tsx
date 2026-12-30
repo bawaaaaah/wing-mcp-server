@@ -146,6 +146,7 @@ async function confirmAndSend(
     confirmed: opts.ask !== undefined && (opts.showMode || probed !== undefined),
     devices: opts.devices?.() ?? probed?.asks.devices,
     told: probed?.asks.told,
+    reasons: probed?.asks.reasons,
     send: opts.send,
     reset: opts.reset,
     refusalOf: showModeReasonsOf,

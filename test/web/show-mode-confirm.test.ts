@@ -116,6 +116,43 @@ describe("show mode's question (Bridge and Sync tabs): a change refused with 403
     expect(showModeToldOf(null)).to.equal(undefined);
   });
 
+  // Review: "does more than when you confirmed it" over the very reasons just confirmed, a settings change included.
+  describe("why it asks again", () => {
+    const told = [{ ask: "a 1", devices: 1 }];
+    const again = async (body: object, first: { reasons?: readonly string[]; devices?: number } = {}) => {
+      const answers = [Object.assign(new Refused(MOVED), { body })];
+      const questions: ShowModeRefusal[] = [];
+      await sendWithShowModeConfirm({
+        confirmed: true, told, reasons: MOVED, devices: 1, ...first,
+        send: async () => {
+          const answer = answers.shift();
+          if (answer) {
+            throw answer;
+          }
+        },
+        refusalOf: (err) => (err instanceof Refused ? err.reasons : null), reset: () => undefined, ask: async (refusal) => questions.push(refusal) > 0,
+      });
+      const [question] = questions;
+      return question && showModeQuestion(question, "first").intro;
+    };
+    const MORE = "Show mode is on, and this change does more than when you confirmed it. What it does now:";
+    const STATE = "Show mode asks again: the state this change starts from changed since you confirmed it. What it does now:";
+
+    it("the settings it depends on changed while it waited: said so", async () => {
+      expect(await again({ code: "changed_meanwhile", told })).to.equal("Show mode asks again: what this change depends on changed since you confirmed it.");
+    });
+    it("it does more: another reason, or more connected devices for the same ones", async () => {
+      expect(await again({ code: "more_than_confirmed", told: [{ ask: "b" }] }, { reasons: ["another reason"] })).to.equal(MORE);
+      expect(await again({ code: "more_than_confirmed", told, devices: 2 })).to.equal(MORE);
+      expect(await again({ code: "more_than_confirmed", told: [{ ask: "a 1", devices: 2 }], devices: 1 })).to.equal(MORE);
+      expect(await again({ code: "more_than_confirmed", told: [{ ask: "b" }] }, { reasons: [] }), "the page's own question had none").to.equal(MORE);
+    });
+    it("it does nothing that was not shown: the state it starts from changed", async () => {
+      expect(await again({ code: "more_than_confirmed", told: [{ ask: "a 2", devices: 1 }], devices: 1 })).to.equal(STATE);
+      expect(await again({ told: [{ ask: "a 2" }] }, { reasons: [...MOVED, "another reason"] }), "fewer reasons, an older server").to.equal(STATE);
+    });
+  });
+
   it("a profile pointed at other devices \"will match\" them: nothing is done yet", () => {
     expect(showModeReasonsShown(['profile "Drums" now matches other devices (console B)'])).to.deep.equal(['Profile "Drums" will match other devices (Console B)']);
   });

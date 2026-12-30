@@ -684,7 +684,7 @@ JSON is refused by the bridge's routes, `PUT .../sync/config` and `POST .../sync
 `enabled: false` only a dry run).
 
 A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
-`403 { error, reasons: string[], devices?: number, moving?: { A, B }, told }` (`devices`: how many connected ones it cuts off; `moving`: how many go to each console) until `confirm: true` is sent (in the body, or `?confirm=1` for the
+`403 { error, reasons: string[], devices?: number, moving?: { A, B }, told, code? }` (`devices`: how many connected ones it cuts off; `moving`: how many go to each console; `code`, once confirmed: `changed_meanwhile` or `more_than_confirmed`) until `confirm: true` is sent (in the body, or `?confirm=1` for the
 `DELETE`); a refused value, such as console B without `sync.peerHost` while the bridge is on, or a new profile whose MAC is
 not six pairs of hexadecimal digits, with `422`;
 a console that cannot be reached with `502`; anything else with `500` and a generic message (see

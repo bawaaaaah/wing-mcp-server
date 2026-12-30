@@ -21,6 +21,7 @@ import {
   WingMoreThanConfirmedError,
   type BridgeRoutingGateOptions,
 } from "../../../src/plugins/wing/wing-show-mode.js";
+import { statusOf } from "../../../src/plugins/wing/wing-error-status.js";
 import { WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
 import { someoneLoses } from "./rights-oracle.js";
 
@@ -253,6 +254,7 @@ describe("show mode's rights gate: what each device may write, before and after"
       const marked = { ...previous, bridgeSafes: strips({ bus: [3] }) };
       const err = thrownBy(() => assertConfigChangeAllowed({ previous: marked, next: { ...marked, ...patch } }, sources({}), { clearance, patch }));
       expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
+      expect(statusOf(err)).to.deep.include({ status: 403, code: "changed_meanwhile" });
       const gate = CONFIG_GATES.find(({ id }) => id === "bridge-rights");
       expect(gate?.inputs(marked)).to.not.deep.equal(gate?.inputs(previous));
     });
@@ -275,6 +277,8 @@ describe("show mode's rights gate: what each device may write, before and after"
         expect(again(before, { connected: [] })).to.equal(null);
         const more = again(before, { connected: [tablet(21), tablet(22)] });
         expect(more).to.be.instanceOf(WingMoreThanConfirmedError);
+        expect(statusOf(more)).to.deep.include({ status: 403, code: "more_than_confirmed" });
+        expect(statusOf(refuse([])), "a first question has none").to.not.have.property("code");
         expect(more?.reasons).to.deep.equal(['profile "P" will apply to 2 connected apps: they will only be able to change the strips it lists']);
         // Its own `told` is what the next yes covers.
         const connected = [tablet(21), tablet(22)];
@@ -428,6 +432,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         const more = await refusal(configureBridge(two.ctx, { enabled: false, confirm: true, confirmedDevices: 1 }));
         expect(more?.reasons).to.deep.equal(["the bridge will be turned off: 1 connected OSC app and 1 connected tablet will be disconnected", "1 connected device more than when this was confirmed"]);
         expect(more?.devices).to.equal(2);
+        expect(more?.code).to.equal("more_than_confirmed");
         expect(two.saved(), "nothing saved").to.equal(two.start);
         for (const confirmedDevices of [2, 3, undefined]) {
           const { ctx, saved } = bridge({ osc: 1, native: 1 });

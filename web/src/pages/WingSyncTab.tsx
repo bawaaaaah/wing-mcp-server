@@ -408,6 +408,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       confirmed: told !== undefined,
       devices: told?.devices,
       told: told?.told,
+      reasons: told?.reasons,
       send: async (withConfirm, devices, asked) => {
         const { confirmedDevices, confirmedAsks } = confirmation(withConfirm, devices, asked);
         answered = (await mutation.mutateAsync({ config, confirm: withConfirm, confirmedDevices, confirmedAsks })).config;
