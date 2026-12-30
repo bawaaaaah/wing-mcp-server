@@ -46,7 +46,7 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
   const turnedOn = reasons.some((reason) => reason.startsWith("bridge turned on"));
   const shown = reasons.map((reason) => {
     let text = reason;
-    if (!turnedOn && !/\bturned back on\b/.test(reason)) {
+    if (!turnedOn && !/\bturned back on\b|\) since it last ran\b/.test(reason)) {
       for (const [past, future] of NOT_DONE_YET) {
         text = text.replace(past, future);
       }

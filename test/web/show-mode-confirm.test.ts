@@ -173,6 +173,9 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
   it("left in the past where it is: a part of the bridge, or the bridge, turned back on after the change", () => {
     const back = "console A moved (10.0.0.1 -> 10.0.0.5) since the bridge last ran with its address (native bridge, turned back on)";
     expect(showModeReasonsShown([back])[0]).to.match(/^Console A moved/);
+    expect(showModeReasonsShown(["the bridge's name changed (FOH -> Monitors) since it last ran: tablets find it under another name"])).to.deep.equal([
+      "The bridge's name changed (FOH → Monitors) since it last ran: tablets find it under another name",
+    ]);
     expect(showModeReasonsShown(["bridge turned on with a routing other than the one it last ran with", "console A moved (10.0.0.1 -> 10.0.0.5) while devices are routed to it"])[1]).to.match(/^Console A moved/);
   });
 
