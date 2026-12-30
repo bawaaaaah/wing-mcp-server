@@ -20,7 +20,7 @@ import {
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingRequestError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { changeAsks, clearConfigChange, type ShowModeClearance } from "./wing-show-mode.js";
+import { changeAsks, clearConfigChange, HOW_SHAPE, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 
@@ -121,14 +121,19 @@ const SYNC_CONFIG_REQUIRED_FIELDS = (Object.keys(WingSyncConfigSchema.shape) as 
  * `enabled` left out keeps sync as it is. `enabled: false` with `confirm: true` may leave settings out:
  * with some missing it is the OFF, which saves none of them (see saveSyncConfig). A body that is not
  * a JSON object, or one missing a setting, is refused (WingRequestError: 400 on the route).
- * `dryRun: true` is taken out too: the change is then read as sent without `confirm`.
+ * `dryRun: true` is taken out too: the change is then read as sent without `confirm`; one that is no boolean is
+ * refused, rather than the change saved.
  */
 export function syncConfigFromBody(body: unknown): { config: Record<string, unknown>; confirm: boolean; dryRun: boolean } {
   if (!isRecord(body)) {
     throw new WingRequestError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
-  const { confirm: confirmField, dryRun: dryRunField, ...fields } = body;
-  const dryRun = dryRunField === true;
+  const { confirm: confirmField, dryRun: _dryRun, ...fields } = body;
+  const how = z.object(HOW_SHAPE).safeParse(body);
+  if (!how.success) {
+    throw new WingRequestError(describeSyncIssues(how.error));
+  }
+  const { dryRun = false } = how.data;
   const confirm = confirmField === true && !dryRun;
   if (isOffAsAsked(fields)) {
     return { config: { enabled: false }, confirm, dryRun };

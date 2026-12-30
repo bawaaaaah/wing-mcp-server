@@ -280,6 +280,6 @@ export function setBridgeProfiles(
   return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);
 }
 
-export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange, opts: { confirm?: boolean | undefined } = {}): Promise<BridgeStatus> {
+export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange, opts: { confirm?: boolean | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeChangeAnswer> {
   return persist(ctx, (config) => ({ bridgeSafes: applySafesChange(config.bridgeSafes, mode, change) }), opts);
 }

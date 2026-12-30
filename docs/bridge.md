@@ -653,7 +653,7 @@ Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
 | `GET /bridge` | the status above |
 | `POST /bridge` | `wing_bridge_configure` |
 | `PUT /bridge/safes`, `POST /bridge/safes` | replace the safes, or add / remove (`mode`); `403` in show mode when a strip is unmarked while the marked ones are the only ones writable |
-| `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one (`404` for an id no profile has, with `mode: "remove"` too: nothing is removed then). `POST` with `dryRun: true` saves nothing: the refusals of a save, or the status with `asks` |
+| `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one (`404` for an id no profile has, with `mode: "remove"` too: nothing is removed then). `PUT` and `POST` with `dryRun: true` save nothing: the refusals of a save, or the status with `asks` (`/bridge/safes` too); a `dryRun` that is no boolean, or on `DELETE`, is refused (`400`), nothing saved |
 
 A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
 `403 { error, reasons: string[], devices?: number }` (`devices`: how many connected ones it cuts off) until `confirm: true` is sent (in the body, or `?confirm=1` for the

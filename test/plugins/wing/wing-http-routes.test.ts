@@ -492,6 +492,35 @@ describe("WING REST routes", () => {
       });
     }
 
+    // Review: read as "not a dry run", the change the client asked to look at was saved.
+    it("a dryRun that is no boolean is refused (400), nothing saved, on every route that takes one", async () => {
+      patchConfig({ showMode: false, bridgeEnabled: true, sync: SYNC, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });
+      const before = currentConfig();
+      const send = async (method: string, route: string, body?: unknown) =>
+        (await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).status;
+      for (const dryRun of ["true", 1, null, "", {}]) {
+        for (const [method, route, change] of [
+          ["POST", "/bridge/profiles", { ...mon, console: "B" }],
+          ["PUT", "/bridge/profiles", { profiles: [] }],
+          ["PUT", "/bridge/safes", { ch: [1] }],
+          ["POST", "/bridge/safes", { ch: [1] }],
+          ["POST", "/bridge", { name: "FOH" }],
+          ["PUT", "/sync/config", { ...SYNC, peerHost: "10.0.0.3" }],
+          ["PUT", "/sync/config", { enabled: false }],
+        ] as const) {
+          expect(await send(method, route, { ...change, dryRun }), `${method} ${route} ${JSON.stringify(dryRun)}`).to.equal(400);
+        }
+      }
+      expect(await send("DELETE", "/bridge/profiles/mon?dryRun=true"), "not taken there").to.equal(400);
+      // A boolean is: the list and the safe strips looked at as one profile is.
+      for (const [method, route, change] of [["PUT", "/bridge/profiles", { profiles: [] }], ["PUT", "/bridge/profiles", { mode: "remove", ids: ["mon"] }], ["PUT", "/bridge/safes", { ch: [1] }]] as const) {
+        const res = await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...change, dryRun: true }) });
+        expect(res.status).to.equal(200);
+        expect((await res.json()) as object).to.have.property("asks");
+      }
+      expect(currentConfig(), "never saved").to.equal(before);
+    });
+
     it("refuses what a save would, before any question", async () => {
       patchConfig({ bridgeEnabled: true, showMode: true, sync: { ...SYNC, peerHost: "" } });
       expect((await post("/bridge/profiles", { ...mon, console: "B", dryRun: true })).status).to.equal(422);

@@ -16,6 +16,7 @@ import {
 import { BridgeProfileSchema } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { formatZodIssues } from "../wing-errors.js";
+import { HOW_SHAPE } from "../wing-show-mode.js";
 import { parseBodyOr400, respond } from "./shared.js";
 
 /** `confirm` for show mode: in the body (`confirm: true`) or the query (`?confirm=1`). */
@@ -39,15 +40,15 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
 
   /**
    * PUT replaces the whole set (kinds left out are cleared); POST adds or removes, per `mode`. 403 in show
-   * mode without `confirm: true` when a strip that bridged apps could change becomes read-only.
+   * mode without `confirm: true` when a strip that bridged apps could change becomes read-only. `dryRun: true` as for a profile.
    */
   const safesRoute = (defaultMode: BridgeSafesMode) => async (req: Request, res: Response) => {
-    const body = parseBodyOr400(BRIDGE_SAFES_SHAPE, req, res);
+    const body = parseBodyOr400({ ...BRIDGE_SAFES_SHAPE, ...HOW_SHAPE }, req, res);
     if (!body) {
       return;
     }
-    const { mode, confirm, ...change } = body;
-    await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change, { confirm }));
+    const { mode, confirm, dryRun, ...change } = body;
+    await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change, { confirm, dryRun }));
   };
   router.put("/bridge/safes", express.json(), safesRoute("replace"));
   router.post("/bridge/safes", express.json(), safesRoute("add"));
@@ -55,15 +56,16 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   /**
    * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
    * A change that moves devices to another console (a profile's `console`), or lets them change less, answers 403 in show mode
-   * without `confirm: true` (DELETE: `?confirm=1`; 404 for an id no profile has). POST with `dryRun: true` saves
+   * without `confirm: true` (DELETE: `?confirm=1`; 404 for an id no profile has). PUT or POST with `dryRun: true` saves
    * nothing: the refusals of a save, else the status with `asks`, what show mode asks about the change, on or off. Console B needs sync.peerHost while the bridge is on (422).
    */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
-    const body = parseBodyOr400(BRIDGE_PROFILES_SHAPE, req, res);
+    const body = parseBodyOr400({ ...BRIDGE_PROFILES_SHAPE, ...HOW_SHAPE }, req, res);
     if (!body) {
       return;
     }
-    await respond(res, () => setBridgeProfiles(ctx, (body.mode ?? "replace") as BridgeProfilesMode, body.profiles, body.ids, { confirm: body.confirm }));
+    const { mode, profiles, ids, ...how } = body;
+    await respond(res, () => setBridgeProfiles(ctx, (mode ?? "replace") as BridgeProfilesMode, profiles, ids, how));
   });
   router.post("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const parsed = BridgeProfileSchema.safeParse(req.body);
@@ -71,9 +73,17 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
       res.status(400).json({ error: formatZodIssues(parsed.error.issues, "profile") });
       return;
     }
-    await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { confirm: confirmed(req), dryRun: (req.body as Record<string, unknown>).dryRun === true }));
+    const how = parseBodyOr400(HOW_SHAPE, req, res);
+    if (!how) {
+      return;
+    }
+    await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { ...how, confirm: confirmed(req) }));
   });
   router.delete("/bridge/profiles/:id", async (req: Request, res: Response) => {
+    if (req.query.dryRun !== undefined) {
+      res.status(400).json({ error: "dryRun: not taken here, and nothing was removed. PUT the profiles with mode \"remove\", ids and dryRun: true instead." });
+      return;
+    }
     await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [String(req.params.id)], { confirm: confirmed(req) }));
   });
 }

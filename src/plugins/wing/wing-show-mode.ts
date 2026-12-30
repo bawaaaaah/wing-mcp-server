@@ -27,6 +27,7 @@
 // wing-bridge.ts, wing-sync-ops.ts and wing-plugin.ts import this file.
 
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import type { ChangeAsks } from "#shared/change-asks.js";
 import type { WingConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, type WingShowModeGateError } from "./wing-errors.js";
@@ -186,6 +187,12 @@ export interface ShowModeClearance {
   /** The operator confirmed (`confirm: true`): the gates were not evaluated. */
   readonly confirmed: boolean;
 }
+
+/**
+ * How a change is made, in the body of the routes that take it beside the change itself: `dryRun`, only looked
+ * at (a boolean, or it is refused: "true" read as false would save what the client asked to look at).
+ */
+export const HOW_SHAPE = { dryRun: z.boolean().optional() };
 
 /** A change as a confirmable path makes it: a patch over the config in force. */
 export interface ConfigPatchChange {
