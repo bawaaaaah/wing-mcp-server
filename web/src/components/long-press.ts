@@ -2,29 +2,47 @@ import { useEffect, useRef, type PointerEvent } from "react";
 
 /** How long a finger stays put before it counts as a long press: what the systems use. */
 export const HOLD_MS = 500;
+/** How long after the finger or pen lifts its touch end or its click may come: neither does, the press is over all the same. */
+const SETTLE_MS = 300;
 /** A finger moving further than this is scrolling or sliding, not holding. */
 export const HOLD_SLOP_PX = 8;
 
 /**
  * A press followed from finger down to finger up. "held": the menu is open, the finger still down;
  * "lifted": the finger is up, its touch end yet to come (the tap the browser would make of it is
- * stopped there).
+ * stopped there); a stylus may send none (it is one on iPadOS, not on Windows), only the click, stopped then.
  */
 export type HoldState = { phase: "idle" } | { phase: "waiting"; pointerId: number; x: number; y: number } | { phase: "held"; pointerId: number } | { phase: "lifted" };
 
 export type HoldEvent =
   /** `starts`: a finger or pen, the first one down, on something that takes a long press. */
-  | { type: "down"; pointerId: number; x: number; y: number; starts: boolean }
+  | {
+      type: "down";
+      pointerId: number;
+      x: number;
+      y: number;
+      starts: boolean;
+      /** Another finger is down already (not the primary one of its kind). */
+      second?: boolean;
+    }
   | { type: "move"; pointerId: number; x: number; y: number }
   | { type: "up"; pointerId: number }
   /** The browser took the touch over (a scroll), or the system did. */
-  | { type: "cancel" }
+  | {
+      type: "cancel";
+      /** Whose; absent: the whole touch. */
+      pointerId?: number;
+    }
   | { type: "scroll" }
   /** HOLD_MS went by since the press began. */
   | { type: "elapsed" }
   /** The browser's own `contextmenu` (a right-click, the Menu key, or its long press: Android has one, iOS none). */
   | { type: "contextmenu" }
-  | { type: "touchend" };
+  /** A finger's touch ended; `last`: none is left down. */
+  | { type: "touchend"; last: boolean }
+  | { type: "click" }
+  /** SETTLE_MS went by since the finger lifted. */
+  | { type: "settled" };
 
 export const IDLE: HoldState = { phase: "idle" };
 
@@ -32,6 +50,10 @@ export const IDLE: HoldState = { phase: "idle" };
 export function holdStep(state: HoldState, event: HoldEvent): { state: HoldState; open?: true; stopTap?: true } {
   switch (event.type) {
     case "down":
+      // The menu is open: another finger changes nothing, the first one's lift is still to be stopped.
+      if (state.phase === "held" && event.second) {
+        return { state };
+      }
       // A second finger (`starts` false) ends the press: a pinch, or two faders at once.
       return { state: event.starts ? { phase: "waiting", pointerId: event.pointerId, x: event.x, y: event.y } : IDLE };
     case "move": {
@@ -44,7 +66,7 @@ export function holdStep(state: HoldState, event: HoldEvent): { state: HoldState
       }
       return { state: state.phase === "held" ? { phase: "lifted" } : IDLE };
     case "cancel":
-      return { state: IDLE };
+      return { state: state.phase === "held" && event.pointerId !== undefined && event.pointerId !== state.pointerId ? state : IDLE };
     case "scroll":
       return { state: state.phase === "waiting" ? IDLE : state };
     case "elapsed":
@@ -57,7 +79,15 @@ export function holdStep(state: HoldState, event: HoldEvent): { state: HoldState
       // touch end never came.
       return { state: state.phase === "waiting" ? { phase: "held", pointerId: state.pointerId } : IDLE, open: true };
     case "touchend":
-      return state.phase === "held" || state.phase === "lifted" ? { state: IDLE, stopTap: true } : { state: IDLE };
+      if (state.phase === "held") {
+        // Another finger's, the first one still down: no tap of it either.
+        return { state: event.last ? IDLE : state, stopTap: true };
+      }
+      return state.phase === "lifted" ? { state: IDLE, stopTap: true } : { state: IDLE };
+    case "click":
+      return state.phase === "lifted" ? { state: IDLE, stopTap: true } : { state };
+    case "settled":
+      return { state: state.phase === "lifted" ? IDLE : state };
   }
 }
 
@@ -85,11 +115,12 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
   function send(event: HoldEvent): ReturnType<typeof holdStep> {
     const result = holdStep(state.current, event);
     state.current = result.state;
-    if (event.type === "down" || result.state.phase === "idle") {
+    if (result.state.phase === "idle") {
       stopFollowing.current?.();
       stopFollowing.current = null;
     }
     if (event.type === "down" && result.state.phase === "waiting") {
+      stopFollowing.current?.();
       stopFollowing.current = follow(result.state);
     }
     return result;
@@ -102,18 +133,24 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
         callback.current({ x, y });
       }
     }, HOLD_MS);
+    let settling: ReturnType<typeof setTimeout> | undefined;
     const ended = new AbortController();
     const listen = <K extends keyof WindowEventMap>(type: K, handler: (event: WindowEventMap[K]) => void): void =>
       window.addEventListener(type, handler, { capture: true, passive: false, signal: ended.signal });
     listen("scroll", () => void send({ type: "scroll" }));
     listen("pointerdown", (event) => {
       if (event.pointerId !== pointerId || state.current.phase !== "waiting") {
-        send({ type: "down", pointerId: event.pointerId, x: event.clientX, y: event.clientY, starts: false });
+        send({ type: "down", pointerId: event.pointerId, x: event.clientX, y: event.clientY, starts: false, second: !event.isPrimary });
       }
     });
     listen("pointermove", (event) => void send({ type: "move", pointerId: event.pointerId, x: event.clientX, y: event.clientY }));
-    listen("pointerup", (event) => void send({ type: "up", pointerId: event.pointerId }));
-    listen("pointercancel", () => void send({ type: "cancel" }));
+    listen("pointerup", (event) => {
+      if (send({ type: "up", pointerId: event.pointerId }).state.phase === "lifted") {
+        clearTimeout(settling);
+        settling = setTimeout(() => void send({ type: "settled" }), SETTLE_MS);
+      }
+    });
+    listen("pointercancel", (event) => void send({ type: "cancel", pointerId: event.pointerId }));
     listen("touchcancel", () => void send({ type: "cancel" }));
     listen("touchmove", (event) => {
       // The menu is open: the finger drifting under it does not scroll the page away.
@@ -124,12 +161,20 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
     listen("touchend", (event) => {
       // The finger lifting off would tap what is now under it: the menu's first item. Not cancelable: no
       // tap follows it (the browser was scrolling).
-      if (send({ type: "touchend" }).stopTap && event.cancelable) {
+      if (send({ type: "touchend", last: event.touches.length === 0 }).stopTap && event.cancelable) {
         event.preventDefault();
+      }
+    });
+    listen("click", (event) => {
+      // A stylus lifting off without touch events: the same tap, not to be stopped before it is a click.
+      if (send({ type: "click" }).stopTap) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
       }
     });
     return () => {
       clearTimeout(timer);
+      clearTimeout(settling);
       ended.abort();
     };
   }
@@ -143,6 +188,7 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
           pointerId: event.pointerId,
           x: event.clientX,
           y: event.clientY,
+          second: !event.isPrimary,
           // `contains`: a menu drawn in a portal sends its events here through React, though it is elsewhere.
           starts: event.pointerType !== "mouse" && event.isPrimary && event.currentTarget.contains(target) && !target.closest(CONTROLS),
         });

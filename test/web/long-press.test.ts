@@ -5,7 +5,7 @@ import { expect } from "chai";
 import { loadDashboard } from "./render-dashboard.js";
 
 type State = { phase: string };
-type Event = { type: string; pointerId?: number; x?: number; y?: number; starts?: boolean };
+type Event = { type: string; pointerId?: number; x?: number; y?: number; starts?: boolean; second?: boolean; last?: boolean };
 type Step = (state: State, event: Event) => { state: State; open?: true; stopTap?: true };
 
 describe("long press (holdStep)", () => {
@@ -17,7 +17,8 @@ describe("long press (holdStep)", () => {
 
   const down: Event = { type: "down", pointerId: 1, x: 100, y: 100, starts: true };
   const elapsed: Event = { type: "elapsed" };
-  const touchend: Event = { type: "touchend" };
+  const touchend: Event = { type: "touchend", last: true };
+  const second: Event = { type: "down", pointerId: 2, x: 300, y: 300, starts: false, second: true };
   /** The events in order: how many times the menu opened, whether a tap was stopped, and the last phase. */
   function run(...events: Event[]): { opened: number; stopped: boolean; phase: string } {
     let state = IDLE;
@@ -51,6 +52,24 @@ describe("long press (holdStep)", () => {
     expect(run(down, { type: "scroll" }, elapsed).opened).to.equal(0);
     expect(run(down, { type: "cancel" }, elapsed).opened).to.equal(0);
     expect(run(down, { ...down, pointerId: 2, starts: false }, elapsed).opened).to.equal(0);
+  });
+
+  it("a second finger while the menu is held open changes nothing: the first one's tap is still stopped", () => {
+    expect(run(down, elapsed, second)).to.deep.equal({ opened: 1, stopped: false, phase: "held" });
+    expect(run(down, elapsed, second, { type: "up", pointerId: 1 }, { type: "touchend", last: false })).to.deep.equal({ opened: 1, stopped: true, phase: "idle" });
+    // The second one lifts first, or the browser takes it over.
+    for (const gone of [[{ type: "up", pointerId: 2 }, { type: "touchend", last: false }], [{ type: "cancel", pointerId: 2 }]] as Event[][]) {
+      expect(run(down, elapsed, second, ...gone).phase).to.equal("held");
+      expect(run(down, elapsed, second, ...gone, { type: "up", pointerId: 1 })).to.include({ phase: "lifted" });
+    }
+  });
+
+  it("a stylus that sends no touch events: the click at its lift is stopped, or the press settles without one", () => {
+    const lifted: Event[] = [down, elapsed, { type: "up", pointerId: 1 }];
+    expect(run(...lifted, { type: "click" })).to.deep.equal({ opened: 1, stopped: true, phase: "idle" });
+    expect(run(...lifted, { type: "settled" })).to.deep.equal({ opened: 1, stopped: false, phase: "idle" });
+    expect(run(...lifted, { type: "settled" }, { type: "click" }).stopped, "a click of its own, later").to.equal(false);
+    expect(run(down, { type: "up", pointerId: 1 }, { type: "click" }).stopped, "a tap").to.equal(false);
   });
 
   it("where a press does not start (a fader, a button, a mouse), no menu", () => {

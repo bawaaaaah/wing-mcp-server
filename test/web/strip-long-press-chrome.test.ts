@@ -125,6 +125,48 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     }
   });
 
+  it("a second finger while the menu is held open: the first one lifting picks nothing under it", async () => {
+    await open(true);
+    const at = await middle("name-3");
+    await touch("touchStart", [at]);
+    await wait(700);
+    expect(await menu()).to.equal("Ch 3 actions");
+    // On the menu itself (elsewhere it closes it, as a tap outside does).
+    const other = await page.evaluate<Point>(`(() => { const r = document.querySelector("[role=menu]").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + 4 }; })()`);
+    await page.evaluate(`void window.addEventListener("touchend", (e) => window.log.push("stopped " + e.defaultPrevented))`);
+    await touch("touchStart", [at, other]);
+    await wait(50);
+    await touch("touchEnd", [other]);
+    await wait(50);
+    expect(await log(), "the first finger's tap stopped").to.deep.equal(["stopped true"]);
+    await touch("touchEnd", []);
+    await wait(400);
+    expect(await menu(), "still open").to.equal("Ch 3 actions");
+    expect((await log()).filter((entry) => !entry.startsWith("stopped")), "nothing picked").to.deep.equal([]);
+  });
+
+  it("a stylus without touch events: the click at its lift does not pick the first item, a later one does", async () => {
+    await open(true);
+    const pen = (type: string) =>
+      `document.getElementById("name-3").dispatchEvent(new PointerEvent("${type}", { bubbles: true, isPrimary: true, pointerType: "pen", pointerId: 9, clientX: 50, clientY: 50 }))`;
+    const click = `document.querySelector("[role=menu] [role^=menuitem]").click()`;
+    for (const pause of [0, 400]) {
+      await page.evaluate(pen("pointerdown"));
+      await wait(600);
+      expect(await menu()).to.equal("Ch 3 actions");
+      await page.evaluate(`void ${pen("pointerup")}`);
+      await wait(pause);
+      await page.evaluate(click);
+      await frames(page);
+      // At once, the lift's own click; later, one of its own (nothing is followed any more).
+      expect(await menu(), `${pause} ms after`).to.equal(pause === 0 ? "Ch 3 actions" : null);
+      if (pause === 0) {
+        await page.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+        await frames(page);
+      }
+    }
+  });
+
   for (const [name, ios, after] of [["no contextmenu (iOS), at once", true, 0], ["no contextmenu (iOS), later", true, 600], ["the browser's contextmenu (Android)", false, 0]] as const) {
     it(`the finger drifting once the menu is open leaves it open, the page still: ${name}`, async () => {
       await open(ios);
