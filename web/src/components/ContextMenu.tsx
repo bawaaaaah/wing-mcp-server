@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { swallowPress } from "./outside-press.js";
+import { asksForMenu, swallowPress } from "./outside-press.js";
 
 export interface MenuAction {
   kind?: "action";
@@ -91,7 +91,7 @@ export function ContextMenu({
       }
       // It only closes the menu: what is under it (a fader, a Mute) is not touched. A right-click goes on
       // to where it lands: the menu it asks for there opens in place of this one.
-      if (event.button === 0 && !event.ctrlKey) {
+      if (event.button === 0 && !asksForMenu(event)) {
         swallowPress(event);
       }
       close();

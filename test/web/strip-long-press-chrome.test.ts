@@ -318,6 +318,83 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     }
   });
 
+  // Review of 32931d1: a touch landing while the page still scrolls cannot be kept from it (not cancelable):
+  // the fader under it moved.
+  it("a touch that cannot be kept from the page closes the menu and still moves no fader, no pan", async () => {
+    await open(true);
+    await page.evaluate(`void (() => {
+      window.late = false;
+      window.addEventListener("touchstart", (e) => window.late && Object.defineProperty(e, "cancelable", { value: false }), { capture: true, passive: false });
+      for (const type of ["input", "change"]) document.addEventListener(type, (e) => window.log.push(type + " " + e.target.id));
+    })()`);
+    for (const id of ["fader-9", "pan-9"]) {
+      const at = await along(id);
+      await openMenu();
+      await page.evaluate("void (window.late = true)");
+      await touch("touchStart", [at]);
+      await touch("touchMove", [{ x: at.x - 12, y: at.y }]);
+      await touch("touchEnd", []);
+      await page.evaluate("void (window.late = false)");
+      await wait(50);
+      expect(await menu(), `${id}: closed`).to.equal(null);
+      expect(await values(), id).to.equal("475,0");
+      expect(await log(), id).to.deep.equal([]);
+    }
+    await wait(300);
+    await touch("touchStart", [await along("fader-9")]);
+    await touch("touchEnd", []);
+    await wait(50);
+    expect(await values(), "the next one is the operator's").to.not.match(/^475,/);
+  });
+
+  // Review of 32931d1: the listeners stayed when no pointerup nor pointercancel came, and ate the next click.
+  it("a press whose end never comes: the window left, or the same pointer down again, and the next click works", async () => {
+    await open(false);
+    const mouse = (page as unknown as { mouse: { click(x: number, y: number, options?: { button: string }): Promise<void> } }).mouse;
+    const mute = await middle("mute-9");
+    const lost = (pointerId: number) => `void document.getElementById("mute-9").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, pointerType: "mouse", pointerId: ${pointerId}, button: 0 }))`;
+    // The mouse's own pointer (1), and another, over once the window is left.
+    for (const [pointerId, then] of [[1, ""], [77, `void window.dispatchEvent(new FocusEvent("blur"))`]] as const) {
+      const at = await middle("name-10");
+      await mouse.click(at.x, at.y, { button: "right" });
+      await frames(page);
+      expect(await menu()).to.equal("Ch 10 actions");
+      await page.evaluate("void (window.log = [])");
+      await page.evaluate(lost(pointerId));
+      await page.evaluate(then || "void 0");
+      await frames(page);
+      expect(await menu()).to.equal(null);
+      await mouse.click(mute.x, mute.y);
+      expect(await log(), `pointer ${pointerId}`).to.deep.equal(["tap 9"]);
+    }
+  });
+
+  // Review of 32931d1: Ctrl+click asks for a menu on a Mac only; elsewhere it toggled the Mute under it.
+  it("Ctrl+click outside the menu is a click where it is one (Windows, Linux): it only closes it; on a Mac it goes on to its menu", async () => {
+    for (const mac of [false, true]) {
+      await open(false);
+      if (mac) {
+        await page.evaluate(`void Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" })`);
+      }
+      const { mouse, keyboard } = page as unknown as { mouse: { click(x: number, y: number, options?: { button: string }): Promise<void> }; keyboard: { down(key: string): Promise<void>; up(key: string): Promise<void> } };
+      const at = await middle("name-10");
+      await mouse.click(at.x, at.y, { button: "right" });
+      await frames(page);
+      expect(await menu()).to.equal("Ch 10 actions");
+      const mute = await middle("mute-9");
+      await keyboard.down("Control");
+      await mouse.click(mute.x, mute.y);
+      await keyboard.up("Control");
+      await frames(page);
+      expect(await menu(), String(mac)).to.equal(null);
+      // This Chrome is no Mac's: let through, it is a click there.
+      expect(await log(), String(mac)).to.deep.equal(mac ? ["tap 9"] : []);
+      if (!mac) {
+        await page.close();
+      }
+    }
+  });
+
   it("the mouse: a click elsewhere only closes the menu, a right-click opens the one there, the next click and the keyboard work", async () => {
     await open(false);
     const mouse = (page as unknown as { mouse: { click(x: number, y: number, options?: { button: string }): Promise<void> } }).mouse;
