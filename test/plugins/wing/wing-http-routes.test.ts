@@ -450,6 +450,9 @@ describe("WING REST routes", () => {
       const gone = await fetch(base + "/bridge/profiles/mon?confirm=1", { method: "DELETE" });
       expect(gone.status).to.equal(404);
       expect(await gone.json()).to.deep.equal({ error: 'No device profile with the id "mon" exists.' });
+      const listed = await fetch(base + "/bridge/profiles", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "remove", ids: ["mon"], confirm: true }) });
+      expect(listed.status, "PUT with mode remove: the same").to.equal(404);
+      expect(await listed.json()).to.deep.equal({ error: 'No device profile with the id "mon" exists.' });
       expect(currentConfig(), "the same config, not saved again").to.equal(before);
 
       const status = (await (await fetch(base + "/bridge")).json()) as Record<string, unknown>;

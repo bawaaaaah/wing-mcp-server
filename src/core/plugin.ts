@@ -90,7 +90,7 @@ export class ConfigConflictError extends Error {
 export class ConfigPatchError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 403 | 413 | 422 | 500 | 502 | 503,
+    readonly status: 400 | 403 | 404 | 413 | 422 | 500 | 502 | 503,
     readonly details: Readonly<Record<string, unknown>> = {},
   ) {
     super(message);

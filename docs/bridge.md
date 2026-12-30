@@ -504,7 +504,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   its message, all a tool's caller sees, says which number to send): when more are connected to what is
   turned off or moved by the time it applies, it is asked again. Only devices that lose their connection
   count: those of the OSC or native listener that stops or restarts, not the tablets that would no longer find
-  the bridge in their list (a name changed cuts nobody off: no `devices` then). The Bridge and Config tabs always
+  the bridge in their list (a name changed cuts nobody off: no `devices` then). A native tablet sent to the
+  other console by a routing or profile change is disconnected too, to reconnect there: `devices` does not
+  count it, the reasons name it. The Bridge and Config tabs always
   send it. A change that does more than the page's own question says (a profile's rights edited together with
   its console, console B moved from the Sync tab under bridged devices) is first sent with `dryRun: true`
   (`POST /bridge`, `POST /bridge/profiles`, `PUT .../sync/config`): nothing is saved, and the answer's
@@ -651,7 +653,7 @@ Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
 | `GET /bridge` | the status above |
 | `POST /bridge` | `wing_bridge_configure` |
 | `PUT /bridge/safes`, `POST /bridge/safes` | replace the safes, or add / remove (`mode`); `403` in show mode when a strip is unmarked while the marked ones are the only ones writable |
-| `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one (`404` for an id no profile has). `POST` with `dryRun: true` saves nothing: the refusals of a save, or the status with `asks` |
+| `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one (`404` for an id no profile has, with `mode: "remove"` too: nothing is removed then). `POST` with `dryRun: true` saves nothing: the refusals of a save, or the status with `asks` |
 
 A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
 `403 { error, reasons: string[], devices?: number }` (`devices`: how many connected ones it cuts off) until `confirm: true` is sent (in the body, or `?confirm=1` for the

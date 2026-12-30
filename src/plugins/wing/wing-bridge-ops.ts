@@ -9,7 +9,7 @@ import type { BridgeStatus } from "./wing-bridge.js";
 import { countSafes } from "./wing-bridge-safes.js";
 import { bridgeRoutingIssue, bridgeSettingsFromConfig, profileMacProblems } from "./wing-bridge-settings.js";
 import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
-import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
+import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingNotFoundError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
 import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote } from "./wing-show-mode.js";
@@ -257,6 +257,11 @@ export function setBridgeProfiles(
   }
   if (mode !== "remove" && !profiles) {
     throw new WingValueError(`${mode} needs \`profiles\`.`);
+  }
+  // Nothing to remove: not a save, which also starts the bridge's listeners again. One unknown among several: none is removed.
+  const unknown = mode === "remove" ? (ids ?? []).filter((id) => !ctx.getConfig().bridgeProfiles.some((p) => p.id === id)) : [];
+  if (unknown.length > 0) {
+    throw new WingNotFoundError(unknown.map((id) => `No device profile with the id "${id}" exists.`).join(" "));
   }
   // "Only these strips" with none: the device could change nothing (the table said "only nothing").
   // Refused when sent new or changed; one stored as it is stays (a list resent whole still saves).

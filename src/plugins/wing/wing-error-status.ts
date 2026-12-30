@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { consoleFailure, isNetworkErrorCode, OSC_TIMEOUT, type ConsoleFailure } from "#shared/console-failure.js";
 import { INTERNAL_ERROR_MESSAGE } from "../../core/http-errors.js";
-import { errorMessage, formatZodIssues, WingConfigValueError, WingConfirmRequiredError, zodIssueProblem, type FieldProblem, WingError, WingPluginStoppingError, WingRequestError, WingShowModeGateError, WingValueError } from "./wing-errors.js";
+import { errorMessage, formatZodIssues, WingConfigValueError, WingConfirmRequiredError, zodIssueProblem, type FieldProblem, WingError, WingNotFoundError, WingPluginStoppingError, WingRequestError, WingShowModeGateError, WingValueError } from "./wing-errors.js";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
@@ -90,7 +90,7 @@ export function consoleFailureOf(err: unknown): ConsoleFailure | null {
 
 /** What an error is answered with: its status, the body's message and what it adds; `internal`: the server's own failure (log it, show INTERNAL_ERROR_MESSAGE). */
 export interface ErrorStatus {
-  status: 400 | 403 | 422 | 500 | 502 | 503;
+  status: 400 | 403 | 404 | 422 | 500 | 502 | 503;
   message: string;
   /** Show mode's reasons (403 with a confirm to send). */
   reasons?: readonly string[];
@@ -108,7 +108,7 @@ export interface ErrorStatus {
 /**
  * The one scale: 403 and `reasons` for a show-mode confirmation (WingConfirmRequiredError), 403 without
  * them for show mode's refusal on a path with no confirm (WingShowModeGateError); 400 a request that
- * cannot be read (WingRequestError); 422 a value refused (WingValueError, a ZodError); 503 the plugin
+ * cannot be read (WingRequestError); 404 a named thing that does not exist (WingNotFoundError); 422 a value refused (WingValueError, a ZodError); 503 the plugin
  * stopping; 500 with its own words this server's socket failing on its side (isLocalSocketError: a
  * bind address that is not this machine's, not "the console did not answer"); 502 a socket error
  * towards the console (isNetworkError); `otherStatus` for any other
@@ -137,7 +137,7 @@ export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatu
   if (!(err instanceof WingError)) {
     return { status: 500, message: INTERNAL_ERROR_MESSAGE, internal: true };
   }
-  const status = err instanceof WingRequestError ? 400 : err instanceof WingValueError ? 422 : otherStatus;
+  const status = err instanceof WingRequestError ? 400 : err instanceof WingNotFoundError ? 404 : err instanceof WingValueError ? 422 : otherStatus;
   return {
     status,
     message: errorMessage(err),

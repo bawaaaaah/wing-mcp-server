@@ -74,12 +74,6 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { confirm: confirmed(req), dryRun: (req.body as Record<string, unknown>).dryRun === true }));
   });
   router.delete("/bridge/profiles/:id", async (req: Request, res: Response) => {
-    const id = String(req.params.id);
-    // Nothing to remove: not a save (which also starts the bridge's listeners again) answered 200.
-    if (!ctx.getConfig().bridgeProfiles.some((profile) => profile.id === id)) {
-      res.status(404).json({ error: `No device profile with the id "${id}" exists.` });
-      return;
-    }
-    await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [id], { confirm: confirmed(req) }));
+    await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [String(req.params.id)], { confirm: confirmed(req) }));
   });
 }

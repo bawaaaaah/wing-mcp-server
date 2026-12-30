@@ -69,6 +69,9 @@ export class WingQueueWaitTimeoutError extends WingTimeoutError {}
 /** A value failed local validation (range, enum membership, type) before send. */
 export class WingValueError extends WingError {}
 
+/** A change to a named thing that does not exist: the dashboard routes answer it 404. */
+export class WingNotFoundError extends WingValueError {}
+
 export type { FieldProblem };
 
 /** "field: message", as formatZodIssues spells an issue (a message naming its field already is kept). */

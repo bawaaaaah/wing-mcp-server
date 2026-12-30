@@ -184,6 +184,29 @@ describe("WingPlugin bridge config", () => {
     expect(consoleClient()).to.equal(before);
   });
 
+  it("refuses to remove a profile no id names, one of several included: nothing saved, the listeners left running", async () => {
+    await callTool("wing_bridge_set_profiles", { profiles: [{ id: "drums", name: "Drums", match: { ip: "10.0.0.8" }, mode: "allow", allow: { bus: [6] } }] });
+    const stored = store.stored();
+    let bound = 0;
+    const createSocket = dgram.createSocket;
+    dgram.createSocket = ((...args: Parameters<typeof createSocket>) => {
+      bound++;
+      return createSocket(...args);
+    }) as typeof createSocket;
+    try {
+      for (const ids of [["mon"], ["drums", "mon"]]) {
+        const result = await mcp.callTool({ name: "wing_bridge_set_profiles", arguments: { mode: "remove", ids } });
+        expect(result.isError).to.equal(true);
+        expect(JSON.stringify(result.content)).to.include('No device profile with the id \\"mon\\" exists.');
+      }
+    } finally {
+      dgram.createSocket = createSocket;
+    }
+    expect(store.stored(), "not saved again").to.equal(stored);
+    expect(bound, "no socket opened").to.equal(0);
+    expect((await callTool("wing_bridge_status", {})).osc?.listening).to.equal(true);
+  });
+
   it("moves the listener to a new port without reconnecting, and keeps it across a config save", async () => {
     const before = consoleClient();
     const newPort = await freeUdpPort();
