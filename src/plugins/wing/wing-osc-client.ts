@@ -348,7 +348,11 @@ export class WingOscClient extends EventEmitter {
         port.on("message", this.handleMessage);
         port.on("error", (err: Error) => {
           console.error("[wing-osc-client] socket error:", err);
-          this.lastSocketError = { error: err, at: Date.now() };
+          // osc.js says a datagram it could not read the same way: only the system's own error (the
+          // call that failed) is why a request goes unanswered.
+          if (err instanceof Error && "syscall" in err) {
+            this.lastSocketError = { error: err, at: Date.now() };
+          }
         });
         resolve();
       };

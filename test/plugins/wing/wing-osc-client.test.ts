@@ -333,6 +333,27 @@ describe("WingOscClient (against a real WingMockServer over loopback UDP)", () =
       }
     });
 
+    it("a malformed datagram received is not why a request goes unanswered: a plain timeout, without a cause", async () => {
+      const listening = new WingOscClient({ host: "127.0.0.1", port: await getClosedPort(), requestTimeoutMs: 100 });
+      await listening.connect();
+      const sender = dgram.createSocket("udp4");
+      try {
+        const { udpPort } = listening as unknown as { udpPort: { socket: dgram.Socket; on(event: "error", handler: () => void): void } };
+        const malformed = new Promise<void>((resolve) => udpPort.on("error", resolve));
+        const answer = listening.get("/ch/1/nope").then(() => null, (rejected: unknown) => rejected);
+        sender.send(Buffer.from("not OSC"), udpPort.socket.address().port, "127.0.0.1");
+        await malformed;
+        const err = await answer;
+        expect(err).to.be.instanceOf(WingTimeoutError);
+        expect((err as Error).message).to.equal("WING OSC request timed out after 100ms");
+        // What the closest-path hint asks (tools/generic.ts).
+        expect((err as Error).cause).to.equal(undefined);
+      } finally {
+        sender.close();
+        await listening.close();
+      }
+    });
+
     // The socket says why a datagram could not go only after send() returned: it was logged and lost, and
     // every one of these read as "did not answer" (the Sync tab's Console B, a route's 502).
     it("a datagram the socket could not send: the request times out with the socket's reason, until something is heard", async () => {
