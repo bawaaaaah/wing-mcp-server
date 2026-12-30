@@ -344,13 +344,15 @@ export function useConfigEdits(): ConfigEditsHolder {
     saving.current = true;
     // What this Save sends: a 422 refused these values, not the ones typed while it was on its way.
     const sentDraft = configDraftStore.get();
-    setStatus({ state: "saving", reconnects: configSaveReconnects(sentDraft) });
+    const reconnects = configSaveReconnects(sentDraft);
+    setStatus({ state: "saving", reconnects });
     saveConfigDraft(configDraftStore, (edits) =>
       patchConfirmingShowMode(edits, {
         patch: (sent, confirmation) => patchPluginConfig("wing", sent, confirmation),
-        ask: (asked) => {
+        ask: async (asked) => {
+          setStatus({ state: "saving", reconnects, asking: true });
           const { title, intro, reasons, notes } = showModeQuestion(asked, "Show mode is on. Saving these settings acts on the running show:");
-          return confirm({
+          const yes = await confirm({
             title,
             message: (
               <>
@@ -370,6 +372,10 @@ export function useConfigEdits(): ConfigEditsHolder {
             confirmLabel: "Confirm and save",
             danger: true,
           });
+          if (yes) {
+            setStatus({ state: "saving", reconnects });
+          }
+          return yes;
         },
       }),
     )
@@ -651,7 +657,9 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   // A 422 whose every refused value is corrected: nothing left to say (the bar says what is unsaved),
   // until one is typed back.
   const refusalCorrected = isValueRefusal(status, fields) && problems === null;
-  const saveLabel = status.state === "saving" ? (status.reconnects ? "Reconnecting to the console…" : "Saving…") : "Save";
+  const savingLabel = (saving: { reconnects: boolean; asking?: boolean }): string =>
+    saving.asking ? "Waiting for your confirmation…" : saving.reconnects ? "Reconnecting to the console…" : "Saving…";
+  const saveLabel = status.state === "saving" ? savingLabel(status) : "Save";
   const editedDuringSave = isSaving ? configEditedDuringSave(draft, configSaveInFlight(configDraftStore)) : null;
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
 
