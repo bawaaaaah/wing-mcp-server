@@ -112,6 +112,30 @@ describe("Console offline banner", () => {
     }
   });
 
+  // UI review: the console back, its meters not yet: the banner stayed without its Retry, the focus on <body>.
+  it("Retry now gone while the banner stays: the focus it had goes to what the banner says", async () => {
+    const { ConsoleBanner } = await loadDashboard<Banner>("components/ConsoleOffline.js");
+    const metersDown: Health = { status: "DEGRADED", detail: { meterStatus: "reconnecting" } };
+    const props = { address: null, onConfigTab: false, onRetry: () => undefined };
+    const m = await mountPage(ConsoleBanner, { ...props, health: offline });
+    try {
+      button(m).focus();
+      await m.setProps({ ...props, health: metersDown });
+      expect(m.container.querySelectorAll("button")).to.deep.equal([]);
+      const text = m.container.querySelector(".console-banner__text");
+      expect(m.doc.activeElement).to.equal(text);
+      expect(text?.textContent).to.include("Meters are off");
+      // The focus elsewhere: left there.
+      await m.setProps({ ...props, health: offline });
+      const link = m.container.querySelector("a") as FakeElement;
+      link.focus();
+      await m.setProps({ ...props, health: metersDown });
+      expect(m.doc.activeElement).to.equal(link);
+    } finally {
+      await m.unmount();
+    }
+  });
+
   // UI review of 344a933: Enter on "Configuration" left the focus on <body>, the link being gone there.
   it("Configuration gives the focus to the Config tab; the banner gone with the focus gives it to the page", async () => {
     const { ConsoleBanner } = await loadDashboard<Banner>("components/ConsoleOffline.js");
