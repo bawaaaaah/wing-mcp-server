@@ -120,6 +120,31 @@ describe("a slider under a finger, in Chrome with touch (SliderControl.tsx)", fu
       expect(Number(values[0])).to.be.greaterThan(700);
     });
 
+    // Review: a finger whose pointerup never came left the slider deaf to the next one, a tap or a slide.
+    it(`a finger that left without a word does not keep the slider from the next one${how}`, async () => {
+      for (const lost of ["pointerup", "pointerup, its capture lost"]) {
+        await open(lands);
+        await page.evaluate<void>(`(() => {
+          window.mute = true;
+          for (const type of ["pointerup", "pointercancel"${lost === "pointerup" ? ', "lostpointercapture"' : ""}]) {
+            document.addEventListener(type, (e) => { if (window.mute) { e.stopImmediatePropagation(); } }, true);
+          }
+        })()`);
+        // Stuck as it began to be a slide, or before it was anything.
+        await touch("touchStart", [await point(1, 0.5)]);
+        await touch("touchEnd", []);
+        await frames(page);
+        await page.evaluate<void>("window.mute = false; window.sent = [];");
+        await swipe(await point(1, 0.5), { x: 60, y: 0 });
+        const { sent } = await state();
+        expect(sent.length, `${lost}: as it goes`).to.be.greaterThan(3);
+        expect(sent.at(-1)).to.be.greaterThan(10);
+        await swipe(await point(1, 0.8), { x: 5, y: -150 });
+        expect((await state()).sent, "and a scroll still sends nothing").to.deep.equal(sent);
+        await page.close();
+      }
+    });
+
     it(`a tap on the track puts it there${how}`, async () => {
       await open(lands);
       const at = await point(0, 0.75);

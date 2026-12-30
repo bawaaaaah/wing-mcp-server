@@ -19,6 +19,7 @@ export interface TouchSlide {
     onPointerDown: (event: PointerEvent) => void;
     onPointerMove: (event: PointerEvent) => void;
     onPointerUp: (event: PointerEvent) => void;
+    onLostPointerCapture: (event: PointerEvent) => void;
     onPointerCancel: (event: PointerEvent) => void;
     onKeyDown: (event: KeyboardEvent) => void;
   };
@@ -49,6 +50,15 @@ export function useTouchSlide(onChange: (value: number) => void): TouchSlide {
       }
     }, SETTLED_MS);
   };
+  const lifted = (event: PointerEvent): void => {
+    const at = mine(event);
+    if (at?.wants === "other") {
+      settle(at);
+    } else if (at) {
+      // A tap: what it set, or will (a browser that sets the value at the click that follows).
+      release(at.wants === "undecided" ? at.held : null);
+    }
+  };
   const mine = (event: PointerEvent): Finger | null => (finger.current?.id === event.pointerId ? finger.current : null);
 
   return {
@@ -64,7 +74,9 @@ export function useTouchSlide(onChange: (value: number) => void): TouchSlide {
       onPointerDown: (event) => {
         if (event.pointerType !== "touch") {
           finger.current = null;
-        } else if (finger.current === null || finger.current.wants === "other") {
+        } else if (event.isPrimary || finger.current === null || finger.current.wants === "other") {
+          // A primary touch is the only one down: the finger still held here left without a word (its pointerup
+          // lost to a dialog, a page put aside), and would keep the slider deaf to this one.
           finger.current = { id: event.pointerId, x: event.clientX, y: event.clientY, wants: "undecided", held: null };
         }
       },
@@ -83,15 +95,9 @@ export function useTouchSlide(onChange: (value: number) => void): TouchSlide {
           onChange(at.held);
         }
       },
-      onPointerUp: (event) => {
-        const at = mine(event);
-        if (at?.wants === "other") {
-          settle(at);
-        } else if (at) {
-          // A tap: what it set, or will (a browser that sets the value at the click that follows).
-          release(at.wants === "undecided" ? at.held : null);
-        }
-      },
+      onPointerUp: lifted,
+      // Follows every pointerup (nothing is left to do then); alone, it is all that says the finger has gone.
+      onLostPointerCapture: lifted,
       onPointerCancel: (event) => {
         const at = mine(event);
         if (at) {
