@@ -1,0 +1,510 @@
+// Show mode's bridge routing gate: what a change would do, live, to the devices on the bridge (moved to
+// another console, cut off, or no longer finding it), and its refusal on the whole-config route.
+
+import { normalizeMac, type ClientIdentity } from "../wing-bridge-identity.js";
+import { consoleAddress } from "../wing-console-address.js";
+import type { BridgeConsole, BridgeProfile, WingConfig } from "../wing-config.js";
+import { shownReasons, WingShowModeGateError } from "../wing-errors.js";
+import {
+  BRIDGE_LISTENERS,
+  DISCOVERY_PORT,
+  lastRoutingOf,
+  listenersRun,
+  NATIVE_PORT,
+  recordedConsoleA,
+  recordedParts,
+  recordedPort,
+  recordedSettings,
+  routingViewOfConfig,
+  unreadableRecord,
+  type BridgedPort,
+  type BridgeListener,
+  type BridgeRoutingView,
+  type ListenerSettings,
+} from "./bridge-record.js";
+import { consoleAAddress, type ConsoleAAddress } from "./console-a.js";
+import { bridgeChangeEffect, counted, onlyListenerSettings, other, textsOf, type GateReason } from "./gate-reason.js";
+
+function viewRoutesToB(view: BridgeRoutingView): boolean {
+  return view.defaultConsole === "B" || view.profiles.some((p) => p.console === "B");
+}
+
+function viewRoutesToA(view: BridgeRoutingView): boolean {
+  return view.defaultConsole === "A" || view.profiles.some((p) => p.console === "A");
+}
+
+/**
+ * `port` changed: in use after, at another port than the one it runs with before or, not in use
+ * before, last ran with (BridgeRoutingView.lastNativePort, lastDiscoveryPort). Not known before: not compared.
+ */
+function portMoved(before: BridgeRoutingView, after: BridgeRoutingView, port: BridgedPort): boolean {
+  const was = before[port.key] ?? before[port.lastKey];
+  return was !== undefined && after[port.key] !== undefined && was !== after[port.key];
+}
+
+/**
+ * "console A moved (10.0.0.1 native port 2222 -> 2300) while …", and when the port was not in use
+ * before (read from the record), that it is being turned back on: the advice then differs (see
+ * WingBridgeShowModeGateError).
+ */
+function portChange(before: BridgeRoutingView, after: BridgeRoutingView, port: BridgedPort, moved: { console: BridgeConsole; host: string; while: string }): GateReason {
+  const backOn = before[port.key] === undefined;
+  if (port === DISCOVERY_PORT) {
+    return discoveryPortChange(before.discoveryPort ?? before.lastDiscoveryPort, after.discoveryPort, backOn);
+  }
+  const change = `${port.port} port ${before[port.key] ?? before[port.lastKey]} -> ${after[port.key]}${backOn ? `: ${port.backOn}` : ""}`;
+  return { kind: "port", port: port.port, backOn, text: `console ${moved.console} moved (${moved.host} ${change}) while ${moved.while}` };
+}
+
+/** Console A stays where it is: only where the bridge asks who it is changes, and no device is cut off. */
+function discoveryPortChange(from: number | undefined, to: number | undefined, backOn: boolean): GateReason {
+  const text =
+    `console A's discovery port changed (${from} -> ${to})${backOn ? " since discovery last ran" : ""}: ` +
+    "tablets no longer find the bridge in their list unless the console answers there, but connected ones stay connected";
+  return { kind: "port", port: "discovery", backOn, text };
+}
+
+function matchKey(match: BridgeProfile["match"]): string {
+  return JSON.stringify([match.ip ?? "", match.mac ? (normalizeMac(match.mac) ?? match.mac) : "", (match.model ?? "").toLowerCase()]);
+}
+
+/**
+ * Console A's address changing under the bridge's listeners, where no device is routed to it and
+ * discovery does not say so already (see bridgeRoutingChangesNeedingConfirm, which asks it only then):
+ * each one's key holds that address, so it restarts and cuts its apps off, those on console B too (with
+ * no host left, the native bridge stops). Or a listener turned back on for another console A than it
+ * last ran for. A listener that ran while console A had no address served apps on console B only, if any:
+ * giving it its first one cuts those off while it runs, and nobody when it is turned back on. Null
+ * when neither.
+ */
+function consoleAUnderListeners(previous: WingConfig, next: WingConfig, routesToB: boolean, listens: (kind: BridgeListener) => boolean): GateReason | null {
+  const now = consoleAAddress(next);
+  const live: string[] = [];
+  const back: string[] = [];
+  let cutsOff = false;
+  let oscBackOn = false;
+  let was: ConsoleAAddress | undefined;
+  for (const listener of BRIDGE_LISTENERS) {
+    const running = previous.bridgeEnabled && listener.on(previous);
+    // Only its host cleared: still wanted, and stopped.
+    const wanted = running ? listener.on({ ...next, host: previous.host }) : listener.on(next);
+    const before = wanted ? recordedConsoleA(previous, listener) : undefined;
+    if (!before || (before.host === now.host && (listener.kind !== "osc" || before.oscPort === now.oscPort))) {
+      continue;
+    }
+    if (before.host === "" && !(running && routesToB)) {
+      continue;
+    }
+    // The running ones are told first: what they cut off is happening now.
+    if (running ? live.length === 0 : !was) {
+      was = before;
+    }
+    (running ? live : back).push(listener.what);
+    cutsOff ||= running && listens(listener.kind);
+    oscBackOn ||= !running && listener.kind === "osc";
+  }
+  if (!was) {
+    return null;
+  }
+  const change = was.host === now.host ? `${was.host || "none"}:${was.oscPort} -> ${now.host || "none"}:${now.oscPort}` : `${was.host || "none"} -> ${now.host || "none"}`;
+  return live.length > 0
+    ? { kind: "console-a-live", text: `console A moved (${change}) while the bridge runs with its address (${live.join(", ")})${cutsOff ? ": connected devices are cut off" : ""}` }
+    : {
+        kind: "console-a-back-on",
+        tab: oscBackOn && previous.bridgeOsc !== next.bridgeOsc ? "config" : undefined,
+         text: `console A moved (${change}) since the bridge last ran with its address (${back.join(", ")}, turned back on)`,
+      };
+}
+
+/** What a port or an interface changing does where nobody is connected: the listener is turned back on, or could not listen. */
+const NOBODY_ON_IT = "apps set to the old one no longer reach it";
+
+/**
+ * What each of the listeners' settings changing does, and how an empty one reads. `kinds`: the listeners
+ * it is a setting of. `nobodyOn`: what it does instead of `then` where nobody is connected (absent: the
+ * same). `configTab`: the setting it is, for one the Bridge tab shows without editing it.
+ */
+const LISTENER_SETTING_WORDS: readonly {
+  readonly kinds: readonly BridgeListener[];
+  readonly key: keyof ListenerSettings;
+  readonly what: string;
+  readonly then: string;
+  readonly nobodyOn?: string;
+  readonly empty: string;
+  readonly configTab?: "bridgeBindAddress" | "bridgeAdvertiseHost" | "bridgeSerialMode";
+}[] = [
+  { kinds: ["osc"], key: "port", what: "the OSC bridge's port", then: "its apps are cut off", nobodyOn: NOBODY_ON_IT, empty: "" },
+  { kinds: ["native"], key: "port", what: "the native bridge's port", then: "its tablets are cut off", nobodyOn: NOBODY_ON_IT, empty: "" },
+  {
+    kinds: ["osc", "native"],
+    key: "bindAddress",
+    what: "the bridge's interface",
+    then: "connected devices are cut off",
+    nobodyOn: NOBODY_ON_IT,
+    empty: "all",
+    configTab: "bridgeBindAddress",
+  },
+  { kinds: ["discovery"], key: "name", what: "the bridge's name", then: "tablets find it under another name", empty: "default" },
+  { kinds: ["discovery"], key: "advertiseHost", what: "the bridge's advertised address", then: "tablets find it at another address", empty: "automatic", configTab: "bridgeAdvertiseHost" },
+  { kinds: ["discovery"], key: "serialMode", what: "the bridge's serial number", then: "tablets find it with another one", empty: "", configTab: "bridgeSerialMode" },
+];
+
+/**
+ * The bridge's own settings that restart a listener running before and after (its port, its
+ * interface: its apps are cut off) or change what discovery tells tablets; or that a listener turned
+ * back on last ran without: off, changed, on again does what changing it live does. One turned back on
+ * without it being known what it last ran with is asked for as such, unless a setting that is known
+ * already is.
+ */
+function listenerSettingChanges(previous: WingConfig, next: WingConfig, listens: (kind: BridgeListener) => boolean): GateReason[] {
+  // The OSC bridge is turned on in the Config tab: the Bridge tab has no switch for it.
+  const oscSwitched = previous.bridgeOsc !== next.bridgeOsc;
+  const listeners = BRIDGE_LISTENERS.filter((listener) => listener.on(next)).map((listener) => ({
+    kind: listener.kind,
+    what: listener.what,
+    running: previous.bridgeEnabled && listener.on(previous),
+    was: recordedSettings(previous, listener),
+    now: listener.settings(next),
+  }));
+  const changes = LISTENER_SETTING_WORDS.flatMap(({ kinds, key, what, then, nobodyOn, empty, configTab }): GateReason[] => {
+    const changed = listeners.filter(({ kind, was, now }) => kinds.includes(kind) && was?.[key] !== undefined && was[key] !== now[key]);
+    // Two listeners with the same change are said once, and the running ones alone: what they cut off is
+    // happening now. Of those, the ones listening: nobody is on one that could not.
+    const live = changed.filter(({ running }) => running);
+    const listening = live.filter(({ kind }) => listens(kind));
+    const told = [listening, live, changed].find((some) => some.length > 0) ?? [];
+    const tab = (configTab !== undefined && previous[configTab] !== next[configTab]) || (oscSwitched && told.some(({ kind }) => kind === "osc")) ? "config" : undefined;
+    const said = told.map(
+      ({ running, was, now }) =>
+        `${what} changed (${was?.[key] || empty} -> ${now[key] || empty})${running ? "" : " since it last ran"}: ${listening.length > 0 ? then : (nobodyOn ?? then)}`,
+    );
+    return [...new Set(said)].map((text) => ({ kind: "listener", tab, text }));
+  });
+  const lacking = (kind: BridgeListener, was: ListenerSettings, now: ListenerSettings): boolean => {
+    const own = LISTENER_SETTING_WORDS.filter(({ kinds }) => kinds.includes(kind)).map(({ key }) => key);
+    return own.some((key) => was[key] === undefined) && own.every((key) => was[key] === undefined || was[key] === now[key]);
+  };
+  const unknown = listeners.filter(({ kind, was, now }) => was !== undefined && lacking(kind, was, now));
+  return unknown.length > 0
+    ? [
+        ...changes,
+        {
+          kind: "listener",
+          tab: oscSwitched && unknown.some(({ kind }) => kind === "osc") ? "config" : undefined,
+          text: `${unknownSettings(unknown)}: apps set to other ones may no longer reach the bridge`,
+        },
+      ]
+    : changes;
+}
+
+/**
+ * "the OSC bridge and discovery are turned on, and the saved config does not say what settings they last
+ * ran with": true of a record that never kept them (an older server's) as of one that cannot be read.
+ */
+function unknownSettings(listeners: readonly { readonly kind: BridgeListener; readonly what: string }[]): string {
+  const names = listeners.map(({ kind, what }) => (kind === "discovery" ? what : `the ${what}`));
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join("");
+  const [are, they] = names.length > 1 ? ["are", "they"] : ["is", "it"];
+  return `${list} ${are} turned on, and the saved config does not say what settings ${they} last ran with`;
+}
+
+/** The devices connected to the bridge now, by the listener that serves them. */
+export interface ConnectedDevices {
+  /** OSC apps heard lately (the OSC bridge forgets a silent one). */
+  readonly osc: number;
+  readonly native: number;
+}
+
+/**
+ * What a change turns off of the bridge while devices are connected to it: they are cut off. The whole
+ * bridge is one part, said once. Discovery cuts nobody off, but the tablets connected through what it announces do not find it
+ * again. Nobody connected: nothing to say. The native bridge turned off takes discovery with it, said once.
+ */
+export function turnedOffUnderDevices(previous: WingConfig, next: WingConfig, connected: () => ConnectedDevices): GateReason[] {
+  if (!previous.bridgeEnabled) {
+    return [];
+  }
+  if (!next.bridgeEnabled) {
+    const now = connected();
+    const devices = [...(now.osc > 0 ? [counted(now.osc, "OSC app")] : []), ...(now.native > 0 ? [counted(now.native, "tablet")] : [])];
+    return devices.length > 0 ? [{ kind: "part-off", part: "bridge", devices: now.osc + now.native, text: `the bridge will be turned off: ${devices.join(" and ")} will be disconnected` }] : [];
+  }
+  // The setting itself: stopped by console A's host being cleared, it is that move that is asked about.
+  const off = (kind: BridgeListener): boolean => {
+    const listener = BRIDGE_LISTENERS.find((each) => each.kind === kind);
+    return listener !== undefined && listener.on(previous) && !listener.on({ ...next, host: previous.host });
+  };
+  const parts = BRIDGE_LISTENERS.map(({ kind }) => kind).filter(off);
+  if (parts.length === 0) {
+    return [];
+  }
+  const { osc, native } = connected();
+  const reasons: GateReason[] = [];
+  if (parts.includes("osc") && osc > 0) {
+    reasons.push({ kind: "part-off", part: "osc", devices: osc, tab: "config", text: `the OSC bridge will be turned off: ${counted(osc, "OSC app")} will be disconnected` });
+  }
+  if (parts.includes("native") && native > 0) {
+    reasons.push({ kind: "part-off", part: "native", devices: native, text: `native apps will no longer be served: ${counted(native, "tablet")} will be disconnected` });
+  } else if (parts.includes("discovery") && native > 0) {
+    reasons.push({
+      kind: "part-off",
+      part: "discovery",
+      devices: native,
+      text: `the bridge will no longer appear in the apps' list: ${counted(native, "tablet")} will not find it there again after a disconnection`,
+    });
+  }
+  return reasons;
+}
+
+export interface BridgeRoutingGateOptions {
+  /**
+   * How devices were routed when the bridge was last on: turning it back on is compared with that
+   * (a routing change saved while it was off moves the devices that were on it). Null: it has not
+   * run in this process.
+   */
+  lastActive?: BridgeRoutingView | null;
+  /** The connected clients whose console differs between two routings ("10.0.0.21 (SM-X700): A -> B"). */
+  movedClients?: (before: BridgeRoutingView, after: BridgeRoutingView) => string[];
+  /** How many devices are connected now. Absent: none. */
+  connected?: () => ConnectedDevices;
+  /** Who they are, one entry a connection, as far as is known (a MAC not looked up yet: null). Absent: nobody. */
+  identities?: () => readonly ClientIdentity[];
+  /** The listeners that are on and could not listen: nobody is connected to them. Absent: none. */
+  notListening?: () => readonly BridgeListener[];
+}
+
+/**
+ * What going from `previous` to `next` would move to another console, live, while the bridge is on:
+ * - with a device routed to console B before or after, any change to what decides routing — the
+ *   default console, a profile's console, criteria (IP, MAC, model) or place in the list, a profile
+ *   added or removed (a more specific one takes devices from another);
+ * - console A's address (host, or OSC port when both views know it) while devices are routed to it,
+ *   console B's while devices are routed to it, and the native port both serve tablets at while the
+ *   native bridge is on before and after;
+ * - console A's host or discovery port while the bridge answers discovery before and after, wherever
+ *   the devices are routed (it answers as console A for all of them);
+ * - whatever else is in a running listener's key (wing-bridge-listeners.ts): console A's address even
+ *   with every device on console B, the bridge's own ports, interface and announcement: the listener
+ *   restarts, and its apps are cut off (one with a listen error too, though nobody is on it: apps retry
+ *   the address it had);
+ * - a listener turned back on for another console A, or with other settings, than it last ran for
+ *   (lastConsoleA, lastListeners), or without those settings being known;
+ * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`);
+ * - the bridge, or a part of it, turned off while devices are connected to it (`connected`).
+ * A console moving, or the devices' routing changing, asks nothing while no listener is on, before (the
+ * bridge running with OSC and native both off) or after (turned on so): nobody is on it, and the part
+ * turned back on later asks, compared with what the last one ran with (lastConsoleA, lastRouting).
+ * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
+ * bridge off with nobody connected is never gated, and with every device on console A before and after, profile edits move
+ * nobody to another console. In show mode each needs `confirm: true`.
+ */
+export function bridgeRoutingChangesNeedingConfirm(
+  previous: WingConfig | null | undefined,
+  next: WingConfig,
+  gate: BridgeRoutingGateOptions | (() => BridgeRoutingGateOptions) = {},
+): GateReason[] {
+  if (!previous || !(next.bridgeEnabled || previous.bridgeEnabled)) {
+    return [];
+  }
+  // Read from the running bridge only when it matters (a check that refuses nothing touches nothing).
+  const opts = typeof gate === "function" ? gate() : gate;
+  const connected = (): ConnectedDevices => opts.connected?.() ?? { osc: 0, native: 0 };
+  if (!next.bridgeEnabled) {
+    return turnedOffUnderDevices(previous, next, connected);
+  }
+  const ran = previous.bridgeEnabled ? routingViewOfConfig(previous) : (opts.lastActive ?? null);
+  if (!ran) {
+    return unreadableRecord(previous) ? [{ kind: "bridge-on", text: "bridge turned on, and the routing it last ran with cannot be read from the saved config" }] : [];
+  }
+  // The native and discovery ports the native bridge last ran with, when it is off now (kept in the config's record).
+  const turnedOn = !previous.bridgeEnabled;
+  const lastRouting = listenersRun(previous) ? undefined : recordedParts(previous).lastRouting;
+  const before: BridgeRoutingView = {
+    ...ran,
+    ...lastRouting,
+    lastNativePort: ran.nativePort ?? recordedPort(previous, NATIVE_PORT),
+    lastDiscoveryPort: ran.discoveryPort ?? recordedPort(previous, DISCOVERY_PORT),
+  };
+  const after = routingViewOfConfig(next);
+  const reasons: GateReason[] = [];
+  // The first listener back on, the bridge itself on all along: compared with the routing the last one ran with.
+  const listenerBackOn = !turnedOn && !listenersRun(previous) && listenersRun(next);
+  // Whether devices are, or come back, on the bridge: with no listener, one that never ran, nobody goes anywhere.
+  const devicesRouted = turnedOn ? listenersRun(next) : listenersRun(previous) || (listenerBackOn && lastRoutingOf(previous) !== undefined);
+  if (devicesRouted && (viewRoutesToB(before) || viewRoutesToB(after))) {
+    if (before.defaultConsole !== after.defaultConsole) {
+      reasons.push(other(`default console ${before.defaultConsole} -> ${after.defaultConsole}`));
+    }
+    const was = new Map(before.profiles.map((p) => [p.id, p]));
+    const now = new Map(after.profiles.map((p) => [p.id, p]));
+    for (const profile of after.profiles) {
+      const old = was.get(profile.id);
+      if (!old) {
+        reasons.push(other(`new profile "${profile.name}" on console ${profile.console}`));
+        continue;
+      }
+      if (old.console !== profile.console) {
+        reasons.push(other(`profile "${profile.name}" console ${old.console} -> ${profile.console}`));
+      }
+      if (matchKey(old.match) !== matchKey(profile.match)) {
+        reasons.push(other(`profile "${profile.name}" now matches other devices (console ${profile.console})`));
+      }
+    }
+    for (const profile of before.profiles) {
+      if (!now.has(profile.id)) {
+        reasons.push(other(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`));
+      }
+    }
+    const order = (v: BridgeRoutingView) => v.profiles.filter((p) => was.has(p.id) && now.has(p.id)).map((p) => p.id).join("\u0000");
+    if (order(before) !== order(after)) {
+      reasons.push(other("profiles reordered: a tie between equally specific profiles may now go the other way"));
+    }
+  }
+  const reroutedReasons = reasons.length;
+  // Turned on: by the listeners it comes back with; running: by those it had. Its host cleared alone does not count as one off.
+  const served = turnedOn ? { ...next, host: before.host } : previous;
+  const listenersOn = BRIDGE_LISTENERS.some((listener) => listener.on(served));
+  const routedToA = listenersOn && viewRoutesToA(before) && viewRoutesToA(after);
+  const reasonsBeforeA = reasons.length;
+  if (before.host && before.host !== after.host) {
+    const aMoved = `console A moved (${before.host} -> ${after.host || "none"})`;
+    if (routedToA) {
+      reasons.push({ kind: "console-a", text: `${aMoved} while devices are routed to it` });
+    } else if (before.discoveryPort !== undefined && DISCOVERY_PORT.inUse(turnedOn ? next : { ...next, host: before.host }) !== undefined) {
+      // Every device on console B: the bridge still answers discovery as console A, now another one. Its host
+      // cleared while it runs stops it; cleared while it was off, nothing answers before or after.
+      reasons.push({ kind: "discovery-host", text: `${aMoved} while tablets find the bridge through it` });
+    }
+  } else if (before.host) {
+    const host = before.host;
+    // A port missing on either side (a record saved by an older server) is not compared.
+    if (routedToA && before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
+      reasons.push({ kind: "console-a", text: `console A moved (${host}:${before.oscPort} -> ${host}:${after.oscPort}) while devices are routed to it` });
+    }
+    if (routedToA && portMoved(before, after, NATIVE_PORT)) {
+      reasons.push(portChange(before, after, NATIVE_PORT, { console: "A", host, while: "devices are routed to it" }));
+    }
+    if (portMoved(before, after, DISCOVERY_PORT)) {
+      reasons.push(portChange(before, after, DISCOVERY_PORT, { console: "A", host, while: "tablets find the bridge through it" }));
+    }
+  }
+  const notListening = opts.notListening?.() ?? [];
+  const listens = (kind: BridgeListener): boolean => !notListening.includes(kind);
+  // Not said already: a host moved is one move, whatever it does.
+  if (!reasons.slice(reasonsBeforeA).some((reason) => reason.kind !== "port")) {
+    const underListeners = consoleAUnderListeners(previous, next, viewRoutesToB(before), listens);
+    if (underListeners) {
+      reasons.push(underListeners);
+    }
+  }
+  const consoleAMoved = reasons.slice(reasonsBeforeA).some((reason) => reason.kind !== "port");
+  reasons.push(...listenerSettingChanges(previous, next, listens));
+  reasons.push(...turnedOffUnderDevices(previous, next, connected));
+  const peer = (v: BridgeRoutingView) => consoleAddress(v.peerHost, v.peerOscPort);
+  // No host for B before: the devices already routed to B were turned away (fail closed), and setting
+  // one lets them reach B, which is what routing them there asked for (confirmed then, in show mode).
+  // Nobody is moved off a console they were on, so it asks for nothing here.
+  const peerMoved = devicesRouted && viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && peer(before) !== peer(after);
+  if (peerMoved) {
+    reasons.push(other(`console B moved (${before.peerHost} -> ${after.peerHost || "none"}) while devices are routed to it`));
+  } else if (viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "" && portMoved(before, after, NATIVE_PORT)) {
+    reasons.push(portChange(before, after, NATIVE_PORT, { console: "B", host: before.peerHost, while: "devices are routed to it" }));
+  }
+  // The port is in a listener's key all the same when no device reaches a console through it (every one
+  // on console B, which has no address yet): the listener restarts, or is back at another port.
+  for (const port of [NATIVE_PORT, DISCOVERY_PORT]) {
+    const said = consoleAMoved || (port === NATIVE_PORT && viewRoutesToB(after) && viewRoutesToB(before) && before.peerHost !== "");
+    if (!said && portMoved(before, after, port) && !reasons.some((reason) => reason.kind === "port" && reason.port === port.port)) {
+      reasons.push(portChange(before, after, port, { console: "A", host: before.host || after.host, while: `the bridge runs with it (${port.what})` }));
+    }
+  }
+  if (reasons.length === 0) {
+    return [];
+  }
+  // Only its own settings changed since: no device is routed elsewhere, and their words say it all.
+  if (turnedOn && !onlyListenerSettings(reasons)) {
+    reasons.unshift({ kind: "bridge-on", text: "bridge turned on with a routing other than the one it last ran with" });
+  } else if (listenerBackOn && (reroutedReasons > 0 || peerMoved)) {
+    const oscOnly = previous.bridgeOsc !== next.bridgeOsc && previous.bridgeNative === next.bridgeNative;
+    reasons.unshift({ kind: "bridge-on", tab: oscOnly ? "config" : undefined, text: "a part of the bridge turned back on with a routing other than the one it last ran with" });
+  }
+  const moved = opts.movedClients?.(before, after) ?? [];
+  if (moved.length > 0) {
+    reasons.push(other(`connected now and moving: ${moved.join(", ")}`));
+  }
+  return reasons;
+}
+
+/**
+ * The whole-config route (PUT) refusing, in show mode, a change that moves bridged devices to
+ * another console: that route has no `confirm`; the bridge routes and tools do.
+ */
+export class WingBridgeShowModeGateError extends WingShowModeGateError {
+  constructor(reasons: readonly GateReason[]) {
+    const texts = textsOf(reasons);
+    super(`Show mode is on and ${WingBridgeShowModeGateError.advice(reasons, shownReasons(texts))}`, texts);
+  }
+
+  static readonly THROUGH_BRIDGE = WingBridgeShowModeGateError.through([]);
+
+  /** Where the change can be confirmed: the tabs that edit what it changes (GateReason.tab), or the tools, which edit it all. */
+  private static through(reasons: readonly GateReason[], verb = "Change it"): string {
+    const onConfigTab = reasons.filter((reason) => reason.tab === "config").length;
+    const where = onConfigTab === 0 ? "the Bridge tab" : onConfigTab === reasons.length ? "the Config tab" : "the Bridge and Config tabs";
+    return `${verb} through ${where} or the wing_bridge_* tools with confirm: true, not ${onConfigTab === 0 ? "the plugin config" : "a PUT of the whole plugin config"}.`;
+  }
+
+  /** What is changing, and how to make the change. */
+  private static advice(reasons: readonly GateReason[], shown: string): string {
+    const has = (kind: GateReason["kind"]): boolean => reasons.some((reason) => reason.kind === kind);
+    const generic =
+      `this config change moves bridged devices to another console (${shown}). ` + WingBridgeShowModeGateError.through(reasons);
+    // Turning the bridge on is what is refused then: the Bridge tab confirms it, as any other.
+    if (has("bridge-on")) {
+      return generic;
+    }
+    // The bridge routes and tools cannot change console A's address: pointing there would be a dead end.
+    if (has("console-a")) {
+      return `console A's address is changing while bridged devices are routed to it (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`;
+    }
+    if (has("console-a-live")) {
+      return `console A's address is changing while the bridge runs with it (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`;
+    }
+    if (has("discovery-host")) {
+      return `console A's address is changing while the bridge answers discovery in its name (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`;
+    }
+    if (has("console-a-back-on")) {
+      return (
+        `a part of the bridge is being turned back on for another console A than it last ran for (${shown}). ` +
+        WingBridgeShowModeGateError.through(reasons, "Turn it on")
+      );
+    }
+    if (onlyListenerSettings(reasons)) {
+      return (
+        `this config change restarts what bridged devices are connected to, or changes how they find it (${shown}). ` + WingBridgeShowModeGateError.through(reasons)
+      );
+    }
+    if (reasons.every((reason) => reason.kind === "listener" || reason.kind === "part-off")) {
+      return `this config change ${bridgeChangeEffect(reasons)} (${shown}). ${WingBridgeShowModeGateError.through(reasons)}`;
+    }
+    const ports = reasons.filter((reason) => reason.kind === "port");
+    if (ports.length === 0) {
+      return generic;
+    }
+    // The native port named when it is among the ports moved, else the discovery port.
+    const native = ports.some((reason) => reason.port === "native");
+    // Back on at another port: turning the bridge off and on would be refused again (another routing
+    // than it last ran with), so the way is the Bridge tab's confirm.
+    if (ports.every((reason) => reason.backOn)) {
+      return (
+        `${native ? "the native bridge" : "the bridge's discovery"} is being turned back on at another port than the one bridged tablets last used (${shown}). ` +
+        WingBridgeShowModeGateError.through(reasons, "Turn it on")
+      );
+    }
+    // Nor the consoles' native port (meterTcpPort) or discovery port: the same dead end.
+    return (
+      `${native ? "the consoles' native port is changing while bridged tablets are routed to them" : "console A's discovery port is changing while the bridge answers discovery with it"} (${shown}). ` +
+      "Turn show mode off or the bridge off to change it, then turn it back on."
+    );
+  }
+}
