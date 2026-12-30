@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type JSX } from "react";
+import { flushSync } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   boxMapEdits,
@@ -219,14 +220,32 @@ function tidyRow(models: ModelInfo[], r: BoxRow, clampOnly = false): BoxRow {
   return { ...r, first, last: first + length - 1 };
 }
 
+/**
+ * Told whether a field holds something typed that leaving it will apply: the boxes are edited from then
+ * on, not once it is left (Save boxes would otherwise take two taps, the first only leaving the field).
+ */
+const TypingContext = createContext<(typing: boolean) => void>(() => undefined);
+
+function useTyping(typing: boolean): void {
+  const tell = useContext(TypingContext);
+  useLayoutEffect(() => {
+    if (!typing) {
+      return;
+    }
+    tell(true);
+    return () => tell(false);
+  }, [typing, tell]);
+}
+
 /** A number field that keeps what is being typed and applies it on blur or Enter (no re-snapping on each digit). */
 function NumInput(props: { value: number; onCommit: (n: number) => void; min?: number; max?: number; disabled?: boolean; title?: string; label: string }): JSX.Element {
   const [draft, setDraft] = useState<string | null>(null);
+  const typed = draft !== null && draft.trim() !== "" && Number.isInteger(Number(draft)) && Number(draft) !== props.value ? Number(draft) : null;
+  useTyping(typed !== null);
   const commit = (): void => {
     if (draft !== null) {
-      const n = Number(draft);
-      if (draft.trim() !== "" && Number.isInteger(n) && n !== props.value) {
-        props.onCommit(n);
+      if (typed !== null) {
+        props.onCommit(typed);
       }
       setDraft(null);
     }
@@ -258,6 +277,7 @@ function NumInput(props: { value: number; onCommit: (n: number) => void; min?: n
 /** A text field that applies what was typed on blur or Enter (so a rename is one change, not one per letter). */
 function DraftText(props: { value: string; onCommit: (v: string) => void; onDraft?: (text: string | null) => void; label: string; invalid?: boolean; placeholder?: string; focusKey?: string; describedBy?: string }): JSX.Element {
   const [draft, setDraftState] = useState<string | null>(null);
+  useTyping(draft !== null && draft !== props.value);
   // What is typed is told as it is typed (onDraft), for the checks that read it before it is committed.
   const setDraft = (text: string | null): void => {
     setDraftState(text);
@@ -358,6 +378,7 @@ export function WingPatchTab(): JSX.Element {
   // A first port moved where the box's channels could not fit: what was done instead, under its row.
   // The name being typed in a box's field (committed when the field is left): what the name checks read.
   const [typingName, setTypingName] = useState<{ id: number; text: string } | null>(null);
+  const [typing, setTyping] = useState(false);
   const [portNote, setPortNote] = useState<{ id: number; text: string } | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
@@ -369,6 +390,7 @@ export function WingPatchTab(): JSX.Element {
   // The rows of the last render: what a click reads once a dialog it opened is answered. (A preset's
   // `expect` is read before the dialog instead: what the operator saw when answering.)
   const latest = useRef<{ rows: BoxRow[] | null }>({ rows: atMount.rows });
+  const saveNow = useRef<() => void>(() => undefined);
   // The console's own ports page: on the sheet unless switched off (remembered in this browser).
   const [consolePage, setConsolePage] = useState<boolean>(() => {
     try {
@@ -862,15 +884,25 @@ export function WingPatchTab(): JSX.Element {
   };
   // What changed elsewhere, box by box, with what the rows have: "Use the new values" is an informed choice.
   const mapChanges = mapConflict ? boxMapChanges(source?.base, saved, current) : { lines: [], more: 0 };
+  /** The boxes differ from the saved map, or will once the field being typed in is left. */
+  const edited = dirty || typing;
   const saveBlockedBy = invalid
     ? `Fix the ${problems.length === 1 ? "problem" : `${problems.length} problems`} shown on the boxes and below first.`
-    : !dirty
+    : !edited
       ? "No changes to save."
       : mapConflict
         ? "The box map was changed elsewhere: choose which to keep below first."
         : checkingSignIn
           ? SIGN_IN_CHECKING
           : undefined;
+
+  // The Save of the last render: a field applied by the click itself may have settled there is nothing
+  // to save (the name typed back), or a problem to fix first.
+  saveNow.current = () => {
+    if (!saveBlockedBy) {
+      saveAll();
+    }
+  };
 
   /** What the box takes on the console, as the summary at the start of its row says it. */
   const rangeText = (r: BoxRow): string => {
@@ -1036,7 +1068,7 @@ export function WingPatchTab(): JSX.Element {
   }
 
   return (
-    <>
+    <TypingContext.Provider value={setTyping}>
       <section className="card">
         <h3>Patch sheet (PDF)</h3>
         <p className="card-hint patch-lead">
@@ -1071,7 +1103,7 @@ export function WingPatchTab(): JSX.Element {
             <span>Console ports page</span>
           </label>
           <button type="button" className="button--primary patch-toolbar__end" data-focus="generate" data-pending={busy || undefined} onClick={() => void generate()} disabled={busy}>
-            {busy ? "Generating..." : dirty ? "Generate PDF (saved boxes)" : "Generate PDF"}
+            {busy ? "Generating..." : edited ? "Generate PDF (saved boxes)" : "Generate PDF"}
           </button>
         </div>
         {error && (
@@ -1084,7 +1116,7 @@ export function WingPatchTab(): JSX.Element {
       <section className="card" aria-labelledby="patch-boxes-title">
         <div className="mixer-processing-card__header">
           <h3 id="patch-boxes-title">Stage boxes</h3>
-          {dirty ? (
+          {edited ? (
             <span className="status-pill status-pill--warn" role="status">
               <span className="status-pill__dot" />
               Unsaved changes
@@ -1134,18 +1166,24 @@ export function WingPatchTab(): JSX.Element {
               className="button--primary patch-actions__save"
               data-focus="save-boxes"
               data-pending={saveBoxes.isPending || undefined}
-              disabled={invalid || savePreset.isPending || !dirty || mapConflict}
+              disabled={invalid || savePreset.isPending || !edited || mapConflict}
               aria-disabled={saveBoxes.isPending || checkingSignIn || undefined}
               onClick={() => {
-                if (!saveBoxes.isPending && !checkingSignIn) {
-                  saveAll();
+                if (saveBoxes.isPending || checkingSignIn) {
+                  return;
                 }
+                // Safari leaves the focus in the field when a button is tapped: what is typed there is
+                // applied first, and the save made of the rows with it.
+                if (typing) {
+                  flushSync(() => (document.activeElement as HTMLElement | null)?.blur());
+                }
+                saveNow.current();
               }}
               aria-describedby={saveBlockedBy ? "patch-save-why" : undefined}
             >
               {saveBoxes.isPending ? "Saving…" : "Save boxes"}
             </button>
-            {dirty && (
+            {edited && (
               <button type="button" onClick={() => void discard()} disabled={saveBoxes.isPending}>
                 Discard changes
               </button>
@@ -1478,6 +1516,6 @@ export function WingPatchTab(): JSX.Element {
           ) : null}
         </ul>
       </section>
-    </>
+    </TypingContext.Provider>
   );
 }
