@@ -598,6 +598,10 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
     setCorrected(new Set(correctedNow));
     setEditedSince(correctedNow.length > 0);
     refusedForm.current = refusedNow;
+    // A host saved as it was in force already, typed with a space: no new config comes to mount the form on.
+    if (status.state === "saved" && configFormOutOfStep(formShows.current ?? mounted.value, current, configDraftStore.get(), fields)) {
+      setDraftAndRemount(configDraftStore.get());
+    }
     if (seen && status.state === "error") {
       focusNext.current = status.conflict && configConflicts(draft, current).length > 0 ? "note" : "error";
     }

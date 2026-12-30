@@ -99,6 +99,35 @@ describe("Config tab, mounted: a Save refused (422)", function () {
 
   // Final UI review at 4345fe8: while the save reconnected to the console (~3 s), the bar said
   // "Unsaved · 1 setting edited" under a "Reconnecting to the console…" button.
+  // Review: "Saved." under a host still shown with the space the server had dropped.
+  for (const [what, typed, saved] of [["as it was in force", " 10.0.0.1 ", "10.0.0.1"], ["another", "10.0.0.9 ", "10.0.0.9"]] as const) {
+    it(`a host typed with a space (${what}): once saved, the field shows it as saved`, async () => {
+      const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
+      const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+      const Page = (): unknown => React.createElement(WingConfigTab, { held: useConfigEdits() });
+      let config = { host: "10.0.0.1", meterUdpPort: 14135 };
+      page = await mountPage(Page, {}, {
+        seed: [[["plugin-config", "wing"], { config, schema }]],
+        answer: (path, init) => {
+          if (init.method === "PATCH") {
+            config = { ...config, host: saved };
+            return { config };
+          }
+          return path.endsWith("/plugins/wing/config") ? { config, schema } : undefined;
+        },
+      });
+      const p = page;
+      await p.type(input(p, "host"), typed);
+      await p.act(async () => {
+        const form = p.container.querySelector("form") as FakeElement;
+        form.dispatchEvent(fakeEvent("submit", form));
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      expect(p.container.textContent).to.include("Saved.");
+      expect(input(p, "host").value).to.equal(saved);
+    });
+  }
+
   it("while a Save is on its way the bar says so, not 'Unsaved'; only what is typed since counts as edited", async () => {
     const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
     const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
