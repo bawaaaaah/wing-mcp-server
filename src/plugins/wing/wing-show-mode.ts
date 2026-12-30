@@ -198,6 +198,9 @@ export const CONFIRMED_ASKS = z.array(z.object({ ask: z.string(), devices: z.num
  */
 export const HOW_SHAPE = { dryRun: z.boolean().optional(), confirmedDevices: z.number().int().min(0).optional(), confirmedAsks: CONFIRMED_ASKS };
 
+/** The keys of a body that say how to make the change, not what to change: HOW_SHAPE's, and the yes itself. */
+export const HOW_KEYS: ReadonlySet<string> = new Set(["confirm", ...Object.keys(HOW_SHAPE)]);
+
 /** A change as a confirmable path makes it: a patch over the config in force. */
 export interface ConfigPatchChange {
   /** The config in force (ctx.getConfig()). */

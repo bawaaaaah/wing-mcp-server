@@ -31,7 +31,8 @@ import { listSyncedStrips } from "../wing-sync.js";
 import { describeSyncIssues, putSyncConfig, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE } from "../wing-sync-ops.js";
 import { respond, sendRouteError } from "./shared.js";
 
-const SyncNowBody = z.object(SYNC_NOW_SHAPE);
+/** Strict: a misspelled `dryRun` would be a real run. */
+const SyncNowBody = z.strictObject(SYNC_NOW_SHAPE);
 
 /**
  * What a run rewrites, for show mode's question: of the strips asked for, those not synced (or not in

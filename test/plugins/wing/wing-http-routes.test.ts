@@ -510,6 +510,7 @@ describe("WING REST routes", () => {
         }
       }
       expect(await send("DELETE", "/bridge/profiles/mon?dryRun=true"), "not taken there").to.equal(400);
+      expect(await send("DELETE", "/bridge/profiles/mon", { dryRun: true }), "nor in a body").to.equal(400);
       // A boolean is: the list and the safe strips looked at as one profile is.
       for (const [method, route, change] of [["PUT", "/bridge/profiles", { profiles: [] }], ["PUT", "/bridge/profiles", { mode: "remove", ids: ["mon"] }], ["PUT", "/bridge/safes", { ch: [1] }]] as const) {
         const res = await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...change, dryRun: true }) });
@@ -517,6 +518,42 @@ describe("WING REST routes", () => {
         expect((await res.json()) as object).to.have.property("asks");
       }
       expect(currentConfig(), "never saved").to.equal(before);
+    });
+
+    // Review: in the query, or misspelled, it was not read at all, and the change was saved.
+    it("a dryRun in the query, or misspelled, is refused (400), nothing saved, on every route", async () => {
+      patchConfig({ showMode: false, bridgeEnabled: true, sync: SYNC, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });
+      const before = currentConfig();
+      const routes = [
+        ["POST", "/bridge/profiles", { ...mon, console: "B" }],
+        ["PUT", "/bridge/profiles", { profiles: [] }],
+        ["DELETE", "/bridge/profiles/mon", {}],
+        ["PUT", "/bridge/safes", { ch: [1] }],
+        ["POST", "/bridge/safes", { ch: [1] }],
+        ["POST", "/bridge", { name: "FOH" }],
+        ["PUT", "/sync/config", { ...SYNC, peerHost: "10.0.0.3" }],
+        ["PUT", "/sync/config", { ...SYNC, enabled: false, confirm: true }],
+        ["POST", "/sync/now", {}],
+        ["POST", "/set", { path: "/ch/1/fdr", value: 0 }],
+      ] as const;
+      const send = async (method: string, route: string, body: unknown) => {
+        const res = await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        return { status: res.status, error: ((await res.json()) as { error?: string }).error };
+      };
+      for (const [method, route, body] of routes) {
+        for (const query of ["?dryRun=true", "?dryRun=1", "?dryRun", "?dryrun=true"]) {
+          expect(await send(method, route + query, body), `${method} ${route}${query}`).to.deep.include({ status: 400 });
+        }
+        if (route !== "/set") {
+          const misspelled = await send(method, route, { ...body, dryrun: true });
+          expect(misspelled.status, `${method} ${route} dryrun`).to.equal(400);
+          expect(misspelled.error).to.match(/dryrun|DELETE takes confirm alone/);
+        }
+      }
+      expect(currentConfig(), "never saved").to.equal(before);
+      // Never in an OFF's way: a setting this server does not know, from another version's page.
+      expect((await put({ ...SYNC, enabled: false, later: 1, confirm: true })).body.config).to.deep.include({ enabled: false });
+      expect((await fetch(`${base}/bridge?dryRun=true`)).status, "a read changes nothing").to.equal(200);
     });
 
     // Review: the yes to a dry run's question confirmed whatever the change did by the time it was sent.

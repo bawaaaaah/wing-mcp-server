@@ -13,6 +13,7 @@
 // is logged). Every route's catch goes through shared.ts's sendRouteError, which applies them.
 
 import type { Router } from "express";
+import { refuseQueryDryRun } from "../../../core/dry-run.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { registerAutoEqRoutes } from "./auto-eq.js";
 import { registerAutomationRoutes } from "./automation.js";
@@ -30,6 +31,7 @@ import { registerSyncRoutes } from "./sync.js";
 import { registerWritesRoutes } from "./writes.js";
 
 export function registerWingHttpRoutes(router: Router, ctx: WingPluginContext): void {
+  router.use(refuseQueryDryRun);
   registerOverviewRoutes(router, ctx);
   registerMediaRoutes(router, ctx);
   registerMixerRoutes(router, ctx);

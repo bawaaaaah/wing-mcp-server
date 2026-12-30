@@ -219,6 +219,22 @@ describe("PATCH /api/plugins/:id/config", () => {
     expect(leaf.received).to.deep.equal([[{ path: ["boxPresets", "constructor"], value: 1 }]]);
   });
 
+  // Neither route takes a dry run: one asked for in the query was ignored, and the change saved.
+  it("refuses a dryRun in the query (400), PATCH or PUT, without asking the plugin", async () => {
+    const before = leaf.config;
+    for (const [method, body] of [["PATCH", { edits: [{ path: ["greeting"], value: "x" }] }], ["PUT", { greeting: "x" }]] as const) {
+      const res = await fetch(`http://127.0.0.1:${port}/api/plugins/leaf/config?dryRun=1`, {
+        method,
+        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status, method).to.equal(400);
+      expect(((await res.json()) as { error: string }).error).to.match(/^dryRun: /);
+    }
+    expect(leaf.received).to.deep.equal([]);
+    expect(leaf.config).to.equal(before);
+  });
+
   it("answers the plugin's 413 as it is", async () => {
     const res = await patch("leaf", { edits: [{ path: ["huge"], value: 1 }] });
     expect(res.status).to.equal(413);

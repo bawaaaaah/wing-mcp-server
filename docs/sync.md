@@ -198,7 +198,7 @@ While show mode is on, `wing_sync_configure`, `wing_sync_strip_set` and `PUT ...
 Narrowing (removing strips or scopes, turning sync off) needs none. The route
 answers `403 { error, reasons: string[] }` without it; `confirm` is sent in the config body itself
 (`{ ...syncConfig, confirm: true }`) and is never stored. `dryRun: true` in that body (a boolean: any
-other value is a `400`, nothing saved) saves nothing and turns nothing off. The change is read as sent
+other value, a misspelled key or `?dryRun=` in the query is a `400`, nothing saved) saves nothing and turns nothing off. The change is read as sent
 without `confirm`, one beside it or not: what a save would refuse then is refused alike (the whole settings
 turning sync off with other changes included, which `confirm: true` would make the OFF), and any other
 answers the settings in force as `config`, with `asks: { showMode, reasons, devices?, moving?, told }`, what the `403` would list (the bridge's

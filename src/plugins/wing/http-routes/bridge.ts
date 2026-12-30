@@ -3,6 +3,7 @@
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
 import express, { type Request, type Response, type Router } from "express";
+import { z } from "zod";
 import {
   BRIDGE_CONFIGURE_SHAPE,
   BRIDGE_PROFILES_SHAPE,
@@ -16,8 +17,8 @@ import {
 import { BridgeProfileSchema } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { formatZodIssues } from "../wing-errors.js";
-import { CONFIRMED_ASKS, HOW_SHAPE } from "../wing-show-mode.js";
-import { parseBodyOr400, respond } from "./shared.js";
+import { CONFIRMED_ASKS, HOW_KEYS, HOW_SHAPE } from "../wing-show-mode.js";
+import { parseStrictBodyOr400, respond } from "./shared.js";
 
 /** `confirm` for show mode: in the body (`confirm: true`) or the query (`?confirm=1`). */
 function confirmed(req: Request): boolean {
@@ -31,7 +32,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   });
 
   router.post("/bridge", express.json(), async (req: Request, res: Response) => {
-    const body = parseBodyOr400({ ...BRIDGE_CONFIGURE_SHAPE, confirmedAsks: CONFIRMED_ASKS }, req, res);
+    const body = parseStrictBodyOr400({ ...BRIDGE_CONFIGURE_SHAPE, confirmedAsks: CONFIRMED_ASKS }, req.body, res);
     if (!body) {
       return;
     }
@@ -44,7 +45,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
    * mode without `confirm: true` when a strip that bridged apps could change becomes read-only. `dryRun: true` as for a profile.
    */
   const safesRoute = (defaultMode: BridgeSafesMode) => async (req: Request, res: Response) => {
-    const body = parseBodyOr400({ ...BRIDGE_SAFES_SHAPE, ...HOW_SHAPE }, req, res);
+    const body = parseStrictBodyOr400({ ...BRIDGE_SAFES_SHAPE, ...HOW_SHAPE }, req.body, res);
     if (!body) {
       return;
     }
@@ -57,12 +58,12 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   /**
    * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
    * A change that moves devices to another console (a profile's `console`), or lets them change less, answers 403 in show mode
-   * without `confirm: true` (DELETE: `?confirm=1`; 404 for an id no profile has). PUT or POST with `dryRun: true` saves
+   * without `confirm: true` (DELETE: `?confirm=1` or the body; 404 for an id no profile has). PUT or POST with `dryRun: true` saves
    * nothing: the refusals of a save, else the status with `asks`, what show mode asks about the change, on or off. With
    * `confirm: true`, `confirmedAsks` (its `told`, or a 403's) and `confirmedDevices` say what the operator agreed to: more by then, 403 again. Console B needs sync.peerHost while the bridge is on (422).
    */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
-    const body = parseBodyOr400({ ...BRIDGE_PROFILES_SHAPE, ...HOW_SHAPE }, req, res);
+    const body = parseStrictBodyOr400({ ...BRIDGE_PROFILES_SHAPE, ...HOW_SHAPE }, req.body, res);
     if (!body) {
       return;
     }
@@ -70,20 +71,23 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     await respond(res, () => setBridgeProfiles(ctx, (mode ?? "replace") as BridgeProfilesMode, profiles, ids, how));
   });
   router.post("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
-    const parsed = BridgeProfileSchema.safeParse(req.body);
+    // The body is the profile, with how to save it beside its fields: a key that is neither is refused.
+    const entries = Object.entries((req.body ?? {}) as Record<string, unknown>);
+    const parsed = BridgeProfileSchema.strict().safeParse(Object.fromEntries(entries.filter(([key]) => !HOW_KEYS.has(key))));
     if (!parsed.success) {
       res.status(400).json({ error: formatZodIssues(parsed.error.issues, "profile") });
       return;
     }
-    const how = parseBodyOr400(HOW_SHAPE, req, res);
+    const how = parseStrictBodyOr400({ ...HOW_SHAPE, confirm: z.unknown().optional() }, Object.fromEntries(entries.filter(([key]) => HOW_KEYS.has(key))), res);
     if (!how) {
       return;
     }
     await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { ...how, confirm: confirmed(req) }));
   });
-  router.delete("/bridge/profiles/:id", async (req: Request, res: Response) => {
-    if (req.query.dryRun !== undefined) {
-      res.status(400).json({ error: "dryRun: not taken here, and nothing was removed. PUT the profiles with mode \"remove\", ids and dryRun: true instead." });
+  router.delete("/bridge/profiles/:id", express.json(), async (req: Request, res: Response) => {
+    // A body is read only to refuse what it asks for beyond the yes: a dry run ignored would remove the profile.
+    if (Object.keys((req.body ?? {}) as Record<string, unknown>).some((key) => key !== "confirm")) {
+      res.status(400).json({ error: "DELETE takes confirm alone, and nothing was removed. To look at it first, PUT the profiles with mode \"remove\", ids and dryRun: true instead." });
       return;
     }
     await respond(res, () => setBridgeProfiles(ctx, "remove", undefined, [String(req.params.id)], { confirm: confirmed(req) }));

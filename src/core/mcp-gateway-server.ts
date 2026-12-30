@@ -10,6 +10,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import type { AuthMiddleware } from "./auth.js";
 import { createAuthMiddleware } from "./auth.js";
 import type { ConfigStore } from "./config-store.js";
+import { refuseQueryDryRun } from "./dry-run.js";
 import type { EventBus } from "./event-bus.js";
 import { createHealthRoute, createStatusRoute } from "./health.js";
 import { errorHandler, HttpError } from "./http-errors.js";
@@ -706,6 +707,7 @@ export class McpGatewayServer {
     app.put(
       "/api/plugins/:id/config",
       requireAuth,
+      refuseQueryDryRun,
       express.json(),
       async (req: Request, res: Response, next: NextFunction) => {
         const id = getPluginIdParam(req);
@@ -728,6 +730,7 @@ export class McpGatewayServer {
     app.patch(
       "/api/plugins/:id/config",
       requireAuth,
+      refuseQueryDryRun,
       express.json(),
       async (req: Request, res: Response, next: NextFunction) => {
         const id = getPluginIdParam(req);

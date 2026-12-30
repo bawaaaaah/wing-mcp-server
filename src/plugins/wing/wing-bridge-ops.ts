@@ -12,7 +12,7 @@ import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProf
 import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingNotFoundError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote, type Confirmation } from "./wing-show-mode.js";
+import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote, HOW_KEYS, type Confirmation } from "./wing-show-mode.js";
 
 /** What `wing_bridge_configure` and `POST /bridge` accept. */
 export const BRIDGE_CONFIGURE_SHAPE = {
@@ -60,9 +60,6 @@ export const BRIDGE_CONFIGURE_SHAPE = {
 };
 
 const indexList = (max: number) => z.array(z.number().int().min(1).max(max)).optional();
-
-/** What only says how to make the change, not what to change. */
-const HOW: ReadonlySet<string> = new Set(["confirm", "confirmedDevices", "dryRun"] satisfies (keyof typeof BRIDGE_CONFIGURE_SHAPE)[]);
 
 /** What `wing_bridge_set_safes` and `PUT|POST /bridge/safes` accept. */
 export const BRIDGE_SAFES_SHAPE = {
@@ -212,7 +209,7 @@ export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureIn
     patch.bridgeDefaultConsole = input.defaultConsole;
   }
   if (Object.keys(patch).length === 0) {
-    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => !HOW.has(k)).join(", ")}.`);
+    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => !HOW_KEYS.has(k)).join(", ")}.`);
   }
   return persist(ctx, patch, { confirm: input.confirm, confirmedDevices: input.confirmedDevices, confirmedAsks: told.confirmedAsks, dryRun: input.dryRun });
 }

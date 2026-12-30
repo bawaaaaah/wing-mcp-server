@@ -20,7 +20,7 @@ import {
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingRequestError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { changeAsks, clearConfigChange, HOW_SHAPE, type Confirmation, type ShowModeClearance } from "./wing-show-mode.js";
+import { changeAsks, clearConfigChange, HOW_KEYS, HOW_SHAPE, type Confirmation, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 
@@ -122,20 +122,25 @@ const SYNC_CONFIG_REQUIRED_FIELDS = (Object.keys(WingSyncConfigSchema.shape) as 
  * with some missing it is the OFF, which saves none of them (see saveSyncConfig). A body that is not
  * a JSON object, or one missing a setting, is refused (WingRequestError: 400 on the route).
  * `dryRun: true` is taken out too: the change is then read as sent without `confirm`; one that is no boolean is
- * refused, rather than the change saved. So is what the operator's yes was given for (Confirmation).
+ * refused, rather than the change saved, as is a key that is none of these. So is what the operator's yes was given for (Confirmation).
  */
 export function syncConfigFromBody(body: unknown): { config: Record<string, unknown>; confirm: boolean; dryRun: boolean; confirmedDevices?: number | undefined; confirmedAsks?: readonly ToldAsk[] | undefined } {
   if (!isRecord(body)) {
     throw new WingRequestError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
-  const { confirm: confirmField, ...rest } = body;
-  const fields = Object.fromEntries(Object.entries(rest).filter(([key]) => !Object.hasOwn(HOW_SHAPE, key)));
+  const fields = Object.fromEntries(Object.entries(body).filter(([key]) => !HOW_KEYS.has(key)));
   const read = z.object(HOW_SHAPE).safeParse(body);
   if (!read.success) {
     throw new WingRequestError(describeSyncIssues(read.error));
   }
   const { dryRun = false, confirmedDevices, confirmedAsks } = read.data;
-  const how = { confirm: confirmField === true && !dryRun, dryRun, confirmedDevices, confirmedAsks };
+  const how = { confirm: body.confirm === true && !dryRun, dryRun, confirmedDevices, confirmedAsks };
+  // A misspelled dryRun (or confirm) ignored would save what the client asked to look at. An OFF is refused for
+  // nothing else than a dry run misspelled: an older page's, or a later one's, may carry a setting this server has not.
+  const unknown = Object.keys(fields).filter((key) => !Object.hasOwn(WingSyncConfigSchema.shape, key) && (fields.enabled !== false || /^dry/i.test(key)));
+  if (unknown.length > 0) {
+    throw new WingRequestError(`${unknown.join(", ")}: no setting of sync, nor dryRun, confirm, confirmedDevices or confirmedAsks: nothing was changed.`);
+  }
   if (isOffAsAsked(fields)) {
     return { config: { enabled: false }, ...how };
   }

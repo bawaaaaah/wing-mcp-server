@@ -70,7 +70,19 @@ export function parseBodyOr400<Shape extends z.ZodRawShape>(
   req: Request,
   res: Response,
 ): z.infer<z.ZodObject<Shape>> | null {
-  const parsed = z.object(shape).safeParse(req.body ?? {});
+  return parsedOr400(z.object(shape), req.body, res);
+}
+
+/**
+ * As parseBodyOr400, a key the shape does not name refused too: for a route that takes `dryRun` or `confirm`, where
+ * a misspelled one ("dryrun") would make the change its client asked to look at. `body`: what of the request's is read.
+ */
+export function parseStrictBodyOr400<Shape extends z.ZodRawShape>(shape: Shape, body: unknown, res: Response): z.infer<z.ZodObject<Shape, z.core.$strict>> | null {
+  return parsedOr400(z.strictObject(shape), body, res);
+}
+
+function parsedOr400<Schema extends z.ZodType>(schema: Schema, body: unknown, res: Response): z.infer<Schema> | null {
+  const parsed = schema.safeParse(body ?? {});
   if (parsed.success) {
     return parsed.data;
   }
