@@ -5,10 +5,10 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { bridgeSettingsFromConfig, configureBridge, WingBridge, WingBridgeConfirmRequiredError } from "../../../src/plugins/wing/wing-bridge.js";
-import { lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
+import { bridgeRightsChangesNeedingConfirm, lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { bridgeRecord, bridgeRoutingChangesNeedingConfirm } from "./gate-reasons.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
-import { parseStoredWingConfig, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { emptyBridgeSafes, parseStoredWingConfig, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
 
@@ -306,7 +306,7 @@ describe("lastActiveRoutingFor", () => {
     const record = {
       host: "10.0.0.1", oscPort: 2223, defaultConsole: "A", profiles: [], peerHost: "", peerOscPort: 2223,
       lastListeners: { osc: { port: on.bridgeOscPort, bindAddress: "" } },
-      lastRights: { safesMode: "blacklist", safesScope: "mix", protectGlobal: true, marked: false, profiles: [] },
+      lastRights: { safesMode: "blacklist", safesScope: "mix", protectGlobal: true, safes: emptyBridgeSafes(), profiles: [] },
     };
     expect(lastActiveRoutingFor(null, on)).to.deep.equal(record);
     expect(bridgeRecord(on)).to.deep.equal(record);
@@ -324,7 +324,7 @@ describe("lastActiveRoutingFor", () => {
       bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeDefaultConsole: "B", sync: { peerHost: "10.0.0.2" },
       bridgeOscPort: 9000, bridgeNativePort: 9001, bridgeBindAddress: "10.0.0.5", bridgeName: "FOH", bridgeAdvertiseHost: "10.0.0.6", bridgeSerialMode: "real",
     });
-    const lastRights = { safesMode: "blacklist", safesScope: "mix", protectGlobal: true, marked: false, profiles: [] };
+    const lastRights = { safesMode: "blacklist", safesScope: "mix", protectGlobal: true, safes: emptyBridgeSafes(), profiles: [] };
     const view = { host: "10.0.0.1", oscPort: 2223, defaultConsole: "B", profiles: [], peerHost: "10.0.0.2", peerOscPort: 2223, lastRights };
     const lastListeners = {
       osc: { port: 9000, bindAddress: "10.0.0.5" },
@@ -474,6 +474,28 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
     }
     // One it does not name never ran.
     expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { ...RAN, lastListeners: {} })).to.deep.equal([]);
+  });
+
+  // A stored record that said nothing of the profiles let a profile that takes everything away through, once.
+  it("its rights said without the profiles, or not at all (nor its routing by listener): a default profile restricting them is asked, once; the global safes, not known, are not", () => {
+    const EVERYONE = { bridgeProfiles: [{ id: "all", name: "Everyone", match: {}, mode: "allow", allow: { bus: [3] } }] };
+    const ASKED = 'profile "Everyone" will apply to every device no other profile recognises: they will only be able to change the strips it lists';
+    const rights = (saved: WingConfig): string[] => bridgeRightsChangesNeedingConfirm(saved, { ...saved, bridgeEnabled: true }).map(({ text }) => text);
+    const record = JSON.parse(JSON.stringify(lastActiveRoutingFor(null, config({})))) as Record<string, unknown>;
+    const without = (from: unknown, ...keys: string[]) => Object.fromEntries(Object.entries(from as object).filter(([key]) => !keys.includes(key)));
+    const older = without(record, "lastRouting", "lastRights");
+    const global = without(record.lastRights, "profiles", "safes");
+    for (const stored of [older, { ...older, lastRights: { ...global, marked: false } }, RAN]) {
+      const text = JSON.stringify(stored);
+      const off = { ...config({ ...EVERYONE, bridgeEnabled: false }), bridgeLastActiveRouting: stored };
+      expect(rights(parseStoredWingConfig(JSON.parse(JSON.stringify(off)))!.config), text).to.deep.equal([ASKED]);
+      expect(rights({ ...off, bridgeProfiles: [] }), text).to.deep.equal([]);
+      expect(rights({ ...off, bridgeProfiles: [], bridgeSafes: { ...emptyBridgeSafes(), ch: [1] } }), text).to.deep.equal([]);
+      // Turned on (confirmed), then off: known from now on.
+      const on = { ...off, bridgeEnabled: true, bridgeLastActiveRouting: lastActiveRoutingFor(off, { ...off, bridgeEnabled: true }) };
+      const again = { ...on, bridgeEnabled: false };
+      expect(rights({ ...again, bridgeLastActiveRouting: lastActiveRoutingFor(on, again) }), text).to.deep.equal([]);
+    }
   });
 
   it("a stored record that is no object: loaded as one that cannot be read, so turning the bridge on is asked; the other settings are kept", () => {

@@ -2,6 +2,8 @@
 // consoles are, how its devices are routed. What the running bridge (wing-bridge.ts), its listeners
 // and the changes made to it (wing-bridge-ops.ts) all read.
 
+import type { FieldProblem } from "#shared/field-problem.js";
+import { macProblem } from "#shared/device-match.js";
 import { matchProfile, type ClientIdentity } from "./wing-bridge-identity.js";
 import { bridgeHttpPortClash, type BridgeConsole, type BridgeProfile, type BridgeSafes, type HttpListen, type WingConfig } from "./wing-config.js";
 import { consoleHost } from "./wing-console-address.js";
@@ -81,6 +83,17 @@ export function bridgeSettingsFromConfig(config: WingConfig, http: HttpListen | 
     peerNativePort: config.meterTcpPort,
     nativeRefusal: bridgeHttpPortClash(config, http),
   };
+}
+
+/**
+ * The profiles' MACs that are none ("zz"): such a profile recognises no device. One in `stored` as it is
+ * (saved before this was checked) is left alone, so that it blocks no other save.
+ */
+export function profileMacProblems(profiles: readonly BridgeProfile[], stored: readonly BridgeProfile[]): FieldProblem[] {
+  return profiles.flatMap(({ id, name, match }, i) => {
+    const problem = stored.some((profile) => profile.id === id && profile.match.mac === match.mac) ? null : macProblem(match.mac);
+    return problem === null ? [] : [{ field: `bridgeProfiles.${i}.match.mac`, message: `MAC of "${name}": ${problem}` }];
+  });
 }
 
 /** True when the bridge sends anything to console B: some device is routed there. */

@@ -8,7 +8,6 @@
 import { expect } from "chai";
 import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type BridgeProfile, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { LISTENER_KINDS, listenerKey, listenerRuns, type ListenerKind } from "../../../src/plugins/wing/wing-bridge-listeners.js";
-import { buildClientPolicy, buildGlobalPolicy, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { bridgeSettingsFromConfig, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge-settings.js";
 import {
   assertConfigChangeAllowed,
@@ -23,6 +22,7 @@ import {
   type BridgeRoutingView,
 } from "../../../src/plugins/wing/wing-show-mode.js";
 import { portReason, reason } from "./gate-reasons.js";
+import { someoneLoses } from "./rights-oracle.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = WingSyncConfigSchema.parse({ enabled: false, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
@@ -119,42 +119,6 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     const routingOf = (saved: WingConfig): string => JSON.stringify([saved.bridgeDefaultConsole, saved.bridgeProfiles.map((p) => [p.id, p.match, p.console])]);
     const routes = (saved: WingConfig, to: "A" | "B"): boolean => saved.bridgeDefaultConsole === to || saved.bridgeProfiles.some((p) => p.console === to);
 
-    /** What a bridged app writes: strips marked and not, what only their owner may set, sends into them, scenes. */
-    const WRITES = ["/ch/1/fdr", "/ch/1/eq/1g", "/ch/2/fdr", "/bus/3/fdr", "/bus/3/eq/1g", "/bus/3/preins/ins", "/bus/3/send/5/lvl", "/bus/3/send/4/lvl", "/bus/4/send/3/lvl", "/bus/4/fdr", "/ch/1/send/3/lvl", "/ch/1/send/4/lvl", "/$ctl/lib/$action", "/cfg/mon/1/lvl"];
-    /**
-     * Read from the policies the bridge enforces, not from the settings: something an app could write under `was`
-     * is refused under `next`, the strips marked being those of `next` (marking one is not asked, but unmarking
-     * the last of the only writable ones). The scene lock, asked even while nothing is safe, is the setting
-     * itself, where it locks anything. A profile's devices are compared with what that profile gave them, and
-     * those no other profile recognises with what they had: a profile added for some devices is not asked.
-     */
-    function restricted(was: WingConfig, next: WingConfig): boolean {
-      const allows = (policy: ClientPolicy) => WRITES.map((path) => policy.refusalFor(path) === null);
-      const loses = (before: ClientPolicy, after: ClientPolicy): boolean => {
-        const left = allows(after);
-        return allows(before).some((allowed, i) => allowed && !left[i]);
-      };
-      const global = (mode: WingConfig, protectGlobal: boolean) =>
-        buildGlobalPolicy(next.bridgeSafes, () => undefined, { protectGlobal, mode: mode.bridgeSafesMode, scope: mode.bridgeSafesScope });
-      const now = global(next, next.bridgeProtectGlobal);
-      const under = (profile: BridgeProfile | null | undefined): ClientPolicy =>
-        profile ? buildClientPolicy(profile, now, () => undefined, { protectGlobal: next.bridgeProtectGlobal }) : now;
-      const everyone = (saved: WingConfig) => saved.bridgeProfiles.find((p) => Object.keys(p.match).length === 0);
-      const [defaultWas, defaultNow] = [everyone(was), everyone(next)];
-      const marked = (saved: WingConfig): boolean => Object.values(saved.bridgeSafes).some((strips) => strips.length > 0);
-      const onlyMarked = (saved: WingConfig): boolean => saved.bridgeSafesMode === "whitelist";
-      return (
-        loses(global(was, false), global(next, false)) ||
-        (onlyMarked(was) && onlyMarked(next) && marked(was) && !marked(next)) ||
-        (!onlyMarked(was) && !onlyMarked(next) && !was.bridgeProtectGlobal && next.bridgeProtectGlobal) ||
-        (defaultNow !== undefined && defaultNow.id !== defaultWas?.id && loses(under(defaultWas), under(defaultNow))) ||
-        next.bridgeProfiles.some((p) => {
-          const old = was.bridgeProfiles.find(({ id }) => id === p.id);
-          return old !== undefined && loses(under(old), under(p));
-        })
-      );
-    }
-
     /**
      * Makes each save in turn (one asked is confirmed), checking after each that it was asked when it had to
      * be, and only then: a listener's key is compared whole (discovery's with the native port it announces)
@@ -223,7 +187,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         const cutOff = (stopped("osc") && devices.osc > 0) || ((stopped("native") || stopped("discovery")) && devices.native > 0);
         const refused = outcome(current, step, parseRoutingView(current.bridgeLastActiveRouting), devices) !== "saved";
         expect(refused, JSON.stringify({ osc: start.bridgeOsc, native: start.bridgeNative, discovery: start.bridgeDiscovery, console: start.bridgeDefaultConsole, steps: steps.slice(0, i + 1) })).to.equal(
-          next.bridgeEnabled ? changed || moved || rerouted || cutOff || restricted(lastOn, next) : current.bridgeEnabled && devices.osc + devices.native > 0,
+          next.bridgeEnabled ? changed || moved || rerouted || cutOff || someoneLoses(lastOn, next) : current.bridgeEnabled && devices.osc + devices.native > 0,
         );
         asked += refused ? 1 : 0;
         current = save(current, next, refused);

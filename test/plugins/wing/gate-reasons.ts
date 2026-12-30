@@ -27,7 +27,7 @@ export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & 
       safesMode: config.bridgeSafesMode,
       safesScope: config.bridgeSafesScope,
       protectGlobal: config.bridgeProtectGlobal,
-      marked: Object.values(config.bridgeSafes).some((strips) => strips.length > 0),
+      safes: config.bridgeSafes,
       profiles: config.bridgeProfiles.map(({ console: _routing, ...rights }) => rights),
     },
     lastListeners: {

@@ -6,7 +6,9 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { BridgeProfile } from "./wing-config.js";
+import { matchProfile, normalizeMac } from "#shared/device-match.js";
+
+export { matchProfile, normalizeMac };
 
 export interface ClientIdentity {
   ip: string;
@@ -43,18 +45,6 @@ export function parseDeviceModel(userAgent: string | undefined): string | null {
   }
   const apple = /\((iPad|iPhone|iPod)\b/.exec(userAgent);
   return apple ? apple[1] : null;
-}
-
-/** "A:b:C:1:2:3" or "0a-0b-0c-01-02-03" -> "0a:0b:0c:01:02:03"; null when it is not a MAC address. */
-export function normalizeMac(text: string | null | undefined): string | null {
-  if (!text) {
-    return null;
-  }
-  const parts = text.trim().toLowerCase().split(/[:-]/);
-  if (parts.length !== 6 || !parts.every((p) => /^[0-9a-f]{1,2}$/.test(p))) {
-    return null;
-  }
-  return parts.map((p) => p.padStart(2, "0")).join(":");
 }
 
 /** The MAC address in one line of `arp -n <ip>` output (macOS and Linux formats), or null. */
@@ -708,34 +698,4 @@ export class MacResolver {
     this.inFlight.set(ip, lookup);
     return lookup;
   }
-}
-
-/**
- * The profile for a client: among those whose every given criterion matches (IP exactly, MAC after
- * normalising, model case-insensitively), the most specific — the one giving the most criteria; the
- * first listed on a tie. A profile giving none matches every device, so it only applies when no
- * other does: a default for every device. A criterion the client cannot provide (no MAC known, no
- * model sent) does not match.
- */
-export function matchProfile<P extends Pick<BridgeProfile, "match">>(profiles: readonly P[], identity: ClientIdentity): P | null {
-  let best: P | null = null;
-  let bestScore = -1;
-  for (const profile of profiles) {
-    const { ip, mac, model } = profile.match;
-    if (ip && ip !== identity.ip) {
-      continue;
-    }
-    if (mac && normalizeMac(mac) !== identity.mac) {
-      continue;
-    }
-    if (model && model.toLowerCase() !== identity.model?.toLowerCase()) {
-      continue;
-    }
-    const score = Number(Boolean(ip)) + Number(Boolean(mac)) + Number(Boolean(model));
-    if (score > bestScore) {
-      best = profile;
-      bestScore = score;
-    }
-  }
-  return best;
 }

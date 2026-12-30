@@ -498,27 +498,38 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   silent for longer does not), native tablets for the native apps, both for the whole bridge, and for
   discovery the tablets (they stay connected, but will not find the bridge in their list again); nobody
   connected, nothing is asked. Who is connected is read again as the change is applied: a tablet that
-  connects while it waits for another save is not cut off unasked. And
+  connects while it waits for another save is not cut off unasked. A confirmation may say how many devices
+  it was given for (`confirmedDevices`, beside `confirm: true` in `POST /bridge` and `wing_bridge_configure`;
+  the `403` gives the count as `devices`): when more are connected to what is turned off or moved by the time
+  it applies, it is asked again. The Bridge tab always says it. And
   turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. While the
-  bridge is on, what makes more of the console read-only for bridged apps asks too, connected or not (the
-  next app to connect finds itself locked out):
+  bridge is on, what makes more of the console read-only for bridged apps asks too. What each device may
+  change before and after the save is compared, the global safes and its profile together: every app
+  connected, the devices no profile recognises, and those of a profile that stays theirs (connected or
+  not: the next one to connect would find itself locked out). One that loses something is asked about,
+  with how many are connected:
 
   | Setting | Asks | Does not ask |
   | --- | --- | --- |
-  | Strips marked (`bridgeSafes`) | the last ones unmarked while they are the only ones writable (everything becomes read-only) | any other strip marked or unmarked |
+  | Strips marked (`bridgeSafes`) | one unmarked while the marked strips are the only ones writable (it becomes read-only; the last one, everything), so also a list replaced by another | one more marked, in either mode; one unmarked while the marked strips are protected |
   | The marked strips (`bridgeSafesMode`) | from protected to the only ones writable, strips marked or not (everything else becomes read-only); from the only ones writable to protected while a strip is marked (those strips become read-only) | from the only ones writable to protected with no strip marked (everything becomes writable) |
   | On them (`bridgeSafesScope`) | from everything to mix, while the marked strips are the only ones writable and one is marked | from mix to everything |
   | Also lock scene recall… (`bridgeProtectGlobal`) | turned on, even with no strip safe yet | turned off; turned on while the marked strips are the only ones writable (scenes and `/cfg` are read-only already) |
-  | A profile's rights (`bridgeProfiles`) | its devices may change less than before: from extra safe strips to only these strips, from everything to mix, a strip taken off its list or added to its safe ones, the global safes applied again | they may change more, or the same; a profile removed, or its criteria changed |
-  | A profile without criteria | added (or its criteria emptied), when it leaves the devices no other profile recognises with less than they have | when it takes nothing from them |
+  | A profile's rights (`bridgeProfiles`) | its devices may change less than before: from extra safe strips to only these strips, from everything to mix, a strip taken off its list, the global safes applied again | they may change more, or the same; one more of its extra safe strips (what that list is for) |
+  | A profile added or removed, replaced under another `id`, moved in the list, or with other criteria | an app connected now gets less from the profile it then has (or from the global safes alone); or, for a profile without criteria, the devices no other recognises do | it takes nothing from them; none of its devices is connected |
 
-  A new profile with criteria never asks. Restricted while the bridge was off,
+  The global settings ask nothing when no device follows them: every one has an "Only these strips" profile
+  that does not apply the global safes. A profile that names a MAC address asks too while the MAC of a
+  connected app is not known yet: it may be that one. Restricted while the bridge was off,
   it is turning the bridge back on that asks: what apps could change when it last ran is kept in
-  `bridgeLastActiveRouting.lastRights` (a record saved by an older server has none, or none of the
-  profiles' rights: what it lacks is not compared).
+  `bridgeLastActiveRouting.lastRights` (a record saved by an older server lacks part of it: the global
+  safes it does not hold are not compared, but a profile without criteria that restricts every device is asked
+  about once, the first time the bridge is turned on). Not asked: `bridgeAllowedOrigins` emptied or
+  shortened, though a web page it no longer lists is refused when it reconnects (the server does not
+  keep which page a connected app came from).
   The same
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
@@ -534,7 +545,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check reads (console A or B, the default console, a profile's criteria or console, the bridge turned
   on or off, the routing it last ran with while it is off, a listener's settings, what bridged apps may change, show mode) answers `403` with every reason it has now, even when they read as before (a
   profile matching other devices, or more devices behind console B, gives the same words); one that
-  changed nothing it reads (one more strip made safe, a profile's name) does not. The Bridge tab then shows those reasons and asks
+  changed nothing it reads (the bridge's name with discovery off, the box map) does not. One more strip made
+  safe meanwhile does ask again: it changes what each device may do. The Bridge tab then shows those reasons and asks
   again: it never sends the change again on the confirmation given for what it did before. It asks
   the same way when a change it sent without `confirm` is refused (show mode turned on since the page
   read the config), even after the tab's own question: a change goes again with `confirm: true` only
@@ -562,7 +574,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   no tablet on the link, the link not retrying and the console answering OSC, is shown as a past
   attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
   turning the bridge off or applying a new OSC or native port asks first while an app it would drop is
-  connected or show mode is on (the server asks in show mode only, and for the bridge turned off only while an app is connected);
+  connected, show mode on or not (the list is read again as the question opens, and stays live while it is
+  open); with none connected, only the server asks, in show mode, for a port moved;
   a new port is checked first (`dryRun: true`: the save's refusals, then each listener the change
   moves to a new port or interface tried on a throwaway socket closed at once, so a port another
   program holds, or an interface that is not this machine's, is said too; a listener left as it is is
@@ -626,12 +639,13 @@ Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
 | --- | --- |
 | `GET /bridge` | the status above |
 | `POST /bridge` | `wing_bridge_configure` |
-| `PUT /bridge/safes`, `POST /bridge/safes` | replace the safes, or add / remove (`mode`) |
+| `PUT /bridge/safes`, `POST /bridge/safes` | replace the safes, or add / remove (`mode`); `403` in show mode when a strip is unmarked while the marked ones are the only ones writable |
 | `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one |
 
 A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
-`403 { error, reasons: string[] }` until `confirm: true` is sent (in the body, or `?confirm=1` for the
-`DELETE`); a refused value, such as console B without `sync.peerHost` while the bridge is on, with `422`;
+`403 { error, reasons: string[], devices?: number }` (`devices`: how many connected ones it cuts off) until `confirm: true` is sent (in the body, or `?confirm=1` for the
+`DELETE`); a refused value, such as console B without `sync.peerHost` while the bridge is on, or a new profile whose MAC is
+not six pairs of hexadecimal digits, with `422`;
 a console that cannot be reached with `502`; anything else with `500` and a generic message (see
 [configuration.md](configuration.md#http-status-codes)).
 

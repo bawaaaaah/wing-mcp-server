@@ -39,7 +39,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
 
   /**
    * PUT replaces the whole set (kinds left out are cleared); POST adds or removes, per `mode`. 403 in show
-   * mode without `confirm: true` when nothing is left writable for bridged apps.
+   * mode without `confirm: true` when a strip that bridged apps could change becomes read-only.
    */
   const safesRoute = (defaultMode: BridgeSafesMode) => async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_SAFES_SHAPE, req, res);

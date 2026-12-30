@@ -26,6 +26,7 @@ import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
 import { WingOscMirror } from "./wing-osc-mirror.js";
 import { WingBridge, bridgeNeedsPeer, bridgeRoutingIssue, bridgeSettingsFromConfig } from "./wing-bridge.js";
+import { profileMacProblems } from "./wing-bridge-settings.js";
 import {
   WingOscClient,
   type WingParamChange,
@@ -631,6 +632,8 @@ export function configChangeProblems(previous: WingConfig | null, next: WingConf
   if (bindFamily && (!previous || bridgeBindFamilyProblem(previous) !== bindFamily)) {
     problems.push({ field: "bridgeBindAddress", message: bindFamily });
   }
+  // A profile's MAC that is none: refused when new, as the hosts are.
+  problems.push(...profileMacProblems(next.bridgeProfiles, previous?.bridgeProfiles ?? []));
   // The meter listen port on a UDP port the bridge or a console on this machine holds: refused when
   // this change brings it (the meter client would fail to bind and try again forever), a clash saved
   // already with another setting or on another port not excusing it.

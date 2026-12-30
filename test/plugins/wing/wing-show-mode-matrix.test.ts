@@ -483,6 +483,8 @@ interface Case {
   prepare?: Send[];
   /** Devices connected to the bridge for real, after `prepare`: OSC apps (a datagram each) and tablets (a TCP connection each). */
   connect?: { osc?: number; native?: number };
+  /** Of them, those the change cuts off: the HTTP refusal says how many. */
+  cutOff?: number;
   send: Send;
   columns: Column[];
   /** What a save records of the parts of the bridge that do not run after it but did before (bridgeRecord). */
@@ -985,7 +987,7 @@ const CASES: Case[] = [
   },
   {
     id: "P9.K18-osc", path: "P9 POST /bridge", change: "K18 the OSC bridge turned off, one OSC app connected",
-    given: BRIDGE_DISCOVERY, connect: { osc: 1, native: 1 }, send: http("POST", "/bridge", { osc: false }),
+    given: BRIDGE_DISCOVERY, connect: { osc: 1, native: 1 }, cutOff: 1, send: http("POST", "/bridge", { osc: false }),
     offParts: oscRan,
     columns: [
       off(saved(["bridgeOsc", false])),
@@ -1001,7 +1003,7 @@ const CASES: Case[] = [
   },
   {
     id: "P9.K18-discovery", path: "P9 POST /bridge", change: "K18 discovery turned off, a tablet connected",
-    given: BRIDGE_DISCOVERY, connect: { native: 1 }, send: http("POST", "/bridge", { discovery: false }),
+    given: BRIDGE_DISCOVERY, connect: { native: 1 }, cutOff: 1, send: http("POST", "/bridge", { discovery: false }),
     offParts: discoveryRan,
     columns: [
       off(saved(["bridgeDiscovery", false])),
@@ -1026,7 +1028,7 @@ const CASES: Case[] = [
   },
   {
     id: "P9.K18-off", path: "P9 POST /bridge", change: "K18 the whole bridge turned off, a tablet connected",
-    given: BRIDGE_DISCOVERY, connect: { native: 1 }, send: http("POST", "/bridge", { enabled: false }),
+    given: BRIDGE_DISCOVERY, connect: { native: 1 }, cutOff: 1, send: http("POST", "/bridge", { enabled: false }),
     columns: [on(refused("M3f", BRIDGE_OFF("1 connected tablet"))), onConfirmed(saved(["bridgeEnabled", false]))],
   },
   {
@@ -1105,7 +1107,7 @@ const CASES: Case[] = [
   {
     id: "P6.K18+K19", path: "P6 wing_bridge_configure", change: "K18 + K19 the OSC bridge turned off and scene recall locked at once: both said",
     given: { ...BRIDGE_ON, bridgeProtectGlobal: false }, connect: { osc: 1 }, send: tool("wing_bridge_configure", { osc: false, protectGlobal: true }),
-    columns: [on(refused("M3e", "the OSC bridge will be turned off: 1 connected OSC app will be disconnected", SCENES_LOCKED))],
+    columns: [on(refused("M3e", "the OSC bridge will be turned off: 1 connected OSC app will be disconnected", `${SCENES_LOCKED} (1 connected app now)`))],
   },
   {
     id: "P12.K19", path: "P12 PUT /config", change: "K19 the marked strips become the only ones writable, and scene recall locked",
@@ -1159,9 +1161,9 @@ const CASES: Case[] = [
     ],
   },
   {
-    id: "P11.PUT.K20-full", path: "P11 PUT /bridge/profiles", change: "K20 a profile's extra safe strips extended to every channel",
+    id: "P11.PUT.K20-full", path: "P11 PUT /bridge/profiles", change: "K20 a profile's extra safe strips extended to every channel: what the list is for",
     given: { ...BRIDGE_ON, bridgeProfiles: [KEYS_A] }, send: http("PUT", "/bridge/profiles", { profiles: [KEYS_ALL_SAFE] }),
-    columns: [on(refused("M3d", KEYS_LESS)), onConfirmed(saved(["bridgeProfiles", [PROFILE(KEYS_ALL_SAFE)]]))],
+    columns: [on(saved(["bridgeProfiles", [PROFILE(KEYS_ALL_SAFE)]]))],
   },
   {
     id: "P11.PUT.K20-mix", path: "P11 PUT /bridge/profiles", change: "K20 a profile's own strips reduced to their mix",
@@ -1249,9 +1251,13 @@ const CASES: Case[] = [
     columns: [on(refused("M4i", EMPTIED))],
   },
   {
-    id: "P10.POST.K19-swap", path: "P10 POST /bridge/safes", change: "K19 one of two writable strips unmarked: what the list is for",
+    id: "P10.POST.K19-swap", path: "P10 POST /bridge/safes", change: "K19 one of two writable strips unmarked: it becomes read-only",
     given: { ...BRIDGE_ON, bridgeSafes: { ...CH1.bridgeSafes, ch: [1, 2] }, bridgeSafesMode: "whitelist" }, send: http("POST", "/bridge/safes", { mode: "remove", ch: [1] }),
-    columns: [on(saved(["bridgeSafes.ch", [2]]))],
+    columns: [
+      off(saved(["bridgeSafes.ch", [2]])),
+      on(refused("M3d", "ch 1 will no longer be marked, and only marked strips are writable: it will become read-only for bridged apps")),
+      onConfirmed(saved(["bridgeSafes.ch", [2]])),
+    ],
   },
   {
     id: "P8.K19-protected", path: "P8 wing_bridge_set_safes", change: "K19 the last protected strip unmarked: it only opens",
@@ -1704,7 +1710,7 @@ describe("show-mode matrix: every path that saves a change", function () {
     }
   }
 
-  function checkRefused(send: Send, out: Outcome, id: MessageId, reasons: string[]): void {
+  function checkRefused(send: Send, out: Outcome, id: MessageId, reasons: string[], devices?: number): void {
     const message = MESSAGE[id](reasons.join("; "));
     const cls = MESSAGE_CLASS[id];
     const checkThrown = (thrown: unknown) => {
@@ -1721,7 +1727,8 @@ describe("show-mode matrix: every path that saves a change", function () {
       case "http":
         expect(out.status, JSON.stringify(out.body)).to.equal(403);
         // The confirmable refusals carry their reasons; POST /sync/now's own answer has none.
-        expect(out.body).to.deep.equal(id === "M6" ? { error: message } : { error: message, reasons });
+        // With them, how many connected devices it cuts off, where it does.
+        expect(out.body).to.deep.equal(id === "M6" ? { error: message } : { error: message, reasons, ...(devices === undefined ? {} : { devices }) });
         return;
       case "generic":
         // CHANGED IN THE STATUS HARMONISATION: 403 (show mode), no `reasons` (no confirm on this route); was 400.
@@ -1770,7 +1777,7 @@ describe("show-mode matrix: every path that saves a change", function () {
           const out = await run(c.send, col.confirm, to === undefined ? null : to === "on");
           const expectation = col.expect;
           if ("refused" in expectation) {
-            checkRefused(c.send, out, expectation.refused, expectation.reasons);
+            checkRefused(c.send, out, expectation.refused, expectation.reasons, c.cutOff);
             expect(store.stored(), "nothing persisted").to.deep.equal(before);
             expect(plugin.getConfig(), "nothing applied").to.deep.equal(live);
           } else {
@@ -1983,9 +1990,9 @@ describe("show-mode matrix: the gates read the running bridge lazily", () => {
       act: (ctx) => setBridgeProfiles(ctx, "replace", [MON_B as never]), reads: 0,
     },
     {
-      id: "L8", what: "bridge path, show on, safes only: routingGate called once (it finds nothing)",
-      config: { showMode: true, sync: SYNC_DISABLED, bridgeEnabled: true, bridgeProfiles: [MON_B as never] }, bridge: "counted",
-      act: (ctx) => setBridgeSafes(ctx, "replace", { ch: [1] }), reads: 1,
+      id: "L8", what: "bridge path, show on, safes only: who is connected read at the check, then as it is saved (they lose nothing)",
+      config: { showMode: true, sync: SYNC_DISABLED, bridgeEnabled: true, bridgeProfiles: [BridgeProfileSchema.parse(MON_B)] }, bridge: "counted",
+      act: (ctx) => setBridgeSafes(ctx, "replace", { ch: [1] }), reads: 2,
     },
     {
       id: "L9", what: "bridge path, show on, K7: routingGate called exactly once",

@@ -94,6 +94,8 @@ export interface ErrorStatus {
   message: string;
   /** Show mode's reasons (403 with a confirm to send). */
   reasons?: readonly string[];
+  /** With them: how many connected devices the change cuts off, for the confirmation to name (`confirmedDevices`). */
+  devices?: number;
   /** WingError.code when the error names its case, or a socket error's own (consoleFailureOf). */
   code?: string;
   /** With a name that no resolver answers (`code` ENOTFOUND, EAI_AGAIN): that name. */
@@ -115,7 +117,7 @@ export interface ErrorStatus {
  */
 export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatus {
   if (err instanceof WingConfirmRequiredError) {
-    return { status: 403, message: err.message, reasons: err.reasons, internal: false };
+    return { status: 403, message: err.message, reasons: err.reasons, ...(err.devices === undefined ? {} : { devices: err.devices }), internal: false };
   }
   if (err instanceof WingShowModeGateError) {
     return { status: 403, message: err.message, internal: false };

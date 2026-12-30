@@ -23,10 +23,10 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { normalizeMac } from "./wing-bridge-identity.js";
-import { countSafes, restrictsMore, type GlobalSafes } from "./wing-bridge-safes.js";
+import { matchProfile, normalizeMac, type ClientIdentity } from "./wing-bridge-identity.js";
+import { countSafes, mergedSafes, rightsLost, stripsRemoved, writableUnder, type DeviceRights, type GlobalSafes } from "./wing-bridge-safes.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
-import { BRIDGE_CONSOLES, BridgeSafesSchema, defaultSyncConfig, type BridgeConsole, type BridgeProfile, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { BRIDGE_CONSOLES, BridgeProfileSchema, BridgeSafesSchema, defaultSyncConfig, emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, WingShowModeGateError } from "./wing-errors.js";
 import { listSyncedStrips } from "./wing-sync.js";
 
@@ -60,9 +60,9 @@ export type GateReason = {
   /** The native or the discovery port only; `backOn`: not in use before, it is being turned back on at another port. */
   | { readonly kind: "port"; readonly port: "native" | "discovery"; readonly backOn: boolean }
   /** The bridge, or a part of it, turned off while devices are connected to it (discovery: to the native bridge it announces). */
-  | { readonly kind: "part-off"; readonly part: BridgeListener | "bridge" }
+  | { readonly kind: "part-off"; readonly part: BridgeListener | "bridge"; /** How many. */ readonly devices: number }
   /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
-  | { readonly kind: "rights"; readonly setting: "safes-mode" | "safes-scope" | "safes-list" | "global-lock" | "profile" }
+  | { readonly kind: "rights" }
 );
 
 const other = (text: string): GateReason => ({ kind: "other", text });
@@ -179,31 +179,34 @@ interface ListenerSettings {
 }
 type LastListeners = { [K in BridgeListener]?: ListenerSettings | undefined };
 
-/** One profile's rights, and which devices get them (the console it gives is the routing's). */
-type ProfileRightsView = Pick<BridgeProfile, "id" | "name" | "match" | "mode" | "scope" | "applyGlobal" | "allow" | "safes">;
-
 /**
- * The settings that say how the marked strips read, what is locked with them, and each profile's own
- * rights; which strips are marked for everyone is not one, only whether any is.
+ * A profile as the rights gate reads it, and as the record keeps it (`lastRights`): all of it but the
+ * console, which is the routing's. By omission, so that a field added to a profile is read here too.
  */
+type ProfileRightsView = Omit<BridgeProfile, "console">;
+
+/** What bridged apps may change: the global safes (which strips are marked, how they read, what is locked with them) and the profiles. */
 interface BridgeRights {
   safesMode: WingConfig["bridgeSafesMode"];
   safesScope: WingConfig["bridgeSafesScope"];
   protectGlobal: boolean;
-  /** Whether any strip is marked. Absent (a record of an older server, as `profiles`): not known. */
-  marked?: boolean | undefined;
-  profiles?: ProfileRightsView[] | undefined;
+  safes: BridgeSafes;
+  profiles: ProfileRightsView[];
 }
-const rightsOf = (config: WingConfig): BridgeRights & { profiles: ProfileRightsView[] } => ({
+/** BridgeRights as recorded: an older server's record lacks the strips and the profiles, or says only whether any strip was marked. */
+type RecordedRights = Omit<BridgeRights, "safes" | "profiles"> & { [K in "safes" | "profiles"]?: BridgeRights[K] | undefined } & { marked?: boolean | undefined };
+
+const rightsOf = (config: WingConfig): BridgeRights => ({
   safesMode: config.bridgeSafesMode,
   safesScope: config.bridgeSafesScope,
   protectGlobal: config.bridgeProtectGlobal,
-  marked: countSafes(config.bridgeSafes) > 0,
-  profiles: config.bridgeProfiles.map(({ id, name, match, mode, scope, applyGlobal, allow, safes }) => ({ id, name, match, mode, scope, applyGlobal, allow, safes })),
+  safes: config.bridgeSafes,
+  profiles: config.bridgeProfiles.map(({ console: _routing, ...rights }) => rights),
 });
 
 /** Where devices go besides console A's address: the default console, the profiles' and console B's address. */
 type DeviceRouting = Pick<BridgeRoutingView, "defaultConsole" | "profiles" | "peerHost" | "peerOscPort">;
+type ProfileRoutingView = Pick<BridgeProfile, "id" | "name" | "match" | "console">;
 
 /**
  * What decides which console each bridged device reaches: console A's address, the default console,
@@ -254,9 +257,9 @@ export interface BridgeRoutingView {
   /**
    * Recorded only: what bridged apps could change when the bridge last ran, so turning it back on more
    * restricted is asked for as restricting it while it runs is. Absent (a record saved by an older
-   * server, or that part unreadable): not compared.
+   * server, or that part unreadable), or lacking a part: see rightsBefore.
    */
-  lastRights?: BridgeRights | undefined;
+  lastRights?: RecordedRights | undefined;
   /**
    * Recorded only, while none of the bridge's listeners runs: where devices went when one last did, so
    * turning one back on after console B, the default console or a profile's routing changed is asked for
@@ -264,7 +267,7 @@ export interface BridgeRoutingView {
    */
   lastRouting?: DeviceRouting | undefined;
   defaultConsole: BridgeConsole;
-  profiles: Pick<BridgeProfile, "id" | "name" | "match" | "console">[];
+  profiles: ProfileRoutingView[];
   peerHost: string;
   peerOscPort: number;
 }
@@ -278,29 +281,27 @@ const ListenerSettingsSchema = z
   .optional()
   .catch({});
 
+// Picked from the profile's own schema, every field the views read: one added to a view and not here does
+// not compile (the record would be read without it), one added to a profile has its default there.
+const ProfileRoutingSchema = BridgeProfileSchema.pick({ id: true, name: true, match: true, console: true } satisfies Record<keyof ProfileRoutingView, true>);
+const ProfileRightsSchema = BridgeProfileSchema.pick({
+  id: true, name: true, match: true, mode: true, scope: true, applyGlobal: true, allow: true, safes: true,
+} satisfies Record<keyof ProfileRightsView, true>);
+
 const DeviceRoutingSchema = z.object({
   defaultConsole: z.enum(BRIDGE_CONSOLES),
-  profiles: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      match: z.object({ ip: z.string().optional(), mac: z.string().optional(), model: z.string().optional() }),
-      console: z.enum(BRIDGE_CONSOLES),
-    }),
-  ),
+  profiles: z.array(ProfileRoutingSchema),
   peerHost: z.string(),
   peerOscPort: z.number(),
 });
 
-const ProfileRightsSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  match: z.object({ ip: z.string().optional(), mac: z.string().optional(), model: z.string().optional() }),
-  mode: z.enum(["allow", "safes"]),
-  scope: z.enum(["mix", "full"]),
-  applyGlobal: z.boolean(),
-  allow: BridgeSafesSchema,
-  safes: BridgeSafesSchema,
+const RecordedRightsSchema = z.object({
+  safesMode: z.enum(["blacklist", "whitelist"]),
+  safesScope: z.enum(["mix", "full"]),
+  protectGlobal: z.boolean(),
+  marked: lenient(z.boolean()),
+  safes: lenient(BridgeSafesSchema),
+  profiles: lenient(z.array(ProfileRightsSchema)),
 });
 
 /** What the record says of each part of the bridge, readable whatever has become of its routing. */
@@ -313,7 +314,7 @@ const RecordedPartsSchema = z.object({
   lastDiscoveryPort: lenient(z.number()),
   lastConsoleA: lenient(z.object({ osc: ConsoleAAddressSchema, native: ConsoleAAddressSchema, discovery: ConsoleAAddressSchema })),
   lastListeners: lenient(z.object({ osc: ListenerSettingsSchema, native: ListenerSettingsSchema, discovery: ListenerSettingsSchema })),
-  lastRights: lenient(z.object({ safesMode: z.enum(["blacklist", "whitelist"]), safesScope: z.enum(["mix", "full"]), protectGlobal: z.boolean(), marked: lenient(z.boolean()), profiles: lenient(z.array(ProfileRightsSchema)) })),
+  lastRights: lenient(RecordedRightsSchema),
   lastRouting: lenient(DeviceRoutingSchema),
 });
 
@@ -779,7 +780,7 @@ function turnedOffUnderDevices(previous: WingConfig, next: WingConfig, connected
   if (!next.bridgeEnabled) {
     const now = connected();
     const devices = [...(now.osc > 0 ? [counted(now.osc, "OSC app")] : []), ...(now.native > 0 ? [counted(now.native, "tablet")] : [])];
-    return devices.length > 0 ? [{ kind: "part-off", part: "bridge", text: `the bridge will be turned off: ${devices.join(" and ")} will be disconnected` }] : [];
+    return devices.length > 0 ? [{ kind: "part-off", part: "bridge", devices: now.osc + now.native, text: `the bridge will be turned off: ${devices.join(" and ")} will be disconnected` }] : [];
   }
   // The setting itself: stopped by console A's host being cleared, it is that move that is asked about.
   const off = (kind: BridgeListener): boolean => {
@@ -793,14 +794,15 @@ function turnedOffUnderDevices(previous: WingConfig, next: WingConfig, connected
   const { osc, native } = connected();
   const reasons: GateReason[] = [];
   if (parts.includes("osc") && osc > 0) {
-    reasons.push({ kind: "part-off", part: "osc", tab: "config", text: `the OSC bridge will be turned off: ${counted(osc, "OSC app")} will be disconnected` });
+    reasons.push({ kind: "part-off", part: "osc", devices: osc, tab: "config", text: `the OSC bridge will be turned off: ${counted(osc, "OSC app")} will be disconnected` });
   }
   if (parts.includes("native") && native > 0) {
-    reasons.push({ kind: "part-off", part: "native", text: `native apps will no longer be served: ${counted(native, "tablet")} will be disconnected` });
+    reasons.push({ kind: "part-off", part: "native", devices: native, text: `native apps will no longer be served: ${counted(native, "tablet")} will be disconnected` });
   } else if (parts.includes("discovery") && native > 0) {
     reasons.push({
       kind: "part-off",
       part: "discovery",
+      devices: native,
       text: `the bridge will no longer appear in the apps' list: ${counted(native, "tablet")} will not find it there again after a disconnection`,
     });
   }
@@ -838,6 +840,8 @@ export interface BridgeRoutingGateOptions {
   movedClients?: (before: BridgeRoutingView, after: BridgeRoutingView) => string[];
   /** How many devices are connected now. Absent: none. */
   connected?: () => ConnectedDevices;
+  /** Who they are, one entry a connection, as far as is known (a MAC not looked up yet: null). Absent: nobody. */
+  identities?: () => readonly ClientIdentity[];
   /** The listeners that are on and could not listen: nobody is connected to them. Absent: none. */
   notListening?: () => readonly BridgeListener[];
 }
@@ -1082,95 +1086,213 @@ export class WingBridgeShowModeGateError extends WingShowModeGateError {
 // The bridge rights gate's reasons.
 
 /** What bridged apps can change in `config`, or, the bridge off, could when it last ran, as recorded. Undefined: not known. */
-function recordedRights(config: WingConfig): BridgeRights | undefined {
+function recordedRights(config: WingConfig): RecordedRights | undefined {
   return config.bridgeEnabled ? rightsOf(config) : recordedParts(config).lastRights;
 }
 
 /**
- * What going from `previous` to `next` makes read-only for bridged apps, while the bridge is on (or
- * turned back on, compared with what it last ran with):
- * - the marked strips becoming the only ones writable (`whitelist`), whether any is marked or not;
- * - the other way round with a strip marked: those the apps could change are now the protected ones;
- * - with a strip marked, the writable ones reduced to their mix (`full` -> `mix`);
- * - the last strip unmarked while the marked ones are the only ones writable;
- * - scene recall and /cfg locked, whatever is marked now: marking a strip later asks nothing. Not while
- *   the marked strips are the only ones writable: both are read-only already;
- * - a profile whose devices may change less than before (restrictsMore: its mode, scope, strips, the
- *   global strips applied again), and one that newly stands for every device no other recognises and
- *   lets them change less than they could.
- * What only opens more is not asked: the lock off, `mix` -> `full`, `blacklist` with no strip marked.
- * Marking strips for everyone is not either: it is what the list is for, one strip at a time, during a
- * show. Nor is a new profile for some devices, or one removed. Whether
- * a device is connected does not matter: the next one to connect finds itself locked out.
+ * recordedRights(previous), what an older server's record lacks filled in: the global safes as they are
+ * `now` (not compared), but for a list known to have held a strip and empty now; no profile at all, so
+ * that one that restricts every device is asked about once rather than let through because the record
+ * does not say whether it was there. Undefined: the bridge never ran, as far as is known.
  */
-export function bridgeRightsChangesNeedingConfirm(previous: WingConfig | null | undefined, next: WingConfig): GateReason[] {
-  const was = previous && next.bridgeEnabled ? recordedRights(previous) : undefined;
-  if (!was) {
+function rightsBefore(previous: WingConfig, now: BridgeRights): BridgeRights | undefined {
+  if (previous.bridgeEnabled) {
+    return rightsOf(previous);
+  }
+  if (previous.bridgeLastActiveRouting === undefined) {
+    return undefined;
+  }
+  const recorded = recordedRights(previous);
+  const { safesMode, safesScope, protectGlobal } = recorded ?? now;
+  const emptied = recorded?.marked === true && countSafes(now.safes) === 0;
+  return {
+    safesMode,
+    safesScope,
+    protectGlobal,
+    safes: recorded?.safes ?? (emptied ? { ...emptyBridgeSafes(), ch: [1] } : now.safes),
+    profiles: recorded?.profiles ?? [],
+  };
+}
+
+const globalSafesOf = ({ safes, safesMode, safesScope, protectGlobal }: BridgeRights): GlobalSafes => ({ safes, mode: safesMode, scope: safesScope, protectGlobal });
+
+/** Devices that go from one profile (null: none, the global safes alone) to another, or keep theirs. */
+interface RightsChange {
+  readonly was: ProfileRightsView | null;
+  readonly now: ProfileRightsView | null;
+  /** The devices no profile names are among them. */
+  everyone: boolean;
+  /** A device not connected is among them. */
+  absent: boolean;
+  /** The connections among them. */
+  connected: number;
+  /** The connections that are only if theirs is the MAC `now` names: it is not known yet. */
+  maybe: number;
+}
+
+/** A device no profile names. */
+const UNKNOWN_DEVICE: ClientIdentity = { ip: "", mac: null, model: null };
+
+/**
+ * Who a rights change is judged for: the devices no profile names, connected or not; each connected one,
+ * by the profile that recognises it before and after (whatever was edited: rights, criteria, id, order,
+ * a profile added or removed); and, connected or not, the devices of a profile that keeps recognising
+ * them (as with the global safes, the next one to connect would find itself locked out). A profile that
+ * recognises nobody (another one before it does) is judged for nobody.
+ */
+function rightsChanges(was: readonly ProfileRightsView[], now: readonly ProfileRightsView[], connected: readonly ClientIdentity[]): RightsChange[] {
+  const changes = new Map<string, RightsChange>();
+  const changeOfDevice = (identity: ClientIdentity): RightsChange => {
+    const [from, to] = [matchProfile(was, identity), matchProfile(now, identity)];
+    const key = JSON.stringify([from?.id ?? null, to?.id ?? null]);
+    const change = changes.get(key) ?? { was: from, now: to, everyone: false, absent: false, connected: 0, maybe: 0 };
+    changes.set(key, change);
+    return change;
+  };
+  const everyone = changeOfDevice(UNKNOWN_DEVICE);
+  everyone.everyone = true;
+  everyone.absent = true;
+  for (const { id, match } of now) {
+    const named: ClientIdentity = { ip: match.ip ?? "", mac: normalizeMac(match.mac), model: match.model ?? null };
+    if (matchProfile(was, named)?.id === id && matchProfile(now, named)?.id === id) {
+      changeOfDevice(named).absent = true;
+    }
+  }
+  const knownMacs = new Set(was.map(({ match }) => normalizeMac(match.mac)));
+  const newMacs = now.flatMap(({ match }) => normalizeMac(match.mac) ?? []).filter((mac) => !knownMacs.has(mac));
+  for (const identity of connected) {
+    changeOfDevice(identity).connected += 1;
+    for (const mac of identity.mac === null ? new Set(newMacs) : []) {
+      const named = { ...identity, mac };
+      if (matchProfile(now, named)?.id !== matchProfile(now, identity)?.id) {
+        changeOfDevice(named).maybe += 1;
+      }
+    }
+  }
+  return [...changes.values()];
+}
+
+/** `was` as compared with `now`: the strips the same profile newly protects already are. Marking safe strips is what that list is for. */
+function markedAlready(was: ProfileRightsView | null, now: ProfileRightsView | null): ProfileRightsView | null {
+  return was && now && was.id === now.id && was.mode === "safes" && now.mode === "safes" ? { ...was, safes: mergedSafes(was.safes, now.safes) } : was;
+}
+
+/**
+ * What going from `previous` to `next` makes read-only for bridged apps, while the bridge is on (or
+ * turned back on, compared with what it last ran with): the rights in force before and after, the
+ * global safes' and the profile's together, of each device in rightsChanges(). One that loses something
+ * is asked about, by the setting that takes it away (the global safes, else its profile): their mode,
+ * their scope, a strip taken off the only ones writable, or a profile edited, added, removed, reordered.
+ * What only opens more is not asked, nor what one setting takes and another gives back.
+ * Two exceptions, both ways:
+ * - a strip made safe is not asked, for everyone or in a profile's own list of extra safe strips: one
+ *   strip at a time, during a show, is what those lists are for;
+ * - scene recall and /cfg locked is asked even with no strip safe yet: marking one later asks nothing.
+ */
+export function bridgeRightsChangesNeedingConfirm(
+  previous: WingConfig | null | undefined,
+  next: WingConfig,
+  identities: () => readonly ClientIdentity[] = () => [],
+): GateReason[] {
+  if (!previous || !next.bridgeEnabled) {
     return [];
   }
   const now = rightsOf(next);
-  const { marked } = now;
-  const reasons: GateReason[] = [];
-  if (was.safesMode === "blacklist" && now.safesMode === "whitelist") {
-    reasons.push({
-      kind: "rights",
-      setting: "safes-mode",
-      text: marked
-        ? "the marked strips will be the only ones bridged apps can change: everything else will become read-only for them"
-        : "only marked strips will be writable, and none is marked: everything will become read-only for bridged apps",
-    });
-  } else if (was.safesMode === "whitelist" && now.safesMode === "blacklist" && marked) {
-    reasons.push({
-      kind: "rights",
-      setting: "safes-mode",
-      text: "the marked strips will be protected: they will become read-only for bridged apps, which will be able to change the others instead",
-    });
-  } else if (was.safesMode === "whitelist" && now.safesMode === "whitelist" && was.safesScope === "full" && now.safesScope === "mix" && marked) {
-    reasons.push({
-      kind: "rights",
-      setting: "safes-scope",
-      text: "bridged apps will only be able to mix on the marked strips: the rest of them (a channel's EQ and dynamics, a bus's own sends) will become read-only",
-    });
-  }
-  if (was.safesMode === "whitelist" && now.safesMode === "whitelist" && was.marked === true && !marked) {
-    reasons.push({ kind: "rights", setting: "safes-list", text: "no strip will be marked any more, and only marked strips are writable: everything will become read-only for bridged apps" });
-  }
-  if (!was.protectGlobal && now.protectGlobal && was.safesMode === "blacklist" && now.safesMode === "blacklist") {
-    reasons.push({ kind: "rights", setting: "global-lock", text: "scene recall and console config will be locked for bridged apps while any strip is safe" });
-  }
-  reasons.push(...profilesRestricted(was.profiles, now.profiles, { safes: next.bridgeSafes, mode: now.safesMode, scope: now.safesScope, protectGlobal: now.protectGlobal }));
-  return reasons;
-}
-
-/** The profile a device no other recognises gets: the first without criteria (matchProfile). */
-const everyDevices = (profiles: readonly ProfileRightsView[]): ProfileRightsView | null => profiles.find(({ match }) => !match.ip && !match.mac && !match.model) ?? null;
-
-/**
- * The profiles that let their devices change less in `now` than in `was` (undefined: not known), both
- * read with the global safes of `now`: what those change is said apart, or asks nothing.
- */
-function profilesRestricted(was: readonly ProfileRightsView[] | undefined, now: readonly ProfileRightsView[], global: GlobalSafes): GateReason[] {
+  const was = rightsBefore(previous, now);
   if (!was || isDeepStrictEqual(was, now)) {
     return [];
   }
-  const [defaultWas, defaultNow] = [everyDevices(was), everyDevices(now)];
-  return now.flatMap((profile): GateReason[] => {
-    const effect = profile.mode === "allow" ? "they will only be able to change the strips it lists" : "more of the console will become read-only for them";
-    if (profile === defaultNow && profile.id !== defaultWas?.id && restrictsMore(defaultWas, profile, global)) {
-      return [{ kind: "rights", setting: "profile", text: `profile "${profile.name}" will apply to every device no other profile recognises: ${effect}` }];
+  const bothProtected = was.safesMode === "blacklist" && now.safesMode === "blacklist";
+  const [globalWas, globalNow] = [{ ...globalSafesOf(was), ...(bothProtected ? { safes: mergedSafes(was.safes, now.safes) } : {}) }, globalSafesOf(now)];
+  /** Of the global safes: what each setting takes, and from how many connections. */
+  const byGlobal = new Map<GlobalLoss, number>();
+  const byProfile: GateReason[] = [];
+  for (const change of rightsChanges(was.profiles, now.profiles, identities())) {
+    const before: DeviceRights = { global: globalWas, profile: markedAlready(change.was, change.now) };
+    const lost = rightsLost(before, { global: globalNow, profile: change.now });
+    // What the new global safes refuse with its profile as it was is theirs; the rest is the profile's.
+    const mayStill = writableUnder({ global: globalNow, profile: before.profile });
+    const global = lost.filter((path) => !mayStill(path));
+    if (change.absent || change.connected > 0) {
+      const losses = new Set(bothProtected ? [] : globalLosses(was, now, global));
+      if (bothProtected && !was.protectGlobal && now.protectGlobal && [change.was, change.now].every((profile) => profile?.mode !== "allow")) {
+        losses.add("lock");
+      }
+      for (const loss of losses) {
+        byGlobal.set(loss, (byGlobal.get(loss) ?? 0) + change.connected);
+      }
     }
-    const old = was.find(({ id }) => id === profile.id);
-    if (!old || isDeepStrictEqual(old, profile) || !restrictsMore(old, profile, global)) {
-      return [];
+    if (lost.length > global.length) {
+      byProfile.push({ kind: "rights", text: profileLossText(change) });
     }
-    return [
-      {
-        kind: "rights",
-        setting: "profile",
-        text: `profile "${profile.name}" will let its devices change less: ${old.mode === "safes" ? effect : "more of the console will become read-only for them"}`,
-      },
-    ];
-  });
+  }
+  const lossTexts = globalLossTexts(was, now);
+  return [...GLOBAL_LOSSES.filter((loss) => byGlobal.has(loss)).map((loss): GateReason => ({ kind: "rights", text: lossTexts[loss] + connectedNote(byGlobal.get(loss) ?? 0) })), ...byProfile];
+}
+
+/** What of the global safes takes rights away. */
+const GLOBAL_LOSSES = ["mode", "scope", "list", "lock"] as const;
+type GlobalLoss = (typeof GLOBAL_LOSSES)[number];
+
+/** Which of the global settings take away the paths `lost` (the lock of two "protected" lists aside). */
+function globalLosses(was: BridgeRights, now: BridgeRights, lost: readonly string[]): GlobalLoss[] {
+  if (lost.length === 0) {
+    return [];
+  }
+  if (was.safesMode !== now.safesMode) {
+    return ["mode"];
+  }
+  // The strips alone changed: what is gone then is the list's, what goes with the scope is the scope's.
+  const listed = writableUnder({ global: { ...globalSafesOf(now), scope: was.safesScope }, profile: null });
+  return [...new Set(lost.map((path): GlobalLoss => (listed(path) ? "scope" : "list")))];
+}
+
+function globalLossTexts(was: BridgeRights, now: BridgeRights): Record<GlobalLoss, string> {
+  const marked = countSafes(now.safes) > 0;
+  // A profile with a list of its own alone does not follow the global one: not "bridged apps", all of them.
+  const apps = now.profiles.some(({ mode, applyGlobal }) => mode === "allow" && !applyGlobal) ? "the apps the global strips apply to" : "bridged apps";
+  const removed = stripsRemoved(was.safes, now.safes);
+  const [strips, they] = removed.length > 6 ? [`${removed.length} strips`, "they"] : [removed.join(", "), removed.length === 1 ? "it" : "they"];
+  return {
+    mode:
+      now.safesMode === "blacklist"
+        ? `the marked strips will be protected: they will become read-only for ${apps}, which will be able to change the others instead`
+        : marked
+          ? `the marked strips will be the only ones ${apps} can change: everything else will become read-only for them`
+          : `only marked strips will be writable, and none is marked: everything will become read-only for ${apps}`,
+    scope: `${apps} will only be able to mix on the marked strips: the rest of them (a channel's EQ and dynamics, a bus's own sends) will become read-only`,
+    list: marked
+      ? `${strips} will no longer be marked, and only marked strips are writable: ${they} will become read-only for ${apps}`
+      : `no strip will be marked any more, and only marked strips are writable: everything will become read-only for ${apps}`,
+    lock: `scene recall and console config will be locked for ${apps} while any strip is safe`,
+  };
+}
+
+const connectedNote = (connected: number): string => (connected > 0 ? ` (${counted(connected, "app")} now)` : "");
+
+/** What a profile change does to the devices it takes rights from: which profile, which devices, what they are left with. */
+function profileLossText({ was, now, everyone, absent, connected, maybe }: RightsChange): string {
+  const effect = (single: boolean): string =>
+    now?.mode === "allow" && was?.mode !== "allow"
+      ? `${single ? "it" : "they"} will only be able to change the strips it lists`
+      : `more of the console will become read-only for ${single ? "it" : "them"}`;
+  if (now && was?.id === now.id) {
+    return `profile "${now.name}" will let its devices change less: ${effect(false)}${connectedNote(connected)}`;
+  }
+  const left = (single: boolean): string => `the global strips alone will apply to ${single ? "it" : "them"}, and ${effect(single)}`;
+  if (everyone) {
+    return now
+      ? `profile "${now.name}" will apply to every device no other profile recognises: ${effect(false)}${connectedNote(connected)}`
+      : `profile "${was?.name}" will no longer apply to every device no other profile recognises: ${left(false)}${connectedNote(connected)}`;
+  }
+  if (!absent && connected === 0) {
+    return `profile "${now?.name}" names a MAC address, and that of ${counted(maybe, "app")} is not known yet: if ${maybe === 1 ? "it is that one" : "it is one of them"}, ${effect(true)}`;
+  }
+  const one = connected === 1;
+  return now
+    ? `profile "${now.name}" will apply to ${counted(connected, "app")}: ${effect(one)}`
+    : `profile "${was?.name}" will no longer apply to ${counted(connected, "app")}: ${left(one)}`;
 }
 
 /** The whole-config route (PUT) refusing, in show mode, a change that makes more of the console read-only for bridged apps. */
@@ -1199,8 +1321,8 @@ export interface ConfigGateSources {
 }
 
 /** One show-mode gate on saved config changes. */
-export interface ConfigGate {
-  readonly id: ConfigGateId;
+export interface ConfigGate<Id extends ConfigGateId = ConfigGateId> {
+  readonly id: Id;
   /**
    * What the gate reads of a config, by value: with these the same before and after two changes,
    * the gate finds the same for both (the running bridge aside). A reason names an effect, not all
@@ -1218,7 +1340,7 @@ export interface ConfigGate {
   refusal(reasons: readonly GateReason[]): WingShowModeGateError;
 }
 
-const SYNC_GATE: ConfigGate = Object.freeze({
+const SYNC_GATE: ConfigGate<"sync"> = Object.freeze({
   id: "sync",
   inputs: (config: WingConfig): unknown => ({ consoleA: consoleAAddress(config), sync: config.sync ?? null }),
   reasons({ previous, next }: ConfigChange): GateReason[] {
@@ -1232,7 +1354,7 @@ const SYNC_GATE: ConfigGate = Object.freeze({
   refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingSyncShowModeGateError(reasons),
 });
 
-const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
+const BRIDGE_ROUTING_GATE: ConfigGate<"bridge-routing"> = Object.freeze({
   id: "bridge-routing",
   inputs: (config: WingConfig): unknown => ({
     consoleA: consoleAAddress(config),
@@ -1258,19 +1380,21 @@ const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
   refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingBridgeShowModeGateError(reasons),
 });
 
-const BRIDGE_RIGHTS_GATE: ConfigGate = Object.freeze({
+const rightsReasons = ({ previous, next }: ConfigChange, sources: ConfigGateSources): GateReason[] =>
+  bridgeRightsChangesNeedingConfirm(previous, next, () => sources.bridgeRouting().identities?.() ?? []);
+
+const BRIDGE_RIGHTS_GATE: ConfigGate<"bridge-rights"> = Object.freeze({
   id: "bridge-rights",
-  inputs(config: WingConfig): unknown {
-    const [was, now] = [recordedRights(config) ?? null, rightsOf(config)];
-    // Strips marked count only where the list is, or was, the ones writable: a strip made safe elsewhere
-    // meanwhile does not undo what the operator confirmed of the rest (a profile's rights among it).
-    const counts = now.safesMode === "whitelist" || was?.safesMode === "whitelist";
-    const read = (rights: BridgeRights | null): BridgeRights | null => (rights && !counts ? { ...rights, marked: undefined } : rights);
-    return { bridgeEnabled: config.bridgeEnabled, was: read(was), now: read(now) };
-  },
-  reasons: ({ previous, next }: ConfigChange): GateReason[] => bridgeRightsChangesNeedingConfirm(previous, next),
+  // The strips marked for everyone among them: what a profile takes away depends on them (one that applies them again).
+  inputs: (config: WingConfig): unknown => ({ bridgeEnabled: config.bridgeEnabled, was: recordedRights(config) ?? null, now: rightsOf(config) }),
+  reasons: rightsReasons,
+  // A device connected since, which the change restricts. Nothing else is new: the configs are the ones it was cleared for.
+  liveReasons: rightsReasons,
   refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingBridgeRightsShowModeGateError(reasons),
 });
+
+/** Every gate by its id: an id without its gate does not compile. */
+const GATES = { sync: SYNC_GATE, "bridge-routing": BRIDGE_ROUTING_GATE, "bridge-rights": BRIDGE_RIGHTS_GATE } as const satisfies { [K in ConfigGateId]: ConfigGate<K> };
 
 /**
  * Every gate, in order: sync's reasons come first in a combined refusal (a sync change that also
@@ -1278,7 +1402,7 @@ const BRIDGE_RIGHTS_GATE: ConfigGate = Object.freeze({
  * the registry test (wing-show-mode-registry.test.ts) only: the paths reach the gates through
  * clearConfigChange() and assertConfigChangeAllowed().
  */
-export const CONFIG_GATES: readonly ConfigGate[] = Object.freeze([SYNC_GATE, BRIDGE_ROUTING_GATE, BRIDGE_RIGHTS_GATE]);
+export const CONFIG_GATES: readonly ConfigGate[] = Object.freeze(Object.values(GATES));
 
 /**
  * Show mode applies when it is on before or after the change: turning it on in the same save does not
@@ -1319,6 +1443,8 @@ interface ClearedChange extends ConfigPatchChange {
   readonly confirmed: boolean;
   /** The path's own refusal (403 on a route), for a change that turns out not to be this one. */
   readonly refuse: RefuseChange;
+  /** How many devices the operator was told it cuts off (moreThanConfirmed). */
+  readonly confirmedDevices: number | undefined;
 }
 
 // One registry per instance of this module: the plugin, the bridge and the sync paths must load the
@@ -1353,7 +1479,41 @@ function reasonsOf(change: ConfigChange, sources: ConfigGateSources): GateReason
 }
 
 /** A path's own refusal: the reasons in words, and typed, for one whose words depend on what they are. */
-export type RefuseChange = (texts: string[], reasons: readonly GateReason[]) => WingConfirmRequiredError;
+export type RefuseChange = (texts: string[], reasons: readonly GateReason[], devices?: number) => WingConfirmRequiredError;
+
+/** How many connected devices `change` cuts off (or, discovery off, may lose): those of each listener it stops or restarts. */
+function devicesCutOff({ previous, next }: ConfigChange, sources: ConfigGateSources): number {
+  if (!previous?.bridgeEnabled) {
+    return 0;
+  }
+  const cut = BRIDGE_LISTENERS.filter(
+    (listener) =>
+      listener.on(previous) &&
+      !(next.bridgeEnabled && listener.on(next) && isDeepStrictEqual([consoleAAddress(previous), listener.settings(previous)], [consoleAAddress(next), listener.settings(next)])),
+  ).map(({ kind }) => kind);
+  if (cut.length === 0) {
+    return 0;
+  }
+  const { osc, native } = sources.bridgeRouting().connected?.() ?? { osc: 0, native: 0 };
+  return (cut.includes("osc") ? osc : 0) + (cut.includes("native") || cut.includes("discovery") ? native : 0);
+}
+
+/**
+ * The refusal of a confirmed change that cuts off more devices than the operator was told
+ * (`confirmedDevices`): asked again, with what it does now. Null: no more than told, or not said how many.
+ */
+function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { confirmedDevices, refuse }: { confirmedDevices?: number | undefined; refuse: RefuseChange }): WingConfirmRequiredError | null {
+  if (confirmedDevices === undefined) {
+    return null;
+  }
+  const devices = devicesCutOff(change, sources);
+  if (devices <= confirmedDevices) {
+    return null;
+  }
+  const reasons = reasonsOf(change, sources);
+  const more = devices - confirmedDevices;
+  return refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices);
+}
 
 /**
  * `patch` laid over `previous`, as the gates see it. Not parsed: the plugin's save gates the parsed
@@ -1421,25 +1581,29 @@ export class WingConfigPatchConfirmRequiredError extends WingConfirmRequiredErro
 /**
  * The confirmable paths' gate on `patch` laid over `previous`, the config in force: evaluates every
  * gate, in order, and throws `refuse(reasons)` when show mode applies, something was found and
- * `confirm` is not exactly true. Otherwise returns the clearance to hand to ctx.updateConfig() with
+ * `confirm` is not exactly true, or when more devices are cut off than `confirmedDevices`. Otherwise returns the clearance to hand to ctx.updateConfig() with
  * that patch.
  */
 export function clearConfigChange(
   change: ConfigPatchChange,
   sources: ConfigGateSources,
-  opts: { readonly confirm: boolean | undefined; readonly refuse: RefuseChange },
+  opts: { readonly confirm: boolean | undefined; readonly confirmedDevices?: number | undefined; readonly refuse: RefuseChange },
 ): ShowModeClearance {
   const confirmed = opts.confirm === true;
   const gated = changeOf(change);
   if (showModeApplies(gated) && !confirmed) {
     const reasons = reasonsOf(gated, sources);
     if (reasons.length > 0) {
-      throw opts.refuse(textsOf(reasons), reasons);
+      throw opts.refuse(textsOf(reasons), reasons, devicesCutOff(gated, sources));
     }
+  }
+  const more = showModeApplies(gated) && confirmed ? moreThanConfirmed(gated, sources, opts) : null;
+  if (more) {
+    throw more;
   }
   // The one place a clearance is made.
   const clearance = Object.freeze({ confirmed }) as unknown as ShowModeClearance;
-  issued.set(clearance, Object.freeze({ previous: structuredClone(change.previous), patch: structuredClone(change.patch), confirmed, refuse: opts.refuse }));
+  issued.set(clearance, Object.freeze({ previous: structuredClone(change.previous), patch: structuredClone(change.patch), confirmed, refuse: opts.refuse, confirmedDevices: opts.confirmedDevices }));
   return clearance;
 }
 
@@ -1449,7 +1613,7 @@ export function clearConfigChange(
  * - With a clearance (spent here, whatever comes of it), `cleared.patch` is the patch the plugin laid
  *   over `change.previous`. Issued for that patch over that config (both compared by value): nothing
  *   left to check but who is connected now (ConfigGate.liveReasons): a tablet that connected since is not
- *   cut off without a question, unless the operator confirmed. Otherwise a save landed in between (show mode turned on, sync or the routing
+ *   cut off without a question, nor, when the operator confirmed for a number of devices, more of them than that. Otherwise a save landed in between (show mode turned on, sync or the routing
  *   changed under it), or the clearance came with another patch. After `confirm: true`, a change that
  *   is the same for every gate (what they read, ConfigGate.inputs, the same before and after it as
  *   for the change confirmed: only an unrelated setting landed) passes, evaluating nothing. Otherwise,
@@ -1466,28 +1630,39 @@ export function assertConfigChangeAllowed(
   cleared?: { readonly clearance: ShowModeClearance | undefined; readonly patch: Partial<WingConfig> },
 ): boolean {
   const issuedFor = spend(cleared?.clearance);
+  const refuseMore = (confirmed: ClearedChange): void => {
+    const more = moreThanConfirmed(change, sources, confirmed);
+    if (more) {
+      throw more;
+    }
+  };
   if (issuedFor !== undefined && isDeepStrictEqual(issuedFor.previous, change.previous) && isDeepStrictEqual(issuedFor.patch, cleared?.patch)) {
     if (!showModeApplies(change)) {
       return false;
     }
-    const live = issuedFor.confirmed ? [] : CONFIG_GATES.flatMap((gate) => gate.liveReasons?.(change, sources) ?? []);
-    if (live.length > 0) {
-      throw issuedFor.refuse(textsOf(live), live);
+    if (issuedFor.confirmed) {
+      refuseMore(issuedFor);
+      return true;
     }
-    return issuedFor.confirmed;
+    const live = CONFIG_GATES.flatMap((gate) => gate.liveReasons?.(change, sources) ?? []);
+    if (live.length > 0) {
+      throw issuedFor.refuse(textsOf(live), live, devicesCutOff(change, sources));
+    }
+    return false;
   }
   if (!showModeApplies(change)) {
     return false;
   }
   if (issuedFor !== undefined) {
     if (issuedFor.confirmed && sameForTheGates(issuedFor, change.previous, cleared?.patch ?? {})) {
+      refuseMore(issuedFor);
       return true;
     }
     const reasons = reasonsOf(change, sources);
     if (reasons.length === 0) {
       return issuedFor.confirmed;
     }
-    throw issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons)) : issuedFor.refuse(textsOf(reasons), reasons);
+    throw issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons)) : issuedFor.refuse(textsOf(reasons), reasons, devicesCutOff(change, sources));
   }
   for (const gate of CONFIG_GATES) {
     const reasons = gate.reasons(change, sources);

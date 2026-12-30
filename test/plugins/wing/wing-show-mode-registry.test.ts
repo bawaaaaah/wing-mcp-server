@@ -98,7 +98,7 @@ describe("show mode gate registry", () => {
     const base = config({ sync: SYNC_ON, bridgeEnabled: true, bridgeProfiles: [MON_B] });
     const inputs = (c: WingConfig) => CONFIG_GATES.map((gate) => gate.inputs(c));
     expect(inputs(structuredClone(base)), "by value").to.deep.equal(inputs(base));
-    for (const unread of [{ boxMap: { A: [] } }, { bridgeName: "FOH" }, { bridgeSafes: { ...base.bridgeSafes, ch: [1] } }, { oscMirrorPort: 9000 }, { host: " 10.0.0.1 " }]) {
+    for (const unread of [{ boxMap: { A: [] } }, { bridgeName: "FOH" }, { oscMirrorPort: 9000 }, { host: " 10.0.0.1 " }]) {
       expect(inputs({ ...base, ...unread }), JSON.stringify(unread)).to.deep.equal(inputs(base));
     }
     const read: [ConfigGateId, Partial<WingConfig>][] = [
@@ -106,6 +106,7 @@ describe("show mode gate registry", () => {
       ["sync", { oscPort: 2224 }],
       ["sync", { sync: { ...SYNC_ON, syncAll: true } }],
       ["bridge-routing", { host: "10.0.0.9" }],
+      ["bridge-rights", { bridgeSafes: { ...base.bridgeSafes, ch: [1] } }],
       ["bridge-routing", { bridgeEnabled: false }],
       ["bridge-routing", { bridgeDefaultConsole: "B" }],
       ["bridge-routing", { bridgeProfiles: [{ ...MON_B, match: { ip: "10.0.0.70" } }] }],
@@ -330,9 +331,10 @@ describe("show mode gate registry", () => {
         reasons: ["peer changed (10.0.0.9:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.9 -> 10.0.0.3) while devices are routed to it"],
       },
       { what: "a profile's rights", landed: (c) => ({ ...c, bridgeProfiles: [{ ...MON_B, mode: "allow" }] }), reasons: [SYNC_REASON, BRIDGE_REASON] },
+      { what: "a strip made safe", landed: (c) => ({ ...c, bridgeSafes: { ...c.bridgeSafes, ch: [1, 2] } }), reasons: [SYNC_REASON, BRIDGE_REASON] },
       // Passes: what every gate reads is as it was.
       { what: "the box map", landed: (c) => ({ ...c, boxMap: { A: [] } }) },
-      { what: "the bridge's safes and name", landed: (c) => ({ ...c, bridgeName: "FOH", bridgeSafes: { ...c.bridgeSafes, ch: [1, 2] } }) },
+      { what: "the bridge's name", landed: (c) => ({ ...c, bridgeName: "FOH" }) },
       { what: "the OSC mirror", landed: (c) => ({ ...c, oscMirrorEnabled: true, oscMirrorHost: "10.0.0.50", oscMirrorPort: 9000 }) },
       // Passes: no gate applies with show mode off before and after.
       { what: "show mode turned off", landed: (c) => ({ ...c, showMode: false }) },

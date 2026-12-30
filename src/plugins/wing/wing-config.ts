@@ -5,6 +5,7 @@ import { getEnvBool, getEnvInt, getEnvString } from "../../core/env.js";
 import type { KeyedChannelScope } from "./wing-channel-copy.js";
 import { canonicalHost, isLoopbackHost, normalizePeerHost, resolverSpelling, sameConsoleHost } from "#shared/console-host.js";
 import { CONSOLE_IDS, type ConsoleId } from "#shared/console-id.js";
+import { PROFILE_NAME_MAX } from "#shared/device-match.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import { formatZodIssues } from "./wing-errors.js";
 
@@ -106,7 +107,7 @@ const ORIGIN_ENTRY = /^(?:null|[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9._~%-]+|\[[0-9a-f
 
 export const BridgeProfileSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "id: lowercase letters, digits and dashes"),
-  name: z.string().min(1).max(40),
+  name: z.string().min(1, "give it one").max(PROFILE_NAME_MAX, `at most ${PROFILE_NAME_MAX} characters`),
   match: z
     .object({
       ip: z.string().trim().optional(),

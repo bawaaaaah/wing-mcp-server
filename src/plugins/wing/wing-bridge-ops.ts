@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { BridgeStatus } from "./wing-bridge.js";
 import { countSafes } from "./wing-bridge-safes.js";
-import { bridgeRoutingIssue, bridgeSettingsFromConfig } from "./wing-bridge-settings.js";
+import { bridgeRoutingIssue, bridgeSettingsFromConfig, profileMacProblems } from "./wing-bridge-settings.js";
 import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProfile, type BridgeSafes, type WingConfig } from "./wing-config.js";
 import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
@@ -42,6 +42,12 @@ export const BRIDGE_CONFIGURE_SHAPE = {
         "needed while the bridge is on). Never falls back to the other one.",
     ),
   confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console, cuts off connected ones (the bridge's ports, interface, or what discovery announces, while it runs; the bridge, osc, native or discovery turned off while devices are connected), or makes more read-only for bridged apps (safesMode, safesScope \"mix\", protectGlobal on)."),
+  confirmedDevices: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("With confirm: how many connected devices the operator was told this cuts off (the refusal's count). More by the time it applies: asked again."),
   dryRun: z
     .boolean()
     .optional()
@@ -53,6 +59,9 @@ export const BRIDGE_CONFIGURE_SHAPE = {
 };
 
 const indexList = (max: number) => z.array(z.number().int().min(1).max(max)).optional();
+
+/** What only says how to make the change, not what to change. */
+const HOW: ReadonlySet<string> = new Set(["confirm", "confirmedDevices", "dryRun"] satisfies (keyof typeof BRIDGE_CONFIGURE_SHAPE)[]);
 
 /** What `wing_bridge_set_safes` and `PUT|POST /bridge/safes` accept. */
 export const BRIDGE_SAFES_SHAPE = {
@@ -66,7 +75,7 @@ export const BRIDGE_SAFES_SHAPE = {
   main: indexList(MAIN_COUNT),
   mtx: indexList(MATRIX_COUNT),
   dca: indexList(DCA_COUNT),
-  confirm: z.boolean().optional().describe("Required while show mode is on when no strip is left marked while only marked strips are writable (safesMode \"whitelist\"): everything becomes read-only for bridged apps."),
+  confirm: z.boolean().optional().describe("Required while show mode is on when a strip is unmarked while only marked strips are writable (safesMode \"whitelist\"): it becomes read-only for bridged apps. Marking or unmarking safe strips (\"blacklist\") never needs it."),
 };
 
 export type BridgeConfigureInput = { [K in keyof typeof BRIDGE_CONFIGURE_SHAPE]?: z.infer<(typeof BRIDGE_CONFIGURE_SHAPE)[K]> };
@@ -95,8 +104,8 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
 /** A bridge change (its routing, what restarts or turns off its listeners, what apps may change) show mode refuses without `confirm: true` (the dashboard answers it with 403). */
 export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
   /** `effect`: what the change does, from its typed reasons (bridgeChangeEffect). */
-  constructor(reasons: string[], effect = "moves devices to another console") {
-    super(`Show mode is on and this bridge change ${effect} (${shownReasons(reasons)}). Confirm with the operator, then send it again with confirm: true.`, reasons);
+  constructor(reasons: string[], effect = "moves devices to another console", devices?: number) {
+    super(`Show mode is on and this bridge change ${effect} (${shownReasons(reasons)}). Confirm with the operator, then send it again with confirm: true.`, reasons, devices || undefined);
   }
 }
 
@@ -105,7 +114,7 @@ function asConfigValueError(err: unknown): unknown {
   return err instanceof z.ZodError ? WingConfigValueError.fromIssues(err.issues, "config") : err;
 }
 
-async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { confirm?: boolean | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeStatus> {
+async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { confirm?: boolean | undefined; confirmedDevices?: number | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeStatus> {
   const current = ctx.getConfig();
   const fields = typeof patch === "function" ? patch(current) : patch;
   const next = { ...current, ...fields } as WingConfig;
@@ -134,7 +143,11 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
   const clearance = clearConfigChange(
     { previous: current, patch: fields },
     { bridgeRouting: () => ctx.bridge.routingGate() },
-    { confirm: opts.confirm, refuse: (texts, reasons) => new WingBridgeConfirmRequiredError(texts, bridgeChangeEffect(reasons)) },
+    {
+      confirm: opts.confirm,
+      confirmedDevices: opts.confirmedDevices,
+      refuse: (texts, reasons, devices) => new WingBridgeConfirmRequiredError(texts, bridgeChangeEffect(reasons), devices),
+    },
   );
   try {
     // Checked here (confirm given, or nothing re-pointed); the plugin checks again only if the config changed first.
@@ -190,9 +203,9 @@ export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureIn
     patch.bridgeDefaultConsole = input.defaultConsole;
   }
   if (Object.keys(patch).length === 0) {
-    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => k !== "confirm" && k !== "dryRun").join(", ")}.`);
+    throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => !HOW.has(k)).join(", ")}.`);
   }
-  return persist(ctx, patch, { confirm: input.confirm, dryRun: input.dryRun });
+  return persist(ctx, patch, { confirm: input.confirm, confirmedDevices: input.confirmedDevices, dryRun: input.dryRun });
 }
 
 /** What `wing_bridge_set_profiles` and the profile routes accept. */
@@ -203,7 +216,7 @@ export const BRIDGE_PROFILES_SHAPE = {
     .describe("replace (default): `profiles` becomes the whole list. upsert: add or update `profiles` by id. remove: delete the profiles whose id is in `ids`."),
   profiles: z.array(BridgeProfileSchema).optional(),
   ids: z.array(z.string()).optional(),
-  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console (a profile's `console`), or lets a profile's devices, or (a profile without criteria) every other device, change less than before."),
+  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console (a profile's `console`), or leaves devices with fewer rights than before: a profile's own, a connected one (a profile added, removed, or with other criteria), or, by a profile without criteria, every device no other recognises."),
 };
 
 export type BridgeProfilesMode = "replace" | "upsert" | "remove";
@@ -247,6 +260,11 @@ export function setBridgeProfiles(
   if (emptyAllow.length > 0) {
     const names = emptyAllow.map((p) => `"${p.name}"`).join(", ");
     throw new WingValueError(`${names}: "Only these strips" needs at least one strip; to protect strips instead, use "Extra safe strips".`);
+  }
+  // Before show mode's question, as the save would (configChangeProblems).
+  const [noMac, ...others] = profileMacProblems(profiles ?? [], stored);
+  if (noMac) {
+    throw new WingConfigValueError([noMac, ...others]);
   }
   // From the list in force when the plugin saves it: a profile saved meanwhile is kept.
   return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);

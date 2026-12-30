@@ -4,7 +4,7 @@ import { BridgeListeners, LISTENER_KINDS, type BridgeListenErrors } from "./wing
 import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
 import { consoleUnder, peerEndpointKey, routingViewOfSettings, type BridgeSettings } from "./wing-bridge-settings.js";
 import { BridgeConsoleSide, type BridgeSideHost, type MixStrip } from "./wing-bridge-side.js";
-import { matchProfile, parseDeviceModel } from "./wing-bridge-identity.js";
+import { matchProfile, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import type { BridgeMeterStatus, WingBridgeMeters } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
 import { WingDiscoveryResponder, type DiscoveryResponderStatus } from "./wing-bridge-discovery.js";
@@ -571,9 +571,14 @@ export class WingBridge {
     return { mac: identity?.mac ?? null, model, profile: statusProfile(route) };
   }
 
+  /** Who a connected client is, as known now: nothing is looked up. */
+  private knownIdentity(client: BridgeClient): ClientIdentity {
+    return this.identities.cached(client) ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
+  }
+
   /**
    * What the show-mode gate needs from the running bridge: the routing it last ran with, how many
-   * devices are connected, which listeners could not listen, and which devices a routing change would
+   * devices are connected and who they are, which listeners could not listen, and which devices a routing change would
    * move (from what is known of them; nothing is looked up).
    */
   routingGate(): BridgeRoutingGateOptions {
@@ -581,10 +586,11 @@ export class WingBridge {
       lastActive: this.lastActiveRouting,
       connected: () => ({ osc: this.osc?.getClients().length ?? 0, native: this.native?.getStatus().sessions.length ?? 0 }),
       notListening: () => LISTENER_KINDS.filter((kind) => this.listeners.errors[kind] !== null),
+      identities: () => this.connectedClients().map((client) => this.knownIdentity(client)),
       movedClients: (before, after) => {
         const moved = new Set<string>();
         for (const client of this.connectedClients()) {
-          const identity = this.identities.cached(client) ?? { ip: client.address, mac: null, model: parseDeviceModel(client.userAgent) };
+          const identity = this.knownIdentity(client);
           const from = consoleUnder(before, identity);
           const to = consoleUnder(after, identity);
           if (from !== to) {

@@ -1,0 +1,323 @@
+// Show mode's rights gate, by effective rights: what each device (connected, or that no profile names) may
+// write before and after a save, the global safes and its profile together. Profiles used to be compared by
+// id and judged with the global safes to come: a profile deleted, renumbered, reordered or pointed at
+// another device took rights away without a question, and one that recognises nobody asked.
+
+import { expect } from "chai";
+import type { ClientIdentity } from "../../../src/plugins/wing/wing-bridge-identity.js";
+import { configureBridge, setBridgeProfiles } from "../../../src/plugins/wing/wing-bridge.js";
+import { profileMacProblems } from "../../../src/plugins/wing/wing-bridge-settings.js";
+import { bridgeConfigDefaults, BridgeProfileSchema, type BridgeProfile, type BridgeSafes, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import {
+  assertConfigChangeAllowed,
+  bridgeRightsChangesNeedingConfirm,
+  clearConfigChange,
+  CONFIG_GATES,
+  lastActiveRoutingFor,
+  WingBridgeRightsShowModeGateError,
+  WingConfigChangedMeanwhileError,
+  type BridgeRoutingGateOptions,
+} from "../../../src/plugins/wing/wing-show-mode.js";
+import { WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { someoneLoses } from "./rights-oracle.js";
+
+const NONE: BridgeSafes = { ch: [], aux: [], bus: [], main: [], mtx: [], dca: [] };
+const strips = (some: Partial<BridgeSafes>): BridgeSafes => ({ ...NONE, ...some });
+const profile = (over: Record<string, unknown>): BridgeProfile => BridgeProfileSchema.parse({ id: "p", name: "P", mode: "safes", ...over });
+const config = (over: Partial<WingConfig> = {}): WingConfig => ({
+  host: "10.0.0.1", oscPort: 2223, discoveryPort: 2222, meterTcpPort: 2222, meterUdpPort: 14135,
+  warmCacheOnConnect: false, oscMirrorEnabled: false, oscMirrorHost: "", oscMirrorPort: 0,
+  showMode: true, boxMap: {}, ...bridgeConfigDefaults(), bridgeEnabled: true, ...over,
+});
+const tablet = (n: number, over: Partial<ClientIdentity> = {}): ClientIdentity => ({ ip: `10.0.0.${n}`, mac: `02:00:00:00:00:${n}`, model: "SM-X700", ...over });
+const asked = (was: WingConfig, patch: Partial<WingConfig>, connected: readonly ClientIdentity[] = []): string[] =>
+  bridgeRightsChangesNeedingConfirm(was, { ...was, ...patch }, () => connected).map((reason) => reason.text);
+
+const BUS3 = { mode: "allow", allow: { bus: [3] } };
+const OWN = profile({ id: "own", name: "Own", match: { ip: "10.0.0.21" }, ...BUS3, scope: "full", applyGlobal: false });
+const WHITELIST = { bridgeSafesMode: "whitelist" as const };
+
+describe("show mode's rights gate: what each device may write, before and after", () => {
+  const T21 = [tablet(21)];
+  const CASES: { what: string; was: Partial<WingConfig>; patch: Partial<WingConfig>; connected?: ClientIdentity[]; reasons: string[] }[] = [
+    // Rights lost that were not asked.
+    {
+      what: "a profile that gave its tablet more than the global safes deleted",
+      was: { bridgeSafes: strips({ bus: [3] }), bridgeProfiles: [OWN] }, patch: { bridgeProfiles: [] }, connected: T21,
+      reasons: ['profile "Own" will no longer apply to 1 connected app: the global strips alone will apply to it, and more of the console will become read-only for it'],
+    },
+    { what: "the same, its tablet not connected", was: { bridgeSafes: strips({ bus: [3] }), bridgeProfiles: [OWN] }, patch: { bridgeProfiles: [] }, connected: [tablet(22)], reasons: [] },
+    {
+      what: "a restricting profile pointed at the tablet connected (.22 -> .21)",
+      was: { bridgeProfiles: [profile({ match: { ip: "10.0.0.22" }, ...BUS3 })] }, patch: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, ...BUS3 })] }, connected: T21,
+      reasons: ['profile "P" will apply to 1 connected app: it will only be able to change the strips it lists'],
+    },
+    {
+      what: "a new profile on a model, two of them connected",
+      was: {}, patch: { bridgeProfiles: [profile({ match: { model: "ipad" }, ...BUS3 })] }, connected: [tablet(21, { model: "iPad" }), tablet(22, { model: "iPad" }), tablet(23)],
+      reasons: ['profile "P" will apply to 2 connected apps: they will only be able to change the strips it lists'],
+    },
+    {
+      what: "the profile of a tablet replaced by a stricter one under another id",
+      was: { bridgeProfiles: [profile({ id: "a", match: { ip: "10.0.0.21" }, ...BUS3, scope: "full" })] }, patch: { bridgeProfiles: [profile({ id: "b", name: "B", match: { ip: "10.0.0.21" }, ...BUS3 })] }, connected: T21,
+      reasons: ['profile "B" will apply to 1 connected app: more of the console will become read-only for it'],
+    },
+    {
+      what: "two profiles as specific as each other reordered",
+      was: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" } }), profile({ id: "q", name: "Q", match: { model: "SM-X700" }, ...BUS3 })] },
+      patch: { bridgeProfiles: [profile({ id: "q", name: "Q", match: { model: "SM-X700" }, ...BUS3 }), profile({ match: { ip: "10.0.0.21" } })] }, connected: T21,
+      reasons: ['profile "Q" will apply to 1 connected app: it will only be able to change the strips it lists'],
+    },
+    {
+      what: "the default profile replaced by a stricter one under another id",
+      was: { bridgeProfiles: [profile({ id: "a", ...BUS3, scope: "full" })] }, patch: { bridgeProfiles: [profile({ id: "b", name: "B", ...BUS3 })] },
+      reasons: ['profile "B" will apply to every device no other profile recognises: more of the console will become read-only for them'],
+    },
+    {
+      what: "the default profile, which gave more than the global safes, deleted, a tablet on it",
+      was: { bridgeSafes: strips({ bus: [3] }), bridgeProfiles: [profile({ ...BUS3, applyGlobal: false })] }, patch: { bridgeProfiles: [] }, connected: T21,
+      reasons: ['profile "P" will no longer apply to every device no other profile recognises: the global strips alone will apply to them, and more of the console will become read-only for them (1 connected app now)'],
+    },
+    {
+      what: "the only writable strip swapped for another",
+      was: { ...WHITELIST, bridgeSafes: strips({ ch: [1] }) }, patch: { bridgeSafes: strips({ dca: [8] }) },
+      reasons: ["ch 1 will no longer be marked, and only marked strips are writable: it will become read-only for bridged apps"],
+    },
+    {
+      what: "eight writable strips cut down to one, two apps connected",
+      was: { ...WHITELIST, bridgeSafes: strips({ ch: [1, 2, 3, 4, 5, 6, 7, 8] }) }, patch: { bridgeSafes: strips({ ch: [1] }) }, connected: [tablet(21), tablet(22)],
+      reasons: ["7 strips will no longer be marked, and only marked strips are writable: they will become read-only for bridged apps (2 connected apps now)"],
+    },
+    {
+      what: "a profile named after a MAC while the MAC of a connected app is not known",
+      was: {}, patch: { bridgeProfiles: [profile({ match: { mac: "02:00:00:00:00:21" }, ...BUS3 })] }, connected: [tablet(21, { mac: null }), tablet(22)],
+      reasons: ['profile "P" names a MAC address, and that of 1 connected app is not known yet: if it is that one, it will only be able to change the strips it lists'],
+    },
+    // Judged with the global safes of each side, not of the one to come.
+    {
+      what: "the global strips applied again to a profile, one of its own marked in the same save: marking alone would not have reached it",
+      was: { bridgeProfiles: [OWN] }, patch: { bridgeSafes: strips({ bus: [3] }), bridgeProfiles: [{ ...OWN, applyGlobal: true }] },
+      reasons: ['profile "Own" will let its devices change less: more of the console will become read-only for them'],
+    },
+    {
+      what: "a mode taking what a new default profile gives back",
+      was: { bridgeSafesMode: "whitelist", bridgeSafes: strips({ bus: [3] }) }, patch: { bridgeSafesMode: "blacklist", bridgeProfiles: [profile({ ...BUS3, applyGlobal: false })] }, reasons: [],
+    },
+    // Asked, and nobody lost anything.
+    {
+      what: "a default profile behind another one: it recognises nobody",
+      was: { bridgeProfiles: [profile({ id: "first", name: "First" }), profile({})] }, patch: { bridgeProfiles: [profile({ id: "first", name: "First" }), profile({ ...BUS3 })] }, connected: T21, reasons: [],
+    },
+    { what: "only the marked strips writable, every device on a list of its own", was: { bridgeProfiles: [profile({ ...BUS3, applyGlobal: false })] }, patch: { ...WHITELIST }, connected: T21, reasons: [] },
+    {
+      what: "the same, but for the tablet of a profile that follows them: not said of every app",
+      was: { bridgeProfiles: [profile({ ...BUS3, applyGlobal: false }), profile({ id: "q", name: "Q", match: { ip: "10.0.0.22" } })] }, patch: { ...WHITELIST },
+      reasons: ["only marked strips will be writable, and none is marked: everything will become read-only for the apps the global strips apply to"],
+    },
+    { what: "scenes locked, every device on a list of its own (they never had them)", was: { bridgeProtectGlobal: false, bridgeProfiles: [profile(BUS3)] }, patch: { bridgeProtectGlobal: true }, reasons: [] },
+    // Marking safe strips is what both lists are for.
+    { what: "a strip made safe for everyone", was: {}, patch: { bridgeSafes: strips({ ch: [1] }) }, connected: T21, reasons: [] },
+    { what: "a strip made safe for one profile", was: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" } })] }, patch: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, safes: { ch: [1] } })] }, connected: T21, reasons: [] },
+    {
+      what: "a new profile of safe strips over a connected tablet: not a list extended",
+      was: {}, patch: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, safes: { ch: [1] } })] }, connected: T21,
+      reasons: ['profile "P" will apply to 1 connected app: more of the console will become read-only for it'],
+    },
+    // A MAC that is none, saved before it was refused, was taken for that of every device whose MAC is not known.
+    { what: 'a profile on the MAC "zz"', was: {}, patch: { bridgeProfiles: [profile({ match: { mac: "zz" }, ...BUS3 })] }, connected: [tablet(21, { mac: null })], reasons: [] },
+    // The operator's decision: a profile's own devices, connected or not (the next one to connect finds itself locked out).
+    {
+      what: "a profile restricted, its tablet not connected",
+      was: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" } })] }, patch: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, ...BUS3 })] },
+      reasons: ['profile "P" will let its devices change less: they will only be able to change the strips it lists'],
+    },
+  ];
+  for (const { what, was, patch, connected, reasons } of CASES) {
+    it(`${what}: ${reasons.length > 0 ? "asked" : "not asked"}`, () => {
+      expect(asked(config(was), patch, connected)).to.deep.equal(reasons);
+      expect(asked(config({ ...was, bridgeEnabled: false }), patch, connected), "the bridge off").to.deep.equal([]);
+    });
+  }
+
+  it("the whole console marked, forty profiles, sixty-four apps connected: judged in no time a save would notice", () => {
+    const all = (n: number): number[] => Array.from({ length: n }, (_, i) => i + 1);
+    const every = strips({ ch: all(40), aux: all(8), bus: all(16), main: all(4), mtx: all(8), dca: all(16) });
+    const profiles = all(40).map((n) => profile({ id: `p${n}`, name: `P${n}`, match: { ip: `10.0.0.${n}` }, mode: "allow", scope: "full", allow: every }));
+    const start = performance.now();
+    expect(asked(config({ bridgeSafes: every, bridgeProfiles: profiles }), { bridgeProfiles: profiles.map((p) => ({ ...p, scope: "mix" })), bridgeSafesMode: "whitelist" }, all(64).map((n) => tablet(n)))).to.not.deep.equal([]);
+    expect(performance.now() - start).to.be.lessThan(5000);
+  });
+
+  describe("any two states: asked if and only if a device loses something", () => {
+    // mulberry32 from a fixed seed: the same states every run.
+    let seed = 29;
+    /* eslint-disable no-bitwise -- the generator is made of them */
+    const pick = (n: number): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    /* eslint-enable no-bitwise */
+    const one = <T>(...of: readonly T[]): T => of[pick(of.length)] as T;
+    const LISTS = [NONE, strips({ ch: [1] }), strips({ ch: [1, 2] }), strips({ bus: [3] }), strips({ bus: [3, 4] }), strips({ dca: [8] }), strips({ main: [1], mtx: [1] })];
+    const MATCHES = [{}, { ip: "10.0.0.21" }, { ip: "10.0.0.22" }, { model: "iPad" }, { mac: "02:00:00:00:00:21" }, { ip: "10.0.0.21", model: "iPad" }];
+    const anyProfile = (id: string): BridgeProfile =>
+      profile({ id, name: id, match: one(...MATCHES), mode: one("allow", "safes"), scope: one("mix", "full"), applyGlobal: one(true, false), allow: one(...LISTS), safes: one(...LISTS) });
+    const anyState = (): Partial<WingConfig> => ({
+      bridgeSafesMode: one("blacklist", "blacklist", "whitelist"), bridgeSafesScope: one("mix", "full"), bridgeProtectGlobal: one(true, false), bridgeSafes: one(...LISTS),
+      bridgeProfiles: ["a", "b", "c"].slice(0, pick(4)).map(anyProfile),
+    });
+    /** Some of what an operator changes: a setting, or the profiles' list, one of them, its id, its criteria, the order. */
+    const anyChange = (c: WingConfig): Partial<WingConfig> => {
+      const { bridgeProfiles: list } = c;
+      const at = pick(Math.max(1, list.length));
+      const edit = (change: (p: BridgeProfile) => BridgeProfile[]): BridgeProfile[] => list.flatMap((p, i) => (i === at ? change(p) : [p]));
+      const { bridgeProfiles, ...settings } = anyState();
+      return one<() => Partial<WingConfig>>(
+        () => ({ bridgeProfiles }), () => settings, () => ({ bridgeSafes: one(...LISTS) }), () => ({ ...settings, bridgeProfiles }),
+        () => ({ bridgeProfiles: edit(() => []) }),
+        () => ({ bridgeProfiles: edit((p) => [{ ...p, id: "z", name: "z" }]) }),
+        () => ({ bridgeProfiles: edit((p) => [{ ...p, match: one(...MATCHES) }]) }),
+        () => ({ bridgeProfiles: edit((p) => [{ ...anyProfile(p.id), match: p.match }]) }),
+        () => ({ bridgeProfiles: [...list].reverse() }),
+        () => ({ bridgeProfiles: [...list, anyProfile("n")] }),
+      )();
+    };
+    const DEVICES = [tablet(21, { model: "iPad" }), tablet(21), tablet(22, { model: "iPad" }), tablet(23), tablet(24, { model: null })];
+
+    it("live, with any devices connected", () => {
+      const count = { asked: 0, free: 0 };
+      for (let i = 0; i < 4000; i += 1) {
+        const was = config(anyState());
+        const next = { ...was, ...anyChange(was) };
+        const connected = DEVICES.filter(() => pick(2) === 0);
+        const reasons = asked(was, next, connected);
+        expect(reasons.length > 0, JSON.stringify({ was, next, connected, reasons })).to.equal(someoneLoses(was, next, connected));
+        count[reasons.length > 0 ? "asked" : "free"] += 1;
+      }
+      expect(Math.min(count.asked, count.free), "both answers seen").to.be.greaterThan(800);
+    });
+
+    it("the bridge off in between: turning it back on asks what the change made live, nobody connected, would have", () => {
+      for (let i = 0; i < 1000; i += 1) {
+        const was = config(anyState());
+        const next = { ...was, ...anyChange(was) };
+        const save = (previous: WingConfig, to: WingConfig): WingConfig => {
+          const record = JSON.parse(JSON.stringify(lastActiveRoutingFor(previous, to))) as Record<string, unknown>;
+          return { ...to, bridgeLastActiveRouting: record };
+        };
+        const off = save(was, { ...was, bridgeEnabled: false });
+        const changed = save(off, { ...off, ...next, bridgeEnabled: false, bridgeLastActiveRouting: off.bridgeLastActiveRouting });
+        expect(asked(changed, { bridgeEnabled: true }), JSON.stringify({ was, next })).to.deep.equal(asked(was, next));
+      }
+    });
+  });
+
+  describe("on the paths that save", () => {
+    const refuse = (texts: string[]): WingConfirmRequiredError => new WingConfirmRequiredError("asked", texts);
+    const sources = (gate: BridgeRoutingGateOptions) => ({ bridgeRouting: () => gate });
+    const thrownBy = (run: () => unknown): unknown => {
+      try {
+        run();
+      } catch (err) {
+        return err;
+      }
+      return null;
+    };
+
+    // Who is connected is read again as it applies: with the config it was cleared for, nothing else would be.
+    it("a tablet the change restricts connecting between the check and the save: asked, not cut down unasked", () => {
+      const previous = config();
+      const patch = { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, ...BUS3 })] };
+      const clearance = clearConfigChange({ previous, patch }, sources({}), { confirm: undefined, refuse });
+      const err = thrownBy(() => assertConfigChangeAllowed({ previous, next: { ...previous, ...patch } }, sources({ identities: () => T21 }), { clearance, patch }));
+      expect((err as WingConfirmRequiredError).reasons).to.deep.equal(['profile "P" will apply to 1 connected app: it will only be able to change the strips it lists']);
+    });
+
+    it("the whole-config PUT refuses it (no confirm there)", () => {
+      const previous = config();
+      const next = { ...previous, bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, ...BUS3 })] };
+      expect(thrownBy(() => assertConfigChangeAllowed({ previous, next }, sources({ identities: () => T21 })))).to.be.instanceOf(WingBridgeRightsShowModeGateError);
+    });
+
+    // The gate reads the strips marked for everyone; it did not say so, and the confirmation of one change passed for another.
+    it("confirmed, the global strips applied again to a profile, one of its own marked meanwhile: asked again", () => {
+      const previous = config({ bridgeProfiles: [OWN] });
+      const patch = { bridgeProfiles: [{ ...OWN, applyGlobal: true }] };
+      const clearance = clearConfigChange({ previous, patch }, sources({}), { confirm: true, refuse });
+      const marked = { ...previous, bridgeSafes: strips({ bus: [3] }) };
+      const err = thrownBy(() => assertConfigChangeAllowed({ previous: marked, next: { ...marked, ...patch } }, sources({}), { clearance, patch }));
+      expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
+      const gate = CONFIG_GATES.find(({ id }) => id === "bridge-rights");
+      expect(gate?.inputs(marked)).to.not.deep.equal(gate?.inputs(previous));
+    });
+
+    describe("confirmed for a number of devices (confirmedDevices)", () => {
+      const bridge = (devices: { osc: number; native: number }, start: WingConfig = config({ bridgeNative: true, bridgeDiscovery: true })) => {
+        let saved = start;
+        const ctx = {
+          getConfig: () => saved,
+          updateConfig: async (patch: Partial<WingConfig>) => (saved = { ...saved, ...patch }),
+          bridge: { getStatus: () => ({}), routingGate: () => ({ connected: () => devices }) },
+        } as unknown as WingPluginContext;
+        return { ctx, saved: () => saved, start };
+      };
+      const refusal = async (run: Promise<unknown>): Promise<WingConfirmRequiredError | null> =>
+        run.then(() => null, (err: unknown) => {
+          expect(err).to.be.instanceOf(WingConfirmRequiredError);
+          return err as WingConfirmRequiredError;
+        });
+
+      it("the refusal says how many; one more by the time it is confirmed is asked again, no more or fewer is not", async () => {
+        const two = bridge({ osc: 1, native: 1 });
+        expect((await refusal(configureBridge(two.ctx, { enabled: false })))?.devices).to.equal(2);
+        const more = await refusal(configureBridge(two.ctx, { enabled: false, confirm: true, confirmedDevices: 1 }));
+        expect(more?.reasons).to.deep.equal(["the bridge will be turned off: 1 connected OSC app and 1 connected tablet will be disconnected", "1 connected device more than when this was confirmed"]);
+        expect(more?.devices).to.equal(2);
+        expect(two.saved(), "nothing saved").to.equal(two.start);
+        for (const confirmedDevices of [2, 3, undefined]) {
+          const { ctx, saved } = bridge({ osc: 1, native: 1 });
+          expect(await refusal(configureBridge(ctx, { enabled: false, confirm: true, confirmedDevices }))).to.equal(null);
+          expect(saved().bridgeEnabled).to.equal(false);
+        }
+      });
+
+      it("counts the devices of the listener it moves or stops, no other", async () => {
+        for (const [change, cut] of [[{ nativePort: 9001 }, 4], [{ oscPort: 9000 }, 3], [{ native: false }, 4], [{ discovery: false }, 4], [{ name: "FOH" }, 4], [{ osc: false }, 3]] as const) {
+          const what = JSON.stringify(change);
+          expect(await refusal(configureBridge(bridge({ osc: 3, native: 4 }).ctx, { ...change, confirm: true, confirmedDevices: cut })), what).to.equal(null);
+          expect((await refusal(configureBridge(bridge({ osc: 3, native: 4 }).ctx, { ...change, confirm: true, confirmedDevices: cut - 1 })))?.devices, what).to.equal(cut);
+        }
+      });
+
+      it("connected between the check and the save: asked again; with show mode off, never", () => {
+        const previous = config({ bridgeNative: true });
+        const patch = { bridgeEnabled: false };
+        const at = (native: number) => sources({ connected: () => ({ osc: 0, native }) });
+        const clearance = clearConfigChange({ previous, patch }, at(1), { confirm: true, confirmedDevices: 1, refuse });
+        expect(thrownBy(() => assertConfigChangeAllowed({ previous, next: { ...previous, ...patch } }, at(2), { clearance, patch }))).to.be.instanceOf(WingConfirmRequiredError);
+        const off = { ...previous, showMode: false };
+        expect(() => clearConfigChange({ previous: off, patch }, at(2), { confirm: true, confirmedDevices: 1, refuse })).to.not.throw();
+      });
+    });
+
+    it("a MAC that is none is refused, before show mode asks anything; one saved before stays", async () => {
+      const stored = profile({ id: "old", name: "Old", match: { mac: "zz" } });
+      let saved = config({ bridgeProfiles: [stored] });
+      const ctx = {
+        getConfig: () => saved,
+        updateConfig: async (patch: Partial<WingConfig> | ((now: WingConfig) => Partial<WingConfig>)) => (saved = { ...saved, ...(typeof patch === "function" ? patch(saved) : patch) }),
+        bridge: { getStatus: () => ({}), routingGate: () => ({}) },
+      } as unknown as WingPluginContext;
+      const err = thrownBy(() => void setBridgeProfiles(ctx, "upsert", [profile({ name: "Drums", match: { mac: "d2:e2:2d:b9:f4" } })]));
+      expect((err as Error).message).to.include('"Drums": "d2:e2:2d:b9:f4" is not a MAC address');
+      await setBridgeProfiles(ctx, "upsert", [{ ...stored, name: "Renamed" }, profile({ match: { mac: "D2-E2-2D-B9-F4-86" } })]);
+      expect(saved.bridgeProfiles.map(({ name }) => name)).to.deep.equal(["Renamed", "P"]);
+      // The whole-config route's check, and a name's length in words.
+      expect(profileMacProblems([stored, profile({ match: { mac: "zz" } })], [stored]).map(({ field }) => field)).to.deep.equal(["bridgeProfiles.1.match.mac"]);
+      expect(BridgeProfileSchema.safeParse({ ...stored, name: "x".repeat(41) }).error?.issues[0]?.message).to.equal("at most 40 characters");
+    });
+  });
+});

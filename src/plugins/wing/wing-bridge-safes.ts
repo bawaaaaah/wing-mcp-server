@@ -504,18 +504,37 @@ function samplePaths(lists: readonly BridgeSafes[]): string[] {
   return paths;
 }
 
-/**
- * Whether a device under `after` may no longer write something it may under `before` (null: no
- * profile, the global safes alone), with the same global safes for both. The policies themselves
- * answer (buildClientPolicy), on one path of each part they tell apart.
- */
-export function restrictsMore(before: ProfileRights | null, after: ProfileRights | null, global: GlobalSafes): boolean {
-  // The input patches and the inserted FX are the console's: no profile's rights change them.
+/** What one device's rights are made of: the global safes, and its profile's (null: no profile, the global safes alone). */
+export interface DeviceRights {
+  readonly global: GlobalSafes;
+  readonly profile: ProfileRights | null;
+}
+
+/** Whether a device with `rights` may write a path: the policies the bridge enforces answer (buildClientPolicy). */
+export function writableUnder({ global, profile }: DeviceRights): (path: string) => boolean {
+  // The input patches and the inserted FX are the console's: no setting of the rights changes them.
   const noSources: SourceLookup = () => ({ main: null, alt: null });
   const everyone = buildGlobalPolicy(global.safes, noSources, global);
-  const policyOf = (rights: ProfileRights | null): ClientPolicy =>
-    rights ? buildClientPolicy({ id: "", name: "", match: {}, console: "A", ...rights }, everyone, noSources, global) : everyone;
-  const [was, now] = [policyOf(before), policyOf(after)];
-  const lists = [global.safes, ...[before, after].flatMap((rights) => (rights ? [rights.mode === "allow" ? rights.allow : rights.safes] : []))];
-  return samplePaths(lists).some((path) => was.refusalFor(path) === null && now.refusalFor(path) !== null);
+  const policy = profile ? buildClientPolicy({ id: "", name: "", match: {}, console: "A", ...profile }, everyone, noSources, global) : everyone;
+  return (path) => policy.refusalFor(path) === null;
+}
+
+/**
+ * What a device with the rights `before` may write and no longer may with `after`, each with its own
+ * global safes: one path of each part of the console the two tell apart. Empty: it loses nothing.
+ */
+export function rightsLost(before: DeviceRights, after: DeviceRights): string[] {
+  const lists = [before, after].flatMap(({ global, profile }) => [global.safes, ...(profile ? [profile.mode === "allow" ? profile.allow : profile.safes] : [])]);
+  const [was, now] = [writableUnder(before), writableUnder(after)];
+  return samplePaths(lists).filter((path) => was(path) && !now(path));
+}
+
+/** The strips of either list. */
+export function mergedSafes(a: BridgeSafes, b: BridgeSafes): BridgeSafes {
+  return Object.fromEntries(SAFE_KINDS.map((kind) => [kind, uniqueSorted([...a[kind], ...b[kind]])])) as BridgeSafes;
+}
+
+/** The strips of `a` that are not in `b`: "ch 1", "dca 8". */
+export function stripsRemoved(a: BridgeSafes, b: BridgeSafes): string[] {
+  return SAFE_KINDS.flatMap((kind) => uniqueSorted(a[kind]).filter((n) => !b[kind].includes(n)).map((n) => `${kind} ${n}`));
 }

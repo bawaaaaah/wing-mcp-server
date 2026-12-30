@@ -168,12 +168,14 @@ export interface BridgeConfigureRequest {
   defaultConsole?: BridgeConsole;
   /** Show mode: moving devices to another console answers 403 without it. */
   confirm?: boolean;
+  /** With it: how many connected devices the operator was told are cut off; more by then, asked again. */
+  confirmedDevices?: number;
   /** Only check the change (422 for what a save would refuse); nothing saved, nothing asked. */
   dryRun?: boolean;
 }
 
 export interface BridgeSafesRequest extends Partial<BridgeSafes> {
   mode?: "replace" | "add" | "remove";
-  /** Show mode: the operator said yes (no strip left writable). */
+  /** Show mode: the operator said yes (a strip that becomes read-only). */
   confirm?: boolean;
 }
