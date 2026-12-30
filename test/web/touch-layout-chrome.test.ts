@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromeOrSkip, type BrowserLike, type PageLike } from "./chrome.js";
 import { mountPage } from "./mount-dashboard.js";
-import { loadDashboard } from "./render-dashboard.js";
+import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const css = fs.readFileSync(path.join(here, "../../web/src/styles.css"), "utf8");
@@ -111,6 +111,75 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
       expect(got.count, `${width}: the count's offset`).to.be.at.most(1);
       expect(got.description, `${width}: the description's offset`).to.be.at.most(1);
       expect(got.label, `${width}: to tap`).to.be.at.least(44);
+      await p.close();
+    }
+  });
+
+  // UI review: the pill kept its sentence on one line, and the page scrolled sideways (406 px at 390).
+  it("Meters: the pill that says why no meter comes stays within a phone", async () => {
+    const { metersOffReason } = await loadDashboard<{ metersOffReason: (health: object) => string | null }>("components/ConsoleOffline.js");
+    const reasons = [{ meterListenError: "…" }, { meterStatus: "disconnected" }].map((detail) => metersOffReason({ status: "DEGRADED", detail }));
+    for (const width of [360, 390]) {
+      for (const text of [...reasons, "No meters: the console is not answering."]) {
+        const p = await show(width, `<section class="card"><p class="status-pill status-pill--error"><span class="status-pill__dot"></span><span class="text">${text}</span></p><h3>RTA</h3></section>`);
+        const got = await p.evaluate<{ page: number; over: number; dot: number }>(`(() => {
+          const pill = document.querySelector(".status-pill").getBoundingClientRect(), text = document.querySelector(".text").getBoundingClientRect();
+          return { page: document.documentElement.scrollWidth, over: text.right - pill.right, dot: document.querySelector(".status-pill__dot").getBoundingClientRect().width };
+        })()`);
+        expect(got.page, `${width}: ${text}`).to.be.at.most(width);
+        expect(got.over, `${width}: inside the pill`).to.be.at.most(0);
+        expect(got.dot, "the dot not squeezed").to.be.at.least(7);
+        await p.close();
+      }
+    }
+  });
+
+  // UI review: the count under a group's name took the taps on the bottom 8 px of its label.
+  it("Tools: a tap anywhere on a group's 44 px label ticks it", async () => {
+    const p = await show(
+      820,
+      `<ul class="tool-group-list"><li class="tool-group-list__item"><div class="tool-group-list__row"><label class="json-schema-form__field json-schema-form__field--checkbox"><input type="checkbox"><span class="name">Mutes</span></label><span class="tool-group-list__meta">3/3 tools · 12 KiB of tools</span><button type="button" class="tool-group-list__expand">Hide tools</button></div><p class="tool-group-list__description">Mute groups and all that</p></li></ul>`,
+    );
+    expect(
+      await p.evaluate<number[]>(`(() => {
+        const label = document.querySelector("label"), r = label.getBoundingClientRect(), x = r.left + 40, dead = [];
+        for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y++) if (!label.contains(document.elementFromPoint(x, y))) dead.push(Math.round(y - r.top));
+        return dead;
+      })()`),
+    ).to.deep.equal([]);
+  });
+
+  // UI review: the empty label column pushed the text of the Overwrite checkbox under it.
+  it("Presets: the Overwrite checkbox and its text share a line on a phone", async () => {
+    const { WingPage } = await loadDashboard<{ WingPage: unknown }>("pages/WingPage.js");
+    const html = await renderDashboard(WingPage, {}, [], "/wing?tab=presets");
+    const field = /<label class="[^"]*">(?:(?!<\/label>).)*Overwrite a preset with the same name<\/span><\/label>/.exec(html)?.[0];
+    for (const width of [360, 390]) {
+      const p = await show(width, `<section class="card"><div class="param-panel form-stack">${field}</div></section>`);
+      const got = await p.evaluate<{ box: number; text: number; gap: number }>(`(() => {
+        const box = document.querySelector("input").getBoundingClientRect(), text = document.querySelector("label > span:last-child").getBoundingClientRect();
+        return { box: box.top + box.height / 2, text: text.top + text.height / 2, gap: text.left - box.right };
+      })()`);
+      expect(Math.abs(got.box - got.text), `${width}: on one line`).to.be.lessThan(4);
+      expect(got.gap, `${width}: side by side`).to.be.within(0, 16);
+      await p.close();
+    }
+  });
+
+  it("Config: a single refusal's link takes a tap over all its height", async () => {
+    for (const width of [390, 820]) {
+      const p = await show(
+        width,
+        `<p style="height: 100px"></p><div class="card config-actions"><div class="config-actions__line"><p class="error"><span class="config-refusals">Not saved: <span class="config-refusals__one"><button type="button" class="link-button">OSC port</button><span class="config-refusals__why">: The console runs on this machine and already uses this port. Pick another one for the bridge, 3223 for example, then save again.</span></span></span></p></div><div class="config-actions__row"><button>Save</button><button>Discard</button></div></div>`,
+      );
+      expect(
+        await p.evaluate<number[]>(`(() => {
+          const link = document.querySelector(".link-button"), r = link.getBoundingClientRect(), x = r.left + r.width / 2, dead = [];
+          for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y++) if (document.elementFromPoint(x, y) !== link) dead.push(Math.round(y - r.top));
+          return dead;
+        })()`),
+        `at ${width}`,
+      ).to.deep.equal([]);
       await p.close();
     }
   });

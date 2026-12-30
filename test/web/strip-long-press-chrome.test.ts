@@ -322,8 +322,8 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     await open(false);
     const mouse = (page as unknown as { mouse: { click(x: number, y: number, options?: { button: string }): Promise<void> } }).mouse;
     const rightClick = async (id: string) => {
-      const at = await middle(id);
-      await mouse.click(at.x, at.y, { button: "right" });
+      const point = await middle(id);
+      await mouse.click(point.x, point.y, { button: "right" });
       await frames(page);
     };
     await rightClick("name-1");
@@ -343,8 +343,8 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     await page.focus("#mute-9");
     await page.keyboard.press("Enter");
     expect(await log(), "Enter at once").to.deep.equal(["tap 9"]);
-    const at = await middle("mute-9");
-    await mouse.click(at.x, at.y);
+    const mute = await middle("mute-9");
+    await mouse.click(mute.x, mute.y);
     expect(await log()).to.deep.equal(["tap 9", "tap 9"]);
   });
 

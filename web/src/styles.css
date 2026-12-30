@@ -2065,6 +2065,17 @@ label.json-schema-form__field--checkbox {
   flex: 0 0 auto;
 }
 
+/* A checkbox and its own text: together on one line, under the controls while there is a label column. */
+.param-field--check {
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 760px) {
+  .param-field--check > .param-field__label {
+    display: none;
+  }
+}
+
 .param-field__label {
   color: var(--text-muted);
   opacity: 1;
@@ -2228,6 +2239,18 @@ label.json-schema-form__field--checkbox {
 .meters-status.status-pill,
 .card > .status-pill {
   margin: 0 0 1rem;
+}
+
+/* The Meters tab's pill says why no meter comes: a sentence, on two lines on a phone rather than past its edge. */
+.card > .status-pill {
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 1rem;
+  white-space: normal;
+}
+
+.card > .status-pill > .status-pill__dot {
+  flex: none;
 }
 
 .kv-list + .mixer-fade-actions,
@@ -4486,6 +4509,9 @@ label.json-schema-form__field--checkbox {
     min-height: 0;
     padding-block: 12px;
     margin-block: -12px;
+    /* Above the lines around it, whose words would take the taps on its edges. */
+    position: relative;
+    z-index: 1;
   }
 
   /* Several in one message (the Config bar's refusals): a finger's row each, nothing overlapping. */
@@ -6405,6 +6431,9 @@ html {
 /* A group's label grown to 44px to tap: it reaches over the count under it, rather than push it down. */
 @media (pointer: coarse) {
   .tool-group-list__row > label {
+    /* Above what follows it: the count and the description would take the taps on its bottom edge. */
+    position: relative;
+    z-index: 1;
     margin-block: calc((1.25rem - 44px) / 2);
   }
 }
