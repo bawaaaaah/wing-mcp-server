@@ -36,3 +36,6 @@ macos
 !docs/wing-protocol/**
 # The notices for the artwork bundled in the dashboard ship in the image (`*.md` excludes it above).
 !THIRD_PARTY_NOTICES.md
+# What `npm start` runs first (package.json's prestart); `scripts` excludes the rest.
+!scripts/check-dist.mjs
+!scripts/dev-server.mjs

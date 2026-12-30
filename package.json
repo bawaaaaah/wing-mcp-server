@@ -39,6 +39,8 @@
   "files": [
     "dist/",
     "web/dist/",
+    "scripts/check-dist.mjs",
+    "scripts/dev-server.mjs",
     ".env.sample",
     "THIRD_PARTY_NOTICES.md",
     "data/config.sample.json",

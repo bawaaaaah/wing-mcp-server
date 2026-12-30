@@ -55,6 +55,8 @@ COPY package.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/web/dist ./web/dist
+# `npm start` in the image: its first step (package.json's prestart) and what that imports.
+COPY scripts/check-dist.mjs scripts/dev-server.mjs ./scripts/
 # The project's license and the third-party artwork notices travel with the dashboard they cover.
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
 # Served by the wing-docs:// MCP resources, which resolve them relative to the package root
