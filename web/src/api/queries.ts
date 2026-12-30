@@ -1938,9 +1938,9 @@ export function useDeleteBridgeProfile(): UseMutationResult<BridgeStatus & { ask
   );
 }
 
-export function useSetBridgeSafes(): UseMutationResult<BridgeStatus, Error, BridgeSafesRequest, unknown> {
+export function useSetBridgeSafes(): UseMutationResult<BridgeStatus & { asks?: ChangeAsks }, Error, BridgeSafesRequest, unknown> {
   return useBridgeMutation((body: BridgeSafesRequest) =>
-    apiFetch<BridgeStatus>("/api/plugins/wing/bridge/safes", { method: "POST", body: JSON.stringify(body) }),
+    apiFetch<BridgeStatus & { asks?: ChangeAsks }>("/api/plugins/wing/bridge/safes", { method: "POST", body: JSON.stringify(body) }),
   );
 }
 

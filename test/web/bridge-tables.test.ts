@@ -171,18 +171,15 @@ describe("bridge tables (two consoles)", () => {
     const clients = [{ transport: "osc" as const }, { transport: "osc" as const }, { transport: "native" as const }];
     const [OFF, OSC, NATIVE] = [{ kind: "off" } as const, { kind: "oscPort", from: 2223, to: 3223 } as const, { kind: "nativePort", from: 2222, to: 3222 } as const];
     for (const change of [OFF, OSC, NATIVE]) {
-      expect(disconnectQuestion(change, []), change.kind).to.equal(null);
+      expect(disconnectQuestion(change, 0), change.kind).to.equal(null);
     }
-    expect(disconnectQuestion(NATIVE, [{ transport: "osc" }])).to.equal(null);
-    expect(disconnectQuestion(OFF, clients)?.title).to.equal("Turn the bridge off?");
-    expect(disconnectQuestion(OSC, clients)?.title).to.equal("Move the bridge's OSC port to 3223?");
+    expect(droppedApps(NATIVE, [{ transport: "osc" }])).to.equal(0);
+    expect(disconnectQuestion(OFF, 3)?.title).to.equal("Turn the bridge off?");
+    expect(disconnectQuestion(OSC, 2)?.title).to.equal("Move the bridge's OSC port to 3223?");
     expect([OFF, OSC, NATIVE].map((change) => droppedApps(change, clients))).to.deep.equal([3, 2, 1]);
     expect(disconnectText(OFF, 3)).to.match(/^3 connected apps will be disconnected/);
     expect(disconnectText(OSC, 2)).to.match(/^2 connected OSC apps will be disconnected.*port 3223 \(now 2223\)/);
     expect(disconnectText(NATIVE, 1)).to.match(/^1 connected native app will be disconnected: it reaches/);
-    // Gone while it was asked.
-    expect(disconnectText(OFF, 0)).to.equal("No app is connected through it now.");
-    expect(disconnectText(NATIVE, 0)).to.equal("No native app is connected now; apps must then use port 3222.");
   });
 
   // UI review: deleting one said its devices "fall back to the global safes", with a profile for every device next to it.

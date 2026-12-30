@@ -4,6 +4,8 @@
 
 import { expect } from "chai";
 import { configureBridge, setBridgeSafes, WingBridge, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
+import type { BridgeConfigureRequest, BridgeSafesRequest } from "../../shared/bridge-dto.js";
+import { WingConfirmRequiredError, WingValueError } from "../../src/plugins/wing/wing-errors.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import type { WingPluginContext } from "../../src/plugins/wing/wing-plugin.js";
 import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
@@ -182,21 +184,21 @@ describe("Bridge tab: show mode's question (mounted)", function () {
   });
 
   // The operator's decision: the last of the only writable strips unmarked leaves everything read-only.
-  for (const [what, press] of [
-    ["its chip", async (m: Mounted) => m.click(m.container.querySelectorAll("button").find((e) => e.textContent === "Ch 1") as FakeElement, 50)],
+  for (const [what, press, page] of [
+    ["its chip", async (m: Mounted) => m.click(m.container.querySelectorAll("button").find((e) => e.textContent === "Ch 1") as FakeElement, 50), null],
     ["Clear all", async (m: Mounted) => {
       await m.click(dialogButton(m, "Clear all") as FakeElement, 50);
-      await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").at(-1) as FakeElement, 50);
-    }],
+    }, "With no strip allowed, bridged apps can change nothing until you mark strips again."],
   ] as const) {
-    it(`the last only writable strip unmarked by ${what}: the server's question, sent again on a yes, the strip kept on a no`, async () => {
+    it(`the last only writable strip unmarked by ${what}: ${page === null ? "the server's question, sent again on a yes" : "the page's own, once, made from the server's dry run"}, the strip kept on a no`, async () => {
       let config = WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeSafesMode: "whitelist", bridgeSafes: CH1 });
       const server = new WingBridge(new WingStateCache()).getStatus();
       const status = (): BridgeStatus => ({ ...server, enabled: true, safes: config.bridgeSafes, safeCount: config.bridgeSafes.ch.length, safesMode: "whitelist" });
       const ctx = {
         getConfig: () => config,
         updateConfig: async (patch: (now: WingConfig) => Partial<WingConfig>) => (config = { ...config, ...patch(config) }),
-        bridge: { getStatus: status, routingGate: () => ({ connected: () => ({ osc: 0, native: 0 }) }) },
+        parseConfigChange: (next: WingConfig) => next,
+        bridge: { getStatus: status, probeListeners: async () => null, routingGate: () => ({ connected: () => ({ osc: 0, native: 0 }) }) },
       } as unknown as WingPluginContext;
       const m = await mountPage(WingBridgeTab, {}, {
         seed: [[["wing-bridge"], status()]],
@@ -204,24 +206,25 @@ describe("Bridge tab: show mode's question (mounted)", function () {
           if (!path.endsWith("/bridge/safes")) {
             return path.endsWith("/bridge") ? status() : undefined;
           }
-          const { mode, confirm: confirmed, ...change } = init.body as { mode: "add" | "remove" | "replace"; confirm?: boolean };
+          const { mode, confirm: confirmed, dryRun, confirmedAsks, ...change } = init.body as BridgeSafesRequest & { mode: "add" | "remove" | "replace" };
           try {
-            return await setBridgeSafes(ctx, mode, change, { confirm: confirmed === true });
+            return await setBridgeSafes(ctx, mode, change, { confirm: confirmed === true, dryRun, confirmedAsks });
           } catch (err) {
             return { status: 403, body: { error: (err as Error).message, reasons: (err as { reasons: string[] }).reasons } };
           }
         },
       });
       mounted = m;
-      const asked = "No strip will be marked any more, and only marked strips are writable: everything will become read-only for bridged apps";
+      const asked = page ?? "No strip will be marked any more, and only marked strips are writable: everything will become read-only for bridged apps";
       await press(m);
-      expect(m.doc.body.textContent).to.include(asked).and.not.include("confirm: true");
+      expect(m.doc.body.textContent).to.include(asked).and.not.include("confirm: true").and.not.include("also does");
       await m.click(dialogButton(m, "Cancel") as FakeElement, 50);
       expect(config.bridgeSafes.ch).to.deep.equal([1]);
       expect(m.container.querySelectorAll("button").find((e) => e.textContent === "Ch 1")?.getAttribute("aria-pressed"), "shown as it is").to.equal("true");
       await press(m);
-      await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
+      await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").at(-1) as FakeElement, 50);
       expect(config.bridgeSafes.ch).to.deep.equal([]);
+      expect(m.doc.body.querySelector("dialog")?.open, "asked once").to.not.equal(true);
     });
   }
 
@@ -240,7 +243,13 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       const ctx = {
         getConfig: () => config,
         updateConfig: async (patch: Partial<WingConfig>) => (config = { ...config, ...patch }),
-        bridge: { getStatus: status, routingGate: () => ({ connected: () => ({ osc: 0, native: devices.native }) }) },
+        parseConfigChange: (next: WingConfig) => {
+          if (next.bridgeNativePort === 2223) {
+            throw new WingValueError("bridgeNativePort: refused by the test");
+          }
+          return next;
+        },
+        bridge: { getStatus: status, probeListeners: async () => null, routingGate: () => ({ connected: () => ({ osc: 0, native: devices.native }) }) },
       } as unknown as WingPluginContext;
       const posts: Record<string, unknown>[] = [];
       const m = await mountPage(WingBridgeTab, {}, {
@@ -250,15 +259,18 @@ describe("Bridge tab: show mode's question (mounted)", function () {
             return path.endsWith("/bridge") ? status() : undefined;
           }
           const body = init.body as BridgeConfigureInput;
-          if (body.dryRun === true) {
-            return status();
+          const { confirmedAsks, ...sent } = body as BridgeConfigureRequest;
+          if (body.dryRun !== true) {
+            posts.push({ ...sent, ...(confirmedAsks === undefined ? {} : { told: confirmedAsks.map(({ ask, devices: n }) => [ask.replace(/ [0-9a-f]{16}$/, ""), n]) }) });
           }
-          posts.push(body as Record<string, unknown>);
           try {
-            return await configureBridge(ctx, body);
+            return await configureBridge(ctx, sent as BridgeConfigureInput, { confirmedAsks });
           } catch (err) {
-            const { message, reasons, devices: cut } = err as { message: string; reasons: string[]; devices?: number };
-            return { status: 403, body: { error: message, reasons, devices: cut } };
+            if (!(err instanceof WingConfirmRequiredError)) {
+              return { status: 422, body: { error: (err as Error).message } };
+            }
+            const { message, reasons, devices: cut, told, code } = err;
+            return { status: 403, body: { error: message, reasons, devices: cut, told, code } };
           }
         },
       });
@@ -273,7 +285,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       await m.click(dialogButton(m, "Turn bridge off") as FakeElement, 50);
       expect(m.doc.body.querySelector("dialog")?.textContent).to.include("2 connected apps will be disconnected");
       await m.click(dialogButton(m, "Turn off") as FakeElement, 50);
-      expect(posts).to.deep.equal([{ enabled: false, confirm: true, confirmedDevices: 2 }]);
+      expect(posts, "its yes says to what").to.deep.equal([{ enabled: false, confirm: true, confirmedDevices: 2, told: [["native off", 2], ["cut off", 2]] }]);
       expect(on()).to.equal(false);
     });
 
@@ -284,12 +296,12 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       expect(m.doc.body.querySelector("dialog")?.textContent).to.include("1 connected app will be disconnected");
       devices.native = 2;
       await m.click(dialogButton(m, "Turn off") as FakeElement, 50);
-      expect(posts).to.deep.equal([{ enabled: false, confirm: true, confirmedDevices: 1 }]);
+      expect(posts).to.deep.equal([{ enabled: false, confirm: true, confirmedDevices: 1, told: [["native off", 1], ["cut off", 1]] }]);
       expect(on(), "not yet").to.equal(true);
       const asked = m.doc.body.querySelector("dialog")?.textContent;
       expect(asked).to.include("2 connected tablets will be disconnected").and.include("1 connected device more than when this was confirmed");
       await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
-      expect(posts.at(-1)).to.deep.equal({ enabled: false, confirm: true, confirmedDevices: 2 });
+      expect(posts.at(-1)).to.deep.equal({ enabled: false, confirm: true, confirmedDevices: 2, told: [["native off", 2], ["cut off", 2]] });
       expect(on()).to.equal(false);
     });
 
@@ -301,10 +313,20 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       await m.click(m.container.querySelectorAll("button").filter((e) => e.textContent === "Apply port").at(-1) as FakeElement, 50);
       devices.native = 3;
       await m.click(dialogButton(m, "Move port") as FakeElement, 50);
-      expect(posts).to.deep.equal([{ nativePort: 3222, confirm: true, confirmedDevices: 1 }]);
+      const moved = "the native bridge's port changed (2222 -> 3222): its tablets are cut off";
+      expect(posts).to.deep.equal([{ nativePort: 3222, confirm: true, confirmedDevices: 1, told: [[moved, undefined], ["cut off", 1]] }]);
       await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
-      expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3 });
+      expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3, told: [[moved, undefined], ["cut off", 3]] });
       expect(port()).to.equal(3222);
+    });
+
+    it("a port the server refuses: said, nothing asked nor sent to save", async () => {
+      const { m, posts, port } = await served({ native: 1 });
+      await m.type(m.container.querySelectorAll("input").filter((e) => e.type === "number")[1] as FakeElement, "2223");
+      await m.click(m.container.querySelectorAll("button").filter((e) => e.textContent === "Apply port").at(-1) as FakeElement, 50);
+      expect(m.doc.body.querySelector("dialog")?.open).to.not.equal(true);
+      expect(m.container.textContent).to.include("refused by the test");
+      expect([posts, port()]).to.deep.equal([[], 2222]);
     });
 
     // UI review: the page asked in show mode with nobody connected, where the server does not.
@@ -358,7 +380,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       const m = await mountPage(WingBridgeTab, {}, {
         seed: [[["wing-bridge"], status]],
         answer: async (path, init) => {
-          if (init.method === "POST") {
+          if (init.method === "POST" && (init.body as { dryRun?: boolean }).dryRun !== true) {
             posts++;
             await held;
           }

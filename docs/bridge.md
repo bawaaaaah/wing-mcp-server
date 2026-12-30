@@ -521,8 +521,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   cut off, sent to the other console, on the console B that moves, or let change less. Fewer of them is not, nor
   is what only changes how tablets find the bridge, however many are connected. Without `confirmedAsks` (a tool, another client), `confirm: true` covers whatever the change does then.
   The dashboard asks the server first about a connected profile sent to another console, a profile deleted, another
-  default console, and what the Sync tab asks about: the change is sent with `dryRun: true` (`POST /bridge/profiles`,
-  `PUT /bridge/profiles` with `mode: "remove"`, `POST /bridge`, `PUT .../sync/config`), nothing is saved, and the answer's
+  default console, the bridge turned off or one of its ports moved, "Clear all" of the strips, and what the Sync tab
+  asks about: the change is sent with `dryRun: true` (`POST /bridge/profiles`, `PUT /bridge/profiles` with
+  `mode: "remove"`, `POST /bridge`, `POST /bridge/safes`, `PUT .../sync/config`), nothing is saved, and the answer's
   `asks` (`{ showMode, reasons, devices?, moving?, told }`; `moving`: how many connected devices go to each
   console) is what the `403` would say, show mode on or off, so that what the
   page last read of show mode, or of who is connected, decides nothing. The page then asks its one question, with
@@ -600,8 +601,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   no tablet on the link, the link not retrying and the console answering OSC, is shown as a past
   attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
   turning the bridge off or applying a new OSC or native port asks first while an app it would drop is
-  connected, show mode on or not (the list is read again as the question opens, and stays live while it is
-  open); with none connected, only the server asks, in show mode, for a port moved;
+  connected, show mode on or not (the server is asked first how many: that dry run; one that connects while the
+  question is open is asked about again, in show mode); with none connected, only the server asks, in show mode, for a port moved;
   a new port is checked first (`dryRun: true`: the save's refusals, then each listener the change
   moves to a new port or interface tried on a throwaway socket closed at once, so a port another
   program holds, or an interface that is not this machine's, is said too; a listener left as it is is

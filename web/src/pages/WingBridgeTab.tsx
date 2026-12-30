@@ -105,46 +105,40 @@ type AskConfirm = ReturnType<typeof useConfirm>;
 type ProbedStatus = BridgeStatus & { asks: ChangeAsks };
 
 /**
- * A routing change (default console, a profile's console, a profile removed, the bridge turned on):
- * the operator is asked first when the page knows what moves (`ask`: what moves and how many
- * connected apps), then it is sent, with `confirm: true` when show mode is on and the operator said
- * yes. When the server answers show mode's 403 all the same, its reasons are shown and the operator
+ * A change of the bridge's, asked about first when the page has a question of its own (`ask`), then sent, with
+ * `confirm: true` once the operator said yes to it. When the server answers show mode's 403 all the same, its reasons are shown and the operator
  * asked again, whatever the page asked before: show mode turned on since the config was read, or the
  * settings the change depends on changed after it was confirmed (see sendWithShowModeConfirm). That
  * 403 is a question, not an error, so the mutation is reset and nothing stays on screen after a
  * Cancel. A 403 without show mode's reasons (a token without the right) is an error, shown as one.
- * With `probe`, the server is asked first what the change does: it saves nothing and says all of it, show mode
- * on or off (what the page read of it, and of who is connected, may be out of date): `ask`, made from that
- * answer, is then shown once, what the server adds in it, and its yes is sent as the confirmation of what the
- * server said, which asks again if the change does more by then.
+ * The page's question is never made of what the page read, which may be out of date (show mode, who is connected):
+ * the server is asked first what the change does (`probe`, a dry run: nothing saved, all of it said, show mode on or
+ * off). The question made from that answer is shown once, what the server adds in it (null: nothing to ask), and its
+ * yes is sent as the confirmation of what the server said, which asks again if the change does more by then.
  */
 async function confirmAndSend(
   confirm: AskConfirm,
-  /** `apps`: the connected apps a change of console moves; absent for a change that moves none (a port, discovery). */
   opts: {
-    ask?: ConfirmOptions | ((answer: ProbedStatus | undefined) => ConfirmOptions);
-    showMode: boolean;
-    /** The change as a dry run: what it does is then in `ask`'s question. */
-    probe?: () => Promise<BridgeStatus & { asks?: ChangeAsks }>;
+    ask?: { probe: () => Promise<BridgeStatus & { asks?: ChangeAsks }>; question: (answer: ProbedStatus) => ConfirmOptions | null } | undefined;
+    /** The connected apps a change of console moves; absent for a change that moves none (a port, discovery). */
     apps?: number;
     /** Said under show mode's reasons, instead of `apps`. */
     note?: string;
-    /** How many connected devices `ask` said are cut off, read once it is answered. */
-    devices?: () => number;
     send: (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => Promise<unknown>;
     reset: () => void;
   },
 ): Promise<boolean> {
-  const probed = opts.ask && opts.probe ? await askServerFirst(opts.probe, opts.reset) : undefined;
+  const probed = opts.ask ? await askServerFirst(opts.ask.probe, opts.reset) : undefined;
   if (probed === null) {
     return false;
   }
-  if (opts.ask && !(await confirm(typeof opts.ask === "function" ? opts.ask(probed) : opts.ask))) {
+  const question = probed && opts.ask ? opts.ask.question(probed) : null;
+  if (question && !(await confirm(question))) {
     return false;
   }
   const outcome = await sendWithShowModeConfirm({
-    confirmed: opts.ask !== undefined && (opts.showMode || probed !== undefined),
-    devices: opts.devices?.() ?? probed?.asks.devices,
+    confirmed: question !== null,
+    devices: probed?.asks.devices,
     told: probed?.asks.told,
     reasons: probed?.asks.reasons,
     send: opts.send,
@@ -210,61 +204,48 @@ function withServerReasons(ask: ConfirmOptions, asks: ChangeAsks, reasons: reado
  */
 function sendSetting(confirm: AskConfirm, configure: ReturnType<typeof useConfigureBridge>, change: BridgeConfigureRequest): Promise<boolean> {
   return confirmAndSend(confirm, {
-    showMode: false,
     send: (confirmed, devices, told) => configure.mutateAsync({ ...change, ...confirmation(confirmed, devices, told) }),
     reset: configure.reset,
   });
 }
 
-/** The question's text, for the apps connected as it is read: the list is read again as it opens, then as on the page. */
-function DroppedApps({ change, status: asked, showMode, told }: { change: DisconnectingChange; status: BridgeStatus; showMode: boolean; told: { current: number } }) {
-  const status = useBridgeStatus();
-  const { refetch } = status;
-  useEffect(() => void refetch(), [refetch]);
-  const dropped = droppedApps(change, (status.data ?? asked).clients);
-  useEffect(() => {
-    told.current = dropped;
-  }, [told, dropped]);
-  return (
-    <>
-      <p aria-live="polite">{disconnectText(change, dropped)}</p>
-      {showMode && <p>Show mode is on.</p>}
-    </>
-  );
-}
+/** The server's reasons that disconnectText says already: that the apps on what is turned off, or moved, are cut off. */
+const SAID_OF_DISCONNECTING = /^the bridge will be turned off: |^the (?:OSC|native) bridge's port changed /;
 
 /**
- * Turning the bridge off or moving a listener's port drops the apps on it: asked first while one is
- * connected (disconnectQuestion), then sent as any confirmed change, with how many the question said:
- * should another connect meanwhile, the server asks again. With none connected the page asks nothing: in
- * show mode the server does, when it has something to say (a port moved), and only then. Resolves
+ * Turning the bridge off or moving a listener's port drops the apps on it: the server is asked first who (a refusal,
+ * a port taken say, is shown by its field, before any question), then the operator while one is connected, and the
+ * yes is for those: should another connect meanwhile, the server asks again, in show mode. With none connected the page asks
+ * nothing: in show mode the server does, when it has something to say (a port moved), and only then. Resolves
  * whether it was saved.
  */
-function sendDisconnecting(
-  confirm: AskConfirm,
-  status: BridgeStatus,
-  showMode: boolean,
-  change: DisconnectingChange,
-  send: (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => Promise<unknown>,
-  reset: () => void,
-): Promise<boolean> {
-  const question = disconnectQuestion(change, status.clients);
-  const told = { current: droppedApps(change, status.clients) };
+function sendDisconnecting(confirm: AskConfirm, status: BridgeStatus, showMode: boolean, change: DisconnectingChange, request: BridgeConfigureRequest, configure: ReturnType<typeof useConfigureBridge>): Promise<boolean> {
   return confirmAndSend(confirm, {
-    ...(question
-      ? {
-          ask: {
+    ask: {
+      probe: () => configure.mutateAsync({ ...request, dryRun: true }),
+      question: (answer) => {
+        const dropped = answer.asks.devices ?? droppedApps(change, status.clients);
+        const question = disconnectQuestion(change, dropped);
+        return question && withServerReasons(
+          {
             title: question.title,
-            message: <DroppedApps change={change} status={status} showMode={showMode} told={told} />,
+            message: (
+              <>
+                <p>{disconnectText(change, dropped)}</p>
+                {showMode && <p>Show mode is on.</p>}
+              </>
+            ),
             confirmLabel: question.confirmLabel,
             danger: true,
           },
-          devices: () => told.current,
-        }
-      : {}),
-    showMode,
-    send,
-    reset,
+          answer.asks,
+          answer.asks.reasons.filter((reason) => !SAID_OF_DISCONNECTING.test(reason)),
+          showMode,
+        );
+      },
+    },
+    send: (confirmed, devices, told) => configure.mutateAsync({ ...request, ...confirmation(confirmed, devices, told) }),
+    reset: configure.reset,
   });
 }
 
@@ -400,15 +381,15 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
               return;
             }
             const enabled = !status.enabled;
-            const send = (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => configure.mutateAsync({ enabled, ...confirmation(confirmed, devices, told) });
             // Off: the connected apps are dropped, asked first (sendDisconnecting).
             if (!enabled) {
-              void sendDisconnecting(confirm, status, showMode, { kind: "off" }, send, configure.reset);
+              void sendDisconnecting(confirm, status, showMode, { kind: "off" }, { enabled }, configure);
               return;
             }
+            const send = (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => configure.mutateAsync({ enabled, ...confirmation(confirmed, devices, told) });
             // Turning it on can move devices (another routing than the one it last ran with): in show mode the
             // server asks, and only its 403 does (nothing is asked up front), so it goes through show mode's question.
-            void confirmAndSend(confirm, { showMode: false, note: "The bridge is off, so no app is connected now. The apps that reconnect are served as said above.", send, reset: configure.reset });
+            void confirmAndSend(confirm, { note: "The bridge is off, so no app is connected now. The apps that reconnect are served as said above.", send, reset: configure.reset });
           }}
         >
           {status.enabled ? "Turn bridge off" : "Turn bridge on"}
@@ -439,17 +420,11 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
               if (configure.isPending || oscPort === undefined || oscPort === status.osc?.port) {
                 return;
               }
-              const send = (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => configure.mutateAsync({ oscPort, ...confirmation(confirmed, devices, told) });
               // Only a listening bridge has apps to drop.
               if (!status.enabled) {
                 void sendSetting(confirm, configure, { oscPort });
               } else {
-                // Checked first: a port the server refuses is said before the operator is asked to drop the apps.
-                void passesCheck(configure, { oscPort }).then((ok) => {
-                  if (ok) {
-                    void sendDisconnecting(confirm, status, showMode, { kind: "oscPort", from: status.osc?.port ?? 2223, to: oscPort }, send, configure.reset);
-                  }
-                });
+                void sendDisconnecting(confirm, status, showMode, { kind: "oscPort", from: status.osc?.port ?? 2223, to: oscPort }, { oscPort }, configure);
               }
             }}
           >
@@ -529,20 +504,6 @@ function portErrors(
   };
 }
 
-/**
- * Asks the server whether it would take `change` (dryRun: nothing saved; what show mode asks about it, in the
- * answer's `asks`, is not read here: the save's own 403 asks it): false when it
- * refuses, its reason then in the mutation's error, shown by the field it names.
- */
-export async function passesCheck(configure: ReturnType<typeof useConfigureBridge>, change: { oscPort?: number; nativePort?: number }): Promise<boolean> {
-  try {
-    await configure.mutateAsync({ ...change, dryRun: true });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** A port typed in a field, or undefined when it is not one (empty, 0, a fraction, over 65535). */
 export function parsePort(text: string): number | undefined {
   if (!/^\s*\d+\s*$/.test(text)) {
@@ -582,11 +543,10 @@ function TablesSection({ status }: { status: BridgeStatus }) {
 
   async function apply() {
     /** With the server's count (`answer`): the page's own is seconds old. */
-    const ask = (answer: ProbedStatus | undefined): ConfirmOptions => {
-      const now = answer ?? status;
-      const going = answer ? (answer.asks.moving?.[value] ?? 0) : apps;
-      const down = unreachableNote(now, value, going);
-      const question: ConfirmOptions = {
+    const question = (answer: ProbedStatus): ConfirmOptions => {
+      const going = answer.asks.moving?.[value] ?? 0;
+      const down = unreachableNote(answer, value, going);
+      const own: ConfirmOptions = {
         title: `Serve unmatched devices from Console ${value}?`,
         message: (
           <>
@@ -595,7 +555,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
                 "No connected app is affected now."
               ) : (
                 <>
-                  <strong>{plural(going, "connected app")}</strong> will reconnect to {tableLabel(now, value)}.
+                  <strong>{plural(going, "connected app")}</strong> will reconnect to {tableLabel(answer, value)}.
                 </>
               )}
             </p>
@@ -610,12 +570,10 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         danger: true,
       };
       // The apps are named when they are not as many as the page counted.
-      return answer ? withServerReasons(question, answer.asks, reasonsBesideMove(answer.asks.reasons, going !== apps), showMode) : question;
+      return withServerReasons(own, answer.asks, reasonsBesideMove(answer.asks.reasons, going !== apps), showMode);
     };
     const ok = await confirmAndSend(confirm, {
-      ask,
-      probe: () => configure.mutateAsync({ defaultConsole: value, dryRun: true }),
-      showMode,
+      ask: { probe: () => configure.mutateAsync({ defaultConsole: value, dryRun: true }), question },
       apps,
       send: (confirmed, devices, told) => configure.mutateAsync({ defaultConsole: value, ...confirmation(confirmed, devices, told) }),
       reset: configure.reset,
@@ -874,17 +832,10 @@ function NativeAppsSection({
                 void sendSetting(confirm, configure, { nativePort }).then((saved) => saved && setEditedPort(null));
                 return;
               }
-              const send = (confirmed: boolean, devices?: number, told?: readonly ToldAsk[]) => configure.mutateAsync({ nativePort, ...confirmation(confirmed, devices, told) });
-              // Checked first (this server's own web port, say): refused before the operator is asked to drop the apps.
-              void passesCheck(configure, { nativePort }).then((ok) => {
-                if (!ok) {
-                  return;
+              void sendDisconnecting(confirm, status, showMode, { kind: "nativePort", from: status.native.port, to: nativePort }, { nativePort }, configure).then((saved) => {
+                if (saved) {
+                  setEditedPort(null);
                 }
-                void sendDisconnecting(confirm, status, showMode, { kind: "nativePort", from: status.native.port, to: nativePort }, send, configure.reset).then((saved) => {
-                  if (saved) {
-                    setEditedPort(null);
-                  }
-                });
               });
             }}
           >
@@ -1080,7 +1031,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
     const on = !isSafe(kind, index);
     setPending((prev) => new Map(prev).set(key, on));
     // The last of the only writable strips unmarked makes everything read-only: show mode asks.
-    void confirmAndSend(confirm, { showMode: false, send: send({ mode: on ? "add" : "remove", [kind]: [index] }), reset: setSafes.reset }).finally(() =>
+    void confirmAndSend(confirm, { send: send({ mode: on ? "add" : "remove", [kind]: [index] }), reset: setSafes.reset }).finally(() =>
       setPending((prev) => {
         const next = new Map(prev);
         next.delete(key);
@@ -1111,30 +1062,37 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
             if (nothingToClear) {
               return;
             }
-            const apps = globalListClients(status.clients, status.profiles);
-            const inShow = showMode && (
-              <p>
-                Show mode is on. {apps === 0 ? "No connected app is affected now." : `${plural(apps, "connected app")} ${apps === 1 ? "is" : "are"} affected, at once.`}
-              </p>
-            );
+            const question = (now: ProbedStatus): ConfirmOptions => {
+              const apps = globalListClients(now.clients, now.profiles);
+              const allowed = now.safesMode === "whitelist";
+              return withServerReasons(
+                {
+                  title: clearSafesTitle(now.safeCount, allowed),
+                  message: (
+                    <>
+                      <p>
+                        {allowed
+                          ? "With no strip allowed, bridged apps can change nothing until you mark strips again."
+                          : "Bridged apps can then change every strip, including the ones protected now."}
+                      </p>
+                      {(showMode || now.asks.showMode) && (
+                        <p>
+                          Show mode is on. {apps === 0 ? "No connected app is affected now." : `${plural(apps, "connected app")} ${apps === 1 ? "is" : "are"} affected, at once.`}
+                        </p>
+                      )}
+                    </>
+                  ),
+                  confirmLabel: "Clear all",
+                  danger: true,
+                },
+                now.asks,
+                // Said above, whoever is connected.
+                now.asks.reasons.filter((reason) => !reason.startsWith("no strip will be marked any more, ")),
+                true,
+              );
+            };
             void confirmAndSend(confirm, {
-              ask: {
-                title: clearSafesTitle(status.safeCount, whitelist),
-                message: whitelist ? (
-                  <>
-                    <p>With no strip allowed, bridged apps can change nothing until you mark strips again.</p>
-                    {inShow}
-                  </>
-                ) : (
-                  <>
-                    <p>Bridged apps can then change every strip, including the ones protected now.</p>
-                    {inShow}
-                  </>
-                ),
-                confirmLabel: "Clear all",
-                danger: true,
-              },
-              showMode,
+              ask: { probe: () => setSafes.mutateAsync({ mode: "replace", dryRun: true }), question },
               send: send({ mode: "replace" }),
               reset: setSafes.reset,
             });
@@ -1373,17 +1331,16 @@ function DeviceProfilesCard({
   async function removeProfile(profile: BridgeProfile) {
     const index = status.profiles.findIndex((p) => p.id === profile.id);
     /** Of the bridge as it is on the server now (`answer`): who has the profile, and how many of them change console. */
-    const ask = (answer: ProbedStatus | undefined): ConfirmOptions => {
-      const now = answer ?? status;
+    const question = (now: ProbedStatus): ConfirmOptions => {
       const apps = affectedClients(now.clients, { profileId: profile.id });
       const from = now.profiles.find((p) => p.id === profile.id)?.console ?? profile.console;
       const after = afterProfileDeleted(now, profile.id);
       const to = after.console;
       const moves = to !== from;
-      const moving = answer?.asks.moving;
-      const going = answer ? (moving ? moving.A + moving.B : 0) : moves ? apps : 0;
+      const { moving } = now.asks;
+      const going = moving ? moving.A + moving.B : 0;
       const where = to === null ? "change console" : `move to ${tableLabel(now, to)}`;
-      const question: ConfirmOptions = {
+      const own: ConfirmOptions = {
         title: `Delete the profile “${profile.name}”?`,
         message: (
           <>
@@ -1414,12 +1371,10 @@ function DeviceProfilesCard({
       };
       // The apps that move are named when others than those of the profile the page showed do.
       const named = going > 0 && going !== affectedClients(status.clients, { profileId: profile.id });
-      return answer ? withServerReasons(question, answer.asks, reasonsBesideMove(answer.asks.reasons, named), showMode) : question;
+      return withServerReasons(own, now.asks, reasonsBesideMove(now.asks.reasons, named), showMode);
     };
     const deleted = await confirmAndSend(confirm, {
-      ask,
-      probe: () => remove.mutateAsync({ id: profile.id, dryRun: true }),
-      showMode,
+      ask: { probe: () => remove.mutateAsync({ id: profile.id, dryRun: true }), question },
       send: (confirmed, devices, told) => remove.mutateAsync({ id: profile.id, ...confirmation(confirmed, devices, told) }),
       reset: remove.reset,
     });
@@ -1600,11 +1555,10 @@ function ProfileEditor({
      * says go there now, as the profile is written (the page's own is two seconds old, and counts the apps the
      * profile recognised before its criteria were edited).
      */
-    const ask = (answer: ProbedStatus | undefined): ConfirmOptions => {
-      const asks = answer?.asks;
-      const going = asks ? (asks.moving?.[to] ?? 0) : apps;
+    const question = ({ asks }: ProbedStatus): ConfirmOptions => {
+      const going = asks.moving?.[to] ?? 0;
       const down = going > 0 ? unreachableNote(status, to, going) : undefined;
-      const question: ConfirmOptions = {
+      const own: ConfirmOptions = {
         title: `Move “${profile.name.trim() || initial.name}” to Console ${to}?`,
         message: (
           <>
@@ -1627,12 +1581,11 @@ function ProfileEditor({
         danger: true,
       };
       // The apps are named when they are not the ones the page counted (or when others go the other way).
-      const named = asks?.moving !== undefined && asks.moving.A + asks.moving.B !== apps;
-      return asks ? withServerReasons(question, asks, reasonsBesideMove(asks.reasons, named), showMode) : question;
+      const named = asks.moving !== undefined && asks.moving.A + asks.moving.B !== apps;
+      return withServerReasons(own, asks, reasonsBesideMove(asks.reasons, named), showMode);
     };
     void confirmAndSend(confirm, {
-      ...(!isNew && from !== to && apps > 0 ? { ask, probe: () => save.mutateAsync({ ...next, dryRun: true }) } : {}),
-      showMode,
+      ...(!isNew && from !== to && apps > 0 ? { ask: { probe: () => save.mutateAsync({ ...next, dryRun: true }), question } } : {}),
       // Rights alone changed, or a new profile: no app is known to change console.
       ...(!isNew && from !== to ? { apps } : {}),
       send: (confirmed, devices, told) => save.mutateAsync({ ...next, ...confirmation(confirmed, devices, told) }),

@@ -484,8 +484,8 @@ export function droppedApps(change: DisconnectingChange, clients: readonly { tra
  * moving the OSC port, the OSC apps (they must be pointed at the new one); the native port, the native
  * ones. Null when none is connected: the page has nothing to ask (show mode may: the server says so).
  */
-export function disconnectQuestion(change: DisconnectingChange, clients: readonly { transport: "osc" | "native" }[]): { title: string; confirmLabel: string } | null {
-  if (droppedApps(change, clients) === 0) {
+export function disconnectQuestion(change: DisconnectingChange, dropped: number): { title: string; confirmLabel: string } | null {
+  if (dropped === 0) {
     return null;
   }
   return change.kind === "off"
@@ -493,17 +493,13 @@ export function disconnectQuestion(change: DisconnectingChange, clients: readonl
     : { title: `Move the bridge's ${change.kind === "oscPort" ? "OSC" : "native"} port to ${change.to}?`, confirmLabel: "Move port" };
 }
 
-/** What disconnectQuestion's question says, for the `dropped` apps connected now (none left while it was open: 0). */
+/** What disconnectQuestion's question says, for the `dropped` apps connected now: at least one. */
 export function disconnectText(change: DisconnectingChange, dropped: number): string {
   if (change.kind === "off") {
-    return dropped === 0
-      ? "No app is connected through it now."
-      : `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until the bridge is back on.`;
+    return `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until the bridge is back on.`;
   }
   const which = change.kind === "oscPort" ? "OSC" : "native";
-  return dropped === 0
-    ? `No ${which} app is connected now; apps must then use port ${change.to}.`
-    : `${plural(dropped, `connected ${which} app`)} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`;
+  return `${plural(dropped, `connected ${which} app`)} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`;
 }
 
 /**

@@ -115,7 +115,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
           return answered(setBridgeProfiles(ctx, "upsert", [BridgeProfileSchema.parse(body)], undefined, how));
         }
         if (path.endsWith("/bridge/safes")) {
-          return answered(setBridgeSafes(ctx, "replace", {}, { confirm: body.confirm === true }));
+          return answered(setBridgeSafes(ctx, "replace", {}, how));
         }
         return answered(configureBridge(ctx, body as BridgeConfigureInput, how));
       },
@@ -301,6 +301,27 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     const { m } = await bridgeTab({ n: 2 }, { bridgeProfiles: [{ ...DRUMS, applyGlobal: false }], bridgeSafes: { ch: [1, 2], aux: [], bus: [], main: [], mtx: [], dca: [] } });
     await m.click(button(m, "Clear all"), 50);
     expect(dialog(m)).to.include("1 connected app is affected, at once.");
+  });
+
+  // Review: its yes was a bare `confirm: true`, for whatever clearing did by then.
+  it("\"Clear all\", the strips made the only ones writable by another client since: said as it is now; by the yes: asked again", async () => {
+    const CH1 = { ch: [1], aux: [], bus: [], main: [], mtx: [], dca: [] };
+    const { m, posts, probes, config, elsewhere } = await bridgeTab({ n: 1 }, { bridgeProfiles: [], bridgeSafes: { ...CH1, ch: [1, 2] } });
+    const yes = (): Promise<void> => m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").at(-1) as FakeElement, 50);
+    await m.click(button(m, "Clear all"), 50);
+    expect([posts.length, probes]).to.deep.equal([0, [{ mode: "replace", dryRun: true }]]);
+    expect(dialog(m)).to.include("Bridged apps can then change every strip");
+    elsewhere({ bridgeSafesMode: "whitelist", bridgeSafes: CH1 });
+    await yes();
+    expect(config().bridgeSafes.ch, "not cleared yet").to.deep.equal([1]);
+    expect(posts).to.deep.equal([{ mode: "replace", confirm: true, confirmedAsks: [] }]);
+    expect(dialog(m)).to.include("does more than when you confirmed it").and.include("everything will become read-only");
+    await m.click(button(m, "Cancel"), 50);
+    await m.click(button(m, "Clear all"), 50);
+    expect(dialog(m)).to.include("Clear the only allowed strip?").and.include("With no strip allowed");
+    await yes();
+    expect(config().bridgeSafes.ch).to.deep.equal([]);
+    expect(dialog(m), "asked once").to.equal(null);
   });
 
   async function defaultToB(m: Mounted): Promise<void> {

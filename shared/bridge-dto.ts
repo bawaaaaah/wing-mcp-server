@@ -182,4 +182,6 @@ export interface BridgeSafesRequest extends Partial<BridgeSafes> {
   /** Show mode: the operator said yes (a strip that becomes read-only), to `confirmedAsks`. */
   confirm?: boolean;
   confirmedAsks?: readonly ToldAsk[];
+  /** Nothing saved: what show mode asks about it is answered (`asks`). */
+  dryRun?: boolean;
 }
