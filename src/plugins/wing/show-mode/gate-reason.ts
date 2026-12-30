@@ -1,5 +1,6 @@
 // What a show-mode gate finds in a change (GateReason), and the words shared by the refusals built on it.
 
+import { createHash } from "node:crypto";
 import type { MovingDevices, ToldAsk } from "#shared/change-asks.js";
 import type { BridgeListener } from "./bridge-record.js";
 
@@ -13,7 +14,7 @@ export type GateReason = {
   readonly tab?: "config" | undefined;
   /**
    * What a yes to it covers (toldOf): its words when absent. Given where they say who is connected now (each thing
-   * apart from how many it is done to, so that fewer is not another question), or less than what decides it.
+   * apart from how many it is done to, so that fewer is not another question), or less than what decides it (toldBy).
    */
   readonly told?: readonly ToldAsk[];
 } & (
@@ -42,16 +43,26 @@ export type GateReason = {
   | { readonly kind: "moving"; readonly to: MovingDevices }
 );
 
-export const other = (text: string): GateReason => ({ kind: "other", text });
+/** `value` in a few characters: the words of a reason do not say all of it, and a yes is to this one. */
+export const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+
+/**
+ * What a yes to `text` covers where the same words may stand for another change: `decided`, what it goes from and to
+ * (and who it concerns, connected or not), and the connected devices it is done to, where it is done to some.
+ */
+export const toldBy = (text: string, decided: unknown, devices = 0): readonly ToldAsk[] => [{ ask: `${text} ${digest(decided)}`, ...(devices > 0 ? { devices } : {}) }];
+
+/** A reason of no kind of its own, `decided` as for toldBy. */
+export const other = (text: string, decided: unknown, devices?: number): GateReason => ({ kind: "other", text, told: toldBy(text, decided, devices) });
 export const textsOf = (reasons: readonly GateReason[]): string[] => reasons.map((reason) => reason.text);
 /** What `reasons` say the change does, for a client to send back with the operator's yes (ChangeAsks.told, a 403's `told`). */
 export function toldOf(reasons: readonly GateReason[]): ToldAsk[] {
   return reasons.flatMap((reason) => reason.told ?? [{ ask: reason.text }]);
 }
-/** Whether `reasons` hold something `confirmed` does not: a thing not told, or one done to more connected devices than told. */
-export function beyondTold(reasons: readonly GateReason[], confirmed: readonly ToldAsk[]): boolean {
+/** Whether `now` holds something `confirmed` does not: a thing not told, or one done to more connected devices than told. */
+export function beyondTold(now: readonly ToldAsk[], confirmed: readonly ToldAsk[]): boolean {
   const told = new Map(confirmed.map(({ ask, devices }) => [ask, devices ?? 0]));
-  return toldOf(reasons).some(({ ask, devices = 0 }) => devices > (told.get(ask) ?? -1));
+  return now.some(({ ask, devices = 0 }) => devices > (told.get(ask) ?? -1));
 }
 export const counted = (n: number, one: string): string => `${n} connected ${one}${n === 1 ? "" : "s"}`;
 

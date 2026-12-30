@@ -287,9 +287,17 @@ function devicesCutOff({ previous, next }: ConfigChange, sources: ConfigGateSour
   return cut.reduce((devices, kind) => devices + connected[kind], 0);
 }
 
-/** `refusal`, made for `reasons`, with what a yes to it is sent back with. */
-function telling(refusal: WingConfirmRequiredError, reasons: readonly GateReason[]): WingConfirmRequiredError {
-  refusal.told = toldOf(reasons);
+/**
+ * What a yes to `reasons` covers (toldOf), and, where the change stops or restarts a listener, the connected devices
+ * it cuts off (`devices`, devicesCutOff): a reason's words do not all say how many.
+ */
+function toldWith(reasons: readonly GateReason[], devices: number | undefined): ToldAsk[] {
+  return [...toldOf(reasons), ...(devices ? [{ ask: "cut off", devices }] : [])];
+}
+
+/** `refusal`, made for `reasons` and `devices`, with what a yes to it is sent back with. */
+function telling(refusal: WingConfirmRequiredError, reasons: readonly GateReason[], devices: number | undefined): WingConfirmRequiredError {
+  refusal.told = toldWith(reasons, devices);
   return refusal;
 }
 
@@ -307,9 +315,9 @@ function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { c
   const reasons = reasonsOf(change, sources);
   if (devices !== undefined && confirmedDevices !== undefined && devices > confirmedDevices) {
     const more = devices - confirmedDevices;
-    return telling(refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices), reasons);
+    return telling(refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices), reasons, devices);
   }
-  return confirmedAsks !== undefined && beyondTold(reasons, confirmedAsks) ? telling(new WingConfigChangedMeanwhileError(textsOf(reasons), devices), reasons) : null;
+  return confirmedAsks !== undefined && beyondTold(toldWith(reasons, devices), confirmedAsks) ? telling(new WingConfigChangedMeanwhileError(textsOf(reasons), devices), reasons, devices) : null;
 }
 
 /**
@@ -392,7 +400,7 @@ export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources
     reasons: textsOf(reasons),
     ...(devices === undefined ? {} : { devices }),
     ...(moving === undefined ? {} : { moving }),
-    told: toldOf(reasons),
+    told: toldWith(reasons, devices),
   };
 }
 
@@ -412,7 +420,8 @@ export function clearConfigChange(
   if (showModeApplies(gated) && !confirmed) {
     const reasons = reasonsOf(gated, sources);
     if (reasons.length > 0) {
-      throw telling(opts.refuse(textsOf(reasons), reasons, devicesCutOff(gated, sources)), reasons);
+      const devices = devicesCutOff(gated, sources);
+      throw telling(opts.refuse(textsOf(reasons), reasons, devices), reasons, devices);
     }
   }
   const more = showModeApplies(gated) && confirmed ? moreThanConfirmed(gated, sources, opts) : null;
@@ -464,7 +473,8 @@ export function assertConfigChangeAllowed(
     }
     const live = CONFIG_GATES.flatMap((gate) => gate.liveReasons?.(change, sources) ?? []);
     if (live.length > 0) {
-      throw telling(issuedFor.refuse(textsOf(live), live, devicesCutOff(change, sources)), live);
+      const devices = devicesCutOff(change, sources);
+      throw telling(issuedFor.refuse(textsOf(live), live, devices), live, devices);
     }
     return false;
   }
@@ -481,7 +491,7 @@ export function assertConfigChangeAllowed(
       return issuedFor.confirmed;
     }
     const devices = devicesCutOff(change, sources);
-    throw telling(issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons), devices) : issuedFor.refuse(textsOf(reasons), reasons, devices), reasons);
+    throw telling(issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons), devices) : issuedFor.refuse(textsOf(reasons), reasons, devices), reasons, devices);
   }
   for (const gate of CONFIG_GATES) {
     const reasons = gate.reasons(change, sources);

@@ -468,19 +468,25 @@ describe("WING REST routes", () => {
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     }
 
+    /** An answer's `asks`, each `told` without the digest that ends it. */
+    const asksOf = ({ asks }: Record<string, unknown>): object => {
+      const { told, ...rest } = asks as { told: { ask: string }[] };
+      return { ...rest, told: told.map(({ ask, ...more }) => (expect(more).to.deep.equal({}), ask.replace(/ [0-9a-f]{16}$/, ""))) };
+    };
+
     for (const showMode of [true, false]) {
       it(`show mode ${showMode ? "on" : "off"}: its reasons all the same, nothing saved`, async () => {
         patchConfig({ showMode, bridgeEnabled: true, bridgeDefaultConsole: "B", sync: SYNC, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });
         const before = currentConfig();
         const profile = await post("/bridge/profiles", { ...mon, console: "B", confirm: true, dryRun: true });
         expect(profile.status).to.equal(200);
-        expect(profile.body.asks).to.deep.equal({ showMode, reasons: ['profile "Monitors" console A -> B'], told: [{ ask: 'profile "Monitors" console A -> B' }] });
+        expect(asksOf(profile.body)).to.deep.equal({ showMode, reasons: ['profile "Monitors" console A -> B'], told: ['profile "Monitors" console A -> B'] });
         const bridge = await post("/bridge", { defaultConsole: "A", dryRun: true });
-        expect(bridge.body.asks).to.deep.equal({ showMode, reasons: ["default console B -> A"], told: [{ ask: "default console B -> A" }] });
+        expect(asksOf(bridge.body)).to.deep.equal({ showMode, reasons: ["default console B -> A"], told: ["default console B -> A"] });
         const moved = await put({ ...SYNC, peerHost: "10.0.0.3", confirm: true, dryRun: true });
         expect(moved.status).to.equal(200);
         const reasons = ["peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
-        expect(moved.body).to.deep.equal({ config: SYNC, asks: { showMode, reasons, told: reasons.map((ask) => ({ ask })) } });
+        expect({ ...moved.body, asks: asksOf(moved.body) }).to.deep.equal({ config: SYNC, asks: { showMode, reasons, told: reasons } });
         expect((await put({ ...SYNC, peerHost: "10.0.0.2", dryRun: true })).body.asks).to.deep.equal({ showMode, reasons: [], told: [] });
         // The OFF too is only looked at.
         for (const off of [{ enabled: false }, { ...SYNC, enabled: false }]) {

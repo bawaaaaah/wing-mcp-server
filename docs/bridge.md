@@ -510,9 +510,12 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   send it. A confirmation may also say what it was given for: a `403` answers its reasons for the server to
   recognise too (`told`, a list a client keeps as it is), and `confirmedAsks`, that list, beside `confirm: true`
   (`POST /bridge`, the profiles' and safe strips' routes, `PUT .../sync/config`), is compared with what the
-  change does as it applies: something new (another client edited the profile, a device was routed to the console
-  that moves), or the same done to more connected devices, is a `403` again, with every reason it has then; less
-  is not. Without `confirmedAsks` (a tool, another client), `confirm: true` covers whatever the change does then.
+  change does as it applies: something new is a `403` again, with every reason it has then, and so is what reads
+  the same but is not the change that was told (each of `told` holds what it goes from and to, not the words
+  alone: a profile another client pointed elsewhere meanwhile, another profile of the same name, console B left
+  from another port, other profiles sent to the console that moves), or the same done to more connected devices:
+  cut off, sent to the other console, on the console B that moves, or let change less. Fewer of them is not, nor
+  is what only changes how tablets find the bridge, however many are connected. Without `confirmedAsks` (a tool, another client), `confirm: true` covers whatever the change does then.
   The dashboard asks the server first about a connected profile sent to another console, and about console B
   moved from the Sync tab: the change is sent with `dryRun: true` (`POST /bridge/profiles`,
   `PUT .../sync/config`), nothing is saved, and the answer's
@@ -649,7 +652,9 @@ Limits:
   not taken for that field's default, nor, from `version` 2, which says `null` for a criterion a profile has not,
   for a profile without that IP, MAC or model) is lost, not missing, the others still read, and turning the
   bridge on, or the part of it that it concerns, asks, saying so, until a save made while that part runs
-  records it again. When the routing itself cannot be read (or the record is not an object, which the server's
+  records it again. A server of the version before (which writes `version` 1) put back on such a config cannot read a profile's `null` criterion, so
+  not the routing either: turning the bridge on asks (never passes unasked), once, until a save made while it runs
+  records it its own way. When the routing itself cannot be read (or the record is not an object, which the server's
   log says at startup), turning the bridge on asks.
 - Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so

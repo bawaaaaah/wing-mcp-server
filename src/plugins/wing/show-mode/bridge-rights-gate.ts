@@ -1,7 +1,6 @@
 // Show mode's bridge rights gate: what a change would make read-only for bridged apps, live, and its
 // refusal on the whole-config route.
 
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ToldAsk } from "#shared/change-asks.js";
 import { matchProfile, normalizeMac, type ClientIdentity } from "../wing-bridge-identity.js";
@@ -10,7 +9,7 @@ import { emptyBridgeSafes, type WingConfig } from "../wing-config.js";
 import { shownReasons, WingShowModeGateError } from "../wing-errors.js";
 import { lostParts, recordedRights, rightsOf, type BridgeRights, type ProfileRightsView } from "./bridge-record.js";
 import { WingBridgeShowModeGateError } from "./bridge-routing-gate.js";
-import { bridgeChangeEffect, counted, textsOf, type GateReason } from "./gate-reason.js";
+import { bridgeChangeEffect, counted, digest, textsOf, toldBy, type GateReason } from "./gate-reason.js";
 
 /**
  * recordedRights(previous), what an older server's record lacks filled in: the global safes as they are
@@ -124,10 +123,9 @@ export function bridgeRightsChangesNeedingConfirm(
   const now = rightsOf(next);
   const was = rightsBefore(previous, now);
   // Turned on, the record having held what they could change and no longer saying it.
+  const lostText = "what bridged apps could change when the bridge last ran cannot be read from the saved config: more of the console may become read-only for them";
   const lostRights: GateReason[] =
-    !previous.bridgeEnabled && lostParts(previous).some((part) => part.startsWith("lastRights"))
-      ? [{ kind: "rights", text: "what bridged apps could change when the bridge last ran cannot be read from the saved config: more of the console may become read-only for them" }]
-      : [];
+    !previous.bridgeEnabled && lostParts(previous).some((part) => part.startsWith("lastRights")) ? [{ kind: "rights", text: lostText, told: toldBy(lostText, now) }] : [];
   if (!was || isDeepStrictEqual(was, now)) {
     return lostRights;
   }
@@ -199,9 +197,6 @@ function globalLossTexts(was: BridgeRights, now: BridgeRights): Record<GlobalLos
     lock: `scene recall and console config will be locked for ${apps} while any strip is safe`,
   };
 }
-
-/** `value` in a few characters: the words of a loss do not say all of it, and a yes is to this one. */
-const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
 /** What a yes to profileLossText() covers: these devices losing `lost`, however many of them are connected. */
 function toldOfProfile({ was, now, everyone, absent, connected, maybe }: RightsChange, lost: readonly string[]): ToldAsk {

@@ -138,7 +138,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     expect(config().bridgeNativePort, "nobody cut off yet").to.equal(2222);
     expect(dialog(m)).to.include("3 connected devices more than when this was confirmed");
     await m.click(button(m, "Confirm and save"), 50);
-    expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3, ...told });
+    expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3, confirmedAsks: [...told.confirmedAsks, { ask: "cut off", devices: 3 }] });
     expect(config().bridgeNativePort).to.equal(3222);
   });
 
@@ -158,7 +158,9 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     expect(dialog(m)).to.include("Move “Drums” to Console B?");
     await m.click(button(m, "Move and save"), 50);
     expect(posts.map((p) => p.confirm)).to.deep.equal([true]);
-    expect(posts[0]?.confirmedAsks, "with what the server said it does").to.deep.equal([{ ask: 'profile "Drums" console A -> B' }, { ask: "moving: 10.0.0.20: A -> B", devices: 1 }]);
+    const [move, moving, ...rest] = posts[0]?.confirmedAsks as { ask: string }[];
+    expect(move?.ask, "with what the server said it does").to.match(/^profile "Drums" console A -> B [0-9a-f]{16}$/);
+    expect([moving, ...rest]).to.deep.equal([{ ask: "moving: 10.0.0.20: A -> B", devices: 1 }]);
     expect(config().bridgeProfiles[0]?.console).to.equal("B");
     expect(configReads(), "saved: read again").to.be.greaterThan(before);
     expect(dialog(m)).to.equal(null);

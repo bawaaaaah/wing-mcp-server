@@ -6,7 +6,7 @@ import { defaultSyncConfig, type WingSyncConfig } from "../wing-config.js";
 import { shownReasons, WingShowModeGateError } from "../wing-errors.js";
 import { listSyncedStrips } from "../wing-sync.js";
 import { consoleAAddress, type ConsoleAAddress } from "./console-a.js";
-import { other, textsOf, type GateReason } from "./gate-reason.js";
+import { other, textsOf, toldBy, type GateReason } from "./gate-reason.js";
 
 const peerAddress = (sync: WingSyncConfig): string => consoleAddress(sync.peerHost, sync.peerOscPort);
 
@@ -30,26 +30,29 @@ export function syncChangesNeedingConfirm(
   }
   const before = previous ?? defaultSyncConfig();
   const reasons: GateReason[] = [];
+  /** Which consoles, and which leads: what "turns sync on" does not say. */
+  const between = (sync: WingSyncConfig): unknown => [peerAddress(sync), sync.master, sync.direction];
   if (!before.enabled) {
-    reasons.push(other("turns sync on"));
+    reasons.push(other("turns sync on", [between(next), consoleA ? consoleAAddress(consoleA.after) : null]));
   } else {
     if (consoleA) {
       const was = consoleAAddress(consoleA.before);
       const now = consoleAAddress(consoleA.after);
       if (was.host !== now.host) {
-        reasons.push({ kind: "sync-console-a", text: "console A host changed" });
+        reasons.push({ kind: "sync-console-a", text: "console A host changed", told: toldBy("console A host changed", [was, now, between(next)]) });
       } else if (was.oscPort !== now.oscPort) {
-        reasons.push({ kind: "sync-console-a", text: `console A OSC port changed (${was.oscPort} -> ${now.oscPort})` });
+        const text = `console A OSC port changed (${was.oscPort} -> ${now.oscPort})`;
+        reasons.push({ kind: "sync-console-a", text, told: toldBy(text, between(next)) });
       }
     }
     if (before.master !== next.master) {
-      reasons.push(other(`master ${before.master} -> ${next.master}`));
+      reasons.push(other(`master ${before.master} -> ${next.master}`, between(next)));
     }
     if (before.direction !== next.direction) {
-      reasons.push(other(`direction ${before.direction} -> ${next.direction}`));
+      reasons.push(other(`direction ${before.direction} -> ${next.direction}`, between(next)));
     }
     if (peerAddress(before) !== peerAddress(next)) {
-      reasons.push(other(`peer changed (${before.peerHost}:${before.peerOscPort} -> ${next.peerHost}:${next.peerOscPort})`));
+      reasons.push(other(`peer changed (${before.peerHost}:${before.peerOscPort} -> ${next.peerHost}:${next.peerOscPort})`, between(next)));
     }
   }
   const old = new Map(listSyncedStrips(before.enabled ? before : undefined).map((s) => [`${s.kind}:${s.a}`, s]));
@@ -57,16 +60,16 @@ export function syncChangesNeedingConfirm(
     const label = `${s.kind} ${s.a}`;
     const was = old.get(`${s.kind}:${s.a}`);
     if (!was || was.b !== s.b) {
-      reasons.push(other(`${label} starts syncing to ${s.kind} ${s.b}`));
+      reasons.push(other(`${label} starts syncing to ${s.kind} ${s.b}`, [s.edges, s.scopes]));
       continue;
     }
     const edges = s.edges.filter((e) => !was.edges.includes(e));
     if (edges.length > 0) {
-      reasons.push(other(`${label} gains ${edges.join(", ")}`));
+      reasons.push(other(`${label} gains ${edges.join(", ")}`, [s.b, s.edges, s.scopes]));
     }
     const scopes = s.scopes.filter((sc) => !was.scopes.includes(sc));
     if (scopes.length > 0) {
-      reasons.push(other(`${label} gains ${scopes.join(", ")}`));
+      reasons.push(other(`${label} gains ${scopes.join(", ")}`, [s.b, s.edges, s.scopes]));
     }
   }
   return reasons;

@@ -311,6 +311,61 @@ describe("show mode's rights gate: what each device may write, before and after"
         expect(changeAsks({ ...before, patch: on("A") }, at({})), "nothing moves").to.not.have.property("moving");
       });
 
+      // Review: `told` was these reasons' words, which stand for another change as well.
+      describe("the same words for another change, or for more connected devices", () => {
+        const P = (id: string, over: Record<string, unknown>) => profile({ id, name: "Drums", ...over });
+        const on = (...bridgeProfiles: BridgeProfile[]): Partial<WingConfig> => ({ bridgeProfiles });
+        const [B1, B9] = [WingSyncConfigSchema.parse({ ...SYNC_B, peerOscPort: 2300 }), WingSyncConfigSchema.parse({ ...SYNC_B, peerHost: "10.0.0.9" })];
+        const oscB = tablet(21);
+        const CHANGES: { what: string; was: Partial<WingConfig>; patch: Partial<WingConfig>; meanwhile: Partial<Omit<Now, "previous">> & { was?: Partial<WingConfig> } }[] = [
+          {
+            what: "a profile pointed at .9 instead of .7, at .50 by then",
+            was: { sync: SYNC_B, ...on(P("d", { match: { ip: "10.0.0.7" }, console: "B" })) }, patch: on(P("d", { match: { ip: "10.0.0.9" }, console: "B" })),
+            meanwhile: { was: on(P("d", { match: { ip: "10.0.0.50" }, console: "B" })) },
+          },
+          {
+            what: "a profile sent to B, another one of the same name by then",
+            was: { sync: SYNC_B, ...on(P("d", { match: { ip: "10.0.0.7" } }), P("e", { match: { ip: "10.0.0.8" } })) },
+            patch: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" }), P("e", { match: { ip: "10.0.0.8" } })),
+            meanwhile: { patch: on(P("d", { match: { ip: "10.0.0.7" } }), P("e", { match: { ip: "10.0.0.8" }, console: "B" })) },
+          },
+          {
+            what: "the default console, a profile that kept its device on A gone by then",
+            was: { sync: SYNC_B, ...on(P("d", { match: { ip: "10.0.0.7" } })) }, patch: { bridgeDefaultConsole: "B" }, meanwhile: { was: on() },
+          },
+          { what: "the default console, one more device moving with it", was: { sync: SYNC_B }, patch: { bridgeDefaultConsole: "B" }, meanwhile: { moved: ["10.0.0.21: A -> B"] } },
+          { what: "console B moved, one more device on it", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { connected: [oscB, tablet(22)] } },
+          { what: "console B moved, from another port than it was at", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { was: { sync: B1 } } },
+          { what: "console B moved, a profile sent to it by then, its device not connected", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { was: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" })) } },
+          { what: "console A moved, one more tablet on the bridge", was: { bridgeNative: true }, patch: { host: "10.0.0.5" }, meanwhile: { tablets: 1 } },
+          { what: "the native port, one more tablet on it", was: { bridgeNative: true }, patch: { bridgeNativePort: 3222 }, meanwhile: { tablets: 1 } },
+          { what: "sync turned on, toward another console B", was: { sync: SYNC_B }, patch: { sync: { ...SYNC_B, enabled: true } }, meanwhile: { patch: { sync: { ...B9, enabled: true } } } },
+        ];
+        for (const { what, was, patch, meanwhile } of CHANGES) {
+          it(what, () => {
+            const before: Now = { previous: config(was), patch, connected: [oscB] };
+            const { was: since, ...now } = meanwhile;
+            const then = { ...now, previous: config({ ...was, ...since }) };
+            const words = changeAsks(before, at(before)).reasons;
+            expect(words, "asked about").to.not.deep.equal([]);
+            expect(again(before, {}), "as told").to.equal(null);
+            const second = again(before, then);
+            expect(second).to.be.instanceOf(WingConfirmRequiredError);
+            // Its own `told` is what the next yes covers.
+            const at2 = { ...before, ...then };
+            expect(thrownBy(() => clearConfigChange(at2, at(at2), { confirm: true, confirmedAsks: second?.told, refuse }))).to.equal(null);
+            // Fewer connected by then is nothing new.
+            expect(again(at2, { connected: [], moved: [], tablets: 0 })).to.equal(null);
+          });
+        }
+
+        it("another client's save that changes nothing of it: no second question", () => {
+          const before: Now = { previous: config({ sync: SYNC_B, ...on(P("d", { match: { ip: "10.0.0.7" } })) }), patch: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" })) };
+          const other = P("e", { name: "Keys", match: { ip: "10.0.0.8" }, console: "B" });
+          expect(again(before, { previous: { ...before.previous, bridgeName: "FOH", ...on(P("d", { match: { ip: "10.0.0.7" } }), other) }, patch: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" }), other) })).to.equal(null);
+        });
+      });
+
       it("tablets on the native apps turned off: more than told is asked, fewer is not", () => {
         const before = { previous: config({ bridgeNative: true }), patch: { bridgeNative: false }, tablets: 2 };
         expect(again(before, { tablets: 1 })).to.equal(null);
