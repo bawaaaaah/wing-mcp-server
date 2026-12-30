@@ -262,11 +262,14 @@ export function setBridgeProfiles(
   if (mode !== "remove" && !profiles) {
     throw new WingValueError(`${mode} needs \`profiles\`.`);
   }
+  const removed = [...new Set(mode === "remove" ? ids : [])];
   // Nothing to remove: not a save, which also starts the bridge's listeners again. One unknown among several: none is removed.
-  const unknown = mode === "remove" ? (ids ?? []).filter((id) => !ctx.getConfig().bridgeProfiles.some((p) => p.id === id)) : [];
-  if (unknown.length > 0) {
-    throw new WingNotFoundError(unknown.map((id) => `No device profile with the id "${id}" exists.`).join(" "));
-  }
+  const allKnown = (current: readonly BridgeProfile[]): void => {
+    const unknown = removed.filter((id) => !current.some((p) => p.id === id));
+    if (unknown.length > 0) {
+      throw new WingNotFoundError(unknown.map((id) => `No device profile with the id "${id}" exists.`).join(" "));
+    }
+  };
   // "Only these strips" with none: the device could change nothing (the table said "only nothing").
   // Refused when sent new or changed; one stored as it is stays (a list resent whole still saves).
   const stored = ctx.getConfig().bridgeProfiles;
@@ -280,8 +283,15 @@ export function setBridgeProfiles(
   if (noMac) {
     throw new WingConfigValueError([noMac, ...others]);
   }
-  // From the list in force when the plugin saves it: a profile saved meanwhile is kept.
-  return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);
+  // From the list in force when the plugin saves it: a profile saved meanwhile is kept, one removed meanwhile unknown.
+  return persist(
+    ctx,
+    (config) => {
+      allKnown(config.bridgeProfiles);
+      return { bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, removed) };
+    },
+    opts,
+  );
 }
 
 export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange, opts: BridgeChangeHow = {}): Promise<BridgeChangeAnswer> {

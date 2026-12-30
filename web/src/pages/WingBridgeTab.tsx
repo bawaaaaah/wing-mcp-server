@@ -542,7 +542,8 @@ function portErrors(
 }
 
 /**
- * Asks the server whether it would take `change` (dryRun: nothing saved, nothing asked): false when it
+ * Asks the server whether it would take `change` (dryRun: nothing saved; what show mode asks about it, in the
+ * answer's `asks`, is not read here: the save's own 403 asks it): false when it
  * refuses, its reason then in the mutation's error, shown by the field it names.
  */
 export async function passesCheck(configure: ReturnType<typeof useConfigureBridge>, change: { oscPort?: number; nativePort?: number }): Promise<boolean> {

@@ -1895,12 +1895,15 @@ export function useBridgeStatus(): UseQueryResult<BridgeStatus> {
   });
 }
 
-/** Both bridge writes persist into the plugin config, so the Config tab's copy is refreshed too. */
-function useBridgeMutation<T, R extends BridgeStatus = BridgeStatus>(send: (body: T) => Promise<R>): UseMutationResult<R, Error, T, unknown> {
+/** The bridge writes persist into the plugin config, so the Config tab's copy is refreshed too; a dry run saves nothing. */
+function useBridgeMutation<T extends object, R extends BridgeStatus = BridgeStatus>(send: (body: T) => Promise<R>): UseMutationResult<R, Error, T, unknown> {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: send,
-    onSuccess: (status) => {
+    onSuccess: (status, body) => {
+      if ("dryRun" in body && body.dryRun === true) {
+        return;
+      }
       queryClient.setQueryData(BRIDGE_QUERY_KEY, status);
       void queryClient.invalidateQueries({ queryKey: ["plugin-config", "wing"] });
     },

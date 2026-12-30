@@ -911,6 +911,19 @@ describe("saves in the plugin's queue: each changes what it changed, over the se
     });
   });
 
+  it("a profile removed twice in the same tick: the second finds it gone, and is no save", async () => {
+    const [mon, foh] = [MON_A, { ...MON_A, id: "foh2", name: "FOH 2", match: { ip: "10.0.0.61" } }];
+    await withPlugin({ showMode: false, bridgeProfiles: [mon, foh] }, async ({ ctx, expectSaved }) => {
+      const remove = (...ids: string[]) => setBridgeProfiles(ctx, "remove", undefined, ids, {}).then(() => "removed", (err: Error) => `${err.name}: ${err.message}`);
+      const gone = `WingNotFoundError: No device profile with the id "${mon.id}" exists.`;
+      expect(await Promise.all([remove(mon.id), remove(mon.id), remove(mon.id, foh.id)])).to.deep.equal(["removed", gone, gone]);
+      expectSaved({ bridgeProfiles: [foh] });
+      expect(await remove(mon.id, mon.id), "named once").to.equal(gone);
+      expect(await remove(foh.id, foh.id)).to.equal("removed");
+      expectSaved({ bridgeProfiles: [] });
+    });
+  });
+
   it("a strip removed while another is set in the same tick: the removed one stays removed", async () => {
     await withPlugin({ showMode: false, sync: SYNC_PLUS }, async ({ ctx, expectSaved }) => {
       await Promise.all([setSyncStrip(ctx, { kind: "ch", a: 1, remove: true }), setSyncStrip(ctx, { kind: "ch", a: 2, scopes: ["eq", "dyn"] })]);

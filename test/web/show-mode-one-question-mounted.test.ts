@@ -94,11 +94,14 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     } as unknown as WingPluginContext;
     const posts: Body[] = [];
     const probes: Body[] = [];
+    /** What the page read again of the server. */
+    const reads: string[] = [];
     const m = await mountPage(WingBridgeTab, {}, {
       // `page.showMode`: what the page read of it, out of date.
       seed: [[["wing-bridge"], status()], [["plugin-config", "wing"], { config: { ...config, ...page } }]],
       answer: (path, init) => {
         if (init.method !== "POST") {
+          reads.push(path);
           return path.endsWith("/bridge") ? status() : undefined;
         }
         const body = init.body as Body;
@@ -117,7 +120,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       },
     });
     mounted = m;
-    return { m, posts, probes, config: () => config, elsewhere: (patch: Partial<WingConfig>) => void (config = { ...config, ...patch }) };
+    return { m, posts, probes, reads, config: () => config, elsewhere: (patch: Partial<WingConfig>) => void (config = { ...config, ...patch }) };
   }
 
   // Review: the count 0 was dropped on its way, and the yes went without it.
@@ -146,14 +149,18 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
   }
 
   it("a profile moved to console B alone: the page's question, its yes sent as the confirmation", async () => {
-    const { m, posts, probes, config } = await bridgeTab({ n: 1 });
+    const { m, posts, probes, reads, config } = await bridgeTab({ n: 1 });
+    const configReads = (): number => reads.filter((path) => path.endsWith("/plugins/wing/config")).length;
+    const before = configReads();
     await editDrums(m, () => m.type(select(m, "Console"), "B"));
+    expect(configReads(), "a dry run saves nothing: nothing to read again").to.equal(before);
     expect([posts.length, probes.length], "asked of the server first, nothing sent to save").to.deep.equal([0, 1]);
     expect(dialog(m)).to.include("Move “Drums” to Console B?");
     await m.click(button(m, "Move and save"), 50);
     expect(posts.map((p) => p.confirm)).to.deep.equal([true]);
     expect(posts[0]?.confirmedAsks, "with what the server said it does").to.deep.equal([{ ask: 'profile "Drums" console A -> B' }, { ask: "moving: 10.0.0.20: A -> B", devices: 1 }]);
     expect(config().bridgeProfiles[0]?.console).to.equal("B");
+    expect(configReads(), "saved: read again").to.be.greaterThan(before);
     expect(dialog(m)).to.equal(null);
   });
 
