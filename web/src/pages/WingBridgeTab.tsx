@@ -101,6 +101,9 @@ function TableBadge({ id, title, refused }: { id: BridgeConsole | null | undefin
 
 type AskConfirm = ReturnType<typeof useConfirm>;
 
+/** A dry run's answer: the bridge as it is on the server now, and what the change would do. */
+type ProbedStatus = BridgeStatus & { asks: ChangeAsks };
+
 /**
  * A routing change (default console, a profile's console, a profile removed, the bridge turned on):
  * the operator is asked first when the page knows what moves (`ask`: what moves and how many
@@ -119,10 +122,10 @@ async function confirmAndSend(
   confirm: AskConfirm,
   /** `apps`: the connected apps a change of console moves; absent for a change that moves none (a port, discovery). */
   opts: {
-    ask?: ConfirmOptions | ((asks: ChangeAsks | undefined) => ConfirmOptions);
+    ask?: ConfirmOptions | ((answer: ProbedStatus | undefined) => ConfirmOptions);
     showMode: boolean;
     /** The change as a dry run: what it does is then in `ask`'s question. */
-    probe?: () => Promise<{ asks?: ChangeAsks }>;
+    probe?: () => Promise<BridgeStatus & { asks?: ChangeAsks }>;
     apps?: number;
     /** Said under show mode's reasons, instead of `apps`. */
     note?: string;
@@ -141,8 +144,8 @@ async function confirmAndSend(
   }
   const outcome = await sendWithShowModeConfirm({
     confirmed: opts.ask !== undefined && (opts.showMode || probed !== undefined),
-    devices: opts.devices?.() ?? probed?.devices,
-    told: probed?.told,
+    devices: opts.devices?.() ?? probed?.asks.devices,
+    told: probed?.asks.told,
     send: opts.send,
     reset: opts.reset,
     refusalOf: showModeReasonsOf,
@@ -577,18 +580,21 @@ function TablesSection({ status }: { status: BridgeStatus }) {
   const choiceUnset = value === "B" && !consoles.B.configured;
 
   async function apply() {
-    const down = unreachableNote(status, value, apps);
-    const ok = await confirmAndSend(confirm, {
-      ask: {
+    /** With the server's count (`answer`): the page's own is seconds old. */
+    const ask = (answer: ProbedStatus | undefined): ConfirmOptions => {
+      const now = answer ?? status;
+      const going = answer ? (answer.asks.moving?.[value] ?? 0) : apps;
+      const down = unreachableNote(now, value, going);
+      const question: ConfirmOptions = {
         title: `Serve unmatched devices from Console ${value}?`,
         message: (
           <>
             <p>
-              {apps === 0 ? (
+              {going === 0 ? (
                 "No connected app is affected now."
               ) : (
                 <>
-                  <strong>{plural(apps, "connected app")}</strong> will reconnect to {tableLabel(status, value)}.
+                  <strong>{plural(going, "connected app")}</strong> will reconnect to {tableLabel(now, value)}.
                 </>
               )}
             </p>
@@ -601,7 +607,13 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         ),
         confirmLabel: "Apply",
         danger: true,
-      },
+      };
+      // The apps are named when they are not as many as the page counted.
+      return answer ? withServerReasons(question, answer.asks, reasonsBesideMove(answer.asks.reasons, going !== apps), showMode) : question;
+    };
+    const ok = await confirmAndSend(confirm, {
+      ask,
+      probe: () => configure.mutateAsync({ defaultConsole: value, dryRun: true }),
       showMode,
       apps,
       send: (confirmed, devices, told) => configure.mutateAsync({ defaultConsole: value, ...confirmation(confirmed, devices, told) }),
@@ -1358,24 +1370,32 @@ function DeviceProfilesCard({
 
   /** One question: what goes, how many connected apps move, and (from the server) why show mode cares. */
   async function removeProfile(profile: BridgeProfile) {
-    const apps = affectedClients(status.clients, { profileId: profile.id });
-    const from = profile.console;
-    const after = afterProfileDeleted(status, profile.id);
-    const to = after.console;
-    const moves = to !== from;
     const index = status.profiles.findIndex((p) => p.id === profile.id);
-    const deleted = await confirmAndSend(confirm, {
-      ask: {
+    /** Of the bridge as it is on the server now (`answer`): who has the profile, and how many of them change console. */
+    const ask = (answer: ProbedStatus | undefined): ConfirmOptions => {
+      const now = answer ?? status;
+      const apps = affectedClients(now.clients, { profileId: profile.id });
+      const from = now.profiles.find((p) => p.id === profile.id)?.console ?? profile.console;
+      const after = afterProfileDeleted(now, profile.id);
+      const to = after.console;
+      const moves = to !== from;
+      const moving = answer?.asks.moving;
+      const going = answer ? (moving ? moving.A + moving.B : 0) : moves ? apps : 0;
+      const where = to === null ? "change console" : `move to ${tableLabel(now, to)}`;
+      const question: ConfirmOptions = {
         title: `Delete the profile “${profile.name}”?`,
         message: (
           <>
             <p>
-              {apps === 0 ? (
+              {apps === 0 && going === 0 ? (
                 `No connected app uses it now. The devices it recognises fall back to ${after.rights}.`
+              ) : going > 0 && going < apps ? (
+                <>
+                  <strong>{plural(apps, "connected app")}</strong> will fall back to {after.rights}: {going} will {where}, the others stay on Console {from}.
+                </>
               ) : (
                 <>
-                  <strong>{plural(apps, "connected app")}</strong> {to === null ? "may change console" : moves ? `will move to ${tableLabel(status, to)}` : `will stay on Console ${from}`}
-                  {" "}and fall back to {after.rights}.
+                  <strong>{plural(Math.max(apps, going), "connected app")}</strong> will {going === 0 ? `stay on Console ${from}` : where} and fall back to {after.rights}.
                 </>
               )}
             </p>
@@ -1390,10 +1410,16 @@ function DeviceProfilesCard({
         ),
         confirmLabel: "Delete",
         danger: true,
-      },
+      };
+      // The apps that move are named when others than those of the profile the page showed do.
+      const named = going > 0 && going !== affectedClients(status.clients, { profileId: profile.id });
+      return answer ? withServerReasons(question, answer.asks, reasonsBesideMove(answer.asks.reasons, named), showMode) : question;
+    };
+    const deleted = await confirmAndSend(confirm, {
+      ask,
+      probe: () => remove.mutateAsync({ id: profile.id, dryRun: true }),
       showMode,
-      ...(moves ? { apps } : {}),
-      send: (confirmed) => remove.mutateAsync({ id: profile.id, ...(confirmed ? { confirm: true } : {}) }),
+      send: (confirmed, devices, told) => remove.mutateAsync({ id: profile.id, ...confirmation(confirmed, devices, told) }),
       reset: remove.reset,
     });
     if (deleted) {
@@ -1573,7 +1599,8 @@ function ProfileEditor({
      * says go there now, as the profile is written (the page's own is two seconds old, and counts the apps the
      * profile recognised before its criteria were edited).
      */
-    const ask = (asks: ChangeAsks | undefined): ConfirmOptions => {
+    const ask = (answer: ProbedStatus | undefined): ConfirmOptions => {
+      const asks = answer?.asks;
       const going = asks ? (asks.moving?.[to] ?? 0) : apps;
       const down = going > 0 ? unreachableNote(status, to, going) : undefined;
       const question: ConfirmOptions = {

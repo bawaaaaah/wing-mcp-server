@@ -562,6 +562,28 @@ describe("WING REST routes", () => {
       expect((await fetch(`${base}/bridge?dryRun=true`)).status, "a read changes nothing").to.equal(200);
     });
 
+    // Review: the dashboard deleted a profile with DELETE ?confirm=1, which says nothing of what it was given for.
+    it("a removal by PUT takes confirmedAsks; DELETE ?confirm=1 still works", async () => {
+      const onB = BridgeProfileSchema.parse({ ...mon, console: "B" });
+      patchConfig({ showMode: true, bridgeEnabled: true, bridgeDefaultConsole: "A", sync: { ...SYNC, enabled: false }, bridgeProfiles: [onB] });
+      const remove = async (method: string, route: string, body?: object) => {
+        const res = await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+        return { status: res.status, body: (await res.json()) as { told?: unknown[]; asks?: { told: unknown[] } } };
+      };
+      const change = { mode: "remove", ids: ["mon"] };
+      const told = (await remove("PUT", "/bridge/profiles", { ...change, dryRun: true })).body.asks?.told;
+      expect(told).to.have.length.above(0);
+      patchConfig({ bridgeProfiles: [{ ...onB, match: { ip: "10.0.0.8" } }] });
+      const refused = await remove("PUT", "/bridge/profiles", { ...change, confirm: true, confirmedAsks: told });
+      expect(refused.status, "other devices than those told of").to.equal(403);
+      expect(currentConfig().bridgeProfiles).to.have.length(1);
+      expect((await remove("PUT", "/bridge/profiles", { ...change, confirm: true, confirmedAsks: refused.body.told })).status).to.equal(200);
+      expect(currentConfig().bridgeProfiles).to.deep.equal([]);
+      patchConfig({ bridgeProfiles: [onB] });
+      expect((await remove("DELETE", "/bridge/profiles/mon")).status).to.equal(403);
+      expect((await remove("DELETE", "/bridge/profiles/mon?confirm=1")).status).to.equal(200);
+    });
+
     // Review: the yes to a dry run's question confirmed whatever the change did by the time it was sent.
     it("the yes to what a dry run said (asks.told, as confirmedAsks) covers no more than that", async () => {
       patchConfig({ showMode: true, bridgeEnabled: true, bridgeDefaultConsole: "A", sync: { ...SYNC, enabled: false }, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });

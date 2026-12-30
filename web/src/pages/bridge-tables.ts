@@ -507,12 +507,12 @@ export function disconnectText(change: DisconnectingChange, dropped: number): st
 }
 
 /**
- * The server's reasons that the question of a profile's move to another console does not say already: the
- * move itself, and the connected apps that move with it. Those are kept when the profile will recognise
+ * The server's reasons that the question of a move to another console (a profile's, one deleted, the default
+ * console) does not say already: the move itself, and the connected apps that move with it. Those are kept when the profile will recognise
  * other devices too, or when they are not the ones the page showed (`named`): the apps named are then not only
  * the ones the operator saw.
  */
 export function reasonsBesideMove(reasons: readonly string[], named = false): string[] {
   const others = named || reasons.some((reason) => /^profile ".*" now matches other devices/.test(reason));
-  return reasons.filter((reason) => !/^profile ".*" console [AB] -> [AB]$/.test(reason) && (others || !reason.startsWith("connected now and moving: ")));
+  return reasons.filter((reason) => !/^(?:profile ".*"|default) console [AB] -> [AB]$|^profile ".*" removed: its devices go /.test(reason) && (others || !reason.startsWith("connected now and moving: ")));
 }

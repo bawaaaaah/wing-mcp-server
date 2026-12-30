@@ -202,8 +202,8 @@ other value, a misspelled key or `?dryRun=` in the query is a `400`, nothing sav
 without `confirm`, one beside it or not: what a save would refuse then is refused alike (the whole settings
 turning sync off with other changes included, which `confirm: true` would make the OFF), and any other
 answers the settings in force as `config`, with `asks: { showMode, reasons, devices?, moving?, told }`, what the `403` would list (the bridge's
-reasons included), show mode on or off. The Sync tab asks this first of a Save that moves console B, so
-its one question says all it does; that yes is sent with `asks.told` as `confirmedAsks`, and a change that does
+reasons included), show mode on or off. The Sync tab asks this first of every Save, and of the ON, that it asks about, so
+its one question says all it does, over the settings in force then; that yes is sent with `asks.told` as `confirmedAsks`, and a change that does
 more by then is asked about again ([bridge.md](bridge.md)). A real `POST .../sync/now` asks for
 `confirm: true` too, with the same `403` (`reasons`: what is rewritten, and where). Other dashboard writes bypass show mode (see [bridge.md](bridge.md)).
 

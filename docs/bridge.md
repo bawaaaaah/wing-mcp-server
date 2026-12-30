@@ -517,9 +517,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   from another port, other profiles sent to the console that moves), or the same done to more connected devices:
   cut off, sent to the other console, on the console B that moves, or let change less. Fewer of them is not, nor
   is what only changes how tablets find the bridge, however many are connected. Without `confirmedAsks` (a tool, another client), `confirm: true` covers whatever the change does then.
-  The dashboard asks the server first about a connected profile sent to another console, and about console B
-  moved from the Sync tab: the change is sent with `dryRun: true` (`POST /bridge/profiles`,
-  `PUT .../sync/config`), nothing is saved, and the answer's
+  The dashboard asks the server first about a connected profile sent to another console, a profile deleted, another
+  default console, and what the Sync tab asks about: the change is sent with `dryRun: true` (`POST /bridge/profiles`,
+  `PUT /bridge/profiles` with `mode: "remove"`, `POST /bridge`, `PUT .../sync/config`), nothing is saved, and the answer's
   `asks` (`{ showMode, reasons, devices?, moving?, told }`; `moving`: how many connected devices go to each
   console) is what the `403` would say, show mode on or off, so that what the
   page last read of show mode, or of who is connected, decides nothing. The page then asks its one question, with

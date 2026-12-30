@@ -165,7 +165,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
     const show = async (status: BridgeStatus, reasons: string[] = []): Promise<Mounted> => {
       mounted = await mountPage(WingBridgeTab, {}, {
         seed: [[["wing-bridge"], status]],
-        answer: (path, init) => (!path.endsWith("/bridge") ? undefined : init.method === "POST" ? { status: 403, body: { error: "Show mode is on.", reasons } } : status),
+        answer: (path, init) => (!path.endsWith("/bridge") ? undefined : init.method === "POST" && !(init.body as { dryRun?: boolean }).dryRun ? { status: 403, body: { error: "Show mode is on.", reasons } } : status),
       });
       return mounted;
     };
@@ -386,7 +386,8 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       expect(m.doc.activeElement === find(m), `${what}: has the focus`).to.equal(true);
       await change();
       expect(posts, `${what}: not sent twice`).to.equal(1);
-      await m.act(() => answered());
+      // The answer rendered before the page goes.
+      await m.act(() => (answered(), new Promise((resolve) => setTimeout(resolve, 20))));
       await m.unmount();
       mounted = null;
     }
@@ -431,14 +432,20 @@ describe("Bridge tab: show mode's question (mounted)", function () {
           seed: [[["wing-bridge"], status]],
           answer: (path, init) => {
             const body = (init.body ?? {}) as Record<string, unknown>;
-            if (body.dryRun === true || (init.method ?? "GET") === "GET") {
+            if ((init.method ?? "GET") === "GET") {
               return path.includes("/bridge") ? status : undefined;
             }
-            // A DELETE says it in its address.
-            const { confirm: inBody, ...change } = body;
-            const confirmed = inBody === true || path.endsWith("?confirm=1");
-            const sent = JSON.stringify([path.replace("?confirm=1", ""), init.method, change]);
-            const name = nameOf(path, init.method, body);
+            const { confirm: inBody, dryRun, ...rest } = body;
+            const change = Object.fromEntries(Object.entries(rest).filter(([key]) => !key.startsWith("confirmed")));
+            const confirmed = inBody === true;
+            const sent = JSON.stringify([path, init.method, change]);
+            const name = nameOf(path, init.method, change);
+            if (dryRun === true) {
+              // Its reasons are in the page's own question.
+              served = sent;
+              refused.add(name);
+              return { ...status, asks: { showMode: true, reasons: ["why"], told: [{ ask: "why" }] } };
+            }
             if (confirmed && sent === served) {
               served = "";
               saved.add(name);
@@ -517,7 +524,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
         mounted = null;
       }
       expect(unasked, "confirmed, not asked").to.deep.equal([]);
-      expect([...refused]).to.have.members(["enabled", "oscPort", "protectGlobal", "native", "discovery", "nativePort", "name", "safesMode", "safesScope", ...(on ? ["defaultConsole"] : []), "safes add", "safes remove", "safes replace", "POST profile", "DELETE profile"]);
+      expect([...refused]).to.have.members(["enabled", "oscPort", "protectGlobal", "native", "discovery", "nativePort", "name", "safesMode", "safesScope", ...(on ? ["defaultConsole"] : []), "safes add", "safes remove", "safes replace", "POST profile", "PUT profile"]);
       expect([...saved], "each saved on a yes").to.have.members([...refused]);
     }).timeout(60_000);
   }

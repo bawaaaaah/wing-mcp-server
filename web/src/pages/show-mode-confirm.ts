@@ -126,14 +126,14 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
 /**
  * What the server asks about a change (a dry run's `asks`), read before the page asks its own question of
  * one that does more than that question says: whatever the page knows of show mode, which may be out of
- * date. Null when the server refused the change: nothing to ask, its reason is in the mutation's error.
+ * date. The whole answer: what is in force there is in it too, the page's copy being a few seconds old. Null when the server refused the change: nothing to ask, its reason is in the mutation's error.
  * The mutation is reset once answered, nothing having been saved.
  */
-export async function askServerFirst(probe: () => Promise<{ asks?: ChangeAsks }>, reset: () => void): Promise<ChangeAsks | null> {
+export async function askServerFirst<Answer extends { asks?: ChangeAsks }>(probe: () => Promise<Answer>, reset: () => void): Promise<(Answer & { asks: ChangeAsks }) | null> {
   try {
-    const { asks } = await probe();
+    const answer = await probe();
     reset();
-    return asks ?? { showMode: false, reasons: [], told: [] };
+    return { ...answer, asks: answer.asks ?? { showMode: false, reasons: [], told: [] } };
   } catch {
     return null;
   }

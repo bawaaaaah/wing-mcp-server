@@ -1910,9 +1910,9 @@ function useBridgeMutation<T extends object, R extends BridgeStatus = BridgeStat
   });
 }
 
-export function useConfigureBridge(): UseMutationResult<BridgeStatus, Error, BridgeConfigureRequest, unknown> {
+export function useConfigureBridge(): UseMutationResult<BridgeStatus & { asks?: ChangeAsks }, Error, BridgeConfigureRequest, unknown> {
   return useBridgeMutation((body: BridgeConfigureRequest) =>
-    apiFetch<BridgeStatus>("/api/plugins/wing/bridge", { method: "POST", body: JSON.stringify(body) }),
+    apiFetch<BridgeStatus & { asks?: ChangeAsks }>("/api/plugins/wing/bridge", { method: "POST", body: JSON.stringify(body) }),
   );
 }
 
@@ -1929,9 +1929,12 @@ export function useSaveBridgeProfile(): UseMutationResult<BridgeStatus & { asks?
   );
 }
 
-export function useDeleteBridgeProfile(): UseMutationResult<BridgeStatus, Error, { id: string; confirm?: boolean }, unknown> {
-  return useBridgeMutation(({ id, confirm }: { id: string; confirm?: boolean }) =>
-    apiFetch<BridgeStatus>(`/api/plugins/wing/bridge/profiles/${encodeURIComponent(id)}${confirm ? "?confirm=1" : ""}`, { method: "DELETE" }),
+export type DeleteBridgeProfileRequest = Confirmation & { id: string; dryRun?: boolean };
+
+/** By PUT, not DELETE: that one takes no dry run, nor what the confirmation was given for. */
+export function useDeleteBridgeProfile(): UseMutationResult<BridgeStatus & { asks?: ChangeAsks }, Error, DeleteBridgeProfileRequest, unknown> {
+  return useBridgeMutation(({ id, ...how }: DeleteBridgeProfileRequest) =>
+    apiFetch<BridgeStatus & { asks?: ChangeAsks }>("/api/plugins/wing/bridge/profiles", { method: "PUT", body: JSON.stringify({ mode: "remove", ids: [id], ...how }) }),
   );
 }
 

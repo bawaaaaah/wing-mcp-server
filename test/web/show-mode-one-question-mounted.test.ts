@@ -100,23 +100,24 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       // `page.showMode`: what the page read of it, out of date.
       seed: [[["wing-bridge"], status()], [["plugin-config", "wing"], { config: { ...config, ...page } }]],
       answer: (path, init) => {
+        const body = (init.body ?? {}) as Body;
+        const how: BridgeChangeHow = { confirm: body.confirm === true, dryRun: body.dryRun === true, confirmedDevices: body.confirmedDevices as number | undefined, confirmedAsks: body.confirmedAsks as BridgeChangeHow["confirmedAsks"] };
+        if (init.method === "PUT" && path.endsWith("/bridge/profiles")) {
+          (how.dryRun ? probes : posts).push(body);
+          return answered(setBridgeProfiles(ctx, "remove", [], body.ids as string[], how));
+        }
         if (init.method !== "POST") {
           reads.push(path);
           return path.endsWith("/bridge") ? status() : undefined;
         }
-        const body = init.body as Body;
-        if (body.dryRun === true) {
-          probes.push(body);
-          return path.endsWith("/bridge/profiles") ? answered(setBridgeProfiles(ctx, "upsert", [BridgeProfileSchema.parse(body)], undefined, { dryRun: true })) : status();
-        }
-        posts.push(body);
+        (how.dryRun ? probes : posts).push(body);
         if (path.endsWith("/bridge/profiles")) {
-          return answered(setBridgeProfiles(ctx, "upsert", [BridgeProfileSchema.parse(body)], undefined, { ...(body as BridgeChangeHow), confirm: body.confirm === true }));
+          return answered(setBridgeProfiles(ctx, "upsert", [BridgeProfileSchema.parse(body)], undefined, how));
         }
         if (path.endsWith("/bridge/safes")) {
           return answered(setBridgeSafes(ctx, "replace", {}, { confirm: body.confirm === true }));
         }
-        return answered(configureBridge(ctx, body as BridgeConfigureInput));
+        return answered(configureBridge(ctx, body as BridgeConfigureInput, how));
       },
     });
     mounted = m;
@@ -301,6 +302,69 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     expect(dialog(m)).to.include("1 connected app is affected, at once.");
   });
 
+  async function defaultToB(m: Mounted): Promise<void> {
+    await m.type(m.container.querySelectorAll("select").find((e) => e.parentNode?.textContent.startsWith("Devices no profile matches")) as FakeElement, "B");
+    await m.click(m.container.querySelectorAll("button").find((e) => e.textContent.startsWith("Apply") && e.className === "button--primary") as FakeElement, 50);
+  }
+
+  // Review: sent as a bare `confirm: true`, for the count the page read seconds before.
+  it("the default console: the server's count asked first, more by the yes asked again", async () => {
+    const tablets = { n: 1 };
+    const { m, posts, probes, config } = await bridgeTab(tablets, { bridgeProfiles: [] });
+    tablets.n = 2;
+    await defaultToB(m);
+    expect([posts.length, probes]).to.deep.equal([0, [{ defaultConsole: "B", dryRun: true }]]);
+    expect(dialog(m)).to.include("2 connected apps will reconnect to").and.include("Connected now and moving: 10.0.0.20: A → B, 10.0.0.21: A → B").and.not.match(/Default Console A/);
+    tablets.n = 3;
+    await m.click(button(m, "Apply"), 50);
+    expect(config().bridgeDefaultConsole, "nobody moved yet").to.equal("A");
+    expect(dialog(m)).to.include("does more than when you confirmed it").and.include("3 connected apps affected");
+    await m.click(button(m, "Confirm and save"), 50);
+    expect(config().bridgeDefaultConsole).to.equal("B");
+    expect(posts).to.have.length(2);
+    expect(dialog(m)).to.equal(null);
+  });
+
+  it("the default console, nothing new meanwhile: one question", async () => {
+    const { m, posts, config } = await bridgeTab({ n: 1 }, { bridgeProfiles: [] });
+    await defaultToB(m);
+    expect(dialog(m)).to.include("1 connected app will reconnect to").and.not.include("also does");
+    await m.click(button(m, "Apply"), 50);
+    expect(posts.map((p) => p.confirm)).to.deep.equal([true]);
+    expect(config().bridgeDefaultConsole).to.equal("B");
+    expect(dialog(m)).to.equal(null);
+  });
+
+  const yesDelete = (m: Mounted): Promise<void> => m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").at(-1) as FakeElement, 50);
+  const deleteDrums = (m: Mounted): Promise<void> => m.click(m.byLabel("Delete profile Drums") as FakeElement, 50);
+
+  // Review: DELETE ?confirm=1, for whatever the deletion did by then.
+  it("a profile deleted: one question, with the server's count; a tablet connecting meanwhile asks again", async () => {
+    const tablets = { n: 1 };
+    const { m, posts, probes, config } = await bridgeTab(tablets, { bridgeProfiles: [{ ...IPADS, console: "B" }] });
+    await deleteDrums(m);
+    expect([posts.length, probes]).to.deep.equal([0, [{ mode: "remove", ids: ["drums"], dryRun: true }]]);
+    expect(dialog(m)).to.include("Delete the profile “Drums”?").and.include("1 connected app will move to").and.not.include("removed: its devices go").and.not.include("moving:");
+    tablets.n = 2;
+    await yesDelete(m);
+    expect(config().bridgeProfiles, "not deleted yet").to.have.length(1);
+    expect(dialog(m)).to.include("does more than when you confirmed it").and.include("2 connected apps affected");
+    await m.click(button(m, "Confirm and save"), 50);
+    expect(config().bridgeProfiles).to.deep.equal([]);
+    expect(dialog(m)).to.equal(null);
+  });
+
+  it("a profile deleted, edited by another client since the page read it: said as it is now, one question", async () => {
+    const { m, posts, config, elsewhere } = await bridgeTab({ n: 1 });
+    elsewhere({ bridgeProfiles: [{ ...DRUMS, console: "B" }] });
+    await deleteDrums(m);
+    expect(dialog(m)).to.include("1 connected app will move to");
+    await yesDelete(m);
+    expect(posts.map((p) => p.confirm)).to.deep.equal([true]);
+    expect(config().bridgeProfiles).to.deep.equal([]);
+    expect(dialog(m)).to.equal(null);
+  });
+
   describe("the Sync tab: console B moved under a running sync", () => {
     async function syncTab(over: Partial<WingConfig>, page: { showMode?: boolean } = {}, stored: object = {}) {
       let config = WingConfigSchema.parse({
@@ -384,6 +448,19 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         expect(puts).to.deep.equal([]);
       });
     }
+
+    // Review: only a Save moving console B asked the server first: over the page's copy, this one read as adding one strip.
+    it("a strip taken out by another client before the Save: it puts that one back, said in the one question", async () => {
+      const { m, puts, config, elsewhere, save } = await syncTab({}, {}, { strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2 }] });
+      await m.type(select(m, "Direction"), "toMaster");
+      elsewhere({ sync: { ...(config().sync as NonNullable<WingConfig["sync"]>), strips: [{ kind: "ch", a: 1, b: 1, direction: "default", scopes: "default" }] as never } });
+      await save();
+      expect(puts).to.deep.equal([]);
+      expect(dialog(m)).to.include("Change a running sync?").and.match(/ch(?:annel)? ?2/i);
+      await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Save changes") as FakeElement, 60);
+      expect(puts.map((p) => p.confirm)).to.deep.equal([true]);
+      expect(dialog(m), "asked once").to.equal(null);
+    });
 
     // Review: the same console retyped in another case moved it for the page alone; what else the Save did, that the
     // server does not ask about (Sync all off), was then saved unasked.

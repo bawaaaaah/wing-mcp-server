@@ -89,7 +89,6 @@ import {
   offFailedLead,
   onBase,
   onOutcomeNotice,
-  movesConsoleB,
   besideConsoleBLine,
   reasonsBesideSync,
   riskShowModeNote,
@@ -350,17 +349,19 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
    * Saves `config` through `mutation`. `confirm: true` goes out only after the operator accepted a
    * dialog: ours (the edit looks risky) or, whenever the server answers 403 in show mode (after
    * `confirm: true` too: the settings the change depends on changed since), one that shows the
-   * server's own reasons (see sendWithShowModeConfirm). `beyond`: the edit may do more than `lines` say
-   * (bridged devices on the console B it moves): the server is asked first what it does (nothing saved), show mode
-   * on or off as far as the page knows, and our dialog shown once, with what the server adds. Resolves with the settings the server
+   * server's own reasons (see sendWithShowModeConfirm). `risks`: what the
+   * change does over given settings of the server's, `base` first (the page's copy). When it does something, the
+   * server is asked what it does (nothing saved), show mode on or off as far as the page knows, and our dialog
+   * shown once: the risks over the settings in force there (the page's copy is seconds old: a strip another client
+   * took out meanwhile is put back by this save), and what the server adds. Resolves with the settings the server
    * answered once saved, null when nothing was saved.
    */
   async function persist(
     mutation: typeof save,
     config: SaveWingSyncConfigRequest["config"],
-    lines: readonly string[],
+    base: WingSyncConfig,
+    risks: (base: WingSyncConfig) => string[],
     labels: { title: string; confirmLabel: string; intro?: string },
-    beyond = false,
   ): Promise<WingSyncConfig | null> {
     // The operator already hit the panic OFF: it must not wait behind a question about this save.
     const offWanted = (): boolean => {
@@ -383,24 +384,28 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       });
     /** What the server said the change does, for the yes to our question to say what it is given to. */
     let told: ChangeAsks | undefined;
-    if (lines.length > 0) {
-      const asks = beyond ? await askServerFirst(() => mutation.mutateAsync({ config, confirm: false, dryRun: true }), () => mutation.reset()) : undefined;
-      if (asks === null) {
+    if (risks(base).length > 0) {
+      const probed = await askServerFirst(() => mutation.mutateAsync({ config, confirm: false, dryRun: true }), () => mutation.reset());
+      if (probed === null) {
         saveFailedRef.current ||= mutation === save;
         return null;
       }
-      if (asks && offWanted()) {
+      if (offWanted()) {
         return null;
       }
-      told = asks;
-      const said = [...lines, ...besideConsoleBLine(lines, showModeReasonsShown(reasonsBesideSync(asks?.reasons ?? [])))];
-      if (!(await askOwn(said, showMode || asks?.showMode === true))) {
-        return null;
+      const lines = risks(probed.config);
+      const said = [...lines, ...besideConsoleBLine(lines, showModeReasonsShown(reasonsBesideSync(probed.asks.reasons)))];
+      // Nothing left of it (the same change made elsewhere meanwhile): sent as one that never asked.
+      if (said.length > 0) {
+        told = probed.asks;
+        if (!(await askOwn(said, showMode || told.showMode))) {
+          return null;
+        }
       }
     }
     let answered: WingSyncConfig | null = null;
     const outcome = await sendWithShowModeConfirm({
-      confirmed: lines.length > 0,
+      confirmed: told !== undefined,
       devices: told?.devices,
       told: told?.told,
       send: async (withConfirm, devices, asked) => {
@@ -445,7 +450,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     const started = editsFrom ?? base;
     const offsBefore = offsSentRef.current;
     const sent = settingsToSaveOver(draft, started, base);
-    const run = persist(save, sent, saveRisks(sent, base), { title: "Change a running sync?", confirmLabel: "Save changes" }, movesConsoleB(sent, base));
+    const run = persist(save, sent, base, (over) => saveRisks(sent, over), { title: "Change a running sync?", confirmLabel: "Save changes" });
     savingRef.current = run;
     let answered: WingSyncConfig | null = null;
     try {
@@ -632,7 +637,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
       }
       return;
     }
-    const answered = await persist(live, next, riskySyncChanges(base, next), {
+    const answered = await persist(live, next, base, (over) => riskySyncChanges(over, next), {
       title: "Turn live sync on?",
       confirmLabel: "Turn live sync on",
       // The console it starts toward, always named: the one saved, which the page shows.
