@@ -176,7 +176,9 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         // Asked whether or not a listener holds it: console A moved with devices routed to it, and a device
         // that may go to another console. Nobody is on console A while no listener is on.
         const served = current.bridgeEnabled ? current : { ...next, host: lastOn.host };
-        const moved = LISTENER_KINDS.some((kind) => runs(kind, served)) && lastOn.host !== "" && consoleAOf(next) !== consoleAOf(lastOn) && routes(lastOn, "A") && routes(next, "A");
+        // Its OSC port, the host as it was: only the OSC bridge talks to it.
+        const onConsoleA = next.host === lastOn.host ? (["osc"] as const) : LISTENER_KINDS;
+        const moved = onConsoleA.some((kind) => runs(kind, served)) && lastOn.host !== "" && consoleAOf(next) !== consoleAOf(lastOn) && routes(lastOn, "A") && routes(next, "A");
         // Compared with the last save a listener ran in, once one runs again.
         const from = lastServed && (LISTENER_KINDS.some((kind) => runs(kind, next)) || (current.bridgeEnabled && LISTENER_KINDS.some((kind) => runs(kind, current)))) ? lastServed : null;
         const peerOf = (saved: WingConfig): string => saved.sync?.peerHost ?? "";

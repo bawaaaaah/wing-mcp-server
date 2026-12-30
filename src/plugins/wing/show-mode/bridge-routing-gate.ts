@@ -384,7 +384,8 @@ function consoleAMoves(change: RoutingChange): GateReason[] {
   }
   const reasons: GateReason[] = [];
   // A port missing on either side (a record saved by an older server) is not compared.
-  if (routedToA && before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
+  // Only the OSC bridge talks to that port: with the native one alone, nothing moves.
+  if (devicesStayOnA(change, ["osc"]) && before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
     reasons.push({ kind: "console-a", text: `console A moved (${host}:${before.oscPort} -> ${host}:${after.oscPort}) while devices are routed to it` });
   }
   if (routedToA && portMoved(before, after, NATIVE_PORT)) {
@@ -396,11 +397,11 @@ function consoleAMoves(change: RoutingChange): GateReason[] {
   return reasons;
 }
 
-/** Devices are routed to console A before and after, on a bridge with a listener on. */
-function devicesStayOnA({ previous, next, before, after, turnedOn }: RoutingChange): boolean {
+/** Devices are routed to console A before and after, on a bridge with a listener (of `kinds`) on. */
+function devicesStayOnA({ previous, next, before, after, turnedOn }: RoutingChange, kinds: readonly BridgeListener[] = BRIDGE_LISTENERS.map(({ kind }) => kind)): boolean {
   // Turned on: by the listeners it comes back with; running: by those it had. Its host cleared alone does not count as one off.
   const served = turnedOn ? { ...next, host: before.host } : previous;
-  return BRIDGE_LISTENERS.some((listener) => listener.on(served)) && viewRoutesToA(before) && viewRoutesToA(after);
+  return BRIDGE_LISTENERS.some((listener) => kinds.includes(listener.kind) && listener.on(served)) && viewRoutesToA(before) && viewRoutesToA(after);
 }
 
 /**

@@ -38,6 +38,19 @@ export const other = (text: string): GateReason => ({ kind: "other", text });
 export const textsOf = (reasons: readonly GateReason[]): string[] => reasons.map((reason) => reason.text);
 export const counted = (n: number, one: string): string => `${n} connected ${one}${n === 1 ? "" : "s"}`;
 
+/**
+ * Said at the end of a refusal that asks for a confirmation: how many connected devices the change cuts
+ * off, and how to confirm it for that many. A tool's caller has only this message. "" when the change cuts
+ * nobody off by itself (`devices` undefined: it stops and restarts no listener).
+ */
+export function confirmedDevicesNote(devices: number | undefined): string {
+  if (devices === undefined) {
+    return "";
+  }
+  const cut = devices === 0 ? "No connected device is" : `${counted(devices, "device")} ${devices === 1 ? "is" : "are"}`;
+  return ` ${cut} cut off: send confirmedDevices: ${devices} with it, so that more by then are asked about again.`;
+}
+
 /** Nothing but the bridge's own listener settings: no device goes to another console, the words of a refusal say so. */
 export function onlyListenerSettings(reasons: readonly GateReason[]): boolean {
   return reasons.length > 0 && reasons.every((reason) => reason.kind === "listener");

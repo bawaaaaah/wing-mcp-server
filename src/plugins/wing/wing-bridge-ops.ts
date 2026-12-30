@@ -11,7 +11,7 @@ import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProf
 import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { bridgeChangeEffect, clearConfigChange } from "./wing-show-mode.js";
+import { bridgeChangeEffect, clearConfigChange, confirmedDevicesNote } from "./wing-show-mode.js";
 
 /** What `wing_bridge_configure` and `POST /bridge` accept. */
 export const BRIDGE_CONFIGURE_SHAPE = {
@@ -103,9 +103,9 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
 
 /** A bridge change (its routing, what restarts or turns off its listeners, what apps may change) show mode refuses without `confirm: true` (the dashboard answers it with 403). */
 export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
-  /** `effect`: what the change does, from its typed reasons (bridgeChangeEffect). */
+  /** `effect`: what the change does, from its typed reasons (bridgeChangeEffect). `devices`: how many it cuts off, 0 included: none now, and one that connects by the time it is confirmed is asked about. */
   constructor(reasons: string[], effect = "moves devices to another console", devices?: number) {
-    super(`Show mode is on and this bridge change ${effect} (${shownReasons(reasons)}). Confirm with the operator, then send it again with confirm: true.`, reasons, devices || undefined);
+    super(`Show mode is on and this bridge change ${effect} (${shownReasons(reasons)}). Confirm with the operator, then send it again with confirm: true.${confirmedDevicesNote(devices)}`, reasons, devices);
   }
 }
 

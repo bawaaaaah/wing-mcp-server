@@ -460,20 +460,20 @@ export class ConfigSaveDeclinedError extends Error {
 /**
  * PATCH's edits sent as the Sync and Bridge tabs send theirs (sendWithShowModeConfirm): show mode
  * refusing them (403 with reasons), the operator is asked with the server's reasons (`ask`) and they
- * are sent again with `confirm: true` on a yes. Resolves with the config saved; rejects with
+ * are sent again with `confirm: true` on a yes, for the connected devices the refusal counted. Resolves with the config saved; rejects with
  * ConfigSaveDeclinedError on a no, with the error itself for anything else.
  */
 export async function patchConfirmingShowMode(
   edits: ConfigPatchEdit[],
-  opts: { patch: (edits: ConfigPatchEdit[], confirm: boolean) => Promise<Values>; ask: (refusal: ShowModeRefusal) => Promise<boolean> },
+  opts: { patch: (edits: ConfigPatchEdit[], confirm: boolean, devices?: number) => Promise<Values>; ask: (refusal: ShowModeRefusal) => Promise<boolean> },
 ): Promise<Values> {
   let saved: Values | null = null;
   let failure: unknown = null;
   const outcome = await sendWithShowModeConfirm({
     confirmed: false,
-    send: async (confirm) => {
+    send: async (confirm, devices) => {
       try {
-        saved = await opts.patch(edits, confirm);
+        saved = await opts.patch(edits, confirm, devices);
       } catch (err) {
         failure = err;
         throw err;

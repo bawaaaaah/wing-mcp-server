@@ -55,6 +55,8 @@ const ConfigPatchBodySchema = z
       .refine((edits) => new Set(edits.map((e) => JSON.stringify(e.path))).size === edits.length, "each setting may be named once"),
     // The operator confirmed what show mode asked about (a 403 with `reasons`).
     confirm: z.boolean().optional(),
+    // With it: how many connected devices they were told are cut off (that 403's `devices`).
+    confirmedDevices: z.number().int().min(0).optional(),
   })
   .strict();
 
@@ -741,14 +743,14 @@ export class McpGatewayServer {
         const parsed = ConfigPatchBodySchema.safeParse(req.body);
         if (!parsed.success) {
           const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
-          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...], confirm? }: ${issues}`));
+          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...], confirm?, confirmedDevices? }: ${issues}`));
           return;
         }
-        const { edits, confirm } = parsed.data;
+        const { edits, confirm, confirmedDevices } = parsed.data;
         try {
           await plugin.patchConfig(
             edits.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) })),
-            confirm === undefined ? {} : { confirm },
+            { ...(confirm === undefined ? {} : { confirm }), ...(confirmedDevices === undefined ? {} : { confirmedDevices }) },
           );
           res.status(200).json({ config: plugin.getConfig() });
         } catch (err) {

@@ -871,6 +871,7 @@ function patchRefusal(err: unknown): unknown {
   }
   return new ConfigPatchError(answer.message, answer.status, {
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),
+    ...(answer.devices === undefined ? {} : { devices: answer.devices }),
     ...(answer.code === undefined ? {} : { code: answer.code }),
     ...(answer.host === undefined ? {} : { host: answer.host }),
     ...(answer.errors === undefined ? {} : { errors: answer.errors }),
@@ -1321,9 +1322,9 @@ export class WingPlugin implements McpPlugin {
    * value asked for; values compared as JSON carries them (sameSettingValue). The same checks as
    * setConfig. Show mode's gates run in the queue, on the change applied: what they find is refused
    * with its reasons (403), and saved when sent again with `confirm: true`, as the Sync and Bridge
-   * routes do. Every refusal is a ConfigPatchError with the status the route answers (patchRefusal).
+   * routes do; with `confirmedDevices`, asked again when it cuts off more connected devices than that. Every refusal is a ConfigPatchError with the status the route answers (patchRefusal).
    */
-  async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean } = {}): Promise<void> {
+  async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean; confirmedDevices?: number } = {}): Promise<void> {
     try {
       const targets = edits.map(patchTarget);
       // Called twice (see applyConfig): over the config of the moment, to refuse an invalid change at
@@ -1383,7 +1384,7 @@ export class WingPlugin implements McpPlugin {
         const clearance = clearConfigChange(
           { previous: base, patch },
           { bridgeRouting: () => this.bridge.routingGate() },
-          { confirm: opts.confirm, refuse: (reasons) => new WingConfigPatchConfirmRequiredError(reasons) },
+          { confirm: opts.confirm, confirmedDevices: opts.confirmedDevices, refuse: (reasons, _typed, devices) => new WingConfigPatchConfirmRequiredError(reasons, devices) },
         );
         return { config: fields, patch, clearance };
       });

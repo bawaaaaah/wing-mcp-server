@@ -23,6 +23,7 @@ class LeafPlugin implements McpPlugin {
   config: Record<string, unknown> = { greeting: "hello", volume: 3 };
   received: ConfigLeafEdit[][] = [];
   confirms: (boolean | undefined)[] = [];
+  devices: (number | undefined)[] = [];
   constructor(readonly id: string) {}
   async start(): Promise<void> {}
   async stop(): Promise<void> {}
@@ -53,12 +54,13 @@ class LeafPlugin implements McpPlugin {
   configRefusal(err: unknown): ConfigPatchError | undefined {
     return err instanceof OwnRefusal ? new ConfigPatchError(err.message, 422) : undefined;
   }
-  async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean } = {}): Promise<void> {
+  async patchConfig(edits: readonly ConfigLeafEdit[], opts: { confirm?: boolean; confirmedDevices?: number } = {}): Promise<void> {
     this.received.push([...edits]);
     this.confirms.push(opts.confirm);
+    this.devices.push(opts.confirmedDevices);
     const first = edits[0]?.path[0];
     if (first === "gated" && opts.confirm !== true) {
-      throw new ConfigPatchError("Show mode is on: send it again with confirm: true.", 403, { reasons: ["it moves things"] });
+      throw new ConfigPatchError("Show mode is on: send it again with confirm: true.", 403, { reasons: ["it moves things"], devices: 0 });
     }
     if (first === "stopping") {
       throw new ConfigPatchError("The plugin is stopping.", 503);
@@ -131,6 +133,7 @@ describe("PATCH /api/plugins/:id/config", () => {
     leaf.config = { greeting: "hello", volume: 3 };
     leaf.received = [];
     leaf.confirms = [];
+    leaf.devices = [];
   });
 
   const patch = (id: string, body: unknown, token = authToken) =>
@@ -172,10 +175,12 @@ describe("PATCH /api/plugins/:id/config", () => {
   it("answers the plugin's own status: show mode's 403 with its reasons, passed confirm: true when sent", async () => {
     const refused = await patch("leaf", { edits: [{ path: ["gated"], value: 1 }] });
     expect(refused.status).to.equal(403);
-    expect(await refused.json()).to.deep.equal({ error: "Show mode is on: send it again with confirm: true.", reasons: ["it moves things"] });
-    const confirmed = await patch("leaf", { edits: [{ path: ["gated"], value: 1 }], confirm: true });
+    expect(await refused.json()).to.deep.equal({ error: "Show mode is on: send it again with confirm: true.", reasons: ["it moves things"], devices: 0 });
+    const confirmed = await patch("leaf", { edits: [{ path: ["gated"], value: 1 }], confirm: true, confirmedDevices: 0 });
     expect(confirmed.status).to.equal(200);
     expect(leaf.confirms).to.deep.equal([undefined, true]);
+    expect(leaf.devices, "0 is a number like any other").to.deep.equal([undefined, 0]);
+    expect((await patch("leaf", { edits: [{ path: ["gated"], value: 1 }], confirm: true, confirmedDevices: -1 })).status).to.equal(400);
     expect((await patch("leaf", { edits: [{ path: ["stopping"], value: 1 }] })).status).to.equal(503);
     expect((await patch("leaf", { edits: [{ path: ["greeting"], value: 1 }], confirm: "yes" })).status).to.equal(400);
   });

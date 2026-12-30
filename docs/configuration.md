@@ -282,7 +282,9 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > preset removes `boxPresets`. Same checks as the PUT below; in
 > show mode a change a gate finds something in (console A moved while sync is on, the bridge's
 > routing) is refused with 403 and its `reasons`, as the Sync and Bridge routes answer it: send it
-> again with `"confirm": true` once the operator has agreed (the Config tab asks). Other refusals:
+> again with `"confirm": true` once the operator has agreed (the Config tab asks), and with
+> `"confirmedDevices"`, the refusal's `devices`, when the change cuts connected devices off: more of them by
+> then is asked again (see [bridge.md](bridge.md)). Other refusals:
 > 400 a body that is not a list of edits or a path this route does not edit (`sync`, a list, an
 > unknown setting), 422 an invalid value (each issue named), 503 the plugin is stopping, 500 the
 > config could not be written (the generic message below; the reason is in the server's log). The answer is the config in force, as the server reads it (normalised). In the Config
@@ -344,7 +346,7 @@ one reading of the error for both), the body being
 | --- | --- | --- |
 | 400 | The request cannot be read as what the route takes: not JSON, a body or path parameter of the wrong shape (a config that is not an object, a setting PATCH does not edit), a required field missing. | |
 | 401 | No valid token or session. | |
-| 403 | Show mode asks the operator first: send the same request again with `"confirm": true` once agreed. On a route that has no `confirm` (the whole-config PUT, a real `POST .../sync/now` aside), show mode's refusal, without `reasons`. | `reasons: string[]` (confirmable only) |
+| 403 | Show mode asks the operator first: send the same request again with `"confirm": true` once agreed. On a route that has no `confirm` (the whole-config PUT, a real `POST .../sync/now` aside), show mode's refusal, without `reasons`. | `reasons: string[]` (confirmable only); `devices`, how many connected devices the change cuts off, for `confirmedDevices` (when it stops or restarts what they are connected to) |
 | 404 | The thing named does not exist (a plugin, a preset, a passkey). | |
 | 409 | A conflict: a setting changed since it was read (`PATCH .../config`). | `code: "config_conflict"`, `conflicts` |
 | 413 | Too large: a body over the limit, a config that would grow past what a save takes. | |

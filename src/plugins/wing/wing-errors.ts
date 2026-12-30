@@ -108,7 +108,7 @@ export class WingConfirmRequiredError extends WingValueError {
   /** Type-only (never emitted): keeps a WingShowModeGateError, of the same shape, from passing for one. */
   private declare readonly confirmable: true;
 
-  /** `devices`: how many connected devices it cuts off, where that is known (what `confirmedDevices` answers). */
+  /** `devices`: how many connected devices it cuts off, 0 included, where it cuts any off (what `confirmedDevices` answers); undefined: not a change that does. */
   constructor(
     message: string,
     readonly reasons: string[],

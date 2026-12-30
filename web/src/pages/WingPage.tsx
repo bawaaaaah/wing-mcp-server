@@ -347,7 +347,7 @@ export function useConfigEdits(): ConfigEditsHolder {
     setStatus({ state: "saving", reconnects: configSaveReconnects(sentDraft) });
     saveConfigDraft(configDraftStore, (edits) =>
       patchConfirmingShowMode(edits, {
-        patch: (sent, confirmed) => patchPluginConfig("wing", sent, confirmed),
+        patch: (sent, confirmed, devices) => patchPluginConfig("wing", sent, confirmed, devices),
         ask: ({ reasons, afterConfirm }) =>
           confirm({
             title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",

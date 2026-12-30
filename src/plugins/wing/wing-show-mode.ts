@@ -47,13 +47,13 @@ import {
 import { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
 import { bridgeRoutingChangesNeedingConfirm, turnedOffUnderDevices, WingBridgeShowModeGateError, type BridgeRoutingGateOptions } from "./show-mode/bridge-routing-gate.js";
 import { consoleAAddress } from "./show-mode/console-a.js";
-import { counted, textsOf, type GateReason } from "./show-mode/gate-reason.js";
+import { confirmedDevicesNote, counted, textsOf, type GateReason } from "./show-mode/gate-reason.js";
 import { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mode/sync-gate.js";
 
 export { lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, type BridgeRoutingView } from "./show-mode/bridge-record.js";
 export { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
 export { bridgeRoutingChangesNeedingConfirm, WingBridgeShowModeGateError, type BridgeRoutingGateOptions, type ConnectedDevices } from "./show-mode/bridge-routing-gate.js";
-export { bridgeChangeEffect, onlyListenerSettings, type GateReason } from "./show-mode/gate-reason.js";
+export { bridgeChangeEffect, confirmedDevicesNote, onlyListenerSettings, type GateReason } from "./show-mode/gate-reason.js";
 export { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mode/sync-gate.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -234,21 +234,30 @@ function reasonsOf(change: ConfigChange, sources: ConfigGateSources): GateReason
 /** A path's own refusal: the reasons in words, and typed, for one whose words depend on what they are. */
 export type RefuseChange = (texts: string[], reasons: readonly GateReason[], devices?: number) => WingConfirmRequiredError;
 
-/** How many connected devices `change` cuts off (or, discovery off, may lose): those of each listener it stops or restarts. */
-function devicesCutOff({ previous, next }: ConfigChange, sources: ConfigGateSources): number {
+/**
+ * How many connected devices `change` cuts off: those of each listener they are connected to (OSC, native)
+ * that it stops or restarts, one restarting when what its key holds changed (wing-bridge-listeners.ts). Only
+ * the OSC bridge talks to console A's OSC port, only the native one to its native port. Discovery holds no
+ * connection: turned off or announcing something else, it cuts nobody off. Undefined: it stops and restarts
+ * none, so there is no number to confirm.
+ */
+function devicesCutOff({ previous, next }: ConfigChange, sources: ConfigGateSources): number | undefined {
   if (!previous?.bridgeEnabled) {
-    return 0;
+    return undefined;
   }
-  const cut = BRIDGE_LISTENERS.filter(
-    (listener) =>
-      listener.on(previous) &&
-      !(next.bridgeEnabled && listener.on(next) && isDeepStrictEqual([consoleAAddress(previous), listener.settings(previous)], [consoleAAddress(next), listener.settings(next)])),
-  ).map(({ kind }) => kind);
+  const portUsed = { osc: (config: WingConfig) => config.oscPort, native: (config: WingConfig) => config.meterTcpPort };
+  const cut = BRIDGE_LISTENERS.flatMap(({ kind, on, settings }) => {
+    if (kind === "discovery" || !on(previous)) {
+      return [];
+    }
+    const key = (config: WingConfig): unknown => [consoleAAddress(config).host, portUsed[kind](config), settings(config)];
+    return next.bridgeEnabled && on(next) && isDeepStrictEqual(key(previous), key(next)) ? [] : [kind];
+  });
   if (cut.length === 0) {
-    return 0;
+    return undefined;
   }
-  const { osc, native } = sources.bridgeRouting().connected?.() ?? { osc: 0, native: 0 };
-  return (cut.includes("osc") ? osc : 0) + (cut.includes("native") || cut.includes("discovery") ? native : 0);
+  const connected = sources.bridgeRouting().connected?.() ?? { osc: 0, native: 0 };
+  return cut.reduce((devices, kind) => devices + connected[kind], 0);
 }
 
 /**
@@ -260,7 +269,7 @@ function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { c
     return null;
   }
   const devices = devicesCutOff(change, sources);
-  if (devices <= confirmedDevices) {
+  if (devices === undefined || devices <= confirmedDevices) {
     return null;
   }
   const reasons = reasonsOf(change, sources);
@@ -308,11 +317,12 @@ function sameForTheGates(confirmed: ConfigPatchChange, previous: WingConfig | nu
  * now, for the operator to review (403 with the reasons on a route).
  */
 export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
-  constructor(reasons: string[]) {
+  constructor(reasons: string[], devices?: number) {
     super(
       `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing and rights, show mode) changed after it was confirmed: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
-        "Review it with the operator against the current settings, then send it again with confirm: true.",
+        `Review it with the operator against the current settings, then send it again with confirm: true.${confirmedDevicesNote(devices)}`,
       reasons,
+      devices,
     );
   }
 }
@@ -323,10 +333,11 @@ export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
  * reasons, sent again with confirm: true once the operator has said yes, as the Sync and Bridge routes.
  */
 export class WingConfigPatchConfirmRequiredError extends WingConfirmRequiredError {
-  constructor(reasons: string[]) {
+  constructor(reasons: string[], devices?: number) {
     super(
-      `Show mode is on and this config change acts on a running show (${shownReasons(reasons)}). Confirm with the operator, then send it again with confirm: true.`,
+      `Show mode is on and this config change acts on a running show (${shownReasons(reasons)}). Confirm with the operator, then send it again with confirm: true.${confirmedDevicesNote(devices)}`,
       reasons,
+      devices,
     );
   }
 }
@@ -415,7 +426,7 @@ export function assertConfigChangeAllowed(
     if (reasons.length === 0) {
       return issuedFor.confirmed;
     }
-    throw issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons)) : issuedFor.refuse(textsOf(reasons), reasons, devicesCutOff(change, sources));
+    throw issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons), devicesCutOff(change, sources)) : issuedFor.refuse(textsOf(reasons), reasons, devicesCutOff(change, sources));
   }
   for (const gate of CONFIG_GATES) {
     const reasons = gate.reasons(change, sources);

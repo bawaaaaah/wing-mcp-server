@@ -637,6 +637,35 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  // The Config tab's save had no number to send back: tablets connecting while its question was open were cut off unasked.
+  it("in show mode, says how many devices it cuts off, and asks again when more are by the time it is confirmed", async () => {
+    await withPlugin({ showMode: true, bridgeEnabled: true }, async ({ ctx, plugin, disk, writes }) => {
+      let osc = 0;
+      const gate = ctx.bridge.routingGate.bind(ctx.bridge);
+      ctx.bridge.routingGate = () => ({ ...gate(), connected: () => ({ osc, native: 0 }) });
+      const port = await freeUdpPort();
+      const edits = [{ path: ["bridgeOscPort"], value: port }];
+      const devices = async (opts?: Parameters<WingPlugin["patchConfig"]>[1]) => ((await rejection(plugin.patchConfig(edits, opts))) as ConfigPatchError).details.devices;
+      expect(await devices()).to.equal(0);
+      osc = 2;
+      expect(await devices({ confirm: true, confirmedDevices: 0 })).to.equal(2);
+      expect(writes()).to.equal(0);
+      await plugin.patchConfig(edits, { confirm: true, confirmedDevices: 2 });
+      expect(disk().bridgeOscPort).to.equal(port);
+    });
+  });
+
+  // Reported as console A moving under its devices, which all use its native port.
+  it("in show mode, console A's OSC port asks nothing while the bridge serves native apps only", async () => {
+    await withPlugin({ showMode: true, warmCacheOnConnect: false, host: "127.0.0.1", bridgeEnabled: true, bridgeOsc: false, bridgeNative: true, bridgeDiscovery: false, bridgeNativePort: await freeNativePort() }, async ({ plugin, disk }) => {
+      await plugin.patchConfig([{ path: ["oscPort"], value: 2224 }]);
+      expect(disk().oscPort).to.equal(2224);
+      // The OSC bridge never ran: nothing of it to compare with. Its host moves every tablet.
+      const err = (await rejection(plugin.patchConfig([{ path: ["host"], value: "127.0.0.3" }]))) as ConfigPatchError;
+      expect(err.details.reasons).to.deep.equal(["console A moved (127.0.0.1 -> 127.0.0.3) while devices are routed to it"]);
+    });
+  });
+
   it("the whole-config PUT: a body that is no object (an array, a string, null) is malformed, 400 not 422", async () => {
     await withPlugin({}, async ({ plugin, writes }) => {
       for (const body of [[], ["host"], "host=10.0.0.2", null, 3]) {

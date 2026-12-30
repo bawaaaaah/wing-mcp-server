@@ -87,6 +87,7 @@ import { WingConfirmRequiredError, WingError, WingValueError } from "../../../sr
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import {
+  confirmedDevicesNote,
   WingBridgeRightsShowModeGateError,
   WingBridgeShowModeGateError,
   WingConfigChangedMeanwhileError,
@@ -729,7 +730,7 @@ const CASES: Case[] = [
   {
     id: "P5", path: "P5 POST /sync/now", change: "a real run: 403 WITHOUT a reasons key",
     given: { sync: SYNC_OFF }, send: http("POST", "/sync/now", {}),
-    columns: [off(RAN), on(refused("M6")), onConfirmed(RAN)],
+    columns: [off(RAN), on(refused("M6", "every synced strip will be rewritten on the console its direction targets")), onConfirmed(RAN)],
     existing: "wing-sync-api.test.ts:373 (status only)",
   },
   {
@@ -971,7 +972,7 @@ const CASES: Case[] = [
   // K18: a part of the bridge turned off: asked only while a device it cuts off is connected.
   {
     id: "P6.K18-native", path: "P6 wing_bridge_configure", change: "K18 native apps turned off, two tablets connected",
-    given: BRIDGE_DISCOVERY, connect: { native: 2 }, send: tool("wing_bridge_configure", { native: false }),
+    given: BRIDGE_DISCOVERY, connect: { native: 2 }, cutOff: 2, send: tool("wing_bridge_configure", { native: false }),
     offParts: (before) => nativeRan(before, true),
     columns: [
       off(saved(["bridgeNative", false])),
@@ -1003,7 +1004,7 @@ const CASES: Case[] = [
   },
   {
     id: "P9.K18-discovery", path: "P9 POST /bridge", change: "K18 discovery turned off, a tablet connected",
-    given: BRIDGE_DISCOVERY, connect: { native: 1 }, cutOff: 1, send: http("POST", "/bridge", { discovery: false }),
+    given: BRIDGE_DISCOVERY, connect: { native: 1 }, send: http("POST", "/bridge", { discovery: false }),
     offParts: discoveryRan,
     columns: [
       off(saved(["bridgeDiscovery", false])),
@@ -1019,7 +1020,7 @@ const CASES: Case[] = [
   },
   {
     id: "P6.K18-off", path: "P6 wing_bridge_configure", change: "K18 the whole bridge turned off (its parts too), devices connected",
-    given: BRIDGE_DISCOVERY, connect: { osc: 1, native: 2 }, send: tool("wing_bridge_configure", { enabled: false, osc: false, native: false }),
+    given: BRIDGE_DISCOVERY, connect: { osc: 1, native: 2 }, cutOff: 3, send: tool("wing_bridge_configure", { enabled: false, osc: false, native: false }),
     columns: [
       off(saved(["bridgeEnabled", false], ["bridgeOsc", false], ["bridgeNative", false])),
       on(refused("M3f", BRIDGE_OFF("1 connected OSC app and 2 connected tablets"))),
@@ -1106,7 +1107,7 @@ const CASES: Case[] = [
   },
   {
     id: "P6.K18+K19", path: "P6 wing_bridge_configure", change: "K18 + K19 the OSC bridge turned off and scene recall locked at once: both said",
-    given: { ...BRIDGE_ON, bridgeProtectGlobal: false }, connect: { osc: 1 }, send: tool("wing_bridge_configure", { osc: false, protectGlobal: true }),
+    given: { ...BRIDGE_ON, bridgeProtectGlobal: false }, connect: { osc: 1 }, cutOff: 1, send: tool("wing_bridge_configure", { osc: false, protectGlobal: true }),
     columns: [on(refused("M3e", "the OSC bridge will be turned off: 1 connected OSC app will be disconnected", `${SCENES_LOCKED} (1 connected app now)`))],
   },
   {
@@ -1711,7 +1712,8 @@ describe("show-mode matrix: every path that saves a change", function () {
   }
 
   function checkRefused(send: Send, out: Outcome, id: MessageId, reasons: string[], devices?: number): void {
-    const message = MESSAGE[id](reasons.join("; "));
+    // A bridge path's refusal says how many to confirm it for, a tool's caller having only its words.
+    const message = MESSAGE[id](reasons.join("; ")) + (id.startsWith("M3") ? confirmedDevicesNote(devices) : "");
     const cls = MESSAGE_CLASS[id];
     const checkThrown = (thrown: unknown) => {
       expect(thrown, "the thrown error").to.be.instanceOf(cls!);
@@ -1726,9 +1728,9 @@ describe("show-mode matrix: every path that saves a change", function () {
         return;
       case "http":
         expect(out.status, JSON.stringify(out.body)).to.equal(403);
-        // The confirmable refusals carry their reasons; POST /sync/now's own answer has none.
+        // The confirmable refusals carry their reasons.
         // With them, how many connected devices it cuts off, where it does.
-        expect(out.body).to.deep.equal(id === "M6" ? { error: message } : { error: message, reasons, ...(devices === undefined ? {} : { devices }) });
+        expect(out.body).to.deep.equal({ error: message, reasons, ...(devices === undefined ? {} : { devices }) });
         return;
       case "generic":
         // CHANGED IN THE STATUS HARMONISATION: 403 (show mode), no `reasons` (no confirm on this route); was 400.

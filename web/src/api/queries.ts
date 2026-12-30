@@ -291,11 +291,12 @@ function invalidatePluginQueries(queryClient: QueryClient, id: string): void {
 /**
  * PATCH /api/plugins/:id/config: only `edits` (each a setting's path, its value, and the value it was
  * edited from), laid by the server over the config in force. Resolves with that config as saved.
+ * `confirmedDevices`: how many connected devices show mode's question said are cut off.
  */
-export async function patchPluginConfig(id: string, edits: readonly { path: string[]; value: unknown; expect?: unknown }[], confirm = false): Promise<Record<string, unknown>> {
+export async function patchPluginConfig(id: string, edits: readonly { path: string[]; value: unknown; expect?: unknown }[], confirm = false, confirmedDevices?: number): Promise<Record<string, unknown>> {
   const answer = await apiFetch<{ config: Record<string, unknown> }>("/api/plugins/" + id + "/config", {
     method: "PATCH",
-    body: JSON.stringify(confirm ? { edits, confirm: true } : { edits }),
+    body: JSON.stringify(confirm ? { edits, confirm: true, ...(confirmedDevices === undefined ? {} : { confirmedDevices }) } : { edits }),
   });
   return answer.config;
 }

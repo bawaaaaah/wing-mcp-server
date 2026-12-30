@@ -7,7 +7,7 @@ import { expect } from "chai";
 import type { ClientIdentity } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { configureBridge, setBridgeProfiles } from "../../../src/plugins/wing/wing-bridge.js";
 import { profileMacProblems } from "../../../src/plugins/wing/wing-bridge-settings.js";
-import { bridgeConfigDefaults, BridgeProfileSchema, type BridgeProfile, type BridgeSafes, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, BridgeProfileSchema, WingSyncConfigSchema, type BridgeProfile, type BridgeSafes, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import {
   assertConfigChangeAllowed,
@@ -36,6 +36,7 @@ const asked = (was: WingConfig, patch: Partial<WingConfig>, connected: readonly 
 
 const BUS3 = { mode: "allow", allow: { bus: [3] } };
 const OWN = profile({ id: "own", name: "Own", match: { ip: "10.0.0.21" }, ...BUS3, scope: "full", applyGlobal: false });
+const SYNC_B = WingSyncConfigSchema.parse({ enabled: false, peerHost: "10.0.0.2", strips: [] });
 const WHITELIST = { bridgeSafesMode: "whitelist" as const };
 
 describe("show mode's rights gate: what each device may write, before and after", () => {
@@ -285,10 +286,42 @@ describe("show mode's rights gate: what each device may write, before and after"
       });
 
       it("counts the devices of the listener it moves or stops, no other", async () => {
-        for (const [change, cut] of [[{ nativePort: 9001 }, 4], [{ oscPort: 9000 }, 3], [{ native: false }, 4], [{ discovery: false }, 4], [{ name: "FOH" }, 4], [{ osc: false }, 3]] as const) {
+        for (const [change, cut] of [[{ nativePort: 9001 }, 4], [{ oscPort: 9000 }, 3], [{ native: false }, 4], [{ osc: false }, 3]] as const) {
           const what = JSON.stringify(change);
           expect(await refusal(configureBridge(bridge({ osc: 3, native: 4 }).ctx, { ...change, confirm: true, confirmedDevices: cut })), what).to.equal(null);
           expect((await refusal(configureBridge(bridge({ osc: 3, native: 4 }).ctx, { ...change, confirm: true, confirmedDevices: cut - 1 })))?.devices, what).to.equal(cut);
+        }
+        // Discovery holds no connection: what it announces, or it turned off, cuts nobody off.
+        for (const change of [{ discovery: false }, { name: "FOH" }, { defaultConsole: "B" as const }]) {
+          const question = await refusal(configureBridge(bridge({ osc: 3, native: 4 }, config({ bridgeNative: true, bridgeDiscovery: true, sync: SYNC_B })).ctx, change));
+          expect(question?.reasons, JSON.stringify(change)).to.not.be.empty;
+          expect(question?.devices, JSON.stringify(change)).to.equal(undefined);
+          expect(await refusal(configureBridge(bridge({ osc: 3, native: 4 }, config({ bridgeNative: true, bridgeDiscovery: true, sync: SYNC_B })).ctx, { ...change, confirm: true, confirmedDevices: 0 }))).to.equal(null);
+        }
+      });
+
+      // A question asked with nobody connected lost its number (0 dropped): the yes then cut off whoever connected meanwhile.
+      it("asked with nobody connected: 0, and three tablets connecting before the yes are asked about", async () => {
+        const devices = { osc: 0, native: 0 };
+        const { ctx, saved, start } = bridge(devices);
+        const question = await refusal(configureBridge(ctx, { nativePort: 9001 }));
+        expect(question?.devices).to.equal(0);
+        expect(question?.message).to.include("send confirmedDevices: 0");
+        devices.native = 3;
+        const again = await refusal(configureBridge(ctx, { nativePort: 9001, confirm: true, confirmedDevices: 0 }));
+        expect(again?.devices).to.equal(3);
+        expect(again?.reasons).to.include("3 connected devices more than when this was confirmed");
+        // A tool's caller reads the message alone.
+        expect(again?.message).to.include("3 connected devices are cut off: send confirmedDevices: 3");
+        expect(saved(), "nothing saved").to.equal(start);
+        expect(await refusal(configureBridge(ctx, { nativePort: 9001, confirm: true, confirmedDevices: 3 }))).to.equal(null);
+      });
+
+      it("console A's OSC port counts the OSC apps only, its native port the tablets only, its host both", () => {
+        for (const [patch, cut] of [[{ oscPort: 2224 }, 3], [{ meterTcpPort: 2300 }, 4], [{ host: "10.0.0.9" }, 7]] as const) {
+          const at = sources({ connected: () => ({ osc: 3, native: 4 }) });
+          const question = thrownBy(() => clearConfigChange({ previous: config({ bridgeNative: true }), patch }, at, { confirm: undefined, refuse: (reasons, _typed, devices) => new WingConfirmRequiredError("question", reasons, devices) }));
+          expect((question as WingConfirmRequiredError).devices, JSON.stringify(patch)).to.equal(cut);
         }
       });
 
