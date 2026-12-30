@@ -7,7 +7,7 @@
 
 import type { z } from "zod";
 import { OSC_TIMEOUT } from "#shared/console-failure.js";
-import type { ToldAsk } from "#shared/change-asks.js";
+import type { MovingDevices, ToldAsk } from "#shared/change-asks.js";
 import type { FieldProblem } from "#shared/field-problem.js";
 
 /** An error's message, or the thrown value as text when it is not an Error. */
@@ -117,8 +117,7 @@ export class WingConfirmRequiredError extends WingValueError {
   /** Type-only (never emitted): keeps a WingShowModeGateError, of the same shape, from passing for one. */
   private declare readonly confirmable: true;
 
-  /** The same reasons for the server to recognise, which the client sends back with the operator's yes (confirmedAsks). Set by the gates (wing-show-mode.ts). */
-  told?: readonly ToldAsk[];
+  #asks: RefusedAsks | undefined;
 
   /** `devices`: how many connected devices it cuts off, 0 included, where it cuts any off (what `confirmedDevices` answers); undefined: not a change that does. */
   constructor(
@@ -128,6 +127,28 @@ export class WingConfirmRequiredError extends WingValueError {
   ) {
     super(message);
   }
+
+  /** The same reasons for the server to recognise, which the client sends back with the operator's yes (confirmedAsks). Absent: no gate's refusal. */
+  get told(): readonly ToldAsk[] | undefined {
+    return this.#asks?.told;
+  }
+
+  /** The connected devices that go to the other console; absent when none does. */
+  get moving(): MovingDevices | undefined {
+    return this.#asks?.moving;
+  }
+
+  /** This refusal, saying what a yes to it covers: once, by the gates that made it (wing-show-mode.ts), its paths' classes knowing the words only. */
+  asking(asks: RefusedAsks): this {
+    this.#asks ??= asks;
+    return this;
+  }
+}
+
+/** What a refusal says of the change beside its words (WingConfirmRequiredError.asking). */
+export interface RefusedAsks {
+  readonly told: readonly ToldAsk[];
+  readonly moving?: MovingDevices | undefined;
 }
 
 /**

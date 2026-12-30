@@ -574,7 +574,7 @@ describe("WING REST routes", () => {
       const refused = await post("/bridge/profiles", { ...change, confirm: true, confirmedAsks: told });
       expect(refused.status).to.equal(403);
       expect(refused.body.reasons).to.deep.equal(['profile "Monitors" console A -> B', 'profile "Monitors" now matches other devices (console B)']);
-      expect(refused.body.error).to.include("changed after it was confirmed");
+      expect(refused.body.error).to.include("does more than what was confirmed").and.not.include("changed after");
       expect(currentConfig()).to.equal(before);
       expect((await post("/bridge/profiles", { ...change, confirm: true, confirmedAsks: refused.body.told })).status, "told of it").to.equal(200);
       expect((await post("/bridge/profiles", { ...change, confirmedAsks: "all" })).status).to.equal(400);

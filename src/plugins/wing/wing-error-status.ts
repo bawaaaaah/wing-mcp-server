@@ -4,7 +4,7 @@
 // 500 on a config save.
 
 import { z } from "zod";
-import type { ToldAsk } from "#shared/change-asks.js";
+import type { MovingDevices, ToldAsk } from "#shared/change-asks.js";
 import { consoleFailure, isNetworkErrorCode, OSC_TIMEOUT, type ConsoleFailure } from "#shared/console-failure.js";
 import { INTERNAL_ERROR_MESSAGE } from "../../core/http-errors.js";
 import { errorMessage, formatZodIssues, WingConfigValueError, WingConfirmRequiredError, zodIssueProblem, type FieldProblem, WingError, WingNotFoundError, WingPluginStoppingError, WingRequestError, WingShowModeGateError, WingValueError } from "./wing-errors.js";
@@ -99,6 +99,8 @@ export interface ErrorStatus {
   devices?: number;
   /** With them: what a yes to them is sent back with (`confirmedAsks`), where the route takes it. */
   told?: readonly ToldAsk[];
+  /** With them: how many connected devices go to each console, when some do. */
+  moving?: MovingDevices;
   /** WingError.code when the error names its case, or a socket error's own (consoleFailureOf). */
   code?: string;
   /** With a name that no resolver answers (`code` ENOTFOUND, EAI_AGAIN): that name. */
@@ -120,7 +122,8 @@ export interface ErrorStatus {
  */
 export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatus {
   if (err instanceof WingConfirmRequiredError) {
-    return { status: 403, message: err.message, reasons: err.reasons, ...(err.devices === undefined ? {} : { devices: err.devices }), ...(err.told === undefined ? {} : { told: err.told }), internal: false };
+    const { message, reasons, devices, moving, told } = err;
+    return { status: 403, message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }), internal: false };
   }
   if (err instanceof WingShowModeGateError) {
     return { status: 403, message: err.message, internal: false };

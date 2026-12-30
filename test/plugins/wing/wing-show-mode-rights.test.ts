@@ -18,6 +18,7 @@ import {
   lastActiveRoutingFor,
   WingBridgeRightsShowModeGateError,
   WingConfigChangedMeanwhileError,
+  WingMoreThanConfirmedError,
   type BridgeRoutingGateOptions,
 } from "../../../src/plugins/wing/wing-show-mode.js";
 import { WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
@@ -273,7 +274,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         expect(again(before, {})).to.equal(null);
         expect(again(before, { connected: [] })).to.equal(null);
         const more = again(before, { connected: [tablet(21), tablet(22)] });
-        expect(more).to.be.instanceOf(WingConfigChangedMeanwhileError);
+        expect(more).to.be.instanceOf(WingMoreThanConfirmedError);
         expect(more?.reasons).to.deep.equal(['profile "P" will apply to 2 connected apps: they will only be able to change the strips it lists']);
         // Its own `told` is what the next yes covers.
         const connected = [tablet(21), tablet(22)];
@@ -285,7 +286,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         const { told } = changeAsks({ previous, patch: LIMIT }, at({ connected: [tablet(21)] }));
         const clearance = clearConfigChange({ previous, patch: LIMIT }, at({ connected: [tablet(21)] }), { confirm: true, confirmedAsks: told, refuse });
         const change = { previous, next: { ...previous, ...LIMIT } };
-        expect(thrownBy(() => assertConfigChangeAllowed(change, at({ connected: [tablet(21), tablet(22)] }), { clearance, patch: LIMIT }))).to.be.instanceOf(WingConfigChangedMeanwhileError);
+        expect(thrownBy(() => assertConfigChangeAllowed(change, at({ connected: [tablet(21), tablet(22)] }), { clearance, patch: LIMIT }))).to.be.instanceOf(WingMoreThanConfirmedError);
       });
 
       it("the same words for another loss: another client's edit of the profile meanwhile is asked about", () => {
@@ -294,7 +295,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         const wider = { previous: config(drums({ allow: { bus: [3, 4], ch: [1, 2] } })) };
         const [words, now] = [changeAsks(before, at({})), changeAsks({ ...before, ...wider }, at({}))];
         expect(now.reasons).to.deep.equal(words.reasons);
-        expect(again(before, wider)).to.be.instanceOf(WingConfigChangedMeanwhileError);
+        expect(again(before, wider)).to.be.instanceOf(WingMoreThanConfirmedError);
         // Undone meanwhile by the other client: nothing left to ask.
         expect(again(before, { previous: config(drums({ allow: { bus: [3] } })) })).to.equal(null);
       });
@@ -307,7 +308,13 @@ describe("show mode's rights gate: what each device may write, before and after"
         expect(again(before, {})).to.equal(null);
         expect(again(before, { moved: [two] })).to.equal(null);
         expect(again(before, { moved: [one, two, one] })?.reasons).to.include("connected now and moving: 10.0.0.21: A -> B, 10.0.0.22: A -> B");
-        expect(again(before, { moved: [one, two, "10.0.0.23: A -> B"] })).to.be.instanceOf(WingConfigChangedMeanwhileError);
+        const third = again(before, { moved: [one, two, "10.0.0.23: A -> B"] });
+        expect(third).to.be.instanceOf(WingMoreThanConfirmedError);
+        // How many now, for the question asked again, and no word of settings nobody changed.
+        expect(third?.moving).to.deep.equal({ A: 0, B: 3 });
+        expect(third?.message).to.include("does more than what was confirmed").and.not.include("settings");
+        // Said by the gates that refuse, once.
+        expect(third?.asking({ told: [] }).told).to.have.length.above(0);
         expect(changeAsks({ ...before, patch: on("A") }, at({})), "nothing moves").to.not.have.property("moving");
       });
 

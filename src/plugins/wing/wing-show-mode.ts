@@ -28,7 +28,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { ChangeAsks, ToldAsk } from "#shared/change-asks.js";
+import type { ChangeAsks, MovingDevices, ToldAsk } from "#shared/change-asks.js";
 import type { WingConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, type WingShowModeGateError } from "./wing-errors.js";
 import {
@@ -297,9 +297,11 @@ function toldWith(reasons: readonly GateReason[], devices: number | undefined): 
 
 /** `refusal`, made for `reasons` and `devices`, with what a yes to it is sent back with. */
 function telling(refusal: WingConfirmRequiredError, reasons: readonly GateReason[], devices: number | undefined): WingConfirmRequiredError {
-  refusal.told = toldWith(reasons, devices);
-  return refusal;
+  return refusal.asking({ told: toldWith(reasons, devices), moving: movingOf(reasons) });
 }
+
+/** The connected devices `reasons` say go to the other console. */
+const movingOf = (reasons: readonly GateReason[]): MovingDevices | undefined => reasons.find((reason) => reason.kind === "moving")?.to;
 
 /**
  * The refusal of a confirmed change that does more than the operator was told: it cuts off more devices
@@ -317,7 +319,7 @@ function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { c
     const more = devices - confirmedDevices;
     return telling(refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices), reasons, devices);
   }
-  return confirmedAsks !== undefined && beyondTold(toldWith(reasons, devices), confirmedAsks) ? telling(new WingConfigChangedMeanwhileError(textsOf(reasons), devices), reasons, devices) : null;
+  return confirmedAsks !== undefined && beyondTold(toldWith(reasons, devices), confirmedAsks) ? telling(new WingMoreThanConfirmedError(textsOf(reasons), devices), reasons, devices) : null;
 }
 
 /**
@@ -371,6 +373,22 @@ export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
 }
 
 /**
+ * A change confirmed for what it was said to do (`confirmedAsks`) that does something else, or to more connected
+ * devices: the settings may have changed since, or a device connected, or the list sent be another change's, which
+ * nothing tells apart here. Refused with every reason it has now.
+ */
+export class WingMoreThanConfirmedError extends WingConfirmRequiredError {
+  constructor(reasons: string[], devices?: number) {
+    super(
+      `Show mode is on and this change does more than what was confirmed (something confirmedAsks does not list, or to more connected devices): what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
+        `Review it with the operator, then send it again with confirm: true and this answer's told as confirmedAsks.${confirmedDevicesNote(devices)}`,
+      reasons,
+      devices,
+    );
+  }
+}
+
+/**
  * The Config tab's PATCH (/api/plugins/wing/config) refusing, in show mode, a change a gate finds
  * something in (console A moved under sync, sync or the bridge's routing changed): 403 with the
  * reasons, sent again with confirm: true once the operator has said yes, as the Sync and Bridge routes.
@@ -394,7 +412,7 @@ export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources
   const gated = changeOf(change);
   const devices = devicesCutOff(gated, sources);
   const reasons = reasonsOf(gated, sources);
-  const moving = reasons.find((reason) => reason.kind === "moving")?.to;
+  const moving = movingOf(reasons);
   return {
     showMode: showModeApplies(gated),
     reasons: textsOf(reasons),
