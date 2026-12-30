@@ -12,6 +12,7 @@
     "src/plugins/wing/wing-sync-ops.ts",
     "src/plugins/wing/wing-show-mode.ts",
     "src/plugins/wing/show-mode/bridge-record.ts",
+    "src/plugins/wing/show-mode/bridge-rights-gate.ts",
     "src/plugins/wing/show-mode/bridge-routing-gate.ts",
     "src/plugins/wing/show-mode/console-a.ts",
     "src/plugins/wing/show-mode/gate-reason.ts",
