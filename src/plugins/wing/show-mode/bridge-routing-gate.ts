@@ -4,7 +4,7 @@
 import { normalizeMac, type ClientIdentity } from "../wing-bridge-identity.js";
 import { consoleAddress } from "../wing-console-address.js";
 import type { BridgeConsole, BridgeProfile, WingConfig } from "../wing-config.js";
-import { shownReasons, WingShowModeGateError } from "../wing-errors.js";
+import { exhaustive, shownReasons, WingShowModeGateError } from "../wing-errors.js";
 import {
   BRIDGE_LISTENERS,
   DISCOVERY_PORT,
@@ -488,15 +488,27 @@ function lostRecordReasons(previous: WingConfig, next: WingConfig): GateReason[]
         return !previous.bridgeEnabled;
       case "lastRouting":
         return !listenersRun(previous);
+      case "lastConsoleA.osc":
+      case "lastListeners.osc":
+        return kinds.includes("osc");
       case "nativePort":
       case "lastNativePort":
+      case "lastConsoleA.native":
+      case "lastListeners.native":
         return kinds.includes("native");
       case "discoveryPort":
       case "lastDiscoveryPort":
+      case "lastConsoleA.discovery":
+      case "lastListeners.discovery":
         return kinds.includes("discovery");
+      case "lastRights":
+      case "lastRights.safes":
+      case "lastRights.profiles":
+        // The rights gate's.
+        return false;
       default:
-        // "lastRights…" is the rights gate's.
-        return kinds.some((kind) => part.endsWith(`.${kind}`));
+        exhaustive(part);
+        return true;
     }
   };
   if (kinds.length === 0 || !lostParts(previous).some(concerns)) {

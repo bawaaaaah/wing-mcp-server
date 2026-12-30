@@ -124,61 +124,98 @@ const ListenerSettingsSchema = z
   .optional()
   .catch({});
 
+/**
+ * `schema` with every field required: a default is for what a save leaves out, and this server's record is
+ * written whole, so a field gone from it is lost, never what the default says (a profile's `console` erased is
+ * not console A). At every depth of objects.
+ */
+function withoutDefaults<T extends z.ZodType>(schema: T): T {
+  const bare = (type: unknown): unknown => {
+    if (type instanceof z.ZodDefault) {
+      return bare(type.unwrap());
+    }
+    return type instanceof z.ZodObject ? z.object(Object.fromEntries(Object.entries(type.shape).map(([key, field]) => [key, bare(field)])) as z.ZodRawShape) : type;
+  };
+  return bare(schema) as T;
+}
+
 // Picked from the profile's own schema, every field the views read: one added to a view and not here does
-// not compile (the record would be read without it), one added to a profile has its default there.
+// not compile (the record would be read without it), one added to a profile has its default there (in an
+// older server's record; in one of this version it is lost: raise RECORD_VERSION and read it with its default).
 const ProfileRoutingSchema = BridgeProfileSchema.pick({ id: true, name: true, match: true, console: true } satisfies Record<keyof ProfileRoutingView, true>);
 const ProfileRightsSchema = BridgeProfileSchema.pick({
   id: true, name: true, match: true, mode: true, scope: true, applyGlobal: true, allow: true, safes: true,
 } satisfies Record<keyof ProfileRightsView, true>);
 
-const DeviceRoutingSchema = z.object({
-  defaultConsole: z.enum(BRIDGE_CONSOLES),
-  profiles: z.array(ProfileRoutingSchema),
-  peerHost: z.string(),
-  peerOscPort: z.number(),
-});
+/** The record's schemas, `read` applied to what is a config's own in it (profiles, safe strips): its defaults kept, or not. */
+function recordSchemas(read: <T extends z.ZodType>(schema: T) => T) {
+  const routing = z.object({
+    defaultConsole: z.enum(BRIDGE_CONSOLES),
+    profiles: z.array(read(ProfileRoutingSchema)),
+    peerHost: z.string(),
+    peerOscPort: z.number(),
+  });
+  const rights = z.object({
+    safesMode: z.enum(["blacklist", "whitelist"]),
+    safesScope: z.enum(["mix", "full"]),
+    protectGlobal: z.boolean(),
+    marked: lenient(z.boolean()),
+    safes: lenient(read(BridgeSafesSchema)),
+    profiles: lenient(z.array(read(ProfileRightsSchema))),
+  });
+  /** What the record says of each part of the bridge, readable whatever has become of its routing. */
+  const parts = z.object({
+    host: lenient(z.string()),
+    oscPort: lenient(z.number()),
+    nativePort: lenient(z.number()),
+    lastNativePort: lenient(z.number()),
+    discoveryPort: lenient(z.number()),
+    lastDiscoveryPort: lenient(z.number()),
+    lastConsoleA: lenient(z.object({ osc: ConsoleAAddressSchema, native: ConsoleAAddressSchema, discovery: ConsoleAAddressSchema })),
+    lastListeners: lenient(z.object({ osc: ListenerSettingsSchema, native: ListenerSettingsSchema, discovery: ListenerSettingsSchema })),
+    lastRights: lenient(rights),
+    lastRouting: lenient(routing),
+  });
+  return { parts, view: parts.extend({ host: z.string(), ...routing.shape }) };
+}
 
-const RecordedRightsSchema = z.object({
-  safesMode: z.enum(["blacklist", "whitelist"]),
-  safesScope: z.enum(["mix", "full"]),
-  protectGlobal: z.boolean(),
-  marked: lenient(z.boolean()),
-  safes: lenient(BridgeSafesSchema),
-  profiles: lenient(z.array(ProfileRightsSchema)),
-});
+/** An older server's record may lack a field a profile had not yet: its default then. */
+const OLDER_RECORD = recordSchemas((schema) => schema);
+const WHOLE_RECORD = recordSchemas(withoutDefaults);
+type RecordedParts = z.infer<typeof OLDER_RECORD.parts>;
 
-/** What the record says of each part of the bridge, readable whatever has become of its routing. */
-const RecordedPartsSchema = z.object({
-  host: lenient(z.string()),
-  oscPort: lenient(z.number()),
-  nativePort: lenient(z.number()),
-  lastNativePort: lenient(z.number()),
-  discoveryPort: lenient(z.number()),
-  lastDiscoveryPort: lenient(z.number()),
-  lastConsoleA: lenient(z.object({ osc: ConsoleAAddressSchema, native: ConsoleAAddressSchema, discovery: ConsoleAAddressSchema })),
-  lastListeners: lenient(z.object({ osc: ListenerSettingsSchema, native: ListenerSettingsSchema, discovery: ListenerSettingsSchema })),
-  lastRights: lenient(RecordedRightsSchema),
-  lastRouting: lenient(DeviceRoutingSchema),
-});
+/** Whether `record` says which parts it holds, damaged as that may be: not an older server's. */
+function saysItsParts(record: unknown): boolean {
+  const { version, parts } = (typeof record === "object" && record !== null ? record : {}) as { version?: unknown; parts?: unknown };
+  return version !== undefined || parts !== undefined;
+}
 
-const BridgeRoutingViewSchema = RecordedPartsSchema.extend({
-  host: z.string(),
-  ...DeviceRoutingSchema.shape,
-});
+const schemasOf = (record: unknown): typeof OLDER_RECORD => (saysItsParts(record) ? WHOLE_RECORD : OLDER_RECORD);
+
+type OptionalKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T] & string;
+type InPart<K extends keyof RecordedParts> = OptionalKeys<NonNullable<RecordedParts[K]>>;
+/**
+ * Every optional part of the schema: at its root (but the host, which the routing needs, and `lastConsoleA`, whose
+ * own parts say it all) and inside the parts that have some (but `marked`, which only an older server's record has).
+ */
+export type RecordPart =
+  | Exclude<keyof RecordedParts, "host" | "lastConsoleA">
+  | `lastConsoleA.${InPart<"lastConsoleA">}`
+  | `lastListeners.${InPart<"lastListeners">}`
+  | `lastRights.${Exclude<InPart<"lastRights">, "marked">}`;
 
 /**
  * The optional parts a record may hold, as its `parts` names those it does. A record that does not say which
  * (an older server's: no `version`, no `parts`) is read without the ones it lacks; in one that does, a part it
  * names that is gone or cannot be read is lost (lostParts), and show mode asks rather than not compare it.
  */
-const RECORD_PARTS = [
-  "oscPort", "nativePort", "lastNativePort", "discoveryPort", "lastDiscoveryPort",
-  "lastConsoleA.osc", "lastConsoleA.native", "lastConsoleA.discovery",
-  "lastListeners", "lastListeners.osc", "lastListeners.native", "lastListeners.discovery",
-  "lastRights", "lastRights.safes", "lastRights.profiles",
-  "lastRouting",
-] as const;
-export type RecordPart = (typeof RECORD_PARTS)[number];
+const RECORD_PARTS = Object.keys({
+  oscPort: true, nativePort: true, lastNativePort: true, discoveryPort: true, lastDiscoveryPort: true,
+  "lastConsoleA.osc": true, "lastConsoleA.native": true, "lastConsoleA.discovery": true,
+  lastListeners: true, "lastListeners.osc": true, "lastListeners.native": true, "lastListeners.discovery": true,
+  lastRights: true, "lastRights.safes": true, "lastRights.profiles": true,
+  lastRouting: true,
+} satisfies Record<RecordPart, true>) as RecordPart[];
 const RECORD_VERSION = 1;
 
 /** `parts`' part, undefined when it has none. */
@@ -193,7 +230,7 @@ function partIn(parts: object, part: RecordPart): unknown {
  */
 export function lostParts(config: WingConfig): RecordPart[] {
   const { version, parts } = config.bridgeLastActiveRouting ?? {};
-  if (version === undefined && parts === undefined) {
+  if (!saysItsParts(config.bridgeLastActiveRouting)) {
     return [];
   }
   const read = recordedParts(config);
@@ -249,12 +286,12 @@ function asSaved<T>(value: T): T {
  * can be read (see unreadableRecord). An optional part that cannot be is left out.
  */
 export function parseRoutingView(saved: unknown): BridgeRoutingView | null {
-  const parsed = BridgeRoutingViewSchema.safeParse(saved);
+  const parsed = schemasOf(saved).view.safeParse(saved);
   return parsed.success ? asSaved(parsed.data) : null;
 }
 
-export function recordedParts(config: WingConfig): z.infer<typeof RecordedPartsSchema> {
-  const parsed = RecordedPartsSchema.safeParse(config.bridgeLastActiveRouting);
+export function recordedParts(config: WingConfig): RecordedParts {
+  const parsed = schemasOf(config.bridgeLastActiveRouting).parts.safeParse(config.bridgeLastActiveRouting);
   return parsed.success ? asSaved(parsed.data) : {};
 }
 

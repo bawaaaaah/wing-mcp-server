@@ -8,7 +8,7 @@ import { bridgeSettingsFromConfig, configureBridge, WingBridge, WingBridgeConfir
 import { bridgeRightsChangesNeedingConfirm, lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, WingConfigChangedMeanwhileError } from "../../../src/plugins/wing/wing-show-mode.js";
 import { bridgeRecord, olderRecord, bridgeRoutingChangesNeedingConfirm } from "./gate-reasons.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
-import { emptyBridgeSafes, parseStoredWingConfig, WingConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { BridgeProfileSchema, emptyBridgeSafes, parseStoredWingConfig, WingConfigSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
 
@@ -570,6 +570,31 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
       }
       expect(asked({ ...ran, bridgeLastActiveRouting: olderRecord(ran.bridgeLastActiveRouting) }, ON)).to.deep.equal([]);
       expect(asked({ ...ran, bridgeLastActiveRouting: olderRecord(ran.bridgeLastActiveRouting, "lastRights", "discoveryPort") }, ON)).to.deep.equal([]);
+    });
+
+    // Review: erased from the file, a field that has a default read as that default: the record looked intact.
+    it("a field with a default erased from a recorded profile or list of strips: lost, never the default", () => {
+      const UNREADABLE = "bridge turned on, and the routing it last ran with cannot be read from the saved config";
+      const profile = BridgeProfileSchema.parse({ id: "drums", name: "Drums", match: { ip: "10.0.0.20" }, mode: "allow", scope: "full", applyGlobal: false, allow: { bus: [3] }, console: "B" });
+      const from = config({ bridgeProfiles: [profile], sync: WingSyncConfigSchema.parse({ peerHost: "10.0.0.2" }) });
+      const off = stored(from, { ...from, bridgeEnabled: false });
+      const nobodyLeft = stored(from, { ...from, bridgeNative: false, bridgeOsc: false });
+      const none = stored(nobodyLeft, { ...nobodyLeft, bridgeEnabled: false });
+      const on = { ...ON, bridgeNative: true, bridgeOsc: true };
+      expect(asked(off, on)).to.deep.equal([]);
+      expect(asked(none, on)).to.deep.equal([]);
+      const older = (at: WingConfig): WingConfig => ({ ...at, bridgeLastActiveRouting: olderRecord(at.bridgeLastActiveRouting) });
+      for (const field of ["match", "scope", "applyGlobal", "allow", "safes", "allow.bus", "safes.ch"]) {
+        const lost = damaged(off, `lastRights.profiles.0.${field}`, "gone");
+        expect(asked(lost, on), field).to.deep.equal([LOST_RIGHTS]);
+        expect(asked(older(lost), on), `${field}, an older server's record`).to.not.include(LOST_RIGHTS);
+      }
+      expect(asked(damaged(off, "lastRights.safes.ch", "gone"), on)).to.deep.equal([LOST_RIGHTS]);
+      for (const field of ["console", "match"]) {
+        expect(asked(damaged(off, `profiles.0.${field}`, "gone"), on), field).to.deep.equal([UNREADABLE]);
+        expect(asked(damaged(none, `lastRouting.profiles.0.${field}`, "gone"), on), `lastRouting ${field}`).to.include(LOST);
+        expect(asked(older(damaged(off, `profiles.0.${field}`, "gone")), on), `${field}, an older server's record`).to.not.include(UNREADABLE);
+      }
     });
 
     it("stays lost through the saves made while the bridge is off; known again once it has run", () => {
