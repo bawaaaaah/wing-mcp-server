@@ -431,13 +431,13 @@ function shownValue(value: unknown): string {
 
 /**
  * Why a Save was refused, in the bar: each setting named by a button that goes to it (its field is often far
- * above). Several on a phone, three or more on a tablet too: the names only, so the sticky bar stays low;
- * why is said under each field. By how many the Save was refused for (`refused`), not how many are left:
+ * above). Several on a phone or a tablet: the names only, so the sticky bar stays low; why is said under
+ * each field. By how many the Save was refused for (`refused`), not how many are left:
  * the bar does not grow back to the long words as they are corrected.
  */
 function ConfigRefusals({ parts, refused, onShow }: { parts: readonly ConfigSaveProblem[]; refused: number; onShow: (key: string) => void }): JSX.Element {
   return (
-    <span className={`config-refusals${refused > 1 ? " config-refusals--many" : ""}${refused > 2 ? " config-refusals--several" : ""}`}>
+    <span className={`config-refusals${refused > 1 ? " config-refusals--many" : ""}`}>
       Not saved:
       {parts.map((part, i) => (
         <Fragment key={i}>

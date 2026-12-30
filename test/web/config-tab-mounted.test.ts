@@ -237,7 +237,7 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     const bar = () => p.container.querySelector(".config-refusals");
     for (const [left, correct] of [[3, "oscPort"], [2, "meterUdpPort"], [1, null]] as const) {
       expect(bar()?.querySelectorAll("button"), `${left} left`).to.have.length(left);
-      expect(bar()?.className, `${left} left`).to.equal("config-refusals config-refusals--many config-refusals--several");
+      expect(bar()?.className, `${left} left`).to.equal("config-refusals config-refusals--many");
       if (correct) {
         await p.type(input(p, correct), "2223");
       }

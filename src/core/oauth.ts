@@ -754,6 +754,7 @@ export function renderApprovalPage(opts: {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Authorize access</title>
+<link rel="icon" href="data:,">
 <style>
   :root { color-scheme: light dark; --bg: #fff; --text: #1a1a1a; --muted: #666; --inset: #f4f4f5; --border: #e0e0e2; --action: #111; --on-action: #fff; --error: #b00020; }
   @media (prefers-color-scheme: dark) {

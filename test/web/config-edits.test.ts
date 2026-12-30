@@ -435,6 +435,12 @@ describe("Config tab: what the bar and the show-mode question say", () => {
     });
     expect(configSaveProblems("oscPort: UDP port 1 is both the OSC port and the console's (host) or the desk's (stage).", FIELDS, label).text, "another setting named by its key").to.include("the console's (Console IP address) or the desk's (stage)");
     expect(configSaveProblems("The change could not be saved.", FIELDS, label).byField).to.deep.equal({});
+    // UI review: a port both out of range and taken was listed twice in the bar.
+    expect(configSaveProblems([{ field: "oscPort", message: "oscPort must be a port." }, { field: "host", message: "no such name." }, { field: "oscPort", message: "The bridge uses it." }], FIELDS, label), "one setting, two reasons").to.deep.equal({
+      text: "OSC port: Must be a port. The bridge uses it. Console IP address: No such name.",
+      byField: { oscPort: "Must be a port. The bridge uses it.", host: "No such name." },
+      parts: [{ field: "oscPort", label: "OSC port", said: "Must be a port. The bridge uses it." }, { field: "host", label: "Console IP address", said: "No such name." }],
+    });
   });
 
   // Review of e919178..5d5afe7: every error was rewritten by setting, a 502 or a network error

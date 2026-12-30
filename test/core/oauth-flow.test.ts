@@ -462,6 +462,11 @@ describe("OAuth authorization flow (alongside direct Bearer-token auth)", () => 
 describe("OAuth approval page", () => {
   const html = renderApprovalPage({ requestId: "r1", clientName: "<b>App</b>", redirectUri: "https://app.example/cb", passkeysAvailable: true, error: "No." });
 
+  // UI review: the browser asked for /favicon.ico, a 404 in its console on the first load.
+  it("names its icon: the browser does not look for one the server has not", () => {
+    expect(html).to.match(/<head>[^]*<link rel="icon" href="data:,">[^]*<\/head>/);
+  });
+
   it("fits a phone and follows the dark scheme", () => {
     expect(html).to.include('<meta name="viewport" content="width=device-width, initial-scale=1">');
     expect(html).to.match(/color-scheme: light dark/);

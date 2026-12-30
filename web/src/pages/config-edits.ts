@@ -302,22 +302,26 @@ export interface ConfigSaveProblems {
  * A 422 (what it says, refusalParts; or its message, cut up) as the Config tab shows it: each setting
  * by its label rather than its key, not named twice ("oscPort: oscPort must be..." reads "OSC port:
  * must be..."), and by setting (`byField`) for the field to show it. Parts that name no setting of the
- * form are kept as they are. `parts`: the same one by one, each with the setting to go to.
+ * form are kept as they are. `parts`: the same one by one, each with the setting to go to; a setting
+ * refused for two reasons is one of them, saying both.
  */
 export function configSaveProblems(refusal: string | readonly RefusalPart[], fields: readonly string[], labelOf: (key: string) => string): ConfigSaveProblems {
   const own = new Set(fields);
   const byField: Record<string, string> = {};
-  const parts = (typeof refusal === "string" ? refusalParts(refusal) : refusal).map((part): ConfigSaveProblem => {
+  const parts: ConfigSaveProblem[] = [];
+  for (const part of typeof refusal === "string" ? refusalParts(refusal) : refusal) {
     const key = settingOf(part);
     if (key === null || !own.has(key)) {
-      return { field: null, said: partText(part) };
+      parts.push({ field: null, said: partText(part) });
+      continue;
     }
     const why = withoutKey(part.message, key);
     // A setting the server names by its key in passing ("the meter port (meterUdpPort)"): by its label.
     const said = (why.charAt(0).toUpperCase() + why.slice(1)).replace(/\((\w+)\)/g, (all, named: string) => (own.has(named) ? `(${labelOf(named)})` : all));
-    byField[key] = byField[key] ? `${byField[key]} ${said}` : said;
-    return { field: key, label: labelOf(key), said };
-  });
+    const at = parts.findIndex((p) => p.field === key);
+    byField[key] = at >= 0 ? `${byField[key]} ${said}` : said;
+    parts.splice(at >= 0 ? at : parts.length, 1, { field: key, label: labelOf(key), said: byField[key] });
+  }
   return { text: parts.map((p) => (p.field === null ? p.said : `${p.label}: ${p.said}`)).join(" "), byField, parts };
 }
 
