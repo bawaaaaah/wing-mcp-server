@@ -14,11 +14,19 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const css = fs.readFileSync(path.join(here, "../../web/src/styles.css"), "utf8");
 
 const ENTRY = `
+import { useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { StripActionsProvider, StripRow, useStripList } from "./pages/StripActions";
 window.log = [];
 const INDICES = Array.from({ length: 40 }, (_, i) => i + 1);
+/** A fader as the dashboard's are: its value the page's own, which the console may move (window.move). */
+function Live() {
+  const [value, setValue] = useState(300);
+  window.move = (next) => flushSync(() => setValue(next));
+  return <label><input type="range" id="live" min={0} max={1000} value={value} onChange={(e) => { window.log.push("live " + e.target.value); setValue(Number(e.target.value)); }} /><output id="live-shown">{value}</output></label>;
+}
 function Strips() {
   const list = useStripList("ch", INDICES);
   return INDICES.map((index) => (
@@ -36,7 +44,7 @@ function Strips() {
     </StripRow>
   ));
 }
-createRoot(document.getElementById("root")).render(<MemoryRouter><StripActionsProvider><Strips /></StripActionsProvider></MemoryRouter>);
+createRoot(document.getElementById("root")).render(<MemoryRouter><StripActionsProvider><Live /><Strips /></StripActionsProvider></MemoryRouter>);
 `;
 
 interface Cdp {
@@ -367,6 +375,65 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
       await mouse.click(mute.x, mute.y);
       expect(await log(), `pointer ${pointerId}`).to.deep.equal(["tap 9"]);
     }
+  });
+
+  // Review of dc1689b: put back at the value it had when the press began, the fader showed that one once
+  // the console had moved it meanwhile, the page's own value saying otherwise.
+  it("a touch that cannot be kept from a fader the console moves meanwhile: the fader ends where the console put it", async () => {
+    await open(true);
+    await page.evaluate(`void (() => {
+      window.late = false;
+      window.addEventListener("touchstart", (e) => window.late && Object.defineProperty(e, "cancelable", { value: false }), { capture: true, passive: false });
+    })()`);
+    const at = await along("live");
+    await openMenu();
+    await page.evaluate("void (window.late = true)");
+    await touch("touchStart", [at]);
+    await touch("touchMove", [{ x: at.x - 12, y: at.y }]);
+    await page.evaluate("void window.move(700)");
+    await touch("touchMove", [{ x: at.x - 24, y: at.y }]);
+    await touch("touchEnd", []);
+    await wait(50);
+    expect(await page.evaluate<string>(`document.getElementById("live").value + " " + document.getElementById("live-shown").textContent`)).to.equal("700 700");
+    expect(await log()).to.deep.equal([]);
+  });
+
+  // Review of dc1689b: with a finger still down where it closed the menu, another one's tap on a Mute was lost.
+  it("a second finger's tap while the press that closed the menu is still held: does what it does, but on the control held", async () => {
+    await open(true);
+    for (const [held, tapped, expected] of [["mute-9", "mute-10", ["tap 10"]], ["mute-9", "mute-9", []]] as const) {
+      await openMenu();
+      await page.evaluate("void (window.log = [])");
+      const pointer = (type: string, id: string, pointerId: number, isPrimary: boolean) =>
+        `void document.getElementById("${id}").dispatchEvent(new PointerEvent("${type}", { bubbles: true, cancelable: true, isPrimary: ${isPrimary}, pointerType: "touch", pointerId: ${pointerId}, detail: ${type === "click" ? 1 : 0} }))`;
+      await page.evaluate(pointer("pointerdown", held, 50, true));
+      await frames(page);
+      expect(await menu(), "closed").to.equal(null);
+      await page.evaluate(pointer("pointerdown", tapped, 51, false));
+      await page.evaluate(pointer("pointerup", tapped, 51, false));
+      await page.evaluate(pointer("click", tapped, 51, false));
+      expect(await log(), `${tapped} while ${held} is held`).to.deep.equal(expected);
+      // The one held is still kept from what it is on.
+      if (held !== tapped) {
+        await page.evaluate(pointer("pointerup", held, 50, true));
+        await page.evaluate(pointer("click", held, 50, true));
+        expect(await log(), `${held} let go`).to.deep.equal(expected);
+      }
+      await wait(350);
+    }
+  });
+
+  // Review of dc1689b: a finger's next touch is another pointer, so the "same pointer down again" never came.
+  it("a touch whose end never comes: the next touch, another pointer, is the operator's own", async () => {
+    await open(true);
+    await openMenu();
+    await page.evaluate(`void document.getElementById("mute-9").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, pointerType: "touch", pointerId: 9000, button: 0 }))`);
+    await frames(page);
+    expect(await menu()).to.equal(null);
+    await touch("touchStart", [await middle("mute-9")]);
+    await touch("touchEnd", []);
+    await wait(100);
+    expect(await log()).to.deep.equal(["tap 9"]);
   });
 
   // Review of 32931d1: Ctrl+click asks for a menu on a Mac only; elsewhere it toggled the Mute under it.
