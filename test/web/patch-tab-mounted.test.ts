@@ -95,6 +95,31 @@ describe("Patch tab, mounted", function () {
     expect(drafts.patchDraftStore.pending(), "not held again").to.equal(false);
   });
 
+  // Safari leaves the focus in the field when a button is tapped: what is being typed there must not be
+  // applied when that field is left, after the discard (the rows are new ones, that field is gone).
+  it("Discard (or 'Use the new values') pressed while typing: what was typed is dropped with the rest, leaving the field brings nothing back", async () => {
+    for (const how of ["Discard changes", "Use the new values"]) {
+      drafts.patchDraftStore.set({ rows: [box(1, "Stage", 1, 16)], base: how === "Discard changes" ? savedMap : { A: [{ range: [1, 4], device: "DL16" }] } });
+      const p = await open({ models: () => ({ models: [] }) });
+      const typed = field(p, "Name of Stage");
+      typed.focus();
+      await p.type(typed, "Left");
+      await p.click(button(p, how));
+      if (how === "Discard changes") {
+        await p.click(p.byText("Discard").find((e) => e.closest("dialog")) as never, 30);
+      }
+      const active = p.doc.activeElement;
+      await p.leave(typed);
+      await p.leave(active);
+      await p.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(field(p, "Name of DL16").value, how).to.equal("DL16");
+      expect(p.byLabel("Name of Left"), how).to.equal(null);
+      expect(drafts.patchDraftStore.pending(), how).to.equal(false);
+      await p.unmount();
+      page = null;
+    }
+  });
+
   it("'Use the new values' before the catalogue arrives drops it too", async () => {
     // The rows came from a map saved over since: the conflict note offers the new one.
     drafts.patchDraftStore.set({ rows: [box(1, "DL16", 1, 16)], base: { A: [{ range: [1, 4], device: "DL16" }] } });

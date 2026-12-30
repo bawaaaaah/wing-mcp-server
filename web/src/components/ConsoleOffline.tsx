@@ -172,13 +172,13 @@ export function ConsoleBanner({
     };
   }, []);
   // The console answers again but its meters do not come yet: the banner stays, Retry goes, with the focus
-  // when it had it. To what the banner now says, not lost.
-  const textRef = useRef<HTMLDivElement>(null);
+  // when it had it. To the banner, not lost, and not to its text: an alert, read out as it changes, would be
+  // read a second time.
   const retryFocused = useRef(false);
   const retryOffered = bannerHeadline(health).aboutConsole;
   useLayoutEffect(() => {
     if (!retryOffered && retryFocused.current) {
-      textRef.current?.focus({ preventScroll: true });
+      ref.current?.focus({ preventScroll: true });
     }
     retryFocused.current = false;
   }, [retryOffered]);
@@ -197,8 +197,8 @@ export function ConsoleBanner({
   const degraded = health.status === "DEGRADED";
   const headline = bannerHeadline(health);
   return (
-    <div className={degraded ? "console-banner console-banner--warn" : "console-banner"} ref={ref}>
-      <div className="console-banner__text" role="alert" ref={textRef} tabIndex={-1}>
+    <div className={degraded ? "console-banner console-banner--warn" : "console-banner"} ref={ref} role="group" aria-label="Console connection" tabIndex={-1}>
+      <div className="console-banner__text" role="alert">
         <strong>{headline.text}</strong>{" "}
         {headline.aboutConsole && address ? (
           <>

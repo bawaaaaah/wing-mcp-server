@@ -85,6 +85,28 @@ describe("Patch tab: Save boxes in one tap, in Chrome with touch", function () {
     }
   }
 
+  for (const safari of [false, true]) {
+    it(`Discard while typing: what is typed goes with the rest, for good${safari ? ", the field keeping the focus (Safari)" : ""}`, async () => {
+      await open();
+      if (safari) {
+        await page.evaluate(`void window.addEventListener("mousedown", (e) => e.preventDefault(), true)`);
+      }
+      for (const [field, text] of [["Name of DL16", "Stage left"], ["Number of channels of DL16", "4"]] as const) {
+        await page.fill(`[aria-label="${field}"]`, text);
+        await page.evaluate(`void [...document.querySelectorAll("button")].find((b) => b.textContent === "Discard changes").setAttribute("id", "discard")`);
+        await page.tap("#discard");
+        await page.waitForFunction(`document.querySelector("dialog[open]") !== null`);
+        await page.evaluate(`void [...document.querySelectorAll("dialog button")].find((b) => b.textContent === "Discard").setAttribute("id", "yes")`);
+        await page.tap("#yes");
+        await page.waitForFunction(`document.querySelector("dialog[open]") === null`);
+        await page.evaluate("void document.activeElement.blur()");
+        await frames(page, 4);
+        expect(await page.evaluate(`["Name", "Number of channels"].map((what) => document.querySelector('[aria-label="' + what + ' of DL16"]')?.value)`), field).to.deep.equal(["DL16", "8"]);
+        expect(await disabled(), "nothing left to save").to.equal(true);
+      }
+    });
+  }
+
   it("a name typed back, or one that cannot be saved: Save boxes stays held", async () => {
     await open();
     await page.fill('[aria-label="Name of DL16"]', "Stage left");

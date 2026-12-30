@@ -113,7 +113,7 @@ describe("Console offline banner", () => {
   });
 
   // UI review: the console back, its meters not yet: the banner stayed without its Retry, the focus on <body>.
-  it("Retry now gone while the banner stays: the focus it had goes to what the banner says", async () => {
+  it("Retry now gone while the banner stays: the focus it had goes to the banner, not to its alert (read out by itself)", async () => {
     const { ConsoleBanner } = await loadDashboard<Banner>("components/ConsoleOffline.js");
     const metersDown: Health = { status: "DEGRADED", detail: { meterStatus: "reconnecting" } };
     const props = { address: null, onConfigTab: false, onRetry: () => undefined };
@@ -122,9 +122,12 @@ describe("Console offline banner", () => {
       button(m).focus();
       await m.setProps({ ...props, health: metersDown });
       expect(m.container.querySelectorAll("button")).to.deep.equal([]);
-      const text = m.container.querySelector(".console-banner__text");
-      expect(m.doc.activeElement).to.equal(text);
-      expect(text?.textContent).to.include("Meters are off");
+      const focused = m.doc.activeElement;
+      expect(focused).to.equal(m.container.querySelector(".console-banner"));
+      expect([focused.getAttribute("role"), focused.getAttribute("aria-label")]).to.deep.equal(["group", "Console connection"]);
+      const alert = m.container.querySelector('[role="alert"]');
+      expect(alert).to.not.equal(focused);
+      expect(alert?.textContent).to.include("Meters are off");
       // The focus elsewhere: left there.
       await m.setProps({ ...props, health: offline });
       const link = m.container.querySelector("a") as FakeElement;
