@@ -359,12 +359,11 @@ export function endSentence(text: string): string {
   return /[.…!?]$/.test(t) ? t : `${t}.`;
 }
 
-/** A server warning as a sentence of the page: Console names normalised, first letter capital, no "….", one profile in the singular. */
+/** A server warning as a sentence of the page: Console names normalised, first letter capital, no "….". */
 export function tidyWarning(text: string): string {
   const t = normalizeConsoleNames(text.trim())
     .replace(/…\.+/g, "…")
-    .replace(/\.{3,}\./g, "…")
-    .replace(/^(profile ".*?") only let their devices change what they list\b/, "$1 only lets its devices change what it lists");
+    .replace(/\.{3,}\./g, "…");
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 

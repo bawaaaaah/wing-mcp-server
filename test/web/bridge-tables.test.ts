@@ -216,8 +216,6 @@ describe("bridge tables (two consoles)", () => {
     expect(longDetail).to.not.match(/…\./);
     expect(longDetail).to.include("5 profiles (A1, A2, A3, and 2 more)");
     expect(tidyWarning("profile matches by model.… and so on….")).to.equal("Profile matches by model.… and so on…");
-    expect(tidyWarning('profile "Drums" only let their devices change what they list, but nothing is safe')).to.equal('Profile "Drums" only lets its devices change what it lists, but nothing is safe');
-    expect(tidyWarning('profiles "Drums", "Keys" only let their devices change what they list, but')).to.equal('Profiles "Drums", "Keys" only let their devices change what they list, but');
     expect(consoleNotice({ consoles: { A: side("a"), B: { ...side("b"), native: { ...native("connected"), notice: { message: "console B moved", at: 5 } } } } } as never, "B")).to.deep.equal({ message: "Console B moved", at: 5 });
     const clients = [{ identity: { profile: null } }, { identity: { profile: "d" } }, { identity: { profile: undefined } }, { identity: { profile: null } }];
     expect(affectedClients(clients, { noProfile: true })).to.equal(2);

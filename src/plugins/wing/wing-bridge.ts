@@ -902,11 +902,15 @@ function bridgeWarnings(s: BridgeSettings | null): string[] {
   // or any guest writes everything, scene recall included: the profile fails open.
   const allowProfiles = s.profiles.filter((p) => p.mode === "allow");
   if (allowProfiles.length > 0 && s.safesMode === "blacklist" && countSafes(s.safes) === 0) {
+    const names = allowProfiles.map((p) => `"${p.name}"`).join(", ");
+    const [subject, unrecognised, keyed] =
+      allowProfiles.length === 1
+        ? [`profile ${names} only lets its devices change what it lists`, "the profile does not recognise", "the profile"]
+        : [`profiles ${names} only let their devices change what they list`, "none of them recognises", "the profiles"];
     warnings.push(
-      `${allowProfiles.length === 1 ? "profile" : "profiles"} ${allowProfiles.map((p) => `"${p.name}"`).join(", ")} only let their devices change what they list, ` +
-        "but nothing is safe for the other devices: a device the profile does not recognise (the same tablet through an OSC app or WING Edit, which send no model, " +
+      `${subject}, but nothing is safe for the other devices: a device ${unrecognised} (the same tablet through an OSC app or WING Edit, which send no model, ` +
         "or one sending another model) and any guest may change everything, scene recall included. Make the strips marked " +
-        "for every device the only ones writable, or mark strips safe, and key the profiles on IP and MAC.",
+        `for every device the only ones writable, or mark strips safe, and key ${keyed} on IP and MAC.`,
     );
   }
   for (const profile of s.profiles) {
