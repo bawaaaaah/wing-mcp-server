@@ -3,7 +3,7 @@
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 //
 // Like the other dashboard writes, these routes bypass show mode (see the note in docs/bridge.md),
-// with two exceptions, both answered 403 without `confirm: true` in the body while showMode is on:
+// with two exceptions, both answered 403 with `reasons` without `confirm: true` in the body while showMode is on:
 // - POST /sync/now with `dryRun` false: it rewrites whole strips on a console;
 // - PUT /sync/config when the change makes more follow live (sync turned on, master, direction or
 //   peer console changed, a strip starting to sync, a new edge or any new scope on a syncing strip;
@@ -23,6 +23,7 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
+import { WingConfirmRequiredError } from "../wing-errors.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { describeSyncIssues, putSyncConfig, readSyncConfig, readSyncStatus, runSyncNow, SYNC_NOW_SHAPE } from "../wing-sync-ops.js";
 import { respond, sendRouteError } from "./shared.js";
@@ -51,7 +52,12 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
     }
     const body = parsed.data;
     if (!body.dryRun && ctx.getConfig().showMode && body.confirm !== true) {
-      res.status(403).json({ error: "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true)." });
+      const target = body.edge === undefined ? "the console its direction targets" : `console ${body.edge === "A->B" ? "B" : "A"}`;
+      const which = body.strips === undefined ? "every synced strip" : `${body.strips.length} strip${body.strips.length === 1 ? "" : "s"}`;
+      sendRouteError(
+        res,
+        new WingConfirmRequiredError("Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).", [`${which} will be rewritten on ${target}`]),
+      );
       return;
     }
     await respond(res, () => runSyncNow(ctx, body, false));

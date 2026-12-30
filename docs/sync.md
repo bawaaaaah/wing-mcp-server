@@ -196,7 +196,7 @@ While show mode is on, `wing_sync_configure`, `wing_sync_strip_set` and `PUT ...
 Narrowing (removing strips or scopes, turning sync off) needs none. The route
 answers `403 { error, reasons: string[] }` without it; `confirm` is sent in the config body itself
 (`{ ...syncConfig, confirm: true }`) and is never stored. A real `POST .../sync/now` asks for
-`confirm: true` too. Other dashboard writes bypass show mode (see [bridge.md](bridge.md)).
+`confirm: true` too, with the same `403` (`reasons`: what is rewritten, and where). Other dashboard writes bypass show mode (see [bridge.md](bridge.md)).
 
 A change is checked against the settings in force when it arrives, then applied in turn with every
 other save (another client, the Bridge tab, a tool): if one lands first, the change is checked again on
