@@ -56,7 +56,7 @@ export function GroupMembersEditor({
   return (
     <div className="mixer-stage-group group-editor">
       <div className="mixer-processing-card__header">
-        <h3>{noun} members</h3>
+        <h2>{noun} members</h2>
         <span className="card-hint">{current.length} in this group</span>
       </div>
       <div className="group-editor__picker" role="group" aria-label={`${noun} to edit`}>
@@ -77,7 +77,7 @@ export function GroupMembersEditor({
       {members.data &&
         SECTIONS.map(({ type, list, title, one, short }) => (
           <div key={type}>
-            <h4 className="safe-chips__title">{title}</h4>
+            <h3 className="subheading safe-chips__title">{title}</h3>
             <div className="safe-chips">
               {(state[list] as { index: number; name: string; col: number }[]).map((strip) => {
                 const on = isMember(type, strip.index);

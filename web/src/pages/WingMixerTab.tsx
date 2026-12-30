@@ -226,11 +226,13 @@ function MixerTabContent(): JSX.Element {
     <section className="card">
       <div className="tabs tabs--sub">
         <TabList className="tabs__list" tabs={MIXER_SECTION_TABS} value={section} onChange={setSection} label="Mixer sections" idBase="mixer-section" />
-        <SoloIndicator />
-        {STRIP_LIST_SECTIONS.includes(section) && <StripShortcutsButton />}
-        <button className="mixer-refresh" onClick={mixer.refresh} disabled={mixer.isLoading}>
-          {mixer.isLoading ? "Loading..." : "Refresh"}
-        </button>
+        <div className="tabs__actions">
+          <SoloIndicator />
+          {STRIP_LIST_SECTIONS.includes(section) && <StripShortcutsButton />}
+          <button className="mixer-refresh" onClick={mixer.refresh} disabled={mixer.isLoading}>
+            {mixer.isLoading ? "Loading..." : "Refresh"}
+          </button>
+        </div>
       </div>
 
       <div {...tabPanelProps("mixer-section", section)}>
@@ -516,7 +518,7 @@ function StageSection({
   );
   return (
     <div className="mixer-stage-group">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       <div className="mixer-strip-list">
         {items.map((item) => {
           const dcaMembers = membersOf ? members.data?.dca[item.index] : undefined;
@@ -673,7 +675,7 @@ function MutegroupsSection({
     <div className="mixer-stage-groups">
       <GroupMembersEditor group="mutegroup" groups={items} state={state} />
       <div className="mixer-stage-group">
-        <h3>Mute Groups</h3>
+        <h2>Mute Groups</h2>
         <div className="mixer-strip-list">
           {items.map((group) => (
             <div key={group.index} className="mixer-strip mixer-strip--compact">
@@ -929,7 +931,7 @@ function BusMtxRoutingGroup({
 }) {
   return (
     <div className="mixer-stage-group">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       <div className="mixer-strip-list">
         {items.map((send) => (
           <BusMtxRoutingRow
@@ -1047,7 +1049,7 @@ function MainRoutingGroup({
 }) {
   return (
     <div className="mixer-stage-group">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       <div className="mixer-strip-list">
         {items.map((send) => (
           <MainRoutingRow
@@ -1225,7 +1227,7 @@ function ProcessingOrderCard({ channel }: { channel: number }) {
   if (procQuery.isLoading || !procQuery.data) {
     return (
       <div className="mixer-stage-group">
-        <h3>Processing Order</h3>
+        <h2>Processing Order</h2>
         {procQuery.isError && <p className="error">{(procQuery.error as Error).message}</p>}
       </div>
     );
@@ -1235,7 +1237,7 @@ function ProcessingOrderCard({ channel }: { channel: number }) {
 
   return (
     <div className="mixer-stage-group">
-      <h3>Processing Order</h3>
+      <h2>Processing Order</h2>
       <label className="param-field">
         <span className="param-field__label">G/E/D/I</span>
         <select
@@ -1279,7 +1281,7 @@ function AutogainCard({
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>{title}</h3>
+        <h2>{title}</h2>
       </div>
       <div className="param-panel">
         <label className="param-field">
@@ -1556,7 +1558,7 @@ function DynamicsLiveCard({
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>{title} — live</h3>
+        <h2>{title} — live</h2>
         <div className="segmented" role="group" aria-label={`${title} automatic setup`}>
           {(["compress", "gate"] as const).map((m) => (
             <button key={m} type="button" className="segmented__option" aria-pressed={tool === m} onClick={() => setTool(m)}>
@@ -1832,7 +1834,7 @@ function GroupsCard({
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>DCA / Mute Group Assignment</h3>
+        <h2>DCA / Mute Group Assignment</h2>
       </div>
       {groupsQuery.isLoading && <p>Loading...</p>}
       {groupsQuery.isError && <p className="error">{(groupsQuery.error as Error).message}</p>}
@@ -1894,7 +1896,7 @@ export function ProcessingCard({
   return (
     <div className={wide ? "mixer-stage-group mixer-stage-group--wide" : "mixer-stage-group"}>
       <div className="mixer-processing-card__header">
-        <h3>{title}</h3>
+        <h2>{title}</h2>
         <button className="mixer-refresh" onClick={() => void query.refetch()} disabled={query.isLoading}>
           {query.isLoading ? "Loading..." : "Refresh"}
         </button>
@@ -1932,7 +1934,7 @@ function InsertCard({ kind, index, slot }: { kind: "channel" | "aux" | StripType
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>{slot === "pre" ? "Pre-Insert" : "Post-Insert"}</h3>
+        <h2>{slot === "pre" ? "Pre-Insert" : "Post-Insert"}</h2>
         <button className="mixer-refresh" onClick={() => void insertQuery.refetch()} disabled={insertQuery.isLoading}>
           {insertQuery.isLoading ? "Loading..." : "Refresh"}
         </button>
@@ -2018,7 +2020,7 @@ function DelayCard({ kind, index }: { kind: "channel" | "aux" | "bus" | "main" |
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>Delay</h3>
+        <h2>Delay</h2>
         <button className="mixer-refresh" onClick={() => void delayQuery.refetch()} disabled={delayQuery.isLoading}>
           {delayQuery.isLoading ? "Loading..." : "Refresh"}
         </button>
@@ -2088,7 +2090,7 @@ function MatrixDirectInputCard({ index }: { index: number }) {
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>Direct Input</h3>
+        <h2>Direct Input</h2>
         <button className="mixer-refresh" onClick={() => void directQuery.refetch()} disabled={directQuery.isLoading}>
           {directQuery.isLoading ? "Loading..." : "Refresh"}
         </button>
@@ -2170,7 +2172,7 @@ function InputPatchCard({ kind, index }: { kind: "channel" | "aux"; index: numbe
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>Input Source (Main/Alt)</h3>
+        <h2>Input Source (Main/Alt)</h2>
         <button className="mixer-refresh" onClick={() => void patchQuery.refetch()} disabled={patchQuery.isLoading}>
           {patchQuery.isLoading ? "Loading..." : "Refresh"}
         </button>
@@ -2451,7 +2453,7 @@ function SourceMappingCard({
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>{heading}</h3>
+        <h2>{heading}</h2>
         <button className="mixer-refresh" onClick={onRefetch}>
           Refresh
         </button>
@@ -2641,9 +2643,9 @@ function PhysicalInputMeterAndGain({ group, index }: { group: string; index: num
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>
+        <h2>
           Live level ({active.type} {active.index})
-        </h3>
+        </h2>
         {options.length > 1 && (
           <select
             value={`${active.type}:${active.index}`}
@@ -2765,10 +2767,10 @@ function FxSection() {
 
       <div className="mixer-stage-group">
         <div className="mixer-processing-card__header">
-          <h3>
+          <h2>
             FX {slot}
             {model && model !== "NONE" ? ` · ${model}` : ""}
-          </h3>
+          </h2>
           <button className="mixer-refresh" onClick={() => void fxQuery.refetch()} disabled={fxQuery.isLoading}>
             {fxQuery.isLoading ? "Loading..." : "Refresh"}
           </button>

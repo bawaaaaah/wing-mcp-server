@@ -113,7 +113,7 @@ export function ConnectGuidePage(): JSX.Element {
       </div>
 
       <section className="card">
-        <h3>Your connection details</h3>
+        <h2>Your connection details</h2>
         <div className="connect-field">
           <span className="connect-field__label">Endpoint URL</span>
           <div className="connect-field__value">
@@ -149,7 +149,7 @@ export function ConnectGuidePage(): JSX.Element {
       </section>
 
       <div className="page__section-head">
-        <h3>Pick your client</h3>
+        <h2>Pick your client</h2>
       </div>
       <TabList tabs={CLIENTS} value={client} onChange={setClient} label="MCP clients" />
 

@@ -793,7 +793,7 @@ function LinkStatusCard() {
 
   return (
     <section className="card">
-      <h3>AES50 / StageConnect link status</h3>
+      <h2>AES50 / StageConnect link status</h2>
       {linkStatus.isLoading && <p>Loading link status...</p>}
       {linkStatus.isError && <p className="error">{(linkStatus.error as Error).message}</p>}
       {linkStatus.data && (
@@ -1004,18 +1004,18 @@ export function WingMetersTab(): JSX.Element {
         <span>{pill.text}</span>
       </p>
 
-      <h3>RTA</h3>
+      <h2>RTA</h2>
       <RtaSourceSelector />
       {rta.hasData ? <RtaSpectrum frameRef={rta.frameRef} signal={rta.signal} /> : <p>Waiting for RTA data...</p>}
 
-      <h3>Levels</h3>
+      <h2>Levels</h2>
       {types.length > 0 ? (
         types.map((type) => {
           const store = stores.get(type);
           return (
             store && (
               <div className="meter-group" key={type}>
-                <h4 className="meter-group__title">{METER_GROUP_TITLES[type] ?? type}</h4>
+                <h3 className="subheading meter-group__title">{METER_GROUP_TITLES[type] ?? type}</h3>
                 <MeterGrid store={store} />
               </div>
             )
@@ -1228,7 +1228,7 @@ function WingPresetsTab() {
 
   return (
     <section className="card">
-      <h3>Save a new preset</h3>
+      <h2>Save a new preset</h2>
       <div className="param-panel form-stack">
       <div className="param-field">
         <label className="param-field__label" htmlFor={`${fieldId}-name`}>
@@ -1271,7 +1271,7 @@ function WingPresetsTab() {
       </button>
       {savePreset.isError && <p className="error">{(savePreset.error as Error).message}</p>}
 
-      <h3 className="card__section-title">Saved presets</h3>
+      <h2 className="card__section-title">Saved presets</h2>
       {presetsQuery.isLoading && <p>Loading presets...</p>}
       {presetsQuery.isError && <p className="error">{(presetsQuery.error as Error).message}</p>}
       {presetsQuery.data && presetsQuery.data.presets.length === 0 && <p>No presets saved yet.</p>}
@@ -1306,12 +1306,12 @@ function WingPresetsTab() {
 
       {lastLoadResult && (
         <section className="card">
-          <h4>
+          <h3 className="subheading">
             Load result: {lastLoadResult.name} — {lastLoadResult.summary.ok}/{lastLoadResult.summary.total} fully applied
             {lastLoadResult.summary.partial || lastLoadResult.summary.failed
               ? `, ${lastLoadResult.summary.partial} partial, ${lastLoadResult.summary.failed} failed`
               : ""}
-          </h4>
+          </h3>
           <ul>
             {lastLoadResult.results.map((result) => (
               <li key={`${result.sourceIndex}-${result.targetIndex}`}>
@@ -1376,7 +1376,7 @@ function WingMediaTab() {
   return (
     <div className="mixer-stage-groups">
       <section className="card">
-        <h3>USB</h3>
+        <h2>USB</h2>
         <dl className="kv-list">
           <dt>State</dt>
           <dd>{usb.state || "—"}</dd>
@@ -1386,7 +1386,7 @@ function WingMediaTab() {
       </section>
 
       <section className="card">
-        <h3>Player</h3>
+        <h2>Player</h2>
         <dl className="kv-list">
           <dt>State</dt>
           <dd>
@@ -1479,7 +1479,7 @@ function WingMediaTab() {
       </section>
 
       <section className="card">
-        <h3>Recorder</h3>
+        <h2>Recorder</h2>
         <dl className="kv-list">
           <dt>State</dt>
           <dd>

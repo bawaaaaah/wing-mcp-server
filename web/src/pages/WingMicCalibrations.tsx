@@ -155,7 +155,7 @@ function MicEditor({
 
   return (
     <div className="auto-eq__mic-editor">
-      <h4>{initial ? `Edit ${initial.name}` : "New mic"}</h4>
+      <h3 className="subheading">{initial ? `Edit ${initial.name}` : "New mic"}</h3>
       <div className="auto-eq__mic-fields">
         <label className="param-field">
           <span className="param-field__label">Name</span>

@@ -266,7 +266,7 @@ export function ToolsPage(): JSX.Element {
       </div>
 
       <section className="card">
-        <h3>Current catalogue</h3>
+        <h2>Current catalogue</h2>
         <p className="tools-total">
           <strong>
             {enabledNames.size}/{data.totals.tools} tools
@@ -323,7 +323,7 @@ export function ToolsPage(): JSX.Element {
 
       {categories.map((category) => (
         <section className="card" key={category}>
-          <h3>{CATEGORY_LABELS[category] ?? category}</h3>
+          <h2>{CATEGORY_LABELS[category] ?? category}</h2>
           <ul className="tool-group-list">
             {data.groups
               .filter((group) => (group.category ?? "other") === category)

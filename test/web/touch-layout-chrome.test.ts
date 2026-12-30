@@ -176,7 +176,7 @@ createRoot(document.getElementById("root")).render(<MeterGrid store={store} />);
     const reasons = [{ meterListenError: "…" }, { meterStatus: "disconnected" }].map((detail) => metersOffReason({ status: "DEGRADED", detail }));
     for (const width of [360, 390]) {
       for (const text of [...reasons, "No meters: the console is not answering."]) {
-        const p = await show(width, `<section class="card"><p class="status-pill status-pill--error"><span class="status-pill__dot"></span><span class="text">${text}</span></p><h3>RTA</h3></section>`);
+        const p = await show(width, `<section class="card"><p class="status-pill status-pill--error"><span class="status-pill__dot"></span><span class="text">${text}</span></p><h2>RTA</h2></section>`);
         const got = await p.evaluate<{ page: number; over: number; dot: number }>(`(() => {
           const pill = document.querySelector(".status-pill").getBoundingClientRect(), text = document.querySelector(".text").getBoundingClientRect();
           return { page: document.documentElement.scrollWidth, over: text.right - pill.right, dot: document.querySelector(".status-pill__dot").getBoundingClientRect().width };
@@ -246,7 +246,7 @@ createRoot(document.getElementById("root")).render(<MeterGrid store={store} />);
     for (const width of [390, 820, 1180]) {
       const p = await show(
         width,
-        `<div class="bridge-tab"><div class="safe-chips__head"><h4 class="safe-chips__title">Channels</h4><button class="link-button">All</button><button class="link-button">None</button></div></div>
+        `<div class="bridge-tab"><div class="safe-chips__head"><h3 class="subheading safe-chips__title">Channels</h3><button class="link-button">All</button><button class="link-button">None</button></div></div>
          <div class="color-picker">${swatches}</div>${strip("")}${strip("mixer-strip--stage")}`,
       );
       const got = await p.evaluate<{ small: string[]; over: number; wide: number }>(`(() => {
@@ -273,5 +273,32 @@ createRoot(document.getElementById("root")).render(<MeterGrid store={store} />);
     );
     expect(await p.evaluate<number>(`document.querySelector(".name").getClientRects().length`), "lines of the name").to.equal(1);
     expect(await p.evaluate<number>("document.documentElement.scrollWidth"), "no sideways scroll").to.be.at.most(820);
+  });
+
+  // UI review: "margin-left: auto" on each spread Shortcuts and Refresh over a line of their own.
+  it("the mixer's toolbar on an iPad: Shortcuts and Refresh side by side, at the end", async () => {
+    const tabs = ["Channels", "Aux", "Bus / Main / Matrix", "DCA", "Mute Groups", "Routing", "EQ / Gate / Dyn", "FX", "Fade", "I/O", "Monitor / Solo"];
+    for (const solo of ["", `<button type="button" class="solo-indicator">2 soloed · Clear</button>`]) {
+      for (const width of [820, 1024, 1180]) {
+        const p = await show(
+          width,
+          `<section class="card"><div class="tabs tabs--sub"><div class="tabs__list">${tabs.map((t) => `<button class="tabs__button">${t}</button>`).join("")}</div><div class="tabs__actions">${solo}<button class="mixer-refresh strip-shortcuts-button">Shortcuts</button><button class="mixer-refresh" id="refresh">Refresh</button></div></div></section>`,
+        );
+        const got = await p.evaluate<{ gap: number; end: number; level: number }>(`(() => {
+          const [a, b, bar] = [document.querySelector(".strip-shortcuts-button"), document.getElementById("refresh"), document.querySelector(".tabs--sub")].map((e) => e.getBoundingClientRect());
+          return { gap: b.left - a.right, end: bar.right - b.right, level: Math.abs(a.top - b.top) };
+        })()`);
+        expect(got.gap, `${width}: between them`).to.be.within(0, 12);
+        expect(got.end, `${width}: at the end`).to.be.at.most(1);
+        expect(got.level).to.be.at.most(1);
+        await p.close();
+      }
+    }
+  });
+
+  it("a card's title is an h2 as large as when it was an h3, a heading under it an h3 as large as an h4", async () => {
+    const p = await show(820, `<section class="card"><h2>Bridge</h2><h3 class="subheading">Consoles</h3></section><h2>Bare</h2>`);
+    const sizes = await p.evaluate<string[]>(`[...document.querySelectorAll("h2, h3")].map((e) => { const s = getComputedStyle(e); const rem = parseFloat(getComputedStyle(document.documentElement).fontSize); return [parseFloat(s.fontSize) / rem, parseFloat(s.marginTop) / parseFloat(s.fontSize), parseFloat(s.marginBottom) / parseFloat(s.fontSize)].map((n) => n.toFixed(2)).join(" "); })`);
+    expect(sizes).to.deep.equal(["1.05 0.00 1.00", "1.00 1.33 1.33", "1.05 1.00 1.00"]);
   });
 });

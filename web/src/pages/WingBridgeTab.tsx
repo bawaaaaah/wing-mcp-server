@@ -374,7 +374,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
   return (
     <section className="card">
       <div className="mixer-processing-card__header">
-        <h3>Bridge</h3>
+        <h2>Bridge</h2>
         <span className={"status-pill" + pill}>
           <span className="status-pill__dot" />
           {label}
@@ -563,7 +563,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
   if (!status.enabled) {
     return (
       <>
-        <h4>Consoles</h4>
+        <h3 className="subheading">Consoles</h3>
         <p className="card-hint">Console routing (A or B per device) applies once the bridge is on.</p>
       </>
     );
@@ -616,7 +616,7 @@ function TablesSection({ status }: { status: BridgeStatus }) {
 
   return (
     <div className="bridge-consoles">
-      <h4>Consoles</h4>
+      <h3 className="subheading">Consoles</h3>
       <p className="card-hint">
         With a second console set in the Sync tab (sync may stay off), each device can be served by Console A (this
         server's console) or Console B, per profile. A device sees one console at a time, and never the other one: if
@@ -792,7 +792,7 @@ function NativeAppsSection({
 
   return (
     <>
-      <h4>Native apps (WING-Q, Co-Pilot, WING Edit)</h4>
+      <h3 className="subheading">Native apps (WING-Q, Co-Pilot, WING Edit)</h3>
       <p className="card-hint">
         WING-Q (WebSocket) and WING Edit (raw) both work through it. All native apps share one connection to the
         console; their meters come from the server's own meter stream.
@@ -999,9 +999,9 @@ function StripGrid({
         return (
           <div key={kind}>
             <div className="safe-chips__head">
-              <h4 className="safe-chips__title" title={`A safe ${title.toLowerCase()} entry locks ${SAFE_HELP[kind]}.`}>
+              <h3 className="subheading safe-chips__title" title={`A safe ${title.toLowerCase()} entry locks ${SAFE_HELP[kind]}.`}>
                 {title}
-              </h4>
+              </h3>
               {onSetKind && (
                 <>
                   <button
@@ -1088,7 +1088,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
   return (
     <section className="card">
       <div className="mixer-processing-card__header">
-        <h3>{whitelist ? "Allowed strips" : "Safe strips"}</h3>
+        <h2>{whitelist ? "Allowed strips" : "Safe strips"}</h2>
         <span className="card-hint">{stateText}</span>
         <button
           type="button"
@@ -1233,7 +1233,7 @@ function BridgeClientsCard({ status, onProfile }: { status: BridgeStatus; onProf
   const profileName = (id: string | null | undefined) => (id === undefined ? "identifying…" : id === null ? "global safes" : (status.profiles.find((p) => p.id === id)?.name ?? id));
   return (
     <section className="card">
-      <h3>Connected apps</h3>
+      <h2>Connected apps</h2>
       {status.clients.length === 0 ? (
         <p className="card-hint">No app has talked to the bridge recently.</p>
       ) : (
@@ -1407,7 +1407,7 @@ function DeviceProfilesCard({
   return (
     <section className="card" ref={cardRef}>
       <div className="mixer-processing-card__header">
-        <h3>Device profiles</h3>
+        <h2>Device profiles</h2>
         <button
           type="button"
           ref={newRef}
@@ -1616,7 +1616,7 @@ function ProfileEditor({
 
   return (
     <div className="profile-editor">
-      <h4>{isNew ? (source ? `New profile from ${source}` : "New profile") : `Edit “${initial.name}”`}</h4>
+      <h3 className="subheading">{isNew ? (source ? `New profile from ${source}` : "New profile") : `Edit “${initial.name}”`}</h3>
       <div className="mixer-fade-actions">
         <label className="json-schema-form__field">
           <span>Name</span>
@@ -1726,7 +1726,7 @@ function ProfileEditor({
 function RecentBlocksCard({ status }: { status: BridgeStatus }) {
   return (
     <section className="card">
-      <h3>Recently blocked writes</h3>
+      <h2>Recently blocked writes</h2>
       {status.recentBlocks.length === 0 ? (
         <p className="card-hint">Nothing blocked yet.</p>
       ) : (

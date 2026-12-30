@@ -56,10 +56,10 @@ export function OverviewPage(): JSX.Element {
 
       {pluginsQuery.isError && <p className="error">{(pluginsQuery.error as Error).message}</p>}
 
-      <h3 className="section-title">Console</h3>
+      <h2 className="section-title">Console</h2>
       <ConsoleSummary />
 
-      <h3 className="section-title">Access</h3>
+      <h2 className="section-title">Access</h2>
 
       <PasskeysCard />
       <OAuthClientsCard />

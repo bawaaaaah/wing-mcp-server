@@ -259,7 +259,7 @@ export function WingAutoEqTab(): JSX.Element {
 
   return (
     <section className="card auto-eq">
-      <h3>System auto EQ</h3>
+      <h2>System auto EQ</h2>
       <p className="auto-eq__notice">
         Send pink noise through the system, place the measurement mic, and <strong>mute its channel</strong> (the RTA
         reads the channel input, so the measurement still works). The mic is compared to the first zone's input — for a wedge, use one bus zone per run with the mic in front of it.
@@ -316,7 +316,7 @@ export function WingAutoEqTab(): JSX.Element {
         onDeleted={(name) => setForm((prev) => (prev.micCalibration === name ? { ...prev, micCalibration: "" } : prev))}
       />
 
-      <h4>Zones</h4>
+      <h3 className="subheading">Zones</h3>
       <div className="auto-eq__zones">
         {form.zones.map((zone, i) => (
           <div className="auto-eq__zone" key={i}>
@@ -404,7 +404,7 @@ export function WingAutoEqTab(): JSX.Element {
         </button>
       </div>
 
-      <h4>Target</h4>
+      <h3 className="subheading">Target</h3>
       <div className="auto-eq__target">
         <label>
           <input type="radio" checked={form.targetMode === "flat"} onChange={() => update({ targetMode: "flat" })} /> Flat
@@ -501,7 +501,7 @@ function ZoneSummary({ zone, applied }: { zone: AutoEqZoneResult; applied: boole
       : `GEQ on FX${zone.fxSlot} (${zone.insert?.slot}-insert${zone.insert?.turnedOn ? ", turned on" : ""})`;
     return (
       <div className="auto-eq__zone-result">
-        <h4>{title}</h4>
+        <h3 className="subheading">{title}</h3>
         <p className="meters-status">
           {insertText}
           {nativeNote}
@@ -522,7 +522,7 @@ function ZoneSummary({ zone, applied }: { zone: AutoEqZoneResult; applied: boole
   }
   return (
     <div className="auto-eq__zone-result">
-      <h4>{title}</h4>
+      <h3 className="subheading">{title}</h3>
       <p className="meters-status">
         Native EQ{nativeNote}
         {zone.fallbackReason ? ` — GEQ not used: ${zone.fallbackReason}` : ""}

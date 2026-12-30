@@ -188,7 +188,7 @@ function StripShortcutsHelp({ onClose }: { onClose: () => void }): JSX.Element {
       }}
     >
       <div className="strip-shortcuts__header">
-        <h3>Keyboard shortcuts</h3>
+        <h2>Keyboard shortcuts</h2>
         <button type="button" className="mixer-refresh" onClick={onClose} autoFocus>
           Close
         </button>

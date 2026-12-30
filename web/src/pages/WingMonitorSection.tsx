@@ -90,7 +90,7 @@ function SoloConfigCard() {
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>Solo</h3>
+        <h2>Solo</h2>
       </div>
       <div className="param-panel">
         <Segmented
@@ -253,7 +253,7 @@ function MonitorBusCard({ bus, lists }: { bus: 1 | 2; lists: SourceLists | undef
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>{title}</h3>
+        <h2>{title}</h2>
         <span className="monitor-level" title={mon.levelReadOnly ? "Set with the console's monitor knob" : undefined}>
           Level {formatDb(mon.levelDb)}
         </span>
@@ -348,12 +348,12 @@ function SoloSafeCard({
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>Solo safe</h3>
+        <h2>Solo safe</h2>
       </div>
       <p className="card-hint">A safe strip keeps playing while another one is soloed in place: talkback, click, the pastor's mic.</p>
-      <h4 className="safe-chips__title">Channels</h4>
+      <h3 className="subheading safe-chips__title">Channels</h3>
       <div className="safe-chips">{chips("channel", channels, onChannelLocal)}</div>
-      <h4 className="safe-chips__title">Aux</h4>
+      <h3 className="subheading safe-chips__title">Aux</h3>
       <div className="safe-chips">{chips("aux", auxes, onAuxLocal)}</div>
       {error && <p className="error">{error}</p>}
     </div>
@@ -363,7 +363,7 @@ function SoloSafeCard({
 function LoadingCard({ title }: { title: string }) {
   return (
     <div className="mixer-stage-group">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       <p className="card-hint">Loading…</p>
     </div>
   );
@@ -372,7 +372,7 @@ function LoadingCard({ title }: { title: string }) {
 function ErrorCard({ title, error }: { title: string; error: unknown }) {
   return (
     <div className="mixer-stage-group">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       <p className="error">{error instanceof Error ? error.message : String(error)}</p>
     </div>
   );

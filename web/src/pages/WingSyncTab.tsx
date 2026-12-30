@@ -1112,7 +1112,7 @@ function ConnectionCard({
   return (
     <section className="card" aria-labelledby={`${hostId}-h`}>
       <div className="mixer-processing-card__header">
-        <h3 id={`${hostId}-h`}>Console B</h3>
+        <h2 id={`${hostId}-h`}>Console B</h2>
         <span className="sync-pills">
           {needsResync && <span className="sync-badge sync-badge--warn">Needs resync</span>}
           {/* A failed refetch: the last known state is not the state any more, so it is not coloured as if it were. */}
@@ -1264,7 +1264,7 @@ function SettingsCard({ draft, onChange }: { draft: WingSyncConfig; onChange: (n
   const [advancedOpen, setAdvancedOpen] = useState(() => ADVANCED_SCOPES.some((s) => draft.scopes.includes(s)));
   return (
     <section className="card" aria-label="Global settings">
-      <h3>Sync settings</h3>
+      <h2>Sync settings</h2>
 
       <fieldset className="sync-fieldset">
         <legend>Master console</legend>
@@ -1430,7 +1430,7 @@ function StripsCard({
   return (
     <section className="card" aria-label="Strips">
       <div className="mixer-processing-card__header">
-        <h3>Strips</h3>
+        <h2>Strips</h2>
         {/* The master is said once here, not on every row. */}
         <span className="sync-map__master">Console {master} is master</span>
       </div>

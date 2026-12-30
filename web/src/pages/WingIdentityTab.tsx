@@ -199,9 +199,9 @@ function IdentityEditor({
   return (
     <div className="mixer-stage-group">
       <div className="mixer-processing-card__header">
-        <h3>
+        <h2>
           {STRIP_LABEL[type]} {index}
-        </h3>
+        </h2>
       </div>
       <div className="param-panel">
         <label className="param-field">
