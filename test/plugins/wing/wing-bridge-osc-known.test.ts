@@ -39,7 +39,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     console_ = new WingMockServer({ applyPlainSets: true });
     const { oscPort, discoveryPort } = await console_.start();
     bridge = new WingBridge(new WingStateCache());
-    (bridgeInternals(bridge) as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => {
+    bridgeInternals(bridge).macResolver = new MacResolver(async (ip) => {
       arpCalls += 1;
       return ip === APP ? ARP_APP : "";
     });
@@ -66,7 +66,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       defaultConsole: "A",
     };
     await bridge.configure(settings);
-    return (bridgeInternals(bridge) as unknown as { osc: { port: number } }).osc.port;
+    return bridgeInternals(bridge).osc!.port;
   }
 
   async function udp(address: string): Promise<dgram.Socket> {
@@ -82,7 +82,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       (await udp(`127.1.0.${i + 1}`)).send(msg("/*s"), port, "127.0.0.1");
     }
     await sleep(200);
-    expect((bridgeInternals(bridge) as unknown as { osc: { getClients(): unknown[] } }).osc.getClients()).to.have.length(64);
+    expect(bridgeInternals(bridge).osc!.getClients()).to.have.length(64);
   }
 
   /** Writes ch 1's fader from the app until the console has it, at most `tries` times: how many it took. */
@@ -128,7 +128,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     first.close();
     sockets.splice(sockets.indexOf(first), 1);
     // Five minutes on: nothing of it is remembered (pin, identity, ARP answer).
-    const internals = bridgeInternals(bridge) as unknown as { profileMacAt: Map<string, unknown>; identities: { clear(): void }; macResolver: MacResolver };
+    const internals = bridgeInternals(bridge);
     internals.profileMacAt.clear();
     internals.identities.clear();
     internals.macResolver = new MacResolver(async (ip) => (ip === APP ? ARP_APP : ""));
@@ -145,7 +145,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     ] as const) {
       await boot([profile({ ip: APP, mac })]);
       expect(bridge.isKnownDevice({ address: APP })).to.equal(false);
-      const internals = bridgeInternals(bridge) as unknown as { identify(client: { address: string }): unknown; macResolver: MacResolver };
+      const internals = bridgeInternals(bridge);
       internals.identify({ address: APP });
       await internals.macResolver.running(APP);
       await sleep(10);
@@ -169,7 +169,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     stranger.send(msg("/ch/1/fdr", [{ type: "f", value: -3 }]), port, "127.0.0.1");
     await sleep(60);
     expect(arpCalls - before).to.equal(0);
-    const lastError = (bridgeInternals(bridge) as unknown as { osc: { getStats(): { lastError: string | null } } }).osc.getStats().lastError;
+    const lastError = bridgeInternals(bridge).osc!.getStats().lastError;
     expect(lastError).to.match(/ignoring 127\.0\.0\.60/);
   });
 
@@ -220,7 +220,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
       // Which read (1st, 2nd, ...) first had the app's address.
       let appRead = -1;
       // One read of the neighbour table answers every address waiting; per-address lookups are not used for them.
-      (bridgeInternals(bridge) as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(
+      bridgeInternals(bridge).macResolver = new MacResolver(
         async (ip) => (ip === APP ? ARP_APP : ""),
         undefined,
         async (ips) => {
@@ -279,7 +279,7 @@ describe("WingBridge OSC caps: a profiled app is known on its first arrival", fu
     await fillWithForged(port);
     await sleep(1100);
     // The newcomers' lane, jammed: a forged newcomer's lookup that never ends.
-    (bridgeInternals(bridge) as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => {
+    bridgeInternals(bridge).macResolver = new MacResolver(async (ip) => {
       if (ip.startsWith("127.2.")) {
         await new Promise(() => undefined);
       }

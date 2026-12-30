@@ -9,8 +9,8 @@ import { consoleAddress } from "./wing-console-address.js";
 import { errnoCode } from "./wing-error-status.js";
 import { errorMessage, type FieldProblem } from "./wing-errors.js";
 
-/** The bridge's three listeners, in the order they are started. */
-const LISTENER_KINDS = ["osc", "native", "discovery"] as const;
+/** The bridge's three listeners, in the order they are started (one that needs another after it: ListenerSpec.needs). */
+export const LISTENER_KINDS = ["osc", "native", "discovery"] as const;
 export type ListenerKind = (typeof LISTENER_KINDS)[number];
 
 /** BridgeStatus.listenErrors: one per listener, each shown next to its own port. */
@@ -84,6 +84,20 @@ interface ListenerSpec {
   key(s: BridgeSettings): string;
   /** Where it binds, null while it is off. */
   endpoint(s: BridgeSettings): ListenerEndpoint | null;
+  /** Why it is not even tried under `s` although it is on, whatever the port: its listen error (`logged`: the log's line). Null: it is tried. */
+  refused(s: BridgeSettings): { error: string; logged: string } | null;
+  /** The listener it is of no use without: started after it, restarted with it, not started while it does not listen (then `error`). */
+  needs?: { readonly kind: ListenerKind; readonly error: string };
+}
+
+function nativeRefused(s: BridgeSettings): ReturnType<ListenerSpec["refused"]> {
+  // Never bound: at startup the HTTP server is not listening yet, and the bridge would take its port.
+  return s.nativeRefusal
+    ? {
+        error: `The native bridge was not started: ${s.nativeRefusal.replace(/^bridgeNativePort: /, "")}`,
+        logged: `native bridge not started on port ${s.nativePort}: it is this server's own HTTP port`,
+      }
+    : null;
 }
 
 const boundTo = (s: BridgeSettings): string => s.bindAddress || "0.0.0.0";
@@ -100,6 +114,7 @@ const LISTENERS: Readonly<Record<ListenerKind, ListenerSpec>> = {
     logged: "OSC bridge could not listen on port",
     key: (s) => JSON.stringify([s.enabled && s.osc, s.oscPort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleOscPort)]),
     endpoint: (s) => (s.enabled && s.osc ? { protocol: "udp", port: s.oscPort, host: boundTo(s) } : null),
+    refused: () => null,
   },
   native: {
     field: "bridgeNativePort",
@@ -107,6 +122,7 @@ const LISTENERS: Readonly<Record<ListenerKind, ListenerSpec>> = {
     logged: "native bridge could not listen on port",
     key: (s) => JSON.stringify([s.enabled && s.native, s.nativePort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleNativePort), s.nativeRefusal ?? null]),
     endpoint: (s) => (s.enabled && s.native && s.consoleHost ? { protocol: "tcp", port: s.nativePort, host: boundTo(s) } : null),
+    refused: nativeRefused,
   },
   discovery: {
     field: "bridgeNativePort",
@@ -114,8 +130,16 @@ const LISTENERS: Readonly<Record<ListenerKind, ListenerSpec>> = {
     logged: "discovery could not listen on UDP",
     key: (s) => JSON.stringify([s.enabled && s.native && s.discovery, s.nativePort, consoleAddress(s.consoleHost, s.consoleDiscoveryPort), s.name, s.advertiseHost, s.serialMode]),
     endpoint: (s) => (s.enabled && s.native && s.discovery && s.consoleHost ? { protocol: "udp", port: s.nativePort, host: "0.0.0.0" } : null),
+    refused: () => null,
+    // It announces the native port: not while the native listener is not listening (refused as this
+    // server's own HTTP port, or failed to bind), whose listen error says why.
+    needs: { kind: "native", error: "Discovery is not answered, so tablets do not list the bridge: it announces the native bridge, which is not listening." },
   },
 };
+
+/** What `kind`'s listener is under `s` (ListenerSpec.key), and whether it runs: for the test that show mode asks before a key changes. */
+export const listenerKey = (kind: ListenerKind, s: BridgeSettings): string => LISTENERS[kind].key(s);
+export const listenerRuns = (kind: ListenerKind, s: BridgeSettings): boolean => LISTENERS[kind].endpoint(s) !== null;
 
 /** What each kind's listener is (WingBridgeOsc, WingNativeProxy, WingDiscoveryResponder in the bridge). */
 export type ListenerTypes = Record<ListenerKind, { start(): Promise<void> }>;
@@ -182,10 +206,10 @@ export class BridgeListeners<L extends ListenerTypes> {
     // it first, and two quick saves would otherwise restart the listener twice.
     const restart = { osc: false, native: false, discovery: false };
     void this.enqueue(async () => {
-      restart.osc = changed.osc || this.listenErrors.osc !== null;
-      restart.native = changed.native || this.listenErrors.native !== null;
-      // The responder announces the native port: it follows the native listener (notStarted).
-      restart.discovery = changed.discovery || restart.native || this.listenErrors.discovery !== null;
+      for (const kind of LISTENER_KINDS) {
+        const needs = LISTENERS[kind].needs?.kind;
+        restart[kind] = changed[kind] || this.listenErrors[kind] !== null || (needs !== undefined && restart[needs]);
+      }
       await Promise.all(LISTENER_KINDS.filter((kind) => restart[kind]).map((kind) => this.stopListener(kind)));
     });
     for (const kind of LISTENER_KINDS) {
@@ -280,17 +304,13 @@ export class BridgeListeners<L extends ListenerTypes> {
 
   /** Why a listener that is on is not even tried, as its listen error; null: it is. */
   private notStarted(kind: ListenerKind, settings: BridgeSettings): string | null {
-    if (kind === "native" && settings.nativeRefusal) {
-      // Never bound: at startup the HTTP server is not listening yet, and the bridge would take its port.
-      console.error(`[wing-bridge] native bridge not started on port ${settings.nativePort}: it is this server's own HTTP port`);
-      return `The native bridge was not started: ${settings.nativeRefusal.replace(/^bridgeNativePort: /, "")}`;
+    const refusal = LISTENERS[kind].refused(settings);
+    if (refusal) {
+      console.error(`[wing-bridge] ${refusal.logged}`);
+      return refusal.error;
     }
-    // It announces the native port: not while the native listener is not listening (refused as this
-    // server's own HTTP port, or failed to bind), whose listen error says why. Restarted with it.
-    if (kind === "discovery" && this.live.native === null) {
-      return "Discovery is not answered, so tablets do not list the bridge: it announces the native bridge, which is not listening.";
-    }
-    return null;
+    const { needs } = LISTENERS[kind];
+    return needs && this.live[needs.kind] === null ? needs.error : null;
   }
 
   private async stopListener<K extends ListenerKind>(kind: K): Promise<void> {
@@ -313,7 +333,9 @@ export class BridgeListeners<L extends ListenerTypes> {
     const checks = LISTENER_KINDS.flatMap((kind) => {
       const endpoint = LISTENERS[kind].endpoint(next);
       // Refused, the native listener is not tried, nor the responder that would announce it.
-      return endpoint && (kind === "osc" || !next.nativeRefusal) ? [{ kind, endpoint }] : [];
+      const needs = LISTENERS[kind].needs?.kind;
+      const refused = LISTENERS[kind].refused(next) ?? (needs && LISTENERS[needs].refused(next));
+      return endpoint && !refused ? [{ kind, endpoint }] : [];
     });
     // The endpoints the save frees before binding any: each live listener's, unless it is started there again.
     const freedEndpoints = LISTENER_KINDS.flatMap((kind) => {

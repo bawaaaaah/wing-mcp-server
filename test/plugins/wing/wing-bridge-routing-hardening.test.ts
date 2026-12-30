@@ -130,7 +130,7 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
     const macOnB = [profile({ id: "mon", match: { mac: "aa:bb:cc:00:00:01" }, console: "B" })];
     const bridgeWith = (arp: () => string): WingBridge => {
       const bridge = new WingBridge(new WingStateCache());
-      (bridgeInternals(bridge) as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async () => arp());
+      bridgeInternals(bridge).macResolver = new MacResolver(async () => arp());
       return bridge;
     };
 
@@ -281,11 +281,11 @@ describe("Bridge routing hardening (review of per-profile console routing)", () 
       await bridge.configure(settings(macOnB));
       let rechecks = 0;
       const fake = { recheckRoutes: () => (rechecks += 1), close: async () => undefined, stop: async () => undefined, getStatus: () => ({ sessions: [] }) };
-      Object.assign(bridgeInternals(bridge) as unknown as Record<string, unknown>, { osc: fake, native: fake });
+      Object.assign(bridgeInternals(bridge), { osc: fake, native: fake });
       bridge.decideRoute({ address: "10.0.0.21" });
       await sleep(5);
       expect(rechecks).to.equal(2);
-      Object.assign(bridgeInternals(bridge) as unknown as Record<string, unknown>, { osc: null, native: null });
+      Object.assign(bridgeInternals(bridge), { osc: null, native: null });
       await bridge.close();
     });
   });

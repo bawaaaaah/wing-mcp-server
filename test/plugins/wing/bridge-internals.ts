@@ -3,7 +3,9 @@
 // bridge does not depend on which part holds it.
 
 import type { GroupedLruMap, MacResolver, ClientIdentity } from "../../../src/plugins/wing/wing-bridge-identity.js";
+import type { WingBridgeOsc } from "../../../src/plugins/wing/wing-bridge-osc.js";
 import type { ListenerKind } from "../../../src/plugins/wing/wing-bridge-listeners.js";
+import type { WingNativeProxy } from "../../../src/plugins/wing/wing-bridge-native.js";
 import type { BridgeSettings, WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 
 type Client = { address: string; userAgent?: string };
@@ -20,13 +22,33 @@ interface DirectoryInternals {
 
 /** BridgeListeners' own. */
 interface ListenersInternals {
-  live: Record<ListenerKind, unknown>;
+  live: { osc: WingBridgeOsc | null; native: WingNativeProxy | null };
   restartListener(kind: ListenerKind, settings: BridgeSettings): Promise<void>;
   stopListener(kind: ListenerKind): Promise<void>;
 }
 
-/** The bridge's parts, read (and replaced) through: never a copy. The caller names what it uses of them (`as unknown as`). */
-export function bridgeInternals(bridge: WingBridge): object {
+/** What a test puts in a listener's place: only what the bridge calls of it there. */
+interface StandIn {
+  recheckRoutes(address?: string): unknown;
+  getClients?(): object[];
+  getStatus?(): object;
+}
+
+export interface BridgeInternals extends Pick<DirectoryInternals, "macResolver" | "profileMacAt" | "identify" | "recheckUnknownMacs"> {
+  readonly identities: DirectoryInternals["entries"];
+  macWarnings(): string[];
+  /** The live listeners; a test may put in their place one with only what it uses of them. */
+  get osc(): WingBridgeOsc | null;
+  set osc(listener: StandIn | null);
+  get native(): WingNativeProxy | null;
+  set native(listener: StandIn | null);
+  /** The OSC listener's restart alone: replaced, the other listeners' stay as they are. */
+  restartOsc(settings: BridgeSettings): Promise<void>;
+  stopOsc(): Promise<void>;
+}
+
+/** The bridge's parts, read (and replaced) through: never a copy. */
+export function bridgeInternals(bridge: WingBridge): BridgeInternals {
   const own = bridge as unknown as { identities: DirectoryInternals; listeners: ListenersInternals };
   const { identities: directory, listeners } = own;
   const restart = listeners.restartListener.bind(listeners);
@@ -46,19 +68,18 @@ export function bridgeInternals(bridge: WingBridge): object {
     identify: (client: Client) => directory.identify(client),
     recheckUnknownMacs: () => directory.recheckUnknownMacs(),
     macWarnings: () => directory.warnings(),
-    get osc() {
+    get osc(): WingBridgeOsc | null {
       return listeners.live.osc;
     },
-    set osc(listener) {
-      listeners.live.osc = listener;
+    set osc(listener: StandIn | null) {
+      listeners.live.osc = listener as unknown as WingBridgeOsc | null;
     },
-    get native() {
+    get native(): WingNativeProxy | null {
       return listeners.live.native;
     },
-    set native(listener) {
-      listeners.live.native = listener;
+    set native(listener: StandIn | null) {
+      listeners.live.native = listener as unknown as WingNativeProxy | null;
     },
-    /** The OSC listener's restart alone: replaced, the other listeners' stay as they are. */
     get restartOsc() {
       return (settings: BridgeSettings) => restart("osc", settings);
     },

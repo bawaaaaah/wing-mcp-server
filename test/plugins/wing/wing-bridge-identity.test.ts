@@ -819,12 +819,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge: a flood of new addresses costs at most 10 ARP lookups a second, and a resolved identity re-routes its own address only", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      osc: { recheckRoutes(address?: string): void } | null;
-      native: { recheckRoutes(address?: string): void } | null;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     let arpCalls = 0;
     internals.macResolver = new MacResolver(async (ip) => {
       arpCalls += 1;
@@ -852,11 +847,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge re-routes nobody when a lookup changes nothing it already answered", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      osc: { recheckRoutes(address?: string): void } | null;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     internals.macResolver = new MacResolver(async () => "");
     // No profile needs a MAC: the identity is answered at once, MAC unknown.
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-ip", { ip: "10.0.0.9" })] })));
@@ -871,12 +862,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge re-routes an address when a lookup finds another MAC than it answered, and only then", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, { identity: { ip: string; mac: string | null; model: string | null } | null; at: number; looking: boolean; since: number }>;
-      osc: { recheckRoutes(address?: string): void } | null;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     let arp = "? (10.0.5.2) at aa:bb:cc:dd:ee:ff [ether] on eth0";
     internals.macResolver = new MacResolver(async () => arp);
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
@@ -942,11 +928,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge keeps a bounded identity cache however many user agents a host sends", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, unknown>;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     let arpCalls = 0;
     internals.macResolver = new MacResolver(async () => {
       arpCalls += 1;
@@ -973,11 +955,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge answers from the MAC ARP found for the address when a client's own entry was churned out", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, unknown>;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
     const tablet = { address: "10.0.0.6", userAgent: "tablet" };
@@ -1008,7 +986,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge routes by what ARP last found at an address for a minute only; it stays known by it for 5", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as { macResolver: MacResolver; identify(client: { address: string; userAgent?: string }): unknown };
+    const internals = bridgeInternals(bridge);
     let answers = true;
     // Once it stops answering, lookups never settle: what is answered meanwhile is what ARP found before.
     internals.macResolver = new MacResolver((ip) =>
@@ -1036,7 +1014,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge drops the pins of other MACs at an address once ARP finds another MAC there", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as { macResolver: MacResolver; identify(client: { address: string; userAgent?: string }): unknown };
+    const internals = bridgeInternals(bridge);
     let mac = "aa:bb:cc:dd:ee:ff";
     internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? `? (10.0.0.6) at ${mac} [ether] on eth0` : ""));
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
@@ -1060,13 +1038,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge keeps a MAC ARP no longer finds at an address for 5 minutes after it last found it, no longer", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identify(client: { address: string; userAgent?: string }): { mac: string | null } | null;
-      osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
-      recheckUnknownMacs(): void;
-      macWarnings(): string[];
-    };
+    const internals = bridgeInternals(bridge);
     let arpHasIt = true;
     let lookups = 0;
     internals.macResolver = new MacResolver(async (ip) => {
@@ -1123,7 +1095,7 @@ describe("wing-bridge-identity", () => {
   ] as const) {
     it(`WingBridge: a device ${what}, keyed on MAC, back after 6 quiet minutes is identified again, never routed as "no MAC"`, async () => {
       const bridge = new WingBridge(new WingStateCache());
-      const internals = bridgeInternals(bridge) as unknown as { macResolver: MacResolver };
+      const internals = bridgeInternals(bridge);
       let lookups = 0;
       let answer = (): void => undefined;
       // ARP lists it all along; each lookup answers when the test says so.
@@ -1176,12 +1148,7 @@ describe("wing-bridge-identity", () => {
     const setup = async (arp: () => string) => {
       now = 10;
       const bridge = new WingBridge(new WingStateCache(), () => now);
-      const internals = bridgeInternals(bridge) as unknown as {
-        macResolver: MacResolver;
-        identities: LruMap<string, unknown>;
-        identify(client: { address: string; userAgent?: string }): unknown;
-        macWarnings(): string[];
-      };
+      const internals = bridgeInternals(bridge);
       internals.macResolver = new MacResolver(async () => arp());
       await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("foh", { mac: "AA:BB:CC:DD:EE:FF" })] })));
       return { bridge, internals };
@@ -1232,12 +1199,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge warns of a profile's MAC no longer in the ARP table where a client was known by it, until ARP finds it or for 5 minutes", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, unknown>;
-      identify(client: { address: string }): unknown;
-      macWarnings(): string[];
-    };
+    const internals = bridgeInternals(bridge);
     const arp = new Map<string, string>();
     internals.macResolver = new MacResolver(async (ip) => (arp.has(ip) ? `? (${ip}) at ${arp.get(ip)} [ether] on eth0` : ""));
     const profiles = [profile("foh", { mac: "AA:BB:CC:DD:EE:FF" }), profile("mon", { mac: "11:22:33:44:55:66" })];
@@ -1295,7 +1257,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge keeps warning of a profile's MAC lost for as long as ARP keeps answering none there, and when a lookup straddling the 5 minutes answers none", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as { macResolver: MacResolver; identify(client: { address: string }): unknown; macWarnings(): string[] };
+    const internals = bridgeInternals(bridge);
     let present = true;
     let slow = false;
     let answer = (): void => undefined;
@@ -1365,9 +1327,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge knows a device only from a profile naming its IP or MAC, never from a model alone", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      identities: LruMap<string, { identity: { ip: string; mac: string | null; model: string | null } | null; at: number; looking: boolean; since: number; macFoundAt: number }>;
-    };
+    const internals = bridgeInternals(bridge);
     await bridge.configure(
       bridgeSettingsFromConfig(
         WingConfigSchema.parse({
@@ -1426,11 +1386,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge keeps knowing a device by its profile's MAC however many user agents churn the identity cache", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, unknown>;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
     internals.identify({ address: "10.0.0.6" });
@@ -1450,11 +1406,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge forgets a profile's MAC pinned to an IP 5 minutes after it was last seen there", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, unknown>;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     let arpHasIt = true;
     internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" && arpHasIt ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
@@ -1501,11 +1453,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge knows a device by what ARP found at its address when its own entry is gone, a profile added since included", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, unknown>;
-      identify(client: { address: string; userAgent?: string }): unknown;
-    };
+    const internals = bridgeInternals(bridge);
     internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-ip", { ip: "10.0.0.9" })] })));
     internals.identify({ address: "10.0.0.6", userAgent: "tablet" });
@@ -1530,13 +1478,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge keeps a profile's MAC pinned for a connected device that stays idle while ARP finds it (the MAC recheck)", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      identities: LruMap<string, unknown>;
-      osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
-      identify(client: { address: string; userAgent?: string }): unknown;
-      recheckUnknownMacs(): void;
-    };
+    const internals = bridgeInternals(bridge);
     let arpHasIt = true;
     internals.macResolver = new MacResolver(async (ip) => (ip === "10.0.0.6" && arpHasIt ? "? (10.0.0.6) at aa:bb:cc:dd:ee:ff [ether] on eth0" : ""));
     await bridge.configure(bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeProfiles: [profile("by-mac", { mac: "AA:BB:CC:DD:EE:FF" })] })));
@@ -1573,12 +1515,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge's MAC recheck looks every silent unknown client up in turn, however many wait: none starves", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
-      identify(client: { address: string; userAgent?: string }): unknown;
-      recheckUnknownMacs(): void;
-    };
+    const internals = bridgeInternals(bridge);
     const looked: string[] = [];
     internals.macResolver = new MacResolver(async (ip) => {
       looked.push(ip);
@@ -1609,7 +1546,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge holds a client the lookup caps keep refusing only as long as any other, then refuses it", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as { macResolver: MacResolver; identify(client: { address: string; userAgent?: string }): unknown };
+    const internals = bridgeInternals(bridge);
     // Lookups that never answer hold all 4 slots.
     internals.macResolver = new MacResolver(() => new Promise<string>(() => undefined));
     const toB = BridgeProfileSchema.parse({ id: "mon", name: "mon", match: { mac: "AA:BB:CC:DD:EE:FF" }, mode: "allow", console: "B" });
@@ -1636,12 +1573,7 @@ describe("wing-bridge-identity", () => {
 
   it("WingBridge's MAC recheck keeps lookups in reserve for tablets holding a native session and addresses a profile names", async () => {
     const bridge = new WingBridge(new WingStateCache());
-    const internals = bridgeInternals(bridge) as unknown as {
-      macResolver: MacResolver;
-      osc: { getClients(): { address: string }[]; recheckRoutes(address?: string): void } | null;
-      native: { getStatus(): { sessions: { address: string; userAgent: string | null }[] }; recheckRoutes(address?: string): void } | null;
-      recheckUnknownMacs(): void;
-    };
+    const internals = bridgeInternals(bridge);
     const looked: string[] = [];
     internals.macResolver = new MacResolver((ip) => {
       looked.push(ip);
@@ -1672,14 +1604,14 @@ describe("wing-bridge-identity", () => {
     try {
       const base = bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "127.0.0.1", bridgeProfiles: [profile("by-ip", { ip: "127.0.0.9" })] }));
       await bridge.configure({ ...base, enabled: true, osc: true, native: true, oscPort: 0, nativePort: 0, bindAddress: "127.0.0.1" });
-      const internals = bridgeInternals(bridge) as unknown as {
-        osc: { opts: { isKnown?: (c: { address: string }) => boolean } } | null;
-        native: { opts: { safety: { isKnown?: (c: { address: string; port: number; userAgent?: string }) => boolean } } } | null;
-      };
-      expect(internals.osc?.opts.isKnown?.({ address: "127.0.0.9" })).to.equal(true);
-      expect(internals.osc?.opts.isKnown?.({ address: "127.0.0.8" })).to.equal(false);
-      expect(internals.native?.opts.safety.isKnown?.({ address: "127.0.0.9", port: 5000 })).to.equal(true);
-      expect(internals.native?.opts.safety.isKnown?.({ address: "127.0.0.8", port: 5000 })).to.equal(false);
+      type Known = (client: { address: string; port?: number }) => boolean;
+      const internals = bridgeInternals(bridge);
+      const osc = internals.osc as unknown as { opts: { isKnown?: Known } };
+      const native = internals.native as unknown as { opts: { safety: { isKnown?: Known } } };
+      expect(osc.opts.isKnown?.({ address: "127.0.0.9" })).to.equal(true);
+      expect(osc.opts.isKnown?.({ address: "127.0.0.8" })).to.equal(false);
+      expect(native.opts.safety.isKnown?.({ address: "127.0.0.9", port: 5000 })).to.equal(true);
+      expect(native.opts.safety.isKnown?.({ address: "127.0.0.8", port: 5000 })).to.equal(false);
     } finally {
       await bridge.close();
     }

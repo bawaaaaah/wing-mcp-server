@@ -63,7 +63,7 @@ const bridgeSettings = (o: Partial<BridgeSettings> = {}): BridgeSettings => ({
 });
 
 const withResolver = (bridge: WingBridge, arp: (ip: string) => string): WingBridge => {
-  (bridgeInternals(bridge) as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => arp(ip));
+  bridgeInternals(bridge).macResolver = new MacResolver(async (ip) => arp(ip));
   return bridge;
 };
 
