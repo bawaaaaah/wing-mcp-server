@@ -1,4 +1,4 @@
-import { bridgeRoutingChangesNeedingConfirm, olderRecord } from "../plugins/wing/gate-reasons.js";
+import { bridgeRoutingChangesNeedingConfirm as routingReasons, olderRecord } from "../plugins/wing/gate-reasons.js";
 import { expect } from "chai";
 import { ApiError, errorReasons } from "../../web/src/api/api-error.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
@@ -215,7 +215,7 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
   it("console B's port changed alone: the ports said, not the same address twice", () => {
     const now = config({ bridgeDefaultConsole: "B" });
     const moved = { ...now, sync: { ...now.sync!, peerOscPort: 2224 } };
-    expect(bridgeRoutingChangesNeedingConfirm(now, moved)).to.deep.equal(["console B moved (10.0.0.2:2223 -> 10.0.0.2:2224) while devices are routed to it"]);
+    expect(routingReasons(now, moved)).to.deep.equal(["console B moved (10.0.0.2:2223 -> 10.0.0.2:2224) while devices are routed to it"]);
     expect(asked(now, { sync: moved.sync })).to.deep.equal(["Console B will move (10.0.0.2:2223 → 10.0.0.2:2224) while devices are routed to it: connected OSC apps are cut off"]);
   });
 

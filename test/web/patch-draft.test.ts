@@ -9,10 +9,12 @@
 // boxes" left "Patch •" behind (only the tab's effect, unmounted by then, would clear it).
 
 import { expect } from "chai";
+import { ApiError } from "../../web/src/api/api-error.js";
 import { createDraftStore, discardAllDrafts } from "../../web/src/components/draft-store.js";
 import { resetUnsaved, unsavedEdits } from "../../web/src/components/unsaved.js";
 import {
   boxMapEdits,
+  boxSaveErrorText,
   boxSaveRefusal,
   clearSavedPatchDraft,
   discardWingDrafts,
@@ -258,6 +260,15 @@ describe("Patch tab: a refused Save boxes is always said", () => {
     expect(boxSaveRefusal({ boxMap: MAP }, true, key(BROKEN), key)).to.equal("conflict-note");
     expect(boxSaveRefusal({ boxMap: BROKEN }, true, key(BROKEN), key)).to.equal("fallback");
     expect(boxSaveRefusal({}, true, key(MAP), key)).to.equal("fallback");
+  });
+
+  it("a refused save says why, without the settings' own names", () => {
+    const errors = [{ field: "boxMap", message: "The name \"DL16\" is used by 2 boxes: give each box its own name." }, { field: "boxPresets", message: "a preset's name may not be blank." }];
+    expect(boxSaveErrorText(new ApiError("boxMap: ...; boxPresets: ...", 422, null, null, { errors }))).to.equal(
+      "The name \"DL16\" is used by 2 boxes: give each box its own name. a preset's name may not be blank.",
+    );
+    expect(boxSaveErrorText(new ApiError("Internal error", 500))).to.equal("Internal error");
+    expect(boxSaveErrorText("lost")).to.equal("lost");
   });
 
   it("end to end: a stored map the server cannot read, sent back as expected, is a 409 the note would not show", async () => {

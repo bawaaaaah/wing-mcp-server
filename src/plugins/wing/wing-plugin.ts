@@ -228,6 +228,21 @@ function presetNamesRefused(presets: unknown, stored: Readonly<Record<string, un
   });
 }
 
+/**
+ * A box map or preset that is being changed must be sound; one already saved is left alone, so an
+ * old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
+ * client that re-sends it in another order is not taken for a change).
+ */
+function boxMapProblems(next: Pick<WingConfig, "boxMap" | "boxPresets">, previous: WingConfig | null): FieldProblem[] {
+  const unchanged = (map: WingBoxMap | undefined, saved: WingBoxMap | undefined): boolean => stableStringify(map ?? {}) === stableStringify(saved ? normalizeBoxMap(saved) : {});
+  return [
+    ...(unchanged(next.boxMap, previous?.boxMap) ? [] : validateBoxMap(next.boxMap).map((message) => ({ field: "boxMap", message }))),
+    ...Object.entries(next.boxPresets ?? {}).flatMap(([name, map]) =>
+      unchanged(map, previous?.boxPresets?.[name]) ? [] : validateBoxMap(map).map((message) => ({ field: "boxPresets", message: `Preset "${name}": ${message}` })),
+    ),
+  ];
+}
+
 /** At most this many presets: one more is refused (a preset replaced, or deleted, is not one more). */
 export const MAX_BOX_PRESETS = 64;
 /**
@@ -1420,6 +1435,10 @@ export class WingPlugin implements McpPlugin {
         if (conflicts.length > 0 && problems.length === 0) {
           throw new ConfigConflictError(conflicts);
         }
+        // The box maps sent (each checked against the input schema already), as the save checks them.
+        const sentPresets = sets.flatMap(({ target }) => (target.kind === "boxPreset" && target.value !== null ? [[target.name, target.value] as const] : []));
+        const sentMap = sets.flatMap(({ target }) => (target.kind === "boxMap" && target.value !== null ? [target.value] : [])).at(-1);
+        problems.push(...boxMapProblems({ boxMap: sentMap ?? {}, boxPresets: Object.fromEntries(sentPresets) }, { ...base, boxMap: sentMap ? base.boxMap : {} }));
         const checked = withProblems(problems, () => parseConfigChange(current, fields, this.opts.httpListen ?? null));
         const sizeAfter = jsonBytes(fields);
         if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
@@ -1514,22 +1533,12 @@ export class WingPlugin implements McpPlugin {
         throw new WingValueError(routingIssue);
       }
     }
-    // A box map or preset that is being changed must be sound; one already saved is left alone, so an
-    // old map with a bad range never blocks an unrelated setting (compared with sorted keys, so a
-    // client that re-sends it in another order is not taken for a change).
-    const same = (a: unknown, b: unknown): boolean => stableStringify(a ?? {}) === stableStringify(b ?? {});
     // A preset's name follows the same rule whichever route saves it (presetNameRefusal): a preset
     // kept as it is stored passes whatever its name, so a config holding a name stored before the
     // rule is still saved as it is.
-    const problems = [
-      ...presetNamesRefused(parsed.boxPresets, previous?.boxPresets),
-      ...(same(parsed.boxMap, previous?.boxMap ? normalizeBoxMap(previous.boxMap) : undefined) ? [] : validateBoxMap(parsed.boxMap)),
-      ...Object.entries(parsed.boxPresets ?? {}).flatMap(([name, map]) =>
-        same(map, previous?.boxPresets?.[name] ? normalizeBoxMap(previous.boxPresets[name]) : undefined) ? [] : validateBoxMap(map).map((p) => `Preset "${name}": ${p}`),
-      ),
-    ];
-    if (problems.length > 0) {
-      throw new WingValueError(problems.join(" "));
+    const [problem, ...others] = [...presetNamesRefused(parsed.boxPresets, previous?.boxPresets), ...boxMapProblems(parsed, previous)];
+    if (problem) {
+      throw new WingConfigValueError([problem, ...others]);
     }
     // The routing the bridge last ran with is the server's record (show-mode gate across restarts).
     const lastActiveRouting = lastActiveRoutingFor(previous, parsed, { confirmed });

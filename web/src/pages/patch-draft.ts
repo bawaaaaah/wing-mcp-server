@@ -1,3 +1,4 @@
+import { ApiError, refusalParts } from "../api/api-error.js";
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
 import { configDraftStore } from "./config-edits.js";
 import { portRange, type BoxRow } from "./patch-rows.js";
@@ -128,6 +129,14 @@ export function boxSaveRefusal(refused: Record<string, unknown>, dirty: boolean,
 /** A preset by name, its own only: "toString" or "constructor" is no preset of an object's prototype. */
 export function ownPreset<T>(presets: Record<string, T>, name: string): T | undefined {
   return Object.hasOwn(presets, name) ? presets[name] : undefined;
+}
+
+/** Why a save of boxes or a preset failed, in words: a refusal's reasons without the settings' own names ("boxMap: ..."). */
+export function boxSaveErrorText(error: unknown): string {
+  if (error instanceof ApiError && error.problems && error.problems.length > 0) {
+    return refusalParts(error.message, error.problems).map((part) => part.message).join(" ");
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** A preset's name, at most (the server's bound). */

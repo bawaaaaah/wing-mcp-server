@@ -662,6 +662,11 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       // Too many presets, with the rest.
       const many = Array.from({ length: 64 }, (_, i) => ({ path: ["boxPresets", `P${i}`], value: PRESET }));
       expect((await refused([...many, { path: ["oscPort"], value: 70000 }])).fields).to.deep.equal(["boxPresets", "oscPort"]);
+      // Two boxes of one name, which the save itself used to refuse, after show mode's question.
+      const twice = { A: [{ range: [1, 8] as [number, number], device: "DL16" }, { range: [9, 16] as [number, number], device: "DL16" }] };
+      const boxes = await refused([{ path: ["boxMap"], value: twice }, { path: ["boxPresets", "New"], value: twice }, { path: ["oscPort"], value: 70000 }]);
+      expect(boxes.fields).to.deep.equal(["boxMap", "boxPresets", "oscPort"]);
+      expect(boxes.message).to.include('Preset "New": ').and.not.include("[object");
       // A path it does not edit is still a request it cannot read, whatever else is refused.
       expect(((await rejection(plugin.patchConfig([{ path: ["host"], value: null }, { path: ["nope"], value: 1 }]))) as ConfigPatchError).status).to.equal(400);
       // A conflict beside a value refused: the value first; alone, the conflict.

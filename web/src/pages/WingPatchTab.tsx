@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   boxMapEdits,
   boxMapChanges,
+  boxSaveErrorText,
   boxSaveRefusal,
   clearSavedPatchDraft,
   ownPreset,
@@ -642,7 +643,7 @@ export function WingPatchTab(): JSX.Element {
           setPresetNote({ text: `Saved ${boxCount(rowsNow.length, "the")} as "${name}".` });
         })
         .catch((e: unknown) =>
-          setPresetNote({ text: `Could not save "${name}": ${isConflict(e) ? "a preset of that name was saved or changed elsewhere meanwhile; check it and try again." : e instanceof Error ? e.message : String(e)}`, bad: true }),
+          setPresetNote({ text: `Could not save "${name}": ${isConflict(e) ? "a preset of that name was saved or changed elsewhere meanwhile; check it and try again." : boxSaveErrorText(e)}`, bad: true }),
         );
     })();
 
@@ -877,7 +878,7 @@ export function WingPatchTab(): JSX.Element {
             bad: true,
           });
         } else {
-          setBoxesNote({ text: e instanceof Error ? e.message : String(e), bad: true });
+          setBoxesNote({ text: boxSaveErrorText(e), bad: true });
         }
         pendingFocus.current = "boxes-note";
       });
@@ -1070,7 +1071,7 @@ export function WingPatchTab(): JSX.Element {
   return (
     <TypingContext.Provider value={setTyping}>
       <section className="card">
-        <h3>Patch sheet (PDF)</h3>
+        <h2>Patch sheet (PDF)</h2>
         <p className="card-hint patch-lead">
           Reads the live patch and the box map below, and builds an overview page, a page of the console's ports, then one page per box.
           {dirty ? " The boxes below have unsaved changes: the sheet uses the saved ones." : ""}
@@ -1115,7 +1116,7 @@ export function WingPatchTab(): JSX.Element {
 
       <section className="card" aria-labelledby="patch-boxes-title">
         <div className="mixer-processing-card__header">
-          <h3 id="patch-boxes-title">Stage boxes</h3>
+          <h2 id="patch-boxes-title">Stage boxes</h2>
           {edited ? (
             <span className="status-pill status-pill--warn" role="status">
               <span className="status-pill__dot" />
@@ -1395,9 +1396,9 @@ export function WingPatchTab(): JSX.Element {
         )}
 
         <div className="patch-presets" role="group" aria-labelledby="patch-presets-title">
-          <h4 id="patch-presets-title" className="patch-presets__title">
+          <h3 id="patch-presets-title" className="subheading patch-presets__title">
             Presets
-          </h4>
+          </h3>
           <div className="patch-presets__row">
             <select value={picked} data-focus="preset-select" onChange={(e) => setPicked(e.target.value)} aria-label="Saved presets">
               <option value="">{presetNames.length === 0 ? "No preset saved" : "Choose a preset"}</option>
@@ -1445,7 +1446,7 @@ export function WingPatchTab(): JSX.Element {
                     pendingFocus.current = "preset-select";
                   })
                   .catch((e: unknown) =>
-                    setPresetNote({ text: `Could not delete "${name}": ${isConflict(e) ? "it was changed elsewhere meanwhile; check it and try again." : e instanceof Error ? e.message : String(e)}`, bad: true }),
+                    setPresetNote({ text: `Could not delete "${name}": ${isConflict(e) ? "it was changed elsewhere meanwhile; check it and try again." : boxSaveErrorText(e)}`, bad: true }),
                   );
               })()}
             >
@@ -1491,7 +1492,7 @@ export function WingPatchTab(): JSX.Element {
       </section>
 
       <section className="card">
-        <h3>Console links</h3>
+        <h2>Console links</h2>
         <p className="card-hint patch-lead">
           The devices the console reports on its AES50 / StageConnect links (also on the Config tab). <em>Detect from console</em> above builds the box list from them. Expansion cards (WING-LIVE, Dante
           and others) are not reported: add them as a box on group CRD (WING-LIVE) or MOD.
