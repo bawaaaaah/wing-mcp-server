@@ -7,6 +7,7 @@ import {
   useSaveBridgeProfile,
   type BridgeClient,
   type BridgeConfigureRequest,
+  type BridgeSafesRequest,
   type BridgeConsole,
   type BridgeProfile,
   type BridgeSafes,
@@ -175,8 +176,8 @@ function sendSetting(confirm: AskConfirm, configure: ReturnType<typeof useConfig
 /**
  * Turning the bridge off or moving a listener's port drops the apps on it: asked first while one is
  * connected or show mode is on (disconnectQuestion), then sent as any confirmed change. Resolves
- * whether it was saved. The server does not gate these (turning the bridge off is never gated: it is
- * the way out), so the question lives here.
+ * whether it was saved. The server asks in show mode only (the bridge turned off: only with an app connected);
+ * the page asks outside it too, naming how many apps are cut off.
  */
 function sendDisconnecting(
   confirm: AskConfirm,
@@ -332,10 +333,15 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
         it on its own network, VLAN or behind a firewall.
       </p>
       <div className="mixer-fade-actions">
+        {/* aria-disabled while a change is on its way, not disabled, here and on this tab's other settings: a
+            disabled control loses the keyboard's focus to <body>. */}
         <button
           type="button"
-          disabled={configure.isPending}
+          aria-disabled={configure.isPending}
           onClick={() => {
+            if (configure.isPending) {
+              return;
+            }
             const enabled = !status.enabled;
             const send = (confirmed: boolean) => configure.mutateAsync({ enabled, ...(confirmed ? { confirm: true } : {}) });
             // Off: the connected apps are dropped, asked first (sendDisconnecting).
@@ -397,8 +403,8 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           <input
             type="checkbox"
             checked={status.protectGlobal}
-            disabled={configure.isPending}
-            onChange={(event) => void sendSetting(confirm, configure, { protectGlobal: event.target.checked })}
+            aria-disabled={configure.isPending}
+            onChange={(event) => void (configure.isPending || sendSetting(confirm, configure, { protectGlobal: event.target.checked }))}
           />
           <span>Also lock scene recall and console config while anything is safe</span>
         </label>
@@ -568,9 +574,12 @@ function TablesSection({ status }: { status: BridgeStatus }) {
           <select
             ref={selectRef}
             value={value}
-            disabled={configure.isPending}
+            aria-disabled={configure.isPending}
             aria-describedby={configure.isError ? "bridge-default-error" : choiceUnset ? "bridge-default-unset" : undefined}
             onChange={(e) => {
+              if (configure.isPending) {
+                return;
+              }
               configure.reset();
               const next = e.target.value as BridgeConsole;
               setChoice(next === current ? null : next);
@@ -728,8 +737,11 @@ function NativeAppsSection({
           <input
             type="checkbox"
             checked={status.native.enabled}
-            disabled={configure.isPending}
+            aria-disabled={configure.isPending}
             onChange={(event) => {
+              if (configure.isPending) {
+                return;
+              }
               // Turned off with tablets connected, or back on at another port than they last used, show mode
               // asks (the server's reasons, then confirm: true), as for any routing change.
               const native = event.target.checked;
@@ -742,8 +754,12 @@ function NativeAppsSection({
           <input
             type="checkbox"
             checked={status.discovery.enabled}
-            disabled={configure.isPending || !status.native.enabled}
+            disabled={!status.native.enabled}
+            aria-disabled={configure.isPending}
             onChange={(event) => {
+              if (configure.isPending) {
+                return;
+              }
               // Turned off with tablets connected, or back on after console A's discovery port moved, show mode asks too.
               const discovery = event.target.checked;
               void sendSetting(confirm, configure, { discovery });
@@ -973,6 +989,8 @@ function StripGrid({
 function SafeStripsCard({ status }: { status: BridgeStatus }) {
   const setSafes = useSetBridgeSafes();
   const confirm = useConfirm();
+  const showMode = useShowMode();
+  const send = (change: BridgeSafesRequest) => (confirmed: boolean) => setSafes.mutateAsync({ ...change, ...(confirmed ? { confirm: true } : {}) });
   // Shown at once; the server's answer then replaces it.
   const [pending, setPending] = useState<Map<string, boolean>>(new Map());
 
@@ -982,21 +1000,19 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
     const key = `${kind}:${index}`;
     const on = !isSafe(kind, index);
     setPending((prev) => new Map(prev).set(key, on));
-    setSafes.mutate(
-      { mode: on ? "add" : "remove", [kind]: [index] },
-      {
-        onSettled: () =>
-          setPending((prev) => {
-            const next = new Map(prev);
-            next.delete(key);
-            return next;
-          }),
-      },
+    // The last of the only writable strips unmarked makes everything read-only: show mode asks.
+    void confirmAndSend(confirm, { showMode: false, send: send({ mode: on ? "add" : "remove", [kind]: [index] }), reset: setSafes.reset }).finally(() =>
+      setPending((prev) => {
+        const next = new Map(prev);
+        next.delete(key);
+        return next;
+      }),
     );
   }
 
   const configure = useConfigureBridge();
   const whitelist = status.safesMode === "whitelist";
+  const nothingToClear = status.safeCount === 0 || setSafes.isPending;
   const stateText =
     status.safesState === "resolving"
       ? "Reading the safe channels' input patch, retrying until the console answers… every input is locked until then."
@@ -1009,21 +1025,29 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
       <div className="mixer-processing-card__header">
         <h3>{whitelist ? "Allowed strips" : "Safe strips"}</h3>
         <span className="card-hint">{stateText}</span>
-        <button type="button" disabled={status.safeCount === 0 || setSafes.isPending} onClick={() => void (async () => {
-            const ok = await confirm({
-              title: clearSafesTitle(status.safeCount, whitelist),
-              message: whitelist ? (
-                <p>With no strip allowed, bridged apps can change nothing until you mark strips again.</p>
-              ) : (
-                <p>Bridged apps can then change every strip, including the ones protected now.</p>
-              ),
-              confirmLabel: "Clear all",
-              danger: true,
-            });
-            if (ok) {
-              setSafes.mutate({ mode: "replace" });
+        <button
+          type="button"
+          aria-disabled={nothingToClear}
+          onClick={() => {
+            if (nothingToClear) {
+              return;
             }
-          })()}
+            void confirmAndSend(confirm, {
+              ask: {
+                title: clearSafesTitle(status.safeCount, whitelist),
+                message: whitelist ? (
+                  <p>With no strip allowed, bridged apps can change nothing until you mark strips again.</p>
+                ) : (
+                  <p>Bridged apps can then change every strip, including the ones protected now.</p>
+                ),
+                confirmLabel: "Clear all",
+                danger: true,
+              },
+              showMode,
+              send: send({ mode: "replace" }),
+              reset: setSafes.reset,
+            });
+          }}
         >
           Clear all
         </button>
@@ -1033,8 +1057,8 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
           <span>The strips marked here are</span>
           <select
             value={status.safesMode}
-            disabled={configure.isPending}
-            onChange={(e) => void sendSetting(confirm, configure, { safesMode: e.target.value as BridgeStatus["safesMode"] })}
+            aria-disabled={configure.isPending}
+            onChange={(e) => void (configure.isPending || sendSetting(confirm, configure, { safesMode: e.target.value as BridgeStatus["safesMode"] }))}
           >
             <option value="blacklist">protected (everything else writable)</option>
             <option value="whitelist">the only ones writable (everything else read-only)</option>
@@ -1045,8 +1069,8 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
             <span>On them</span>
             <select
               value={status.safesScope}
-              disabled={configure.isPending}
-              onChange={(e) => void sendSetting(confirm, configure, { safesScope: e.target.value as BridgeStatus["safesScope"] })}
+              aria-disabled={configure.isPending}
+              onChange={(e) => void (configure.isPending || sendSetting(confirm, configure, { safesScope: e.target.value as BridgeStatus["safesScope"] }))}
             >
               <option value="mix">Mix: its own bus (not its sends out), levels/pan of the sends into it</option>
               <option value="full">Everything (EQ, dynamics…)</option>
@@ -1289,7 +1313,7 @@ function DeviceProfilesCard({
         danger: true,
       },
       showMode,
-      apps,
+      ...(moves ? { apps } : {}),
       send: (confirmed) => remove.mutateAsync({ id: profile.id, ...(confirmed ? { confirm: true } : {}) }),
       reset: remove.reset,
     });
@@ -1322,7 +1346,7 @@ function DeviceProfilesCard({
       </p>
       {status.profiles.length > 0 && (
         <div className="table-scroll">
-          <table className="plugin-table">
+          <table className="plugin-table profile-list">
             <thead>
               <tr>
                 <th>Name</th>
@@ -1337,17 +1361,17 @@ function DeviceProfilesCard({
                 <tr key={profile.id}>
                   <td>{profile.name}</td>
                   {tables && (
-                    <td>
+                    <td data-label="Console">
                       <TableBadge id={profile.console} title={tableLabel(status, profile.console)} />
                     </td>
                   )}
-                  <td className="profile-match">
+                  <td className="profile-match" data-label="Recognised by">
                     {matchText(profile.match)}
                     {!profile.match.mac && !profile.match.ip && profile.match.model && (
                       <small className="profile-flag" title="Matches every device of this model, not one device"> model only</small>
                     )}
                   </td>
-                  <td>{rightsText(profile)}</td>
+                  <td data-label="Rights">{rightsText(profile)}</td>
                   <td className="profile-actions">
                     <button type="button" data-profile-edit={profile.id} aria-label={`Edit profile ${profile.name}`} onClick={() => openDraft(profile, false)}>
                       Edit
@@ -1467,7 +1491,8 @@ function ProfileEditor({
     void confirmAndSend(confirm, {
       ...(ask ? { ask } : {}),
       showMode,
-      apps,
+      // Rights alone changed, or a new profile: no app is known to change console.
+      ...(!isNew && from !== to ? { apps } : {}),
       send: (confirmed) => save.mutateAsync(confirmed ? { ...next, confirm: true } : next),
       reset: save.reset,
     }).then((saved) => {

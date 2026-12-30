@@ -148,6 +148,10 @@ export function MeterGrid({ store, min = -60, max = 6, orangeAt = -18, redAt = -
     const paint = (): void => {
       const entries = store.entries;
       fitRows(entries.size);
+      // Not laid out yet, or in a hidden tab: nothing to draw on, and copying a layer 0 px wide throws.
+      if (layer.width === 0 || canvas.width === 0) {
+        return;
+      }
       if (layerVersion !== store.layoutVersion) {
         drawLayer();
       }

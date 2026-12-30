@@ -8,7 +8,9 @@ import { expect } from "chai";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromeOrSkip, type BrowserLike, type PageLike } from "./chrome.js";
+import { WingBridge } from "../../src/plugins/wing/wing-bridge.js";
+import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
+import { bundle, chromeOrSkip, frames, type BrowserLike, type PageLike } from "./chrome.js";
 import { mountPage } from "./mount-dashboard.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
@@ -116,6 +118,56 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
       expect(got.label, `${width}: to tap`).to.be.at.least(44);
       await p.close();
     }
+  });
+
+  // UI review: a 560 px table in a 298 px frame, cut right after "Recognised by": it looked whole, and the
+  // rights, Edit and Delete were past the edge.
+  it("Bridge: a device profile's rights, Edit and Delete are on the screen of a phone or a tablet, without scrolling sideways", async () => {
+    const { WingBridgeTab } = await loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js");
+    const status = new WingBridge(new WingStateCache()).getStatus();
+    const none = status.safes;
+    const profiles = [
+      { id: "drums", name: "Drummer's tablet", match: { mac: "d2:e2:2d:b9:f4:86", ip: "192.168.20.20", model: "SM-X700" }, mode: "allow", scope: "mix", applyGlobal: false, allow: { ...none, bus: [3, 4] }, safes: none, console: "B" },
+      { id: "keys", name: "Keys", match: { model: "iPad" }, mode: "safes", scope: "mix", applyGlobal: true, allow: none, safes: { ...none, ch: [1, 2, 3] }, console: "A" },
+    ];
+    const html = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...status, enabled: true, profiles }]]);
+    for (const width of [360, 390, 820, 1180]) {
+      const p = await show(width, html);
+      const got = await p.evaluate<{ outside: string[]; hidden: number; seen: number; short: number }>(`(() => {
+        const table = document.querySelector(".profile-actions").closest("table"), frame = table.closest(".table-scroll").getBoundingClientRect();
+        const parts = [...table.querySelectorAll("tbody td, tbody button")];
+        const out = (e) => { const r = e.getBoundingClientRect(); return r.width === 0 || r.left < frame.left - 1 || r.right > Math.min(frame.right, innerWidth) + 1; };
+        const buttons = [...table.querySelectorAll("tbody button")];
+        return { outside: parts.filter(out).map((e) => e.textContent), hidden: table.closest(".table-scroll").scrollWidth - table.closest(".table-scroll").clientWidth, seen: buttons.length, short: Math.min(...buttons.map((e) => e.getBoundingClientRect().height)) };
+      })()`);
+      expect(got.outside, `${width}: past the edge`).to.deep.equal([]);
+      expect(got.hidden, `${width}: scrolled sideways`).to.be.at.most(1);
+      expect(got.seen).to.equal(4);
+      expect(got.short, `${width}: to tap`).to.be.at.least(44);
+      await p.close();
+    }
+  });
+
+  // UI review: "drawImage… width or height of 0" in the console, the tab drawn before it had a width.
+  it("Meters: drawn while the grid has no width, no error; the meters come with the width", async () => {
+    const script = await bundle({
+      contents: `import { createRoot } from "react-dom/client";
+import { MeterGrid } from "./components/MeterGrid";
+import { PaintSignal } from "./components/paint-signal";
+window.failed = [];
+window.addEventListener("error", (e) => failed.push(e.message));
+const store = { entries: new Map([["channel:1", { label: "Kick", db: -6 }]]), layoutVersion: 1, signal: new PaintSignal() };
+createRoot(document.getElementById("root")).render(<MeterGrid store={store} />);`,
+    });
+    const p = await show(390, `<div id="root" style="width: 0; overflow: hidden"></div>`);
+    await p.evaluate(script);
+    await frames(p, 6);
+    expect(await p.evaluate("[failed, document.querySelector('canvas').width]")).to.deep.equal([[], 0]);
+    await p.evaluate(`document.getElementById("root").style.width = "300px"`);
+    await frames(p, 6);
+    const drawn = `(() => { const c = document.querySelector("canvas"); return c.width > 0 && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0); })()`;
+    expect(await p.evaluate("failed")).to.deep.equal([]);
+    expect(await p.evaluate(drawn), "drawn").to.equal(true);
   });
 
   // UI review: the pill kept its sentence on one line, and the page scrolled sideways (406 px at 390).

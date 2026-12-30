@@ -18,7 +18,7 @@ interface JsonSchemaProperty {
  * A field's hints. `emptyMeans`: what an empty number field stands for, said in place of "Empty: the
  * default, N." where N is no value in the operator's terms (a port of 0 is none).
  */
-export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string; min?: number; max?: number; emptyMeans?: string }>;
+export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string; min?: number; max?: number; emptyMeans?: string; options?: Readonly<Record<string, string>> }>;
 
 interface JsonSchemaFormProps {
   schema: { properties?: Record<string, JsonSchemaProperty> } | undefined;
@@ -220,7 +220,7 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
           </option>
           {propSchema.enum.map((option) => (
             <option key={String(option)} value={String(option)}>
-              {String(option)}
+              {hint?.options?.[String(option)] ?? String(option)}
             </option>
           ))}
         </select>,

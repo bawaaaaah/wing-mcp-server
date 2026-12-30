@@ -3,14 +3,14 @@
 // discovery port moved, the API's "send it again with confirm: true" was shown as an error.
 
 import { expect } from "chai";
-import { configureBridge, WingBridge, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
+import { configureBridge, setBridgeSafes, WingBridge, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import type { WingPluginContext } from "../../src/plugins/wing/wing-plugin.js";
 import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
 import { mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
 
-const REASON = "console A moved (10.0.0.1 discovery port 2222 -> 2300: discovery turned back on at another port) while tablets find the bridge through it";
+const REASON = "console A's discovery port changed (2222 -> 2300) since discovery last ran: tablets no longer find the bridge in their list unless the console answers there, but connected ones stay connected";
 const CH1 = { ch: [1], aux: [], bus: [], main: [], mtx: [], dca: [] };
 
 describe("Bridge tab: show mode's question (mounted)", function () {
@@ -84,7 +84,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
     const CASES: { what: string; control: string; value: boolean | string; over: Partial<WingConfig>; devices: { osc: number; native: number }; change: Record<string, unknown>; asked: string | null }[] = [
       { what: "native apps off, two tablets connected", control: "Serve native apps", value: false, over: {}, devices: { osc: 0, native: 2 }, change: { native: false }, asked: "Native apps will no longer be served: 2 connected tablets will be disconnected" },
       { what: "native apps off, nobody but an OSC app", control: "Serve native apps", value: false, over: {}, devices: { osc: 1, native: 0 }, change: { native: false }, asked: null },
-      { what: "discovery off, a tablet connected", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 1 }, change: { discovery: false }, asked: "Discovery will no longer be answered: 1 connected tablet will not find the bridge in its list any more after a disconnection" },
+      { what: "discovery off, a tablet connected", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 1 }, change: { discovery: false }, asked: "The bridge will no longer appear in the apps' list: 1 connected tablet will not find it there again after a disconnection" },
       { what: "discovery off, nobody", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 0 }, change: { discovery: false }, asked: null },
       { what: "only the marked strips writable", control: SELECT, value: "whitelist", over: { bridgeSafes: CH1 }, devices: { osc: 0, native: 0 }, change: { safesMode: "whitelist" }, asked: "The marked strips will be the only ones bridged apps can change: everything else will become read-only for them" },
       { what: "back to everything writable, none marked", control: SELECT, value: "blacklist", over: { bridgeSafesMode: "whitelist" }, devices: { osc: 1, native: 1 }, change: { safesMode: "blacklist" }, asked: null },
@@ -181,6 +181,110 @@ describe("Bridge tab: show mode's question (mounted)", function () {
     expect(off.doc.body.textContent).to.include("No connected app is affected.").and.include("apps set to the old one no longer reach it").and.not.include("cut off");
   });
 
+  // The operator's decision: the last of the only writable strips unmarked leaves everything read-only.
+  for (const [what, press] of [
+    ["its chip", async (m: Mounted) => m.click(m.container.querySelectorAll("button").find((e) => e.textContent === "Ch 1") as FakeElement, 50)],
+    ["Clear all", async (m: Mounted) => {
+      await m.click(dialogButton(m, "Clear all") as FakeElement, 50);
+      await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").at(-1) as FakeElement, 50);
+    }],
+  ] as const) {
+    it(`the last only writable strip unmarked by ${what}: the server's question, sent again on a yes, the strip kept on a no`, async () => {
+      let config = WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeSafesMode: "whitelist", bridgeSafes: CH1 });
+      const server = new WingBridge(new WingStateCache()).getStatus();
+      const status = (): BridgeStatus => ({ ...server, enabled: true, safes: config.bridgeSafes, safeCount: config.bridgeSafes.ch.length, safesMode: "whitelist" });
+      const ctx = {
+        getConfig: () => config,
+        updateConfig: async (patch: (now: WingConfig) => Partial<WingConfig>) => (config = { ...config, ...patch(config) }),
+        bridge: { getStatus: status, routingGate: () => ({ connected: () => ({ osc: 0, native: 0 }) }) },
+      } as unknown as WingPluginContext;
+      const m = await mountPage(WingBridgeTab, {}, {
+        seed: [[["wing-bridge"], status()]],
+        answer: async (path, init) => {
+          if (!path.endsWith("/bridge/safes")) {
+            return path.endsWith("/bridge") ? status() : undefined;
+          }
+          const { mode, confirm: confirmed, ...change } = init.body as { mode: "add" | "remove" | "replace"; confirm?: boolean };
+          try {
+            return await setBridgeSafes(ctx, mode, change, { confirm: confirmed === true });
+          } catch (err) {
+            return { status: 403, body: { error: (err as Error).message, reasons: (err as { reasons: string[] }).reasons } };
+          }
+        },
+      });
+      mounted = m;
+      const asked = "No strip will be marked any more, and only marked strips are writable: everything will become read-only for bridged apps";
+      await press(m);
+      expect(m.doc.body.textContent).to.include(asked).and.not.include("confirm: true");
+      await m.click(dialogButton(m, "Cancel") as FakeElement, 50);
+      expect(config.bridgeSafes.ch).to.deep.equal([1]);
+      expect(m.container.querySelectorAll("button").find((e) => e.textContent === "Ch 1")?.getAttribute("aria-pressed"), "shown as it is").to.equal("true");
+      await press(m);
+      await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
+      expect(config.bridgeSafes.ch).to.deep.equal([]);
+    });
+  }
+
+  // UI review: each of these was disabled while its change was on its way, and a disabled control drops
+  // the keyboard's focus on the page.
+  it("a setting being saved keeps the keyboard's focus, and takes no other change meanwhile", async () => {
+    const server = new WingBridge(new WingStateCache()).getStatus();
+    const status: BridgeStatus = {
+      ...server, enabled: false, safesMode: "whitelist", safes: { ...server.safes, ch: [1] }, safeCount: 1,
+      native: { ...server.native, enabled: true }, discovery: { ...server.discovery, enabled: false },
+      consoles: { ...server.consoles, A: { ...server.consoles.A, configured: true, host: "10.0.0.1" }, B: { ...server.consoles.B, configured: true, host: "10.0.0.2" } },
+    };
+    const selectOf = (m: Mounted, label: string): FakeElement => m.container.querySelectorAll("select").find((e) => e.parentNode?.textContent.startsWith(label)) as FakeElement;
+    const cases: [string, (m: Mounted) => FakeElement, string | null][] = [
+      ["Turn bridge on", (m) => dialogButton(m, "Turn bridge on") as FakeElement, null],
+      ["the scene lock", (m) => checkbox(m, "Also lock scene recall and console config while anything is safe"), null],
+      ["Serve native apps", (m) => checkbox(m, "Serve native apps"), null],
+      ["Answer discovery", (m) => checkbox(m, "Answer discovery (apps list the bridge)"), null],
+      ["the strips' mode", (m) => selectOf(m, "The strips marked here are"), "blacklist"],
+      ["their scope", (m) => selectOf(m, "On them"), "full"],
+      ["Clear all", (m) => dialogButton(m, "Clear all") as FakeElement, "clear"],
+    ];
+    for (const [what, find, value] of cases) {
+      let posts = 0;
+      let answered = (): void => undefined;
+      const held = new Promise<void>((resolve) => (answered = resolve));
+      const m = await mountPage(WingBridgeTab, {}, {
+        seed: [[["wing-bridge"], status]],
+        answer: async (path, init) => {
+          if (init.method === "POST") {
+            posts++;
+            await held;
+          }
+          return path.includes("/bridge") ? status : undefined;
+        },
+      });
+      mounted = m;
+      const change = async (): Promise<void> => {
+        const control = find(m);
+        if (control.tagName === "SELECT") {
+          await m.type(control, value as string);
+        } else {
+          control.checked = !control.checked;
+          await m.click(control, 20);
+        }
+        await m.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      };
+      await m.act(() => find(m).focus());
+      await change();
+      if (value === "clear") {
+        await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").at(-1) as FakeElement, 50);
+      }
+      await m.act(() => m.doc.frame());
+      expect(posts, `${what}: on its way`).to.equal(1);
+      expect(m.doc.activeElement === find(m), `${what}: has the focus`).to.equal(true);
+      await change();
+      expect(posts, `${what}: not sent twice`).to.equal(1);
+      await m.act(() => answered());
+      await m.unmount();
+      mounted = null;
+    }
+  });
+
   // UI review: "Apply name" sent its change bare, and so did other controls of the tab: the refusal
   // was shown in the API's words and nothing was saved. Every control, whatever the server refuses.
   for (const [state, on] of [["the bridge on", true], ["the bridge off", false]] as const) {
@@ -207,14 +311,14 @@ describe("Bridge tab: show mode's question (mounted)", function () {
           seed: [[["wing-bridge"], status]],
           answer: (path, init) => {
             const body = (init.body ?? {}) as Record<string, unknown>;
-            if (path.endsWith("/bridge/safes") || body.dryRun === true || (init.method ?? "GET") === "GET") {
+            if (body.dryRun === true || (init.method ?? "GET") === "GET") {
               return path.includes("/bridge") ? status : undefined;
             }
             if (body.confirm === true) {
               return status;
             }
             refusals++;
-            for (const key of path.endsWith("/bridge") ? Object.keys(body) : [`${init.method} profile`]) {
+            for (const key of path.endsWith("/bridge") ? Object.keys(body) : path.endsWith("/bridge/safes") ? [`safes ${String(body.mode)}`] : [`${init.method} profile`]) {
               refused.add(key);
             }
             return refusal;
@@ -236,7 +340,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       const controls = (m: Mounted): FakeElement[] =>
         m.container
           .querySelectorAll("button, input, select")
-          .filter((e) => !e.className.includes("safe-chip") && !e.className.includes("link-button") && !(e.tagName === "INPUT" && e.type !== "checkbox"));
+          .filter((e) => (!e.className.includes("safe-chip") || e.textContent === "Ch 1" || e.textContent === "Ch 2") && !e.className.includes("link-button") && !(e.tagName === "INPUT" && e.type !== "checkbox"));
       const count = controls(await open()).length;
       await mounted?.unmount();
       expect(count, "controls found").to.be.greaterThan(12);
@@ -261,11 +365,14 @@ describe("Bridge tab: show mode's question (mounted)", function () {
         expect(m.doc.body.textContent, what).to.not.include("confirm: true");
         if (refusals > before) {
           expect(dialogButton(m, "Confirm and save"), `${what}: asked`).to.not.equal(undefined);
+          if (control.textContent === "Save profile") {
+            expect(m.doc.body.textContent, "its console is the same: no app moves").to.not.include("affected");
+          }
         }
         await m.unmount();
         mounted = null;
       }
-      expect([...refused]).to.include.members(["enabled", "oscPort", "protectGlobal", "native", "discovery", "nativePort", "name", "safesMode", "safesScope", "POST profile", "DELETE profile"]);
+      expect([...refused]).to.include.members(["enabled", "oscPort", "protectGlobal", "native", "discovery", "nativePort", "name", "safesMode", "safesScope", "safes add", "safes remove", "safes replace", "POST profile", "DELETE profile"]);
     }).timeout(60_000);
   }
 });

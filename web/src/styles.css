@@ -157,7 +157,7 @@ button:not(:disabled):active {
 }
 
 button:disabled,
-.bridge-port-group > button[aria-disabled="true"] {
+.bridge-tab button:not(.link-button)[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -6170,6 +6170,50 @@ html {
 
 .profile-match {
   white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  /* Phone and portrait tablet: one block per profile, its rights and buttons under its name. As a table they were cut off
+     past the edge, with nothing showing that there was more (headers stay for screen readers). */
+  .profile-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .profile-list,
+  .profile-list tbody,
+  .profile-list tr {
+    display: block;
+  }
+
+  .profile-list tr {
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .profile-list td {
+    display: block;
+    padding: 0.1rem 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .profile-list td:first-child {
+    font-weight: 600;
+  }
+
+  .profile-list td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-muted);
+  }
+
+  .profile-list .profile-actions {
+    padding-top: 0.4rem;
+  }
 }
 
 /* The count sits next to its heading, the action at the far end. */

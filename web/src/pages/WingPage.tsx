@@ -126,6 +126,18 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
     help: "Bridged apps may not recall scenes or write /cfg while at least one strip is safe.",
     shownWith: "bridgeEnabled",
   },
+  // The Bridge tab's words for the same settings.
+  bridgeSafesMode: {
+    label: "The strips marked on the Bridge tab are",
+    options: { blacklist: "protected (everything else writable)", whitelist: "the only ones writable (everything else read-only)" },
+    shownWith: "bridgeEnabled",
+  },
+  bridgeSafesScope: {
+    label: "On the only strips writable",
+    help: "What bridged apps may change on them. Not used while the marked strips are protected.",
+    options: { mix: "Mix: its own bus (not its sends out), levels/pan of the sends into it", full: "Everything (EQ, dynamics…)" },
+    shownWith: "bridgeEnabled",
+  },
   bridgeNative: {
     label: "Bridge native apps (WING-Q, Co-Pilot, WING Edit)",
     help: "Serves the console's own apps, all on one connection to the console. Live status on the Bridge tab.",
@@ -147,8 +159,9 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
     shownWith: "bridgeDiscovery",
   },
   bridgeDefaultConsole: {
-    label: "Bridge table for unknown devices",
-    help: "A: this console. B: the Sync tab's second console (its host must be set). Per device: the profiles on the Bridge tab.",
+    label: "Devices no profile matches",
+    help: "The console that serves them on the bridge. Console B is the Sync tab's second console (its host must be set). Per device: the profiles on the Bridge tab.",
+    options: { A: "Console A", B: "Console B" },
     shownWith: "bridgeEnabled",
   },
 };

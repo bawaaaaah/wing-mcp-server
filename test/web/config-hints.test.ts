@@ -3,7 +3,10 @@
 import { expect } from "chai";
 
 type JsonSchemaFieldHints = Record<string, { label?: string; help?: string } | undefined>;
-import { loadDashboard } from "./render-dashboard.js";
+import { WingBridge } from "../../src/plugins/wing/wing-bridge.js";
+import { WingConfigSchema, wingConfigJsonSchema } from "../../src/plugins/wing/wing-config.js";
+import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
+import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
 describe("Config tab hints", () => {
   it("say nothing stale about the bridge's native apps and discovery", async () => {
@@ -12,5 +15,24 @@ describe("Config tab hints", () => {
       expect(`${hint?.label ?? ""} ${hint?.help ?? ""}`, field).to.not.match(/not (available|used) yet/i);
     }
     expect(CONFIG_HINTS.bridgeNativePort?.help).to.match(/2222/);
+  });
+
+  // UI review: "Bridge safes mode: blacklist / whitelist", "scope: mix / full", "Bridge table…", where the
+  // Bridge tab says it in words.
+  it("the marked strips' settings are in the Bridge tab's words, every value of each", async () => {
+    const [{ CONFIG_HINTS }, { WingBridgeTab }, { JsonSchemaForm }] = await Promise.all([
+      loadDashboard<{ CONFIG_HINTS: JsonSchemaFieldHints }>("pages/WingPage.js"),
+      loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js"),
+      loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js"),
+    ]);
+    const config = WingConfigSchema.parse({ host: "10.0.0.1", bridgeEnabled: true });
+    const options = (html: string, value: string): string[] => [...html.matchAll(new RegExp(`<option value="${value}"[^>]*>([^<]*)</option>`, "g"))].map((m) => m[1] ?? "");
+    const form = await renderDashboard(JsonSchemaForm, { schema: wingConfigJsonSchema(), value: config, hints: CONFIG_HINTS, onSubmit: () => undefined }, []);
+    const bridge = new WingBridge(new WingStateCache()).getStatus();
+    const tab = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...bridge, enabled: true, safesMode: "whitelist" }]]);
+    for (const value of ["blacklist", "whitelist", "mix", "full"]) {
+      expect(options(form, value), value).to.have.length(1).and.deep.equal(options(tab, value));
+    }
+    expect(form).to.include("Devices no profile matches").and.not.match(/>(?:blacklist|whitelist|mix|full)<|Bridge table|Bridge safes/);
   });
 });
