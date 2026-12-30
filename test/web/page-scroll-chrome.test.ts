@@ -186,15 +186,67 @@ describe("the Wing page keeps its place on an edit and on a save, in Chrome", fu
     }
   }
 
-  it("a tab picked is still brought into view, from the bottom of a page too", async () => {
-    const p = await open("config", 360, 780);
-    await p.waitForFunction(`document.querySelector(".json-schema-form") !== null`);
+  /** The selected tab, and the inside of its strip (within its border), on screen. */
+  const selected = (p: AnyPage) =>
+    p.evaluate<{ id: string; top: number; bottom: number; left: number; right: number; from: number; to: number; hidden: number }>(`(() => {
+      const tab = document.querySelector("[id^=wing-tab-][aria-selected=true]");
+      const strip = tab.parentElement;
+      const r = tab.getBoundingClientRect();
+      const from = strip.getBoundingClientRect().left + strip.clientLeft;
+      return { id: tab.id, top: r.top, bottom: r.bottom, left: r.left, right: r.right, from, to: from + strip.clientWidth, hidden: strip.scrollWidth - strip.clientWidth };
+    })()`);
+  /** A tab's focus ring: 2px, 2px away from it. */
+  const RING = 4;
+
+  // Onto a page that scrolls too: one that does not brings the tabs back on screen by itself.
+  it("a tab picked from the bottom of a page is brought back on screen", async () => {
+    const p = await open("sync", 360, 780);
+    await p.waitForFunction(`document.querySelector(".sync-fieldset") !== null`);
     await p.evaluate("scrollTo(0, document.body.scrollHeight)");
-    await p.evaluate(`document.querySelector("#wing-tab-sync").click()`);
     await frames(p, 4);
-    const r = await p.evaluate<{ top: number; left: number; right: number }>(`(() => { const r = document.querySelector("#wing-tab-sync").getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right }; })()`);
-    expect(r.top).to.be.at.least(0);
-    expect(r.left).to.be.at.least(0);
-    expect(r.right).to.be.at.most(360);
+    expect((await selected(p)).bottom, "the tabs scrolled out").to.be.lessThan(0);
+    await p.evaluate(`document.querySelector("#wing-tab-config").click()`);
+    await frames(p, 4);
+    expect(await p.evaluate<number>("document.body.scrollHeight - innerHeight"), "a page that scrolls too").to.be.greaterThan(500);
+    const tab = await selected(p);
+    expect(tab.id).to.equal("wing-tab-config");
+    expect(tab.top).to.be.at.least(0);
+    expect(tab.bottom).to.be.at.most(780);
+  });
+
+  it("a tab picked that the strip hides is scrolled into it, its focus ring whole", async () => {
+    const p = await open("mixer", 360, 780);
+    const ids = await p.evaluate<string[]>(`[...document.querySelectorAll("[id^=wing-tab-]")].map((t) => t.id)`);
+    for (const id of [...ids, ...ids.toReversed()]) {
+      await p.evaluate(`document.getElementById("${id}").click()`);
+      await frames(p, 4);
+      const tab = await selected(p);
+      expect(tab.id).to.equal(id);
+      expect(tab.hidden, "the strip scrolls").to.be.greaterThan(20);
+      expect(tab.left - RING, id).to.be.at.least(tab.from - 0.5);
+      expect(tab.right + RING, id).to.be.at.most(tab.to + 0.5);
+    }
+  });
+
+  it("the selected tab's label growing past the strip's edge (\"Sync\" -> \"Sync •\") scrolls the strip, not the page", async () => {
+    const p = await open("sync", 360, 780);
+    const edit = "[...document.querySelectorAll('.sync-fieldset > .sync-chips > .sync-chip')].at(-1)";
+    await p.waitForFunction(`!!(${edit})`);
+    await p.evaluate(`void (window.edited = ${edit}).scrollIntoView({ block: "center" })`);
+    // The strip as it is with the tab at its very edge.
+    await p.evaluate(`void (() => {
+      const tab = document.getElementById("wing-tab-sync"), strip = tab.parentElement;
+      strip.scrollLeft += tab.getBoundingClientRect().right + ${RING} - (strip.getBoundingClientRect().left + strip.clientLeft + strip.clientWidth);
+    })()`);
+    await frames(p, 4);
+    const at = await scrollY(p);
+    const before = await selected(p);
+    expect(before.right + RING, "at the edge").to.be.closeTo(before.to, 1);
+    await press(p, "window.edited");
+    expect(await marked(p)).to.equal(true);
+    const after = await selected(p);
+    expect(after.right - after.left, "a longer label").to.be.greaterThan(before.right - before.left + 3);
+    expect(after.right + RING).to.be.at.most(after.to + 0.5);
+    expect(await scrollY(p)).to.equal(at);
   });
 });

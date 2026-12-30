@@ -1,5 +1,8 @@
 import { useEffect, useRef, type JSX, type KeyboardEvent } from "react";
 
+/** How far a tab's focus ring reaches around it (:focus-visible in styles.css: 2px, 2px away). */
+const RING_PX = 4;
+
 interface TabListProps<T extends string> {
   /** [id, text shown, accessible name when it differs from the text (a mark such as "Sync •")]. */
   tabs: readonly (readonly [T, string, string?])[];
@@ -36,7 +39,8 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
     }
   }, [activeIndex]);
   // Again when its label grows ("Sync" -> "Sync •" once it holds a draft): it would end past the edge.
-  // The strip alone, sideways: the operator is editing further down, and the page must not move.
+  // The strip alone, sideways: the operator is editing further down, and the page must not move. Inside
+  // its border, with room for the tab's focus ring, which the strip cuts off too.
   useEffect(() => {
     const active = buttons.current[activeIndex];
     const strip = active?.parentElement;
@@ -44,11 +48,12 @@ export function TabList<T extends string>({ tabs, value, onChange, className = "
       return;
     }
     const tab = active.getBoundingClientRect();
-    const seen = strip.getBoundingClientRect();
-    if (tab.right > seen.right) {
-      strip.scrollLeft += tab.right - seen.right;
-    } else if (tab.left < seen.left) {
-      strip.scrollLeft -= seen.left - tab.left;
+    const left = strip.getBoundingClientRect().left + strip.clientLeft + RING_PX;
+    const right = left + strip.clientWidth - 2 * RING_PX;
+    if (tab.right > right) {
+      strip.scrollLeft += tab.right - right;
+    } else if (tab.left < left) {
+      strip.scrollLeft -= left - tab.left;
     }
   }, [activeIndex, activeText]);
 
