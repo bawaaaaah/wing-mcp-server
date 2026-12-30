@@ -350,7 +350,7 @@ describe("WingOscClient (against a real WingMockServer over loopback UDP)", () =
           const { socket } = (unreachable as unknown as { udpPort: { socket: Sender } }).udpPort;
           const send = socket.send.bind(socket);
           socket.send = (...args) => void setImmediate(() => (args.at(-1) as (err: Error) => void)(reason));
-          const rejection = (): Promise<unknown> => unreachable.get("/ch/1/fdr").then(() => null, (err: unknown) => err);
+          const rejection = (): Promise<unknown> => unreachable.get("/ch/1/fdr").then(() => null, (rejected: unknown) => rejected);
           const err = await rejection();
           expect(err, reason.message).to.be.instanceOf(WingTimeoutError);
           expect((err as Error).message).to.equal(`The console could not be reached: ${reason.message}`);

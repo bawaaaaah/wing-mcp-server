@@ -151,7 +151,7 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     await page.evaluate(`void window.addEventListener("touchmove", (e) => e.stopImmediatePropagation(), { capture: true })`);
     await touch("touchStart", [await middle("name-6")]);
     await wait(700);
-    await page.evaluate(`window.scrollTo(0, 60)`);
+    await page.evaluate("window.scrollTo(0, 60)");
     await frames(page, 3);
     expect(await menu(), "that finger's").to.equal("Ch 6 actions");
     await page.evaluate(`(() => {
@@ -161,7 +161,7 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     expect(said).to.deep.equal([]);
     await touch("touchEnd", []);
     await page.evaluate(`void window.dispatchEvent(new WheelEvent("wheel"))`);
-    await page.evaluate(`window.scrollTo(0, 120)`);
+    await page.evaluate("window.scrollTo(0, 120)");
     await frames(page, 3);
     expect(await menu(), "the next one's").to.equal(null);
   });

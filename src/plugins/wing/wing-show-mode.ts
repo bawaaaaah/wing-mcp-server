@@ -415,12 +415,12 @@ export function bridgeRoutingChangesNeedingConfirm(
   }
   const routedToA = viewRoutesToA(before) && viewRoutesToA(after);
   if (before.host && before.host !== after.host) {
-    const moved = `console A moved (${before.host} -> ${after.host || "none"})`;
+    const aMoved = `console A moved (${before.host} -> ${after.host || "none"})`;
     if (routedToA) {
-      reasons.push({ kind: "console-a", text: `${moved} while devices are routed to it` });
+      reasons.push({ kind: "console-a", text: `${aMoved} while devices are routed to it` });
     } else if (before.discoveryPort !== undefined && after.discoveryPort !== undefined) {
       // Every device on console B: the bridge still answers discovery as console A, now another one.
-      reasons.push({ kind: "discovery-host", text: `${moved} while tablets find the bridge through it` });
+      reasons.push({ kind: "discovery-host", text: `${aMoved} while tablets find the bridge through it` });
     }
   } else if (before.host) {
     const host = before.host;
