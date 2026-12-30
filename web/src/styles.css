@@ -895,6 +895,8 @@ textarea:focus-visible {
   width: auto;
   flex-wrap: wrap;
   border: none;
+  /* No frame, so no rounding: it would cut the corner of a button at the edge (Refresh, wrapped). */
+  border-radius: 0;
   background: none;
   padding: 0;
   gap: 0.35rem;
@@ -5671,16 +5673,20 @@ html {
   padding: 0.3rem 0.5rem;
   text-align: left;
   border-top: 1px solid var(--border-color);
-  overflow-wrap: anywhere;
+  /* Not "anywhere": the columns would shrink to a letter and cut "900" in two. */
+  overflow-wrap: break-word;
 }
 
+/* A setting's name, in words: it wraps, so that the values keep their room. */
 .sync-diff__table th[scope="row"] {
-  min-width: 6.5rem;
-  font-family: var(--mono);
-  font-weight: 400;
-  /* A key is one word: it never breaks mid-word, the values beside it wrap instead. */
+  min-width: 0;
+  font: inherit;
+  white-space: normal;
+}
+
+/* A number and its unit ("-42.0 dB") stay on one line. */
+.sync-diff__table .sync-diff__number {
   white-space: nowrap;
-  overflow-wrap: normal;
 }
 
 /* Phones only: a 712px tablet (Galaxy Tab S4 portrait) keeps the tablet layout. */

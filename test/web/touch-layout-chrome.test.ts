@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WingBridge } from "../../src/plugins/wing/wing-bridge.js";
 import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
-import { bundle, chromeOrSkip, frames, type BrowserLike, type PageLike } from "./chrome.js";
+import { bundle, chromeOrSkip, frames, servePage, type BrowserLike, type PageLike } from "./chrome.js";
 import { mountPage } from "./mount-dashboard.js";
 import { loadDashboard, renderDashboard } from "./render-dashboard.js";
 
@@ -294,6 +294,54 @@ createRoot(document.getElementById("root")).render(<MeterGrid store={store} />);
         await p.close();
       }
     }
+  });
+
+  // UI review: the frame a sub-tab bar does not draw still rounded what it holds.
+  it("the mixer's toolbar wrapped: the corner of Refresh is whole", async () => {
+    const tabs = ["Channels", "Aux", "Bus / Main / Matrix", "DCA", "Mute Groups", "Routing", "EQ / Gate / Dyn", "FX", "Fade", "I/O", "Monitor / Solo"];
+    const p = await show(
+      820,
+      `<section class="card"><div class="tabs tabs--sub"><div class="tabs__list">${tabs.map((t) => `<button class="tabs__button">${t}</button>`).join("")}</div><div class="tabs__actions"><button class="mixer-refresh" id="refresh">Refresh</button></div></div></section>`,
+    );
+    // Within the button's own 6 px corner, outside the 8 px one its bar had: 2.05 px from both edges.
+    const got = await p.evaluate<{ wrapped: boolean; hit: string }>(`(() => {
+      const r = document.getElementById("refresh").getBoundingClientRect(), first = document.querySelector(".tabs__button").getBoundingClientRect();
+      return { wrapped: r.top > first.bottom, hit: document.elementFromPoint(r.right - 2.05, r.bottom - 2.05).id };
+    })()`);
+    expect(got).to.deep.equal({ wrapped: true, hit: "refresh" });
+  });
+
+  // UI review: on a 390 px phone the settings' names, on one line in the console's font, left "900" and "-42" a letter's room.
+  it("Sync now's preview on a phone: no number and no word cut in two, nothing past the edge", async () => {
+    const values = [
+      ["fdr", -42, -5.5], ["dyn.rel", 900, 1250], ["send.MX2.lvl", "-oo", -42], ["dynsc.src", "SELF", "CH.5"], ["in.set.srcauto", 1, 0], ["in.conn.altgrp", "OFF", "CRD"],
+      ["name", "Lead vocal", "Backing vocals"], ["flt.hcf", 12000, 900],
+    ].map(([key, current, next]) => ({ key, current, next }));
+    const report = { ok: true, dryRun: true, totalChanged: values.length, strips: [{ kind: "ch", a: 1, b: 1, edge: "A->B", scopes: [], status: "DRY RUN", changed: values }] };
+    const script = await bundle({
+      contents: `
+        import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+        import { createRoot } from "react-dom/client";
+        import { SyncPreviewDialog } from "./pages/SyncPreviewDialog.js";
+        const request = {};
+        window.fetch = async (url) => new Response(JSON.stringify(String(url).endsWith("/sync/now") ? ${JSON.stringify(report)} : {}), { headers: { "Content-Type": "application/json" } });
+        createRoot(document.querySelector("main")).render(<QueryClientProvider client={new QueryClient()}><SyncPreviewDialog request={request} onClose={() => undefined} /></QueryClientProvider>);`,
+    });
+    page = await servePage(browser as BrowserLike, `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><main></main><script>${script}</script></body></html>`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(`document.querySelectorAll(".sync-diff__table tbody tr").length === ${values.length}`);
+    const got = await page.evaluate<{ cut: string[]; numbers: number; numbersCut: string[]; outside: number }>(`(() => {
+      const lines = (node, from, to) => { const r = document.createRange(); r.setStart(node, from); r.setEnd(node, to); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
+      const cells = [...document.querySelectorAll(".sync-diff__table tbody th, .sync-diff__table tbody td")];
+      const cut = cells.flatMap((c) => [...c.firstChild.data.matchAll(/[^\\s-]+/g)].filter((w) => lines(c.firstChild, w.index, w.index + w[0].length) > 1).map((w) => w[0]));
+      const numbers = cells.filter((c) => c.tagName === "TD" && /\\d|∞/.test(c.textContent) && !c.textContent.startsWith("CH"));
+      const frame = document.querySelector(".sync-dialog__report");
+      return { cut, numbers: numbers.length, numbersCut: numbers.filter((c) => lines(c.firstChild, 0, c.firstChild.length) > 1).map((c) => c.textContent), outside: frame.scrollWidth - frame.clientWidth };
+    })()`);
+    expect(got.cut, "words cut").to.deep.equal([]);
+    expect(got.numbers).to.be.at.least(8);
+    expect(got.numbersCut, "numbers on two lines").to.deep.equal([]);
+    expect(got.outside, "past the edge").to.be.at.most(1);
   });
 
   it("a card's title is an h2 as large as when it was an h3, a heading under it an h3 as large as an h4", async () => {

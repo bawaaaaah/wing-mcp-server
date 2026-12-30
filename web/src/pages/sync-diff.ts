@@ -33,6 +33,33 @@ const BLOCK_LABELS: Readonly<Record<string, string>> = {
   "in.conn": "Source",
 };
 
+/** Settings whose key says nothing on its own, or something else in another block (`lc` is an effect's low cut too). */
+const BLOCK_SETTING_LABELS: Readonly<Record<string, string>> = {
+  "flt.lc": "Low cut on",
+  "flt.lcf": "Low cut freq",
+  "flt.lcs": "Low cut slope",
+  "flt.hc": "High cut on",
+  "flt.hcf": "High cut freq",
+  "flt.hcs": "High cut slope",
+  "flt.tf": "Filter model on",
+  "flt.tilt": "Filter tilt",
+  "in.set.srcauto": "Input automatic source switch",
+  "in.set.altsrc": "Input on the alternate source",
+  "in.set.inv": "Input polarity invert",
+  "in.set.bal": "Input balance",
+  "in.set.dlymode": "Input delay unit",
+  "in.set.dly": "Input delay",
+  "in.set.dlyon": "Input delay on",
+  "in.conn.grp": "Source group",
+  "in.conn.in": "Source number",
+  "in.conn.altgrp": "Alternate source group",
+  "in.conn.altin": "Alternate source number",
+  "preins.ins": "Pre-insert effect",
+  "postins.ins": "Post-insert effect",
+  "postins.mode": "Post-insert mode",
+  "postins.w": "Post-insert wet/dry mix",
+};
+
 const lowerFirst = (text: string): string => (/^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text);
 
 /** A changed setting's name: "fdr" is "Fader", "send.MX1.lvl" "Send to matrix 1: level", "eq.2g" "EQ band 2 gain". */
@@ -42,6 +69,10 @@ export function diffKeyLabel(key: string): string {
     const [, to = "", matrix, index = "", field = ""] = send;
     return `${to.toLowerCase() === "main" ? "Main" : matrix ? "Send to matrix" : "Send"} ${index}: ${SEND_LABELS[field] ?? field}`;
   }
+  const own = BLOCK_SETTING_LABELS[key];
+  if (own !== undefined) {
+    return own;
+  }
   const block = Object.keys(BLOCK_LABELS).find((name) => key.startsWith(`${name}.`));
   if (block) {
     return `${BLOCK_LABELS[block]} ${lowerFirst(paramLabel(key.slice(block.length + 1)))}`;
@@ -50,7 +81,7 @@ export function diffKeyLabel(key: string): string {
 }
 
 /** Keys (their last part) that are a switch, 0 or 1. */
-const SWITCHES: ReadonlySet<string> = new Set(["on", "mute", "led", "clink", "pre", "pon", "srcauto"]);
+const SWITCHES: ReadonlySet<string> = new Set(["on", "mute", "led", "clink", "pre", "pon", "srcauto", "lc", "hc", "tf", "altsrc", "inv", "dlyon"]);
 
 /** A changed setting's value: a level in dB with -∞, a switch On or Off, a pan L or R, a colour by name. */
 export function diffValueText(key: string, value: number | string | null): string {

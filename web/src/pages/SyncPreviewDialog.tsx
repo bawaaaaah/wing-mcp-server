@@ -246,6 +246,24 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   );
 }
 
+/** The statuses of a strip that did not fail (WingSyncStripReport.status): any other is a failure, the console's own refusal included. */
+const NOT_FAILED: ReadonlySet<string> = new Set(["OK", "DRY RUN", "SKIPPED"]);
+
+/** What a strip's line says it came to: in the report of a run (`applied`) or of a preview. */
+function stripOutcome(strip: WingSyncStripReport, applied: boolean): string {
+  const count = strip.changed.length;
+  if (!NOT_FAILED.has(strip.status)) {
+    return !applied ? "error" : count === 0 ? "not written" : `${count} written, the rest not`;
+  }
+  if (strip.status === "SKIPPED") {
+    return "skipped";
+  }
+  return count === 0 ? "identical" : applied ? `${count} written` : differPhrase(count);
+}
+
+/** A value that is a number (a level's bottom, "-oo", or none, included): kept on one line. */
+const isNumber = (value: number | string | null): boolean => typeof value !== "string" || value === "-oo";
+
 function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; applied: boolean; summaryRef: React.Ref<HTMLParagraphElement> }): JSX.Element {
   if (report.strips.length === 0) {
     return <p>{NO_STRIP_TO_SYNC}</p>;
@@ -262,20 +280,25 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
         {report.strips.map((strip) => {
           // The edge's destination is the console that changes: "A->B" rewrites B.
           const target = strip.edge ? strip.edge.split("->")[1] : null;
+          const failed = !NOT_FAILED.has(strip.status);
           return (
           <li key={`${strip.kind}:${strip.a}`}>
-            <details open={strip.changed.length > 0 && report.strips.length <= 6}>
+            <details open={failed || (strip.changed.length > 0 && report.strips.length <= 6)}>
               <summary>
                 <span className="sync-diff__name">
                   {stripLabel(strip.kind, strip.a)}
                   {strip.b !== strip.a ? ` → ${strip.b}` : ""}
                 </span>
                 <span className="sync-diff__edge">{strip.edge ? humaniseSyncText(strip.edge) : "—"}</span>
-                <span className={strip.error || strip.status === "ERROR" ? "sync-diff__count error" : "sync-diff__count"}>
-                  {strip.error ? "error" : strip.changed.length === 0 ? "identical" : applied ? `${strip.changed.length} written` : differPhrase(strip.changed.length)}
+                <span className={failed ? "sync-diff__count error" : "sync-diff__count"}>
+                  {stripOutcome(strip, applied)}
                 </span>
               </summary>
-              {strip.error && <p className="error">{friendlyError(strip.error, strip.failure).text}</p>}
+              {strip.error ? (
+                <p className={failed ? "error" : "card-hint"}>{friendlyError(strip.error, strip.failure).text}</p>
+              ) : (
+                failed && <p className="error">The console refused it: {strip.status}</p>
+              )}
               {strip.changed.length > 0 && (
                 <table className="sync-diff__table">
                   <thead>
@@ -291,8 +314,8 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
                         <th scope="row" title={diff.key}>
                           {diffKeyLabel(diff.key)}
                         </th>
-                        <td>{diffValueText(diff.key, diff.current)}</td>
-                        <td>{diffValueText(diff.key, diff.next)}</td>
+                        <td className={isNumber(diff.current) ? "sync-diff__number" : undefined}>{diffValueText(diff.key, diff.current)}</td>
+                        <td className={isNumber(diff.next) ? "sync-diff__number" : undefined}>{diffValueText(diff.key, diff.next)}</td>
                       </tr>
                     ))}
                   </tbody>
