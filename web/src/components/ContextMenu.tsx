@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { swallowPress } from "./outside-press.js";
 
 export interface MenuAction {
   kind?: "action";
@@ -33,7 +34,8 @@ const EDGE_PX = 8;
 /**
  * A menu at a point of the viewport, as a right-click or the keyboard's menu key opens it: the
  * first item takes focus, ↑/↓ (Home/End) move between items, ←/→ along a swatch row, Enter picks,
- * Escape or a click elsewhere closes it and gives focus back to where it was.
+ * Escape or a press elsewhere closes it and gives focus back to where it was; that press does nothing
+ * else (swallowPress).
  */
 export function ContextMenu({
   at,
@@ -84,9 +86,15 @@ export function ContextMenu({
 
     const close = () => onCloseRef.current();
     const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) {
-        close();
+      if (menuRef.current?.contains(event.target as Node)) {
+        return;
       }
+      // It only closes the menu: what is under it (a fader, a Mute) is not touched. A right-click goes on
+      // to where it lands: the menu it asks for there opens in place of this one.
+      if (event.button === 0 && !event.ctrlKey) {
+        swallowPress(event);
+      }
+      close();
     };
     // The page moving under it would leave the menu pointing at the wrong row.
     let opening = heldRef.current;
@@ -100,7 +108,8 @@ export function ContextMenu({
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("touchstart", nextGesture, { capture: true, passive: true });
+    // Not passive: a touch outside is kept from the page (swallowPress), which takes a listener there before it begins.
+    window.addEventListener("touchstart", nextGesture, { capture: true, passive: false });
     window.addEventListener("wheel", nextGesture, { capture: true, passive: true });
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
