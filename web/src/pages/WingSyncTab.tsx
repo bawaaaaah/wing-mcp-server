@@ -32,6 +32,7 @@ import {
   addStrip,
   applyDirection,
   compareHeadline,
+  NO_STRIP_TO_SYNC,
   configIssueText,
   pausedKeysParts,
   repeatedSuffix,
@@ -663,13 +664,14 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
 
   const canAct = reason === "";
   const compareDiffers = compareStrips !== null && (compareTotals(compareStrips).outOfSync > 0 || compareStrips.some((s) => s.error));
+  const compareNothing = compareStrips !== null && !compareStrips.some((s) => s.outOfSync !== undefined || s.error);
   const turningOffFailed = live.isError && live.variables?.config.enabled === false;
   // No call to action while the switch is busy, or after an OFF that failed: the one thing to do is the OFF.
   const quiet = liveBusy || turningOffFailed;
   const emphasiseCompare = needsResync && canAct && comparedAt === null && !quiet;
   const emphasiseSync = canAct && !quiet && !emphasiseCompare && !(compareStrips !== null && !compareDiffers);
   const afterOutage = status.peer.error !== null || peerState === "error";
-  const resyncHint = resyncHintText({ compared: compareStrips !== null, differs: compareDiffers, afterOutage, reason: status.resyncReason, actionable: canAct });
+  const resyncHint = resyncHintText({ compared: compareStrips !== null, noStrip: compareNothing, differs: compareDiffers, afterOutage, reason: status.resyncReason, actionable: canAct });
   const issue = configIssueText(status.configIssue);
 
   // A refusal naming Console B's fields: by label, and under each field (as the Config tab does).
@@ -1702,12 +1704,20 @@ function CompareSummary({ strips, at }: { strips: readonly WingSyncStripStatus[]
     ...differing.map((s) => ({ key: `d:${stripKey(s.kind, s.a)}`, failed: false, s })),
   ];
   const shown = showAll ? rows : rows.slice(0, COMPARE_LIST_CAP);
+  if (totals.compared === 0 && failed.length === 0) {
+    return (
+      <div className="sync-compare" role="group" aria-label="Compare result">
+        <p>
+          <strong>Nothing to compare.</strong> {NO_STRIP_TO_SYNC}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="sync-compare" role="group" aria-label="Compare result">
       <p>
         <strong>Compared {formatClock(at)}</strong>: {totals.compared} strip{totals.compared === 1 ? "" : "s"},{" "}
-        {totals.outOfSync === 0 ? "everything is in sync" : differPhrase(totals.outOfSync, "value")}
-        {` (${totals.inSync} match)`}
+        {totals.compared === 0 ? "nothing compared" : `${totals.outOfSync === 0 ? "everything is in sync" : differPhrase(totals.outOfSync, "value")} (${totals.inSync} match)`}
         {failed.length > 0 ? `, ${failed.length} could not be read` : ""}. Row badges are valid for about a minute.
       </p>
       {listed > 0 && (

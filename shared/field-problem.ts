@@ -4,6 +4,25 @@ export interface FieldProblem {
   readonly message: string;
 }
 
+/** The host settings a refusal may be judged with as saved, and what the refusal calls each (judgedAsSavedNote). */
+export const JUDGED_HOSTS = { host: "the console's host", "sync.peerHost": "the second console's host" } as const;
+
+/** Said after a refusal that rests on a host as saved, the new one being refused itself. */
+export function judgedAsSavedNote(setting: keyof typeof JUDGED_HOSTS, value: string): string {
+  return ` (Judged with ${JUDGED_HOSTS[setting]} as currently saved, "${value}": the new one is refused.)`;
+}
+
+/** `message` without the notes (judgedAsSavedNote) about a host that is `refused` no more: corrected since. */
+export function withoutStaleHostNotes(message: string, refused: (setting: string) => boolean): string {
+  let said = message;
+  for (const [setting, label] of Object.entries(JUDGED_HOSTS)) {
+    if (!refused(setting)) {
+      said = said.replace(new RegExp(` \\(Judged with ${label} as currently saved, "[^"]*": the new one is refused\\.\\)`), "");
+    }
+  }
+  return said;
+}
+
 /** `body[key]` of an error body, undefined when the body is no object. */
 export function bodyField(body: unknown, key: string): unknown {
   return typeof body === "object" && body !== null ? (body as Record<string, unknown>)[key] : undefined;

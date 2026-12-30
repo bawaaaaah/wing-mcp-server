@@ -23,12 +23,17 @@ export interface PeerLinkBridge<C> {
   attachPeerClient(client: C | null): void;
 }
 
+/** From one unanswered read to the next while console B has yet to answer sync (askUntilAnswered). */
+const FIRST_ANSWER_RETRY_MS = 1000;
+
 export interface PeerConsoleLinkOptions<C> {
   sync: PeerLinkSync<C>;
   bridge: PeerLinkBridge<C>;
   /** The cheap read that keeps B's last-activity time meaningful while its subscription is idle. */
   heartbeatPath: string;
   heartbeatIntervalMs: number;
+  /** See askUntilAnswered (1 s). */
+  firstAnswerRetryMs?: number;
 }
 
 /**
@@ -46,6 +51,8 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
   private heartbeat: NodeJS.Timeout | null = null;
   /** The link's timers (the heartbeat), all cleared with the client (disconnect). */
   private readonly timers = new TimerSet();
+  /** The second of askUntilAnswered's reads, while it waits. */
+  private firstAnswerRetry: NodeJS.Timeout | null = null;
   /** Whether the sync engine is attached to `client` (sync on), not only the bridge. */
   private syncAttached = false;
   /** Why `client` failed to connect, null when it did. */
@@ -136,10 +143,24 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
       this.options.sync.setPeerState("error", this.connectError.message, this.connectError.failure);
     }
     this.options.sync.attach("B", peer, { subscribe: true });
+    this.askUntilAnswered(peer);
+  }
+
+  /**
+   * Asks console B at once when sync starts to watch it, and again shortly after a miss: the regular
+   * heartbeat alone took two intervals (some 14 s of "Connecting…") to find a wrong address silent, and one
+   * to find B there. The heartbeat then goes on as usual.
+   */
+  private askUntilAnswered(peer: C): void {
+    this.readHeartbeat(peer, () => {
+      this.firstAnswerRetry = this.timers.timeout(() => this.readHeartbeat(peer), this.options.firstAnswerRetryMs ?? FIRST_ANSWER_RETRY_MS);
+    });
   }
 
   /** Sync turned off while the bridge still uses console B: the client (and its heartbeat) stays, sync lets go of it. */
   detachSync(): void {
+    this.timers.clear(this.firstAnswerRetry);
+    this.firstAnswerRetry = null;
     this.options.sync.attach("B", null);
     this.syncAttached = false;
     this.options.sync.setPeerState("disabled");
@@ -154,23 +175,27 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
    * peer sync no longer watches, and must not count for the next one.
    */
   private startHeartbeat(peer: C): void {
+    this.heartbeat = this.timers.interval(() => this.readHeartbeat(peer), this.options.heartbeatIntervalMs);
+  }
+
+  /** One heartbeat of `peer` (see startHeartbeat); `missed`: called when sync counted it as a miss. */
+  private readHeartbeat(peer: C, missed?: () => void): void {
     const forSync = (): boolean => this.current === peer && this.syncAttached;
-    this.heartbeat = this.timers.interval(() => {
-      peer.get(this.options.heartbeatPath).then(
-        () => {
-          if (forSync()) {
-            this.options.sync.noteHeartbeat("B", true);
-          }
-        },
-        // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
-        // requests (one per strip at most), so a full one means B is not keeping up.
-        (err: unknown) => {
-          if (forSync()) {
-            this.options.sync.noteHeartbeat("B", false, errorMessage(err), consoleFailureOf(err));
-          }
-        },
-      );
-    }, this.options.heartbeatIntervalMs);
+    peer.get(this.options.heartbeatPath).then(
+      () => {
+        if (forSync()) {
+          this.options.sync.noteHeartbeat("B", true);
+        }
+      },
+      // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
+      // requests (one per strip at most), so a full one means B is not keeping up.
+      (err: unknown) => {
+        if (forSync()) {
+          this.options.sync.noteHeartbeat("B", false, errorMessage(err), consoleFailureOf(err));
+          missed?.();
+        }
+      },
+    );
   }
 
   /** Closes the client: sync and the bridge let go of it first, and its heartbeat stops. */

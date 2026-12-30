@@ -240,6 +240,16 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     expect(scrolled).to.deep.equal([{ block: "center" }]);
   });
 
+  // UI review: the host corrected, the other refusal still said "the new one is refused".
+  it("the note about the saved host goes once the host is corrected, and comes back with the value refused", async () => {
+    const p = await refused('host: not a host name; meterUdpPort: UDP port 8998 is taken. (Judged with the console\'s host as currently saved, "127.0.0.1": the new one is refused.)');
+    expect(p.container.textContent).to.include("currently saved");
+    await p.type(input(p, "host"), "console.local");
+    expect(p.container.textContent).to.include("UDP port 8998 is taken.").and.not.include("currently saved");
+    await p.type(input(p, "host"), "bad host");
+    expect(p.container.textContent).to.include("currently saved");
+  });
+
   // An error that names no setting of the form stayed whatever was edited.
   it("an error naming no setting goes at the next edit; the settings' own stay", async () => {
     const p = await refused("the config file is not writable; host: not a host name");

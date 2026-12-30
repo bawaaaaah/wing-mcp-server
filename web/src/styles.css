@@ -2900,6 +2900,12 @@ label.json-schema-form__field--checkbox {
   flex-wrap: wrap;
 }
 
+/* Beside the icon's name on a phone it shrank to its arrow: the name goes under it instead. */
+.param-field--wrap > select {
+  flex-basis: 9rem;
+  min-width: 9rem;
+}
+
 /* --- Fourth pass: EQ bands, live dynamics ---------------------------------------------------- */
 
 /* A small two-or-three-way switch inside a card header. */
@@ -3513,6 +3519,11 @@ label.json-schema-form__field--checkbox {
   gap: 0.75rem;
 }
 
+.console-banner__actions button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .console-banner__actions button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: progress;
@@ -3520,6 +3531,24 @@ label.json-schema-form__field--checkbox {
 
 .console-banner__result {
   font-size: 0.85rem;
+}
+
+/* A phone: how the retry ended goes under the buttons, which keep their line. */
+@media (max-width: 600px) {
+  .console-banner__actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .console-banner__result {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .console-banner__result:not(:empty) {
+    margin-top: 0.4rem;
+  }
 }
 
 .console-banner__link {
@@ -4457,6 +4486,29 @@ label.json-schema-form__field--checkbox {
     min-height: 0;
     padding-block: 12px;
     margin-block: -12px;
+  }
+
+  /* Several in one message (the Config bar's refusals): a finger's row each, nothing overlapping. */
+  .config-refusals--many,
+  .config-refusals--many .config-refusals__one {
+    display: flex;
+  }
+
+  .config-refusals--many {
+    flex-direction: column;
+  }
+
+  .config-refusals--many .config-refusals__one {
+    align-items: baseline;
+  }
+
+  .config-refusals--many .link-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    min-height: 44px;
+    margin-block: 0;
+    padding-block: 0;
   }
 
   input[type="checkbox"],
@@ -6122,13 +6174,14 @@ html {
     min-width: 44px;
   }
 
-  /* A strip's "⋯", as wide as it is tall; the strip's buttons get the room it takes. */
+  /* A strip's "S" and "⋯", as wide as they are tall; the strip's buttons get the room they take. */
+  .mixer-solo,
   .strip-menu-button {
     min-width: 44px;
   }
 
   .mixer-strip {
-    --strip-buttons: 9.7rem;
+    --strip-buttons: 10.6rem;
   }
 
   /* Colour dots of the context menu: a 24px hit area. */
@@ -6263,12 +6316,29 @@ html {
   }
 
   /* Several settings refused: their names, each a link to its field, which says why. */
+  .config-refusals--many {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
+  }
+
   .config-refusals--many .config-refusals__why {
     display: none;
   }
+}
 
-  .config-refusals--many .config-refusals__one:not(:last-child)::after {
-    content: ",";
+/* The same for three or more on a tablet held upright: their reasons took a sixth of the page. */
+@media (max-width: 1024px) {
+  .config-refusals--several {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
+  }
+
+  .config-refusals--several .config-refusals__why {
+    display: none;
   }
 }
 

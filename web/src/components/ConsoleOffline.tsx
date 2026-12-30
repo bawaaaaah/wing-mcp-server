@@ -27,12 +27,34 @@ export function bannerHealth(health: WingHealth | undefined, socket: LiveStatus,
  * `meterListenError`) is this server's setting, not the console answering intermittently: said so,
  * with nothing about the console (`aboutConsole` false: no "check that it is on"). Only while the console
  * answers (DEGRADED): one that is down is the first thing to say, whatever became of the meter port.
+ * The console's meter connection down (metersDown): that alone, as the console may be answering all the
+ * rest (its Meter TCP port wrong), or be off since a moment (its silence takes 15 s to be told).
  */
 export function bannerHeadline(health: WingHealth): { text: string; aboutConsole: boolean } {
   if (health.status === "DEGRADED" && typeof health.detail?.meterListenError === "string") {
     return { text: "Meters are off: this server cannot listen on its meter port.", aboutConsole: false };
   }
+  if (metersDown(health)) {
+    return { text: "Meters are off: the meter connection to the console is down.", aboutConsole: false };
+  }
   return { text: health.status === "DEGRADED" ? "The console is answering intermittently." : "The console is not answering.", aboutConsole: true };
+}
+
+/** The server's meter connection to the console down (the health's `meterStatus`), its own port not to blame. */
+function metersDown(health: WingHealth): boolean {
+  const { meterStatus, meterListenError } = health.detail ?? {};
+  return health.status === "DEGRADED" && typeof meterListenError !== "string" && (meterStatus === "disconnected" || meterStatus === "reconnecting");
+}
+
+/** What to do about the headline (bannerHeadline). */
+function bannerAdvice(health: WingHealth, aboutConsole: boolean, onConfigTab: boolean): string {
+  const where = onConfigTab ? "below" : "in the configuration";
+  if (aboutConsole) {
+    return "Check that it is on and on the same network, or change its address in the configuration. Everything reloads once it answers again.";
+  }
+  return metersDown(health)
+    ? `The server keeps trying. If the rest of the page works, check the Meter TCP port ${where}; if not, check that the console is on.`
+    : `Everything else works; change the port ${where}.`;
 }
 
 /** The wing plugin's health, or undefined until the plugin list has loaded. */
@@ -43,7 +65,7 @@ function useWingHealth() {
 
 /**
  * Why no meters can come although the live stream to this server is open (the Meters tab's pill): the
- * console not answering, or this server unable to listen for them. Null: they can.
+ * console not answering, its meter connection down, or this server unable to listen for them. Null: they can.
  */
 export function metersOffReason(health: WingHealth | undefined): string | null {
   if (!health) {
@@ -172,10 +194,9 @@ export function ConsoleBanner({
             The server is looking for it at <code>{address}</code>.{" "}
           </>
         ) : null}
-        {headline.aboutConsole
-          ? "Check that it is on and on the same network, or change its address in the configuration. Everything reloads once it answers again."
-          : `Everything else works; change the port ${onConfigTab ? "below" : "in the configuration"}.`}
-        {health.errorMessage && <small className="console-banner__detail">{health.errorMessage}</small>}
+        {bannerAdvice(health, headline.aboutConsole, onConfigTab)}
+        {/* "Meter client is reconnecting." says the headline again, in the server's words. */}
+        {health.errorMessage && !metersDown(health) && <small className="console-banner__detail">{health.errorMessage}</small>}
       </div>
       <div className="console-banner__actions">
         {/* Reading everything again finds a console that is back; it frees no port of this server. */}
