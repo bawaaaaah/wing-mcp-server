@@ -73,7 +73,6 @@ import {
   configSaveFieldProblems,
   type ConfigSaveProblem,
   configSaveReconnects,
-  configShowModeReasons,
   isValueRefusal,
   patchConfirmingShowMode,
   refusedSettingValues,
@@ -82,6 +81,7 @@ import {
   type ConfigDraft,
   type ConfigSaveStatus,
 } from "./config-edits.js";
+import { showModeReasonsShown } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -347,7 +347,7 @@ export function useConfigEdits(): ConfigEditsHolder {
                 </p>
                 {reasons.length > 0 && (
                   <ul>
-                    {configShowModeReasons(reasons).map((reason) => (
+                    {showModeReasonsShown(reasons).map((reason) => (
                       <li key={reason}>{reason}</li>
                     ))}
                   </ul>

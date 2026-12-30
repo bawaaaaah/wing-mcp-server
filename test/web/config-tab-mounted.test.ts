@@ -314,7 +314,7 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     const dialog = p.doc.body.querySelector("dialog") as FakeElement;
-    expect(dialog.textContent).to.include("Console A moved (console.local discovery port 2222 → 2300) while tablets find the bridge through it");
+    expect(dialog.textContent).to.include("Console A will move (console.local discovery port 2222 → 2300) while tablets find the bridge through it");
     await p.click(p.byText("Confirm and save").find((e) => e.tagName === "BUTTON") as FakeElement);
     const sent = p.requests.filter((r) => r.method === "PATCH").map((r) => r.body as { confirm?: boolean });
     expect(sent.map((b) => b.confirm === true)).to.deep.equal([false, true]);

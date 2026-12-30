@@ -2,7 +2,6 @@ import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart
 import { withoutStaleHostNotes } from "../../../shared/field-problem.js";
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
 import { sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "./show-mode-confirm.js";
-import { humaniseSyncText } from "./sync-model.js";
 
 /**
  * The Config tab's draft: only the settings edited in the form, by setting, each with the value it
@@ -288,16 +287,6 @@ export function configEditedDuringSave(draft: ConfigDraft | null, sent: ConfigDr
 export function configEditedSummary(draft: ConfigDraft | null): string {
   const n = Object.keys(draft ?? {}).length;
   return n === 0 ? "" : `${n} setting${n === 1 ? "" : "s"} edited`;
-}
-
-/**
- * Show mode's reasons as the Config tab's question lists them, as the Sync tab's does (humaniseSyncText:
- * arrows, no API instruction such as "send it again with confirm: true", which the dialog's button
- * does), each a sentence, each once.
- */
-export function configShowModeReasons(reasons: readonly string[]): string[] {
-  const plain = reasons.map(humaniseSyncText).filter((reason) => reason !== "");
-  return [...new Set(plain.map((reason) => reason.charAt(0).toUpperCase() + reason.slice(1)))];
 }
 
 /** One refusal of a 422: of a setting of the form (its key and label), or of none (`field` null). */

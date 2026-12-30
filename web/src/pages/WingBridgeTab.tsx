@@ -24,7 +24,6 @@ import {
   consoleState,
   friendlyError,
   portRefusal,
-  normalizeConsoleNames,
   plural,
   safesText,
   unreachableNote,
@@ -40,7 +39,7 @@ import {
   type DisconnectingChange,
   type PortField,
 } from "./bridge-tables.js";
-import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
+import { sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
 
 /** The profile the editor opens on: a new one (`isNew`, possibly from a connected app) or an existing one. */
 interface Draft {
@@ -117,8 +116,7 @@ async function confirmAndSend(
     reset: opts.reset,
     refusalOf: showModeReasonsOf,
     ask: ({ reasons, afterConfirm }) => {
-      // As the operator reads them, each once (two reasons may read the same once the console names are said).
-      const shown = [...new Set(reasons.map(normalizeConsoleNames))];
+      const shown = showModeReasonsShown(reasons);
       return confirm({
         title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
         message: (

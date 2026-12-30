@@ -82,7 +82,7 @@ import {
   type LiveToggleEvent,
   type LiveToggleState,
 } from "./sync-model.js";
-import { sendWithShowModeConfirm, showModeReasonsOf } from "./show-mode-confirm.js";
+import { sendWithShowModeConfirm, showModeReasonsOf, showModeReasonsShown } from "./show-mode-confirm.js";
 import {
   editsFromAfterSave,
   offFailedLead,
@@ -387,7 +387,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
           abandonedRef.current = true;
           return false;
         }
-        const shown = [...new Set(reasons.map(humaniseSyncText))];
+        const shown = showModeReasonsShown(reasons);
         return confirm({
           title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
           message: confirmBody(

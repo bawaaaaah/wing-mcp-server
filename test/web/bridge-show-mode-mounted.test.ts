@@ -60,7 +60,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       mounted = m;
       await tick(m, label);
       const shown = m.doc.body.textContent;
-      expect(shown).to.include(REASON.replace("console A", "Console A"));
+      expect(shown).to.include(REASON.replace("console A", "Console A").replace("->", "→"));
       expect(shown, "no API text").to.not.include("confirm: true");
       // A port moved, not a device: the question says neither that it changes console nor counts apps.
       expect(shown).to.not.include("to another console:").and.not.include("connected app is affected");
@@ -79,7 +79,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
   for (const [state, on] of [["the bridge on", true], ["the bridge off", false]] as const) {
     it(`no control shows the API's words, each refusal is asked (${state})`, async () => {
       const server = new WingBridge(new WingStateCache()).getStatus();
-      const profile = { id: "lead", name: "Lead", match: { ip: "10.0.0.9" }, mode: "protect" as const, safes: server.safes, allow: server.safes, scope: "full" as const, applyGlobal: true, console: "A" as const };
+      const profile = { id: "lead", name: "Lead", match: { ip: "10.0.0.9" }, mode: "safes" as const, safes: server.safes, allow: server.safes, scope: "full" as const, applyGlobal: true, console: "A" as const };
       const status: BridgeStatus = {
         ...server,
         enabled: on,

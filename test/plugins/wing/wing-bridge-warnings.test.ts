@@ -29,7 +29,7 @@ describe("bridge status warnings: allow profiles next to an open global policy",
   it("warns when an allow profile coexists with no global safe (unrecognised devices may change everything)", async () => {
     const warnings = await warningsFor({ bridgeProfiles: [musician] });
     expect(warnings.join("\n")).to.match(FAILS_OPEN);
-    expect(warnings.join("\n")).to.match(/bridgeSafesMode "whitelist"/);
+    expect(warnings.join("\n")).to.match(/the only ones writable, or mark strips safe/).and.not.match(/bridgeSafesMode/);
   });
 
   it("does not warn once something is restricted globally, or with no allow profile", async () => {
