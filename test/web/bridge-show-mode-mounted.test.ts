@@ -178,7 +178,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
 
     const off = await show({ ...server, enabled: false, consoles, clients: [] }, ["the OSC bridge's port changed (2223 -> 3223) since it last ran: apps set to the old one no longer reach it"]);
     await off.click(dialogButton(off, "Turn bridge on") as FakeElement, 50);
-    expect(off.doc.body.textContent).to.include("No connected app is affected.").and.include("apps set to the old one no longer reach it").and.not.include("cut off");
+    expect(off.doc.body.textContent).to.include("no app is connected now. The apps that reconnect are served as said above.").and.include("apps set to the old one no longer reach it").and.not.include("No connected app is affected").and.not.include("cut off");
   });
 
   // The operator's decision: the last of the only writable strips unmarked leaves everything read-only.
@@ -224,6 +224,113 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       expect(config.bridgeSafes.ch).to.deep.equal([]);
     });
   }
+
+  // Final reviews: the question held the list as it was at the click, and "Turn off" sent a bare confirm: true,
+  // which lets the server's check at the save pass: a tablet connected meanwhile was cut off unannounced.
+  describe("turning the bridge off, moving a port: for the devices the question said", () => {
+    const APP = { transport: "native" as const, connectedAt: 0, lastActivity: 0, connections: 1, blocked: 0, identity: { mac: null, model: "iPad", profile: null, console: "A" as const } };
+    /** A server in show mode, `devices.native` tablets connected to it. */
+    async function served(devices: { native: number }) {
+      let config = WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeNative: true });
+      const server = new WingBridge(new WingStateCache()).getStatus();
+      const status = (): BridgeStatus => ({
+        ...server, enabled: config.bridgeEnabled, native: { ...server.native, enabled: true, port: config.bridgeNativePort }, osc: { ...server.osc, enabled: true, port: config.bridgeOscPort } as BridgeStatus["osc"],
+        clients: Array.from({ length: devices.native }, (_, i) => ({ ...APP, address: `10.0.0.${i + 20}` })) as unknown as BridgeStatus["clients"],
+      });
+      const ctx = {
+        getConfig: () => config,
+        updateConfig: async (patch: Partial<WingConfig>) => (config = { ...config, ...patch }),
+        bridge: { getStatus: status, routingGate: () => ({ connected: () => ({ osc: 0, native: devices.native }) }) },
+      } as unknown as WingPluginContext;
+      const posts: Record<string, unknown>[] = [];
+      const m = await mountPage(WingBridgeTab, {}, {
+        seed: [[["wing-bridge"], status()], [["plugin-config", "wing"], { config }]],
+        answer: async (path, init) => {
+          if (!path.endsWith("/bridge") || init.method !== "POST") {
+            return path.endsWith("/bridge") ? status() : undefined;
+          }
+          const body = init.body as BridgeConfigureInput;
+          if (body.dryRun === true) {
+            return status();
+          }
+          posts.push(body as Record<string, unknown>);
+          try {
+            return await configureBridge(ctx, body);
+          } catch (err) {
+            const { message, reasons, devices: cut } = err as { message: string; reasons: string[]; devices?: number };
+            return { status: 403, body: { error: message, reasons, devices: cut } };
+          }
+        },
+      });
+      mounted = m;
+      return { m, posts, on: () => config.bridgeEnabled, port: () => config.bridgeNativePort };
+    }
+
+    it("a tablet connected as the question opens: counted in it", async () => {
+      const devices = { native: 1 };
+      const { m, posts, on } = await served(devices);
+      devices.native = 2;
+      await m.click(dialogButton(m, "Turn bridge off") as FakeElement, 50);
+      expect(m.doc.body.querySelector("dialog")?.textContent).to.include("2 connected apps will be disconnected");
+      await m.click(dialogButton(m, "Turn off") as FakeElement, 50);
+      expect(posts).to.deep.equal([{ enabled: false, confirm: true, confirmedDevices: 2 }]);
+      expect(on()).to.equal(false);
+    });
+
+    it("one connected since the list was last read: the server asks again, with both; a yes then turns it off", async () => {
+      const devices = { native: 1 };
+      const { m, posts, on } = await served(devices);
+      await m.click(dialogButton(m, "Turn bridge off") as FakeElement, 50);
+      expect(m.doc.body.querySelector("dialog")?.textContent).to.include("1 connected app will be disconnected");
+      devices.native = 2;
+      await m.click(dialogButton(m, "Turn off") as FakeElement, 50);
+      expect(posts).to.deep.equal([{ enabled: false, confirm: true, confirmedDevices: 1 }]);
+      expect(on(), "not yet").to.equal(true);
+      const asked = m.doc.body.querySelector("dialog")?.textContent;
+      expect(asked).to.include("2 connected tablets will be disconnected").and.include("1 connected device more than when this was confirmed");
+      await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
+      expect(posts.at(-1)).to.deep.equal({ enabled: false, confirm: true, confirmedDevices: 2 });
+      expect(on()).to.equal(false);
+    });
+
+    it("the native port, the same", async () => {
+      const devices = { native: 1 };
+      const { m, posts, port } = await served(devices);
+      const field = m.container.querySelectorAll("input").filter((e) => e.type === "number")[1] as FakeElement;
+      await m.type(field, "3222");
+      await m.click(m.container.querySelectorAll("button").filter((e) => e.textContent === "Apply port").at(-1) as FakeElement, 50);
+      devices.native = 3;
+      await m.click(dialogButton(m, "Move port") as FakeElement, 50);
+      expect(posts).to.deep.equal([{ nativePort: 3222, confirm: true, confirmedDevices: 1 }]);
+      await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
+      expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3 });
+      expect(port()).to.equal(3222);
+    });
+
+    // UI review: the page asked in show mode with nobody connected, where the server does not.
+    it("nobody connected: nothing asked, in show mode too, unless the server does", async () => {
+      const { m, posts, on } = await served({ native: 0 });
+      await m.click(dialogButton(m, "Turn bridge off") as FakeElement, 50);
+      expect(m.doc.body.querySelector("dialog")?.open).to.not.equal(true);
+      expect(posts).to.deep.equal([{ enabled: false }]);
+      expect(on()).to.equal(false);
+    });
+  });
+
+  // UI review: the button answered no goes with the choice, and the keyboard's focus fell on the page.
+  it("'Cancel' beside the default console: the select takes the focus", async () => {
+    const server = new WingBridge(new WingStateCache()).getStatus();
+    const status = { ...server, enabled: true, consoles: { ...server.consoles, B: { ...server.consoles.B, configured: true, host: "10.0.0.2" } } };
+    const m = await mountPage(WingBridgeTab, {}, { seed: [[["wing-bridge"], status]], answer: (path) => (path.endsWith("/bridge") ? status : undefined) });
+    mounted = m;
+    const select = (): FakeElement => m.container.querySelectorAll("select").find((e) => e.parentNode?.textContent.startsWith("Devices no profile matches")) as FakeElement;
+    await m.type(select(), "B");
+    const cancel = dialogButton(m, "Cancel") as FakeElement;
+    await m.act(() => cancel.focus());
+    await m.click(cancel, 30);
+    expect(select().value).to.equal("A");
+    expect(m.doc.activeElement === select()).to.equal(true);
+  });
 
   // UI review: each of these was disabled while its change was on its way, and a disabled control drops
   // the keyboard's focus on the page.
@@ -287,6 +394,14 @@ describe("Bridge tab: show mode's question (mounted)", function () {
 
   // UI review: "Apply name" sent its change bare, and so did other controls of the tab: the refusal
   // was shown in the API's words and nothing was saved. Every control, whatever the server refuses.
+  const KINDS = ["Channels", "Aux", "Buses", "Mains", "Matrices", "DCAs"];
+  const CONTROLS = [
+    "Turn bridge", "Apply port", "Also lock scene recall and console config while anything is safe", "Serve native apps", "Answer discovery (apps list the bridge)", "Apply port", "Apply name",
+    // The default console: only while the bridge is on.
+    "Devices no profile matches", "Apply", "Cancel",
+    "Clear all", "The strips marked here are", "On them", "New profile", "Edit profile Lead", "Delete profile Lead", "Console", "Rights",
+    ...KINDS.flatMap((kind) => [`Pick all ${kind}`, `Pick none of ${kind}`]), "Save profile", "Cancel",
+  ];
   for (const [state, on] of [["the bridge on", true], ["the bridge off", false]] as const) {
     it(`no control shows the API's words, each refusal is asked (${state})`, async () => {
       const server = new WingBridge(new WingStateCache()).getStatus();
@@ -304,9 +419,14 @@ describe("Bridge tab: show mode's question (mounted)", function () {
         consoles: { ...server.consoles, A: { ...server.consoles.A, configured: true, host: "10.0.0.1" }, B: { ...server.consoles.B, configured: true, host: "10.0.0.2" } },
       };
       const refusal = { status: 403, body: { error: "Show mode is on and this bridge change does something (why). Confirm with the operator, then send it again with confirm: true.", reasons: ["why"] } };
-      const refused = new Set<string>();
-      let refusals = 0;
+      const nameOf = (path: string, method: string | undefined, body: Record<string, unknown>): string =>
+        path.endsWith("/bridge") ? Object.keys(body).filter((key) => key !== "confirm").join() : path.endsWith("/bridge/safes") ? `safes ${String(body.mode)}` : `${method} profile`;
+      const [refused, saved] = [new Set<string>(), new Set<string>()];
+      /** Confirmed without the server having refused the same change before: the operator read no reason. */
+      const unasked: string[] = [];
+      let served = "";
       const open = async (): Promise<Mounted> => {
+        served = "";
         const m = await mountPage(WingBridgeTab, {}, {
           seed: [[["wing-bridge"], status]],
           answer: (path, init) => {
@@ -314,13 +434,21 @@ describe("Bridge tab: show mode's question (mounted)", function () {
             if (body.dryRun === true || (init.method ?? "GET") === "GET") {
               return path.includes("/bridge") ? status : undefined;
             }
-            if (body.confirm === true) {
+            // A DELETE says it in its address.
+            const { confirm: inBody, ...change } = body;
+            const confirmed = inBody === true || path.endsWith("?confirm=1");
+            const sent = JSON.stringify([path.replace("?confirm=1", ""), init.method, change]);
+            const name = nameOf(path, init.method, body);
+            if (confirmed && sent === served) {
+              served = "";
+              saved.add(name);
               return status;
             }
-            refusals++;
-            for (const key of path.endsWith("/bridge") ? Object.keys(body) : path.endsWith("/bridge/safes") ? [`safes ${String(body.mode)}`] : [`${init.method} profile`]) {
-              refused.add(key);
+            if (confirmed) {
+              unasked.push(name);
             }
+            served = sent;
+            refused.add(name);
             return refusal;
           },
         });
@@ -330,49 +458,67 @@ describe("Bridge tab: show mode's question (mounted)", function () {
         await m.type(texts[0] as FakeElement, "3223");
         await m.type(texts[1] as FakeElement, "3222");
         await m.type(m.container.querySelectorAll("input").find((e) => e.type === "text") as FakeElement, "Monitors");
-        const console_ = m.container.querySelectorAll("select").find((e) => e.options.map((o) => o.value).join() === "A,B");
-        if (console_) {
-          await m.type(console_, "B");
+        if (on) {
+          await m.type(m.container.querySelectorAll("select").find((e) => e.options.map((o) => o.value).join() === "A,B") as FakeElement, "B");
         }
         await m.click(m.byLabel("Edit profile Lead") as FakeElement);
         return m;
       };
-      const controls = (m: Mounted): FakeElement[] =>
-        m.container
-          .querySelectorAll("button, input, select")
-          .filter((e) => (!e.className.includes("safe-chip") || e.textContent === "Ch 1" || e.textContent === "Ch 2") && !e.className.includes("link-button") && !(e.tagName === "INPUT" && e.type !== "checkbox"));
-      const count = controls(await open()).length;
-      await mounted?.unmount();
-      expect(count, "controls found").to.be.greaterThan(12);
-      for (let i = 0; i < count; i++) {
-        const m = await open();
-        const control = controls(m)[i] as FakeElement;
-        const what = `${control.tagName} ${control.textContent || (control.parentNode?.textContent ?? "")}`;
-        const before = refusals;
+      const isChip = (e: FakeElement): boolean => e.className.includes("safe-chip") && !e.className.includes("safe-chips");
+      const all = (m: Mounted): FakeElement[] => m.container.querySelectorAll("button, input, select").filter((e) => e.tagName !== "INPUT" || e.type === "checkbox");
+      const controls = (m: Mounted): FakeElement[] => all(m).filter((e) => !isChip(e));
+      const nameOfControl = (e: FakeElement): string => e.getAttribute("aria-label") ?? (e.tagName === "BUTTON" ? e.textContent : (e.parentNode?.textContent ?? ""));
+      const waitFor = (m: Mounted): Promise<void> => m.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      /** Presses `control`; a refusal is asked, in no API's words, and the change sent again on a yes. */
+      const press = async (m: Mounted, control: FakeElement): Promise<void> => {
+        const what = nameOfControl(control);
         if (control.tagName === "SELECT") {
           await m.type(control, control.options.find((o) => o.value !== control.value)?.value ?? "");
-          await m.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+          await waitFor(m);
         } else {
           control.checked = !control.checked;
-          await m.click(control, 30);
+          await m.click(control, 20);
         }
         // The page's own question first, answered yes.
         const asked = m.doc.body.querySelector("dialog");
         const yes = asked?.open ? asked.querySelectorAll("button").at(-1) : undefined;
         if (yes && yes.textContent !== "Confirm and save") {
-          await m.click(yes, 30);
+          await m.click(yes, 20);
         }
         expect(m.doc.body.textContent, what).to.not.include("confirm: true");
-        if (refusals > before) {
-          expect(dialogButton(m, "Confirm and save"), `${what}: asked`).to.not.equal(undefined);
+        if (served !== "") {
+          const again = dialogButton(m, "Confirm and save");
+          expect(again, `${what}: asked`).to.not.equal(undefined);
           if (control.textContent === "Save profile") {
             expect(m.doc.body.textContent, "its console is the same: no app moves").to.not.include("affected");
           }
+          await m.click(again as FakeElement, 20);
+          expect(served, `${what}: sent again on a yes`).to.equal("");
         }
+      };
+      const first = await open();
+      const names = controls(first).map(nameOfControl);
+      // Every strip, in the global safes' chips then in the open profile's.
+      const chips = all(first).filter(isChip).length;
+      expect(chips, "strips").to.equal(2 * (40 + 8 + 16 + 4 + 8 + 16));
+      for (let i = 0; i < chips; i++) {
+        await press(first, all(first).filter(isChip)[i] as FakeElement);
+      }
+      expect([...refused], "the profile's are only a draft").to.have.members(["safes add", "safes remove"]);
+      await first.unmount();
+      const expected = CONTROLS.filter((_, i) => on || i < 7 || i > 9);
+      expect(names.length, `every other control of the tab: ${names.join(" | ")}`).to.equal(expected.length);
+      // A field's text holds its options too, a button's the words it takes while it saves.
+      names.forEach((name, i) => expect(name.startsWith(expected[i] as string), `${name} is ${expected[i]}`).to.equal(true));
+      for (const i of names.keys()) {
+        const m = await open();
+        await press(m, controls(m)[i] as FakeElement);
         await m.unmount();
         mounted = null;
       }
-      expect([...refused]).to.include.members(["enabled", "oscPort", "protectGlobal", "native", "discovery", "nativePort", "name", "safesMode", "safesScope", "safes add", "safes remove", "safes replace", "POST profile", "DELETE profile"]);
+      expect(unasked, "confirmed, not asked").to.deep.equal([]);
+      expect([...refused]).to.have.members(["enabled", "oscPort", "protectGlobal", "native", "discovery", "nativePort", "name", "safesMode", "safesScope", ...(on ? ["defaultConsole"] : []), "safes add", "safes remove", "safes replace", "POST profile", "DELETE profile"]);
+      expect([...saved], "each saved on a yes").to.have.members([...refused]);
     }).timeout(60_000);
   }
 });

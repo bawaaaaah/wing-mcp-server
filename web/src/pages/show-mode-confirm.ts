@@ -2,6 +2,7 @@
 // show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
 // has said yes.
 
+import { bodyField } from "../../../shared/field-problem.js";
 import { humaniseSyncText } from "./sync-model.js";
 
 /** Show mode refusing a change (HTTP 403): what the operator is asked about. */
@@ -26,6 +27,12 @@ export function showModeReasonsOf(err: unknown): readonly string[] | null {
   }
   const { status, reasons } = err as { status?: unknown; reasons?: unknown };
   return status === 403 && Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : null;
+}
+
+/** How many connected devices the server said the change it refused cuts off; undefined when it did not say. */
+export function showModeDevicesOf(err: unknown): number | undefined {
+  const devices = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "devices") : undefined;
+  return typeof devices === "number" ? devices : undefined;
 }
 
 /** What is changing, as the server's reasons name it before what it changed from and to, and the verb it has there. */
@@ -83,18 +90,23 @@ export type ShowModeSendOutcome = "saved" | "declined" | "failed";
  * it depends on changed since), nor when it went without (show mode turned on since the page read
  * it), the page's own question answered or not: the server's reasons are what the operator confirms.
  * Any other error is never sent again, and not reset (it stays on screen).
+ * `send` gets, with a yes, how many connected devices the question answered said are cut off (`devices`
+ * for the page's own, else what the refusal said; undefined: none said): the server asks again when
+ * there are more by then.
  */
 export async function sendWithShowModeConfirm(opts: {
   confirmed: boolean;
-  send: (confirmed: boolean) => Promise<unknown>;
+  devices?: number | undefined;
+  send: (confirmed: boolean, devices?: number) => Promise<unknown>;
   refusalOf: (err: unknown) => readonly string[] | null;
   reset: () => void;
   ask: (refusal: ShowModeRefusal) => Promise<boolean>;
 }): Promise<ShowModeSendOutcome> {
   let confirmed = opts.confirmed;
+  let devices = opts.devices;
   for (;;) {
     try {
-      await opts.send(confirmed);
+      await opts.send(confirmed, devices);
       return "saved";
     } catch (err) {
       const reasons = opts.refusalOf(err);
@@ -106,6 +118,7 @@ export async function sendWithShowModeConfirm(opts: {
         return "declined";
       }
       confirmed = true;
+      devices = showModeDevicesOf(err);
     }
   }
 }

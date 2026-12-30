@@ -4,7 +4,10 @@ import {
   clearSafesTitle,
   cleanDetail,
   consoleState,
+  afterProfileDeleted,
   disconnectQuestion,
+  disconnectText,
+  droppedApps,
   friendlyError,
   nativeErrorText,
   safesText,
@@ -164,15 +167,36 @@ describe("bridge tables (two consoles)", () => {
     expect(clearSafesTitle(12, false)).to.equal("Clear all 12 safe strips?");
   });
 
-  it("asks before dropping connected apps (bridge off, a port moved), or always in show mode", () => {
+  it("asks before dropping connected apps (bridge off, a port moved), in the words of those connected then; with none, nothing", () => {
     const clients = [{ transport: "osc" as const }, { transport: "osc" as const }, { transport: "native" as const }];
-    expect(disconnectQuestion({ kind: "off" }, [], false)).to.equal(null);
-    expect(disconnectQuestion({ kind: "off" }, clients, false)?.lines[0]).to.match(/^3 connected apps will be disconnected/);
-    expect(disconnectQuestion({ kind: "off" }, [], true)?.lines).to.deep.equal(["No app is connected through it now.", "Show mode is on."]);
-    expect(disconnectQuestion({ kind: "oscPort", from: 2223, to: 3223 }, clients, false)?.lines[0]).to.match(/^2 connected OSC apps will be disconnected.*port 3223 \(now 2223\)/);
-    expect(disconnectQuestion({ kind: "nativePort", from: 2222, to: 3222 }, clients, false)?.lines[0]).to.match(/^1 connected native app will be disconnected/);
-    expect(disconnectQuestion({ kind: "nativePort", from: 2222, to: 3222 }, [{ transport: "osc" }], false)).to.equal(null);
-    expect(disconnectQuestion({ kind: "oscPort", from: 2223, to: 3223 }, [], true)?.title).to.equal("Move the bridge's OSC port to 3223?");
+    const [OFF, OSC, NATIVE] = [{ kind: "off" } as const, { kind: "oscPort", from: 2223, to: 3223 } as const, { kind: "nativePort", from: 2222, to: 3222 } as const];
+    for (const change of [OFF, OSC, NATIVE]) {
+      expect(disconnectQuestion(change, []), change.kind).to.equal(null);
+    }
+    expect(disconnectQuestion(NATIVE, [{ transport: "osc" }])).to.equal(null);
+    expect(disconnectQuestion(OFF, clients)?.title).to.equal("Turn the bridge off?");
+    expect(disconnectQuestion(OSC, clients)?.title).to.equal("Move the bridge's OSC port to 3223?");
+    expect([OFF, OSC, NATIVE].map((change) => droppedApps(change, clients))).to.deep.equal([3, 2, 1]);
+    expect(disconnectText(OFF, 3)).to.match(/^3 connected apps will be disconnected/);
+    expect(disconnectText(OSC, 2)).to.match(/^2 connected OSC apps will be disconnected.*port 3223 \(now 2223\)/);
+    expect(disconnectText(NATIVE, 1)).to.match(/^1 connected native app will be disconnected: it reaches/);
+    // Gone while it was asked.
+    expect(disconnectText(OFF, 0)).to.equal("No app is connected through it now.");
+    expect(disconnectText(NATIVE, 0)).to.equal("No native app is connected now; apps must then use port 3222.");
+  });
+
+  // UI review: deleting one said its devices "fall back to the global safes", with a profile for every device next to it.
+  it("a profile deleted: its devices go to the profile that recognises them next, and to its console", () => {
+    const lead = { id: "lead", name: "Lead", match: { ip: "10.0.0.9" }, console: "A" as const };
+    const all = { id: "all", name: "Everyone", match: {}, console: "B" as const };
+    const ipads = { id: "ipads", name: "iPads", match: { model: "iPad" }, console: "A" as const };
+    const at = (address: string, model: string | null) => ({ address, identity: { mac: null, model, profile: "lead" } });
+    const after = (profiles: (typeof lead | typeof all | typeof ipads)[], clients: ReturnType<typeof at>[] = []) => afterProfileDeleted({ profiles, defaultConsole: "A", clients }, "lead");
+    expect(after([lead])).to.deep.equal({ rights: "the global safes", console: "A" });
+    expect(after([lead, all])).to.deep.equal({ rights: "the profile “Everyone”", console: "B" });
+    expect(after([lead, all, ipads], [at("10.0.0.9", "iPad")])).to.deep.equal({ rights: "the profile “iPads”", console: "A" });
+    expect(after([lead, ipads], [at("10.0.0.9", "iPad"), at("10.0.0.9", null)])).to.deep.equal({ rights: "another profile or the global safes", console: "A" });
+    expect(after([lead, all, ipads], [at("10.0.0.9", "iPad"), at("10.0.0.9", null)]).console).to.equal(null);
   });
 
   it("flags a profile or the default routed to a console that is unset or down", () => {

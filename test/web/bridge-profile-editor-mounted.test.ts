@@ -110,6 +110,63 @@ describe("Bridge tab: the device profile editor (mounted)", function () {
     expect(m.doc.activeElement.getAttribute("aria-label")).to.equal("Edit profile Drums");
   });
 
+  // UI review: "Too big: expected string to have <=40 characters", and a MAC of "zz" saved.
+  it("a name too long, a MAC that is none: said in the form's words, not sent", async () => {
+    const { m, posts } = await mount();
+    await m.click(button(m, "New profile"), 30);
+    const form = editor(m) as FakeElement;
+    const [name] = form.querySelectorAll("input");
+    const mac = form.querySelectorAll("label").find((e) => e.textContent.startsWith("MAC"))?.querySelector("input") as FakeElement;
+    const alert = (): string | undefined => form.querySelectorAll("p").find((e) => e.getAttribute("role") === "alert")?.textContent;
+    await m.type(name as FakeElement, "x".repeat(41));
+    await m.click(button(m, "Save profile", form), 30);
+    expect(alert()).to.equal("Name: at most 40 characters (41 now).");
+    await m.type(name as FakeElement, "Drums");
+    expect(alert(), "gone as it is edited").to.equal(undefined);
+    await m.type(mac, "zz");
+    await m.click(button(m, "Save profile", form), 30);
+    expect(alert()).to.match(/^MAC: "zz" is not a MAC address: six pairs/);
+    expect(posts).to.have.length(0);
+    await m.type(mac, "D2-E2-2D-B9-F4-86");
+    await m.click(button(m, "Save profile", form), 60);
+    expect(posts).to.have.length(1);
+  });
+
+  // UI review: disabled while it saved, the button lost the focus, which the question then gave back to nothing.
+  it("'Save profile' while it is saved, and the question of show mode answered no: it keeps the focus", async () => {
+    const posts: unknown[] = [];
+    let answered = (): void => undefined;
+    const held = new Promise<void>((resolve) => (answered = resolve));
+    const m = await mountPage(WingBridgeTab, {}, {
+      seed: [[["wing-bridge"], base]],
+      answer: async (path, init) => {
+        if (init.method !== "POST") {
+          return path.endsWith("/bridge") ? base : undefined;
+        }
+        posts.push(init.body);
+        await held;
+        return { status: 403, body: { error: "Show mode is on.", reasons: ["why"] } };
+      },
+    });
+    mounted = m;
+    await m.click(button(m, "New profile"), 30);
+    const form = editor(m) as FakeElement;
+    await m.type(form.querySelector("input") as FakeElement, "Drums");
+    const save = (): FakeElement => form.querySelectorAll("button").find((e) => e.className === "button--primary") as FakeElement;
+    await m.act(() => save().focus());
+    await m.click(save(), 20);
+    expect([save().disabled, save().getAttribute("aria-disabled")], "on its way").to.deep.equal([false, "true"]);
+    expect(m.doc.activeElement === save(), "on its way: has the focus").to.equal(true);
+    await m.click(save(), 20);
+    expect(posts, "not sent twice").to.have.length(1);
+    await m.act(() => answered());
+    await m.act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Cancel") as FakeElement, 50);
+    await m.act(() => m.doc.frame());
+    expect(m.doc.activeElement === save(), "answered no: has the focus").to.equal(true);
+    expect(posts).to.have.length(1);
+  });
+
   it("'Cancel' on a new profile: the focus goes back to 'New profile'", async () => {
     const { m } = await mount();
     await m.click(button(m, "New profile"), 30);

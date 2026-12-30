@@ -17,6 +17,7 @@ export interface PageLike {
   setContent(html: string): Promise<void>;
   goto(url: string): Promise<unknown>;
   route(url: string, handler: (route: { fulfill(response: { body: string; contentType: string }): Promise<void> }) => Promise<void>): Promise<void>;
+  setViewportSize(size: { width: number; height: number }): Promise<void>;
   focus(selector: string): Promise<void>;
   click(selector: string): Promise<void>;
   keyboard: { press(key: string): Promise<void> };

@@ -46,13 +46,15 @@ export function OwnerScoped({ children }: { children: ReactNode }): JSX.Element 
       return;
     }
     const frame = requestAnimationFrame(() => {
+      // The notice only when it tells of this change: one left from a change before (not read yet,
+      // kept until dismissed) has nothing new to say, and the focus is not taken to it.
+      const notice = draftsDropped()?.generation === generation ? document.querySelector<HTMLElement>(".drafts-dropped") : null;
+      // At the top of the page, above the screen when the operator was further down (a phone, mostly).
+      notice?.scrollIntoView?.({ block: "center" });
       const active = document.activeElement;
       if (active !== null && active !== document.body) {
         return;
       }
-      // The notice only when it tells of this change: one left from a change before (not read yet,
-      // kept until dismissed) has nothing new to say, and the focus is not taken to it.
-      const notice = draftsDropped()?.generation === generation ? document.querySelector<HTMLElement>(".drafts-dropped") : null;
       const target = notice ?? document.getElementById("main");
       target?.focus({ preventScroll: true });
     });

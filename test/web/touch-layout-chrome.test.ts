@@ -122,16 +122,16 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
 
   // UI review: a 560 px table in a 298 px frame, cut right after "Recognised by": it looked whole, and the
   // rights, Edit and Delete were past the edge.
-  it("Bridge: a device profile's rights, Edit and Delete are on the screen of a phone or a tablet, without scrolling sideways", async () => {
+  it("Bridge: a device profile's rights, Edit and Delete are on the screen of a phone, a tablet or a narrow window, without scrolling sideways", async () => {
     const { WingBridgeTab } = await loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js");
     const status = new WingBridge(new WingStateCache()).getStatus();
     const none = status.safes;
     const profiles = [
-      { id: "drums", name: "Drummer's tablet", match: { mac: "d2:e2:2d:b9:f4:86", ip: "192.168.20.20", model: "SM-X700" }, mode: "allow", scope: "mix", applyGlobal: false, allow: { ...none, bus: [3, 4] }, safes: none, console: "B" },
+      { id: "drums", name: "Drummer's tablet", match: { mac: "d2:e2:2d:b9:f4:86", ip: "192.168.20.20", model: "Galaxy Tab S9 Ultra 5G (SM-X916B) Enterprise Edition" }, mode: "allow", scope: "mix", applyGlobal: false, allow: { ...none, bus: [3, 4] }, safes: none, console: "B" },
       { id: "keys", name: "Keys", match: { model: "iPad" }, mode: "safes", scope: "mix", applyGlobal: true, allow: none, safes: { ...none, ch: [1, 2, 3] }, console: "A" },
     ];
     const html = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...status, enabled: true, profiles }]]);
-    for (const width of [360, 390, 820, 1180]) {
+    for (const width of [360, 390, 820, 901, 1000, 1130, 1180, 1201, 1280]) {
       const p = await show(width, html);
       const got = await p.evaluate<{ outside: string[]; hidden: number; seen: number; short: number }>(`(() => {
         const table = document.querySelector(".profile-actions").closest("table"), frame = table.closest(".table-scroll").getBoundingClientRect();

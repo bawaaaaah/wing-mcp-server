@@ -17,11 +17,13 @@ import {
   type BridgeStatus,
   type WingMixerState,
 } from "../api/queries.js";
+import { macProblem, PROFILE_NAME_MAX } from "../../../shared/device-match.js";
 import { StableLabel } from "../components/StableLabel.js";
 import { wingColorHex } from "../components/ParamPanel.js";
 import { useConfirm, type ConfirmOptions } from "../components/ConfirmDialog.js";
 import {
   affectedClients,
+  afterProfileDeleted,
   clearSafesTitle,
   consoleState,
   friendlyError,
@@ -37,6 +39,8 @@ import {
   twoTables,
   consoleNotice,
   disconnectQuestion,
+  disconnectText,
+  droppedApps,
   type ConsoleState,
   type DisconnectingChange,
   type PortField,
@@ -107,13 +111,24 @@ type AskConfirm = ReturnType<typeof useConfirm>;
 async function confirmAndSend(
   confirm: AskConfirm,
   /** `apps`: the connected apps a change of console moves; absent for a change that moves none (a port, discovery). */
-  opts: { ask?: ConfirmOptions; showMode: boolean; apps?: number; send: (confirmed: boolean) => Promise<unknown>; reset: () => void },
+  opts: {
+    ask?: ConfirmOptions;
+    showMode: boolean;
+    apps?: number;
+    /** Said under show mode's reasons, instead of `apps`. */
+    note?: string;
+    /** How many connected devices `ask` said are cut off, read once it is answered. */
+    devices?: () => number;
+    send: (confirmed: boolean, devices?: number) => Promise<unknown>;
+    reset: () => void;
+  },
 ): Promise<boolean> {
   if (opts.ask && !(await confirm(opts.ask))) {
     return false;
   }
   const outcome = await sendWithShowModeConfirm({
     confirmed: opts.ask !== undefined && opts.showMode,
+    devices: opts.devices?.(),
     send: opts.send,
     reset: opts.reset,
     refusalOf: showModeReasonsOf,
@@ -139,6 +154,7 @@ async function confirmAndSend(
                 ))}
               </ul>
             )}
+            {opts.note !== undefined && <p>{opts.note}</p>}
             {opts.apps !== undefined && (
               <p>
                 {opts.apps === 0
@@ -158,6 +174,10 @@ async function confirmAndSend(
   return outcome === "saved";
 }
 
+/** The operator's yes as the bridge route takes it, with how many devices the question said are cut off. */
+const confirmation = (confirmed: boolean, devices?: number): Pick<BridgeConfigureRequest, "confirm" | "confirmedDevices"> =>
+  confirmed ? { confirm: true, ...(devices === undefined ? {} : { confirmedDevices: devices }) } : {};
+
 /**
  * A bridge setting sent as it is picked, nothing asked up front: show mode's 403, when one comes (a
  * setting discovery announces, a part turned off under connected devices, the strips' mode or the scene
@@ -168,41 +188,55 @@ async function confirmAndSend(
 function sendSetting(confirm: AskConfirm, configure: ReturnType<typeof useConfigureBridge>, change: BridgeConfigureRequest): Promise<boolean> {
   return confirmAndSend(confirm, {
     showMode: false,
-    send: (confirmed) => configure.mutateAsync({ ...change, ...(confirmed ? { confirm: true } : {}) }),
+    send: (confirmed, devices) => configure.mutateAsync({ ...change, ...confirmation(confirmed, devices) }),
     reset: configure.reset,
   });
 }
 
+/** The question's text, for the apps connected as it is read: the list is read again as it opens, then as on the page. */
+function DroppedApps({ change, status: asked, showMode, told }: { change: DisconnectingChange; status: BridgeStatus; showMode: boolean; told: { current: number } }) {
+  const status = useBridgeStatus();
+  const { refetch } = status;
+  useEffect(() => void refetch(), [refetch]);
+  const dropped = droppedApps(change, (status.data ?? asked).clients);
+  useEffect(() => {
+    told.current = dropped;
+  }, [told, dropped]);
+  return (
+    <>
+      <p aria-live="polite">{disconnectText(change, dropped)}</p>
+      {showMode && <p>Show mode is on.</p>}
+    </>
+  );
+}
+
 /**
  * Turning the bridge off or moving a listener's port drops the apps on it: asked first while one is
- * connected or show mode is on (disconnectQuestion), then sent as any confirmed change. Resolves
- * whether it was saved. The server asks in show mode only (the bridge turned off: only with an app connected);
- * the page asks outside it too, naming how many apps are cut off.
+ * connected (disconnectQuestion), then sent as any confirmed change, with how many the question said:
+ * should another connect meanwhile, the server asks again. With none connected the page asks nothing: in
+ * show mode the server does, when it has something to say (a port moved), and only then. Resolves
+ * whether it was saved.
  */
 function sendDisconnecting(
   confirm: AskConfirm,
   status: BridgeStatus,
   showMode: boolean,
   change: DisconnectingChange,
-  send: (confirmed: boolean) => Promise<unknown>,
+  send: (confirmed: boolean, devices?: number) => Promise<unknown>,
   reset: () => void,
 ): Promise<boolean> {
-  const question = disconnectQuestion(change, status.clients, showMode);
+  const question = disconnectQuestion(change, status.clients);
+  const told = { current: droppedApps(change, status.clients) };
   return confirmAndSend(confirm, {
     ...(question
       ? {
           ask: {
             title: question.title,
-            message: (
-              <>
-                {question.lines.map((line) => (
-                  <p key={line}>{line}</p>
-                ))}
-              </>
-            ),
+            message: <DroppedApps change={change} status={status} showMode={showMode} told={told} />,
             confirmLabel: question.confirmLabel,
             danger: true,
           },
+          devices: () => told.current,
         }
       : {}),
     showMode,
@@ -343,7 +377,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
               return;
             }
             const enabled = !status.enabled;
-            const send = (confirmed: boolean) => configure.mutateAsync({ enabled, ...(confirmed ? { confirm: true } : {}) });
+            const send = (confirmed: boolean, devices?: number) => configure.mutateAsync({ enabled, ...confirmation(confirmed, devices) });
             // Off: the connected apps are dropped, asked first (sendDisconnecting).
             if (!enabled) {
               void sendDisconnecting(confirm, status, showMode, { kind: "off" }, send, configure.reset);
@@ -351,7 +385,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
             }
             // Turning it on can move devices (another routing than the one it last ran with): in show mode the
             // server asks, and only its 403 does (nothing is asked up front), so it goes through show mode's question.
-            void confirmAndSend(confirm, { showMode: false, apps: status.clients.length, send, reset: configure.reset });
+            void confirmAndSend(confirm, { showMode: false, note: "The bridge is off, so no app is connected now. The apps that reconnect are served as said above.", send, reset: configure.reset });
           }}
         >
           {status.enabled ? "Turn bridge off" : "Turn bridge on"}
@@ -382,7 +416,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
               if (configure.isPending || oscPort === undefined || oscPort === status.osc?.port) {
                 return;
               }
-              const send = (confirmed: boolean) => configure.mutateAsync({ oscPort, ...(confirmed ? { confirm: true } : {}) });
+              const send = (confirmed: boolean, devices?: number) => configure.mutateAsync({ oscPort, ...confirmation(confirmed, devices) });
               // Only a listening bridge has apps to drop.
               if (!status.enabled) {
                 void sendSetting(confirm, configure, { oscPort });
@@ -594,15 +628,26 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         {dirty && (
           <>
             {/* This card's mutation is only ever Apply's, so its pending state is Apply's own. */}
-            <button type="button" className="button--primary" data-pending={configure.isPending || undefined} disabled={configure.isPending || choiceUnset} onClick={() => void apply()}>
+            <button
+              type="button"
+              className="button--primary"
+              data-pending={configure.isPending || undefined}
+              aria-disabled={configure.isPending || choiceUnset}
+              onClick={() => void (configure.isPending || choiceUnset || apply())}
+            >
               <StableLabel shown={configure.isPending ? "Applying…" : "Apply"} labels={["Apply", "Applying…"]} />
             </button>
             <button
               type="button"
-              disabled={configure.isPending}
+              aria-disabled={configure.isPending}
               onClick={() => {
+                if (configure.isPending) {
+                  return;
+                }
                 configure.reset();
                 setChoice(null);
+                // This button goes with the choice: the select takes the focus.
+                selectRef.current?.focus();
               }}
             >
               Cancel
@@ -796,7 +841,7 @@ function NativeAppsSection({
                 void sendSetting(confirm, configure, { nativePort }).then((saved) => saved && setEditedPort(null));
                 return;
               }
-              const send = (confirmed: boolean) => configure.mutateAsync({ nativePort, ...(confirmed ? { confirm: true } : {}) });
+              const send = (confirmed: boolean, devices?: number) => configure.mutateAsync({ nativePort, ...confirmation(confirmed, devices) });
               // Checked first (this server's own web port, say): refused before the operator is asked to drop the apps.
               void passesCheck(configure, { nativePort }).then((ok) => {
                 if (!ok) {
@@ -1277,13 +1322,14 @@ function DeviceProfilesCard({
   const confirm = useConfirm();
   const showMode = useShowMode();
   const tables = twoTables(status);
-  const defaultConsole = status.defaultConsole;
 
   /** One question: what goes, how many connected apps move, and (from the server) why show mode cares. */
   async function removeProfile(profile: BridgeProfile) {
     const apps = affectedClients(status.clients, { profileId: profile.id });
     const from = profile.console;
-    const moves = from !== defaultConsole;
+    const after = afterProfileDeleted(status, profile.id);
+    const to = after.console;
+    const moves = to !== from;
     const index = status.profiles.findIndex((p) => p.id === profile.id);
     const deleted = await confirmAndSend(confirm, {
       ask: {
@@ -1292,17 +1338,17 @@ function DeviceProfilesCard({
           <>
             <p>
               {apps === 0 ? (
-                "No connected app uses it now."
+                `No connected app uses it now. The devices it recognises fall back to ${after.rights}.`
               ) : (
                 <>
-                  <strong>{plural(apps, "connected app")}</strong> {moves ? `will move to ${tableLabel(status, defaultConsole)}` : `will stay on Console ${defaultConsole}`}
-                  {" "}and fall back to the global safes.
+                  <strong>{plural(apps, "connected app")}</strong> {to === null ? "may change console" : moves ? `will move to ${tableLabel(status, to)}` : `will stay on Console ${from}`}
+                  {" "}and fall back to {after.rights}.
                 </>
               )}
             </p>
             {moves && (
               <p>
-                Devices matching it go from Console {from} to Console {defaultConsole} (the default).
+                Devices matching it go from Console {from} to {to === null ? "another profile's console or the default one" : `Console ${to}${after.rights === "the global safes" ? " (the default)" : ""}`}.
                 {showMode ? " Show mode is on." : ""}
               </p>
             )}
@@ -1379,8 +1425,8 @@ function DeviceProfilesCard({
                     <button
                       type="button"
                       aria-label={`Delete profile ${profile.name}`}
-                      disabled={remove.isPending}
-                      onClick={() => void removeProfile(profile)}
+                      aria-disabled={remove.isPending}
+                      onClick={() => void (remove.isPending || removeProfile(profile))}
                     >
                       Delete
                     </button>
@@ -1444,7 +1490,10 @@ function ProfileEditor({
     dirtyRef.current = JSON.stringify([profile, strips]) !== snapshot.current;
   }, [profile, strips, dirtyRef]);
   useEffect(() => () => void (dirtyRef.current = false), [dirtyRef]);
-  const set = (patch: Partial<BridgeProfile>) => setProfile((p) => ({ ...p, ...patch }));
+  const set = (patch: Partial<BridgeProfile>) => {
+    setFormError(null);
+    setProfile((p) => ({ ...p, ...patch }));
+  };
   const setMatch = (key: "ip" | "mac" | "model", value: string) => set({ match: { ...profile.match, [key]: value.trim() || undefined } });
 
   // A server refusal appears next to the Save button; bring it into view (iPad portrait puts it below the fold).
@@ -1454,8 +1503,28 @@ function ProfileEditor({
     }
   }, [save.isError, save.error, formError]);
 
+  const table = profile.console;
+  const tableMissing = table === "B" && !status.consoles.B.configured;
   const nothingAllowed = profile.mode === "allow" && SECTIONS.every(({ kind }) => strips[kind].length === 0);
+  const blocked = save.isPending || !profile.name.trim() || tableMissing;
+  /** Why the server would refuse a field, in the words of the form. A MAC saved as it is stays (the server leaves it too). */
+  function fieldProblem(): string | null {
+    const length = profile.name.length;
+    if (length > PROFILE_NAME_MAX) {
+      return `Name: at most ${PROFILE_NAME_MAX} characters (${length} now).`;
+    }
+    const mac = !isNew && profile.match.mac === initial.match.mac ? null : macProblem(profile.match.mac);
+    return mac === null ? null : `MAC: ${mac}.`;
+  }
   function submit() {
+    if (blocked) {
+      return;
+    }
+    const problem = fieldProblem();
+    if (problem !== null) {
+      setFormError(problem);
+      return;
+    }
     // "Only these strips" with none would let the device change nothing ("only nothing"): the server refuses it too.
     if (nothingAllowed) {
       setFormError("Pick at least one strip this device may change, or choose “Extra safe strips” to protect strips instead.");
@@ -1502,8 +1571,6 @@ function ProfileEditor({
     });
   }
 
-  const table = profile.console;
-  const tableMissing = table === "B" && !status.consoles.B.configured;
   const NOT_SAVABLE = "Can't be saved until Console B has an address (Sync tab).";
 
   return (
@@ -1601,8 +1668,9 @@ function ProfileEditor({
           {formError ?? friendlyError(save.error)}
         </p>
       )}
+      {/* aria-disabled, not disabled: saving, then show mode's question answered no, it keeps the focus. */}
       <div className="mixer-fade-actions profile-editor__actions">
-        <button type="button" className="button--primary" data-pending={save.isPending || undefined} disabled={save.isPending || !profile.name.trim() || tableMissing} onClick={submit}>
+        <button type="button" className="button--primary" data-pending={save.isPending || undefined} aria-disabled={blocked} onClick={submit}>
           Save profile
         </button>
         <button type="button" onClick={() => onDone(isNew ? "" : initial.id)}>

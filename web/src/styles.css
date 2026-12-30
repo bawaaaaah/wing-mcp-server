@@ -6155,7 +6155,7 @@ html {
   color: var(--text-muted);
 }
 
-/* Profile list: Edit and Delete the same width on one row; the match text never breaks mid-value. */
+/* Profile list: Edit and Delete the same width on one row; the match text wraps, so that a long one does not push them out. */
 .profile-actions {
   white-space: nowrap;
 }
@@ -6169,11 +6169,12 @@ html {
 }
 
 .profile-match {
-  white-space: nowrap;
+  min-width: 12rem;
+  overflow-wrap: anywhere;
 }
 
-@media (max-width: 900px) {
-  /* Phone and portrait tablet: one block per profile, its rights and buttons under its name. As a table they were cut off
+@media (max-width: 1200px) {
+  /* Phone, tablet and narrow window (a table has no room there for a long model): one block per profile, its rights and buttons under its name. As a table they were cut off
      past the edge, with nothing showing that there was more (headers stay for screen readers). */
   .profile-list thead {
     position: absolute;

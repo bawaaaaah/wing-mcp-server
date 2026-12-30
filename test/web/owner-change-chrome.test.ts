@@ -55,7 +55,7 @@ describe("another operator signs in while a dialog is open, in Chrome (OwnerScop
   before(async function () {
     browser = await chromeOrSkip(this);
     const script = await bundle({ contents: ENTRY });
-    html = `<!doctype html><html><body><div id="root"></div><script>${script}</script></body></html>`;
+    html = `<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body><div id="root"></div><script>${script}</script></body></html>`;
   });
   afterEach(async () => {
     for (const page of pages.splice(0)) {
@@ -97,4 +97,23 @@ describe("another operator signs in while a dialog is open, in Chrome (OwnerScop
     expect(await page.evaluate<boolean>("document.querySelector('dialog').open")).to.equal(false);
     expect(await active(page)).to.equal("main");
   });
+
+  // UI review: focused without scrolling, the notice was above the screen of a phone, and nothing said it.
+  for (const width of [360, 390]) {
+    it(`edits dropped while the operator is down the page (${width} px): the notice is on the screen`, async () => {
+      const page = await servePage(browser as BrowserLike, html);
+      pages.push(page);
+      await page.setViewportSize({ width, height: 700 });
+      await page.waitForFunction("document.getElementById('replace') !== null");
+      await page.evaluate<void>("window.withDraft()");
+      // Rules, not the elements' own style: the page is drawn anew. No scroll anchoring, as in Safari on a phone.
+      await page.evaluate<void>("(() => { document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none } h2 { margin-top: 1500px } #main { padding-bottom: 3000px }' })); document.getElementById('replace').scrollIntoView({ block: 'center' }); })()");
+      await page.evaluate<void>("window.signIn('passkey:bob')");
+      await frames(page, 3);
+      const { top, bottom } = await page.evaluate<{ top: number; bottom: number }>("(({ top, bottom }) => ({ top, bottom }))(document.querySelector('.drafts-dropped').getBoundingClientRect())");
+      expect(top).to.be.at.least(0);
+      expect(bottom).to.be.at.most(700);
+      expect(await active(page)).to.equal("drafts-dropped");
+    });
+  }
 });

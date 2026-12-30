@@ -3,6 +3,7 @@
 // are the parts of BridgeStatus (api/queries.ts) it reads.
 
 import type { ConsoleFailure } from "../../../shared/console-failure.js";
+import { matchProfile, normalizeMac, type DeviceMatch } from "../../../shared/device-match.js";
 import type { RouteRefusal } from "../../../shared/route-refusal.js";
 import { ApiError, partText, refusalParts, withoutKey, type RefusalPart } from "../api/api-error.js";
 
@@ -431,6 +432,30 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/**
+ * What the devices of the profile `id` get once it is deleted: another profile that recognises them (one
+ * for every device, say), else the global safes, and from which console. Judged for the connected apps
+ * that have it, or, none connected, for a device with its criteria. `console`: null when they differ.
+ */
+export function afterProfileDeleted(
+  status: {
+    readonly profiles: readonly { id: string; name: string; match: DeviceMatch; console: Table }[];
+    readonly defaultConsole: Table;
+    readonly clients: readonly { address: string; identity: { mac: string | null; model: string | null; profile?: string | null } }[];
+  },
+  id: string,
+): { rights: string; console: Table | null } {
+  const match: DeviceMatch = status.profiles.find((p) => p.id === id)?.match ?? {};
+  const rest = status.profiles.filter((p) => p.id !== id);
+  const using = status.clients.filter((c) => c.identity.profile === id).map(({ address, identity }) => ({ ip: address, mac: identity.mac, model: identity.model }));
+  const next = (using.length > 0 ? using : [{ ip: match.ip ?? "", mac: normalizeMac(match.mac), model: match.model ?? null }]).map((device) => matchProfile(rest, device));
+  const rights = new Set(next.map((p) => (p ? `the profile “${p.name}”` : "the global safes")));
+  const consoles = new Set(next.map((p) => p?.console ?? status.defaultConsole));
+  const [only, ...others] = rights;
+  const [console, ...more] = consoles;
+  return { rights: others.length === 0 && only !== undefined ? only : "another profile or the global safes", console: more.length === 0 && console !== undefined ? console : null };
+}
+
 /** The question of "Clear all" for `n` strips marked, allowed ones or safe ones. */
 export function clearSafesTitle(n: number, allowed: boolean): string {
   const kind = allowed ? "allowed" : "safe";
@@ -440,41 +465,34 @@ export function clearSafesTitle(n: number, allowed: boolean): string {
 /** A bridge change that drops connected apps: the bridge turned off, or a listener moved to another port. */
 export type DisconnectingChange = { kind: "off" } | { kind: "oscPort" | "nativePort"; from: number; to: number };
 
+/** The connected apps `change` drops: all of them (the bridge off), or those of the listener it moves. */
+export function droppedApps(change: DisconnectingChange, clients: readonly { transport: "osc" | "native" }[]): number {
+  return change.kind === "off" ? clients.length : clients.filter((c) => c.transport === (change.kind === "oscPort" ? "osc" : "native")).length;
+}
+
 /**
- * The question asked before `change` when an app it drops is connected or show mode is on (null:
- * nothing to ask). `clients`: the connected apps, by transport. Turning the bridge off drops them all;
- * moving the OSC port, the OSC apps (they must be pointed at the new one); the native port, the native ones.
+ * The question asked before `change`, which drops connected apps: turning the bridge off drops them all;
+ * moving the OSC port, the OSC apps (they must be pointed at the new one); the native port, the native
+ * ones. Null when none is connected: the page has nothing to ask (show mode may: the server says so).
  */
-export function disconnectQuestion(
-  change: DisconnectingChange,
-  clients: readonly { transport: "osc" | "native" }[],
-  showMode: boolean,
-): { title: string; lines: string[]; confirmLabel: string } | null {
-  const dropped = change.kind === "off" ? clients.length : clients.filter((c) => c.transport === (change.kind === "oscPort" ? "osc" : "native")).length;
-  if (dropped === 0 && !showMode) {
+export function disconnectQuestion(change: DisconnectingChange, clients: readonly { transport: "osc" | "native" }[]): { title: string; confirmLabel: string } | null {
+  if (droppedApps(change, clients) === 0) {
     return null;
   }
-  const apps = plural(dropped, change.kind === "off" ? "connected app" : change.kind === "oscPort" ? "connected OSC app" : "connected native app");
-  const note = showMode ? ["Show mode is on."] : [];
+  return change.kind === "off"
+    ? { title: "Turn the bridge off?", confirmLabel: "Turn off" }
+    : { title: `Move the bridge's ${change.kind === "oscPort" ? "OSC" : "native"} port to ${change.to}?`, confirmLabel: "Move port" };
+}
+
+/** What disconnectQuestion's question says, for the `dropped` apps connected now (none left while it was open: 0). */
+export function disconnectText(change: DisconnectingChange, dropped: number): string {
   if (change.kind === "off") {
-    return {
-      title: "Turn the bridge off?",
-      lines: [
-        dropped === 0 ? "No app is connected through it now." : `${apps} will be disconnected, and cannot reach the console through this server until the bridge is back on.`,
-        ...note,
-      ],
-      confirmLabel: "Turn off",
-    };
+    return dropped === 0
+      ? "No app is connected through it now."
+      : `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until the bridge is back on.`;
   }
   const which = change.kind === "oscPort" ? "OSC" : "native";
-  return {
-    title: `Move the bridge's ${which} port to ${change.to}?`,
-    lines: [
-      dropped === 0
-        ? `No ${which} app is connected now; apps must then use port ${change.to}.`
-        : `${apps} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`,
-      ...note,
-    ],
-    confirmLabel: "Move port",
-  };
+  return dropped === 0
+    ? `No ${which} app is connected now; apps must then use port ${change.to}.`
+    : `${plural(dropped, `connected ${which} app`)} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`;
 }
