@@ -75,10 +75,11 @@ function portChange(before: BridgeRoutingView, after: BridgeRoutingView, port: B
     return discoveryPortChange(before.discoveryPort ?? before.lastDiscoveryPort, after.discoveryPort, backOn);
   }
   const change = `${port.port} port ${before[port.key] ?? before[port.lastKey]} -> ${after[port.key]}${backOn ? `: ${port.backOn}` : ""}`;
-  return { kind: "port", port: port.port, backOn, text: `console ${moved.console} moved (${moved.host} ${change}) while ${moved.while}` };
+  const text = `console ${moved.console} moved (${moved.host} ${change}) while ${moved.while}`;
+  return { kind: "port", port: port.port, backOn, text, told: toldBy(text, routesOfBoth(before, after)) };
 }
 
-/** Console A stays where it is: only where the bridge asks who it is changes, and no device is cut off. */
+/** Console A stays where it is: only where the bridge asks who it is changes, and no device is cut off, whichever console it is on: the words are all of it. */
 function discoveryPortChange(from: number | undefined, to: number | undefined, backOn: boolean): GateReason {
   const text =
     `console A's discovery port changed (${from} -> ${to})${backOn ? " since discovery last ran" : ""}: ` +
@@ -93,6 +94,9 @@ function matchKey(match: BridgeProfile["match"]): string {
 /** Who goes where under a view, connected or not: what a yes to a console moving under them is bound to (toldBy). */
 const routesOf = ({ defaultConsole, profiles }: BridgeRoutingView): unknown => [defaultConsole, profiles.map(({ id, match, console }) => [id, matchKey(match), console])];
 
+/** Those before and after a change: another client's edit of any of them (the default console, a profile, the order) makes the same words another change. */
+const routesOfBoth = (before: BridgeRoutingView, after: BridgeRoutingView): unknown => [routesOf(before), routesOf(after)];
+
 /** A view's consoles and who goes to each. */
 const wholeOf = (view: BridgeRoutingView): unknown => [view.host, view.oscPort, view.nativePort, view.discoveryPort, view.peerHost, view.peerOscPort, routesOf(view)];
 
@@ -105,7 +109,7 @@ const wholeOf = (view: BridgeRoutingView): unknown => [view.host, view.oscPort, 
  * giving it its first one cuts those off while it runs, and nobody when it is turned back on. Null
  * when neither.
  */
-function consoleAUnderListeners({ previous, next, before, listens }: RoutingChange): GateReason | null {
+function consoleAUnderListeners({ previous, next, before, after, listens }: RoutingChange): GateReason | null {
   const now = consoleAAddress(next);
   const moved = listenersOfAnotherConsoleA(previous, next, viewRoutesToB(before));
   const [live, back] = [moved.filter(({ running }) => running), moved.filter(({ running }) => !running)];
@@ -119,11 +123,11 @@ function consoleAUnderListeners({ previous, next, before, listens }: RoutingChan
   if (live.length > 0) {
     const cutsOff = live.some(({ kind }) => listens(kind));
     const text = `console A moved (${change}) while the bridge runs with its address (${names(live)})${cutsOff ? ": connected devices are cut off" : ""}`;
-    return { kind: "console-a-live", text, told: toldBy(text, [was, now]) };
+    return { kind: "console-a-live", text, told: toldBy(text, [was, now, routesOfBoth(before, after)]) };
   }
   const oscBackOn = back.some(({ kind }) => kind === "osc");
   const since = `console A moved (${change}) since the bridge last ran with its address (${names(back)}, turned back on)`;
-  return { kind: "console-a-back-on", tab: oscBackOn && previous.bridgeOsc !== next.bridgeOsc ? "config" : undefined, text: since, told: toldBy(since, [was, now]) };
+  return { kind: "console-a-back-on", tab: oscBackOn && previous.bridgeOsc !== next.bridgeOsc ? "config" : undefined, text: since, told: toldBy(since, [was, now, routesOfBoth(before, after)]) };
 }
 
 /** The listeners `next` keeps on or turns back on for another console A (`was`) than theirs before: `running` in `previous`, or not. */
@@ -188,7 +192,7 @@ const LISTENER_SETTING_WORDS: readonly {
  * without it being known what it last ran with is asked for as such, unless a setting that is known
  * already is.
  */
-function listenerSettingChanges(previous: WingConfig, next: WingConfig, listens: (kind: BridgeListener) => boolean): GateReason[] {
+function listenerSettingChanges({ previous, next, before, after, listens }: RoutingChange): GateReason[] {
   // The OSC bridge is turned on in the Config tab: the Bridge tab has no switch for it.
   const oscSwitched = previous.bridgeOsc !== next.bridgeOsc;
   const listeners = BRIDGE_LISTENERS.filter((listener) => listener.on(next)).map((listener) => ({
@@ -210,7 +214,9 @@ function listenerSettingChanges(previous: WingConfig, next: WingConfig, listens:
       ({ running, was, now }) =>
         `${what} changed (${was?.[key] || empty} -> ${now[key] || empty})${running ? "" : " since it last ran"}: ${listening.length > 0 ? then : (nobodyOn ?? then)}`,
     );
-    return [...new Set(said)].map((text) => ({ kind: "listener", tab, text }));
+    // Those of discovery cut nobody off, whichever console they are on: their words are all of it.
+    const bound = !kinds.includes("discovery");
+    return [...new Set(said)].map((text) => ({ kind: "listener", tab, text, ...(bound ? { told: toldBy(text, routesOfBoth(before, after)) } : {}) }));
   });
   const lacking = (kind: BridgeListener, was: ListenerSettings, now: ListenerSettings): boolean => {
     const own = LISTENER_SETTING_WORDS.filter(({ kinds }) => kinds.includes(kind)).map(({ key }) => key);
@@ -357,18 +363,18 @@ function reroutedReasons({ before, after, devicesRouted }: RoutingChange): GateR
   if (!devicesRouted || !(viewRoutesToB(before) || viewRoutesToB(after))) {
     return [];
   }
-  return [...(before.defaultConsole === after.defaultConsole ? [] : [other(`default console ${before.defaultConsole} -> ${after.defaultConsole}`, [routesOf(before), routesOf(after)])]), ...profileRoutingChanges(before, after)];
+  return [...(before.defaultConsole === after.defaultConsole ? [] : [other(`default console ${before.defaultConsole} -> ${after.defaultConsole}`, routesOfBoth(before, after))]), ...profileRoutingChanges(before, after)];
 }
 
-/** Profiles added, sent to another console, given other criteria, removed or reordered. Each bound to that profile (two may have one name), as it was and as it is. */
+/** Profiles added, sent to another console, given other criteria, removed or reordered. Each bound to that profile (two may have one name) and to where everyone goes, before and after. */
 function profileRoutingChanges(before: BridgeRoutingView, after: BridgeRoutingView): GateReason[] {
   const was = new Map(before.profiles.map((p) => [p.id, p]));
   const now = new Map(after.profiles.map((p) => [p.id, p]));
   const reasons: GateReason[] = [];
-  const said = (profile: BridgeRoutingView["profiles"][number] | undefined): unknown => (profile ? [profile.id, matchKey(profile.match), profile.console] : null);
+  const routes = routesOfBoth(before, after);
   for (const profile of after.profiles) {
     const old = was.get(profile.id);
-    const decided = [said(old), said(profile)];
+    const decided = [profile.id, routes];
     if (!old) {
       reasons.push(other(`new profile "${profile.name}" on console ${profile.console}`, decided));
       continue;
@@ -382,12 +388,12 @@ function profileRoutingChanges(before: BridgeRoutingView, after: BridgeRoutingVi
   }
   for (const profile of before.profiles) {
     if (!now.has(profile.id)) {
-      reasons.push(other(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`, [said(profile), after.defaultConsole]));
+      reasons.push(other(`profile "${profile.name}" removed: its devices go from console ${profile.console} to another profile's or ${after.defaultConsole}`, [profile.id, routes]));
     }
   }
   const order = (v: BridgeRoutingView) => v.profiles.filter((p) => was.has(p.id) && now.has(p.id)).map((p) => p.id).join("\u0000");
   if (order(before) !== order(after)) {
-    reasons.push(other("profiles reordered: a tie between equally specific profiles may now go the other way", [order(before), order(after)]));
+    reasons.push(other("profiles reordered: a tie between equally specific profiles may now go the other way", routes));
   }
   return reasons;
 }
@@ -424,7 +430,7 @@ function consoleAMoves(change: RoutingChange): GateReason[] {
   // Only the OSC bridge talks to that port: with the native one alone, nothing moves.
   if (devicesStayOnA(change, ["osc"]) && before.oscPort !== undefined && after.oscPort !== undefined && before.oscPort !== after.oscPort) {
     const text = `console A moved (${host}:${before.oscPort} -> ${host}:${after.oscPort}) while devices are routed to it`;
-    reasons.push({ kind: "console-a", text, told: toldBy(text, [routesOf(before), routesOf(after)]) });
+    reasons.push({ kind: "console-a", text, told: toldBy(text, routesOfBoth(before, after)) });
   }
   if (routedToA && portMoved(before, after, NATIVE_PORT)) {
     reasons.push(portChange(before, after, NATIVE_PORT, { console: "A", host, while: "devices are routed to it" }));
@@ -470,7 +476,7 @@ function peerReasons(change: RoutingChange): GateReason[] {
   if (peerMoved(change)) {
     // The port alone: said, "10.0.0.2 -> 10.0.0.2" telling nothing.
     const [from, to] = before.peerHost === after.peerHost ? [`:${before.peerOscPort}`, `:${after.peerOscPort}`] : ["", ""];
-    return [other(`console B moved (${before.peerHost}${from} -> ${after.peerHost || "none"}${to}) while devices are routed to it`, [consoleAddress(before.peerHost, before.peerOscPort), consoleAddress(after.peerHost, after.peerOscPort), routesOf(before)], change.connectedOn("B"))];
+    return [other(`console B moved (${before.peerHost}${from} -> ${after.peerHost || "none"}${to}) while devices are routed to it`, [consoleAddress(before.peerHost, before.peerOscPort), consoleAddress(after.peerHost, after.peerOscPort), routesOfBoth(before, after)], change.connectedOn("B"))];
   }
   return devicesStayOnB(change) && portMoved(before, after, NATIVE_PORT)
     ? [portChange(before, after, NATIVE_PORT, { console: "B", host: before.peerHost, while: "devices are routed to it" })]
@@ -608,7 +614,7 @@ export function bridgeRoutingChangesNeedingConfirm(
   const reasons = [
     ...rerouted,
     ...consoleA,
-    ...listenerSettingChanges(previous, next, change.listens),
+    ...listenerSettingChanges(change),
     ...turnedOffUnderDevices(previous, next, connected),
     ...peer,
     ...untoldPortReasons(change, consoleA, peer),

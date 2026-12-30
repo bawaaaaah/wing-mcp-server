@@ -134,7 +134,8 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     expect(dialog(m)).to.include("native bridge's port will change");
     tablets.n = 3;
     await m.click(button(m, "Confirm and save"), 50);
-    const told = { confirmedAsks: [{ ask: "the native bridge's port changed (2222 -> 3222): its tablets are cut off" }] };
+    const told = { confirmedAsks: posts[1]?.confirmedAsks as { ask: string }[] };
+    expect(told.confirmedAsks.map(({ ask }) => ask.replace(/ [0-9a-f]{16}$/, ""))).to.deep.equal(["the native bridge's port changed (2222 -> 3222): its tablets are cut off"]);
     expect(posts).to.deep.equal([{ nativePort: 3222 }, { nativePort: 3222, confirm: true, confirmedDevices: 0, ...told }]);
     expect(config().bridgeNativePort, "nobody cut off yet").to.equal(2222);
     expect(dialog(m)).to.include("3 connected devices more than when this was confirmed").and.include("3 connected devices will be cut off.").and.include("does more than when you confirmed it");

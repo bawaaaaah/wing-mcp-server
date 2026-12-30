@@ -324,6 +324,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         const on = (...bridgeProfiles: BridgeProfile[]): Partial<WingConfig> => ({ bridgeProfiles });
         const [B1, B9] = [WingSyncConfigSchema.parse({ ...SYNC_B, peerOscPort: 2300 }), WingSyncConfigSchema.parse({ ...SYNC_B, peerHost: "10.0.0.9" })];
         const oscB = tablet(21);
+        const [D, E1, E2] = [P("d", { match: { ip: "10.0.0.7" }, console: "B" }), P("e", { name: "Keys", match: { model: "SM-X700" }, console: "B" }), P("f", { name: "Bass", match: { model: "SM-X700" } })];
         const CHANGES: { what: string; was: Partial<WingConfig>; patch: Partial<WingConfig>; meanwhile: Partial<Omit<Now, "previous">> & { was?: Partial<WingConfig> } }[] = [
           {
             what: "a profile pointed at .9 instead of .7, at .50 by then",
@@ -344,6 +345,19 @@ describe("show mode's rights gate: what each device may write, before and after"
           { what: "console B moved, one more device on it", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { connected: [oscB, tablet(22)] } },
           { what: "console B moved, from another port than it was at", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { was: { sync: B1 } } },
           { what: "console B moved, a profile sent to it by then, its device not connected", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { was: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" })) } },
+          // Nobody connected goes elsewhere for it, but the devices another client moved meanwhile do.
+          {
+            what: "a new profile sent to B, the default console A instead of B by then",
+            was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" })), meanwhile: { was: { bridgeDefaultConsole: "A" } },
+          },
+          {
+            what: "a profile on B removed, two others in another order by then",
+            was: { sync: SYNC_B, ...on(D, E1, E2) }, patch: on(E1, E2), meanwhile: { was: on(D, E2, E1), patch: on(E2, E1) },
+          },
+          { what: "a profile on B removed, another one gone by then", was: { sync: SYNC_B, ...on(D, E1, E2) }, patch: on(E1, E2), meanwhile: { was: on(D, E1), patch: on(E1) } },
+          { what: "the consoles' native port, a profile added by then", was: { sync: SYNC_B, bridgeNative: true }, patch: { meterTcpPort: 2300 }, meanwhile: { was: on(D) } },
+          { what: "the consoles' native port with everyone on B, a profile added by then", was: { sync: SYNC_B, bridgeNative: true, bridgeDefaultConsole: "B" }, patch: { meterTcpPort: 2300 }, meanwhile: { was: on(P("a", { match: { ip: "10.0.0.7" } })) } },
+          { what: "the bridge's OSC port, the default console B by then", was: { sync: SYNC_B }, patch: { bridgeOscPort: 3223 }, meanwhile: { was: { bridgeDefaultConsole: "B" } } },
           { what: "console A moved, one more tablet on the bridge", was: { bridgeNative: true }, patch: { host: "10.0.0.5" }, meanwhile: { tablets: 1 } },
           { what: "the native port, one more tablet on it", was: { bridgeNative: true }, patch: { bridgeNativePort: 3222 }, meanwhile: { tablets: 1 } },
           { what: "sync turned on, toward another console B", was: { sync: SYNC_B }, patch: { sync: { ...SYNC_B, enabled: true } }, meanwhile: { patch: { sync: { ...B9, enabled: true } } } },
@@ -366,10 +380,16 @@ describe("show mode's rights gate: what each device may write, before and after"
           });
         }
 
-        it("another client's save that changes nothing of it: no second question", () => {
-          const before: Now = { previous: config({ sync: SYNC_B, ...on(P("d", { match: { ip: "10.0.0.7" } })) }), patch: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" })) };
-          const other = P("e", { name: "Keys", match: { ip: "10.0.0.8" }, console: "B" });
-          expect(again(before, { previous: { ...before.previous, bridgeName: "FOH", ...on(P("d", { match: { ip: "10.0.0.7" } }), other) }, patch: on(P("d", { match: { ip: "10.0.0.7" }, console: "B" }), other) })).to.equal(null);
+        it("another client's save that sends nobody elsewhere: no second question", () => {
+          const X = P("d", { match: { ip: "10.0.0.7" } });
+          const before: Now = { previous: config({ sync: SYNC_B, ...on(X, E1) }), patch: on(D, E1) };
+          // A name, the bridge's or a profile's, the same MAC-less match typed otherwise: the routing is the one told of.
+          const renamed = { ...E1, name: "Synths", match: { model: "sm-x700" } };
+          expect(again(before, { previous: { ...before.previous, bridgeName: "FOH", ...on(X, renamed) }, patch: on(D, renamed) })).to.equal(null);
+          // What only changes how tablets find the bridge is the same wherever they go.
+          const found: Now = { previous: config({ sync: SYNC_B, bridgeNative: true, bridgeDiscovery: true }), patch: { discoveryPort: 2333, bridgeName: "FOH" }, tablets: 1 };
+          expect(changeAsks(found, at(found)).reasons).to.have.length(2);
+          expect(again(found, { previous: { ...found.previous, ...on(D) }, tablets: 3 })).to.equal(null);
         });
       });
 

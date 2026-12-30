@@ -513,8 +513,11 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   `PATCH /api/plugins/wing/config`), is compared with what the
   change does as it applies: something new is a `403` again, with every reason it has then, and so is what reads
   the same but is not the change that was told (each of `told` holds what it goes from and to, not the words
-  alone: a profile another client pointed elsewhere meanwhile, another profile of the same name, console B left
-  from another port, other profiles sent to the console that moves), or the same done to more connected devices:
+  alone: another profile of the same name, console B left from another port; and, for what sends devices to
+  another console or moves a console, the consoles' native port or the OSC and native listeners' own port or
+  interface under them, where every device goes before and after: the default console, or a profile's console, criteria, place in
+  the list or presence changed by another client meanwhile, its devices connected or not), or the same done to
+  more connected devices:
   cut off, sent to the other console, on the console B that moves, or let change less. Fewer of them is not, nor
   is what only changes how tablets find the bridge, however many are connected. Without `confirmedAsks` (a tool, another client), `confirm: true` covers whatever the change does then.
   The dashboard asks the server first about a connected profile sent to another console, a profile deleted, another
