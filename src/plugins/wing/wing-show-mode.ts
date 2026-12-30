@@ -1,6 +1,7 @@
 // Show mode's config gates: what a saved config change would newly do live between the consoles,
-// for every path that saves one. Two gates, in one registry (CONFIG_GATES): sync (one console starts
-// following the other) and the bridge's routing (devices move to another console).
+// for every path that saves one. Three gates, in one registry (CONFIG_GATES): sync (one console starts
+// following the other), the bridge's routing (devices move to another console, or are cut off) and
+// what bridged apps may change (more of the console becomes read-only for them).
 //
 // - The confirmable paths (the sync and bridge tools and their dashboard routes) evaluate every gate
 //   with clearConfigChange() on the patch they save over the config in force: refused with their own
@@ -53,6 +54,10 @@ export type GateReason = { readonly text: string } & (
     }
   /** The native or the discovery port only; `backOn`: not in use before, it is being turned back on at another port. */
   | { readonly kind: "port"; readonly port: "native" | "discovery"; readonly backOn: boolean }
+  /** A part of the bridge turned off while devices are connected to it (discovery: to the native bridge it announces). */
+  | { readonly kind: "part-off"; readonly part: BridgeListener }
+  /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
+  | { readonly kind: "rights"; readonly setting: "safes-mode" | "safes-scope" | "global-lock" }
 );
 
 const other = (text: string): GateReason => ({ kind: "other", text });
@@ -169,6 +174,14 @@ interface ListenerSettings {
 }
 type LastListeners = { [K in BridgeListener]?: ListenerSettings | undefined };
 
+/** The settings that say how the marked strips read, and what is locked with them; which strips are marked is not one. */
+interface BridgeRights {
+  safesMode: WingConfig["bridgeSafesMode"];
+  safesScope: WingConfig["bridgeSafesScope"];
+  protectGlobal: boolean;
+}
+const rightsOf = (config: WingConfig): BridgeRights => ({ safesMode: config.bridgeSafesMode, safesScope: config.bridgeSafesScope, protectGlobal: config.bridgeProtectGlobal });
+
 /**
  * What decides which console each bridged device reaches: console A's address, the default console,
  * the profiles' criteria, order and consoles, and console B's address. Built from a saved config or
@@ -215,6 +228,12 @@ export interface BridgeRoutingView {
    * turned back on is asked for whatever its settings are, as with a routing that cannot be read.
    */
   lastListeners?: LastListeners | undefined;
+  /**
+   * Recorded only: what bridged apps could change when the bridge last ran, so turning it back on more
+   * restricted is asked for as restricting it while it runs is. Absent (a record saved by an older
+   * server, or that part unreadable): not compared.
+   */
+  lastRights?: BridgeRights | undefined;
   defaultConsole: BridgeConsole;
   profiles: Pick<BridgeProfile, "id" | "name" | "match" | "console">[];
   peerHost: string;
@@ -240,6 +259,7 @@ const RecordedPartsSchema = z.object({
   lastDiscoveryPort: lenient(z.number()),
   lastConsoleA: lenient(z.object({ osc: ConsoleAAddressSchema, native: ConsoleAAddressSchema, discovery: ConsoleAAddressSchema })),
   lastListeners: lenient(z.object({ osc: ListenerSettingsSchema, native: ListenerSettingsSchema, discovery: ListenerSettingsSchema })),
+  lastRights: lenient(z.object({ safesMode: z.enum(["blacklist", "whitelist"]), safesScope: z.enum(["mix", "full"]), protectGlobal: z.boolean() })),
 });
 
 const BridgeRoutingViewSchema = RecordedPartsSchema.extend({
@@ -304,6 +324,7 @@ export function lastActiveRoutingFor(previous: WingConfig | null | undefined, ne
     lastDiscoveryPort,
     lastConsoleA: ran && previous ? lastConsoleAOf(ran, previous) : view.lastConsoleA,
     lastListeners: ran ? lastListenersOf(ran, previous) : view.lastListeners,
+    lastRights: ran ? rightsOf(ran) : view.lastRights,
   });
 }
 
@@ -589,9 +610,63 @@ function listenerSettingChanges(previous: WingConfig, next: WingConfig): GateRea
     : changes;
 }
 
+/** The devices connected to the bridge now, by the listener that serves them. */
+export interface ConnectedDevices {
+  /** OSC apps heard lately (the OSC bridge forgets a silent one). */
+  readonly osc: number;
+  readonly native: number;
+}
+
+const counted = (n: number, one: string): string => `${n} connected ${one}${n === 1 ? "" : "s"}`;
+
+/**
+ * A part of the bridge turned off, the bridge staying on, while devices are connected to it: they are
+ * cut off. Discovery cuts nobody off, but the tablets connected through what it announces do not find it
+ * again. Nobody connected: nothing to say. The native bridge turned off takes discovery with it, said once.
+ */
+function partsTurnedOff(previous: WingConfig, next: WingConfig, connected: () => ConnectedDevices): GateReason[] {
+  // The setting itself: stopped by console A's host being cleared, it is that move that is asked about.
+  const off = (kind: BridgeListener): boolean => {
+    const listener = BRIDGE_LISTENERS.find((each) => each.kind === kind);
+    return listener !== undefined && listener.on(previous) && !listener.on({ ...next, host: previous.host });
+  };
+  const parts = BRIDGE_LISTENERS.map(({ kind }) => kind).filter(off);
+  if (!previous.bridgeEnabled || parts.length === 0) {
+    return [];
+  }
+  const { osc, native } = connected();
+  const reasons: GateReason[] = [];
+  if (parts.includes("osc") && osc > 0) {
+    reasons.push({ kind: "part-off", part: "osc", text: `the OSC bridge will be turned off: ${counted(osc, "OSC app")} will be disconnected` });
+  }
+  if (parts.includes("native") && native > 0) {
+    reasons.push({ kind: "part-off", part: "native", text: `native apps will no longer be served: ${counted(native, "tablet")} will be disconnected` });
+  } else if (parts.includes("discovery") && native > 0) {
+    reasons.push({
+      kind: "part-off",
+      part: "discovery",
+      text: `discovery will no longer be answered: ${counted(native, "tablet")} will not find the bridge in ${native === 1 ? "its" : "their"} list any more after a disconnection`,
+    });
+  }
+  return reasons;
+}
+
 /** Nothing but the bridge's own listener settings: no device goes to another console, the words of a refusal say so. */
 export function onlyListenerSettings(reasons: readonly GateReason[]): boolean {
   return reasons.length > 0 && reasons.every((reason) => reason.kind === "listener");
+}
+
+/** What a bridge change does, in the words of its refusals ("this bridge change …"): each kind of effect among `reasons`, once. */
+export function bridgeChangeEffect(reasons: readonly GateReason[]): string {
+  const has = (...kinds: GateReason["kind"][]): boolean => reasons.some((reason) => kinds.includes(reason.kind));
+  // Listeners restart when devices move, too: the move is what is said.
+  const moves = reasons.some(({ kind }) => kind !== "listener" && kind !== "part-off" && kind !== "rights");
+  const effects = [
+    ...(moves ? ["moves devices to another console"] : has("listener") ? ["restarts what devices are connected to, or changes how they find it"] : []),
+    ...(has("part-off") ? ["turns off a part of the bridge connected devices use"] : []),
+    ...(has("rights") ? ["makes more of the console read-only for bridged apps"] : []),
+  ];
+  return effects.join(" and ");
 }
 
 export interface BridgeRoutingGateOptions {
@@ -603,6 +678,8 @@ export interface BridgeRoutingGateOptions {
   lastActive?: BridgeRoutingView | null;
   /** The connected clients whose console differs between two routings ("10.0.0.21 (SM-X700): A -> B"). */
   movedClients?: (before: BridgeRoutingView, after: BridgeRoutingView) => string[];
+  /** How many devices are connected now. Absent: none. */
+  connected?: () => ConnectedDevices;
 }
 
 /**
@@ -620,7 +697,8 @@ export interface BridgeRoutingGateOptions {
  *   restarts, and its apps are cut off (also one with a listen error: they retry the address it had);
  * - a listener turned back on for another console A, or with other settings, than it last ran for
  *   (lastConsoleA, lastListeners), or without those settings being known;
- * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`).
+ * - the bridge turned on with a routing that differs from the one it last ran with (`lastActive`);
+ * - a part of it turned off while devices are connected to it (`connected`), the bridge staying on.
  * The connected clients whose console actually changes are listed too (`movedClients`). Turning the
  * bridge off is never gated, and with every device on console A before and after, profile edits move
  * nobody to another console. In show mode each needs `confirm: true`.
@@ -711,6 +789,7 @@ export function bridgeRoutingChangesNeedingConfirm(
   }
   const consoleAMoved = reasons.slice(reasonsBeforeA).some((reason) => reason.kind !== "port");
   reasons.push(...listenerSettingChanges(previous, next));
+  reasons.push(...partsTurnedOff(previous, next, () => opts.connected?.() ?? { osc: 0, native: 0 }));
   const peer = (v: BridgeRoutingView) => consoleAddress(v.peerHost, v.peerOscPort);
   // No host for B before: the devices already routed to B were turned away (fail closed), and setting
   // one lets them reach B, which is what routing them there asked for (confirmed then, in show mode).
@@ -752,12 +831,13 @@ export class WingBridgeShowModeGateError extends WingShowModeGateError {
     super(`Show mode is on and ${WingBridgeShowModeGateError.advice(reasons, shownReasons(texts))}`, texts);
   }
 
+  static readonly THROUGH_BRIDGE = "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.";
+
   /** What is changing, and how to make the change. */
   private static advice(reasons: readonly GateReason[], shown: string): string {
     const has = (kind: GateReason["kind"]): boolean => reasons.some((reason) => reason.kind === kind);
     const generic =
-      `this config change moves bridged devices to another console (${shown}). ` +
-      "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.";
+      `this config change moves bridged devices to another console (${shown}). ` + WingBridgeShowModeGateError.THROUGH_BRIDGE;
     // Turning the bridge on is what is refused then: the Bridge tab confirms it, as any other.
     if (has("bridge-on")) {
       return generic;
@@ -780,9 +860,11 @@ export class WingBridgeShowModeGateError extends WingShowModeGateError {
     }
     if (onlyListenerSettings(reasons)) {
       return (
-        `this config change restarts what bridged devices are connected to, or changes how they find it (${shown}). ` +
-        "Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config."
+        `this config change restarts what bridged devices are connected to, or changes how they find it (${shown}). ` + WingBridgeShowModeGateError.THROUGH_BRIDGE
       );
+    }
+    if (reasons.every((reason) => reason.kind === "listener" || reason.kind === "part-off")) {
+      return `this config change ${bridgeChangeEffect(reasons)} (${shown}). ${WingBridgeShowModeGateError.THROUGH_BRIDGE}`;
     }
     const ports = reasons.filter((reason) => reason.kind === "port");
     if (ports.length === 0) {
@@ -807,9 +889,74 @@ export class WingBridgeShowModeGateError extends WingShowModeGateError {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The bridge rights gate's reasons.
+
+/** Whether any strip is marked in the bridge's list (protected, or the only ones writable). */
+const anyMarked = (config: WingConfig): boolean => Object.values(config.bridgeSafes).some((list) => list.length > 0);
+
+/** What bridged apps can change in `config`, or, the bridge off, could when it last ran, as recorded. Undefined: not known. */
+function recordedRights(config: WingConfig): BridgeRights | undefined {
+  return config.bridgeEnabled ? rightsOf(config) : recordedParts(config).lastRights;
+}
+
+/**
+ * What going from `previous` to `next` makes read-only for bridged apps, while the bridge is on (or
+ * turned back on, compared with what it last ran with):
+ * - the marked strips becoming the only ones writable (`whitelist`), whether any is marked or not;
+ * - the other way round with a strip marked: those the apps could change are now the protected ones;
+ * - with a strip marked, the writable ones reduced to their mix (`full` -> `mix`);
+ * - scene recall and /cfg locked, whatever is marked now: marking a strip later asks nothing.
+ * What only opens more is not asked: the lock off, `mix` -> `full`, `blacklist` with no strip marked.
+ * Marking strips is not either: it is what the list is for, one strip at a time, during a show. Whether
+ * a device is connected does not matter: the next one to connect finds itself locked out.
+ */
+export function bridgeRightsChangesNeedingConfirm(previous: WingConfig | null | undefined, next: WingConfig): GateReason[] {
+  const was = previous && next.bridgeEnabled ? recordedRights(previous) : undefined;
+  if (!was) {
+    return [];
+  }
+  const now = rightsOf(next);
+  const marked = anyMarked(next);
+  const reasons: GateReason[] = [];
+  if (was.safesMode === "blacklist" && now.safesMode === "whitelist") {
+    reasons.push({
+      kind: "rights",
+      setting: "safes-mode",
+      text: marked
+        ? "the marked strips will be the only ones bridged apps can change: everything else will become read-only for them"
+        : "only marked strips will be writable, and none is marked: everything will become read-only for bridged apps",
+    });
+  } else if (was.safesMode === "whitelist" && now.safesMode === "blacklist" && marked) {
+    reasons.push({
+      kind: "rights",
+      setting: "safes-mode",
+      text: "the marked strips will be protected: they will become read-only for bridged apps, which will be able to change the others instead",
+    });
+  } else if (was.safesMode === "whitelist" && now.safesMode === "whitelist" && was.safesScope === "full" && now.safesScope === "mix" && marked) {
+    reasons.push({
+      kind: "rights",
+      setting: "safes-scope",
+      text: "bridged apps will only be able to mix on the marked strips: the rest of them (a channel's EQ and dynamics, a bus's own sends) will become read-only",
+    });
+  }
+  if (!was.protectGlobal && now.protectGlobal) {
+    reasons.push({ kind: "rights", setting: "global-lock", text: "scene recall and console config will be locked for bridged apps while any strip is safe" });
+  }
+  return reasons;
+}
+
+/** The whole-config route (PUT) refusing, in show mode, a change that makes more of the console read-only for bridged apps. */
+export class WingBridgeRightsShowModeGateError extends WingShowModeGateError {
+  constructor(reasons: readonly GateReason[]) {
+    const texts = textsOf(reasons);
+    super(`Show mode is on and this config change ${bridgeChangeEffect(reasons)} (${shownReasons(texts)}). ${WingBridgeShowModeGateError.THROUGH_BRIDGE}`, texts);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The registry.
 
-export type ConfigGateId = "sync" | "bridge-routing";
+export type ConfigGateId = "sync" | "bridge-routing" | "bridge-rights";
 
 /** A config change as the gates see it: the config in force (null before the first one) and the one to save. */
 export interface ConfigChange {
@@ -874,13 +1021,26 @@ const BRIDGE_ROUTING_GATE: ConfigGate = Object.freeze({
   refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingBridgeShowModeGateError(reasons),
 });
 
+const BRIDGE_RIGHTS_GATE: ConfigGate = Object.freeze({
+  id: "bridge-rights",
+  inputs(config: WingConfig): unknown {
+    const [was, now] = [recordedRights(config) ?? null, rightsOf(config)];
+    // Strips marked count only where the list is, or was, the ones writable: a strip made safe elsewhere
+    // meanwhile does not undo what the operator confirmed of the rest.
+    const marked = now.safesMode === "whitelist" || was?.safesMode === "whitelist" ? anyMarked(config) : null;
+    return { bridgeEnabled: config.bridgeEnabled, was, now, marked };
+  },
+  reasons: ({ previous, next }: ConfigChange): GateReason[] => bridgeRightsChangesNeedingConfirm(previous, next),
+  refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingBridgeRightsShowModeGateError(reasons),
+});
+
 /**
  * Every gate, in order: sync's reasons come first in a combined refusal (a sync change that also
  * moves console B under bridged devices), and on the generic route sync's refusal wins. Exported for
  * the registry test (wing-show-mode-registry.test.ts) only: the paths reach the gates through
  * clearConfigChange() and assertConfigChangeAllowed().
  */
-export const CONFIG_GATES: readonly ConfigGate[] = Object.freeze([SYNC_GATE, BRIDGE_ROUTING_GATE]);
+export const CONFIG_GATES: readonly ConfigGate[] = Object.freeze([SYNC_GATE, BRIDGE_ROUTING_GATE, BRIDGE_RIGHTS_GATE]);
 
 /**
  * Show mode applies when it is on before or after the change: turning it on in the same save does not
@@ -999,7 +1159,7 @@ function sameForTheGates(confirmed: ConfigPatchChange, previous: WingConfig | nu
 export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
   constructor(reasons: string[]) {
     super(
-      `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
+      `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing and rights, show mode) changed after it was confirmed: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
         "Review it with the operator against the current settings, then send it again with confirm: true.",
       reasons,
     );

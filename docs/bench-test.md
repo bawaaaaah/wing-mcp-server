@@ -538,12 +538,15 @@ Each is coded to fail safe; the answers decide whether a default can change.
 ### 5.10 Show-mode confirmations (bridge bench 5)
 
 - [ ] **Do:** with show mode on: (a) move tablet 2's profile to A. (b) change tablet 2's profile IP.
-  (c) turn the bridge off, move the profile back to B, turn it on.
+  (c) turn the bridge off, move the profile back to B, turn it on. (d) with a tablet connected, untick
+  "Serve native apps", then Cancel; close every native app, wait 30 s and untick it again. (e) turn "Also
+  lock scene recall…" off, then on.
 - [ ] **Expect:** (a) asked for confirmation, listing tablet 2; confirmed, tablet 2 reconnects and shows A.
-  (b) asked too. (c) turning it on is asked. Every route answers `403` with `reasons` until `confirm:
+  (b) asked too. (c) turning it on is asked. (d) asked with the number of tablets that will be
+  disconnected; nobody connected, not asked. (e) off not asked, on asked. Every route answers `403` with `reasons` until `confirm:
   true`. Moving `host` (console A) is refused with "turn show mode off or the bridge off to move console
   A".
-- [ ] **Write down:** (a) asked ______ lists tablet 2 ______; (b) asked ______; (c) asked ______.
+- [ ] **Write down:** (a) asked ______ lists tablet 2 ______; (b) asked ______; (c) asked ______; (d) asked ______ then not ______; (e) asked on ______ off ______.
 - [ ] **If it fails:** not asked: show mode off, or the edit made while it was off.
 
 ### 5.11 Clean up

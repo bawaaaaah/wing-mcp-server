@@ -159,7 +159,8 @@ async function confirmAndSend(
 
 /**
  * A bridge setting sent as it is picked, nothing asked up front: show mode's 403, when one comes (a
- * setting discovery announces, a bridge turned on elsewhere meanwhile), is asked as any other.
+ * setting discovery announces, a part turned off under connected devices, the strips' mode or the scene
+ * lock made stricter, a bridge turned on elsewhere meanwhile), is asked as any other.
  * Every change of the bridge's settings goes through this or confirmAndSend, never a bare mutate():
  * the API's "send it again with confirm: true" would be shown as an error, and nothing saved.
  */
@@ -729,8 +730,8 @@ function NativeAppsSection({
             checked={status.native.enabled}
             disabled={configure.isPending}
             onChange={(event) => {
-              // Turned back on at another port than tablets last used, show mode asks (the server's
-              // reasons, then confirm: true), as for any routing change.
+              // Turned off with tablets connected, or back on at another port than they last used, show mode
+              // asks (the server's reasons, then confirm: true), as for any routing change.
               const native = event.target.checked;
               void sendSetting(confirm, configure, { native });
             }}
@@ -743,7 +744,7 @@ function NativeAppsSection({
             checked={status.discovery.enabled}
             disabled={configure.isPending || !status.native.enabled}
             onChange={(event) => {
-              // Turned back on after console A's discovery port moved, show mode asks, as for the native apps.
+              // Turned off with tablets connected, or back on after console A's discovery port moved, show mode asks too.
               const discovery = event.target.checked;
               void sendSetting(confirm, configure, { discovery });
             }}

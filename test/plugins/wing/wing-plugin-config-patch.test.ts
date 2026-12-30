@@ -602,6 +602,25 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  it("in show mode, what makes more read-only for bridged apps asks; what opens more does not", async () => {
+    await withPlugin({ showMode: true, bridgeEnabled: true, bridgeProtectGlobal: false }, async ({ plugin, disk, writes }) => {
+      const before = writes();
+      for (const [path, value, reason] of [
+        ["bridgeProtectGlobal", true, "scene recall and console config will be locked for bridged apps while any strip is safe"],
+        ["bridgeSafesMode", "whitelist", "only marked strips will be writable, and none is marked: everything will become read-only for bridged apps"],
+      ] as const) {
+        const err = (await rejection(plugin.patchConfig([{ path: [path], value }]))) as ConfigPatchError;
+        expect(err).to.be.instanceOf(ConfigPatchError).and.include({ status: 403 });
+        expect(err.details.reasons).to.deep.equal([reason]);
+        expect(writes(), "nothing written").to.equal(before);
+      }
+      await plugin.patchConfig([{ path: ["bridgeProtectGlobal"], value: true }, { path: ["bridgeSafesMode"], value: "whitelist" }], { confirm: true });
+      expect(disk()).to.include({ bridgeProtectGlobal: true, bridgeSafesMode: "whitelist" });
+      await plugin.patchConfig([{ path: ["bridgeProtectGlobal"], value: false }, { path: ["bridgeSafesMode"], value: "blacklist" }]);
+      expect(disk()).to.include({ bridgeProtectGlobal: false, bridgeSafesMode: "blacklist" });
+    });
+  });
+
   it("the whole-config PUT: a body that is no object (an array, a string, null) is malformed, 400 not 422", async () => {
     await withPlugin({}, async ({ plugin, writes }) => {
       for (const body of [[], ["host"], "host=10.0.0.2", null, 3]) {

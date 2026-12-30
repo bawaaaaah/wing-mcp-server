@@ -572,12 +572,14 @@ export class WingBridge {
   }
 
   /**
-   * What the show-mode gate needs from the running bridge: the routing it last ran with, and which
-   * connected clients a routing change would move (from what is known of them; nothing is looked up).
+   * What the show-mode gate needs from the running bridge: the routing it last ran with, how many
+   * devices are connected, and which of them a routing change would move (from what is known of them;
+   * nothing is looked up).
    */
   routingGate(): BridgeRoutingGateOptions {
     return {
       lastActive: this.lastActiveRouting,
+      connected: () => ({ osc: this.osc?.getClients().length ?? 0, native: this.native?.getStatus().sessions.length ?? 0 }),
       movedClients: (before, after) => {
         const moved = new Set<string>();
         for (const client of this.connectedClients()) {

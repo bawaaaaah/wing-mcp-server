@@ -8,14 +8,17 @@
 import { expect } from "chai";
 import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { LISTENER_KINDS, listenerKey, listenerRuns, type ListenerKind } from "../../../src/plugins/wing/wing-bridge-listeners.js";
+import { buildGlobalPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { bridgeSettingsFromConfig, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge-settings.js";
 import {
   assertConfigChangeAllowed,
   CONFIG_GATES,
   lastActiveRoutingFor,
   parseRoutingView,
+  WingBridgeRightsShowModeGateError,
   WingBridgeShowModeGateError,
   WingSyncShowModeGateError,
+  type ConnectedDevices,
   type BridgeRoutingView,
 } from "../../../src/plugins/wing/wing-show-mode.js";
 import { portReason, reason } from "./gate-reasons.js";
@@ -24,6 +27,10 @@ const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2"
 const SYNC_OFF = WingSyncConfigSchema.parse({ enabled: false, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
 const MON_A = BridgeProfileSchema.parse({ id: "foh", name: "FOH", match: { ip: "10.0.0.8" }, mode: "safes", console: "A" });
 const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
+
+const NOBODY: ConnectedDevices = { osc: 0, native: 0 };
+const BOTH: ConnectedDevices = { osc: 2, native: 1 };
+const NO_STRIP = { ch: [], aux: [], bus: [], main: [], mtx: [], dca: [] };
 
 function config(over: Partial<WingConfig> = {}): WingConfig {
   return {
@@ -35,15 +42,18 @@ function config(over: Partial<WingConfig> = {}): WingConfig {
 
 /**
  * What the generic route's gate does with `port` changed over `base`: "saved", or the refusal's class and
- * reasons. `lastActive`: the last routing, as the running bridge says it.
+ * reasons. `lastActive`, `devices`: the last routing and the devices connected now, as the running bridge says them.
  */
-function outcome(base: WingConfig, port: Partial<WingConfig>, lastActive: BridgeRoutingView | null = null): "saved" | { gate: string; reasons: string[] } {
+function outcome(base: WingConfig, port: Partial<WingConfig>, lastActive: BridgeRoutingView | null = null, devices: ConnectedDevices = NOBODY): "saved" | { gate: string; reasons: string[] } {
   try {
-    assertConfigChangeAllowed({ previous: base, next: { ...base, ...port } }, { bridgeRouting: () => ({ lastActive, movedClients: () => [] }) });
+    assertConfigChangeAllowed({ previous: base, next: { ...base, ...port } }, { bridgeRouting: () => ({ lastActive, movedClients: () => [], connected: () => devices }) });
     return "saved";
   } catch (err) {
     if (err instanceof WingSyncShowModeGateError) {
       return { gate: "sync", reasons: err.reasons };
+    }
+    if (err instanceof WingBridgeRightsShowModeGateError) {
+      return { gate: "rights", reasons: err.reasons };
     }
     if (err instanceof WingBridgeShowModeGateError) {
       return { gate: "bridge", reasons: err.reasons };
@@ -108,6 +118,22 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     const routingOf = (saved: WingConfig): string => JSON.stringify([saved.bridgeDefaultConsole, saved.bridgeProfiles.map((p) => [p.id, p.match, p.console])]);
     const routes = (saved: WingConfig, to: "A" | "B"): boolean => saved.bridgeDefaultConsole === to || saved.bridgeProfiles.some((p) => p.console === to);
 
+    /** What a bridged app writes: a marked strip's fader and EQ, another strip's fader. */
+    const WRITES = ["/ch/1/fdr", "/ch/1/eq/1g", "/ch/2/fdr"];
+    /**
+     * Read from the policies the bridge enforces, not from the settings: something an app could write under `was`
+     * is refused under `next`, the strips marked being those of `next` (marking one is not asked). The scene
+     * lock, asked even while nothing is safe, is the setting itself.
+     */
+    function restricted(was: WingConfig, next: WingConfig): boolean {
+      const allows = (saved: WingConfig) => {
+        const policy = buildGlobalPolicy(next.bridgeSafes, () => undefined, { protectGlobal: false, mode: saved.bridgeSafesMode, scope: saved.bridgeSafesScope });
+        return WRITES.map((path) => policy.refusalFor(path) === null);
+      };
+      const [before, after] = [allows(was), allows(next)];
+      return before.some((allowed, i) => allowed && !after[i]) || (!was.bridgeProtectGlobal && next.bridgeProtectGlobal);
+    }
+
     /**
      * Makes each save in turn (one asked is confirmed), checking after each that it was asked when it had to
      * be, and only then: a listener's key is compared whole (discovery's with the native port it announces)
@@ -116,8 +142,10 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
      *   changed under one listener is asked once, for both;
      * - the OSC bridge running without console A's address served console B's apps only: given its first one,
      *   it cuts off those, if any, and nobody when it was off.
+     * Asked too: a part turned off under `devices` connected to it, the bridge staying on; and what bridged
+     * apps may change restricted, live or since the bridge last ran.
      */
-    function checkSaves(start: WingConfig, steps: readonly Partial<WingConfig>[]): number {
+    function checkSaves(start: WingConfig, steps: readonly Partial<WingConfig>[], devices: ConnectedDevices = NOBODY): number {
       const save = (previous: WingConfig | null, next: WingConfig): WingConfig => {
         const record = JSON.parse(JSON.stringify(lastActiveRoutingFor(previous, next))) as Record<string, unknown>;
         return { ...next, bridgeLastActiveRouting: record };
@@ -161,9 +189,11 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         // that may go to another console.
         const moved = lastOn.host !== "" && consoleAOf(next) !== consoleAOf(lastOn) && routes(lastOn, "A") && routes(next, "A");
         const rerouted = routingOf(next) !== routingOf(lastOn) && (routes(lastOn, "B") || routes(next, "B"));
-        const refused = outcome(current, step, parseRoutingView(current.bridgeLastActiveRouting)) !== "saved";
+        const stopped = (kind: ListenerKind): boolean => runs(kind, current) && !runs(kind, { ...next, host: current.host });
+        const cutOff = (stopped("osc") && devices.osc > 0) || ((stopped("native") || stopped("discovery")) && devices.native > 0);
+        const refused = outcome(current, step, parseRoutingView(current.bridgeLastActiveRouting), devices) !== "saved";
         expect(refused, JSON.stringify({ osc: start.bridgeOsc, native: start.bridgeNative, discovery: start.bridgeDiscovery, console: start.bridgeDefaultConsole, steps: steps.slice(0, i + 1) })).to.equal(
-          next.bridgeEnabled && (changed || moved || rerouted),
+          next.bridgeEnabled && (changed || moved || rerouted || cutOff || restricted(lastOn, next)),
         );
         asked += refused ? 1 : 0;
         current = save(current, next);
@@ -188,6 +218,43 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     ];
     const OTHER_SETTINGS: Partial<WingConfig>[] = [{ bridgeProtectGlobal: false }, { bridgeSafesMode: "whitelist" }, { bridgeSafesScope: "full" }, { bridgeAllowedOrigins: ["http://desk"] }];
     const SWITCHES = ["bridgeEnabled", "bridgeOsc", "bridgeNative", "bridgeDiscovery"] as const;
+
+    /** What bridged apps may change. */
+    const RIGHTS: Partial<WingConfig>[] = [
+      { bridgeSafesMode: "whitelist" }, { bridgeSafesMode: "blacklist" }, { bridgeSafesScope: "full" }, { bridgeSafesScope: "mix" },
+      { bridgeProtectGlobal: false }, { bridgeProtectGlobal: true }, { bridgeSafes: { ...NO_STRIP, ch: [1] } }, { bridgeSafes: NO_STRIP },
+    ];
+
+    it("the rights of bridged apps: every pair of states, live, or with the bridge off in between (in one save with it or the next)", () => {
+      const states = (["blacklist", "whitelist"] as const).flatMap((bridgeSafesMode) =>
+        (["mix", "full"] as const).flatMap((bridgeSafesScope) =>
+          [true, false].flatMap((bridgeProtectGlobal) => [NO_STRIP, { ...NO_STRIP, ch: [1] }].map((bridgeSafes) => ({ bridgeSafesMode, bridgeSafesScope, bridgeProtectGlobal, bridgeSafes }))),
+        ),
+      );
+      let asked = 0;
+      for (const from of states) {
+        const start = config({ sync: SYNC_OFF, bridgeEnabled: true, ...from });
+        for (const to of states) {
+          asked += checkSaves(start, [to]);
+          expect(checkSaves(start, [{ bridgeEnabled: false }, to, { bridgeEnabled: true }]), "asked once, turned back on").to.equal(checkSaves(start, [to]));
+          expect(checkSaves(start, [{ bridgeEnabled: false, ...to }, { bridgeEnabled: true }])).to.equal(checkSaves(start, [to]));
+          // Put back before it is on again: nothing changed for anyone.
+          expect(checkSaves(start, [{ bridgeEnabled: false }, to, from, { bridgeEnabled: true }])).to.equal(0);
+        }
+      }
+      expect(asked).to.be.greaterThan(50).and.lessThan(200);
+    });
+
+    it("a part turned off, with devices on it or not, then changed and turned back on", () => {
+      const start = STARTS.find((each) => each.bridgeOsc && each.bridgeDiscovery)!;
+      for (const [part, change] of [["bridgeOsc", { bridgeOscPort: 9000 }], ["bridgeNative", { bridgeNativePort: 9001 }], ["bridgeDiscovery", { bridgeName: "X" }]] as const) {
+        expect(checkSaves(start, [{ [part]: false }, { [part]: true }], NOBODY), `${part}, nobody`).to.equal(0);
+        expect(checkSaves(start, [{ [part]: false }, { [part]: true }], BOTH), `${part}, connected`).to.equal(1);
+        // The two questions stay apart: the devices cut off, then what they will not find again.
+        expect(checkSaves(start, [{ [part]: false }, change, { [part]: true }], BOTH), `${part} changed`).to.equal(2);
+        expect(checkSaves(start, [{ bridgeEnabled: false, [part]: false }], BOTH), "with the whole bridge").to.equal(0);
+      }
+    });
 
     it("one setting, live or while the bridge or a part of it is off (in one save with it or the next)", () => {
       let asked = 0;
@@ -232,7 +299,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       };
       /* eslint-enable no-bitwise */
       const pool: Partial<WingConfig>[] = [
-        ...KEY_SETTINGS, ...OTHER_SETTINGS,
+        ...KEY_SETTINGS, ...OTHER_SETTINGS, ...RIGHTS,
         { host: "10.0.0.1" }, { oscPort: 2223 }, { discoveryPort: 2222 }, { meterTcpPort: 2222 }, { bridgeBindAddress: "" }, { bridgeName: "" },
         { host: "" }, { bridgeProfiles: [MON_B] }, { bridgeProfiles: [MON_A] }, { bridgeProfiles: [] },
         ...SWITCHES.flatMap((key) => [{ [key]: true }, { [key]: true }, { [key]: false }]),
@@ -243,7 +310,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         const steps = Array.from({ length: 8 }, () => Object.assign({}, ...Array.from({ length: 1 + pick(3) }, () => pool[pick(pool.length)])) as Partial<WingConfig>);
         const start = pick(STARTS.length);
         walks.add(JSON.stringify([start, steps]));
-        asked += checkSaves(STARTS[start]!, steps);
+        asked += checkSaves(STARTS[start]!, steps, walk % 2 === 0 ? NOBODY : BOTH);
       }
       expect(walks.size, "distinct walks").to.equal(1500);
       expect(asked).to.be.greaterThan(1000);
@@ -340,6 +407,17 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         expect(outcome(off, { [part]: true }, parseRoutingView(off.bridgeLastActiveRouting)), `${part} back on, devices on ${bridgeDefaultConsole}`).to.equal("saved");
       }
     }
+  });
+
+  it("a record saved by an older server says nothing of the rights: turning the bridge on is not asked about them; unreadable, neither", () => {
+    const ran = config({ sync: SYNC_OFF, bridgeEnabled: true });
+    const off = { ...ran, bridgeEnabled: false, bridgeSafesMode: "whitelist" as const };
+    const record = JSON.parse(JSON.stringify(lastActiveRoutingFor(ran, off))) as Record<string, unknown>;
+    const on = (bridgeLastActiveRouting: Record<string, unknown>) => outcome({ ...off, bridgeLastActiveRouting }, { bridgeEnabled: true }, parseRoutingView(bridgeLastActiveRouting));
+    expect(on(record)).to.deep.equal({ gate: "rights", reasons: ["only marked strips will be writable, and none is marked: everything will become read-only for bridged apps"] });
+    const older = Object.fromEntries(Object.entries(record).filter(([part]) => part !== "lastRights"));
+    expect(on(older)).to.equal("saved");
+    expect(on({ ...record, lastRights: { safesMode: "?" } })).to.equal("saved");
   });
 
   it("the bridge gate reads console A's OSC port, and the native port while the native bridge is on (inputs)", () => {

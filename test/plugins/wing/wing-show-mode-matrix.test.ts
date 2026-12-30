@@ -21,8 +21,10 @@
 //   changed, every device on B, under the bridge's other listeners (their keys hold it: they restart) ·
 //   K15 a listener turned back on for another console A than it last ran for (three saves) · K16 the
 //   bridge's own ports, interface and announcement changed under a running listener · K17 the same,
-//   changed while that listener was off, then turned back on.
-//   Turning something OFF is never gated.
+//   changed while that listener was off, then turned back on · K18 a part of the bridge (OSC, native
+//   apps, discovery) turned off, with devices connected to it or not · K19 what bridged apps may change
+//   restricted (safes mode, scope, the scene lock) or opened, live or while the bridge was off.
+//   Turning sync or the whole bridge OFF is never gated.
 //
 // Everything runs on a real WingPlugin (loopback mock console + meter simulator), its MCP tools
 // over an in-memory transport, and its HTTP routes through a real McpGatewayServer (auth, the
@@ -34,8 +36,8 @@
 //
 // Not gated today, pinned as such so that gating them is a visible decision: a stored config
 // applied at start (P14: there is no config reload), the bridge turned on in a process where it
-// never ran (no last routing to compare with: P6.K9-fresh, P12.K9-fresh), safes (P8, P10), and
-// turning anything off.
+// never ran (no last routing to compare with: P6.K9-fresh, P12.K9-fresh), the strips marked safe (P8,
+// P10), and turning sync, the whole bridge, or a part of it nobody is connected to, off.
 //
 // ONE INTENDED BEHAVIOUR CHANGE, made in the refactor's step 2 (refactor plan, item 3, "behaviour
 // changes"): `ctx.updateConfig({ sync })` derived `syncSaved: "sync" in patch`, so ANY caller that
@@ -67,6 +69,7 @@ import { expect } from "chai";
 import express, { type Router } from "express";
 import dgram from "node:dgram";
 import fs from "node:fs";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -81,6 +84,7 @@ import { WingConfirmRequiredError, WingError, WingValueError } from "../../../sr
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import {
+  WingBridgeRightsShowModeGateError,
   WingBridgeShowModeGateError,
   WingConfigChangedMeanwhileError,
   WingSyncShowModeGateError,
@@ -96,7 +100,7 @@ import { WingMockServer } from "./wing-mock-server.js";
 // The messages, byte for byte. Literal text on purpose: a refactor that rewords one fails here.
 // ---------------------------------------------------------------------------------------------
 
-type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M3b" | "M4a" | "M4b" | "M4c" | "M4d" | "M4e" | "M4f" | "M4g" | "M5" | "M6" | "M7" | "M8";
+type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M3b" | "M3c" | "M3d" | "M3e" | "M4a" | "M4b" | "M4c" | "M4d" | "M4e" | "M4f" | "M4g" | "M4h" | "M4i" | "M5" | "M6" | "M7" | "M8";
 
 /** `shown` is the reasons as the errors list them: "a; b" (the matrix rows stay under six reasons). */
 const MESSAGE: Record<MessageId, (shown: string) => string> = {
@@ -126,11 +130,21 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
     `Show mode is on and a part of the bridge is being turned back on for another console A than it last ran for (${shown}). Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
   M4g: (shown) =>
     `Show mode is on and this config change restarts what bridged devices are connected to, or changes how they find it (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
+  M3c: (shown) =>
+    `Show mode is on and this bridge change turns off a part of the bridge connected devices use (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M3d: (shown) =>
+    `Show mode is on and this bridge change makes more of the console read-only for bridged apps (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M3e: (shown) =>
+    `Show mode is on and this bridge change turns off a part of the bridge connected devices use and makes more of the console read-only for bridged apps (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M4h: (shown) =>
+    `Show mode is on and this config change turns off a part of the bridge connected devices use (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
+  M4i: (shown) =>
+    `Show mode is on and this config change makes more of the console read-only for bridged apps (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
   M5: () => "Show mode is on and this write is audible (/sync (strip writes on both consoles)). Confirm with the operator, then call again with confirm: true.",
   M6: () => "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).",
   M7: () => "Show mode is on and wing_channel_set_fader changes the sound. Confirm with the operator, then call again with confirm: true.",
   M8: (shown) =>
-    `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (${shown}) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.`,
+    `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing and rights, show mode) changed after it was confirmed: what it does now (${shown}) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.`,
 };
 
 /** The error class behind each config-gate message, and whether it carries `reasons`. */
@@ -148,6 +162,11 @@ const MESSAGE_CLASS: Partial<Record<MessageId, abstract new (...args: never[]) =
   M4e: WingBridgeShowModeGateError,
   M4f: WingBridgeShowModeGateError,
   M4g: WingBridgeShowModeGateError,
+  M3c: WingBridgeConfirmRequiredError,
+  M3d: WingBridgeConfirmRequiredError,
+  M3e: WingBridgeConfirmRequiredError,
+  M4h: WingBridgeShowModeGateError,
+  M4i: WingBridgeRightsShowModeGateError,
   M8: WingConfigChangedMeanwhileError,
 };
 
@@ -235,9 +254,9 @@ describe("show-mode matrix: the messages, byte for byte", () => {
       make: (r) => new WingConfigChangedMeanwhileError(r),
       one: ["turns sync on"],
       oneText:
-        "Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (turns sync on) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.",
+        "Show mode is on and the settings this change depends on (console addresses, sync, bridge routing and rights, show mode) changed after it was confirmed: what it does now (turns sync on) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.",
       sevenText:
-        "Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (r1; r2; r3; r4; r5; … 2 more) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.",
+        "Show mode is on and the settings this change depends on (console addresses, sync, bridge routing and rights, show mode) changed after it was confirmed: what it does now (r1; r2; r3; r4; r5; … 2 more) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.",
       className: "WingConfigChangedMeanwhileError",
       confirmable: true,
     },
@@ -449,6 +468,8 @@ interface Case {
   given: Json;
   /** Run before the row, confirmed, to reach a state a boot cannot give (the bridge's last routing). */
   prepare?: Send[];
+  /** Devices connected to the bridge for real, after `prepare`: OSC apps (a datagram each) and tablets (a TCP connection each). */
+  connect?: { osc?: number; native?: number };
   send: Send;
   columns: Column[];
   /** What a save records of the parts of the bridge that do not run after it but did before (bridgeRecord). */
@@ -495,6 +516,26 @@ const nativeRan = (before: WingConfig, discovery: boolean): Parameters<typeof br
     },
   };
 };
+
+// The marked strips' and the scene lock's reasons (K19).
+const ONLY_ONES = "the marked strips will be the only ones bridged apps can change: everything else will become read-only for them";
+const NONE_MARKED = "only marked strips will be writable, and none is marked: everything will become read-only for bridged apps";
+const NOW_PROTECTED = "the marked strips will be protected: they will become read-only for bridged apps, which will be able to change the others instead";
+const MIX_ONLY = "bridged apps will only be able to mix on the marked strips: the rest of them (a channel's EQ and dynamics, a bus's own sends) will become read-only";
+const SCENES_LOCKED = "scene recall and console config will be locked for bridged apps while any strip is safe";
+/** Channel 1 marked. */
+const CH1 = { bridgeSafes: { ch: [1], aux: [], bus: [], main: [], mtx: [], dca: [] } };
+
+/** The OSC bridge, or discovery, as it ran before a save turned it off alone. */
+const oscRan = (before: WingConfig): Parameters<typeof bridgeRecord>[1] => ({
+  lastConsoleA: { osc: { host: "127.0.0.1", oscPort: before.oscPort } },
+  lastListeners: { osc: { port: before.bridgeOscPort, bindAddress: "127.0.0.1" } },
+});
+const discoveryRan = (before: WingConfig): Parameters<typeof bridgeRecord>[1] => ({
+  lastDiscoveryPort: 2222,
+  lastConsoleA: { discovery: { host: "127.0.0.1", oscPort: before.oscPort } },
+  lastListeners: { discovery: { name: "", advertiseHost: "", serialMode: "derived" } },
+});
 
 const CASES: Case[] = [
   // ---- P1 wing_sync_configure -------------------------------------------------------------------
@@ -899,6 +940,143 @@ const CASES: Case[] = [
     ],
   },
 
+  // K18: a part of the bridge turned off: asked only while a device it cuts off is connected.
+  {
+    id: "P6.K18-native", path: "P6 wing_bridge_configure", change: "K18 native apps turned off, two tablets connected",
+    given: BRIDGE_DISCOVERY, connect: { native: 2 }, send: tool("wing_bridge_configure", { native: false }),
+    offParts: (before) => nativeRan(before, true),
+    columns: [
+      off(saved(["bridgeNative", false])),
+      on(refused("M3c", "native apps will no longer be served: 2 connected tablets will be disconnected")),
+      onConfirmed(saved(["bridgeNative", false])),
+    ],
+  },
+  {
+    id: "P6.K18-nobody", path: "P6 wing_bridge_configure", change: "K18 native apps and discovery turned off, nobody but an OSC app connected",
+    given: BRIDGE_DISCOVERY, connect: { osc: 1 }, send: tool("wing_bridge_configure", { native: false, discovery: false }),
+    offParts: (before) => nativeRan(before, true),
+    columns: [on(saved(["bridgeNative", false], ["bridgeDiscovery", false]))],
+  },
+  {
+    id: "P9.K18-osc", path: "P9 POST /bridge", change: "K18 the OSC bridge turned off, one OSC app connected",
+    given: BRIDGE_DISCOVERY, connect: { osc: 1, native: 1 }, send: http("POST", "/bridge", { osc: false }),
+    offParts: oscRan,
+    columns: [
+      off(saved(["bridgeOsc", false])),
+      on(refused("M3c", "the OSC bridge will be turned off: 1 connected OSC app will be disconnected")),
+      onConfirmed(saved(["bridgeOsc", false])),
+    ],
+  },
+  {
+    id: "P9.K18-osc-nobody", path: "P9 POST /bridge", change: "K18 the OSC bridge turned off, only a tablet connected",
+    given: BRIDGE_DISCOVERY, connect: { native: 1 }, send: http("POST", "/bridge", { osc: false }),
+    offParts: oscRan,
+    columns: [on(saved(["bridgeOsc", false]))],
+  },
+  {
+    id: "P9.K18-discovery", path: "P9 POST /bridge", change: "K18 discovery turned off, a tablet connected",
+    given: BRIDGE_DISCOVERY, connect: { native: 1 }, send: http("POST", "/bridge", { discovery: false }),
+    offParts: discoveryRan,
+    columns: [
+      off(saved(["bridgeDiscovery", false])),
+      on(refused("M3c", "discovery will no longer be answered: 1 connected tablet will not find the bridge in its list any more after a disconnection")),
+      onConfirmed(saved(["bridgeDiscovery", false])),
+    ],
+  },
+  {
+    id: "P9.K18-discovery-nobody", path: "P9 POST /bridge", change: "K18 discovery turned off, only an OSC app connected",
+    given: BRIDGE_DISCOVERY, connect: { osc: 1 }, send: http("POST", "/bridge", { discovery: false }),
+    offParts: discoveryRan,
+    columns: [on(saved(["bridgeDiscovery", false]))],
+  },
+  {
+    id: "P6.K18-off", path: "P6 wing_bridge_configure", change: "the whole bridge turned off (its parts too), devices connected: never gated",
+    given: BRIDGE_DISCOVERY, connect: { osc: 1, native: 1 }, send: tool("wing_bridge_configure", { enabled: false, osc: false, native: false }),
+    columns: [on(saved(["bridgeEnabled", false], ["bridgeOsc", false], ["bridgeNative", false]))],
+  },
+  {
+    id: "P12.K18", path: "P12 PUT /config", change: "K18 native apps turned off, a tablet connected",
+    given: BRIDGE_DISCOVERY, connect: { native: 1 }, send: generic((c) => ({ ...c, bridgeNative: false })),
+    offParts: (before) => nativeRan(before, true),
+    columns: [
+      off(saved(["bridgeNative", false])),
+      on(refused("M4h", "native apps will no longer be served: 1 connected tablet will be disconnected")),
+      at("on->off", "absent", refused("M4h", "native apps will no longer be served: 1 connected tablet will be disconnected")),
+    ],
+  },
+  // K19: what bridged apps may change. Restricting asks, connected or not; opening does not.
+  {
+    id: "P6.K19-only", path: "P6 wing_bridge_configure", change: "K19 the marked strips become the only ones writable",
+    given: { ...BRIDGE_ON, ...CH1 }, send: tool("wing_bridge_configure", { safesMode: "whitelist" }),
+    columns: [off(saved(["bridgeSafesMode", "whitelist"])), on(refused("M3d", ONLY_ONES)), onConfirmed(saved(["bridgeSafesMode", "whitelist"]))],
+  },
+  {
+    id: "P9.K19-only-none", path: "P9 POST /bridge", change: "K19 the same with no strip marked",
+    given: BRIDGE_ON, send: http("POST", "/bridge", { safesMode: "whitelist" }),
+    columns: [on(refused("M3d", NONE_MARKED)), onConfirmed(saved(["bridgeSafesMode", "whitelist"]))],
+  },
+  {
+    id: "P9.K19-protected", path: "P9 POST /bridge", change: "K19 the marked strips, the only writable ones, become the protected ones",
+    given: { ...BRIDGE_ON, ...CH1, bridgeSafesMode: "whitelist" }, send: http("POST", "/bridge", { safesMode: "blacklist" }),
+    columns: [on(refused("M3d", NOW_PROTECTED)), onConfirmed(saved(["bridgeSafesMode", "blacklist"]))],
+  },
+  {
+    id: "P9.K19-open", path: "P9 POST /bridge", change: "K19 the same with no strip marked: it only opens",
+    given: { ...BRIDGE_ON, bridgeSafesMode: "whitelist" }, send: http("POST", "/bridge", { safesMode: "blacklist" }),
+    columns: [on(saved(["bridgeSafesMode", "blacklist"]))],
+  },
+  {
+    id: "P6.K19-mix", path: "P6 wing_bridge_configure", change: "K19 the writable strips reduced to their mix",
+    given: { ...BRIDGE_ON, ...CH1, bridgeSafesMode: "whitelist", bridgeSafesScope: "full" }, send: tool("wing_bridge_configure", { safesScope: "mix" }),
+    columns: [on(refused("M3d", MIX_ONLY)), onConfirmed(saved(["bridgeSafesScope", "mix"]))],
+  },
+  {
+    id: "P6.K19-full", path: "P6 wing_bridge_configure", change: "K19 the writable strips opened to everything",
+    given: { ...BRIDGE_ON, ...CH1, bridgeSafesMode: "whitelist" }, send: tool("wing_bridge_configure", { safesScope: "full" }),
+    columns: [on(saved(["bridgeSafesScope", "full"]))],
+  },
+  {
+    id: "P6.K19-lock", path: "P6 wing_bridge_configure", change: "K19 scene recall locked",
+    given: { ...BRIDGE_ON, bridgeProtectGlobal: false }, send: tool("wing_bridge_configure", { protectGlobal: true }),
+    columns: [off(saved(["bridgeProtectGlobal", true])), on(refused("M3d", SCENES_LOCKED)), onConfirmed(saved(["bridgeProtectGlobal", true]))],
+  },
+  {
+    id: "P6.K19-unlock", path: "P6 wing_bridge_configure", change: "K19 scene recall unlocked",
+    given: { ...BRIDGE_ON, ...CH1 }, send: tool("wing_bridge_configure", { protectGlobal: false }),
+    columns: [on(saved(["bridgeProtectGlobal", false]))],
+  },
+  {
+    id: "P6.K19-bridge-off", path: "P6 wing_bridge_configure", change: "K19 restricted while the bridge is off: nobody is on it",
+    given: { ...BRIDGE_ON, bridgeEnabled: false }, send: tool("wing_bridge_configure", { safesMode: "whitelist" }),
+    columns: [on(saved(["bridgeSafesMode", "whitelist"]))],
+  },
+  {
+    id: "P6.K19-back-on", path: "P6 wing_bridge_configure", change: "K19 restricted while the bridge was off, then turned back on",
+    given: { ...BRIDGE_ON, bridgeProtectGlobal: false },
+    prepare: [tool("wing_bridge_configure", { enabled: false }), http("POST", "/bridge", { safesMode: "whitelist" }), http("POST", "/bridge", { protectGlobal: true })],
+    send: tool("wing_bridge_configure", { enabled: true }),
+    columns: [on(refused("M3d", NONE_MARKED, SCENES_LOCKED)), onConfirmed(saved(["bridgeEnabled", true]))],
+  },
+  {
+    id: "P6.K18+K19", path: "P6 wing_bridge_configure", change: "K18 + K19 the OSC bridge turned off and scene recall locked at once: both said",
+    given: { ...BRIDGE_ON, bridgeProtectGlobal: false }, connect: { osc: 1 }, send: tool("wing_bridge_configure", { osc: false, protectGlobal: true }),
+    columns: [on(refused("M3e", "the OSC bridge will be turned off: 1 connected OSC app will be disconnected", SCENES_LOCKED))],
+  },
+  {
+    id: "P12.K19", path: "P12 PUT /config", change: "K19 the marked strips become the only ones writable, and scene recall locked",
+    given: { ...BRIDGE_ON, ...CH1, bridgeProtectGlobal: false }, send: generic((c) => ({ ...c, bridgeSafesMode: "whitelist", bridgeProtectGlobal: true })),
+    columns: [
+      off(saved(["bridgeSafesMode", "whitelist"], ["bridgeProtectGlobal", true])),
+      on(refused("M4i", ONLY_ONES, SCENES_LOCKED)),
+      at("off->on", "absent", refused("M4i", ONLY_ONES, SCENES_LOCKED)),
+    ],
+  },
+  {
+    id: "P13.K19", path: "P13 updateConfig without a clearance", change: "K19 scene recall locked",
+    given: { ...BRIDGE_ON, bridgeProtectGlobal: false }, send: { kind: "update", patch: () => ({ bridgeProtectGlobal: true }) },
+    columns: [on(refused("M4i", SCENES_LOCKED))],
+  },
+
   // ---- P8 wing_bridge_set_safes, P10 /bridge/safes (no confirm parameter; never gated) ----------------
   {
     id: "P8.K11", path: "P8 wing_bridge_set_safes", change: "K11 safes, devices on B",
@@ -1243,6 +1421,35 @@ describe("show-mode matrix: every path that saves a change", function () {
     }
   }
 
+  /** Connects `count` devices to the running bridge, each its own socket, and waits until it has them all. */
+  async function connectDevices({ osc = 0, native = 0 }: { osc?: number; native?: number }): Promise<() => void> {
+    const { bridgeOscPort, bridgeNativePort } = plugin.getConfig() as WingConfig;
+    const apps = Array.from({ length: osc }, () => dgram.createSocket("udp4"));
+    const tablets = Array.from({ length: native }, () => net.connect(bridgeNativePort, "127.0.0.1").on("error", () => undefined));
+    const connected = (): { osc: number; native: number } | undefined => ctx().bridge.routingGate().connected?.();
+    const disconnect = (): void => {
+      for (const app of apps) {
+        app.close();
+      }
+      for (const tablet of tablets) {
+        tablet.destroy();
+      }
+    };
+    const until = Date.now() + 5000;
+    while (connected()?.osc !== osc || connected()?.native !== native) {
+      if (Date.now() > until) {
+        // Left open, they would keep the test run from ending.
+        disconnect();
+        throw new Error(`connected: ${JSON.stringify(connected())}`);
+      }
+      for (const app of apps) {
+        app.send(Buffer.from("/?\0\0,\0\0\0"), bridgeOscPort, "127.0.0.1");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return disconnect;
+  }
+
   const ctx = (): WingPluginContext => (plugin as unknown as { buildContext(): WingPluginContext }).buildContext();
 
   async function callTool(name: string, args: Json): Promise<Outcome> {
@@ -1365,10 +1572,14 @@ describe("show-mode matrix: every path that saves a change", function () {
       it(title, async () => {
         const [from, to] = col.show.split("->") as ["off" | "on", ("off" | "on")?];
         await boot({ ...c.given, showMode: from === "on" });
+        let disconnect = (): void => undefined;
         try {
           for (const step of c.prepare ?? []) {
             const prepared = await run(step, "true", null);
             checkSucceeded(step, prepared);
+          }
+          if (c.connect) {
+            disconnect = await connectDevices(c.connect);
           }
           const before = structuredClone(store.stored());
           const live = structuredClone(plugin.getConfig());
@@ -1403,6 +1614,7 @@ describe("show-mode matrix: every path that saves a change", function () {
           // `confirm` is a request flag, never a setting.
           expect(JSON.stringify(store.stored())).to.not.include("confirm");
         } finally {
+          disconnect();
           await shutdown();
         }
       });

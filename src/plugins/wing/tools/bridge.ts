@@ -84,6 +84,8 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "subset of fields, merged onto the saved config; persisted like the dashboard's Config tab. Never reconnects " +
         "the console. Apps then point at this server's address (or pick it in discovery) instead of the console's. " +
         'defaultConsole "B" serves devices no profile matches from the Sync settings\' second console (needs confirm: true in show mode). ' +
+        "In show mode, so do turning off a part (osc, native, discovery) with devices connected to it, and restricting what " +
+        "bridged apps may change (safesMode, safesScope mix, protectGlobal on); turning the whole bridge off never does. " +
         "Safes only hold if the apps cannot reach the console directly (separate network, VLAN or firewall).",
       inputSchema: BRIDGE_CONFIGURE_SHAPE,
     },

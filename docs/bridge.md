@@ -487,10 +487,27 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   asked once: confirmed while one runs, it is not asked again when the other is turned back on. A part that
   never ran asks nothing when it is turned on. Giving table A its first address asks only while devices routed to B are on the OSC
   bridge, which restarts: with everyone on A, or the OSC bridge off, it cuts nobody off. Turning a part
-  off never asks. And turning the bridge back on with a routing that
+  off (`bridgeOsc`, `bridgeNative`, `bridgeDiscovery`), the bridge staying on, asks only while devices are
+  connected to it at that moment, and says how many will be disconnected: OSC apps heard in the last 30 s
+  for the OSC bridge, native tablets for the native apps, and for discovery those same tablets (they stay
+  connected, but will not find the bridge in their list again); nobody connected, nothing is asked. And
+  turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. Turning the bridge off is never gated. With every device
-  on A before and after, profile edits move no one to another table and need no confirmation. The same
+  on A before and after, profile edits move no one to another table and need no confirmation. While the
+  bridge is on, what makes more of the console read-only for bridged apps asks too, connected or not (the
+  next app to connect finds itself locked out):
+
+  | Setting | Asks | Does not ask |
+  | --- | --- | --- |
+  | The marked strips (`bridgeSafesMode`) | from protected to the only ones writable, strips marked or not (everything else becomes read-only); from the only ones writable to protected while a strip is marked (those strips become read-only) | from the only ones writable to protected with no strip marked (everything becomes writable) |
+  | On them (`bridgeSafesScope`) | from everything to mix, while the marked strips are the only ones writable and one is marked | from mix to everything |
+  | Also lock scene recall… (`bridgeProtectGlobal`) | turned on, even with no strip safe yet | turned off |
+
+  Marking or clearing strips, and what a profile may change, never ask. Restricted while the bridge was off,
+  it is turning the bridge back on that asks: what apps could change when it last ran is kept in
+  `bridgeLastActiveRouting.lastRights` (a record saved by an older server has none, and is not compared).
+  The same
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
   there it is refused with "turn show mode off or the bridge off to move console A" (the bridge tools
@@ -501,9 +518,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check and its turn to be applied, the change is checked again on the config then in force: what it
   then moves asks for confirmation as above. After `confirm: true`, a save that changed anything the
   check reads (console A or B, the default console, a profile's criteria or console, the bridge turned
-  on or off, the routing it last ran with while it is off, a listener's settings, show mode) answers `403` with every reason it has now, even when they read as before (a
+  on or off, the routing it last ran with while it is off, a listener's settings, what bridged apps may change, show mode) answers `403` with every reason it has now, even when they read as before (a
   profile matching other devices, or more devices behind console B, gives the same words); one that
-  changed nothing it reads (safes, a profile's name) does not. The Bridge tab then shows those reasons and asks
+  changed nothing it reads (a strip made safe, a profile's name) does not. The Bridge tab then shows those reasons and asks
   again: it never sends the change again on the confirmation given for what it did before. It asks
   the same way when a change it sent without `confirm` is refused (show mode turned on since the page
   read the config), even after the tab's own question: a change goes again with `confirm: true` only

@@ -86,8 +86,8 @@ function thrownBy(fn: () => unknown): unknown {
 }
 
 describe("show mode gate registry", () => {
-  it("holds the sync gate, then the bridge routing gate, frozen", () => {
-    expect(CONFIG_GATES.map((gate) => gate.id)).to.deep.equal(["sync", "bridge-routing"]);
+  it("holds the sync gate, then the bridge routing gate, then the bridge rights gate, frozen", () => {
+    expect(CONFIG_GATES.map((gate) => gate.id)).to.deep.equal(["sync", "bridge-routing", "bridge-rights"]);
     expect(Object.isFrozen(CONFIG_GATES)).to.equal(true);
     for (const gate of CONFIG_GATES) {
       expect(Object.isFrozen(gate), gate.id).to.equal(true);
@@ -98,7 +98,7 @@ describe("show mode gate registry", () => {
     const base = config({ sync: SYNC_ON, bridgeEnabled: true, bridgeProfiles: [MON_B] });
     const inputs = (c: WingConfig) => CONFIG_GATES.map((gate) => gate.inputs(c));
     expect(inputs(structuredClone(base)), "by value").to.deep.equal(inputs(base));
-    for (const unread of [{ boxMap: { A: [] } }, { bridgeName: "FOH" }, { oscMirrorPort: 9000 }, { host: " 10.0.0.1 " }, { bridgeProfiles: [{ ...MON_B, mode: "allow" as const }] }]) {
+    for (const unread of [{ boxMap: { A: [] } }, { bridgeName: "FOH" }, { bridgeSafes: { ...base.bridgeSafes, ch: [1] } }, { oscMirrorPort: 9000 }, { host: " 10.0.0.1 " }, { bridgeProfiles: [{ ...MON_B, mode: "allow" as const }] }]) {
       expect(inputs({ ...base, ...unread }), JSON.stringify(unread)).to.deep.equal(inputs(base));
     }
     const read: [ConfigGateId, Partial<WingConfig>][] = [
@@ -110,6 +110,11 @@ describe("show mode gate registry", () => {
       ["bridge-routing", { bridgeDefaultConsole: "B" }],
       ["bridge-routing", { bridgeProfiles: [{ ...MON_B, match: { ip: "10.0.0.70" } }] }],
       ["bridge-routing", { sync: { ...SYNC_ON, peerHost: "10.0.0.3" } }],
+      ["bridge-routing", { bridgeOsc: false }],
+      ["bridge-rights", { bridgeEnabled: false }],
+      ["bridge-rights", { bridgeSafesMode: "whitelist" }],
+      ["bridge-rights", { bridgeSafesScope: "full" }],
+      ["bridge-rights", { bridgeProtectGlobal: false }],
     ];
     for (const [id, change] of read) {
       const gate = CONFIG_GATES.find((g) => g.id === id)!;

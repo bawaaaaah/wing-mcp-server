@@ -263,10 +263,11 @@ describe("lastActiveRoutingFor", () => {
     const record = {
       host: "10.0.0.1", oscPort: 2223, defaultConsole: "A", profiles: [], peerHost: "", peerOscPort: 2223,
       lastListeners: { osc: { port: on.bridgeOscPort, bindAddress: "" } },
+      lastRights: { safesMode: "blacklist", safesScope: "mix", protectGlobal: true },
     };
     expect(lastActiveRoutingFor(null, on)).to.deep.equal(record);
     expect(bridgeRecord(on)).to.deep.equal(record);
-    const off = config({ bridgeEnabled: false, bridgeDefaultConsole: "B", sync: { peerHost: "10.0.0.2" } });
+    const off = config({ bridgeEnabled: false, bridgeSafesMode: "whitelist", bridgeProtectGlobal: false, bridgeDefaultConsole: "B", sync: { peerHost: "10.0.0.2" } });
     // Turned off: the routing it ran with.
     expect(lastActiveRoutingFor(on, off)).to.deep.equal(record);
     // Still off: what was recorded, whatever the body says.
@@ -280,7 +281,8 @@ describe("lastActiveRoutingFor", () => {
       bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeDefaultConsole: "B", sync: { peerHost: "10.0.0.2" },
       bridgeOscPort: 9000, bridgeNativePort: 9001, bridgeBindAddress: "10.0.0.5", bridgeName: "FOH", bridgeAdvertiseHost: "10.0.0.6", bridgeSerialMode: "real",
     });
-    const view = { host: "10.0.0.1", oscPort: 2223, defaultConsole: "B", profiles: [], peerHost: "10.0.0.2", peerOscPort: 2223 };
+    const lastRights = { safesMode: "blacklist", safesScope: "mix", protectGlobal: true };
+    const view = { host: "10.0.0.1", oscPort: 2223, defaultConsole: "B", profiles: [], peerHost: "10.0.0.2", peerOscPort: 2223, lastRights };
     const lastListeners = {
       osc: { port: 9000, bindAddress: "10.0.0.5" },
       native: { port: 9001, bindAddress: "10.0.0.5" },

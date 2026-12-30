@@ -213,3 +213,28 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
     expect(showModeReasonsShown(["console A moved (10.0.0.1 -> none) while the bridge runs with its address (OSC bridge, native bridge): connected devices are cut off"])[0]).to.match(/^Console A will move \(10\.0\.0\.1 → none\).*cut off$/);
   });
 });
+
+describe("show mode's question: a part of the bridge turned off, and what bridged apps may change", () => {
+  it("the server's words are shown as they are, already telling what will happen", async () => {
+    const { bridgeConfigDefaults } = await import("../../src/plugins/wing/wing-config.js");
+    const { bridgeRightsChangesNeedingConfirm, bridgeRoutingChangesNeedingConfirm } = await import("../../src/plugins/wing/wing-show-mode.js");
+    const config = {
+      host: "10.0.0.1", oscPort: 2223, discoveryPort: 2222, meterTcpPort: 2222, meterUdpPort: 14135, warmCacheOnConnect: false, oscMirrorEnabled: false, oscMirrorHost: "", oscMirrorPort: 0,
+      showMode: true, boxMap: {}, ...bridgeConfigDefaults(), bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeProtectGlobal: false,
+    };
+    const connected = () => ({ osc: 1, native: 2 });
+    const next = { ...config, bridgeOsc: false, bridgeNative: false, bridgeSafesMode: "whitelist" as const, bridgeProtectGlobal: true };
+    const reasons = [
+      ...bridgeRoutingChangesNeedingConfirm(config, next, { connected }),
+      ...bridgeRoutingChangesNeedingConfirm(config, { ...config, bridgeDiscovery: false }, { connected }),
+      ...bridgeRightsChangesNeedingConfirm(config, next),
+    ].map(({ text }) => text);
+    expect(showModeReasonsShown(reasons)).to.deep.equal([
+      "The OSC bridge will be turned off: 1 connected OSC app will be disconnected",
+      "Native apps will no longer be served: 2 connected tablets will be disconnected",
+      "Discovery will no longer be answered: 2 connected tablets will not find the bridge in their list any more after a disconnection",
+      "Only marked strips will be writable, and none is marked: everything will become read-only for bridged apps",
+      "Scene recall and console config will be locked for bridged apps while any strip is safe",
+    ]);
+  });
+});

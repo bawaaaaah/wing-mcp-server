@@ -23,6 +23,7 @@ export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & 
     peerHost: config.sync?.peerHost ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
     ...off,
+    lastRights: { safesMode: config.bridgeSafesMode, safesScope: config.bridgeSafesScope, protectGlobal: config.bridgeProtectGlobal },
     lastListeners: {
       ...off.lastListeners,
       ...(config.bridgeOsc ? { osc: { port: config.bridgeOscPort, bindAddress: config.bridgeBindAddress } } : {}),
@@ -33,7 +34,7 @@ export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & 
 }
 
 /** A reason of a given kind (without a port of its own). */
-export const reason = (text: string, kind: Exclude<GateReason["kind"], "port"> = "other"): GateReason => ({ kind, text });
+export const reason = (text: string, kind: Exclude<GateReason["kind"], "port" | "part-off" | "rights"> = "other"): GateReason => ({ kind, text });
 export const portReason = (port: "native" | "discovery", text: string, backOn = false): GateReason => ({ kind: "port", port, backOn, text });
 
 const texts = (reasons: readonly GateReason[]): string[] => reasons.map((r) => r.text);

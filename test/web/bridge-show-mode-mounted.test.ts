@@ -3,12 +3,15 @@
 // discovery port moved, the API's "send it again with confirm: true" was shown as an error.
 
 import { expect } from "chai";
-import { WingBridge, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
+import { configureBridge, WingBridge, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
+import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
+import type { WingPluginContext } from "../../src/plugins/wing/wing-plugin.js";
 import { WingStateCache } from "../../src/plugins/wing/wing-state-cache.js";
 import { mountPage, type FakeElement, type Mounted } from "./mount-dashboard.js";
 import { loadDashboard } from "./render-dashboard.js";
 
 const REASON = "console A moved (10.0.0.1 discovery port 2222 -> 2300: discovery turned back on at another port) while tablets find the bridge through it";
+const CH1 = { ch: [1], aux: [], bus: [], main: [], mtx: [], dca: [] };
 
 describe("Bridge tab: show mode's question (mounted)", function () {
   this.timeout(10000);
@@ -73,6 +76,86 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       expect(posts.at(-1)).to.deep.equal({ [field]: true, confirm: true });
     });
   }
+
+  // The operator's decisions: a part turned off asks while a device is on it, the marked strips and the scene
+  // lock whenever they restrict. The server's own gates answer, so the words are the ones it sends.
+  describe("a part turned off, the strips' mode, the scene lock: the server's gates answering", () => {
+    const SELECT = "The strips marked here are";
+    const CASES: { what: string; control: string; value: boolean | string; over: Partial<WingConfig>; devices: { osc: number; native: number }; change: Record<string, unknown>; asked: string | null }[] = [
+      { what: "native apps off, two tablets connected", control: "Serve native apps", value: false, over: {}, devices: { osc: 0, native: 2 }, change: { native: false }, asked: "Native apps will no longer be served: 2 connected tablets will be disconnected" },
+      { what: "native apps off, nobody but an OSC app", control: "Serve native apps", value: false, over: {}, devices: { osc: 1, native: 0 }, change: { native: false }, asked: null },
+      { what: "discovery off, a tablet connected", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 1 }, change: { discovery: false }, asked: "Discovery will no longer be answered: 1 connected tablet will not find the bridge in its list any more after a disconnection" },
+      { what: "discovery off, nobody", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 0 }, change: { discovery: false }, asked: null },
+      { what: "only the marked strips writable", control: SELECT, value: "whitelist", over: { bridgeSafes: CH1 }, devices: { osc: 0, native: 0 }, change: { safesMode: "whitelist" }, asked: "The marked strips will be the only ones bridged apps can change: everything else will become read-only for them" },
+      { what: "back to everything writable, none marked", control: SELECT, value: "blacklist", over: { bridgeSafesMode: "whitelist" }, devices: { osc: 1, native: 1 }, change: { safesMode: "blacklist" }, asked: null },
+      { what: "scene recall locked", control: "Also lock scene recall and console config while anything is safe", value: true, over: { bridgeProtectGlobal: false }, devices: { osc: 0, native: 0 }, change: { protectGlobal: true }, asked: "Scene recall and console config will be locked for bridged apps while any strip is safe" },
+      { what: "scene recall unlocked", control: "Also lock scene recall and console config while anything is safe", value: false, over: {}, devices: { osc: 1, native: 1 }, change: { protectGlobal: false }, asked: null },
+    ];
+    for (const { what, control, value, over, devices, change, asked } of CASES) {
+      it(`${what}: ${asked === null ? "sent, nothing asked" : "asked, sent again only on a yes"}`, async () => {
+        let config = WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, ...over });
+        const before = config;
+        const server = new WingBridge(new WingStateCache()).getStatus();
+        const status = (): BridgeStatus => ({
+          ...server,
+          enabled: true,
+          safes: config.bridgeSafes,
+          safesMode: config.bridgeSafesMode,
+          protectGlobal: config.bridgeProtectGlobal,
+          native: { ...server.native, enabled: config.bridgeNative },
+          discovery: { ...server.discovery, enabled: config.bridgeDiscovery },
+        });
+        const ctx = {
+          getConfig: () => config,
+          updateConfig: async (patch: Partial<WingConfig>) => (config = { ...config, ...patch }),
+          bridge: { getStatus: status, routingGate: () => ({ connected: () => devices }) },
+        } as unknown as WingPluginContext;
+        const posts: unknown[] = [];
+        const m = await mountPage(WingBridgeTab, {}, {
+          seed: [[["wing-bridge"], status()]],
+          answer: async (path, init) => {
+            if (!path.endsWith("/bridge") || init.method !== "POST") {
+              return path.endsWith("/bridge") ? status() : undefined;
+            }
+            posts.push(init.body);
+            try {
+              return await configureBridge(ctx, init.body as BridgeConfigureInput);
+            } catch (err) {
+              return { status: 403, body: { error: (err as Error).message, reasons: (err as { reasons: string[] }).reasons } };
+            }
+          },
+        });
+        mounted = m;
+        const pick = async (): Promise<void> => {
+          if (typeof value === "string") {
+            await m.type(m.container.querySelectorAll("select").find((e) => e.parentNode?.textContent.startsWith(SELECT)) as FakeElement, value);
+            await m.act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+            return;
+          }
+          const field = checkbox(m, control);
+          field.checked = value;
+          await m.click(field, 50);
+        };
+        await pick();
+        expect(posts).to.deep.equal([change]);
+        expect(m.doc.body.textContent, "no API text").to.not.include("confirm: true");
+        if (asked === null) {
+          expect(dialogButton(m, "Confirm and save"), "nothing asked").to.equal(undefined);
+          expect(config).to.not.deep.equal(before);
+          return;
+        }
+        expect(m.doc.body.textContent).to.include(asked);
+        await m.click(dialogButton(m, "Cancel") as FakeElement, 50);
+        expect(posts, "not sent on a no").to.have.length(1);
+        expect(config, "nothing saved").to.equal(before);
+        expect(m.container.textContent, "nothing left on screen").to.not.include("Show mode is on");
+        await pick();
+        await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
+        expect(posts.at(-1)).to.deep.equal({ ...change, confirm: true });
+        expect(config).to.not.deep.equal(before);
+      });
+    }
+  });
 
   // UI review: "0 connected apps will reconnect to Console B", and the bridge turned back on said "its apps
   // are cut off" beside "No connected app is affected".

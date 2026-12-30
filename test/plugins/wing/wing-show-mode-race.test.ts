@@ -96,7 +96,7 @@ const M3 = (shown: string) =>
 const M4b = (shown: string) =>
   `Show mode is on and this config change moves bridged devices to another console (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`;
 const M8 = (shown: string) =>
-  `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing, show mode) changed after it was confirmed: what it does now (${shown}) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.`;
+  `Show mode is on and the settings this change depends on (console addresses, sync, bridge routing and rights, show mode) changed after it was confirmed: what it does now (${shown}) needs a new confirmation. Review it with the operator against the current settings, then send it again with confirm: true.`;
 
 async function freeUdpPort(): Promise<number> {
   const socket = dgram.createSocket("udp4");
