@@ -131,10 +131,12 @@ export function ownPreset<T>(presets: Record<string, T>, name: string): T | unde
   return Object.hasOwn(presets, name) ? presets[name] : undefined;
 }
 
-/** Why a save of boxes or a preset failed, in words: a refusal's reasons without the settings' own names ("boxMap: ..."). */
+/** Why a save of boxes or a preset failed, in words: a refusal's reasons without the settings' own names ("boxMap: ..."), each a sentence. */
 export function boxSaveErrorText(error: unknown): string {
   if (error instanceof ApiError && error.problems && error.problems.length > 0) {
-    return refusalParts(error.message, error.problems).map((part) => part.message).join(" ");
+    return refusalParts(error.message, error.problems)
+      .map(({ message }) => message.charAt(0).toUpperCase() + message.slice(1))
+      .join(" ");
   }
   return error instanceof Error ? error.message : String(error);
 }
