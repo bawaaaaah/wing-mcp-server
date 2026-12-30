@@ -25,6 +25,7 @@
 
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
+import { jsonBodyOnly } from "../../../core/dry-run.js";
 import { WingConfirmRequiredError } from "../wing-errors.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { listSyncedStrips } from "../wing-sync.js";
@@ -61,7 +62,7 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
     await respond(res, () => putSyncConfig(ctx, req.body), { otherStatus: 500 });
   });
 
-  router.post("/sync/now", express.json(), async (req: Request, res: Response) => {
+  router.post("/sync/now", ...jsonBodyOnly, async (req: Request, res: Response) => {
     const parsed = SyncNowBody.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: describeSyncIssues(parsed.error) });

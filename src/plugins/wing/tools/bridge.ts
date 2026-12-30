@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
 import {
   BRIDGE_CONFIGURE_SHAPE,
   BRIDGE_PROFILES_SHAPE,
@@ -50,6 +51,8 @@ function result(status: BridgeStatus) {
   return { content: [textResult(formatStatus(status))], structuredContent: { ...status } };
 }
 
+// Strict, as the routes: the SDK drops a key it does not know, and a dryRun misspelled, or that the tool does not take,
+// would be the change made.
 export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): void {
   server.registerTool(
     "wing_bridge_status",
@@ -87,7 +90,7 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "In show mode, so do turning off the bridge or a part of it (osc, native, discovery) with devices connected to it, and restricting what " +
         "bridged apps may change (safesMode, safesScope mix, protectGlobal on). " +
         "Safes only hold if the apps cannot reach the console directly (separate network, VLAN or firewall).",
-      inputSchema: BRIDGE_CONFIGURE_SHAPE,
+      inputSchema: z.strictObject(BRIDGE_CONFIGURE_SHAPE),
     },
     (input) => wrapWingTool(async () => result(await configureBridge(ctx, input))),
   );
@@ -104,7 +107,7 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "the DCA. Indexes are 1-based as on the console. mode replace (default) sets the whole list; add/remove " +
         "change only what is given. In show mode, leaving no strip marked while only marked strips are writable " +
         "(safesMode whitelist) needs confirm: true. Persisted.",
-      inputSchema: BRIDGE_SAFES_SHAPE,
+      inputSchema: z.strictObject(BRIDGE_SAFES_SHAPE),
     },
     ({ mode, confirm, ...change }) => wrapWingTool(async () => result(await setBridgeSafes(ctx, mode ?? "replace", change, { confirm }))),
   );
@@ -128,7 +131,7 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "MAC, model and matched profile, to write a profile from. `console` (\"A\" default, or \"B\": the Sync settings' second " +
         "console, sync.peerHost, required while the bridge is on) is the console ALL of the device's traffic goes to and its rights " +
         "are judged on; never the other one, even when it is down. Changing which console devices reach, or letting them change less, needs confirm: true in show mode. Persisted.",
-      inputSchema: BRIDGE_PROFILES_SHAPE,
+      inputSchema: z.strictObject(BRIDGE_PROFILES_SHAPE),
     },
     ({ mode, profiles, ids, confirm }) => wrapWingTool(async () => result(await setBridgeProfiles(ctx, mode ?? "replace", profiles, ids, { confirm }))),
   );

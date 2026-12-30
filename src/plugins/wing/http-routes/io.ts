@@ -1,7 +1,8 @@
 // I/O: input properties and listing, input patch and alt sources, AES50 link status, matrix direct inputs.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
+import { jsonBody } from "../../../core/dry-run.js";
 import { AUX_COUNT, CHANNEL_COUNT, MATRIX_COUNT, auxPath, channelPath } from "../wing-node-paths.js";
 import {
   getGlobalAltSwitch,
@@ -52,7 +53,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     }
   });
 
-  router.post("/io/in/:group/:index/props", express.json(), async (req: Request, res: Response) => {
+  router.post("/io/in/:group/:index/props", jsonBody(), async (req: Request, res: Response) => {
     const group = ioGroupOrNull(req);
     const n = ioIndexOrNull(req);
     if (group === null || n === null) {
@@ -151,7 +152,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       }
     });
 
-    router.post(`${routePath}/in/patch`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/in/patch`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}/in/patch` });
@@ -169,7 +170,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       }
     });
 
-    router.post(`${routePath}/in/set/altsrc`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/in/set/altsrc`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}/in/set/altsrc` });
@@ -187,7 +188,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
       }
     });
 
-    router.post(`${routePath}/in/set/srcauto`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/in/set/srcauto`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}/in/set/srcauto` });
@@ -225,7 +226,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     }
   });
 
-  router.post("/io/altsw", express.json(), async (req: Request, res: Response) => {
+  router.post("/io/altsw", jsonBody(), async (req: Request, res: Response) => {
     const { on, autoOverride } = (req.body ?? {}) as { on?: unknown; autoOverride?: unknown };
     if (on !== undefined && typeof on !== "boolean") {
       res.status(400).json({ error: "`on` must be boolean if provided" });
@@ -250,7 +251,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     }
   });
 
-  router.post("/link-status/clear-errors", express.json(), async (req: Request, res: Response) => {
+  router.post("/link-status/clear-errors", jsonBody(), async (req: Request, res: Response) => {
     const { port } = (req.body ?? {}) as { port?: unknown };
     if (typeof port !== "string") {
       res.status(400).json({ error: "`port` must be a string (A, B, or C)" });
@@ -281,7 +282,7 @@ export function registerIoRoutes(router: Router, ctx: WingPluginContext): void {
     }
   });
 
-  router.post("/mtx/:index/direct-input", express.json(), async (req: Request, res: Response) => {
+  router.post("/mtx/:index/direct-input", jsonBody(), async (req: Request, res: Response) => {
     const n = Number(req.params.index);
     if (!Number.isInteger(n) || n < 1 || n > MATRIX_COUNT) {
       res.status(400).json({ error: "invalid path parameters for /mtx/:index/direct-input" });

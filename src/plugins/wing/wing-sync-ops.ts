@@ -135,13 +135,16 @@ export function syncConfigFromBody(body: unknown): { config: Record<string, unkn
   }
   const { dryRun = false, confirmedDevices, confirmedAsks } = read.data;
   const how = { confirm: body.confirm === true && !dryRun, dryRun, confirmedDevices, confirmedAsks };
-  // A misspelled dryRun (or confirm) ignored would save what the client asked to look at. An OFF is refused for
-  // nothing else than a dry run misspelled: an older page's, or a later one's, may carry a setting this server has not.
-  const unknown = Object.keys(fields).filter((key) => !Object.hasOwn(WingSyncConfigSchema.shape, key) && (fields.enabled !== false || /^dry/i.test(key)));
+  // A misspelled dryRun (or confirm) ignored would save what the client asked to look at. The OFF is refused for
+  // nothing else than a dry run misspelled: enabled: false alone, or with confirm: true (another version's page, which
+  // may send a setting this server has not). The whole settings sent with enabled: false and no confirm are an edit.
+  const known = Object.fromEntries(Object.entries(fields).filter(([key]) => Object.hasOwn(WingSyncConfigSchema.shape, key)));
+  const off = isOffAsAsked(known) || (fields.enabled === false && how.confirm);
+  const unknown = Object.keys(fields).filter((key) => !Object.hasOwn(known, key) && (!off || /^\W*dry/i.test(key)));
   if (unknown.length > 0) {
     throw new WingRequestError(`${unknown.join(", ")}: no setting of sync, nor dryRun, confirm, confirmedDevices or confirmedAsks: nothing was changed.`);
   }
-  if (isOffAsAsked(fields)) {
+  if (isOffAsAsked(known)) {
     return { config: { enabled: false }, ...how };
   }
   if (fields.enabled === false && how.confirm) {

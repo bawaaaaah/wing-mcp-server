@@ -1,8 +1,9 @@
 // USB player/recorder and WING LIVE card transport.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
 import { z } from "zod";
+import { jsonBody } from "../../../core/dry-run.js";
 import {
   getUsbPlayerState,
   runUsbPlayAction,
@@ -48,7 +49,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     }
   });
 
-  router.post("/media/play", express.json(), async (req: Request, res: Response) => {
+  router.post("/media/play", jsonBody(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(USB_PLAY_BODY_SHAPE, req, res);
     if (!body) {
       return;
@@ -61,7 +62,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     }
   });
 
-  router.post("/media/rec", express.json(), async (req: Request, res: Response) => {
+  router.post("/media/rec", jsonBody(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(USB_REC_BODY_SHAPE, req, res);
     if (!body) {
       return;
@@ -74,7 +75,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     }
   });
 
-  router.post("/media/repeat", express.json(), async (req: Request, res: Response) => {
+  router.post("/media/repeat", jsonBody(), async (req: Request, res: Response) => {
     const { on } = (req.body ?? {}) as { on?: unknown };
     if (typeof on !== "boolean") {
       res.status(400).json({ error: "expected { on: boolean }" });
@@ -100,7 +101,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     }
   });
 
-  router.post("/wlive/:card/transport", express.json(), async (req: Request, res: Response) => {
+  router.post("/wlive/:card/transport", jsonBody(), async (req: Request, res: Response) => {
     const card = Number(req.params.card);
     const { action } = (req.body ?? {}) as { action?: WLiveTransportAction };
     if (!action) {
@@ -115,7 +116,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     }
   });
 
-  router.post("/wlive/:card/session", express.json(), async (req: Request, res: Response) => {
+  router.post("/wlive/:card/session", jsonBody(), async (req: Request, res: Response) => {
     const card = Number(req.params.card);
     const { action, sessionIndex, name } = (req.body ?? {}) as Partial<Omit<WLiveSessionOptions, "card">> & {
       action?: WLiveSessionAction;
@@ -132,7 +133,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     }
   });
 
-  router.post("/wlive/:card/marker", express.json(), async (req: Request, res: Response) => {
+  router.post("/wlive/:card/marker", jsonBody(), async (req: Request, res: Response) => {
     const card = Number(req.params.card);
     const { action, markerIndex, timeMs } = (req.body ?? {}) as Partial<Omit<WLiveMarkerOptions, "card">> & {
       action?: WLiveMarkerAction;
@@ -149,7 +150,7 @@ export function registerMediaRoutes(router: Router, ctx: WingPluginContext): voi
     }
   });
 
-  router.post("/wlive/:card/format", async (req: Request, res: Response) => {
+  router.post("/wlive/:card/format", jsonBody(), async (req: Request, res: Response) => {
     const card = Number(req.params.card);
     try {
       const ack = await formatWLiveCard(ctx, card);

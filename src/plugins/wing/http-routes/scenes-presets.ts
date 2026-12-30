@@ -1,7 +1,8 @@
 // Scenes and channel presets.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
+import { jsonBody } from "../../../core/dry-run.js";
 import { getCurrentScene, getSceneList, recallScene, stepScene } from "../wing-scenes.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import {
@@ -45,7 +46,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
     });
   });
 
-  router.post("/scenes/step", express.json(), async (req: Request, res: Response) => {
+  router.post("/scenes/step", jsonBody(), async (req: Request, res: Response) => {
     const { direction } = (req.body ?? {}) as { direction?: "next" | "prev" };
     if (direction !== "next" && direction !== "prev") {
       res.status(400).json({ error: "expected { direction: 'next' | 'prev' }" });
@@ -58,7 +59,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
     }
   });
 
-  router.post("/scenes/recall", express.json(), async (req: Request, res: Response) => {
+  router.post("/scenes/recall", jsonBody(), async (req: Request, res: Response) => {
     const { target, byTag } = (req.body ?? {}) as { target?: number | string; byTag?: boolean };
     try {
       res.json(await recallScene(ctx, target as number | string, Boolean(byTag)));
@@ -97,7 +98,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
     }
   });
 
-  router.post("/presets", express.json(), async (req: Request, res: Response) => {
+  router.post("/presets", jsonBody(), async (req: Request, res: Response) => {
     try {
       const { name, type, indices, overwrite } = (req.body ?? {}) as {
         name?: string;
@@ -124,7 +125,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
     }
   });
 
-  router.post("/presets/:name/load", express.json(), async (req: Request, res: Response) => {
+  router.post("/presets/:name/load", jsonBody(), async (req: Request, res: Response) => {
     try {
       const { targetIndex, targetIndices, sections } = (req.body ?? {}) as {
         targetIndex?: number;
@@ -142,7 +143,7 @@ export function registerScenesPresetsRoutes(router: Router, ctx: WingPluginConte
     }
   });
 
-  router.delete("/presets/:name", async (req: Request, res: Response) => {
+  router.delete("/presets/:name", jsonBody(), async (req: Request, res: Response) => {
     try {
       const result = await performPresetDelete(ctx, String(req.params.name));
       res.json(result);

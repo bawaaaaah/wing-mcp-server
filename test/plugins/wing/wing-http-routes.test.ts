@@ -547,19 +547,54 @@ describe("WING REST routes", () => {
         return { status: res.status, error: ((await res.json()) as { error?: string }).error };
       };
       for (const [method, route, body] of routes) {
-        for (const query of ["?dryRun=true", "?dryRun=1", "?dryRun", "?dryrun=true"]) {
+        for (const query of ["?dryRun=true", "?dryRun=1", "?dryRun", "?dryrun=true", "?dry_run=1", "?dry-run", "?dryRun[]=1", "?dryRun[0]=1", "?dryRun%20=1"]) {
           expect(await send(method, route + query, body), `${method} ${route}${query}`).to.deep.include({ status: 400 });
         }
-        if (route !== "/set") {
-          const misspelled = await send(method, route, { ...body, dryrun: true });
-          expect(misspelled.status, `${method} ${route} dryrun`).to.equal(400);
-          expect(misspelled.error).to.match(/dryrun|DELETE takes confirm alone/);
-        }
+        const misspelled = await send(method, route, { ...body, dryrun: true });
+        expect(misspelled.status, `${method} ${route} dryrun`).to.equal(400);
+        expect(misspelled.error).to.match(/dryrun|DELETE takes confirm alone/);
       }
       expect(currentConfig(), "never saved").to.equal(before);
       // Never in an OFF's way: a setting this server does not know, from another version's page.
       expect((await put({ ...SYNC, enabled: false, later: 1, confirm: true })).body.config).to.deep.include({ enabled: false });
+      expect((await put({ enabled: false, later: 1 })).status, "the plain OFF").to.equal(200);
+      expect((await put({ enabled: false, dry_run: true })).status).to.equal(400);
+      // The whole settings without confirm are an edit: what it does not know is said, as of any other.
+      expect(await send("PUT", "/sync/config", { ...SYNC, enabled: false, dirction: "both" })).to.deep.include({ status: 400 });
       expect((await fetch(`${base}/bridge?dryRun=true`)).status, "a read changes nothing").to.equal(200);
+    });
+
+    // Review: a route that takes no dry run dropped the key and made the change.
+    it("a dryRun in the body of any other write route is refused (400), however it is spelled, nothing sent to the console", async () => {
+      const takesOne = new Set(["/bridge", "/bridge/safes", "/bridge/profiles", "/sync/config", "/sync/now"]);
+      const listed = express.Router();
+      registerWingHttpRoutes(listed, {} as WingPluginContext);
+      type Route = { path: string; methods: Record<string, boolean> };
+      const writes = (listed.stack as unknown as { route?: Route }[]).flatMap(({ route }) =>
+        route ? Object.keys(route.methods).filter((method) => method !== "get" && !takesOne.has(route.path)).map((method) => [method.toUpperCase(), route.path.replace(/:\w+/g, "1")] as const) : [],
+      );
+      expect(writes.length).to.be.greaterThan(50);
+      for (const [method, route] of writes) {
+        for (const key of ["dryRun", "dry_run", "Dry-Run"]) {
+          const res = await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: true }) });
+          expect(res.status, `${method} ${route} ${key}`).to.equal(400);
+          expect(((await res.json()) as { error: string }).error, `${method} ${route}`).to.match(/this route takes no dry run|DELETE takes confirm alone/);
+        }
+      }
+    });
+
+    // Review: a body that is not JSON was not read, nor the dryRun in it: the profile was removed, the strips cleared.
+    it("a body that is not JSON is refused (400) by the bridge's routes and POST /sync/now, nothing saved", async () => {
+      patchConfig({ showMode: false, bridgeEnabled: true, sync: SYNC, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });
+      const before = currentConfig();
+      for (const [method, route] of [["DELETE", "/bridge/profiles/mon"], ["PUT", "/bridge/safes"], ["POST", "/bridge/safes"], ["PUT", "/bridge/profiles"], ["POST", "/bridge"], ["POST", "/sync/now"]] as const) {
+        for (const [type, body] of [["text/plain", '{"dryRun":true}'], ["application/x-www-form-urlencoded", "dryRun=true"], ["multipart/form-data; boundary=x", "--x--"]] as const) {
+          const res = await fetch(base + route, { method, headers: { "Content-Type": type }, body });
+          expect(res.status, `${method} ${route} ${type}`).to.equal(400);
+        }
+      }
+      expect(currentConfig(), "never saved").to.equal(before);
+      expect((await fetch(`${base}/bridge/profiles/mon`, { method: "DELETE" })).status, "no body at all").to.equal(200);
     });
 
     // Review: the dashboard deleted a profile with DELETE ?confirm=1, which says nothing of what it was given for.

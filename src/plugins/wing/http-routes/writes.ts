@@ -1,7 +1,8 @@
 // Generic and memory-backed writes: group membership, value memory, fades, set and bulk-set.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
+import { jsonBody } from "../../../core/dry-run.js";
 import {
   AUX_COUNT,
   BUS_COUNT,
@@ -64,7 +65,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
       }
     });
 
-    router.post(`${routePath}/toggle`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/toggle`, jsonBody(), async (req: Request, res: Response) => {
       const path = resolvePath(req);
       if (path === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}` });
@@ -163,7 +164,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
    * tools (see tools/value-memory.ts). No new OSC capability — a pure client-side layer over
    * already-readable/writable leaves, same "arbitrary path" shape as `wing_get`/`wing_set`.
    */
-  router.post("/value-memory/store", express.json(), async (req: Request, res: Response) => {
+  router.post("/value-memory/store", jsonBody(), async (req: Request, res: Response) => {
     const { path } = (req.body ?? {}) as { path?: unknown };
     if (typeof path !== "string") {
       res.status(400).json({ error: "`path` must be a string" });
@@ -176,7 +177,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     }
   });
 
-  router.post("/value-memory/restore", express.json(), async (req: Request, res: Response) => {
+  router.post("/value-memory/restore", jsonBody(), async (req: Request, res: Response) => {
     const { path } = (req.body ?? {}) as { path?: unknown };
     if (typeof path !== "string") {
       res.status(400).json({ error: "`path` must be a string" });
@@ -189,7 +190,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     }
   });
 
-  router.post("/value-memory/adjust", express.json(), async (req: Request, res: Response) => {
+  router.post("/value-memory/adjust", jsonBody(), async (req: Request, res: Response) => {
     const { path, delta } = (req.body ?? {}) as { path?: unknown; delta?: unknown };
     if (typeof path !== "string" || typeof delta !== "number") {
       res.status(400).json({ error: "body must include `path` (string) and `delta` (number)" });
@@ -202,7 +203,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
     }
   });
 
-  router.post("/value-memory/undo", express.json(), async (req: Request, res: Response) => {
+  router.post("/value-memory/undo", jsonBody(), async (req: Request, res: Response) => {
     const { path } = (req.body ?? {}) as { path?: unknown };
     if (typeof path !== "string") {
       res.status(400).json({ error: "`path` must be a string" });
@@ -217,7 +218,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
 
   /** Thin HTTP wrapper around the shared fade engine (also used by the `wing_fade` MCP tool, whose
    * schema parses the body here too) — see wing-fade.ts for the actual ramp logic. */
-  router.post("/fade", express.json(), async (req: Request, res: Response) => {
+  router.post("/fade", jsonBody(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(fadeShape, req, res);
     if (body === null) {
       return;
@@ -232,7 +233,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
 
   /** Stops an in-progress fade on `path`, leaving the fader wherever it currently is rather than
    * snapping to either end. No-op (still 200) if nothing is fading on that path. */
-  router.post("/fade/cancel", express.json(), (req: Request, res: Response) => {
+  router.post("/fade/cancel", jsonBody(), (req: Request, res: Response) => {
     const { path } = (req.body ?? {}) as { path?: unknown };
     if (typeof path !== "string") {
       res.status(400).json({ error: "expected { path: string }" });
@@ -250,7 +251,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
    * keeping two copies of this in sync would be pure downside with no
    * decoupling benefit.
    */
-  router.post("/set", express.json(), async (req: Request, res: Response) => {
+  router.post("/set", jsonBody(), async (req: Request, res: Response) => {
     const { path, value } = (req.body ?? {}) as { path?: unknown; value?: unknown };
     if (typeof path !== "string" || !path.startsWith("/")) {
       res.status(400).json({ error: "path must be a string starting with /" });
@@ -271,7 +272,7 @@ export function registerWritesRoutes(router: Router, ctx: WingPluginContext): vo
   });
 
   /** Generic multi-key set on one node (mirrors `wing_bulk_set`) — used by the Routing sub-tab (on/lvl/pan in one ACK'd call). */
-  router.post("/bulk-set", express.json(), async (req: Request, res: Response) => {
+  router.post("/bulk-set", jsonBody(), async (req: Request, res: Response) => {
     const { baseNode, assignments } = (req.body ?? {}) as { baseNode?: unknown; assignments?: unknown };
     if (typeof baseNode !== "string" || !baseNode.startsWith("/")) {
       res.status(400).json({ error: "baseNode must be a string starting with /" });

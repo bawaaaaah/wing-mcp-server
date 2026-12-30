@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { namesDryRun } from "../../../core/dry-run.js";
 import type { WingSyncConfig } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import type { WingSyncResyncReason, WingSyncReport, WingSyncStatus } from "../wing-sync.js";
@@ -18,6 +19,19 @@ import { textResult, wrapWingTool } from "./generic.js";
 
 const DIRECTION_HELP =
   '"toSlave" = master -> slave (default), "toMaster" = slave -> master, "both" = either way (a key moved on both consoles at once: the master wins).';
+
+/**
+ * A key this tool does not take is refused, as on the routes: the SDK would drop it, and a dryRun asked for would be the
+ * change made. Not in the way of an OFF (enabled: false), but for a dry run.
+ */
+const SYNC_CONFIGURE_INPUT = z
+  .looseObject({ ...SYNC_CONFIGURE_SHAPE, direction: SYNC_CONFIGURE_SHAPE.direction.describe(DIRECTION_HELP) })
+  .superRefine((input, issues) => {
+    const unknown = Object.keys(input).filter((key) => !Object.hasOwn(SYNC_CONFIGURE_SHAPE, key) && (input.enabled !== false || namesDryRun(key)));
+    if (unknown.length > 0) {
+      issues.addIssue({ code: "unrecognized_keys", keys: unknown, message: `${unknown.join(", ")}: not taken by this tool, and nothing was changed` });
+    }
+  });
 
 function describeConfig(sync: WingSyncConfig | null): string {
   if (!sync) {
@@ -139,7 +153,7 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "master, direction or the peer console (host/port) while on, makes a strip start syncing or adds any scope to a " +
         "syncing strip needs `confirm: true`, and so does moving the peer console while the bridge routes devices to it " +
         "(console B is where those devices go).",
-      inputSchema: { ...SYNC_CONFIGURE_SHAPE, direction: SYNC_CONFIGURE_SHAPE.direction.describe(DIRECTION_HELP) },
+      inputSchema: SYNC_CONFIGURE_INPUT,
     },
     (input) =>
       wrapWingTool(async () => {
@@ -162,7 +176,7 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "both (master wins a simultaneous move) or off. `scopes`: \"inherit\" or a list. Fields not given keep their value; " +
         "`b` or `enabled` null clears it. Persisted. " +
         "In show mode, a change that makes the strip start syncing, gain a direction or any scope needs `confirm: true`.",
-      inputSchema: SYNC_STRIP_SET_SHAPE,
+      inputSchema: z.strictObject(SYNC_STRIP_SET_SHAPE),
     },
     (input) =>
       wrapWingTool(async () => {
@@ -182,7 +196,7 @@ export function registerSyncTools(server: McpServer, ctx: WingPluginContext): vo
         "master -> slave for \"both\". `edge` \"A->B\" or \"B->A\" forces one way (strips not allowing it are skipped). " +
         "`strips` limits to [{kind, a}]. `dryRun: true` returns the diff without writing: do it first. " +
         "Needs `confirm: true` when show mode is on (the writes are audible).",
-      inputSchema: SYNC_NOW_SHAPE,
+      inputSchema: z.strictObject(SYNC_NOW_SHAPE),
     },
     (input) =>
       wrapWingTool(async () => {

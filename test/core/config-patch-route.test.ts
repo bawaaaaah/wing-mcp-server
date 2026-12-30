@@ -241,6 +241,23 @@ describe("PATCH /api/plugins/:id/config", () => {
     expect(leaf.config).to.equal(before);
   });
 
+  it("refuses a dryRun in the body too, and in the query of any write route of the API", async () => {
+    const before = leaf.config;
+    const send = async (method: string, route: string, body: object) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api${route}`, { method, headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { status: res.status, error: ((await res.json()) as { error?: string }).error };
+    };
+    for (const key of ["dryRun", "dry_run"]) {
+      expect(await send("PATCH", "/plugins/leaf/config", { edits: [{ path: ["greeting"], value: "x" }], [key]: true })).to.deep.include({ status: 400 });
+      expect(await send("PUT", "/plugins/leaf/config", { greeting: "x", [key]: true })).to.deep.equal({ status: 400, error: `${key}: this route takes no dry run, and nothing was changed.` });
+      expect(await send("PUT", "/tools", { [key]: true })).to.deep.include({ status: 400 });
+      expect((await send("PUT", `/tools?${key}=1`, {})).error).to.match(/^dryRun: not taken in the query/);
+      expect((await send("POST", `/auth/ws-ticket?${key}=1`, {})).error).to.match(/^dryRun: not taken in the query/);
+    }
+    expect(leaf.received).to.deep.equal([]);
+    expect(leaf.config).to.equal(before);
+  });
+
   it("answers the plugin's 413 as it is", async () => {
     const res = await patch("leaf", { edits: [{ path: ["huge"], value: 1 }] });
     expect(res.status).to.equal(413);

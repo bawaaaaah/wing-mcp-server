@@ -1,8 +1,9 @@
 // Console administration and surface: flash/autosave, selected strip, talkback, GPIO, lighting, scribble strips, OSC mirror.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
 import { z } from "zod";
+import { jsonBody } from "../../../core/dry-run.js";
 import { getAutoSaveConfig, saveToFlash, setAutoSaveConfig } from "../wing-console-admin.js";
 import { getSelectedStrip, setSelectedStrip } from "../wing-selected-strip.js";
 import { configureOscMirror, getOscMirrorStatus } from "../wing-osc-mirror.js";
@@ -41,7 +42,7 @@ const OSC_MIRROR_BODY_SHAPE = {
 };
 
 export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): void {
-  router.post("/console/save-flash", async (_req: Request, res: Response) => {
+  router.post("/console/save-flash", jsonBody(), async (_req: Request, res: Response) => {
     try {
       res.json(await saveToFlash(ctx));
     } catch (err) {
@@ -57,7 +58,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/console/autosave", express.json(), async (req: Request, res: Response) => {
+  router.post("/console/autosave", jsonBody(), async (req: Request, res: Response) => {
     const { enabled } = (req.body ?? {}) as { enabled?: unknown };
     if (typeof enabled !== "boolean") {
       res.status(400).json({ error: "`enabled` must be a boolean" });
@@ -80,7 +81,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/selected-strip", express.json(), async (req: Request, res: Response) => {
+  router.post("/selected-strip", jsonBody(), async (req: Request, res: Response) => {
     const { type, index } = (req.body ?? {}) as { type?: string; index?: number };
     if (!RTA_SOURCE_TYPES.includes(type as RtaSourceType) || typeof index !== "number") {
       res.status(400).json({ error: `expected { type: one of ${RTA_SOURCE_TYPES.join(", ")}, index: number }` });
@@ -105,7 +106,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/talkback/assign", express.json(), async (req: Request, res: Response) => {
+  router.post("/talkback/assign", jsonBody(), async (req: Request, res: Response) => {
     const { assign } = (req.body ?? {}) as { assign?: TalkbackAssign };
     if (!assign) {
       res.status(400).json({ error: "body must include `assign`" });
@@ -118,7 +119,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/talkback/:source", express.json(), async (req: Request, res: Response) => {
+  router.post("/talkback/:source", jsonBody(), async (req: Request, res: Response) => {
     const { source } = req.params;
     const { on, mode, mondim, busdim, indiv } = (req.body ?? {}) as Partial<Omit<SetTalkbackSourceOptions, "source">>;
     try {
@@ -128,7 +129,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/talkback/:source/destination", express.json(), async (req: Request, res: Response) => {
+  router.post("/talkback/:source/destination", jsonBody(), async (req: Request, res: Response) => {
     const { source } = req.params;
     const { type, index, on } = (req.body ?? {}) as Partial<Omit<SetTalkbackDestinationOptions, "source">>;
     if (type === undefined || index === undefined || on === undefined) {
@@ -163,7 +164,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/gpio/:index/mode", express.json(), async (req: Request, res: Response) => {
+  router.post("/gpio/:index/mode", jsonBody(), async (req: Request, res: Response) => {
     const index = Number(req.params.index);
     const { mode } = (req.body ?? {}) as { mode?: GpioMode };
     if (!mode) {
@@ -177,7 +178,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/gpio/:index/state", express.json(), async (req: Request, res: Response) => {
+  router.post("/gpio/:index/state", jsonBody(), async (req: Request, res: Response) => {
     const index = Number(req.params.index);
     const { on } = (req.body ?? {}) as { on?: boolean };
     if (on === undefined) {
@@ -203,7 +204,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     }
   });
 
-  router.post("/lighting", express.json(), async (req: Request, res: Response) => {
+  router.post("/lighting", jsonBody(), async (req: Request, res: Response) => {
     const opts = (req.body ?? {}) as SetLightingOptions;
     try {
       res.json(await setLighting(ctx, opts));
@@ -233,7 +234,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
       }
     });
 
-    router.post(`${routePath}/scribble`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/scribble`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}/scribble` });
@@ -282,7 +283,7 @@ export function registerConsoleRoutes(router: Router, ctx: WingPluginContext): v
     res.json(getOscMirrorStatus(ctx));
   });
 
-  router.post("/osc-mirror", express.json(), async (req: Request, res: Response) => {
+  router.post("/osc-mirror", jsonBody(), async (req: Request, res: Response) => {
     const body = parseBodyOr400(OSC_MIRROR_BODY_SHAPE, req, res);
     if (!body) {
       return;

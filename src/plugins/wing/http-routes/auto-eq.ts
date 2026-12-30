@@ -1,7 +1,8 @@
 // Auto-EQ balance and saved measurement-mic calibrations.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
+import { jsonBody } from "../../../core/dry-run.js";
 import { runAutoEqBalance, undoAutoEqBalance } from "../wing-auto-eq.js";
 import { slugifyStoreName } from "../wing-json-dir-store.js";
 import { parseCalibrationFile, resolveMicCurveInput, type MicCurveInput } from "../wing-mic-calibration.js";
@@ -23,7 +24,7 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
     }
   }
 
-  router.post("/auto-eq-balance", express.json(), async (req: Request, res: Response) => {
+  router.post("/auto-eq-balance", jsonBody(), async (req: Request, res: Response) => {
     const opts = parseBodyOr400(autoEqBalanceShape, req, res);
     if (opts === null) {
       return;
@@ -31,13 +32,13 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
     await respondAutoEq(res, () => runAutoEqBalance(ctx, opts));
   });
 
-  router.post("/auto-eq-balance/undo", async (_req: Request, res: Response) => {
+  router.post("/auto-eq-balance/undo", jsonBody(), async (_req: Request, res: Response) => {
     await respondAutoEq(res, () => undoAutoEqBalance(ctx));
   });
 
   // Measurement mics and their calibration curves — shared with the wing_mic_calibration_* MCP tools
   // (tools/mic-calibration.ts). `parse` only previews what a file contains; nothing is saved until POST.
-  router.post("/mic-calibrations/parse", express.json({ limit: "5mb" }), async (req: Request, res: Response) => {
+  router.post("/mic-calibrations/parse", jsonBody({ limit: "5mb" }), async (req: Request, res: Response) => {
     const { fileName, contentBase64 } = (req.body ?? {}) as { fileName?: unknown; contentBase64?: unknown };
     if (typeof fileName !== "string" || typeof contentBase64 !== "string" || contentBase64 === "") {
       res.status(400).json({ error: "expected { fileName: string, contentBase64: string }" });
@@ -68,7 +69,7 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
    * {fileName, content, encoding?, candidate?}), overwrite?, renameFrom? }. `renameFrom` is the mic being
    * edited: saving under the same name replaces it, saving under a new name removes the old one.
    */
-  router.post("/mic-calibrations", express.json({ limit: "5mb" }), async (req: Request, res: Response) => {
+  router.post("/mic-calibrations", jsonBody({ limit: "5mb" }), async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const curves = body.curves as { deg0?: unknown; deg90?: unknown } | undefined;
     if (typeof body.name !== "string" || !curves || typeof curves !== "object") {
@@ -96,7 +97,7 @@ export function registerAutoEqRoutes(router: Router, ctx: WingPluginContext): vo
     });
   });
 
-  router.delete("/mic-calibrations/:name", async (req: Request, res: Response) => {
+  router.delete("/mic-calibrations/:name", jsonBody(), async (req: Request, res: Response) => {
     await respondAutoEq(res, async () => {
       const deleted = await ctx.micCalibrationStore.delete(String(req.params.name));
       if (!deleted) {

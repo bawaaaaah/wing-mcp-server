@@ -1,12 +1,15 @@
 // The two-console sync's MCP tools and dashboard routes, over a real WingSyncEngine whose two
 // consoles are in-memory fakes.
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { expect } from "chai";
 import express from "express";
 import type { Server } from "node:http";
 import { registerWingHttpRoutes } from "../../../src/plugins/wing/http-routes/index.js";
 import { INTERNAL_ERROR_MESSAGE } from "../../../src/plugins/wing/http-routes/shared.js";
+import { registerBridgeTools } from "../../../src/plugins/wing/tools/bridge.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { bridgeConfigDefaults, syncTurnedOff, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingSyncOffNotSavedError, WingUnavailableError } from "../../../src/plugins/wing/wing-errors.js";
@@ -130,6 +133,44 @@ describe("wing sync tools", () => {
 
     await call("wing_sync_strip_set", { kind: "ch", a: 1, remove: true });
     expect(rig.config().sync?.strips).to.deep.equal([]);
+  });
+
+  // Review: the SDK drops a key the tool does not name, so a dry run misspelled, or asked of a tool without one, was the change made.
+  it("an argument a bridge or sync tool does not take is refused through a real client, nothing changed; an OFF only for a dry run", async () => {
+    const rig = makeRig();
+    const server = new McpServer({ name: "strict-test", version: "0.0.0" });
+    registerSyncTools(server, rig.ctx);
+    registerBridgeTools(server, rig.ctx);
+    const client = new Client({ name: "strict-test-client", version: "0.0.0" });
+    const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const answer = await client.callTool({ name, arguments: args });
+      return { isError: answer.isError === true, text: (answer.content as { text?: string }[])[0]?.text ?? "" };
+    };
+    expect((await call("wing_sync_configure", { enabled: true, peerHost: "10.0.0.2" })).isError).to.equal(false);
+    await call("wing_sync_strip_set", { kind: "ch", a: 1 });
+    const before = rig.config();
+    for (const [name, args] of [
+      ["wing_sync_configure", { syncAll: true, dryRun: true }],
+      ["wing_sync_configure", { enabled: false, dry_run: true }],
+      ["wing_sync_strip_set", { kind: "ch", a: 2, dryRun: true }],
+      ["wing_sync_now", { dryrun: true }],
+      ["wing_bridge_configure", { name: "FOH", dryrun: true }],
+      ["wing_bridge_set_safes", { ch: [1], dryRun: true }],
+      ["wing_bridge_set_profiles", { profiles: [], dryRun: true }],
+    ] as const) {
+      const answer = await call(name, args);
+      expect(answer.isError, name).to.equal(true);
+      expect(answer.text, name).to.match(/dry_?run/i);
+    }
+    expect(rig.config()).to.equal(before);
+    expect(rig.B.state.get("/ch/1/eq/1g"), "no real run").to.equal(0);
+    const { tools } = await client.listTools();
+    expect(Object.keys(tools.find(({ name }) => name === "wing_sync_configure")?.inputSchema.properties ?? {}), "its fields are still listed").to.include.members(["enabled", "peerHost", "confirm"]);
+    expect((await call("wing_sync_configure", { enabled: false, later: 1 })).isError, "never in an OFF's way").to.equal(false);
+    expect(rig.config().sync?.enabled).to.equal(false);
+    await client.close();
   });
 
   it("wing_sync_status says when the OFF in force could not be saved, and how to save it", async () => {

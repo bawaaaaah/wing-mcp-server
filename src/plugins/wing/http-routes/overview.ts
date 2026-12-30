@@ -1,7 +1,8 @@
 // Discovery, the cached state snapshot and the RTA.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
+import { jsonBody } from "../../../core/dry-run.js";
 import { discoverWingConsoles } from "../wing-discovery.js";
 import {
   getRtaSource,
@@ -54,7 +55,7 @@ export function registerOverviewRoutes(router: Router, ctx: WingPluginContext): 
     }
   });
 
-  router.post("/rta/source", express.json(), async (req: Request, res: Response) => {
+  router.post("/rta/source", jsonBody(), async (req: Request, res: Response) => {
     const { type, index, tap } = (req.body ?? {}) as { type?: string; index?: number; tap?: string };
     if (!RTA_SOURCE_TYPES.includes(type as RtaSourceType) || typeof index !== "number") {
       res.status(400).json({ error: `expected { type: one of ${RTA_SOURCE_TYPES.join(", ")}, index: number, tap?: string }` });

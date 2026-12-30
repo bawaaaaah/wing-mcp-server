@@ -1,8 +1,9 @@
 // Auto-gain, auto-compress and auto-gate.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
 import { z } from "zod";
+import { jsonBody } from "../../../core/dry-run.js";
 import { AUX_COUNT, CHANNEL_COUNT, ioInPath } from "../wing-node-paths.js";
 import {
   type AutoGainOptions,
@@ -66,7 +67,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
     }
   }
 
-  router.post("/channels/:index/autogain", express.json(), async (req: Request, res: Response) => {
+  router.post("/channels/:index/autogain", jsonBody(), async (req: Request, res: Response) => {
     const channel = channelIndexOrNull(req);
     if (channel === null) {
       res.status(400).json({ error: `channel index out of range: ${String(req.params.index)}` });
@@ -75,7 +76,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
     await respondCombinedAutoGain(res, "channel", channel, req);
   });
 
-  router.post("/aux/:index/autogain", express.json(), async (req: Request, res: Response) => {
+  router.post("/aux/:index/autogain", jsonBody(), async (req: Request, res: Response) => {
     const aux = auxIndexOrNull(req);
     if (aux === null) {
       res.status(400).json({ error: `aux index out of range: ${String(req.params.index)}` });
@@ -103,7 +104,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
   }
 
   function autoCompressRoute(routePath: string, resolve: (req: Request) => { type: AutoCompressOptions["type"]; index: number; block: AutoCompressBlock } | null): void {
-    router.post(routePath, express.json(), async (req: Request, res: Response) => {
+    router.post(routePath, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}` });
@@ -160,7 +161,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
   }
 
   function autoGateRoute(routePath: string, resolve: (req: Request) => { type: AutoGateOptions["type"]; index: number; block: AutoGateBlock } | null): void {
-    router.post(routePath, express.json(), async (req: Request, res: Response) => {
+    router.post(routePath, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}` });
@@ -201,7 +202,7 @@ export function registerAutomationRoutes(router: Router, ctx: WingPluginContext)
     return { type: type === "mtx" ? "matrix" : type, index: n, block: "dyn" };
   });
 
-  router.post("/io/in/:group/:index/autogain", express.json(), async (req: Request, res: Response) => {
+  router.post("/io/in/:group/:index/autogain", jsonBody(), async (req: Request, res: Response) => {
     const group = ioGroupOrNull(req);
     const n = ioIndexOrNull(req);
     if (group === null || n === null) {

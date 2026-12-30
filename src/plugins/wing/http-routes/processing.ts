@@ -1,8 +1,9 @@
 // Processing order, inserts, processing-block bypass and delay.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
 import { z } from "zod";
+import { jsonBody } from "../../../core/dry-run.js";
 import {
   getInsertStatus,
   INSERT_FX_OPTIONS,
@@ -63,7 +64,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
     }
   });
 
-  router.post("/channels/:index/proc", express.json(), async (req: Request, res: Response) => {
+  router.post("/channels/:index/proc", jsonBody(), async (req: Request, res: Response) => {
     const channel = channelIndexOrNull(req);
     if (channel === null) {
       res.status(400).json({ error: `channel index out of range: ${String(req.params.index)}` });
@@ -111,7 +112,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       }
     });
 
-    router.post(`${routePath}/insert/:slot`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/insert/:slot`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       const slot = insertSlotOrNull(req);
       if (resolved === null || slot === null) {
@@ -184,7 +185,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       }
     });
 
-    router.post(`${routePath}/:block/on`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/:block/on`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       const block = processingBlockOrNull(req);
       if (resolved === null || block === null) {
@@ -246,7 +247,7 @@ export function registerProcessingRoutes(router: Router, ctx: WingPluginContext)
       }
     });
 
-    router.post(`${routePath}/delay`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/delay`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}/delay` });

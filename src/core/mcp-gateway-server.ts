@@ -11,7 +11,7 @@ import type { AuthMiddleware } from "./auth.js";
 import { createAuthMiddleware } from "./auth.js";
 import { CONFIRMED_ASKS } from "./confirmed-asks.js";
 import type { ConfigStore } from "./config-store.js";
-import { refuseQueryDryRun } from "./dry-run.js";
+import { jsonBody, refuseQueryDryRun } from "./dry-run.js";
 import type { EventBus } from "./event-bus.js";
 import { createHealthRoute, createStatusRoute } from "./health.js";
 import { errorHandler, HttpError } from "./http-errors.js";
@@ -273,6 +273,9 @@ export class McpGatewayServer {
         }),
       );
     }
+
+    // Every route of the API, a plugin's and the ones to come included: none reads a dry run there.
+    app.use("/api", refuseQueryDryRun);
 
     this.mountMcpRoutes(app, () =>
       createMcpServer(this.plugins, {
@@ -710,8 +713,7 @@ export class McpGatewayServer {
     app.put(
       "/api/plugins/:id/config",
       requireAuth,
-      refuseQueryDryRun,
-      express.json(),
+      jsonBody(),
       async (req: Request, res: Response, next: NextFunction) => {
         const id = getPluginIdParam(req);
         const plugin = this.findPlugin(id);
@@ -733,8 +735,7 @@ export class McpGatewayServer {
     app.patch(
       "/api/plugins/:id/config",
       requireAuth,
-      refuseQueryDryRun,
-      express.json(),
+      jsonBody(),
       async (req: Request, res: Response, next: NextFunction) => {
         const id = getPluginIdParam(req);
         const plugin = this.findPlugin(id);
@@ -773,7 +774,7 @@ export class McpGatewayServer {
       res.status(200).json(this.buildToolsResponse());
     });
 
-    app.put("/api/tools", requireAuth, express.json(), async (req: Request, res: Response, next: NextFunction) => {
+    app.put("/api/tools", requireAuth, jsonBody(), async (req: Request, res: Response, next: NextFunction) => {
       const parsed = ToolVisibilitySchema.safeParse(req.body);
       if (!parsed.success) {
         next(new HttpError(400, parsed.error.message));

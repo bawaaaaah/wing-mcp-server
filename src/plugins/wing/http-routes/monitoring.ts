@@ -1,8 +1,9 @@
 // Solo, solo configuration and the monitor buses.
 // Part of the dashboard's REST API — see ./index.ts for how the modules are mounted.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
 import { z } from "zod";
+import { jsonBody } from "../../../core/dry-run.js";
 import {
   getMonitorBus,
   getSoloConfig,
@@ -48,7 +49,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
       }
     });
 
-    router.post(`${routePath}/solo`, express.json(), async (req: Request, res: Response) => {
+    router.post(`${routePath}/solo`, jsonBody(), async (req: Request, res: Response) => {
       const resolved = resolve(req);
       if (resolved === null) {
         res.status(400).json({ error: `invalid path parameters for ${routePath}/solo` });
@@ -138,7 +139,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     }
   });
 
-  router.post("/solo-config", express.json(), async (req: Request, res: Response) => {
+  router.post("/solo-config", jsonBody(), async (req: Request, res: Response) => {
     const opts = (req.body ?? {}) as SetSoloConfigOptions;
     try {
       res.json(await setSoloConfig(ctx, opts));
@@ -160,7 +161,7 @@ export function registerMonitoringRoutes(router: Router, ctx: WingPluginContext)
     }
   });
 
-  router.post("/monitor-bus/:bus", express.json(), async (req: Request, res: Response) => {
+  router.post("/monitor-bus/:bus", jsonBody(), async (req: Request, res: Response) => {
     const bus = Number(req.params.bus);
     if (bus !== 1 && bus !== 2) {
       res.status(400).json({ error: "bus must be 1 or 2" });
