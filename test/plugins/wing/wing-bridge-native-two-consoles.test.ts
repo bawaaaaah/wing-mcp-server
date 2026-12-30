@@ -216,6 +216,22 @@ describe("WingNativeProxy with two consoles (tablets routed to A or B)", () => {
     expect(proxy.getStatus().consoles.B.lastError).to.match(/cannot reach console B/);
   });
 
+  it("a console's failure comes with its code, one with none without, and goes once it connects", async () => {
+    const { safety } = routing();
+    await setup(safety, { peer: "down" });
+    expect(proxy.getStatus().consoles.B.failure).to.equal(null);
+    const onB = await tablet("127.0.0.2", false);
+    await waitFor(() => onB.closed, 3000, "tablet let go");
+    const down = proxy.getStatus().consoles.B;
+    expect(down.lastError).to.match(/^cannot reach console B: connect ECONNREFUSED /);
+    expect(down.failure).to.deep.equal({ code: "ECONNREFUSED" });
+    const lane = (proxy as unknown as { lanes: { B: { upstream: { emit(event: string): void } } } }).lanes.B;
+    lane.upstream.emit("desync");
+    expect(proxy.getStatus().consoles.B).to.deep.include({ lastError: "replies from the console stopped matching requests; reconnecting", failure: null });
+    lane.upstream.emit("open");
+    expect(proxy.getStatus().consoles.B).to.deep.include({ lastError: null, failure: null });
+  });
+
   it("sends nothing upstream while a tablet is identified, then plays its start-up on its console", async () => {
     const { state, safety } = routing();
     state.routes.set("127.0.0.2", ROUTE_IDENTIFYING);

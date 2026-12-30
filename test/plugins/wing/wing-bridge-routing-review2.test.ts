@@ -19,6 +19,7 @@ import { BridgeProfileSchema, WingConfigSchema, emptyBridgeSafes, type BridgePro
 import { TOKEN_DATA_REQUEST, TOKEN_DEF_REQUEST, TOKEN_ROOT, encodeFloat, encodeNodeId } from "../../../src/plugins/wing/wing-native-codec.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
+import { bridgeInternals } from "./bridge-internals.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -62,7 +63,7 @@ const bridgeSettings = (o: Partial<BridgeSettings> = {}): BridgeSettings => ({
 });
 
 const withResolver = (bridge: WingBridge, arp: (ip: string) => string): WingBridge => {
-  (bridge as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => arp(ip));
+  (bridgeInternals(bridge) as unknown as { macResolver: MacResolver }).macResolver = new MacResolver(async (ip) => arp(ip));
   return bridge;
 };
 

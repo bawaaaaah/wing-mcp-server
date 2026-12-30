@@ -3,6 +3,7 @@
 // own BridgeStatus (src/plugins/wing/wing-bridge.ts), which says more (the native proxy's per-console
 // detail, for one): test/web/bridge-contract.types.ts checks the server's fits here.
 
+import type { ConsoleFailure } from "./console-failure.js";
 import type { ConsoleId } from "./console-id.js";
 import type { RouteRefusal } from "./route-refusal.js";
 
@@ -64,7 +65,8 @@ export interface BridgeConsoleStatus {
   isDefault: boolean;
   profiles: string[];
   clients: number;
-  native: { configured: boolean; endpoint: string | null; upstream: NativeLink; sessions: number; map: NativeMap; lastError: string | null; notice: { message: string; at: number } | null } | null;
+  /** `failure`: `lastError` as a code, for the page to say in its own words; absent from an older server. */
+  native: { configured: boolean; endpoint: string | null; upstream: NativeLink; sessions: number; map: NativeMap; lastError: string | null; failure?: ConsoleFailure | null; notice: { message: string; at: number } | null } | null;
   oscUpstreamSockets: number;
   oscClient: "attached" | "none";
   /** Whether the console answers the server's OSC client: unknown with no client or one opened in the last 15 s. */

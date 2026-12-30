@@ -2,6 +2,7 @@
 // import of the API's transport, so unit tests (and the server's typecheck) load it alone; the shapes
 // are the parts of BridgeStatus (api/queries.ts) it reads.
 
+import type { ConsoleFailure } from "../../../shared/console-failure.js";
 import type { RouteRefusal } from "../../../shared/route-refusal.js";
 import { ApiError, partText, refusalParts, withoutKey, type RefusalPart } from "../api/api-error.js";
 
@@ -11,6 +12,8 @@ interface NativeSide {
   upstream: "connected" | "connecting" | "disconnected";
   sessions: number;
   lastError: string | null;
+  /** `lastError` as a code; absent from an older server. */
+  failure?: ConsoleFailure | null;
   /** A neutral event worth showing (a console moved, its tablets were let go): not a fault. */
   notice?: { message: string; at: number } | null;
   /** The console's node map: `state` absent from an older server (the count alone is then shown). */
@@ -192,30 +195,49 @@ export function unreachableNote(status: { consoles: Record<Table, TableSide> }, 
     : `Console ${id} is not answering now${detail}: native apps (WING-Q) will be refused until it does.`;
 }
 
+/** The failures of a native link the page says in its own words; `syscall`: what Node's message starts with, before the code. */
+const NATIVE_FAILURES: Readonly<Partial<Record<ConsoleFailure["code"], { syscall: string; words: string }>>> = {
+  ECONNREFUSED: { syscall: "connect", words: "refused the connection" },
+  ETIMEDOUT: { syscall: "connect", words: "did not answer (timed out)" },
+  EHOSTUNREACH: { syscall: "connect", words: "cannot be reached (no route to it)" },
+  ENETUNREACH: { syscall: "connect", words: "cannot be reached (network unreachable)" },
+  ECONNRESET: { syscall: "read", words: "closed the connection" },
+  ENOTFOUND: { syscall: "getaddrinfo", words: "address not found" },
+};
+
+/** What a system message for `code` starts with ("connect ECONNREFUSED", or the code alone), null when `text` does not. */
+function codeLead(text: string, code: string, syscall: string): string | null {
+  return [`${syscall} ${code}`, code].find((lead) => text.startsWith(lead)) ?? null;
+}
+
+/** The code a message from an older server, which sends no `failure`, starts with. */
+function leadingCode(text: string): ConsoleFailure["code"] | null {
+  const codes = Object.keys(NATIVE_FAILURES) as ConsoleFailure["code"][];
+  return codes.find((code) => codeLead(text, code, NATIVE_FAILURES[code]?.syscall ?? "") !== null) ?? null;
+}
+
 /**
  * A native link's error in the operator's words: without the "cannot reach console X:" its own line
- * already says, and the system codes translated ("connect ECONNREFUSED 10.0.0.2:2222" -> "refused the
- * connection (10.0.0.2:2222)").
+ * already says, and a failure the page knows by its code said plainly, with what the message adds to it
+ * ("connect ECONNREFUSED 10.0.0.2:2222" -> "refused the connection (10.0.0.2:2222)"). `failure`:
+ * undefined from an older server, whose message is all there is.
  */
-export function nativeErrorText(raw: string): string {
-  const text = raw.replace(/\s+/g, " ").trim().replace(/^cannot reach console [AB]\b:? ?/i, "");
-  const codes: [RegExp, string][] = [
-    [/^(?:connect )?ECONNREFUSED\b ?/, "refused the connection"],
-    [/^(?:connect )?ETIMEDOUT\b ?/, "did not answer (timed out)"],
-    [/^(?:connect )?EHOSTUNREACH\b ?/, "cannot be reached (no route to it)"],
-    [/^(?:connect )?ENETUNREACH\b ?/, "cannot be reached (network unreachable)"],
-    [/^(?:read )?ECONNRESET\b ?/, "closed the connection"],
-    [/^(?:getaddrinfo )?ENOTFOUND\b ?/, "address not found"],
-  ];
-  for (const [code, words] of codes) {
-    const match = code.exec(text);
-    if (!match) {
-      continue;
-    }
-    const rest = text.slice(match[0].length).trim();
-    return rest ? `${words} (${rest})` : words;
+export function nativeErrorText(raw: string, failure?: ConsoleFailure | null): string {
+  const said = raw.replace(/\s+/g, " ").trim();
+  const own = ["cannot reach console A:", "cannot reach console B:"].find((start) => said.startsWith(start)) ?? "";
+  const text = said.slice(own.length).trim();
+  const code = failure === undefined ? leadingCode(text) : (failure?.code ?? null);
+  const known = code === null ? undefined : NATIVE_FAILURES[code];
+  if (code === null || known === undefined) {
+    return text;
   }
-  return text;
+  const lead = codeLead(text, code, known.syscall);
+  if (lead === null) {
+    // Said another way than the system does; an error for each address tried says nothing of its own.
+    return text || known.words;
+  }
+  const rest = text.slice(lead.length).trim();
+  return rest ? `${known.words} (${rest})` : known.words;
 }
 
 /** The neutral note under a console's state ("console moved to …: its tablets were let go"), kept apart from lastError. */
@@ -270,7 +292,7 @@ export function consoleState(status: { consoles: Record<Table, TableSide> }, id:
     return oscDown ? { ...up, also: "no answer to OSC" } : up;
   }
   if (native?.lastError) {
-    const failed = cleanDetail(nativeErrorText(native.lastError));
+    const failed = cleanDetail(nativeErrorText(native.lastError, native.failure));
     // History, not the state: no tablet on it, the link not retrying, and the console answers OSC.
     if (native.sessions === 0 && native.upstream === "disconnected" && side.oscReachable === "reachable") {
       return { kind: "reachable", text: "Reachable", detail: "no native app connected", note: `last native attempt failed: ${failed}` };
