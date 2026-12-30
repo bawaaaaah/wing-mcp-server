@@ -7,7 +7,8 @@ import {
   type WingSyncStripReport,
 } from "../api/queries.js";
 import { failureOf } from "../api/api-error.js";
-import { differPhrase, formatDiffValue, friendlyError, humaniseSyncText, NO_STRIP_TO_SYNC, reportSummary, stripLabel } from "./sync-model.js";
+import { diffKeyLabel, diffValueText } from "./sync-diff.js";
+import { differPhrase, friendlyError, humaniseSyncText, NO_STRIP_TO_SYNC, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
   /** Only these strips (index on A); every synced strip when absent. */
@@ -279,7 +280,7 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
                 <table className="sync-diff__table">
                   <thead>
                     <tr>
-                      <th scope="col">Key</th>
+                      <th scope="col">Setting</th>
                       <th scope="col">{target ? `${target} ${applied ? "before" : "now"}` : applied ? "Before" : "Now"}</th>
                       <th scope="col">{target ? `${target} after` : "After"}{applied ? " (written)" : ""}</th>
                     </tr>
@@ -287,9 +288,11 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
                   <tbody>
                     {strip.changed.map((diff) => (
                       <tr key={diff.key}>
-                        <th scope="row">{diff.key}</th>
-                        <td>{formatDiffValue(diff.current)}</td>
-                        <td>{formatDiffValue(diff.next)}</td>
+                        <th scope="row" title={diff.key}>
+                          {diffKeyLabel(diff.key)}
+                        </th>
+                        <td>{diffValueText(diff.key, diff.current)}</td>
+                        <td>{diffValueText(diff.key, diff.next)}</td>
                       </tr>
                     ))}
                   </tbody>
