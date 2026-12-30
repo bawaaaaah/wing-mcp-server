@@ -174,4 +174,6 @@ export interface BridgeConfigureRequest {
 
 export interface BridgeSafesRequest extends Partial<BridgeSafes> {
   mode?: "replace" | "add" | "remove";
+  /** Show mode: the operator said yes (no strip left writable). */
+  confirm?: boolean;
 }

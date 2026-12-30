@@ -1,4 +1,5 @@
 import type { BridgeProfile, BridgeSafes } from "./wing-config.js";
+import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 
 /**
  * Which console paths a bridged client may not write, given the strips marked safe. Pure: the
@@ -462,4 +463,59 @@ export function buildClientPolicy(
   }
   const own = allowListPolicy(profile.allow, profile.scope, insertLookup, profile.name, `not allowed for "${profile.name}"`);
   return profile.applyGlobal ? bothPolicies(global, own, profile.name) : own;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Comparing two policies (show mode's rights gate).
+
+/** What a profile's rights are made of: with the global safes, all buildClientPolicy reads. */
+export type ProfileRights = Pick<BridgeProfile, "mode" | "scope" | "applyGlobal" | "allow" | "safes">;
+
+/** The global safes, as buildGlobalPolicy takes them. */
+export interface GlobalSafes {
+  readonly safes: BridgeSafes;
+  readonly mode: "blacklist" | "whitelist";
+  readonly scope: "mix" | "full";
+  readonly protectGlobal: boolean;
+}
+
+const STRIP_COUNTS: Record<SafeKind, number> = { ch: CHANNEL_COUNT, aux: AUX_COUNT, bus: BUS_COUNT, main: MAIN_COUNT, mtx: MATRIX_COUNT, dca: DCA_COUNT };
+
+/** The strips of a kind the lists name, and one they do not (all the others read as it does). */
+function namedStrips(kind: SafeKind, lists: readonly BridgeSafes[]): number[] {
+  const named = uniqueSorted(lists.flatMap((list) => list[kind])).filter((n) => n <= STRIP_COUNTS[kind]);
+  const unnamed = Array.from({ length: STRIP_COUNTS[kind] }, (_, i) => i + 1).find((n) => !named.includes(n));
+  return unnamed === undefined ? named : [...named, unnamed];
+}
+
+/** One path of each part of the console the rules tell apart, for the strips `lists` name. */
+function samplePaths(lists: readonly BridgeSafes[]): string[] {
+  const of = (kind: SafeKind): number[] => namedStrips(kind, lists);
+  const paths = ["/$ctl/lib/$action", "/cfg/mon/1/lvl", "/io/in/LCL/1/g", "/io/out/LCL/1/in", "/fx/1/mdl", "/mgrp/1/mute"];
+  for (const kind of SAFE_KINDS) {
+    // Its mix, its processing, and what "mix" keeps from the owner of a bus.
+    paths.push(...of(kind).flatMap((n) => [`/${kind}/${n}/fdr`, `/${kind}/${n}/eq/on`, `/${kind}/${n}/preins/ins`]));
+  }
+  const into = { send: of("bus").map((n) => `send/${n}`), main: of("main").map((n) => `main/${n}`), mtx: of("mtx").map((n) => `send/MX${n}`) };
+  for (const from of ["ch", "aux", "bus", "main"] as const) {
+    const targets = from === "main" ? into.mtx : [...into.send, ...into.main, ...into.mtx];
+    paths.push(...of(from).flatMap((n) => targets.flatMap((target) => [`/${from}/${n}/${target}/lvl`, `/${from}/${n}/${target}/tapwid`])));
+  }
+  return paths;
+}
+
+/**
+ * Whether a device under `after` may no longer write something it may under `before` (null: no
+ * profile, the global safes alone), with the same global safes for both. The policies themselves
+ * answer (buildClientPolicy), on one path of each part they tell apart.
+ */
+export function restrictsMore(before: ProfileRights | null, after: ProfileRights | null, global: GlobalSafes): boolean {
+  // The input patches and the inserted FX are the console's: no profile's rights change them.
+  const noSources: SourceLookup = () => ({ main: null, alt: null });
+  const everyone = buildGlobalPolicy(global.safes, noSources, global);
+  const policyOf = (rights: ProfileRights | null): ClientPolicy =>
+    rights ? buildClientPolicy({ id: "", name: "", match: {}, console: "A", ...rights }, everyone, noSources, global) : everyone;
+  const [was, now] = [policyOf(before), policyOf(after)];
+  const lists = [global.safes, ...[before, after].flatMap((rights) => (rights ? [rights.mode === "allow" ? rights.allow : rights.safes] : []))];
+  return samplePaths(lists).some((path) => was.refusalFor(path) === null && now.refusalFor(path) !== null);
 }

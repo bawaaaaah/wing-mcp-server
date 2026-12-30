@@ -63,6 +63,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { configureBridge, setBridgeProfiles, WingBridgeConfirmRequiredError, type WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig, type WingSyncConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingSyncOffNotSavedError, WingUnavailableError, WingValueError, type WingConfirmRequiredError } from "../../../src/plugins/wing/wing-errors.js";
+import { freeNativePort } from "./free-native-port.js";
 import { bridgeRecord } from "./gate-reasons.js";
 import { registerSyncTools } from "../../../src/plugins/wing/tools/sync.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
@@ -485,7 +486,7 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     });
   });
 
-  it("R7 a clearance for exactly the change applied: the plugin evaluates nothing again (the running bridge read once by the path, never when confirmed)", async () => {
+  it("R7 a clearance for exactly the change applied: the plugin evaluates nothing again (the running bridge read once by the path, never when confirmed) but who is connected, when it turns something off (R7b)", async () => {
     await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, reads, expectSaved }) => {
       await configureBridge(ctx, { name: "FOH" });
       expect(reads(), "the path's own check").to.equal(1);
@@ -494,6 +495,34 @@ describe("show mode: a clearance clears its patch over the config it was issued 
       expectSaved({ bridgeName: "FOH", bridgeDefaultConsole: "B" });
     });
   });
+
+  for (const [what, change, reason] of [
+    ["native apps", { native: false }, "native apps will no longer be served: 1 connected tablet will be disconnected"],
+    ["the whole bridge", { enabled: false }, "the bridge will be turned off: 1 connected tablet will be disconnected"],
+  ] as const) {
+    it(`R7b ${what} turned off with nobody connected, a tablet connecting before it applies: asked, not cut off; confirmed, it is`, async () => {
+      await withPlugin({ host: "127.0.0.1", oscPort: 1, showMode: true, bridgeEnabled: true, bridgeNative: true, bridgeNativePort: await freeNativePort(), sync: SYNC_OFF }, async ({ ctx, before, stored, holdNextWrite }) => {
+        let native = 0;
+        const gate = ctx.bridge.routingGate.bind(ctx.bridge);
+        ctx.bridge.routingGate = () => ({ ...gate(), connected: () => ({ osc: 0, native }) });
+        // Saves what is there (the first adds the routing's record): the config the change was checked over stays the one in force.
+        await ctx.updateConfig({});
+        const inQueue = holdNextWrite();
+        const first = ctx.updateConfig({});
+        await inQueue.started;
+        const turningOff = thrownBy(configureBridge(ctx, change));
+        native = 1;
+        inQueue.release();
+        await first;
+        const err = await turningOff;
+        expect(err, String(err)).to.be.instanceOf(WingBridgeConfirmRequiredError);
+        expect((err as WingConfirmRequiredError).reasons).to.deep.equal([reason]);
+        expect(stored(), "nothing turned off").to.deep.include({ bridgeEnabled: true, bridgeNative: true });
+        await configureBridge(ctx, { ...change, confirm: true });
+        expect(ctx.getConfig()).to.not.deep.include({ bridgeEnabled: before.bridgeEnabled, bridgeNative: before.bridgeNative });
+      });
+    });
+  }
 
   it("R8 a patch changed after it was cleared: the plugin applies the patch it is given and checks it as another change (M3)", async () => {
     await withPlugin({ showMode: true, bridgeEnabled: true, sync: SYNC_OFF }, async ({ ctx, sources, expectSaved }) => {

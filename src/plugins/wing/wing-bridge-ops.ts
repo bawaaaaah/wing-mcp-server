@@ -41,7 +41,7 @@ export const BRIDGE_CONFIGURE_SHAPE = {
       'The console a device no profile matches is served by: "A" (default, this server\'s console) or "B" (the Sync settings\' second console, sync.peerHost; ' +
         "needed while the bridge is on). Never falls back to the other one.",
     ),
-  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console, cuts off connected ones (the bridge's ports, interface, or what discovery announces, while it runs; osc, native or discovery turned off while devices are connected), or makes more read-only for bridged apps (safesMode, safesScope \"mix\", protectGlobal on)."),
+  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console, cuts off connected ones (the bridge's ports, interface, or what discovery announces, while it runs; the bridge, osc, native or discovery turned off while devices are connected), or makes more read-only for bridged apps (safesMode, safesScope \"mix\", protectGlobal on)."),
   dryRun: z
     .boolean()
     .optional()
@@ -66,6 +66,7 @@ export const BRIDGE_SAFES_SHAPE = {
   main: indexList(MAIN_COUNT),
   mtx: indexList(MATRIX_COUNT),
   dca: indexList(DCA_COUNT),
+  confirm: z.boolean().optional().describe("Required while show mode is on when no strip is left marked while only marked strips are writable (safesMode \"whitelist\"): everything becomes read-only for bridged apps."),
 };
 
 export type BridgeConfigureInput = { [K in keyof typeof BRIDGE_CONFIGURE_SHAPE]?: z.infer<(typeof BRIDGE_CONFIGURE_SHAPE)[K]> };
@@ -202,7 +203,7 @@ export const BRIDGE_PROFILES_SHAPE = {
     .describe("replace (default): `profiles` becomes the whole list. upsert: add or update `profiles` by id. remove: delete the profiles whose id is in `ids`."),
   profiles: z.array(BridgeProfileSchema).optional(),
   ids: z.array(z.string()).optional(),
-  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console (a profile's `console`)."),
+  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console (a profile's `console`), or lets a profile's devices, or (a profile without criteria) every other device, change less than before."),
 };
 
 export type BridgeProfilesMode = "replace" | "upsert" | "remove";
@@ -251,6 +252,6 @@ export function setBridgeProfiles(
   return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);
 }
 
-export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange): Promise<BridgeStatus> {
-  return persist(ctx, (config) => ({ bridgeSafes: applySafesChange(config.bridgeSafes, mode, change) }));
+export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange, opts: { confirm?: boolean | undefined } = {}): Promise<BridgeStatus> {
+  return persist(ctx, (config) => ({ bridgeSafes: applySafesChange(config.bridgeSafes, mode, change) }), opts);
 }

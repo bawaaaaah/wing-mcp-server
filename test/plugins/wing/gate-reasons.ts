@@ -8,7 +8,7 @@ import type { GateReason } from "../../../src/plugins/wing/wing-show-mode.js";
 /**
  * What a save records of the bridge `config` runs (config.bridgeLastActiveRouting), written out by hand:
  * the server's own function is what the tests check with it. `off`: what is known of the parts that do not
- * run (lastNativePort, lastDiscoveryPort, lastConsoleA, and their entries of lastListeners).
+ * run (lastNativePort, lastDiscoveryPort, lastConsoleA, lastRouting, and their entries of lastListeners).
  */
 export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & { lastListeners?: Record<string, unknown> } = {}): Record<string, unknown> {
   const native = config.bridgeNative && config.host !== "";
@@ -23,7 +23,13 @@ export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & 
     peerHost: config.sync?.peerHost ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
     ...off,
-    lastRights: { safesMode: config.bridgeSafesMode, safesScope: config.bridgeSafesScope, protectGlobal: config.bridgeProtectGlobal },
+    lastRights: {
+      safesMode: config.bridgeSafesMode,
+      safesScope: config.bridgeSafesScope,
+      protectGlobal: config.bridgeProtectGlobal,
+      marked: Object.values(config.bridgeSafes).some((strips) => strips.length > 0),
+      profiles: config.bridgeProfiles.map(({ console: _routing, ...rights }) => rights),
+    },
     lastListeners: {
       ...off.lastListeners,
       ...(config.bridgeOsc ? { osc: { port: config.bridgeOscPort, bindAddress: config.bridgeBindAddress } } : {}),

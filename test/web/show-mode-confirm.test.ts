@@ -245,7 +245,7 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
   it("console A's host changed with every app on console B: they are cut off, said; its discovery port cuts nobody off", () => {
     const onB = config({ bridgeDefaultConsole: "B" });
     expect(asked(onB, { host: "10.0.0.5" })).to.deep.equal(["Console A will move (10.0.0.1 → 10.0.0.5) while tablets find the bridge through it: connected devices are cut off"]);
-    expect(asked(onB, { discoveryPort: 2300 })).to.deep.equal(["Console A will move (10.0.0.1 discovery port 2222 → 2300) while tablets find the bridge through it"]);
+    expect(asked(onB, { discoveryPort: 2300 })).to.deep.equal(["Console A's discovery port will change (2222 → 2300): tablets no longer find the bridge in their list unless the console answers there, but connected ones stay connected"]);
     expect(asked({ ...onB, bridgeDiscovery: false }, { host: "" })).to.deep.equal([
       "Console A will move (10.0.0.1 → none) while the bridge runs with its address (OSC bridge, native bridge): connected devices are cut off",
     ]);
@@ -270,9 +270,8 @@ describe("show mode's question: a part of the bridge turned off, and what bridge
     expect(showModeReasonsShown(reasons)).to.deep.equal([
       "The OSC bridge will be turned off: 1 connected OSC app will be disconnected",
       "Native apps will no longer be served: 2 connected tablets will be disconnected",
-      "Discovery will no longer be answered: 2 connected tablets will not find the bridge in their list any more after a disconnection",
+      "The bridge will no longer appear in the apps' list: 2 connected tablets will not find it there again after a disconnection",
       "Only marked strips will be writable, and none is marked: everything will become read-only for bridged apps",
-      "Scene recall and console config will be locked for bridged apps while any strip is safe",
     ]);
   });
 });

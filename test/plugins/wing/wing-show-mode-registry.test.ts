@@ -98,7 +98,7 @@ describe("show mode gate registry", () => {
     const base = config({ sync: SYNC_ON, bridgeEnabled: true, bridgeProfiles: [MON_B] });
     const inputs = (c: WingConfig) => CONFIG_GATES.map((gate) => gate.inputs(c));
     expect(inputs(structuredClone(base)), "by value").to.deep.equal(inputs(base));
-    for (const unread of [{ boxMap: { A: [] } }, { bridgeName: "FOH" }, { bridgeSafes: { ...base.bridgeSafes, ch: [1] } }, { oscMirrorPort: 9000 }, { host: " 10.0.0.1 " }, { bridgeProfiles: [{ ...MON_B, mode: "allow" as const }] }]) {
+    for (const unread of [{ boxMap: { A: [] } }, { bridgeName: "FOH" }, { bridgeSafes: { ...base.bridgeSafes, ch: [1] } }, { oscMirrorPort: 9000 }, { host: " 10.0.0.1 " }]) {
       expect(inputs({ ...base, ...unread }), JSON.stringify(unread)).to.deep.equal(inputs(base));
     }
     const read: [ConfigGateId, Partial<WingConfig>][] = [
@@ -115,6 +115,8 @@ describe("show mode gate registry", () => {
       ["bridge-rights", { bridgeSafesMode: "whitelist" }],
       ["bridge-rights", { bridgeSafesScope: "full" }],
       ["bridge-rights", { bridgeProtectGlobal: false }],
+      ["bridge-rights", { bridgeProfiles: [{ ...MON_B, mode: "allow" }] }],
+      ["bridge-rights", { bridgeProfiles: [{ ...MON_B, safes: { ...base.bridgeSafes, ch: [1] } }] }],
     ];
     for (const [id, change] of read) {
       const gate = CONFIG_GATES.find((g) => g.id === id)!;
@@ -327,11 +329,11 @@ describe("show mode gate registry", () => {
         landed: (c) => ({ ...c, sync: { ...SYNC_ON, peerHost: "10.0.0.9" } }),
         reasons: ["peer changed (10.0.0.9:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.9 -> 10.0.0.3) while devices are routed to it"],
       },
+      { what: "a profile's rights", landed: (c) => ({ ...c, bridgeProfiles: [{ ...MON_B, mode: "allow" }] }), reasons: [SYNC_REASON, BRIDGE_REASON] },
       // Passes: what every gate reads is as it was.
       { what: "the box map", landed: (c) => ({ ...c, boxMap: { A: [] } }) },
       { what: "the bridge's safes and name", landed: (c) => ({ ...c, bridgeName: "FOH", bridgeSafes: { ...c.bridgeSafes, ch: [1, 2] } }) },
       { what: "the OSC mirror", landed: (c) => ({ ...c, oscMirrorEnabled: true, oscMirrorHost: "10.0.0.50", oscMirrorPort: 9000 }) },
-      { what: "a profile's safes mode", landed: (c) => ({ ...c, bridgeProfiles: [{ ...MON_B, mode: "allow" }] }) },
       // Passes: no gate applies with show mode off before and after.
       { what: "show mode turned off", landed: (c) => ({ ...c, showMode: false }) },
     ];

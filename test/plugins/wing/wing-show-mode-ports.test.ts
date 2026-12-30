@@ -6,9 +6,9 @@
 // first gate that finds something refuses with its own error), and through each gate's inputs.
 
 import { expect } from "chai";
-import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type BridgeProfile, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { LISTENER_KINDS, listenerKey, listenerRuns, type ListenerKind } from "../../../src/plugins/wing/wing-bridge-listeners.js";
-import { buildGlobalPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
+import { buildClientPolicy, buildGlobalPolicy, type ClientPolicy } from "../../../src/plugins/wing/wing-bridge-safes.js";
 import { bridgeSettingsFromConfig, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge-settings.js";
 import {
   assertConfigChangeAllowed,
@@ -84,8 +84,8 @@ const NATIVE_A_ON = "console A moved (10.0.0.1 native port 2222 -> 2300: native 
 const NATIVE_B_ON = "console B moved (10.0.0.2 native port 2222 -> 2300: native bridge turned back on at another port) while devices are routed to it";
 
 /** Expected, per live state: [oscPort 2223 -> 2224, meterTcpPort 2222 -> 2300]. */
-const DISCOVERY = "console A moved (10.0.0.1 discovery port 2222 -> 2300) while tablets find the bridge through it";
-const DISCOVERY_ON = "console A moved (10.0.0.1 discovery port 2222 -> 2300: discovery turned back on at another port) while tablets find the bridge through it";
+const DISCOVERY = "console A's discovery port changed (2222 -> 2300): tablets no longer find the bridge in their list unless the console answers there, but connected ones stay connected";
+const DISCOVERY_ON = "console A's discovery port changed (2222 -> 2300) since discovery last ran: tablets no longer find the bridge in their list unless the console answers there, but connected ones stay connected";
 const EXPECTED: Record<string, [ReturnType<typeof outcome>, ReturnType<typeof outcome>]> = {
   "nothing live (sync off, bridge off)": ["saved", "saved"],
   "sync on": [{ gate: "sync", reasons: [OSC_A_SYNC] }, "saved"],
@@ -119,20 +119,40 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     const routingOf = (saved: WingConfig): string => JSON.stringify([saved.bridgeDefaultConsole, saved.bridgeProfiles.map((p) => [p.id, p.match, p.console])]);
     const routes = (saved: WingConfig, to: "A" | "B"): boolean => saved.bridgeDefaultConsole === to || saved.bridgeProfiles.some((p) => p.console === to);
 
-    /** What a bridged app writes: a marked strip's fader and EQ, another strip's fader. */
-    const WRITES = ["/ch/1/fdr", "/ch/1/eq/1g", "/ch/2/fdr"];
+    /** What a bridged app writes: strips marked and not, what only their owner may set, sends into them, scenes. */
+    const WRITES = ["/ch/1/fdr", "/ch/1/eq/1g", "/ch/2/fdr", "/bus/3/fdr", "/bus/3/eq/1g", "/bus/3/preins/ins", "/bus/3/send/5/lvl", "/bus/3/send/4/lvl", "/bus/4/send/3/lvl", "/bus/4/fdr", "/ch/1/send/3/lvl", "/ch/1/send/4/lvl", "/$ctl/lib/$action", "/cfg/mon/1/lvl"];
     /**
      * Read from the policies the bridge enforces, not from the settings: something an app could write under `was`
-     * is refused under `next`, the strips marked being those of `next` (marking one is not asked). The scene
-     * lock, asked even while nothing is safe, is the setting itself.
+     * is refused under `next`, the strips marked being those of `next` (marking one is not asked, but unmarking
+     * the last of the only writable ones). The scene lock, asked even while nothing is safe, is the setting
+     * itself, where it locks anything. A profile's devices are compared with what that profile gave them, and
+     * those no other profile recognises with what they had: a profile added for some devices is not asked.
      */
     function restricted(was: WingConfig, next: WingConfig): boolean {
-      const allows = (saved: WingConfig) => {
-        const policy = buildGlobalPolicy(next.bridgeSafes, () => undefined, { protectGlobal: false, mode: saved.bridgeSafesMode, scope: saved.bridgeSafesScope });
-        return WRITES.map((path) => policy.refusalFor(path) === null);
+      const allows = (policy: ClientPolicy) => WRITES.map((path) => policy.refusalFor(path) === null);
+      const loses = (before: ClientPolicy, after: ClientPolicy): boolean => {
+        const left = allows(after);
+        return allows(before).some((allowed, i) => allowed && !left[i]);
       };
-      const [before, after] = [allows(was), allows(next)];
-      return before.some((allowed, i) => allowed && !after[i]) || (!was.bridgeProtectGlobal && next.bridgeProtectGlobal);
+      const global = (mode: WingConfig, protectGlobal: boolean) =>
+        buildGlobalPolicy(next.bridgeSafes, () => undefined, { protectGlobal, mode: mode.bridgeSafesMode, scope: mode.bridgeSafesScope });
+      const now = global(next, next.bridgeProtectGlobal);
+      const under = (profile: BridgeProfile | null | undefined): ClientPolicy =>
+        profile ? buildClientPolicy(profile, now, () => undefined, { protectGlobal: next.bridgeProtectGlobal }) : now;
+      const everyone = (saved: WingConfig) => saved.bridgeProfiles.find((p) => Object.keys(p.match).length === 0);
+      const [defaultWas, defaultNow] = [everyone(was), everyone(next)];
+      const marked = (saved: WingConfig): boolean => Object.values(saved.bridgeSafes).some((strips) => strips.length > 0);
+      const onlyMarked = (saved: WingConfig): boolean => saved.bridgeSafesMode === "whitelist";
+      return (
+        loses(global(was, false), global(next, false)) ||
+        (onlyMarked(was) && onlyMarked(next) && marked(was) && !marked(next)) ||
+        (!onlyMarked(was) && !onlyMarked(next) && !was.bridgeProtectGlobal && next.bridgeProtectGlobal) ||
+        (defaultNow !== undefined && defaultNow.id !== defaultWas?.id && loses(under(defaultWas), under(defaultNow))) ||
+        next.bridgeProfiles.some((p) => {
+          const old = was.bridgeProfiles.find(({ id }) => id === p.id);
+          return old !== undefined && loses(under(old), under(p));
+        })
+      );
     }
 
     /**
@@ -143,7 +163,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
      *   changed under one listener is asked once, for both;
      * - the OSC bridge running without console A's address served console B's apps only: given its first one,
      *   it cuts off those, if any, and nobody when it was off.
-     * Asked too: a part turned off under `devices` connected to it, the bridge staying on; and what bridged
+     * Asked too: the bridge, or a part of it, turned off under `devices` connected to it; and what bridged
      * apps may change restricted, live or since the bridge last ran.
      */
     function checkSaves(start: WingConfig, steps: readonly Partial<WingConfig>[], devices: ConnectedDevices = NOBODY): number {
@@ -154,6 +174,8 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       const runs = (kind: ListenerKind, saved: WingConfig): boolean => listenerRuns(kind, bridgeSettingsFromConfig(saved));
       const ranWith = new Map<ListenerKind, BridgeSettings>();
       let lastOn = start;
+      /** The last save with a listener running: where devices went. */
+      let lastServed: WingConfig | undefined;
       const run = (saved: WingConfig): void => {
         const now = bridgeSettingsFromConfig(saved);
         const running = LISTENER_KINDS.filter((kind) => runs(kind, saved));
@@ -170,6 +192,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
           ranWith.set(kind, now);
         }
         lastOn = saved.bridgeEnabled ? saved : lastOn;
+        lastServed = running.length > 0 ? saved : lastServed;
       };
       let current = save(null, start);
       run(current);
@@ -190,12 +213,17 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         // that may go to another console. Nobody is on console A while no listener is on.
         const served = current.bridgeEnabled ? current : { ...next, host: lastOn.host };
         const moved = LISTENER_KINDS.some((kind) => runs(kind, served)) && lastOn.host !== "" && consoleAOf(next) !== consoleAOf(lastOn) && routes(lastOn, "A") && routes(next, "A");
-        const rerouted = routingOf(next) !== routingOf(lastOn) && (routes(lastOn, "B") || routes(next, "B"));
+        // Compared with the last save a listener ran in, once one runs again.
+        const from = lastServed && (LISTENER_KINDS.some((kind) => runs(kind, next)) || (current.bridgeEnabled && LISTENER_KINDS.some((kind) => runs(kind, current)))) ? lastServed : null;
+        const peerOf = (saved: WingConfig): string => saved.sync?.peerHost ?? "";
+        const rerouted =
+          from !== null &&
+          ((routingOf(next) !== routingOf(from) && (routes(from, "B") || routes(next, "B"))) || (peerOf(from) !== "" && peerOf(from) !== peerOf(next) && routes(from, "B") && routes(next, "B")));
         const stopped = (kind: ListenerKind): boolean => runs(kind, current) && !runs(kind, { ...next, host: current.host });
         const cutOff = (stopped("osc") && devices.osc > 0) || ((stopped("native") || stopped("discovery")) && devices.native > 0);
         const refused = outcome(current, step, parseRoutingView(current.bridgeLastActiveRouting), devices) !== "saved";
         expect(refused, JSON.stringify({ osc: start.bridgeOsc, native: start.bridgeNative, discovery: start.bridgeDiscovery, console: start.bridgeDefaultConsole, steps: steps.slice(0, i + 1) })).to.equal(
-          next.bridgeEnabled && (changed || moved || rerouted || cutOff || restricted(lastOn, next)),
+          next.bridgeEnabled ? changed || moved || rerouted || cutOff || restricted(lastOn, next) : current.bridgeEnabled && devices.osc + devices.native > 0,
         );
         asked += refused ? 1 : 0;
         current = save(current, next, refused);
@@ -224,8 +252,30 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     /** What bridged apps may change. */
     const RIGHTS: Partial<WingConfig>[] = [
       { bridgeSafesMode: "whitelist" }, { bridgeSafesMode: "blacklist" }, { bridgeSafesScope: "full" }, { bridgeSafesScope: "mix" },
-      { bridgeProtectGlobal: false }, { bridgeProtectGlobal: true }, { bridgeSafes: { ...NO_STRIP, ch: [1] } }, { bridgeSafes: NO_STRIP },
+      { bridgeProtectGlobal: false }, { bridgeProtectGlobal: true }, { bridgeSafes: { ...NO_STRIP, ch: [1] } }, { bridgeSafes: { ...NO_STRIP, bus: [3] } }, { bridgeSafes: NO_STRIP },
     ];
+    /** The rights of one profile, for one device and for every other one. */
+    const PROFILE_RIGHTS: BridgeProfile[] = [
+      { mode: "safes" as const }, { mode: "safes" as const, safes: { bus: [3] } },
+      ...(["mix", "full"] as const).flatMap((scope) => [true, false].map((applyGlobal) => ({ mode: "allow" as const, scope, applyGlobal, allow: { bus: [3] } }))),
+      { mode: "allow" as const, allow: { bus: [4] } },
+    ].flatMap((rights) => [{ id: "keys", name: "Keys", match: { ip: "10.0.0.8" } }, { id: "all", name: "Everyone", match: {} }].map((who) => BridgeProfileSchema.parse({ ...who, ...rights })));
+
+    it("a profile's rights: every pair of states under each global list, live, or with the bridge off in between", () => {
+      let asked = 0;
+      for (const global of [{}, { bridgeSafes: { ...NO_STRIP, bus: [3] } }, { bridgeSafes: { ...NO_STRIP, bus: [3] }, bridgeSafesMode: "whitelist" as const }]) {
+        for (const from of [[], ...PROFILE_RIGHTS.map((p) => [p])]) {
+          const start = config({ sync: SYNC_OFF, bridgeEnabled: true, ...global, bridgeProfiles: from });
+          for (const to of [[], ...PROFILE_RIGHTS.map((p) => [p])]) {
+            const live = checkSaves(start, [{ bridgeProfiles: to }]);
+            expect(checkSaves(start, [{ bridgeEnabled: false }, { bridgeProfiles: to }, { bridgeEnabled: true }]), "asked once, turned back on").to.equal(live);
+            expect(checkSaves(start, [{ bridgeEnabled: false }, { bridgeProfiles: to }, { bridgeProfiles: from }, { bridgeEnabled: true }])).to.equal(0);
+            asked += live;
+          }
+        }
+      }
+      expect(asked).to.be.greaterThan(50).and.lessThan(400);
+    });
 
     it("the rights of bridged apps: every pair of states, live, or with the bridge off in between (in one save with it or the next)", () => {
       const states = (["blacklist", "whitelist"] as const).flatMap((bridgeSafesMode) =>
@@ -254,7 +304,8 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         expect(checkSaves(start, [{ [part]: false }, { [part]: true }], BOTH), `${part}, connected`).to.equal(1);
         // The two questions stay apart: the devices cut off, then what they will not find again.
         expect(checkSaves(start, [{ [part]: false }, change, { [part]: true }], BOTH), `${part} changed`).to.equal(2);
-        expect(checkSaves(start, [{ bridgeEnabled: false, [part]: false }], BOTH), "with the whole bridge").to.equal(0);
+        expect(checkSaves(start, [{ bridgeEnabled: false, [part]: false }], BOTH), "with the whole bridge").to.equal(1);
+        expect(checkSaves(start, [{ bridgeEnabled: false, [part]: false }], NOBODY), "with the whole bridge, nobody").to.equal(0);
       }
     });
 
@@ -304,6 +355,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         ...KEY_SETTINGS, ...OTHER_SETTINGS, ...RIGHTS,
         { host: "10.0.0.1" }, { oscPort: 2223 }, { discoveryPort: 2222 }, { meterTcpPort: 2222 }, { bridgeBindAddress: "" }, { bridgeName: "" },
         { host: "" }, { bridgeProfiles: [MON_B] }, { bridgeProfiles: [MON_A] }, { bridgeProfiles: [] },
+        ...PROFILE_RIGHTS.map((p) => ({ bridgeProfiles: [p] })), { sync: { ...SYNC_OFF, peerHost: "10.0.0.3" } }, { sync: SYNC_OFF },
         ...SWITCHES.flatMap((key) => [{ [key]: true }, { [key]: true }, { [key]: false }]),
       ];
       let asked = 0;
@@ -635,7 +687,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       expect(gate.inputs({ ...off, discoveryPort: 2300 })).to.deep.equal(gate.inputs(off));
       expect(new WingBridgeShowModeGateError([portReason("discovery", DISCOVERY_ON, true)]).message).to.match(/^Show mode is on and the bridge's discovery is being turned back on .*Turn it on through the Bridge tab/);
       // With the native port moved too, that is the one named, every reason listed.
-      expect(new WingBridgeShowModeGateError([portReason("native", NATIVE_A), portReason("discovery", DISCOVERY)]).message).to.match(/^Show mode is on and the consoles' native port is changing .*discovery port 2222 -> 2300/);
+      expect(new WingBridgeShowModeGateError([portReason("native", NATIVE_A), portReason("discovery", DISCOVERY)]).message).to.match(/^Show mode is on and the consoles' native port is changing .*discovery port changed \(2222 -> 2300\)/);
     });
   });
 });

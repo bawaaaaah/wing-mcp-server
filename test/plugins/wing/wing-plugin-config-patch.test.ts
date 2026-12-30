@@ -17,6 +17,7 @@ import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { BridgeProfileSchema, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { WingRequestError } from "../../../src/plugins/wing/wing-errors.js";
 import { MAX_CONFIG_JSON_BYTES, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { freeNativePort } from "./free-native-port.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["eq"], strips: [{ kind: "ch", a: 1 }] });
 const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
@@ -591,11 +592,11 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
   });
 
   it("in show mode, the discovery port asks as the OSC and native ports do, while the bridge answers discovery", async () => {
-    await withPlugin({ showMode: true, warmCacheOnConnect: false, host: "127.0.0.1", discoveryPort: 2222, bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeNativePort: await freeUdpPort() }, async ({ plugin, disk, writes }) => {
+    await withPlugin({ showMode: true, warmCacheOnConnect: false, host: "127.0.0.1", discoveryPort: 2222, bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeNativePort: await freeNativePort() }, async ({ plugin, disk, writes }) => {
       const err = await rejection(plugin.patchConfig([{ path: ["discoveryPort"], value: 2300 }]));
       expect(err).to.be.instanceOf(ConfigPatchError);
       expect((err as ConfigPatchError).status).to.equal(403);
-      expect((err as ConfigPatchError).details.reasons).to.deep.equal(["console A moved (127.0.0.1 discovery port 2222 -> 2300) while tablets find the bridge through it"]);
+      expect((err as ConfigPatchError).details.reasons).to.deep.equal(["console A's discovery port changed (2222 -> 2300): tablets no longer find the bridge in their list unless the console answers there, but connected ones stay connected"]);
       expect(writes()).to.equal(0);
       await plugin.patchConfig([{ path: ["discoveryPort"], value: 2300 }], { confirm: true });
       expect(disk().discoveryPort).to.equal(2300);
@@ -618,6 +619,21 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       expect(disk()).to.include({ bridgeProtectGlobal: true, bridgeSafesMode: "whitelist" });
       await plugin.patchConfig([{ path: ["bridgeProtectGlobal"], value: false }, { path: ["bridgeSafesMode"], value: "blacklist" }]);
       expect(disk()).to.include({ bridgeProtectGlobal: false, bridgeSafesMode: "blacklist" });
+    });
+  });
+
+  it("in show mode, the bridge turned off under a device asks", async () => {
+    await withPlugin({ showMode: true, bridgeEnabled: true }, async ({ ctx, plugin, disk, writes }) => {
+      let osc = 1;
+      const gate = ctx.bridge.routingGate.bind(ctx.bridge);
+      ctx.bridge.routingGate = () => ({ ...gate(), connected: () => ({ osc, native: 0 }) });
+      const err = (await rejection(plugin.patchConfig([{ path: ["bridgeEnabled"], value: false }]))) as ConfigPatchError;
+      expect(err).to.be.instanceOf(ConfigPatchError).and.include({ status: 403 });
+      expect(err.details.reasons).to.deep.equal(["the bridge will be turned off: 1 connected OSC app will be disconnected"]);
+      expect(writes()).to.equal(0);
+      osc = 0;
+      await plugin.patchConfig([{ path: ["bridgeEnabled"], value: false }]);
+      expect(disk().bridgeEnabled).to.equal(false);
     });
   });
 

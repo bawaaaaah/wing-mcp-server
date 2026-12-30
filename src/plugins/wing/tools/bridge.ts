@@ -84,8 +84,8 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "subset of fields, merged onto the saved config; persisted like the dashboard's Config tab. Never reconnects " +
         "the console. Apps then point at this server's address (or pick it in discovery) instead of the console's. " +
         'defaultConsole "B" serves devices no profile matches from the Sync settings\' second console (needs confirm: true in show mode). ' +
-        "In show mode, so do turning off a part (osc, native, discovery) with devices connected to it, and restricting what " +
-        "bridged apps may change (safesMode, safesScope mix, protectGlobal on); turning the whole bridge off never does. " +
+        "In show mode, so do turning off the bridge or a part of it (osc, native, discovery) with devices connected to it, and restricting what " +
+        "bridged apps may change (safesMode, safesScope mix, protectGlobal on). " +
         "Safes only hold if the apps cannot reach the console directly (separate network, VLAN or firewall).",
       inputSchema: BRIDGE_CONFIGURE_SHAPE,
     },
@@ -102,10 +102,11 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "it is patched from, but not its sends or main assigns (sends belong to their destination). A bus/main/" +
         "matrix safe covers the strip and every send coming into it, not its own outgoing sends. A DCA safe covers " +
         "the DCA. Indexes are 1-based as on the console. mode replace (default) sets the whole list; add/remove " +
-        "change only what is given. Persisted.",
+        "change only what is given. In show mode, leaving no strip marked while only marked strips are writable " +
+        "(safesMode whitelist) needs confirm: true. Persisted.",
       inputSchema: BRIDGE_SAFES_SHAPE,
     },
-    ({ mode, ...change }) => wrapWingTool(async () => result(await setBridgeSafes(ctx, mode ?? "replace", change))),
+    ({ mode, confirm, ...change }) => wrapWingTool(async () => result(await setBridgeSafes(ctx, mode ?? "replace", change, { confirm }))),
   );
 
   server.registerTool(
@@ -126,7 +127,7 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         "device no profile matches gets the global list only. wing_bridge_status lists connected clients with their " +
         "MAC, model and matched profile, to write a profile from. `console` (\"A\" default, or \"B\": the Sync settings' second " +
         "console, sync.peerHost, required while the bridge is on) is the console ALL of the device's traffic goes to and its rights " +
-        "are judged on; never the other one, even when it is down. Changing which console devices reach needs confirm: true in show mode. Persisted.",
+        "are judged on; never the other one, even when it is down. Changing which console devices reach, or letting them change less, needs confirm: true in show mode. Persisted.",
       inputSchema: BRIDGE_PROFILES_SHAPE,
     },
     ({ mode, profiles, ids, confirm }) => wrapWingTool(async () => result(await setBridgeProfiles(ctx, mode ?? "replace", profiles, ids, { confirm }))),

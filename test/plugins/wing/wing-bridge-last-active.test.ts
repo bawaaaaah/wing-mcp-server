@@ -306,7 +306,7 @@ describe("lastActiveRoutingFor", () => {
     const record = {
       host: "10.0.0.1", oscPort: 2223, defaultConsole: "A", profiles: [], peerHost: "", peerOscPort: 2223,
       lastListeners: { osc: { port: on.bridgeOscPort, bindAddress: "" } },
-      lastRights: { safesMode: "blacklist", safesScope: "mix", protectGlobal: true },
+      lastRights: { safesMode: "blacklist", safesScope: "mix", protectGlobal: true, marked: false, profiles: [] },
     };
     expect(lastActiveRoutingFor(null, on)).to.deep.equal(record);
     expect(bridgeRecord(on)).to.deep.equal(record);
@@ -324,7 +324,7 @@ describe("lastActiveRoutingFor", () => {
       bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeDefaultConsole: "B", sync: { peerHost: "10.0.0.2" },
       bridgeOscPort: 9000, bridgeNativePort: 9001, bridgeBindAddress: "10.0.0.5", bridgeName: "FOH", bridgeAdvertiseHost: "10.0.0.6", bridgeSerialMode: "real",
     });
-    const lastRights = { safesMode: "blacklist", safesScope: "mix", protectGlobal: true };
+    const lastRights = { safesMode: "blacklist", safesScope: "mix", protectGlobal: true, marked: false, profiles: [] };
     const view = { host: "10.0.0.1", oscPort: 2223, defaultConsole: "B", profiles: [], peerHost: "10.0.0.2", peerOscPort: 2223, lastRights };
     const lastListeners = {
       osc: { port: 9000, bindAddress: "10.0.0.5" },

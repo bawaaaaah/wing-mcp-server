@@ -31,15 +31,15 @@ export function showModeReasonsOf(err: unknown): readonly string[] | null {
 /** What is changing, as the server's reasons name it before what it changed from and to, and the verb it has there. */
 const NOT_DONE_YET: readonly (readonly [RegExp, string])[] = [
   [/^(console [AB]) moved(?= \()/i, "$1 will move"],
-  [/^((?:console A (?:host|OSC port)|peer|the bridge's [a-z ]+|the (?:OSC|native) bridge's [a-z ]+)) changed\b/i, "$1 will change"],
+  [/^((?:console A (?:host|OSC port)|peer|console A's discovery port|the bridge's [a-z ]+|the (?:OSC|native) bridge's [a-z ]+)) changed\b/i, "$1 will change"],
   [/^(profile ".*") removed(?=: its devices go)/, "$1 will be removed"],
 ];
 
 /** Who a console about to move cuts off, for a reason that does not say it ("" for any other one). */
 function consequenceOfMove(text: string): string {
-  const move = /^console [AB] will move \(([^)]*)\) while (devices are routed to it|tablets find the bridge through it)$/i.exec(text);
-  const [, change = "", why = ""] = move ?? [];
-  if (!move || (why.startsWith("tablets") && change.includes(" port "))) {
+  const move = /^console [AB] will move \(([^)]*)\) while (?:devices are routed to it|tablets find the bridge through it)$/i.exec(text);
+  const [, change = ""] = move ?? [];
+  if (!move) {
     return "";
   }
   // The OSC port alone, on the same host: only the OSC bridge talks to it; the native port, the native one.
@@ -59,7 +59,7 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
   const turnedOn = reasons.some((reason) => reason.startsWith("bridge turned on"));
   const shown = reasons.map((reason) => {
     let text = reason;
-    if (!turnedOn && !/\bturned back on\b|\) since it last ran\b/.test(reason)) {
+    if (!turnedOn && !/\bturned back on\b|\) since (?:it|discovery) last ran\b/.test(reason)) {
       for (const [past, future] of NOT_DONE_YET) {
         text = text.replace(past, future);
       }

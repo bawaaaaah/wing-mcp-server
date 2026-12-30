@@ -488,29 +488,37 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   asked once: confirmed while one runs, it is not asked again when the other is turned back on. Changed
   with show mode off, nobody was asked: the part that is off keeps the interface it last ran on in the record,
   and turning it back on in show mode asks. A part that never ran asks nothing when it is turned on. With OSC
-  and native apps both off, the bridge on, nobody is on table A: moving it asks nothing, turning a part back
-  on does. Giving table A its first address asks only while devices routed to B are on the OSC
-  bridge, which restarts: with everyone on A, or the OSC bridge off, it cuts nobody off. Turning a part
-  off (`bridgeOsc`, `bridgeNative`, `bridgeDiscovery`), the bridge staying on, asks only while devices are
-  connected to it at that moment, and says how many will be disconnected: OSC apps heard in the last 30 s
-  for the OSC bridge, native tablets for the native apps, and for discovery those same tablets (they stay
-  connected, but will not find the bridge in their list again); nobody connected, nothing is asked. And
+  and native apps both off, the bridge on, nobody is on either table: moving A or B (`sync.peerHost`), changing
+  the default table or a profile's asks nothing, turning a part back on does (what the devices were routed
+  to is kept in `bridgeLastActiveRouting.lastRouting`). Giving table A its first address asks only while devices routed to B are on the OSC
+  bridge, which restarts: with everyone on A, or the OSC bridge off, it cuts nobody off. Turning the
+  bridge off (`bridgeEnabled`), or a part of it (`bridgeOsc`, `bridgeNative`, `bridgeDiscovery`), asks only
+  while devices are connected to it, and says how many will be disconnected: OSC apps heard in the last 30 s
+  for the OSC bridge (UDP has no connection to look at: an app closed less than 30 s ago still counts, one
+  silent for longer does not), native tablets for the native apps, both for the whole bridge, and for
+  discovery the tablets (they stay connected, but will not find the bridge in their list again); nobody
+  connected, nothing is asked. Who is connected is read again as the change is applied: a tablet that
+  connects while it waits for another save is not cut off unasked. And
   turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
-  would change table are listed in the reasons. Turning the bridge off is never gated. With every device
+  would change table are listed in the reasons. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. While the
   bridge is on, what makes more of the console read-only for bridged apps asks too, connected or not (the
   next app to connect finds itself locked out):
 
   | Setting | Asks | Does not ask |
   | --- | --- | --- |
+  | Strips marked (`bridgeSafes`) | the last ones unmarked while they are the only ones writable (everything becomes read-only) | any other strip marked or unmarked |
   | The marked strips (`bridgeSafesMode`) | from protected to the only ones writable, strips marked or not (everything else becomes read-only); from the only ones writable to protected while a strip is marked (those strips become read-only) | from the only ones writable to protected with no strip marked (everything becomes writable) |
   | On them (`bridgeSafesScope`) | from everything to mix, while the marked strips are the only ones writable and one is marked | from mix to everything |
-  | Also lock scene recall… (`bridgeProtectGlobal`) | turned on, even with no strip safe yet | turned off |
+  | Also lock scene recall… (`bridgeProtectGlobal`) | turned on, even with no strip safe yet | turned off; turned on while the marked strips are the only ones writable (scenes and `/cfg` are read-only already) |
+  | A profile's rights (`bridgeProfiles`) | its devices may change less than before: from extra safe strips to only these strips, from everything to mix, a strip taken off its list or added to its safe ones, the global safes applied again | they may change more, or the same; a profile removed, or its criteria changed |
+  | A profile without criteria | added (or its criteria emptied), when it leaves the devices no other profile recognises with less than they have | when it takes nothing from them |
 
-  Marking or clearing strips, and what a profile may change, never ask. Restricted while the bridge was off,
+  A new profile with criteria never asks. Restricted while the bridge was off,
   it is turning the bridge back on that asks: what apps could change when it last ran is kept in
-  `bridgeLastActiveRouting.lastRights` (a record saved by an older server has none, and is not compared).
+  `bridgeLastActiveRouting.lastRights` (a record saved by an older server has none, or none of the
+  profiles' rights: what it lacks is not compared).
   The same
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
@@ -526,7 +534,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check reads (console A or B, the default console, a profile's criteria or console, the bridge turned
   on or off, the routing it last ran with while it is off, a listener's settings, what bridged apps may change, show mode) answers `403` with every reason it has now, even when they read as before (a
   profile matching other devices, or more devices behind console B, gives the same words); one that
-  changed nothing it reads (a strip made safe, a profile's name) does not. The Bridge tab then shows those reasons and asks
+  changed nothing it reads (one more strip made safe, a profile's name) does not. The Bridge tab then shows those reasons and asks
   again: it never sends the change again on the confirmation given for what it did before. It asks
   the same way when a change it sent without `confirm` is refused (show mode turned on since the page
   read the config), even after the tab's own question: a change goes again with `confirm: true` only
@@ -554,7 +562,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   no tablet on the link, the link not retrying and the console answering OSC, is shown as a past
   attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
   turning the bridge off or applying a new OSC or native port asks first while an app it would drop is
-  connected or show mode is on (the server does not gate these: turning the bridge off is the way out);
+  connected or show mode is on (the server asks in show mode only, and for the bridge turned off only while an app is connected);
   a new port is checked first (`dryRun: true`: the save's refusals, then each listener the change
   moves to a new port or interface tried on a throwaway socket closed at once, so a port another
   program holds, or an interface that is not this machine's, is said too; a listener left as it is is

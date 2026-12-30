@@ -37,21 +37,24 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     await respond(res, () => configureBridge(ctx, body));
   });
 
-  /** PUT replaces the whole set (kinds left out are cleared); POST adds or removes, per `mode`. */
+  /**
+   * PUT replaces the whole set (kinds left out are cleared); POST adds or removes, per `mode`. 403 in show
+   * mode without `confirm: true` when nothing is left writable for bridged apps.
+   */
   const safesRoute = (defaultMode: BridgeSafesMode) => async (req: Request, res: Response) => {
     const body = parseBodyOr400(BRIDGE_SAFES_SHAPE, req, res);
     if (!body) {
       return;
     }
-    const { mode, ...change } = body;
-    await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change));
+    const { mode, confirm, ...change } = body;
+    await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change, { confirm }));
   };
   router.put("/bridge/safes", express.json(), safesRoute("replace"));
   router.post("/bridge/safes", express.json(), safesRoute("add"));
 
   /**
    * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
-   * A change that moves devices to another console (a profile's `console`) answers 403 in show mode
+   * A change that moves devices to another console (a profile's `console`), or lets them change less, answers 403 in show mode
    * without `confirm: true` (DELETE: `?confirm=1`). Console B needs sync.peerHost while the bridge is on (422).
    */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
