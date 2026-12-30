@@ -647,8 +647,8 @@ export function configChangeProblems(previous: WingConfig | null, next: WingConf
  * A config change parsed (parseWingConfig) and checked beyond the schema (validateConfigChange), with
  * every refusal in one answer: a value the schema refuses no longer hides one the checks beyond it
  * would refuse (a bad host and a port clash used to take two saves to learn of). The checks beyond the
- * schema run over the change with each setting the schema refused put back as saved (`previous`), so
- * that what they say is about the other settings; the same goes for a rule across settings that the
+ * schema run over the change with each setting the schema refused put back as saved (`previous`; a port,
+ * out of every other's way: see withRefusedPutBack), so that what they say is about the other settings; the same goes for a rule across settings that the
  * schema only judges once a setting it refused is valid (a bridge port on the console's own, which it
  * checks only for a console on this machine). Throws the ZodError as it was when nothing is added, so
  * a schema's refusal alone reads as before; else a ZodError with the issues found besides.
@@ -692,6 +692,58 @@ function putBack(target: Record<string, unknown>, saved: Record<string, unknown>
   }
 }
 
+/** The ports, whose saved value must not be judged in place of the one sent and refused. */
+const PORT_SETTINGS: ReadonlySet<string> = new Set(["oscPort", "discoveryPort", "meterTcpPort", "meterUdpPort", "bridgeOscPort", "bridgeNativePort", "sync.peerOscPort"]);
+
+/**
+ * The hosts, whose saved value is judged (whether a console runs on this machine), and said to be when a
+ * refusal rests on it: what the page calls each, and a name of no console here, to tell that it does.
+ */
+const HOST_SETTINGS: Readonly<Record<string, { label: string; elsewhere: string }>> = {
+  host: { label: "the console's host", elsewhere: "console-a.invalid" },
+  "sync.peerHost": { label: "the second console's host", elsewhere: "console-b.invalid" },
+};
+
+/** "sync.peerHost" as its path. */
+function settingPath(name: string): SettingPath {
+  const [key = "", sub] = name.split(".");
+  return sub === undefined ? [key] : [key, sub];
+}
+
+/** `config[...path]`, undefined when its section is missing. */
+function settingAt(config: Record<string, unknown>, [key, sub]: SettingPath): unknown {
+  const value = config[key];
+  return sub === undefined ? value : isPlainObject(value) ? value[sub] : undefined;
+}
+
+/**
+ * `config` with each refused setting put back as `saved` has it, but its ports: each on a port nothing
+ * uses, as the saved one was not sent. Otherwise another setting sent on it was refused for a clash with
+ * a port the client was replacing. `elsewhere`: the host settings given a console elsewhere instead.
+ */
+function withRefusedPutBack(config: Record<string, unknown>, saved: Record<string, unknown>, refused: readonly SettingPath[], elsewhere: string | null): Record<string, unknown> {
+  const used = new Set([...PORT_SETTINGS].map(settingPath).flatMap((path) => [settingAt(config, path), settingAt(saved, path)]));
+  let free = 65535;
+  const instead: Record<string, unknown> = { ...saved };
+  for (const [key, sub] of refused) {
+    const name = sub === undefined ? key : `${key}.${sub}`;
+    let value: unknown;
+    if (PORT_SETTINGS.has(name)) {
+      while (used.has(free)) {
+        free--;
+      }
+      value = free--;
+    } else if (name === elsewhere) {
+      value = HOST_SETTINGS[name]?.elsewhere;
+    } else {
+      continue;
+    }
+    const section = instead[key];
+    instead[key] = sub === undefined ? value : { ...(isPlainObject(section) ? section : {}), [sub]: value };
+  }
+  return withSettingsAsSaved(config, instead, refused);
+}
+
 /** `config` with each of `settings` as `saved` has it. A fresh object, sections included. */
 function withSettingsAsSaved(config: Record<string, unknown>, saved: Record<string, unknown>, settings: readonly SettingPath[]): Record<string, unknown> {
   const out = { ...config };
@@ -711,14 +763,42 @@ function withSettingsAsSaved(config: Record<string, unknown>, saved: Record<stri
 
 /**
  * See parseConfigChange: the refusals the change also meets, with the settings the schema refused as
- * saved. Only the setting refused is put back, not its whole section (a bad sync.peerHost does not hide
- * sync.peerOscPort's clash); what the schema refuses once they are is refused too, and put back in turn,
- * until the checks beyond the schema can run.
+ * saved. A refusal that rests on a host as saved, its new value being refused, says so: the client did
+ * not send that one.
  */
 function problemsBesideSchema(previous: WingConfig | null, config: unknown, issues: readonly z.core.$ZodIssue[], http: HttpListen | null): FieldProblem[] {
   if (!previous || !isPlainObject(config)) {
     return [];
   }
+  const saved = configFields(previous);
+  const problems = problemsWithRefusedPutBack(previous, config, issues, http, null);
+  if (problems.length === 0) {
+    return problems;
+  }
+  const key = (p: FieldProblem): string => `${p.field}: ${p.message}`;
+  const rests = Object.entries(HOST_SETTINGS)
+    .filter(([name]) => issues.some((issue) => issue.path.join(".") === name))
+    .map(([name, { label }]) => {
+      const without = new Set(problemsWithRefusedPutBack(previous, config, issues, http, name).map(key));
+      const value = settingAt(saved, settingPath(name));
+      return { on: (p: FieldProblem) => !without.has(key(p)), said: ` (Judged with ${label} as currently saved, "${String(value)}": the new one is refused.)` };
+    });
+  return problems.map((p) => ({ field: p.field, message: p.message + rests.filter((r) => r.on(p)).map((r) => r.said).join("") }));
+}
+
+/**
+ * problemsBesideSchema's refusals, as the checks word them (`elsewhere`: see withRefusedPutBack). Only the
+ * setting refused is put back, not its whole section (a bad sync.peerHost does not hide
+ * sync.peerOscPort's clash); what the schema refuses once they are is refused too, and put back in turn,
+ * until the checks beyond the schema can run.
+ */
+function problemsWithRefusedPutBack(
+  previous: WingConfig,
+  config: Record<string, unknown>,
+  issues: readonly z.core.$ZodIssue[],
+  http: HttpListen | null,
+  elsewhere: string | null,
+): FieldProblem[] {
   const saved = configFields(previous);
   const refused: SettingPath[] = [];
   const isRefused = (path: readonly PropertyKey[]): boolean => refused.some(([key, sub]) => path[0] === key && (sub === undefined || path[1] === undefined || path[1] === sub));
@@ -735,7 +815,7 @@ function problemsBesideSchema(previous: WingConfig | null, config: unknown, issu
   const beyond = (next: WingConfig): FieldProblem[] => configChangeProblems(previous, next, http).filter((p) => !isRefused(p.field.split(".")));
   // Each turn puts back at least one more setting, or returns.
   while (refused.length > 0) {
-    const asSaved = withSettingsAsSaved(config, saved, refused);
+    const asSaved = withRefusedPutBack(config, saved, refused, elsewhere);
     const again = WingConfigSchema.safeParse(asSaved);
     if (again.success) {
       return [...problems, ...beyond(again.data)];

@@ -123,6 +123,26 @@ describe("Config refusals", () => {
       expect(refusedFields(err)).to.deep.equal(["oscPort", "meterUdpPort"]);
     });
 
+    // Review of 344a933: the checks beyond the schema ran over the saved port, and refused another setting
+    // sent for a clash with it, a port the client was replacing.
+    it("a port the schema refuses is not judged as saved: no clash with a value the client did not send", () => {
+      const fields = (change: object): string[] => refusedFields(thrown(() => parseConfigChange(stored(), { ...stored(), ...change }, null)));
+      expect(fields({ bridgeOscPort: "abc", meterUdpPort: 8947 })).to.deep.equal(["bridgeOscPort"]);
+      expect(fields({ meterUdpPort: 0, bridgeOscPort: 8943 })).to.deep.equal(["meterUdpPort"]);
+      expect(fields({ oscPort: 70000, bridgeOscPort: 8941 })).to.deep.equal(["oscPort"]);
+      const synced = WingConfigSchema.parse({ ...stored(), sync: { peerHost: "127.0.0.1", peerOscPort: 8950 } });
+      expect(refusedFields(thrown(() => parseConfigChange(synced, { ...synced, meterUdpPort: 8950, sync: { ...synced.sync, peerOscPort: 0 } }, null)))).to.deep.equal(["sync.peerOscPort"]);
+      // Two values sent still clash.
+      expect(fields({ bridgeOscPort: "abc", discoveryPort: 8951, meterUdpPort: 8951 })).to.deep.equal(["bridgeOscPort", "meterUdpPort"]);
+    });
+
+    it("a refusal resting on the host as saved says so, and only that one", () => {
+      const err = thrown(() => parseConfigChange(stored(), { ...stored(), host: "bad host!", bridgeOscPort: 8941, bridgeNative: true, bridgeDiscovery: true, bridgeNativePort: 8952, meterUdpPort: 8952 }, null));
+      const messages = Object.fromEntries((err as z.ZodError).issues.map((i) => [i.path.join("."), i.message]));
+      expect(messages.bridgeOscPort).to.match(/already uses port 8941: .* \(Judged with the console's host as currently saved, "127\.0\.0\.1": the new one is refused\.\)$/);
+      expect(messages.meterUdpPort).to.match(/^UDP port 8952 is both/).and.not.match(/currently saved/);
+    });
+
     it("a schema refusal alone reads as before", () => {
       const err = thrown(() => parseConfigChange(stored(), { ...stored(), oscPort: 0 }, null));
       expect(refusedFields(err)).to.deep.equal(["oscPort"]);
