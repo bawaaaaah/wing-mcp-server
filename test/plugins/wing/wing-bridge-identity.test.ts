@@ -1632,4 +1632,10 @@ describe("wing-bridge-identity", () => {
     expect(matchProfile(profiles, { ip: "10.0.0.9", mac: null, model: null })?.id).to.equal("by-ip");
     expect(matchProfile(profiles, { ip: "10.0.0.7", mac: null, model: "SM-X700" })).to.equal(null);
   });
+
+  it("a criterion that is no MAC (saved before it was refused) recognises nobody, not every device whose MAC is not known", () => {
+    for (const mac of [null, "01:02:03:04:05:06"]) {
+      expect(matchProfile([profile("typo", { mac: "zz" })], { ip: "10.0.0.1", mac, model: null })).to.equal(null);
+    }
+  });
 });
