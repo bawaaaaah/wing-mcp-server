@@ -3792,6 +3792,8 @@ label.json-schema-form__field--checkbox {
 
 .context-menu__header {
   padding: 0.35rem 0.6rem 0.45rem;
+  /* It holds the focus only when what was pressed in it is no item. */
+  outline: none;
   border-bottom: 1px solid var(--border-color);
   margin-bottom: 0.25rem;
 }

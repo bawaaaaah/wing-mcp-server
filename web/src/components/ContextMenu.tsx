@@ -187,6 +187,9 @@ export function ContextMenu({
       className="context-menu"
       role="menu"
       aria-label={label}
+      // Takes the focus of a press on what is no item (the title, a separator, a row's name), which would
+      // go to <body>: its keys (Escape, the arrows) are heard here only.
+      tabIndex={-1}
       style={{ left: position.x, top: position.y }}
       onKeyDown={onKeyDown}
       // A portal still bubbles through the React tree: the row it was opened from must not see
