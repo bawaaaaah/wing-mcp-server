@@ -450,6 +450,9 @@ export function syncTurnedOff(config: WingConfig): WingSyncConfig {
   return { ...(config.sync ?? defaultSyncConfig()), enabled: false };
 }
 
+/** The config's top-level ports, each between 1 and 65535 (the mirror's, 0 for none, is checked with the mirror). */
+export const CONFIG_PORT_FIELDS = ["oscPort", "discoveryPort", "meterTcpPort", "meterUdpPort", "bridgeOscPort", "bridgeNativePort"] as const;
+
 export const WingConfigSchema = z
   .object({
     // Empty string means "not configured yet" — the plugin must boot successfully either way
@@ -548,7 +551,7 @@ export const WingConfigSchema = z
     sync: WingSyncConfigSchema.optional(),
   })
   .superRefine((config, ctx) => {
-    for (const field of ["oscPort", "discoveryPort", "meterTcpPort", "meterUdpPort", "bridgeOscPort", "bridgeNativePort"] as const) {
+    for (const field of CONFIG_PORT_FIELDS) {
       const value = config[field];
       if (!Number.isInteger(value) || value < 1 || value > 65535) {
         ctx.addIssue({ code: "custom", path: [field], message: `${field} must be an integer between 1 and 65535 (got ${value}).` });

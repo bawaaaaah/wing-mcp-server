@@ -12,7 +12,7 @@ import { defaultSyncConfig, WingConfigSchema, type WingConfig } from "../../../s
 import { statusOf } from "../../../src/plugins/wing/wing-error-status.js";
 import { WingConfigValueError, WingValueError } from "../../../src/plugins/wing/wing-errors.js";
 import { configureBridge } from "../../../src/plugins/wing/wing-bridge.js";
-import { parseConfigChange, validateConfigChange, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
+import { withRefusedPutBack, parseConfigChange, validateConfigChange, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { validateSyncConfig } from "../../../src/plugins/wing/wing-sync-ops.js";
 
 /** The settings a 422 names, from statusOf's `errors`. */
@@ -134,6 +134,13 @@ describe("Config refusals", () => {
       expect(refusedFields(thrown(() => parseConfigChange(synced, { ...synced, meterUdpPort: 8950, sync: { ...synced.sync, peerOscPort: 0 } }, null)))).to.deep.equal(["sync.peerOscPort"]);
       // Two values sent still clash.
       expect(fields({ bridgeOscPort: "abc", discoveryPort: 8951, meterUdpPort: 8951 })).to.deep.equal(["bridgeOscPort", "meterUdpPort"]);
+    });
+
+    it("the port put in place of a refused one is nobody's: not another setting's, nor this server's own HTTP port", () => {
+      const saved = { ...stored(), oscPort: 65534 };
+      const put = (http: { port: number; host: string } | null) => withRefusedPutBack({ ...saved, bridgeNativePort: 0 }, saved, [["bridgeNativePort"]], null, http).bridgeNativePort;
+      expect(put(null)).to.equal(65535);
+      expect(put({ port: 65535, host: "" })).to.equal(65533);
     });
 
     it("a refusal resting on the host as saved says so, and only that one", () => {

@@ -20,7 +20,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { bridgeBindFamilyProblem, bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { CONFIG_PORT_FIELDS, bridgeBindFamilyProblem, bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -693,7 +693,7 @@ function putBack(target: Record<string, unknown>, saved: Record<string, unknown>
 }
 
 /** The ports, whose saved value must not be judged in place of the one sent and refused. */
-const PORT_SETTINGS: ReadonlySet<string> = new Set(["oscPort", "discoveryPort", "meterTcpPort", "meterUdpPort", "bridgeOscPort", "bridgeNativePort", "sync.peerOscPort"]);
+const PORT_SETTINGS: ReadonlySet<string> = new Set([...CONFIG_PORT_FIELDS, "sync.peerOscPort"]);
 
 /**
  * The hosts, whose saved value is judged (whether a console runs on this machine), and said to be when a
@@ -718,11 +718,17 @@ function settingAt(config: Record<string, unknown>, [key, sub]: SettingPath): un
 
 /**
  * `config` with each refused setting put back as `saved` has it, but its ports: each on a port nothing
- * uses, as the saved one was not sent. Otherwise another setting sent on it was refused for a clash with
+ * uses (this server's own HTTP port, `http`, included), as the saved one was not sent. Otherwise another setting sent on it was refused for a clash with
  * a port the client was replacing. `elsewhere`: the host settings given a console elsewhere instead.
  */
-function withRefusedPutBack(config: Record<string, unknown>, saved: Record<string, unknown>, refused: readonly SettingPath[], elsewhere: string | null): Record<string, unknown> {
-  const used = new Set([...PORT_SETTINGS].map(settingPath).flatMap((path) => [settingAt(config, path), settingAt(saved, path)]));
+export function withRefusedPutBack(
+  config: Record<string, unknown>,
+  saved: Record<string, unknown>,
+  refused: readonly SettingPath[],
+  elsewhere: string | null,
+  http: HttpListen | null,
+): Record<string, unknown> {
+  const used = new Set<unknown>([http?.port, ...[...PORT_SETTINGS].map(settingPath).flatMap((path) => [settingAt(config, path), settingAt(saved, path)])]);
   let free = 65535;
   const instead: Record<string, unknown> = { ...saved };
   for (const [key, sub] of refused) {
@@ -815,7 +821,7 @@ function problemsWithRefusedPutBack(
   const beyond = (next: WingConfig): FieldProblem[] => configChangeProblems(previous, next, http).filter((p) => !isRefused(p.field.split(".")));
   // Each turn puts back at least one more setting, or returns.
   while (refused.length > 0) {
-    const asSaved = withRefusedPutBack(config, saved, refused, elsewhere);
+    const asSaved = withRefusedPutBack(config, saved, refused, elsewhere, http);
     const again = WingConfigSchema.safeParse(asSaved);
     if (again.success) {
       return [...problems, ...beyond(again.data)];
