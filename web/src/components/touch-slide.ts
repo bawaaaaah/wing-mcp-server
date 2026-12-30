@@ -50,6 +50,11 @@ export function useTouchSlide(onChange: (value: number) => void): TouchSlide {
       }
     }, SETTLED_MS);
   };
+  const drop = (at: Finger): void => {
+    at.wants = "other";
+    at.held = null;
+    settle(at);
+  };
   const lifted = (event: PointerEvent): void => {
     const at = mine(event);
     if (at?.wants === "other") {
@@ -96,14 +101,20 @@ export function useTouchSlide(onChange: (value: number) => void): TouchSlide {
         }
       },
       onPointerUp: lifted,
-      // Follows every pointerup (nothing is left to do then); alone, it is all that says the finger has gone.
-      onLostPointerCapture: lifted,
+      // Follows every pointerup (nothing is left to do then); alone, it is all that says the finger has gone. Not
+      // that it tapped: what it set before it was told is dropped, not sent.
+      onLostPointerCapture: (event) => {
+        const at = mine(event);
+        if (at?.wants === "slide") {
+          release(null);
+        } else if (at) {
+          drop(at);
+        }
+      },
       onPointerCancel: (event) => {
         const at = mine(event);
         if (at) {
-          at.wants = "other";
-          at.held = null;
-          settle(at);
+          drop(at);
         }
       },
       onKeyDown: () => {

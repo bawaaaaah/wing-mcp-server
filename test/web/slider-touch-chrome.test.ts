@@ -145,6 +145,17 @@ describe("a slider under a finger, in Chrome with touch (SliderControl.tsx)", fu
       }
     });
 
+    // Review: the capture lost alone (a dialog opened under the finger) was taken for a tap, and what the finger had set sent.
+    it(`a finger whose capture is lost before it was told what it wants sends nothing${how}`, async () => {
+      await open(lands);
+      await page.evaluate<void>(`document.addEventListener("pointerup", (e) => e.stopImmediatePropagation(), true)`);
+      const before = await state();
+      await touch("touchStart", [await point(0, 0.9)]);
+      await touch("touchEnd", []);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await state()).to.deep.equal(before);
+    });
+
     it(`a tap on the track puts it there${how}`, async () => {
       await open(lands);
       const at = await point(0, 0.75);
