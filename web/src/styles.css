@@ -4579,7 +4579,8 @@ label.json-schema-form__field--checkbox {
     height: 44px;
     margin: 0;
     background: transparent;
-    touch-action: none;
+    /* A swipe up or down scrolls the page; one along the slider moves it (useTouchSlide). */
+    touch-action: pan-y;
   }
 
   input[type="range"]::-webkit-slider-runnable-track {

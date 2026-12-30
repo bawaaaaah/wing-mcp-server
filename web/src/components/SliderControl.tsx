@@ -1,4 +1,6 @@
 import type { CSSProperties, JSX } from "react";
+import { useTouchSlide } from "./touch-slide";
+
 interface SliderControlProps {
   label: string;
   value: number;
@@ -34,6 +36,7 @@ export function SliderControl({
   ariaLabel = label,
   marks,
 }: SliderControlProps): JSX.Element {
+  const touch = useTouchSlide(onChange);
   const input = (
     <input
       type="range"
@@ -46,7 +49,8 @@ export function SliderControl({
       aria-valuetext={format ? format(value) : undefined}
       title={resetValue !== undefined ? `Double-click to reset to ${format ? format(resetValue) : resetValue}` : undefined}
       onDoubleClick={resetValue !== undefined && !disabled ? () => onChange(resetValue) : undefined}
-      onChange={(event) => onChange(Number(event.target.value))}
+      onChange={(event) => touch.onValue(Number(event.target.value))}
+      {...touch.handlers}
     />
   );
   return (
