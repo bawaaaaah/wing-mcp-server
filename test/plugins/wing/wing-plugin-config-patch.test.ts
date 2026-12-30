@@ -694,6 +694,12 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       }
       // Refused beside the other settings only (a port the bridge would share): which are kept is asked first.
       expect(await rejection(plugin.patchConfig([stale, { path: ["host"], value: "10.0.0.3" }]))).to.be.instanceOf(ConfigConflictError);
+      // Nor is a host the schema makes a good one of: judged as typed, it lost the conflict, and the save overwrote "theirs".
+      for (const host of [" 10.0.0.9 ", "10.0.0.9.", "[10.0.0.9]", "foh.local ", "\t10.0.0.9\n", "10.0.0.9\r\n", " ", "", " 10.0.0.1 "]) {
+        const err = await rejection(plugin.patchConfig([stale, { path: ["host"], value: host }]));
+        expect(err, JSON.stringify(host)).to.be.instanceOf(ConfigConflictError);
+        expect((plugin.getConfig() as WingConfig).bridgeName).to.equal("theirs");
+      }
       expect(await rejection(plugin.patchConfig([stale, { path: ["bridgeEnabled"], value: true }, { path: ["meterUdpPort"], value: (plugin.getConfig() as WingConfig).bridgeOscPort }]))).to.be.instanceOf(ConfigConflictError);
       expect(writes()).to.equal(0);
     });

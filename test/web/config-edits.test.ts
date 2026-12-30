@@ -136,6 +136,13 @@ describe("Config tab: the draft", () => {
       { path: ["showMode"], value: true, expect: false },
     ]);
   });
+
+  it("sends the console's host as the server saves it, not the spaces pasted with it", () => {
+    for (const [typedHost, sent] of [[" 10.0.0.9 ", "10.0.0.9"], ["\t10.0.0.9\n", "10.0.0.9"], ["[10.0.0.9]", "10.0.0.9"], ["10.0.0.9.", "10.0.0.9"], ["foh.local ", "foh.local"], [" ", ""], ["bad host", "bad host"]]) {
+      expect(configPatchEdits({ host: { value: typedHost, base: "10.0.0.1" } })).to.deep.equal([{ path: ["host"], value: sent, expect: "10.0.0.1" }]);
+    }
+    expect(configPatchEdits({ bridgeName: { value: " FOH ", base: "" } })[0]?.value, "another setting is sent as typed").to.equal(" FOH ");
+  });
 });
 
 describe("Config tab: when the form mounts again", () => {

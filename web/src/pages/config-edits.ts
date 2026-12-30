@@ -1,4 +1,5 @@
 import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart } from "../api/api-error.js";
+import { normalizePeerHost } from "../../../shared/console-host.js";
 import { withoutStaleHostNotes } from "../../../shared/field-problem.js";
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
 import { sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "./show-mode-confirm.js";
@@ -393,9 +394,13 @@ export function resolveConfigConflicts(draft: ConfigDraft | null, current: Value
   return Object.keys(next).length === 0 ? null : next;
 }
 
-/** PATCH's edits for the draft: each setting, its value (null: its default), the base it was edited from. */
+/**
+ * PATCH's edits for the draft: each setting, its value (null: its default), the base it was edited from. The
+ * console's host as the server saves it (normalizePeerHost: a space pasted with it is no part of it).
+ */
 export function configPatchEdits(draft: ConfigDraft): ConfigPatchEdit[] {
-  return Object.entries(draft).map(([key, leaf]) => ({ path: [key], value: leaf.value ?? null, expect: leaf.base ?? null }));
+  const sent = (key: string, value: unknown): unknown => (key === "host" && typeof value === "string" ? normalizePeerHost(value) : (value ?? null));
+  return Object.entries(draft).map(([key, leaf]) => ({ path: [key], value: sent(key, leaf.value), expect: leaf.base ?? null }));
 }
 
 /**

@@ -337,21 +337,22 @@ function patchTargets(edits: readonly ConfigLeafEdit[]): { sets: { edit: ConfigL
 
 /**
  * Whether the setting `target` is refused `value` whatever the others hold: by its own schema (a port over
- * 65535, a name too long), or as a console host that is none (unless it is the one stored). The box maps
- * are checked apart (boxMapProblems).
+ * 65535, a name too long), or as a console host that is none (unless it is the one stored), judged as the
+ * schema normalises it (" 10.0.0.9 ", "[10.0.0.9]" are 10.0.0.9). The box maps are checked apart (boxMapProblems).
  */
 function refusedForItself(target: PatchTarget, value: unknown, stored: WingConfig): boolean {
   if (target.kind !== "leaf" || value === null) {
     return false;
   }
-  const schema = (WingConfigSchema.shape as Record<string, z.ZodType>)[target.key];
-  if (schema?.safeParse(value).success === false) {
+  const parsed = (WingConfigSchema.shape as Record<string, z.ZodType>)[target.key]?.safeParse(value);
+  if (parsed?.success === false) {
     return true;
   }
+  const saved = parsed ? parsed.data : value;
   // The port range is checked by the whole schema, the host's format beyond it.
   return (CONFIG_PORT_FIELDS as readonly string[]).includes(target.key)
-    ? !isPort(value as number)
-    : target.key === "host" && typeof value === "string" && !sameHost(value, stored.host) && hostFormatProblem(value, "host") !== null;
+    ? !isPort(saved as number)
+    : target.key === "host" && typeof saved === "string" && !sameHost(saved, stored.host) && hostFormatProblem(saved, "host") !== null;
 }
 
 /** `run`'s result, or what it is refused for (a ZodError or a WingConfigValueError) added to `problems`, none told twice; any other error is thrown. */
@@ -1491,6 +1492,10 @@ export class WingPlugin implements McpPlugin {
         // Every refusal at once (parseConfigChange), before show mode's question: a bad host
         // used to hide a port clash, a value of the wrong type every other one.
         const checked = withProblems(problems, () => parseConfigChange(current, fields, this.opts.httpListen ?? null));
+        // Nothing refused after all: whatever refusedForItself made of the values, a conflict is never saved over.
+        if (conflicts.length > 0) {
+          throw new ConfigConflictError(conflicts);
+        }
         const sizeAfter = jsonBytes(fields);
         if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
           throw new ConfigPatchError(`The config would grow too large (over ${Math.round(MAX_CONFIG_JSON_BYTES / 1024)} KB): delete a preset or shorten its boxes' names first.`, 413);
