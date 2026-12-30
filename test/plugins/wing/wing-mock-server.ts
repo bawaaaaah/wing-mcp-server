@@ -485,7 +485,8 @@ export class WingMockServer {
         newValue = quoted ? rawValue.slice(1, -1).replace(/\\(.)/g, "$1") : rawValue.replace(/\s+/g, "");
         newValue = this.stringTransform(newValue);
       } else {
-        const num = Number(rawValue);
+        // A level takes its own bottom as a dump writes it ("-oo", as the bridge knows it: numberAs, wing-bridge-osc.ts).
+        const num = rawValue === "-oo" && node.kind === "f" && /\/(?:fdr|lvl)$/.test(path) ? -144 : Number(rawValue);
         if (!Number.isFinite(num)) {
           this.reply(ackAddress, [{ type: "s", value: "VALUE ERROR" }], info);
           return;

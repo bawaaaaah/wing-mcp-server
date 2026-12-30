@@ -7,7 +7,7 @@ import {
   type WingSyncStripReport,
 } from "../api/queries.js";
 import { failureOf } from "../api/api-error.js";
-import { diffKeyLabel, diffValueText } from "./sync-diff.js";
+import { diffKeyLabel, diffValueText, refusalText } from "./sync-diff.js";
 import { differPhrase, friendlyError, humaniseSyncText, NO_STRIP_TO_SYNC, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
@@ -15,9 +15,13 @@ export interface SyncPreviewRequest {
   strips?: { kind: WingSyncStripReport["kind"]; a: number }[];
 }
 
-/** How the dialog ended: values were written; the last apply failed (some may be written); or neither. */
+/**
+ * How the dialog ended: an apply was answered (`applied`), every strip of it written or left as it was (`ok`)
+ * or not; the last apply failed (some may be written); or neither.
+ */
 export interface SyncPreviewOutcome {
   applied: boolean;
+  ok: boolean;
   failed: boolean;
 }
 
@@ -58,13 +62,13 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
   const applyingRef = useRef(false);
   const doneRef = useRef(false);
   const failedRef = useRef(false);
-  const writtenRef = useRef(false);
+  const writtenRef = useRef<WingSyncReport | null>(null);
   const settledAtRef = useRef(0);
   const reportRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLParagraphElement>(null);
   const failureRef = useRef<HTMLParagraphElement>(null);
   failedRef.current = apply.isError;
-  writtenRef.current = written !== null;
+  writtenRef.current = written;
 
   // (Re)open whenever a request arrives: a new "Sync now…" must show the dialog even if the
   // previous one was closed behind our back.
@@ -100,7 +104,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
       return;
     }
     doneRef.current = true;
-    onClose({ applied: writtenRef.current, failed: failedRef.current });
+    onClose({ applied: writtenRef.current !== null, ok: writtenRef.current?.ok === true, failed: failedRef.current });
   }
 
   function close(): void {
@@ -167,7 +171,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
     >
       <div className="confirm-dialog__body">
         <h2 id={titleId} className="confirm-dialog__title">
-          {written ? "Sync done" : "Sync now: preview"}
+          {written ? doneText(written).title : "Sync now: preview"}
         </h2>
 
         {!written && showMode && (
@@ -191,7 +195,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
 
         {/* The full diff is a plain, focusable region (no aria-live: it is long). Only this short line is announced. */}
         <p className="sr-only" role="status">
-          {reading ? "Reading both consoles…" : applying ? "Applying…" : report && report.strips.length > 0 ? reportSummary(report, written !== null) : ""}
+          {reading ? "Reading both consoles…" : applying ? "Applying…" : report && report.strips.length > 0 ? `${reportSummary(report, written !== null)}${report.ok ? "" : ", some strips failed"}` : ""}
         </p>
 
         <div ref={reportRef} className="sync-dialog__report" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
@@ -227,7 +231,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
           {/* The slot of Apply stays, disabled, once it is done: a second tap hits nothing instead of Close. */}
           {written ? (
             <button type="button" className="button--danger" disabled>
-              Applied
+              {doneText(written).button}
             </button>
           ) : (
             <button
@@ -244,6 +248,14 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
       </div>
     </dialog>
   );
+}
+
+/** An apply that was answered, in the dialog's title and in the slot of its Apply button. */
+function doneText(written: WingSyncReport): { title: string; button: string } {
+  if (written.ok) {
+    return { title: "Sync done", button: "Applied" };
+  }
+  return written.totalChanged === 0 ? { title: "Nothing written", button: "Not applied" } : { title: "Sync done, with failures", button: "Applied in part" };
 }
 
 /** The statuses of a strip that did not fail (WingSyncStripReport.status): any other is a failure, the console's own refusal included. */
@@ -294,11 +306,14 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
                   {stripOutcome(strip, applied)}
                 </span>
               </summary>
-              {strip.error ? (
-                <p className={failed ? "error" : "card-hint"}>{friendlyError(strip.error, strip.failure).text}</p>
-              ) : (
-                failed && <p className="error">The console refused it: {strip.status}</p>
+              {strip.error && (
+                <p className={failed ? "error" : "card-hint"}>
+                  {strip.status === "SKIPPED" ? "Skipped: " : ""}
+                  {friendlyError(strip.error, strip.failure).text}
+                </p>
               )}
+              {/* Refused writes, with an error beside them when a later one was not answered: `status` is that one's then. */}
+              {failed && (!strip.error || strip.refused) && <p className="error">{refusalText(target ?? null, strip.status, strip.refused)}</p>}
               {strip.changed.length > 0 && (
                 <table className="sync-diff__table">
                   <thead>

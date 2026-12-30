@@ -10,14 +10,15 @@ import { loadDashboard } from "./render-dashboard.js";
 describe("the Sync now preview's lines", () => {
   let diffKeyLabel: (key: string) => string;
   let diffValueText: (key: string, value: number | string | null) => string;
+  let refusalText: (target: string | null, status: string, refused?: readonly string[]) => string;
   before(async () => {
-    ({ diffKeyLabel, diffValueText } = await loadDashboard<{ diffKeyLabel: typeof diffKeyLabel; diffValueText: typeof diffValueText }>("pages/sync-diff.js"));
+    ({ diffKeyLabel, diffValueText, refusalText } = await loadDashboard<{ diffKeyLabel: typeof diffKeyLabel; diffValueText: typeof diffValueText; refusalText: typeof refusalText }>("pages/sync-diff.js"));
   });
 
   it("names a setting as the other pages do, its block first; one not known by its key", () => {
     for (const [key, label] of [
       ["fdr", "Fader"], ["mute", "Mute"], ["pan", "Pan"], ["name", "Name"], ["col", "Color"], ["send.3.lvl", "Send 3: level"], ["send.MX2.on", "Send to matrix 2: on"],
-      ["main.1.lvl", "Main 1: level"], ["eq.2g", "EQ band 2 gain"], ["eq.lf", "EQ low freq"], ["eq.on", "EQ on"], ["eq.1q", "EQ band 1 Q"], ["dyn.thr", "Dynamics threshold"],
+      ["main.1.lvl", "Main 1: level"], ["eq.2g", "EQ band 2 gain"], ["eq.lf", "EQ low freq"], ["eq.on", "EQ on"], ["eq.1q", "EQ band 1 Q"], ["dyn.thr", "Dynamics threshold"], ["gatesc.src", "Gate sidechain source"], ["dynsc.src", "Dynamics sidechain source"],
       ["gate.rel", "Gate release"], ["in.set.trim", "Input trim"], ["flt.lcf", "Low cut freq"], ["xyz", "xyz"],
       ["flt.hc", "High cut on"], ["flt.mdl", "Filter model"], ["in.set.inv", "Input polarity invert"], ["in.set.dlyon", "Input delay on"], ["in.conn.grp", "Source group"],
       ["preins.on", "Pre-insert on"], ["preins.ins", "Pre-insert effect"], ["postins.mode", "Post-insert mode"],
@@ -54,7 +55,7 @@ describe("the Sync now preview's lines", () => {
     const done = {
       ok: false, dryRun: false, totalChanged: 2,
       strips: [
-        strip(1, "VALUE ERROR"), strip(2, "NODE NOT FOUND", { changed: change }), strip(3, "ERROR", { error: "sync stopped" }), strip(4, "SKIPPED", { error: "not synced" }),
+        strip(1, "VALUE ERROR"), strip(2, "NODE NOT FOUND", { changed: change, refused: ["eq.on", "gatesc.src"] }), strip(3, "ERROR", { error: "sync stopped" }), strip(4, "SKIPPED", { edge: null, error: "this strip only syncs B->A" }),
         strip(5, "OK", { changed: change }), strip(6, "OK"), strip(7, "OK"),
       ],
     };
@@ -69,15 +70,20 @@ describe("the Sync now preview's lines", () => {
         const count = d.querySelector(".sync-diff__count");
         return [count?.textContent, (count?.getAttribute("class") ?? "").includes("error"), d.getAttribute("open") !== null, d.querySelector("p")?.textContent ?? null];
       });
-      expect(rows[0]).to.deep.equal(["not written", true, true, "The console refused it: VALUE ERROR"]);
-      expect(rows[1]).to.deep.equal(["1 written, the rest not", true, true, "The console refused it: NODE NOT FOUND"]);
+      expect(rows[0]).to.deep.equal(["not written", true, true, "Console B refused it: one of the values is not one it takes (VALUE ERROR)."]);
+      expect(rows[1]).to.deep.equal(["1 written, the rest not", true, true, "Console B refused it: it does not have one of these settings (NODE NOT FOUND). Not written, or only in part: EQ on, Gate sidechain source."]);
       expect(rows[2]?.slice(0, 3)).to.deep.equal(["not written", true, true]);
-      expect(rows[3]?.slice(0, 3)).to.deep.equal(["skipped", false, false]);
+      expect(rows[3]).to.deep.equal(["skipped", false, false, "Skipped: this strip only syncs B → A"]);
       expect(rows[4]).to.deep.equal(["1 written", false, false, null]);
       expect(rows[5]).to.deep.equal(["identical", false, false, null]);
     } finally {
       await m.unmount();
     }
+  });
+
+  it("a refusal names the first settings and counts the rest; one of another kind as the console says it", () => {
+    expect(refusalText("A", "STACK EMPTY", ["fdr"])).to.equal("Console A refused it: STACK EMPTY. Not written, or only in part: Fader.");
+    expect(refusalText("B", "VALUE ERROR", ["fdr", "mute", "pan", "wid", "col", "icon", "led", "name"])).to.match(/: Fader, Mute, Pan, Width, Color, Icon and 2 more\.$/);
   });
 
   it("the dialog shows them, the console's own key as the tooltip", async () => {

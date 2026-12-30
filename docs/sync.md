@@ -84,7 +84,9 @@ hardware test (this page's "First hardware test" and the bridge's bench plan, in
 3. Bring the consoles level once with `wing_sync_now`. Try `dryRun: true` first: it returns the
    key-by-key diff and writes nothing. A real run needs `confirm: true` while show mode is on.
    `edge: "A->B"` / `"B->A"` forces one way; `strips` limits it to strips that sync (any other is
-   reported `SKIPPED`, "not synced"). Values are compared almost exactly (strings as is, numbers
+   reported `SKIPPED`, "not synced"; so is one that only syncs the other way). A write the console refuses
+   leaves its answer as the strip's `status` (`VALUE ERROR`, `NODE NOT FOUND`...) and the keys of that write in
+   `refused`: the console stops at the one it refuses, so those before it may be written all the same. Values are compared almost exactly (strings as is, numbers
    within 0.01% (0.0001 absolute below 1), the console's "1k50" / "-oo" shorthand read as numbers), so a
    console storing 0.3 as 0.3001 is not reported as differing forever.
 4. From then on, changes are carried live. While a strip is being initially synced, its live writes

@@ -1441,7 +1441,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         ? strip.edges.includes(opts.edge) ? opts.edge : null
         : strip.edges.length > 1 ? edgeFrom(master) : (strip.edges[0] ?? null);
       if (!edge) {
-        reports.push({ ...base, edge: null, changed: [], status: "SKIPPED", error: `direction ${strip.direction} does not allow ${opts.edge}` });
+        reports.push({ ...base, edge: null, changed: [], status: "SKIPPED", error: strip.edges[0] ? `this strip only syncs ${strip.edges[0]}` : "this strip is off" });
         continue;
       }
       reports.push({ ...base, edge, ...(await this.syncStrip(strip, edge, dryRun)) });
@@ -1718,7 +1718,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
     strip: ResolvedStripSync,
     edge: SyncEdge,
     dryRun: boolean,
-  ): Promise<Pick<WingSyncStripReport, "changed" | "status" | "error" | "failure">> {
+  ): Promise<Pick<WingSyncStripReport, "changed" | "status" | "error" | "failure" | "refused">> {
     const generation = this.generation;
     const source: SyncSide = edge === "A->B" ? "A" : "B";
     const target = other(source);
@@ -1773,6 +1773,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
       let error: string | undefined;
       let failure: { failure?: ConsoleFailure } = {};
       const done: KeyDiff[] = [];
+      const refused: string[] = [];
       const byKey = new Map(changed.map((c) => [c.key, c]));
       for (const chunk of orderedChunks(Object.fromEntries(changed.map((c) => [c.key, c.next])))) {
         if (this.stopped || this.epoch !== epoch) {
@@ -1841,6 +1842,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
           this.forgetWrite(target, remembered);
           this.flagResync(target, "write-failed");
           status = ack.status;
+          refused.push(...Object.keys(fresh));
           this.recordError({ message: `initial sync ${dstBase}: ${ack.status}`, edge, strip: label });
           continue;
         }
@@ -1856,7 +1858,7 @@ export class WingSyncEngine extends EventEmitter<WingSyncEngineEvents> {
         const assignments = Object.fromEntries(done.map((c) => [c.key, c.next]));
         this.emitGuarded("write", { edge, base: dstBase, assignments });
       }
-      return { changed: done, status, ...(error !== undefined ? { error } : {}), ...failure };
+      return { changed: done, status, ...(error !== undefined ? { error } : {}), ...failure, ...(refused.length > 0 ? { refused } : {}) };
     } finally {
       await this.release(holdIds, epoch);
     }

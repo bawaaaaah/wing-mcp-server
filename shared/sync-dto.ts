@@ -213,6 +213,11 @@ export interface WingSyncStripReport {
   error?: string;
   /** `error` as a code, when a console could not be asked. */
   failure?: ConsoleFailure;
+  /**
+   * The keys of the writes the console refused (`status` is its last refusal), none of them in `changed`: it
+   * stops at the one it refuses and says no more, so those before it may be written all the same.
+   */
+  refused?: string[];
 }
 
 export interface WingSyncReport {

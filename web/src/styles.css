@@ -5660,6 +5660,10 @@ html {
   white-space: nowrap;
 }
 
+.sync-diff__count.error {
+  color: var(--error-text);
+}
+
 .sync-diff__table {
   width: 100%;
   margin: 0 0 0.6rem;

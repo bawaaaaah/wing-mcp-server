@@ -835,6 +835,21 @@ describe("wing sync (fourth review)", () => {
     });
   }
 
+  it("a write the console refuses: its keys told, never among those written; a strip that only syncs the other way says so", async () => {
+    const { engine, A, B } = setup({ ...BOTH, direction: "toSlave", master: "A" }, { real: true });
+    A.state.set("/ch/1/fdr", -10);
+    B.state.set("/ch/1/fdr", -5);
+    B.refuse = 1;
+    const refused = await engine.initialSync();
+    expect(refused).to.deep.include({ ok: false, totalChanged: 0 });
+    expect(refused.strips[0]).to.deep.include({ status: "VALUE ERROR", changed: [], refused: ["fdr"] });
+    const written = await engine.initialSync();
+    expect(written.strips[0]).to.deep.include({ status: "OK" }).and.not.have.property("refused");
+    const other = await engine.initialSync({ edge: "B->A" });
+    expect(other.strips[0]).to.deep.include({ status: "SKIPPED", error: "this strip only syncs A->B" });
+    engine.stop();
+  });
+
   it("5: a forced edge overwriting the master's just-made move drops that move instead of swapping (T5)", async () => {
     const { engine, A, B } = setup({ ...BOTH, master: "B" }, { real: true, debounceMs: 30 });
     A.state.set("/ch/1/fdr", -10);

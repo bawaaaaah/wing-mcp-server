@@ -123,6 +123,15 @@ describe("WingOscClient (against a real WingMockServer over loopback UDP)", () =
       expect(result.status).to.equal("NODE NOT FOUND");
     });
 
+    // The bridge's reading of what the console takes: a level its "-oo", as its dumps write it; nothing else.
+    it("takes a level's bottom as the console writes it, on a level alone", async () => {
+      expect(await client.bulkSet("/ch/1", { fdr: "-oo" })).to.deep.include({ ok: true, status: "OK" });
+      expect(((await client.get("/ch/1/fdr")) as { value: unknown }).value).to.equal(-144);
+      for (const refused of [{ pan: "-oo" }, { mute: "-oo" }, { fdr: "oo" }] as Record<string, string>[]) {
+        expect(await client.bulkSet("/ch/1", refused), JSON.stringify(refused)).to.deep.include({ ok: false, status: "VALUE ERROR" });
+      }
+    });
+
     it("acks VALUE ERROR for a non-numeric value on a numeric leaf", async () => {
       const result = await client.bulkSet("/ch/1", { fdr: "not-a-number" });
       expect(result.ok).to.equal(false);

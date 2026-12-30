@@ -35,6 +35,8 @@ const BLOCK_LABELS: Readonly<Record<string, string>> = {
 
 /** Settings whose key says nothing on its own, or something else in another block (`lc` is an effect's low cut too). */
 const BLOCK_SETTING_LABELS: Readonly<Record<string, string>> = {
+  "gatesc.src": "Gate sidechain source",
+  "dynsc.src": "Dynamics sidechain source",
   "flt.lc": "Low cut on",
   "flt.lcf": "Low cut freq",
   "flt.lcs": "Low cut slope",
@@ -78,6 +80,30 @@ export function diffKeyLabel(key: string): string {
     return `${BLOCK_LABELS[block]} ${lowerFirst(paramLabel(key.slice(block.length + 1)))}`;
   }
   return STRIP_LABELS[key] ?? paramLabel(key);
+}
+
+/** The console's own refusals (an ack that is not OK), in words. */
+const REFUSALS: Readonly<Record<string, string>> = {
+  "VALUE ERROR": "one of the values is not one it takes",
+  "NODE NOT FOUND": "it does not have one of these settings",
+};
+/** Settings named before the rest are counted. */
+const REFUSED_NAMED = 6;
+
+/**
+ * A strip's write that console `target` refused with `status`: why, and the settings not written (`refused`,
+ * absent from an older server's report). The console says no more than that: those before the one it refused may
+ * be written all the same.
+ */
+export function refusalText(target: string | null, status: string, refused: readonly string[] = []): string {
+  const why = REFUSALS[status];
+  const lead = `Console ${target ?? "B"} refused it: ${why ? `${why} (${status}).` : `${status}.`}`;
+  if (refused.length === 0) {
+    return lead;
+  }
+  const more = refused.length - REFUSED_NAMED;
+  const named = refused.slice(0, REFUSED_NAMED).map(diffKeyLabel).join(", ");
+  return `${lead} Not written, or only in part: ${named}${more > 0 ? ` and ${more} more` : ""}.`;
 }
 
 /** Keys (their last part) that are a switch, 0 or 1. */
