@@ -25,6 +25,23 @@ import {
 import { consoleAAddress, type ConsoleAAddress } from "./console-a.js";
 import { bridgeChangeEffect, counted, onlyListenerSettings, other, textsOf, type GateReason } from "./gate-reason.js";
 
+/** A change that leaves the bridge on, or turns it on, as the parts of the gate below compare it. */
+interface RoutingChange {
+  readonly previous: WingConfig;
+  readonly next: WingConfig;
+  /** What the bridge runs with, or, off, last ran with (routingChange). */
+  readonly before: BridgeRoutingView;
+  readonly after: BridgeRoutingView;
+  /** The bridge itself is turned on. */
+  readonly turnedOn: boolean;
+  /** The first listener back on, the bridge itself on all along: compared with the routing the last one ran with. */
+  readonly listenerBackOn: boolean;
+  /** Whether devices are, or come back, on the bridge: with no listener, one that never ran, nobody goes anywhere. */
+  readonly devicesRouted: boolean;
+  /** Whether a listener that is on could listen: nobody is connected to one that could not. */
+  readonly listens: (kind: BridgeListener) => boolean;
+}
+
 function viewRoutesToB(view: BridgeRoutingView): boolean {
   return view.defaultConsole === "B" || view.profiles.some((p) => p.console === "B");
 }
@@ -70,50 +87,56 @@ function matchKey(match: BridgeProfile["match"]): string {
 
 /**
  * Console A's address changing under the bridge's listeners, where no device is routed to it and
- * discovery does not say so already (see bridgeRoutingChangesNeedingConfirm, which asks it only then):
+ * discovery does not say so already (see consoleAReasons, which asks it only then):
  * each one's key holds that address, so it restarts and cuts its apps off, those on console B too (with
  * no host left, the native bridge stops). Or a listener turned back on for another console A than it
  * last ran for. A listener that ran while console A had no address served apps on console B only, if any:
  * giving it its first one cuts those off while it runs, and nobody when it is turned back on. Null
  * when neither.
  */
-function consoleAUnderListeners(previous: WingConfig, next: WingConfig, routesToB: boolean, listens: (kind: BridgeListener) => boolean): GateReason | null {
+function consoleAUnderListeners({ previous, next, before, listens }: RoutingChange): GateReason | null {
   const now = consoleAAddress(next);
-  const live: string[] = [];
-  const back: string[] = [];
-  let cutsOff = false;
-  let oscBackOn = false;
-  let was: ConsoleAAddress | undefined;
-  for (const listener of BRIDGE_LISTENERS) {
-    const running = previous.bridgeEnabled && listener.on(previous);
-    // Only its host cleared: still wanted, and stopped.
-    const wanted = running ? listener.on({ ...next, host: previous.host }) : listener.on(next);
-    const before = wanted ? recordedConsoleA(previous, listener) : undefined;
-    if (!before || (before.host === now.host && (listener.kind !== "osc" || before.oscPort === now.oscPort))) {
-      continue;
-    }
-    if (before.host === "" && !(running && routesToB)) {
-      continue;
-    }
-    // The running ones are told first: what they cut off is happening now.
-    if (running ? live.length === 0 : !was) {
-      was = before;
-    }
-    (running ? live : back).push(listener.what);
-    cutsOff ||= running && listens(listener.kind);
-    oscBackOn ||= !running && listener.kind === "osc";
-  }
+  const moved = listenersOfAnotherConsoleA(previous, next, viewRoutesToB(before));
+  const [live, back] = [moved.filter(({ running }) => running), moved.filter(({ running }) => !running)];
+  // The running ones are told first: what they cut off is happening now.
+  const was = (live[0] ?? back[0])?.was;
   if (!was) {
     return null;
   }
   const change = was.host === now.host ? `${was.host || "none"}:${was.oscPort} -> ${now.host || "none"}:${now.oscPort}` : `${was.host || "none"} -> ${now.host || "none"}`;
-  return live.length > 0
-    ? { kind: "console-a-live", text: `console A moved (${change}) while the bridge runs with its address (${live.join(", ")})${cutsOff ? ": connected devices are cut off" : ""}` }
-    : {
-        kind: "console-a-back-on",
-        tab: oscBackOn && previous.bridgeOsc !== next.bridgeOsc ? "config" : undefined,
-         text: `console A moved (${change}) since the bridge last ran with its address (${back.join(", ")}, turned back on)`,
-      };
+  const names = (listeners: typeof moved): string => listeners.map(({ what }) => what).join(", ");
+  if (live.length > 0) {
+    const cutsOff = live.some(({ kind }) => listens(kind));
+    return { kind: "console-a-live", text: `console A moved (${change}) while the bridge runs with its address (${names(live)})${cutsOff ? ": connected devices are cut off" : ""}` };
+  }
+  const oscBackOn = back.some(({ kind }) => kind === "osc");
+  return {
+    kind: "console-a-back-on",
+    tab: oscBackOn && previous.bridgeOsc !== next.bridgeOsc ? "config" : undefined,
+    text: `console A moved (${change}) since the bridge last ran with its address (${names(back)}, turned back on)`,
+  };
+}
+
+/** The listeners `next` keeps on or turns back on for another console A (`was`) than theirs before: `running` in `previous`, or not. */
+function listenersOfAnotherConsoleA(
+  previous: WingConfig,
+  next: WingConfig,
+  routesToB: boolean,
+): { readonly kind: BridgeListener; readonly what: string; readonly running: boolean; readonly was: ConsoleAAddress }[] {
+  const now = consoleAAddress(next);
+  return BRIDGE_LISTENERS.flatMap((listener) => {
+    const { kind, what } = listener;
+    const running = previous.bridgeEnabled && listener.on(previous);
+    // Only its host cleared: still wanted, and stopped.
+    const wanted = running ? listener.on({ ...next, host: previous.host }) : listener.on(next);
+    const was = wanted ? recordedConsoleA(previous, listener) : undefined;
+    // Only the OSC bridge talks to console A's OSC port.
+    if (!was || (was.host === now.host && (kind !== "osc" || was.oscPort === now.oscPort))) {
+      return [];
+    }
+    // Without an address for console A, it served console B's devices only, if any: they are cut off while it runs.
+    return was.host === "" && !(running && routesToB) ? [] : [{ kind, what, running, was }];
+  });
 }
 
 /** What a port or an interface changing does where nobody is connected: the listener is turned back on, or could not listen. */
@@ -273,23 +296,6 @@ export interface BridgeRoutingGateOptions {
   notListening?: () => readonly BridgeListener[];
 }
 
-/** A change that leaves the bridge on, or turns it on, as the parts of the gate below compare it. */
-interface RoutingChange {
-  readonly previous: WingConfig;
-  readonly next: WingConfig;
-  /** What the bridge runs with, or, off, last ran with (routingChange). */
-  readonly before: BridgeRoutingView;
-  readonly after: BridgeRoutingView;
-  /** The bridge itself is turned on. */
-  readonly turnedOn: boolean;
-  /** The first listener back on, the bridge itself on all along: compared with the routing the last one ran with. */
-  readonly listenerBackOn: boolean;
-  /** Whether devices are, or come back, on the bridge: with no listener, one that never ran, nobody goes anywhere. */
-  readonly devicesRouted: boolean;
-  /** Whether a listener that is on could listen: nobody is connected to one that could not. */
-  readonly listens: (kind: BridgeListener) => boolean;
-}
-
 /** `ran`: the routing the bridge runs with in `previous`, or, off there, last ran with. */
 function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutingView, listens: RoutingChange["listens"]): RoutingChange {
   const turnedOn = !previous.bridgeEnabled;
@@ -355,7 +361,7 @@ function profileRoutingChanges(before: BridgeRoutingView, after: BridgeRoutingVi
 function consoleAReasons(change: RoutingChange): GateReason[] {
   const reasons = consoleAMoves(change);
   // Not said already: a host moved is one move, whatever it does.
-  const underListeners = saysConsoleAMoved(reasons) ? null : consoleAUnderListeners(change.previous, change.next, viewRoutesToB(change.before), change.listens);
+  const underListeners = saysConsoleAMoved(reasons) ? null : consoleAUnderListeners(change);
   return underListeners ? [...reasons, underListeners] : reasons;
 }
 
