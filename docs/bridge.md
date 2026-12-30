@@ -507,12 +507,20 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   the bridge in their list (a name changed cuts nobody off: no `devices` then). A native tablet sent to the
   other console by a routing or profile change is disconnected too, to reconnect there: `devices` does not
   count it, the reasons name it. The Bridge and Config tabs always
-  send it. A change that does more than the page's own question says (a profile's rights edited together with
-  its console, console B moved from the Sync tab under bridged devices) is first sent with `dryRun: true`
-  (`POST /bridge`, `POST /bridge/profiles`, `PUT .../sync/config`): nothing is saved, and the answer's
-  `asks` (`{ showMode, reasons, devices? }`) is what the `403` would say, show mode on or off, so that what the
-  page last read of show mode decides nothing. The page then asks its one question, with those reasons it does
-  not say already, and its yes is sent as `confirm: true`. And
+  send it. A confirmation may also say what it was given for: a `403` answers its reasons for the server to
+  recognise too (`told`, a list a client keeps as it is), and `confirmedAsks`, that list, beside `confirm: true`
+  (`POST /bridge`, the profiles' and safe strips' routes, `PUT .../sync/config`), is compared with what the
+  change does as it applies: something new (another client edited the profile, a device was routed to the console
+  that moves), or the same done to more connected devices, is a `403` again, with every reason it has then; less
+  is not. Without `confirmedAsks` (a tool, another client), `confirm: true` covers whatever the change does then.
+  The dashboard asks the server first about a connected profile sent to another console, and about console B
+  moved from the Sync tab: the change is sent with `dryRun: true` (`POST /bridge/profiles`,
+  `PUT .../sync/config`), nothing is saved, and the answer's
+  `asks` (`{ showMode, reasons, devices?, moving?, told }`; `moving`: how many connected devices go to each
+  console) is what the `403` would say, show mode on or off, so that what the
+  page last read of show mode, or of who is connected, decides nothing. The page then asks its one question, with
+  the server's count and those reasons it does not say already, and its yes is sent as `confirm: true` with
+  `asks.told` as `confirmedAsks`: a second question comes only for something new. And
   turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. With every device

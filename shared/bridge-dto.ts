@@ -3,6 +3,7 @@
 // own BridgeStatus (src/plugins/wing/wing-bridge.ts), which says more (the native proxy's per-console
 // detail, for one): test/web/bridge-contract.types.ts checks the server's fits here.
 
+import type { ToldAsk } from "./change-asks.js";
 import type { ConsoleFailure } from "./console-failure.js";
 import type { ConsoleId } from "./console-id.js";
 import type { RouteRefusal } from "./route-refusal.js";
@@ -170,12 +171,15 @@ export interface BridgeConfigureRequest {
   confirm?: boolean;
   /** With it: how many connected devices the operator was told are cut off; more by then, asked again. */
   confirmedDevices?: number;
+  /** With it: what the operator was told the change does (a dry run's `asks.told`, a 403's `told`); something new by then, asked again. */
+  confirmedAsks?: readonly ToldAsk[];
   /** Only check the change (422 for what a save would refuse); nothing saved, what show mode asks about it answered (`asks`). */
   dryRun?: boolean;
 }
 
 export interface BridgeSafesRequest extends Partial<BridgeSafes> {
   mode?: "replace" | "add" | "remove";
-  /** Show mode: the operator said yes (a strip that becomes read-only). */
+  /** Show mode: the operator said yes (a strip that becomes read-only), to `confirmedAsks`. */
   confirm?: boolean;
+  confirmedAsks?: readonly ToldAsk[];
 }

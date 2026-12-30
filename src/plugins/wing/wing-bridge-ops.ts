@@ -12,7 +12,7 @@ import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProf
 import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingNotFoundError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote } from "./wing-show-mode.js";
+import { bridgeChangeEffect, changeAsks, clearConfigChange, confirmedDevicesNote, type Confirmation } from "./wing-show-mode.js";
 
 /** What `wing_bridge_configure` and `POST /bridge` accept. */
 export const BRIDGE_CONFIGURE_SHAPE = {
@@ -118,7 +118,10 @@ function asConfigValueError(err: unknown): unknown {
 /** A bridge change's answer: the status and, after a dry run, what show mode asks about the change. */
 export type BridgeChangeAnswer = BridgeStatus & { asks?: ChangeAsks };
 
-async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { confirm?: boolean | undefined; confirmedDevices?: number | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeChangeAnswer> {
+/** How a change is made: what the operator confirmed (Confirmation), or `dryRun`: looked at, nothing saved, the answer's `asks` saying what it does. */
+export type BridgeChangeHow = Confirmation & { readonly dryRun?: boolean | undefined };
+
+async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: BridgeChangeHow = {}): Promise<BridgeChangeAnswer> {
   const current = ctx.getConfig();
   const fields = typeof patch === "function" ? patch(current) : patch;
   const next = { ...current, ...fields } as WingConfig;
@@ -151,6 +154,7 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
     {
       confirm: opts.confirm,
       confirmedDevices: opts.confirmedDevices,
+      confirmedAsks: opts.confirmedAsks,
       refuse: (texts, reasons, devices) => new WingBridgeConfirmRequiredError(texts, bridgeChangeEffect(reasons), devices),
     },
   );
@@ -163,7 +167,7 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
   return ctx.bridge.getStatus();
 }
 
-export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureInput): Promise<BridgeChangeAnswer> {
+export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureInput, told: Pick<Confirmation, "confirmedAsks"> = {}): Promise<BridgeChangeAnswer> {
   const patch: Partial<WingConfig> = {};
   if (input.enabled !== undefined) {
     patch.bridgeEnabled = input.enabled;
@@ -210,7 +214,7 @@ export function configureBridge(ctx: WingPluginContext, input: BridgeConfigureIn
   if (Object.keys(patch).length === 0) {
     throw new WingValueError(`Nothing to change: pass at least one of ${Object.keys(BRIDGE_CONFIGURE_SHAPE).filter((k) => !HOW.has(k)).join(", ")}.`);
   }
-  return persist(ctx, patch, { confirm: input.confirm, confirmedDevices: input.confirmedDevices, dryRun: input.dryRun });
+  return persist(ctx, patch, { confirm: input.confirm, confirmedDevices: input.confirmedDevices, confirmedAsks: told.confirmedAsks, dryRun: input.dryRun });
 }
 
 /** What `wing_bridge_set_profiles` and the profile routes accept. */
@@ -250,7 +254,7 @@ export function setBridgeProfiles(
   mode: BridgeProfilesMode,
   profiles?: BridgeProfile[],
   ids?: string[],
-  opts: { confirm?: boolean | undefined; dryRun?: boolean | undefined } = {},
+  opts: BridgeChangeHow = {},
 ): Promise<BridgeChangeAnswer> {
   if (mode === "remove" && !ids?.length) {
     throw new WingValueError("remove needs `ids`.");
@@ -280,6 +284,6 @@ export function setBridgeProfiles(
   return persist(ctx, (config) => ({ bridgeProfiles: applyProfilesChange(config.bridgeProfiles, mode, profiles, ids) }), opts);
 }
 
-export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange, opts: { confirm?: boolean | undefined; dryRun?: boolean | undefined } = {}): Promise<BridgeChangeAnswer> {
+export function setBridgeSafes(ctx: WingPluginContext, mode: BridgeSafesMode, change: BridgeSafesChange, opts: BridgeChangeHow = {}): Promise<BridgeChangeAnswer> {
   return persist(ctx, (config) => ({ bridgeSafes: applySafesChange(config.bridgeSafes, mode, change) }), opts);
 }

@@ -1730,7 +1730,14 @@ describe("show-mode matrix: every path that saves a change", function () {
         expect(out.status, JSON.stringify(out.body)).to.equal(403);
         // The confirmable refusals carry their reasons.
         // With them, how many connected devices it cuts off, where it does.
-        expect(out.body).to.deep.equal({ error: message, reasons, ...(devices === undefined ? {} : { devices }) });
+        const { told, ...body } = out.body;
+        expect(body).to.deep.equal({ error: message, reasons, ...(devices === undefined ? {} : { devices }) });
+        // What a yes to them is sent back with (confirmedAsks), one or more for each: not a real sync's, which no change is.
+        if (send.kind === "http" && send.route.endsWith("/sync/now")) {
+          expect(told).to.equal(undefined);
+        } else {
+          expect((told as { ask: string }[]).map(({ ask }) => typeof ask)).to.have.length.of.at.least(reasons.length).and.satisfy((types: string[]) => types.every((type) => type === "string"));
+        }
         return;
       case "generic":
         // CHANGED IN THE STATUS HARMONISATION: 403 (show mode), no `reasons` (no confirm on this route); was 400.

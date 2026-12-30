@@ -7,6 +7,7 @@
 
 import type { z } from "zod";
 import { OSC_TIMEOUT } from "#shared/console-failure.js";
+import type { ToldAsk } from "#shared/change-asks.js";
 import type { FieldProblem } from "#shared/field-problem.js";
 
 /** An error's message, or the thrown value as text when it is not an Error. */
@@ -115,6 +116,9 @@ export class WingRequestError extends WingValueError {}
 export class WingConfirmRequiredError extends WingValueError {
   /** Type-only (never emitted): keeps a WingShowModeGateError, of the same shape, from passing for one. */
   private declare readonly confirmable: true;
+
+  /** The same reasons for the server to recognise, which the client sends back with the operator's yes (confirmedAsks). Set by the gates (wing-show-mode.ts). */
+  told?: readonly ToldAsk[];
 
   /** `devices`: how many connected devices it cuts off, 0 included, where it cuts any off (what `confirmedDevices` answers); undefined: not a change that does. */
   constructor(

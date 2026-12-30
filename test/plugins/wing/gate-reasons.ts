@@ -48,7 +48,7 @@ export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & 
 }
 
 /** A reason of a given kind (without a port of its own). */
-export const reason = (text: string, kind: Exclude<GateReason["kind"], "port" | "part-off" | "rights"> = "other"): GateReason => ({ kind, text });
+export const reason = (text: string, kind: Exclude<GateReason["kind"], "port" | "part-off" | "rights" | "moving"> = "other"): GateReason => ({ kind, text });
 export const portReason = (port: "native" | "discovery", text: string, backOn = false): GateReason => ({ kind: "port", port, backOn, text });
 
 const texts = (reasons: readonly GateReason[]): string[] => reasons.map((r) => r.text);

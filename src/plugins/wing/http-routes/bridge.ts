@@ -16,7 +16,7 @@ import {
 import { BridgeProfileSchema } from "../wing-config.js";
 import type { WingPluginContext } from "../wing-plugin.js";
 import { formatZodIssues } from "../wing-errors.js";
-import { HOW_SHAPE } from "../wing-show-mode.js";
+import { CONFIRMED_ASKS, HOW_SHAPE } from "../wing-show-mode.js";
 import { parseBodyOr400, respond } from "./shared.js";
 
 /** `confirm` for show mode: in the body (`confirm: true`) or the query (`?confirm=1`). */
@@ -31,11 +31,12 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
   });
 
   router.post("/bridge", express.json(), async (req: Request, res: Response) => {
-    const body = parseBodyOr400(BRIDGE_CONFIGURE_SHAPE, req, res);
+    const body = parseBodyOr400({ ...BRIDGE_CONFIGURE_SHAPE, confirmedAsks: CONFIRMED_ASKS }, req, res);
     if (!body) {
       return;
     }
-    await respond(res, () => configureBridge(ctx, body));
+    const { confirmedAsks, ...change } = body;
+    await respond(res, () => configureBridge(ctx, change, { confirmedAsks }));
   });
 
   /**
@@ -47,8 +48,8 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     if (!body) {
       return;
     }
-    const { mode, confirm, dryRun, ...change } = body;
-    await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change, { confirm, dryRun }));
+    const { mode, confirm, dryRun, confirmedDevices, confirmedAsks, ...change } = body;
+    await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change, { confirm, dryRun, confirmedDevices, confirmedAsks }));
   };
   router.put("/bridge/safes", express.json(), safesRoute("replace"));
   router.post("/bridge/safes", express.json(), safesRoute("add"));
@@ -57,7 +58,8 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
    * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
    * A change that moves devices to another console (a profile's `console`), or lets them change less, answers 403 in show mode
    * without `confirm: true` (DELETE: `?confirm=1`; 404 for an id no profile has). PUT or POST with `dryRun: true` saves
-   * nothing: the refusals of a save, else the status with `asks`, what show mode asks about the change, on or off. Console B needs sync.peerHost while the bridge is on (422).
+   * nothing: the refusals of a save, else the status with `asks`, what show mode asks about the change, on or off. With
+   * `confirm: true`, `confirmedAsks` (its `told`, or a 403's) and `confirmedDevices` say what the operator agreed to: more by then, 403 again. Console B needs sync.peerHost while the bridge is on (422).
    */
   router.put("/bridge/profiles", express.json(), async (req: Request, res: Response) => {
     const body = parseBodyOr400({ ...BRIDGE_PROFILES_SHAPE, ...HOW_SHAPE }, req, res);

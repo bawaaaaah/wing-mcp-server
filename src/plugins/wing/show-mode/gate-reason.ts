@@ -1,5 +1,6 @@
 // What a show-mode gate finds in a change (GateReason), and the words shared by the refusals built on it.
 
+import type { MovingDevices, ToldAsk } from "#shared/change-asks.js";
 import type { BridgeListener } from "./bridge-record.js";
 
 /**
@@ -10,6 +11,11 @@ export type GateReason = {
   readonly text: string;
   /** What this save changes there is on the Config tab only: the Bridge tab, where the rest of the bridge is set, does not edit it. */
   readonly tab?: "config" | undefined;
+  /**
+   * What a yes to it covers (toldOf): its words when absent. Given where they say who is connected now (each thing
+   * apart from how many it is done to, so that fewer is not another question), or less than what decides it.
+   */
+  readonly told?: readonly ToldAsk[];
 } & (
   | {
       /**
@@ -32,10 +38,21 @@ export type GateReason = {
   | { readonly kind: "part-off"; readonly part: BridgeListener | "bridge"; /** How many. */ readonly devices: number }
   /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
   | { readonly kind: "rights" }
+  /** The connected devices that go to the other console, how many to each. */
+  | { readonly kind: "moving"; readonly to: MovingDevices }
 );
 
 export const other = (text: string): GateReason => ({ kind: "other", text });
 export const textsOf = (reasons: readonly GateReason[]): string[] => reasons.map((reason) => reason.text);
+/** What `reasons` say the change does, for a client to send back with the operator's yes (ChangeAsks.told, a 403's `told`). */
+export function toldOf(reasons: readonly GateReason[]): ToldAsk[] {
+  return reasons.flatMap((reason) => reason.told ?? [{ ask: reason.text }]);
+}
+/** Whether `reasons` hold something `confirmed` does not: a thing not told, or one done to more connected devices than told. */
+export function beyondTold(reasons: readonly GateReason[], confirmed: readonly ToldAsk[]): boolean {
+  const told = new Map(confirmed.map(({ ask, devices }) => [ask, devices ?? 0]));
+  return toldOf(reasons).some(({ ask, devices = 0 }) => devices > (told.get(ask) ?? -1));
+}
 export const counted = (n: number, one: string): string => `${n} connected ${one}${n === 1 ? "" : "s"}`;
 
 /**

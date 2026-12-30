@@ -28,7 +28,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { ChangeAsks } from "#shared/change-asks.js";
+import type { ChangeAsks, ToldAsk } from "#shared/change-asks.js";
 import type { WingConfig } from "./wing-config.js";
 import { shownReasons, WingConfirmRequiredError, type WingShowModeGateError } from "./wing-errors.js";
 import {
@@ -50,7 +50,7 @@ import {
 import { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
 import { bridgeRoutingChangesNeedingConfirm, turnedOffUnderDevices, WingBridgeShowModeGateError, type BridgeRoutingGateOptions } from "./show-mode/bridge-routing-gate.js";
 import { consoleAAddress } from "./show-mode/console-a.js";
-import { confirmedDevicesNote, counted, textsOf, type GateReason } from "./show-mode/gate-reason.js";
+import { beyondTold, confirmedDevicesNote, counted, textsOf, toldOf, type GateReason } from "./show-mode/gate-reason.js";
 import { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mode/sync-gate.js";
 
 export { lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, type BridgeRoutingView } from "./show-mode/bridge-record.js";
@@ -188,11 +188,15 @@ export interface ShowModeClearance {
   readonly confirmed: boolean;
 }
 
+/** What a change asked about beforehand was told to do, in a body (`confirmedAsks`: a dry run's `asks.told`, a 403's `told`). */
+export const CONFIRMED_ASKS = z.array(z.object({ ask: z.string(), devices: z.number().int().min(0).optional() })).optional();
+
 /**
  * How a change is made, in the body of the routes that take it beside the change itself: `dryRun`, only looked
- * at (a boolean, or it is refused: "true" read as false would save what the client asked to look at).
+ * at (a boolean, or it is refused: "true" read as false would save what the client asked to look at), and what
+ * the operator's yes was given for.
  */
-export const HOW_SHAPE = { dryRun: z.boolean().optional() };
+export const HOW_SHAPE = { dryRun: z.boolean().optional(), confirmedDevices: z.number().int().min(0).optional(), confirmedAsks: CONFIRMED_ASKS };
 
 /** A change as a confirmable path makes it: a patch over the config in force. */
 export interface ConfigPatchChange {
@@ -209,6 +213,15 @@ interface ClearedChange extends ConfigPatchChange {
   readonly refuse: RefuseChange;
   /** How many devices the operator was told it cuts off (moreThanConfirmed). */
   readonly confirmedDevices: number | undefined;
+  /** What the operator was told it does (beyondTold). */
+  readonly confirmedAsks: readonly ToldAsk[] | undefined;
+}
+
+/** What the operator's yes was given for, as sent with `confirm: true`: each compared with what the change does by then; undefined: not said. */
+export interface Confirmation {
+  readonly confirm?: boolean | undefined;
+  readonly confirmedDevices?: number | undefined;
+  readonly confirmedAsks?: readonly ToldAsk[] | undefined;
 }
 
 // One registry per instance of this module: the plugin, the bridge and the sync paths must load the
@@ -271,21 +284,30 @@ function devicesCutOff({ previous, next }: ConfigChange, sources: ConfigGateSour
   return cut.reduce((devices, kind) => devices + connected[kind], 0);
 }
 
+/** `refusal`, made for `reasons`, with what a yes to it is sent back with. */
+function telling(refusal: WingConfirmRequiredError, reasons: readonly GateReason[]): WingConfirmRequiredError {
+  refusal.told = toldOf(reasons);
+  return refusal;
+}
+
 /**
- * The refusal of a confirmed change that cuts off more devices than the operator was told
- * (`confirmedDevices`): asked again, with what it does now. Null: no more than told, or not said how many.
+ * The refusal of a confirmed change that does more than the operator was told: it cuts off more devices
+ * (`confirmedDevices`), or does something they were not told, or to more devices (`confirmedAsks`: another
+ * client changed what it is laid over, devices connected). Asked again, with what it does now. Null: no more
+ * than told, or not said what was.
  */
-function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { confirmedDevices, refuse }: { confirmedDevices?: number | undefined; refuse: RefuseChange }): WingConfirmRequiredError | null {
-  if (confirmedDevices === undefined) {
+function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { confirmedDevices, confirmedAsks, refuse }: Confirmation & { refuse: RefuseChange }): WingConfirmRequiredError | null {
+  if (confirmedDevices === undefined && confirmedAsks === undefined) {
     return null;
   }
   const devices = devicesCutOff(change, sources);
-  if (devices === undefined || devices <= confirmedDevices) {
-    return null;
+  if (devices !== undefined && confirmedDevices !== undefined && devices > confirmedDevices) {
+    const reasons = reasonsOf(change, sources);
+    const more = devices - confirmedDevices;
+    return telling(refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices), reasons);
   }
-  const reasons = reasonsOf(change, sources);
-  const more = devices - confirmedDevices;
-  return refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices);
+  const reasons = confirmedAsks === undefined ? [] : reasonsOf(change, sources);
+  return confirmedAsks !== undefined && beyondTold(reasons, confirmedAsks) ? telling(new WingConfigChangedMeanwhileError(textsOf(reasons), devices), reasons) : null;
 }
 
 /**
@@ -361,26 +383,34 @@ export class WingConfigPatchConfirmRequiredError extends WingConfirmRequiredErro
 export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources): ChangeAsks {
   const gated = changeOf(change);
   const devices = devicesCutOff(gated, sources);
-  return { showMode: showModeApplies(gated), reasons: textsOf(reasonsOf(gated, sources)), ...(devices === undefined ? {} : { devices }) };
+  const reasons = reasonsOf(gated, sources);
+  const moving = reasons.find((reason) => reason.kind === "moving")?.to;
+  return {
+    showMode: showModeApplies(gated),
+    reasons: textsOf(reasons),
+    ...(devices === undefined ? {} : { devices }),
+    ...(moving === undefined ? {} : { moving }),
+    told: toldOf(reasons),
+  };
 }
 
 /**
  * The confirmable paths' gate on `patch` laid over `previous`, the config in force: evaluates every
  * gate, in order, and throws `refuse(reasons)` when show mode applies, something was found and
- * `confirm` is not exactly true, or when more devices are cut off than `confirmedDevices`. Otherwise returns the clearance to hand to ctx.updateConfig() with
+ * `confirm` is not exactly true, or when it does more than was confirmed (moreThanConfirmed). Otherwise returns the clearance to hand to ctx.updateConfig() with
  * that patch.
  */
 export function clearConfigChange(
   change: ConfigPatchChange,
   sources: ConfigGateSources,
-  opts: { readonly confirm: boolean | undefined; readonly confirmedDevices?: number | undefined; readonly refuse: RefuseChange },
+  opts: Confirmation & { readonly refuse: RefuseChange },
 ): ShowModeClearance {
   const confirmed = opts.confirm === true;
   const gated = changeOf(change);
   if (showModeApplies(gated) && !confirmed) {
     const reasons = reasonsOf(gated, sources);
     if (reasons.length > 0) {
-      throw opts.refuse(textsOf(reasons), reasons, devicesCutOff(gated, sources));
+      throw telling(opts.refuse(textsOf(reasons), reasons, devicesCutOff(gated, sources)), reasons);
     }
   }
   const more = showModeApplies(gated) && confirmed ? moreThanConfirmed(gated, sources, opts) : null;
@@ -389,7 +419,7 @@ export function clearConfigChange(
   }
   // The one place a clearance is made.
   const clearance = Object.freeze({ confirmed }) as unknown as ShowModeClearance;
-  issued.set(clearance, Object.freeze({ previous: structuredClone(change.previous), patch: structuredClone(change.patch), confirmed, refuse: opts.refuse, confirmedDevices: opts.confirmedDevices }));
+  issued.set(clearance, Object.freeze({ previous: structuredClone(change.previous), patch: structuredClone(change.patch), confirmed, refuse: opts.refuse, confirmedDevices: opts.confirmedDevices, confirmedAsks: opts.confirmedAsks && structuredClone(opts.confirmedAsks) }));
   return clearance;
 }
 
@@ -399,7 +429,7 @@ export function clearConfigChange(
  * - With a clearance (spent here, whatever comes of it), `cleared.patch` is the patch the plugin laid
  *   over `change.previous`. Issued for that patch over that config (both compared by value): nothing
  *   left to check but who is connected now (ConfigGate.liveReasons): a tablet that connected since is not
- *   cut off without a question, nor, when the operator confirmed for a number of devices, more of them than that. Otherwise a save landed in between (show mode turned on, sync or the routing
+ *   cut off without a question, nor, when the operator confirmed for a number of devices or for what they were told it does, more than that. Otherwise a save landed in between (show mode turned on, sync or the routing
  *   changed under it), or the clearance came with another patch. After `confirm: true`, a change that
  *   is the same for every gate (what they read, ConfigGate.inputs, the same before and after it as
  *   for the change confirmed: only an unrelated setting landed) passes, evaluating nothing. Otherwise,
@@ -432,7 +462,7 @@ export function assertConfigChangeAllowed(
     }
     const live = CONFIG_GATES.flatMap((gate) => gate.liveReasons?.(change, sources) ?? []);
     if (live.length > 0) {
-      throw issuedFor.refuse(textsOf(live), live, devicesCutOff(change, sources));
+      throw telling(issuedFor.refuse(textsOf(live), live, devicesCutOff(change, sources)), live);
     }
     return false;
   }
@@ -448,7 +478,8 @@ export function assertConfigChangeAllowed(
     if (reasons.length === 0) {
       return issuedFor.confirmed;
     }
-    throw issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons), devicesCutOff(change, sources)) : issuedFor.refuse(textsOf(reasons), reasons, devicesCutOff(change, sources));
+    const devices = devicesCutOff(change, sources);
+    throw telling(issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons), devices) : issuedFor.refuse(textsOf(reasons), reasons, devices), reasons);
   }
   for (const gate of CONFIG_GATES) {
     const reasons = gate.reasons(change, sources);

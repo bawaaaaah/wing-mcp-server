@@ -348,7 +348,7 @@ one reading of the error for both), the body being
 | --- | --- | --- |
 | 400 | The request cannot be read as what the route takes: not JSON, a body or path parameter of the wrong shape (a config that is not an object, a setting PATCH does not edit), a required field missing. | |
 | 401 | No valid token or session. | |
-| 403 | Show mode asks the operator first: send the same request again with `"confirm": true` once agreed. On a route that has no `confirm` (the whole-config PUT, a real `POST .../sync/now` aside), show mode's refusal, without `reasons`. | `reasons: string[]` (confirmable only); `devices`, how many connected devices the change cuts off, for `confirmedDevices` (when it stops or restarts what they are connected to) |
+| 403 | Show mode asks the operator first: send the same request again with `"confirm": true` once agreed. On a route that has no `confirm` (the whole-config PUT, a real `POST .../sync/now` aside), show mode's refusal, without `reasons`. | `reasons: string[]` (confirmable only); `devices`, how many connected devices the change cuts off, for `confirmedDevices` (when it stops or restarts what they are connected to); `told`, the reasons for the server to recognise, for `confirmedAsks` (the bridge and sync routes) |
 | 404 | The thing named does not exist (a plugin, a preset, a device profile, a passkey). | |
 | 409 | A conflict: a setting changed since it was read (`PATCH .../config`). | `code: "config_conflict"`, `conflicts` |
 | 413 | Too large: a body over the limit, a config that would grow past what a save takes. | |

@@ -12,6 +12,7 @@ import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js
 import {
   assertConfigChangeAllowed,
   bridgeRightsChangesNeedingConfirm,
+  changeAsks,
   clearConfigChange,
   CONFIG_GATES,
   lastActiveRoutingFor,
@@ -253,6 +254,74 @@ describe("show mode's rights gate: what each device may write, before and after"
       expect(err).to.be.instanceOf(WingConfigChangedMeanwhileError);
       const gate = CONFIG_GATES.find(({ id }) => id === "bridge-rights");
       expect(gate?.inputs(marked)).to.not.deep.equal(gate?.inputs(previous));
+    });
+
+    describe("confirmed for what a dry run said it does (confirmedAsks)", () => {
+      const LIMIT = { bridgeProfiles: [profile({ match: { model: "SM-X700" }, ...BUS3 })] };
+      type Now = { previous: WingConfig; patch: Partial<WingConfig>; connected?: ClientIdentity[]; moved?: string[]; tablets?: number };
+      const at = ({ connected = [], moved = [], tablets = 0 }: Omit<Now, "previous" | "patch">) =>
+        sources({ identities: () => connected, movedClients: () => moved, connected: () => ({ osc: 0, native: tablets }) });
+      /** What the server answers a yes to what `before` was said to do, given to what `now` does. */
+      const again = (before: Now, now: Partial<Now>): WingConfirmRequiredError | undefined => {
+        const { told } = changeAsks(before, at(before));
+        const then = { ...before, ...now };
+        return thrownBy(() => clearConfigChange(then, at(then), { confirm: true, confirmedAsks: told, refuse })) as WingConfirmRequiredError | undefined;
+      };
+
+      it("a second tablet it restricts connecting meanwhile is asked about; the same ones, or one gone, are not", () => {
+        const before = { previous: config(), patch: LIMIT, connected: [tablet(21)] };
+        expect(again(before, {})).to.equal(null);
+        expect(again(before, { connected: [] })).to.equal(null);
+        const more = again(before, { connected: [tablet(21), tablet(22)] });
+        expect(more).to.be.instanceOf(WingConfigChangedMeanwhileError);
+        expect(more?.reasons).to.deep.equal(['profile "P" will apply to 2 connected apps: they will only be able to change the strips it lists']);
+        // Its own `told` is what the next yes covers.
+        const connected = [tablet(21), tablet(22)];
+        expect(thrownBy(() => clearConfigChange(before, at({ connected }), { confirm: true, confirmedAsks: more?.told, refuse }))).to.equal(null);
+      });
+
+      it("a tablet connecting while it waits for its turn in the queue is asked about too", () => {
+        const previous = config();
+        const { told } = changeAsks({ previous, patch: LIMIT }, at({ connected: [tablet(21)] }));
+        const clearance = clearConfigChange({ previous, patch: LIMIT }, at({ connected: [tablet(21)] }), { confirm: true, confirmedAsks: told, refuse });
+        const change = { previous, next: { ...previous, ...LIMIT } };
+        expect(thrownBy(() => assertConfigChangeAllowed(change, at({ connected: [tablet(21), tablet(22)] }), { clearance, patch: LIMIT }))).to.be.instanceOf(WingConfigChangedMeanwhileError);
+      });
+
+      it("the same words for another loss: another client's edit of the profile meanwhile is asked about", () => {
+        const drums = (over: Record<string, unknown>) => ({ bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, mode: "allow", ...over })] });
+        const before = { previous: config(drums({ allow: { bus: [3, 4] } })), patch: drums({ allow: { bus: [3] } }) };
+        const wider = { previous: config(drums({ allow: { bus: [3, 4], ch: [1, 2] } })) };
+        const [words, now] = [changeAsks(before, at({})), changeAsks({ ...before, ...wider }, at({}))];
+        expect(now.reasons).to.deep.equal(words.reasons);
+        expect(again(before, wider)).to.be.instanceOf(WingConfigChangedMeanwhileError);
+        // Undone meanwhile by the other client: nothing left to ask.
+        expect(again(before, { previous: config(drums({ allow: { bus: [3] } })) })).to.equal(null);
+      });
+
+      it("a device that moves with it since is asked about, one more connection from one that did too, one fewer not", () => {
+        const on = (console: "A" | "B") => ({ bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, console })] });
+        const [one, two] = ["10.0.0.21: A -> B", "10.0.0.22: A -> B"];
+        const before = { previous: config({ sync: SYNC_B, ...on("A") }), patch: on("B"), moved: [one, two] };
+        expect(changeAsks(before, at(before)).moving).to.deep.equal({ A: 0, B: 2 });
+        expect(again(before, {})).to.equal(null);
+        expect(again(before, { moved: [two] })).to.equal(null);
+        expect(again(before, { moved: [one, two, one] })?.reasons).to.include("connected now and moving: 10.0.0.21: A -> B, 10.0.0.22: A -> B");
+        expect(again(before, { moved: [one, two, "10.0.0.23: A -> B"] })).to.be.instanceOf(WingConfigChangedMeanwhileError);
+        expect(changeAsks({ ...before, patch: on("A") }, at({})), "nothing moves").to.not.have.property("moving");
+      });
+
+      it("tablets on the native apps turned off: more than told is asked, fewer is not", () => {
+        const before = { previous: config({ bridgeNative: true }), patch: { bridgeNative: false }, tablets: 2 };
+        expect(again(before, { tablets: 1 })).to.equal(null);
+        expect(again(before, { tablets: 3 })?.reasons).to.deep.equal(["native apps will no longer be served: 3 connected tablets will be disconnected"]);
+      });
+
+      it("with show mode off by then, or nothing said of what was told, the yes stands", () => {
+        const before = { previous: config(), patch: LIMIT, connected: [tablet(21)] };
+        expect(again(before, { previous: config({ showMode: false }), connected: [tablet(21), tablet(22)] })).to.equal(null);
+        expect(thrownBy(() => clearConfigChange(before, at({ connected: [tablet(21), tablet(22)] }), { confirm: true, refuse }))).to.equal(null);
+      });
     });
 
     describe("confirmed for a number of devices (confirmedDevices)", () => {

@@ -111,6 +111,7 @@ export function sendRouteError(res: Response, err: unknown, otherStatus: 500 | 5
     error: answer.message,
     ...(answer.reasons === undefined ? {} : { reasons: answer.reasons }),
     ...(answer.devices === undefined ? {} : { devices: answer.devices }),
+    ...(answer.told === undefined ? {} : { told: answer.told }),
     ...(answer.code === undefined ? {} : { code: answer.code }),
     ...(answer.host === undefined ? {} : { host: answer.host }),
     ...(answer.errors === undefined ? {} : { errors: answer.errors }),

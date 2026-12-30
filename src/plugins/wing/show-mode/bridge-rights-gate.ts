@@ -1,7 +1,9 @@
 // Show mode's bridge rights gate: what a change would make read-only for bridged apps, live, and its
 // refusal on the whole-config route.
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { ToldAsk } from "#shared/change-asks.js";
 import { matchProfile, normalizeMac, type ClientIdentity } from "../wing-bridge-identity.js";
 import { countSafes, mergedSafes, rightsLost, stripsRemoved, writableUnder, type DeviceRights, type GlobalSafes } from "../wing-bridge-safes.js";
 import { emptyBridgeSafes, type WingConfig } from "../wing-config.js";
@@ -150,11 +152,14 @@ export function bridgeRightsChangesNeedingConfirm(
       }
     }
     if (lost.length > global.length) {
-      byProfile.push({ kind: "rights", text: profileLossText(change) });
+      byProfile.push({ kind: "rights", text: profileLossText(change), told: [toldOfProfile(change, lost)] });
     }
   }
   const lossTexts = globalLossTexts(was, now);
-  return [...lostRights, ...GLOBAL_LOSSES.filter((loss) => byGlobal.has(loss)).map((loss): GateReason => ({ kind: "rights", text: lossTexts[loss] + connectedNote(byGlobal.get(loss) ?? 0) })), ...byProfile];
+  return [...lostRights, ...GLOBAL_LOSSES.filter((loss) => byGlobal.has(loss)).map((loss): GateReason => {
+    const devices = byGlobal.get(loss) ?? 0;
+    return { kind: "rights", text: lossTexts[loss] + connectedNote(devices), told: [{ ask: `${lossTexts[loss]} ${digest([globalWas, globalNow])}`, devices }] };
+  }), ...byProfile];
 }
 
 /** What of the global safes takes rights away. */
@@ -193,6 +198,15 @@ function globalLossTexts(was: BridgeRights, now: BridgeRights): Record<GlobalLos
       : `no strip will be marked any more, and only marked strips are writable: everything will become read-only for ${apps}`,
     lock: `scene recall and console config will be locked for ${apps} while any strip is safe`,
   };
+}
+
+/** `value` in a few characters: the words of a loss do not say all of it, and a yes is to this one. */
+const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+
+/** What a yes to profileLossText() covers: these devices losing `lost`, however many of them are connected. */
+function toldOfProfile({ was, now, everyone, absent, connected, maybe }: RightsChange, lost: readonly string[]): ToldAsk {
+  const known = absent || connected > 0;
+  return { ask: `rights ${JSON.stringify([was?.id ?? null, now?.id ?? null, everyone, absent, known])} ${digest(lost)}`, devices: known ? connected : maybe };
 }
 
 const connectedNote = (connected: number): string => (connected > 0 ? ` (${counted(connected, "app")} now)` : "");

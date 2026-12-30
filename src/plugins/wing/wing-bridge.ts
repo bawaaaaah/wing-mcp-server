@@ -42,6 +42,7 @@ export {
   setBridgeProfiles,
   setBridgeSafes,
   WingBridgeConfirmRequiredError,
+  type BridgeChangeHow,
   type BridgeConfigureInput,
   type BridgeProfilesMode,
   type BridgeSafesChange,
@@ -588,16 +589,16 @@ export class WingBridge {
       notListening: () => LISTENER_KINDS.filter((kind) => this.listeners.errors[kind] !== null),
       identities: () => this.connectedClients().map((client) => this.knownIdentity(client)),
       movedClients: (before, after) => {
-        const moved = new Set<string>();
+        const moved: string[] = [];
         for (const client of this.connectedClients()) {
           const identity = this.knownIdentity(client);
           const from = consoleUnder(before, identity);
           const to = consoleUnder(after, identity);
           if (from !== to) {
-            moved.add(`${client.address}${identity.model ? ` (${identity.model})` : ""}: ${from} -> ${to}`);
+            moved.push(`${client.address}${identity.model ? ` (${identity.model})` : ""}: ${from} -> ${to}`);
           }
         }
-        return [...moved];
+        return moved;
       },
     };
   }

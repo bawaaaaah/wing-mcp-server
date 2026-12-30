@@ -474,19 +474,17 @@ describe("WING REST routes", () => {
         const before = currentConfig();
         const profile = await post("/bridge/profiles", { ...mon, console: "B", confirm: true, dryRun: true });
         expect(profile.status).to.equal(200);
-        expect(profile.body.asks).to.deep.equal({ showMode, reasons: ['profile "Monitors" console A -> B'] });
+        expect(profile.body.asks).to.deep.equal({ showMode, reasons: ['profile "Monitors" console A -> B'], told: [{ ask: 'profile "Monitors" console A -> B' }] });
         const bridge = await post("/bridge", { defaultConsole: "A", dryRun: true });
-        expect(bridge.body.asks).to.deep.equal({ showMode, reasons: ["default console B -> A"] });
+        expect(bridge.body.asks).to.deep.equal({ showMode, reasons: ["default console B -> A"], told: [{ ask: "default console B -> A" }] });
         const moved = await put({ ...SYNC, peerHost: "10.0.0.3", confirm: true, dryRun: true });
         expect(moved.status).to.equal(200);
-        expect(moved.body).to.deep.equal({
-          config: SYNC,
-          asks: { showMode, reasons: ["peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"] },
-        });
-        expect((await put({ ...SYNC, peerHost: "10.0.0.2", dryRun: true })).body.asks).to.deep.equal({ showMode, reasons: [] });
+        const reasons = ["peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
+        expect(moved.body).to.deep.equal({ config: SYNC, asks: { showMode, reasons, told: reasons.map((ask) => ({ ask })) } });
+        expect((await put({ ...SYNC, peerHost: "10.0.0.2", dryRun: true })).body.asks).to.deep.equal({ showMode, reasons: [], told: [] });
         // The OFF too is only looked at.
         for (const off of [{ enabled: false }, { ...SYNC, enabled: false }]) {
-          expect((await put({ ...off, dryRun: true })).body).to.deep.equal({ config: SYNC, asks: { showMode, reasons: [] } });
+          expect((await put({ ...off, dryRun: true })).body).to.deep.equal({ config: SYNC, asks: { showMode, reasons: [], told: [] } });
         }
         expect(currentConfig(), "never saved").to.equal(before);
       });
@@ -519,6 +517,38 @@ describe("WING REST routes", () => {
         expect((await res.json()) as object).to.have.property("asks");
       }
       expect(currentConfig(), "never saved").to.equal(before);
+    });
+
+    // Review: the yes to a dry run's question confirmed whatever the change did by the time it was sent.
+    it("the yes to what a dry run said (asks.told, as confirmedAsks) covers no more than that", async () => {
+      patchConfig({ showMode: true, bridgeEnabled: true, bridgeDefaultConsole: "A", sync: { ...SYNC, enabled: false }, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });
+      type Asks = { told: unknown[] };
+      const change = { ...mon, console: "B" };
+      const { told } = (await post("/bridge/profiles", { ...change, dryRun: true })).body.asks as Asks;
+      // Another client edits it meanwhile: the save would now also undo that.
+      patchConfig({ bridgeProfiles: [BridgeProfileSchema.parse({ ...mon, match: { ip: "10.0.0.8" } })] });
+      const before = currentConfig();
+      const refused = await post("/bridge/profiles", { ...change, confirm: true, confirmedAsks: told });
+      expect(refused.status).to.equal(403);
+      expect(refused.body.reasons).to.deep.equal(['profile "Monitors" console A -> B', 'profile "Monitors" now matches other devices (console B)']);
+      expect(refused.body.error).to.include("changed after it was confirmed");
+      expect(currentConfig()).to.equal(before);
+      expect((await post("/bridge/profiles", { ...change, confirm: true, confirmedAsks: refused.body.told })).status, "told of it").to.equal(200);
+      expect((await post("/bridge/profiles", { ...change, confirmedAsks: "all" })).status).to.equal(400);
+      expect((await post("/bridge/profiles", { ...change, confirmedDevices: -1 })).status).to.equal(400);
+
+      // The sync settings alike: devices routed to console B since.
+      patchConfig({ bridgeDefaultConsole: "A", bridgeProfiles: [], sync: SYNC });
+      const move = { ...SYNC, peerHost: "10.0.0.3" };
+      const probe = (await put({ ...move, dryRun: true })).body.asks as Asks;
+      patchConfig({ bridgeDefaultConsole: "B" });
+      const again = await put({ ...move, confirm: true, confirmedAsks: probe.told });
+      expect(again.status).to.equal(403);
+      expect(again.body.reasons).to.include("console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it");
+      expect((currentConfig() as { sync: { peerHost: string } }).sync.peerHost).to.equal("10.0.0.2");
+      const saved = await put({ ...move, confirm: true, confirmedAsks: again.body.told });
+      expect(saved.status).to.equal(200);
+      expect(saved.body.config, "what the yes was for is no setting").to.deep.equal(move);
     });
 
     it("refuses what a save would, before any question", async () => {

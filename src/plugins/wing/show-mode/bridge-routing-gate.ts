@@ -1,6 +1,7 @@
 // Show mode's bridge routing gate: what a change would do, live, to the devices on the bridge (moved to
 // another console, cut off, or no longer finding it), and its refusal on the whole-config route.
 
+import type { ToldAsk } from "#shared/change-asks.js";
 import { normalizeMac, type ClientIdentity } from "../wing-bridge-identity.js";
 import { consoleAddress } from "../wing-console-address.js";
 import type { BridgeConsole, BridgeProfile, WingConfig } from "../wing-config.js";
@@ -240,6 +241,27 @@ export interface ConnectedDevices {
   readonly native: number;
 }
 
+/** Those of a listener turned off under them, whether it is alone or the whole bridge is. */
+const toldPerPart = ({ osc, native }: ConnectedDevices): ToldAsk[] => [
+  ...(osc > 0 ? [{ ask: "osc off", devices: osc }] : []),
+  ...(native > 0 ? [{ ask: "native off", devices: native }] : []),
+];
+
+/** The connected devices that move, each as movedClients() names it, and the console it goes to. */
+function movingReason(moved: readonly string[]): GateReason {
+  const each = new Map<string, number>();
+  for (const device of moved) {
+    each.set(device, (each.get(device) ?? 0) + 1);
+  }
+  const toB = moved.filter((device) => device.endsWith("-> B")).length;
+  return {
+    kind: "moving",
+    to: { A: moved.length - toB, B: toB },
+    told: [...each].map(([device, devices]) => ({ ask: `moving: ${device}`, devices })),
+    text: `connected now and moving: ${[...each.keys()].join(", ")}`,
+  };
+}
+
 /**
  * What a change turns off of the bridge while devices are connected to it: they are cut off. The whole
  * bridge is one part, said once. Discovery cuts nobody off, but the tablets connected through what it announces do not find it
@@ -252,7 +274,7 @@ export function turnedOffUnderDevices(previous: WingConfig, next: WingConfig, co
   if (!next.bridgeEnabled) {
     const now = connected();
     const devices = [...(now.osc > 0 ? [counted(now.osc, "OSC app")] : []), ...(now.native > 0 ? [counted(now.native, "tablet")] : [])];
-    return devices.length > 0 ? [{ kind: "part-off", part: "bridge", devices: now.osc + now.native, text: `the bridge will be turned off: ${devices.join(" and ")} will be disconnected` }] : [];
+    return devices.length > 0 ? [{ kind: "part-off", part: "bridge", devices: now.osc + now.native, told: toldPerPart(now), text: `the bridge will be turned off: ${devices.join(" and ")} will be disconnected` }] : [];
   }
   // The setting itself: stopped by console A's host being cleared, it is that move that is asked about.
   const off = (kind: BridgeListener): boolean => {
@@ -266,15 +288,16 @@ export function turnedOffUnderDevices(previous: WingConfig, next: WingConfig, co
   const { osc, native } = connected();
   const reasons: GateReason[] = [];
   if (parts.includes("osc") && osc > 0) {
-    reasons.push({ kind: "part-off", part: "osc", devices: osc, tab: "config", text: `the OSC bridge will be turned off: ${counted(osc, "OSC app")} will be disconnected` });
+    reasons.push({ kind: "part-off", part: "osc", devices: osc, tab: "config", told: toldPerPart({ osc, native: 0 }), text: `the OSC bridge will be turned off: ${counted(osc, "OSC app")} will be disconnected` });
   }
   if (parts.includes("native") && native > 0) {
-    reasons.push({ kind: "part-off", part: "native", devices: native, text: `native apps will no longer be served: ${counted(native, "tablet")} will be disconnected` });
+    reasons.push({ kind: "part-off", part: "native", devices: native, told: toldPerPart({ osc: 0, native }), text: `native apps will no longer be served: ${counted(native, "tablet")} will be disconnected` });
   } else if (parts.includes("discovery") && native > 0) {
     reasons.push({
       kind: "part-off",
       part: "discovery",
       devices: native,
+      told: [{ ask: "discovery off", devices: native }],
       text: `the bridge will no longer appear in the apps' list: ${counted(native, "tablet")} will not find it there again after a disconnection`,
     });
   }
@@ -288,7 +311,7 @@ export interface BridgeRoutingGateOptions {
    * run in this process.
    */
   lastActive?: BridgeRoutingView | null;
-  /** The connected clients whose console differs between two routings ("10.0.0.21 (SM-X700): A -> B"). */
+  /** The connected clients whose console differs between two routings, one entry a connection ("10.0.0.21 (SM-X700): A -> B"). */
   movedClients?: (before: BridgeRoutingView, after: BridgeRoutingView) => string[];
   /** How many devices are connected now. Absent: none. */
   connected?: () => ConnectedDevices;
@@ -579,7 +602,7 @@ export function bridgeRoutingChangesNeedingConfirm(
     return lost;
   }
   const moved = opts.movedClients?.(change.before, change.after) ?? [];
-  return [...lost, ...backOnReasons(change, reasons, rerouted.length > 0), ...reasons, ...(moved.length > 0 ? [other(`connected now and moving: ${moved.join(", ")}`)] : [])];
+  return [...lost, ...backOnReasons(change, reasons, rerouted.length > 0), ...reasons, ...(moved.length > 0 ? [movingReason(moved)] : [])];
 }
 
 /**
