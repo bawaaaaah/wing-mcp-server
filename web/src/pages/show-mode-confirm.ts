@@ -94,10 +94,16 @@ export function confirmation(confirmed: boolean, devices?: number, told?: readon
   return confirmed ? { confirm: true, ...(devices === undefined ? {} : { confirmedDevices: devices }), ...(told === undefined ? {} : { confirmedAsks: told }) } : {};
 }
 
-/** Who the change cuts off, as the question says it; null when the server did not say. */
-export function devicesCutOffText(devices: number | undefined): string | null {
+/**
+ * Who the change cuts off, as the question says it beside its `reasons`; null when the server did not say. None while a
+ * reason says who a move cuts off ("connected devices are cut off"): why none is, where it read as the contrary.
+ */
+export function devicesCutOffText(devices: number | undefined, reasons: readonly string[] = []): string | null {
   if (devices === undefined) {
     return null;
+  }
+  if (devices === 0 && reasons.some((reason) => /\bcut off\b/.test(reason))) {
+    return "No device is connected there right now, so none is cut off.";
   }
   return devices === 0 ? "No connected device is cut off right now." : `${plural(devices, "connected device")} will be cut off.`;
 }
@@ -109,6 +115,14 @@ const NOT_DONE_YET: readonly (readonly [RegExp, string])[] = [
   [/^(profile ".*") now matches(?= other devices )/, "$1 will match"],
   [/^(profile ".*") removed(?=: its devices go)/, "$1 will be removed"],
 ];
+
+/**
+ * An arrow kept with what it goes from and to ("A → B", an address changed): a line ended on "→", or began with it.
+ * Two long addresses may part after it: neither would fit a phone's line with the other.
+ */
+export function keepArrows(text: string): string {
+  return text.replace(/(\S+) → (?=(\S+))/g, (_, from: string, to: string) => `${from}\u00a0→${from.length + to.length > 26 ? " " : "\u00a0"}`);
+}
 
 /** Who a console about to move cuts off, for a reason that does not say it ("" for any other one). */
 function consequenceOfMove(text: string): string {
@@ -128,7 +142,8 @@ function consequenceOfMove(text: string): string {
  * server naming it in the past ("console A moved (…)"). Left as it is where it is past: a listener or the
  * bridge turned back on after its console or its port changed. A console moving cuts off the apps on it, and console
  * A moving while tablets only find the bridge through it all of them, on console B too: said, the reason
- * not saying it.
+ * not saying it. The sync's "peer" is Console B, as everywhere on the page, and its address said once: not again
+ * beside the bridge's own reason for the same move.
  */
 export function showModeReasonsShown(reasons: readonly string[]): string[] {
   const turnedOn = reasons.some((reason) => reason.startsWith("bridge turned on"));
@@ -140,10 +155,13 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
       }
       text += consequenceOfMove(text);
     }
-    text = humaniseSyncText(text).replace(/\bconsole ([AB])\b/g, "Console $1");
-    return text.charAt(0).toUpperCase() + text.slice(1);
+    text = humaniseSyncText(text)
+      .replace(/^peer (?=(?:will change|changed) \()/i, "Console B ")
+      .replace(/\bconsole ([AB])\b/g, "Console $1");
+    return keepArrows(text.charAt(0).toUpperCase() + text.slice(1));
   });
-  return [...new Set(shown.filter((text) => text !== ""))];
+  const moveSaid = shown.some((text) => /^Console B (?:will move|moved) \(/.test(text));
+  return [...new Set(shown.filter((text) => text !== "" && !(moveSaid && /^Console B (?:will change|changed) \(/.test(text))))];
 }
 
 /**
@@ -184,7 +202,7 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
       : "Show mode is on. This change needs your confirmation.";
   const moved = refusal.moving ? refusal.moving.A + refusal.moving.B : apps;
   // A reason that counts the devices disconnected says it already.
-  const cutOff = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) ? null : devicesCutOffText(refusal.devices);
+  const cutOff = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) ? null : devicesCutOffText(refusal.devices, reasons);
   const counts = [...(cutOff === null ? [] : [cutOff]), ...(moved !== undefined && (moved > 0 || apps !== undefined) ? [movedText(moved)] : [])];
   return { title: `Show mode asks for a ${refusal.afterConfirm ? "new " : ""}confirmation`, intro, reasons, notes: note === undefined ? counts : [note] };
 }

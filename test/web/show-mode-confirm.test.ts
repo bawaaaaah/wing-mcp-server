@@ -3,7 +3,11 @@ import { expect } from "chai";
 import { ApiError, errorReasons } from "../../web/src/api/api-error.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import { CONFIG_GATES, lastActiveRoutingFor, parseRoutingView } from "../../src/plugins/wing/wing-show-mode.js";
-import { confirmation, sendWithShowModeConfirm, showModeQuestion, showModeReasonsOf, showModeReasonsShown, showModeToldOf, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
+import { confirmation, sendWithShowModeConfirm, showModeQuestion, showModeReasonsOf, showModeReasonsShown as shownAsRendered, showModeToldOf, type ShowModeRefusal } from "../../web/src/pages/show-mode-confirm.js";
+
+/** An arrow's non-breaking spaces read as plain ones ("the arrows stay with…" checks them). */
+const plain = (text: string): string => text.replaceAll("\u00a0", " ");
+const showModeReasonsShown = (reasons: readonly string[]): string[] => shownAsRendered(reasons).map(plain);
 
 describe("show mode's question (Bridge and Sync tabs): a change refused with 403", () => {
   /** Show mode's refusal, as the fake server throws it. */
@@ -218,7 +222,7 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 3 } }), "first", { apps: 1 })).to.deep.equal({
       title: "Show mode asks for a new confirmation",
       intro: "Show mode is on, and this change does more than when you confirmed it. What it does now:",
-      reasons: ["Default Console A → B"],
+      reasons: ["Default Console A\u00a0→\u00a0B"],
       notes: ["3 connected apps affected; they reconnect and then see the other console."],
     });
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first", { apps: 1 }).notes).to.deep.equal(["No connected app changes console."]);
@@ -230,6 +234,9 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     expect(showModeQuestion(refusal({ devices: 2, afterConfirm: false }), "first")).to.deep.include({ title: "Show mode asks for a confirmation", intro: "first", notes: ["2 connected devices will be cut off."] });
     const off = "native apps will no longer be served: 2 connected tablets will be disconnected";
     expect(showModeQuestion(refusal({ devices: 2, reasons: [off] }), "first").notes).to.deep.equal([]);
+    // UI review: "connected devices are cut off", then "No connected device is cut off right now."
+    expect(showModeQuestion(refusal({ devices: 0, reasons: ["console A moved (10.0.0.1 -> 10.0.0.5) while devices are routed to it"] }), "first").notes).to.deep.equal(["No device is connected there right now, so none is cut off."]);
+    expect(showModeQuestion(refusal({ devices: 0, reasons: ["console A host changed"] }), "first").notes).to.deep.equal(["No connected device is cut off right now."]);
     expect(showModeQuestion(refusal({ devices: 0 }), "first", { note: "The bridge is off." }).notes).to.deep.equal(["The bridge is off."]);
     expect(showModeQuestion(refusal({ reasons: [] }), "first").intro).to.equal("Show mode is on, and this change does more than when you confirmed it: it needs a new confirmation.");
   });
@@ -261,11 +268,28 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
     ]);
   });
 
+  it("an arrow stays with what it goes from and to; two long addresses part after it only", () => {
+    expect(shownAsRendered(["default console A -> B", "console A host changed (10.0.0.1 -> 10.0.0.5)", "peer changed (192.168.100.10:2223 -> 192.168.100.11:2223)"])).to.deep.equal([
+      "Default Console A\u00a0→\u00a0B",
+      "Console A host will change (10.0.0.1\u00a0→\u00a010.0.0.5)",
+      "Console B will change (192.168.100.10:2223\u00a0→ 192.168.100.11:2223)",
+    ]);
+  });
+
+  // UI review: "Peer will change (…)" under "Console B will move (…)", the same address twice in two names.
+  it("Console B moved: its address once, the bridge's reason (who is cut off) kept", () => {
+    const peer = "peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)";
+    const move = "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it";
+    for (const reasons of [[peer, move], [move, peer]]) {
+      expect(showModeReasonsShown(reasons)).to.deep.equal(["Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected devices are cut off"]);
+    }
+  });
+
   it("as what will happen, not as done", () => {
     const base = config({ bridgeName: "FOH", bridgeDefaultConsole: "B", bridgeProfiles: [profile("lead", "Lead"), profile("odd", "moved (x) changed", "A")] });
     const [, odd] = base.bridgeProfiles;
     expect(asked(base, { host: "10.0.0.5" }, "sync")).to.deep.equal(["Console A host will change"]);
-    expect(asked(base, { sync: { ...base.sync!, peerHost: "10.0.0.3" } }, "sync")).to.deep.equal(["Peer will change (10.0.0.2:2223 → 10.0.0.3:2223)"]);
+    expect(asked(base, { sync: { ...base.sync!, peerHost: "10.0.0.3" } }, "sync")).to.deep.equal(["Console B will change (10.0.0.2:2223 → 10.0.0.3:2223)"]);
     expect(asked(base, { sync: { ...base.sync!, peerHost: "10.0.0.3" } })).to.deep.equal([
       "Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected devices are cut off",
     ]);

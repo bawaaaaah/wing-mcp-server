@@ -171,14 +171,22 @@ async function confirmAndSend(
   return outcome === "saved";
 }
 
-/** The page's question `ask` with what the server says of the change beside it (`reasons`, of `asks`): what `ask` says already left out. */
+/**
+ * The page's question `ask` with what the server says of the change beside it (`reasons`, of `asks`): what `ask` says
+ * already left out. The names of the connected apps it moves, which `ask` counts, are not something else it does.
+ */
 function withServerReasons(ask: ConfirmOptions, asks: ChangeAsks, reasons: readonly string[], showMode: boolean): ConfirmOptions {
-  const shown = showModeReasonsShown(reasons);
+  const named = (reason: string): boolean => reason.startsWith("connected now and moving: ");
+  const names = showModeReasonsShown(reasons.filter(named));
+  const shown = showModeReasonsShown(reasons.filter((reason) => !named(reason)));
   return {
     ...ask,
     message: (
       <>
         {ask.message}
+        {names.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
         {asks.showMode && !showMode && <p>Show mode is on.</p>}
         {shown.length > 0 && (
           <>

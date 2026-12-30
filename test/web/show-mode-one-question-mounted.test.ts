@@ -51,7 +51,8 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
   };
   const dialog = (m: Mounted): string | null => {
     const found = m.doc.body.querySelector("dialog");
-    return found?.open ? (found.textContent ?? "") : null;
+    // An arrow's non-breaking spaces read as plain ones.
+    return found?.open ? (found.textContent ?? "").replaceAll("\u00a0", " ") : null;
   };
   const select = (m: Mounted, label: string): FakeElement => m.container.querySelectorAll("select").filter((e) => e.parentNode?.textContent.startsWith(label)).at(-1) as FakeElement;
 
@@ -218,6 +219,8 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     tablets.n = 2;
     await editDrums(m, () => m.type(select(m, "Console"), "B"));
     expect(dialog(m)).to.include("2 connected apps will reconnect to").and.include("Connected now and moving: 10.0.0.20: A → B, 10.0.0.21: A → B");
+    // UI review: the apps just counted, under "What this change also does:".
+    expect(dialog(m)).to.not.include("also does");
   });
 
   it("moved and pointed at another device: the app it no longer matches is not said to move", async () => {
@@ -525,7 +528,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         form.dispatchEvent(fakeEvent("submit", form));
         await new Promise((resolve) => setTimeout(resolve, 40));
       });
-      expect(dialog(m)).to.include("No connected device is cut off right now.");
+      expect(dialog(m)).to.include("connected OSC apps are cut off").and.include("No device is connected there right now, so none is cut off.");
       connected = 2;
       await m.click(button(m, "Confirm and save"), 50);
       expect(dialog(m)).to.include("2 connected devices will be cut off.").and.include("does more than when you confirmed it").and.not.include("settings this change depends on");

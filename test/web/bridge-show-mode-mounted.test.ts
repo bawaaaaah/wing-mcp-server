@@ -65,7 +65,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       mounted = m;
       await tick(m, label);
       const shown = m.doc.body.textContent;
-      expect(shown).to.include(REASON.replace("console A", "Console A").replace("->", "→"));
+      expect(shown).to.include(REASON.replace("console A", "Console A").replace(" -> ", "\u00a0→\u00a0"));
       expect(shown, "no API text").to.not.include("confirm: true");
       // A port moved, not a device: the question says neither that it changes console nor counts apps.
       expect(shown).to.not.include("to another console:").and.not.include("connected app is affected");

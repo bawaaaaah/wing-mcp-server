@@ -9,6 +9,7 @@ import {
 import { failureOf } from "../api/api-error.js";
 import { plural } from "./bridge-tables.js";
 import { diffKeyLabel, diffValueText, refusalText } from "./sync-diff.js";
+import { keepArrows } from "./show-mode-confirm.js";
 import { differPhrase, friendlyError, humaniseSyncText, NO_STRIP_TO_SYNC, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {
@@ -321,9 +322,9 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
               <summary>
                 <span className="sync-diff__name">
                   {stripLabel(strip.kind, strip.a)}
-                  {strip.b !== strip.a ? ` → ${strip.b}` : ""}
+                  {strip.b !== strip.a ? `\u00a0→\u00a0${strip.b}` : ""}
                 </span>
-                <span className="sync-diff__edge">{strip.edge ? humaniseSyncText(strip.edge) : "—"}</span>
+                <span className="sync-diff__edge">{strip.edge ? keepArrows(humaniseSyncText(strip.edge)) : "—"}</span>
                 <span className={failed ? "sync-diff__count error" : "sync-diff__count"}>
                   {stripOutcome(strip, applied)}
                 </span>

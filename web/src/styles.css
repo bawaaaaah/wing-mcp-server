@@ -309,6 +309,8 @@ textarea:focus-visible {
   overscroll-behavior: contain;
   color: var(--text-muted);
   font-size: 0.9rem;
+  /* A long host name must not scroll the question sideways. */
+  overflow-wrap: anywhere;
 }
 
 .confirm-dialog__message:focus-visible {
