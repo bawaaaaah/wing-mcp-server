@@ -658,7 +658,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
     if (outcome.applied) {
       resetCompare();
       setComparedAt(null);
-      setNotice(outcome.ok ? "Sync applied. Run Compare to check the result." : "Some strips were not written: run Compare.");
+      setNotice(outcome.ok ? "Sync applied. Run Compare to check the result." : "Some strips were not written, or not confirmed: run Compare.");
     } else if (outcome.failed) {
       resetCompare();
       setComparedAt(null);

@@ -5660,8 +5660,15 @@ html {
   white-space: nowrap;
 }
 
+/* A failed strip says more than a count: on a phone it wraps, where one line was cut off. */
 .sync-diff__count.error {
   color: var(--error-text);
+  text-align: right;
+  white-space: normal;
+}
+
+.sync-diff details > p {
+  margin: 0 0 0.6rem;
 }
 
 .sync-diff__table {

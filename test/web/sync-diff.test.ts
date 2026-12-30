@@ -10,7 +10,7 @@ import { loadDashboard } from "./render-dashboard.js";
 describe("the Sync now preview's lines", () => {
   let diffKeyLabel: (key: string) => string;
   let diffValueText: (key: string, value: number | string | null) => string;
-  let refusalText: (target: string | null, status: string, refused?: readonly string[]) => string;
+  let refusalText: (target: string | null, status: string | null, refused?: readonly string[]) => string;
   before(async () => {
     ({ diffKeyLabel, diffValueText, refusalText } = await loadDashboard<{ diffKeyLabel: typeof diffKeyLabel; diffValueText: typeof diffValueText; refusalText: typeof refusalText }>("pages/sync-diff.js"));
   });
@@ -70,9 +70,9 @@ describe("the Sync now preview's lines", () => {
         const count = d.querySelector(".sync-diff__count");
         return [count?.textContent, (count?.getAttribute("class") ?? "").includes("error"), d.getAttribute("open") !== null, d.querySelector("p")?.textContent ?? null];
       });
-      expect(rows[0]).to.deep.equal(["not written", true, true, "Console B refused it: one of the values is not one it takes (VALUE ERROR)."]);
-      expect(rows[1]).to.deep.equal(["1 written, the rest not", true, true, "Console B refused it: it does not have one of these settings (NODE NOT FOUND). Not written, or only in part: EQ on, Gate sidechain source."]);
-      expect(rows[2]?.slice(0, 3)).to.deep.equal(["not written", true, true]);
+      expect(rows[0]).to.deep.equal(["refused", true, true, "Console B refused it: one of the values is not one it takes (VALUE ERROR)."]);
+      expect(rows[1]).to.deep.equal(["1 written, not all", true, true, "Console B refused it: it does not have one of these settings (NODE NOT FOUND). Not written, or only in part: EQ on, Gate sidechain source."]);
+      expect(rows[2]?.slice(0, 3)).to.deep.equal(["not confirmed", true, true]);
       expect(rows[3]).to.deep.equal(["skipped", false, false, "Skipped: this strip only syncs B → A"]);
       expect(rows[4]).to.deep.equal(["1 written", false, false, null]);
       expect(rows[5]).to.deep.equal(["identical", false, false, null]);
@@ -82,6 +82,8 @@ describe("the Sync now preview's lines", () => {
   });
 
   it("a refusal names the first settings and counts the rest; one of another kind as the console says it", () => {
+    // Review: "refused it: ERROR", the status of the write that was not answered, not of the refusal.
+    expect(refusalText("B", null, ["fdr", "mute"])).to.equal("Console B also refused some settings. Not written, or only in part: Fader, Mute.");
     expect(refusalText("A", "STACK EMPTY", ["fdr"])).to.equal("Console A refused it: STACK EMPTY. Not written, or only in part: Fader.");
     expect(refusalText("B", "VALUE ERROR", ["fdr", "mute", "pan", "wid", "col", "icon", "led", "name"])).to.match(/: Fader, Mute, Pan, Width, Color, Icon and 2 more\.$/);
   });

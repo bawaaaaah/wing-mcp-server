@@ -93,11 +93,11 @@ const REFUSED_NAMED = 6;
 /**
  * A strip's write that console `target` refused with `status`: why, and the settings not written (`refused`,
  * absent from an older server's report). The console says no more than that: those before the one it refused may
- * be written all the same.
+ * be written all the same. `status` null: the strip also has an error, which its status is of, not of the refusal.
  */
-export function refusalText(target: string | null, status: string, refused: readonly string[] = []): string {
-  const why = REFUSALS[status];
-  const lead = `Console ${target ?? "B"} refused it: ${why ? `${why} (${status}).` : `${status}.`}`;
+export function refusalText(target: string | null, status: string | null, refused: readonly string[] = []): string {
+  const why = status === null ? undefined : REFUSALS[status];
+  const lead = status === null ? `Console ${target ?? "B"} also refused some settings.` : `Console ${target ?? "B"} refused it: ${why ? `${why} (${status}).` : `${status}.`}`;
   if (refused.length === 0) {
     return lead;
   }

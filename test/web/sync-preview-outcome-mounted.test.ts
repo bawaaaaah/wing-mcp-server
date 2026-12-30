@@ -10,14 +10,19 @@ import { loadDashboard } from "./render-dashboard.js";
 describe("Sync now's outcome, in its dialog and the bar (mounted)", function () {
   this.timeout(10000);
   const change = [{ key: "fdr", current: -10, next: -5 }];
-  const strip = (a: number, status: string, changed: object[] = []) => ({ kind: "ch", a, b: a, edge: "A->B", scopes: [], status, changed });
+  const strip = (a: number, status: string, changed: object[] = [], more: object = {}) => ({ kind: "ch", a, b: a, edge: "A->B", scopes: [], status, changed, ...more });
+  const LOST = { error: "console B did not answer" };
   const CASES = [
-    { what: "all written", strips: [strip(1, "OK", change), strip(2, "OK", change)], title: "Sync done", button: "Applied", notice: "Sync applied. Run Compare to check the result." },
-    { what: "one refused", strips: [strip(1, "OK", change), strip(2, "VALUE ERROR")], title: "Sync done, with failures", button: "Applied in part", notice: "Some strips were not written: run Compare." },
-    { what: "all refused", strips: [strip(1, "VALUE ERROR"), strip(2, "VALUE ERROR")], title: "Nothing written", button: "Not applied", notice: "Some strips were not written: run Compare." },
+    { what: "all written", strips: [strip(1, "OK", change), strip(2, "OK", change)], title: "Sync done", button: "Applied", notice: "Sync applied. Run Compare to check the result.", said: ["2 of 2 strips."] },
+    { what: "one refused", strips: [strip(1, "OK", change), strip(2, "VALUE ERROR")], title: "Sync done, with failures", button: "Applied in part", notice: "Some strips were not written, or not confirmed: run Compare.", said: ["1 of 2 strips — some strips failed.", "refused"] },
+    // Review: "Nothing written", when the console says a refused write may be made in part.
+    { what: "all refused", strips: [strip(1, "VALUE ERROR", [], { refused: ["fdr"] }), strip(2, "VALUE ERROR")], title: "Sync done, with failures", button: "Applied in part", notice: "Some strips were not written, or not confirmed: run Compare.", said: ["0 of 2 strips — all strips failed.", "Console B refused it: one of the values is not one it takes"] },
+    { what: "none answered", strips: [strip(1, "ERROR", [], LOST), strip(2, "ERROR", [], LOST)], title: "Nothing confirmed written", button: "Not confirmed", notice: "Some strips were not written, or not confirmed: run Compare.", said: ["all strips failed.", "not confirmed"] },
+    // Review: "Console B refused it: ERROR."
+    { what: "one refused in part, then not answered", strips: [strip(1, "OK", change), strip(2, "ERROR", change, { ...LOST, refused: ["mute"] })], title: "Sync done, with failures", button: "Applied in part", notice: "Some strips were not written, or not confirmed: run Compare.", said: ["1 written, not all", "Console B also refused some settings. Not written, or only in part: Mute."] },
   ];
 
-  for (const { what, strips, title, button, notice } of CASES) {
+  for (const { what, strips, title, button, notice, said } of CASES) {
     it(what, async () => {
       const { WingSyncTab } = await loadDashboard<{ WingSyncTab: unknown }>("pages/WingSyncTab.js");
       const config = WingSyncConfigSchema.parse({ peerHost: "10.0.0.2", enabled: true, strips: [{ kind: "ch", a: 1 }, { kind: "ch", a: 2 }] });
@@ -44,6 +49,10 @@ describe("Sync now's outcome, in its dialog and the bar (mounted)", function () 
         const dialog = m.doc.body.querySelector("dialog");
         expect(dialog?.querySelector("h2")?.textContent).to.equal(title);
         expect(dialog?.querySelectorAll("button").at(-1)?.textContent).to.equal(button);
+        for (const text of said) {
+          expect(dialog?.textContent).to.include(text);
+        }
+        expect(dialog?.textContent).to.not.match(/refused it: ERROR|Nothing written|failed Open/);
         // A Close in the half second after the answer is a double tap's.
         await m.act(() => new Promise((resolve) => setTimeout(resolve, 550)));
         await press("Close");
