@@ -51,46 +51,10 @@ import {
   type ProfileRightsView,
 } from "./show-mode/bridge-record.js";
 import { consoleAAddress, type ConsoleAAddress } from "./show-mode/console-a.js";
+import { bridgeChangeEffect, counted, onlyListenerSettings, other, textsOf, type GateReason } from "./show-mode/gate-reason.js";
 
 export { lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, type BridgeRoutingView } from "./show-mode/bridge-record.js";
-
-// ---------------------------------------------------------------------------------------------
-// A gate's reason.
-
-/**
- * One thing a change would newly do live: its words, and what kind of change it is, which decides the
- * advice of the refusals (a refusal never reads the words back).
- */
-export type GateReason = {
-  readonly text: string;
-  /** What this save changes there is on the Config tab only: the Bridge tab, where the rest of the bridge is set, does not edit it. */
-  readonly tab?: "config" | undefined;
-} & (
-  | {
-      /**
-       * - "sync-console-a": console A replaced (host or OSC port) under a running sync;
-       * - "console-a": console A's address changing under the devices routed to it;
-       * - "discovery-host": console A's host changing while the bridge answers discovery in its name,
-       *   no device being routed to it;
-       * - "console-a-live": console A's address changing under a running listener of the bridge (OSC,
-       *   native), no device being routed to it: the listener restarts, which cuts its apps off;
-       * - "console-a-back-on": a listener turned back on for another console A than it last ran for;
-       * - "listener": a setting of the bridge's own that restarts a running listener, or that discovery announces;
-       * - "bridge-on": the bridge, or the first of its listeners, turned on with another routing than it last ran with;
-       * - "other": the rest.
-       */
-      readonly kind: "sync-console-a" | "console-a" | "discovery-host" | "console-a-live" | "console-a-back-on" | "listener" | "bridge-on" | "other";
-    }
-  /** The native or the discovery port only; `backOn`: not in use before, it is being turned back on at another port. */
-  | { readonly kind: "port"; readonly port: "native" | "discovery"; readonly backOn: boolean }
-  /** The bridge, or a part of it, turned off while devices are connected to it (discovery: to the native bridge it announces). */
-  | { readonly kind: "part-off"; readonly part: BridgeListener | "bridge"; /** How many. */ readonly devices: number }
-  /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
-  | { readonly kind: "rights" }
-);
-
-const other = (text: string): GateReason => ({ kind: "other", text });
-const textsOf = (reasons: readonly GateReason[]): string[] => reasons.map((reason) => reason.text);
+export { bridgeChangeEffect, onlyListenerSettings, type GateReason } from "./show-mode/gate-reason.js";
 
 // ---------------------------------------------------------------------------------------------
 // The sync gate's reasons.
@@ -372,8 +336,6 @@ export interface ConnectedDevices {
   readonly native: number;
 }
 
-const counted = (n: number, one: string): string => `${n} connected ${one}${n === 1 ? "" : "s"}`;
-
 /**
  * What a change turns off of the bridge while devices are connected to it: they are cut off. The whole
  * bridge is one part, said once. Discovery cuts nobody off, but the tablets connected through what it announces do not find it
@@ -413,26 +375,6 @@ function turnedOffUnderDevices(previous: WingConfig, next: WingConfig, connected
     });
   }
   return reasons;
-}
-
-/** Nothing but the bridge's own listener settings: no device goes to another console, the words of a refusal say so. */
-export function onlyListenerSettings(reasons: readonly GateReason[]): boolean {
-  return reasons.length > 0 && reasons.every((reason) => reason.kind === "listener");
-}
-
-/** What a bridge change does, in the words of its refusals ("this bridge change …"): each kind of effect among `reasons`, once. */
-export function bridgeChangeEffect(reasons: readonly GateReason[]): string {
-  const has = (...kinds: GateReason["kind"][]): boolean => reasons.some((reason) => kinds.includes(reason.kind));
-  // Listeners restart when devices move, too: the move is what is said.
-  const moves = reasons.some(({ kind }) => kind !== "listener" && kind !== "part-off" && kind !== "rights");
-  const effects = [
-    ...(moves ? ["moves devices to another console"] : has("listener") ? ["restarts what devices are connected to, or changes how they find it"] : []),
-    ...(has("part-off")
-      ? [reasons.some((reason) => reason.kind === "part-off" && reason.part === "bridge") ? "turns the bridge off under connected devices" : "turns off a part of the bridge connected devices use"]
-      : []),
-    ...(has("rights") ? ["makes more of the console read-only for bridged apps"] : []),
-  ];
-  return effects.join(" and ");
 }
 
 export interface BridgeRoutingGateOptions {

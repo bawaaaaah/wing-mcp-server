@@ -13,6 +13,7 @@
     "src/plugins/wing/wing-show-mode.ts",
     "src/plugins/wing/show-mode/bridge-record.ts",
     "src/plugins/wing/show-mode/console-a.ts",
+    "src/plugins/wing/show-mode/gate-reason.ts",
     "src/plugins/wing/wing-config.ts",
     "src/plugins/wing/wing-bridge.ts",
     "src/plugins/wing/wing-bridge-directory.ts",
