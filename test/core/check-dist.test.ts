@@ -55,7 +55,13 @@ describe("npm start's check of dist/", () => {
     write("dist/index.js", "", 200);
     write("dist/package.json", "{}", 200);
     expect(check()).to.include({ status: 0 }).and.have.property("said").match(/^check-dist: The dashboard is not built \(web\/dist\/index\.html missing\).*npm run build/);
-    expect(check({ MCP_DASHBOARD_DIST: "/srv/dashboard" })).to.deep.equal({ status: 0, said: "" });
+    const elsewhere = path.join(dir, "srv");
+    // The folder missing, then there without the page (its parent, one of another program).
+    for (const make of [() => undefined, () => write("srv/dashboard/index.html", "", 200)]) {
+      make();
+      expect(check({ MCP_DASHBOARD_DIST: elsewhere })).to.include({ status: 0 }).and.have.property("said").match(/^check-dist: The dashboard is not in the folder MCP_DASHBOARD_DIST names \(.*srv: no index\.html\)/);
+    }
+    expect(check({ MCP_DASHBOARD_DIST: path.join(elsewhere, "dashboard") })).to.deep.equal({ status: 0, said: "" });
     // Older than the sources as well: both are said.
     write("src/plugins/wing.ts", "", 300);
     expect(check().said).to.match(/dashboard is not built.*older than the sources \(dist\/index\.js\)/);

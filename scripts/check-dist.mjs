@@ -2,8 +2,8 @@
 // without a build, a dist/ of an earlier version may not even load: without its own package.json, its
 // "#shared/*" imports lead to the sources (the root's `imports`) and node says ERR_MODULE_NOT_FOUND on
 // a file nobody knows. That is refused here, in words. One that is only older than the sources runs,
-// with a warning (a branch checked out and back dates the files as well), as does a server built
-// without the dashboard. Shipped with what it imports (package.json's `files`, the Docker image):
+// with a warning (a branch checked out and back dates the files as well), as does a server without its
+// dashboard: not built, or not in the folder MCP_DASHBOARD_DIST names. Shipped with what it imports (package.json's `files`, the Docker image):
 // `npm start` runs there too, without sources to compare with.
 
 import fs from "node:fs";
@@ -39,7 +39,13 @@ export function distProblem(root, env = process.env) {
     return { error: `The server is not built, or was built by an earlier version (${missing.join(", ")} missing): run "npm run build", then start it again.` };
   }
   const warnings = [];
-  if (!env.MCP_DASHBOARD_DIST && mtime(path.join(root, DASHBOARD)) === null) {
+  const elsewhere = env.MCP_DASHBOARD_DIST;
+  if (elsewhere) {
+    // Relative to where the server is started, as the server reads it.
+    if (mtime(path.resolve(elsewhere, "index.html")) === null) {
+      warnings.push(`The dashboard is not in the folder MCP_DASHBOARD_DIST names (${path.resolve(elsewhere)}: no index.html), so the server starts without it: correct it, or leave it unset for the one built here.`);
+    }
+  } else if (mtime(path.join(root, DASHBOARD)) === null) {
     warnings.push(`The dashboard is not built (${DASHBOARD} missing), so the server starts without it: run "npm run build" to have it.`);
   }
   const older = STEPS.filter(({ sources, built }) => {
