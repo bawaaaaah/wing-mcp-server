@@ -16,7 +16,11 @@
 //   K7 bridge default console · K8 profile added / console changed / criteria changed / removed /
 //   reordered · K9 bridge turned on with another routing than it last ran with · K10 console B moved
 //   while devices are routed to it · K11 unrelated (safes, box map, OSC mirror, a profile's name) ·
-//   K12 console A's discovery port changed while the bridge answers discovery.
+//   K12 console A's discovery port changed while the bridge answers discovery · K13 console A's host
+//   changed, every device on B, while the bridge answers discovery in A's name · K14 console A's address
+//   changed, every device on B, under the bridge's other listeners (their keys hold it: they restart) ·
+//   K15 a listener turned back on for another console A than it last ran for (three saves) · K16 the
+//   bridge's own ports, interface and announcement changed under a running listener.
 //   Turning something OFF is never gated.
 //
 // Everything runs on a real WingPlugin (loopback mock console + meter simulator), its MCP tools
@@ -77,7 +81,7 @@ import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import {
   WingBridgeShowModeGateError,
   WingConfigChangedMeanwhileError,
-  routingViewOfConfig,
+  lastActiveRoutingFor,
   WingSyncShowModeGateError,
   type BridgeRoutingGateOptions,
 } from "../../../src/plugins/wing/wing-show-mode.js";
@@ -91,7 +95,7 @@ import { WingMockServer } from "./wing-mock-server.js";
 // The messages, byte for byte. Literal text on purpose: a refactor that rewords one fails here.
 // ---------------------------------------------------------------------------------------------
 
-type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M4a" | "M4b" | "M4c" | "M4d" | "M5" | "M6" | "M7" | "M8";
+type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M3b" | "M4a" | "M4b" | "M4c" | "M4d" | "M4e" | "M4f" | "M4g" | "M5" | "M6" | "M7" | "M8";
 
 /** `shown` is the reasons as the errors list them: "a; b" (the matrix rows stay under six reasons). */
 const MESSAGE: Record<MessageId, (shown: string) => string> = {
@@ -113,6 +117,14 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
     `Show mode is on and console A's discovery port is changing while the bridge answers discovery with it (${shown}). Turn show mode off or the bridge off to change it, then turn it back on.`,
   M4d: (shown) =>
     `Show mode is on and console A's address is changing while the bridge answers discovery in its name (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`,
+  M3b: (shown) =>
+    `Show mode is on and this bridge change restarts what devices are connected to, or changes how they find it (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M4e: (shown) =>
+    `Show mode is on and console A's address is changing while the bridge runs with it (${shown}). Turn show mode off or the bridge off to move console A, then turn it back on.`,
+  M4f: (shown) =>
+    `Show mode is on and a part of the bridge is being turned back on for another console A than it last ran for (${shown}). Turn it on through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
+  M4g: (shown) =>
+    `Show mode is on and this config change restarts what bridged devices are connected to, or changes how they find it (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
   M5: () => "Show mode is on and this write is audible (/sync (strip writes on both consoles)). Confirm with the operator, then call again with confirm: true.",
   M6: () => "Show mode is on: a real sync rewrites strips. Send confirm: true to proceed (or dryRun: true).",
   M7: () => "Show mode is on and wing_channel_set_fader changes the sound. Confirm with the operator, then call again with confirm: true.",
@@ -131,6 +143,10 @@ const MESSAGE_CLASS: Partial<Record<MessageId, abstract new (...args: never[]) =
   M4b: WingBridgeShowModeGateError,
   M4c: WingBridgeShowModeGateError,
   M4d: WingBridgeShowModeGateError,
+  M3b: WingBridgeConfirmRequiredError,
+  M4e: WingBridgeShowModeGateError,
+  M4f: WingBridgeShowModeGateError,
+  M4g: WingBridgeShowModeGateError,
   M8: WingConfigChangedMeanwhileError,
 };
 
@@ -454,6 +470,11 @@ const withSync = (c: WingConfig, sync: Json): Json => ({ ...c, sync: { ...c.sync
 const CONSOLE_B_MOVED = "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it";
 const CONSOLE_A_CLEARED = "console A moved (127.0.0.1 -> none) while devices are routed to it";
 const CONSOLE_A_CLEARED_DISCOVERY = "console A moved (127.0.0.1 -> none) while tablets find the bridge through it";
+
+const CONSOLE_A_CLEARED_LISTENERS = "console A moved (127.0.0.1 -> none) while the bridge runs with its address (OSC bridge, native bridge): connected devices are cut off";
+const consoleABackOn = (parts: string): string => `console A moved (127.0.0.1 -> 127.0.0.2) since the bridge last ran with its address (${parts}, turned back on)`;
+/** Several settings in one step: show mode off, `change`, show mode on again. */
+const withShowModeOff = (change: Json): Send[] => [generic((c) => ({ ...c, showMode: false })), generic((c) => ({ ...c, ...change })), generic((c) => ({ ...c, showMode: true }))];
 
 const DISCOVERY_MOVED = "console A moved (127.0.0.1 discovery port 2222 -> 2300) while tablets find the bridge through it";
 const DISCOVERY_BACK_ON = "console A moved (127.0.0.1 discovery port 2222 -> 2300: discovery turned back on at another port) while tablets find the bridge through it";
@@ -785,6 +806,48 @@ const CASES: Case[] = [
     columns: [on(refused("M3", DISCOVERY_BACK_ON)), onConfirmed(saved(["bridgeDiscovery", true]))],
   },
 
+  // K15: three saves, each of which passed, moved console A under tablets on console B (K13, K14 in one).
+  {
+    id: "P6.K15-discovery", path: "P6 wing_bridge_configure", change: "K15 discovery turned back on in the name of another console A, every device on B",
+    given: DISCOVERY_ALL_ON_B,
+    prepare: [tool("wing_bridge_configure", { discovery: false }), ...withShowModeOff({ host: "127.0.0.2" })],
+    send: tool("wing_bridge_configure", { discovery: true }),
+    columns: [on(refused("M3", consoleABackOn("discovery"))), onConfirmed(saved(["bridgeDiscovery", true]))],
+  },
+  {
+    id: "P6.K15-native", path: "P6 wing_bridge_configure", change: "K15 the native bridge (and its discovery) turned back on for another console A, every device on B",
+    given: { ...DISCOVERY_ALL_ON_B, bridgeOsc: false },
+    prepare: [tool("wing_bridge_configure", { native: false }), generic((c) => ({ ...c, host: "127.0.0.2" }))],
+    send: tool("wing_bridge_configure", { native: true }),
+    columns: [on(refused("M3", consoleABackOn("native bridge, discovery"))), onConfirmed(saved(["bridgeNative", true]))],
+  },
+  {
+    id: "P6.K15-oscPort", path: "P6 wing_bridge_configure", change: "K15 the OSC bridge turned back on for another OSC port of console A, every device on B",
+    given: { ...ROUTED_TO_B, bridgeDefaultConsole: "B", oscPort: 8971 },
+    prepare: [tool("wing_bridge_configure", { osc: false }), generic((c) => ({ ...c, oscPort: 8972 }))],
+    send: tool("wing_bridge_configure", { osc: true }),
+    columns: [
+      on(refused("M3", "console A moved (127.0.0.1:8971 -> 127.0.0.1:8972) since the bridge last ran with its address (OSC bridge, turned back on)")),
+      onConfirmed(saved(["bridgeOsc", true])),
+    ],
+  },
+  {
+    id: "P6.K15-back", path: "P6 wing_bridge_configure", change: "the same with console A put back: nothing moved",
+    given: { ...DISCOVERY_ALL_ON_B, bridgeOsc: false },
+    prepare: [tool("wing_bridge_configure", { native: false }), generic((c) => ({ ...c, host: "127.0.0.2" })), generic((c) => ({ ...c, host: "127.0.0.1" }))],
+    send: tool("wing_bridge_configure", { native: true }),
+    columns: [on(saved(["bridgeNative", true]))],
+  },
+  {
+    id: "P6.K16", path: "P6 wing_bridge_configure", change: "K16 the name discovery announces",
+    given: BRIDGE_DISCOVERY, send: tool("wing_bridge_configure", { name: "FOH" }),
+    columns: [
+      off(saved(["bridgeName", "FOH"])),
+      on(refused("M3b", "the bridge's name changed (default -> FOH): tablets find it under another name")),
+      onConfirmed(saved(["bridgeName", "FOH"])),
+    ],
+  },
+
   // ---- P8 wing_bridge_set_safes, P10 /bridge/safes (no confirm parameter; never gated) ----------------
   {
     id: "P8.K11", path: "P8 wing_bridge_set_safes", change: "K11 safes, devices on B",
@@ -876,9 +939,36 @@ const CASES: Case[] = [
     columns: [on(refused("M4d", CONSOLE_A_CLEARED_DISCOVERY))],
   },
   {
-    id: "P12.K13-off", path: "P12 PUT /config", change: "the same host change while the bridge does not answer discovery: nothing live uses console A",
+    // CORRECTED: it was pinned as saved, "nothing live uses console A"; the OSC and native listeners'
+    // keys hold its address, so they restart (the native one stops) and cut off the tablets on B.
+    id: "P12.K14", path: "P12 PUT /config", change: "K14 the same host change while the bridge does not answer discovery",
     given: { ...DISCOVERY_ALL_ON_B, bridgeDiscovery: false }, send: generic((c) => ({ ...c, host: "" })),
+    columns: [off(saved(["host", ""])), on(refused("M4e", CONSOLE_A_CLEARED_LISTENERS))],
+  },
+  {
+    id: "P12.K14-oscPort", path: "P12 PUT /config", change: "K14 console A's OSC port changed, every device on B",
+    given: { ...DISCOVERY_ALL_ON_B, oscPort: 8971 }, send: generic((c) => ({ ...c, oscPort: 8972 })),
+    columns: [
+      off(saved(["oscPort", 8972])),
+      on(refused("M4e", "console A moved (127.0.0.1:8971 -> 127.0.0.1:8972) while the bridge runs with its address (OSC bridge): connected devices are cut off")),
+    ],
+  },
+  {
+    id: "P12.K14-off", path: "P12 PUT /config", change: "console A's host changed while no listener of the bridge runs: nothing live uses it",
+    given: { ...DISCOVERY_ALL_ON_B, bridgeNative: false, bridgeOsc: false }, send: generic((c) => ({ ...c, host: "" })),
     columns: [on(saved(["host", ""]))],
+  },
+  {
+    id: "P12.K15", path: "P12 PUT /config", change: "K15 the native bridge turned back on for another console A, every device on B",
+    given: { ...DISCOVERY_ALL_ON_B, bridgeOsc: false },
+    prepare: [tool("wing_bridge_configure", { native: false }), generic((c) => ({ ...c, host: "127.0.0.2" }))],
+    send: generic((c) => ({ ...c, bridgeNative: true })),
+    columns: [on(refused("M4f", consoleABackOn("native bridge, discovery")))],
+  },
+  {
+    id: "P12.K16", path: "P12 PUT /config", change: "K16 the bridge's OSC port changed under its apps",
+    given: { ...BRIDGE_ON, bridgeOscPort: 8973 }, send: generic((c) => ({ ...c, bridgeOscPort: 8974 })),
+    columns: [off(saved(["bridgeOscPort", 8974])), on(refused("M4g", "the OSC bridge's port changed (8973 -> 8974): its apps are cut off"))],
   },
   {
     id: "P12.K7", path: "P12 PUT /config", change: "K7 default console A -> B",
@@ -1247,9 +1337,9 @@ describe("show-mode matrix: every path that saves a change", function () {
                 put(expected, key, value);
               }
               // The routing the bridge last ran with is recorded with every save (lastActiveRoutingFor).
-              const ran = (expected.bridgeEnabled === true ? expected : (live as WingConfig).bridgeEnabled ? live : null) as WingConfig | null;
-              if (ran) {
-                expected.bridgeLastActiveRouting = { ...routingViewOfConfig(ran) };
+              const record = lastActiveRoutingFor(live as WingConfig, expected as WingConfig);
+              if (record) {
+                expected.bridgeLastActiveRouting = record;
               }
               expect(store.stored(), "persisted").to.deep.equal(expected);
               expect(plugin.getConfig(), "applied").to.deep.equal(expected);

@@ -265,9 +265,13 @@ describe("bridge routing gate: console A's OSC port", () => {
       "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while devices are routed to it",
     ]);
     expect(bridgeRoutingChangesNeedingConfirm(config({}), config({}))).to.deep.equal([]);
-    // Nobody on A before or after: nobody moved.
+    // Nobody on A before or after: the OSC listener restarts all the same, its key holding A's address.
     const allOnB = { bridgeDefaultConsole: "B", sync: { peerHost: "10.0.0.2" } };
-    expect(bridgeRoutingChangesNeedingConfirm(config(allOnB), config({ ...allOnB, oscPort: 2224 }))).to.deep.equal([]);
+    expect(bridgeRoutingChangesNeedingConfirm(config(allOnB), config({ ...allOnB, oscPort: 2224 }))).to.deep.equal([
+      "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while the bridge runs with its address (OSC bridge): connected devices are cut off",
+    ]);
+    // Nothing of the bridge runs: nothing restarts.
+    expect(bridgeRoutingChangesNeedingConfirm(config({ ...allOnB, bridgeOsc: false }), config({ ...allOnB, bridgeOsc: false, oscPort: 2224 }))).to.deep.equal([]);
   });
 
   it("the routing record carries console A's OSC port, as the bridge's own does", async () => {

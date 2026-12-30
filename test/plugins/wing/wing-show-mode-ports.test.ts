@@ -7,6 +7,8 @@
 
 import { expect } from "chai";
 import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { LISTENER_KINDS, listenerKey, listenerRuns } from "../../../src/plugins/wing/wing-bridge-listeners.js";
+import { bridgeSettingsFromConfig } from "../../../src/plugins/wing/wing-bridge-settings.js";
 import {
   assertConfigChangeAllowed,
   CONFIG_GATES,
@@ -60,6 +62,7 @@ const LIVE: Live[] = [
 
 const OSC_A_SYNC = "console A OSC port changed (2223 -> 2224)";
 const OSC_A_BRIDGE = "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while devices are routed to it";
+const OSC_A_LISTENER = "console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while the bridge runs with its address (OSC bridge): connected devices are cut off";
 const NATIVE_A = "console A moved (10.0.0.1 native port 2222 -> 2300) while devices are routed to it";
 const NATIVE_B = "console B moved (10.0.0.2 native port 2222 -> 2300) while devices are routed to it";
 /** The native bridge turned back on at a port other than the one it last ran with (nativePort undefined before). */
@@ -74,8 +77,9 @@ const EXPECTED: Record<string, [ReturnType<typeof outcome>, ReturnType<typeof ou
   "sync on": [{ gate: "sync", reasons: [OSC_A_SYNC] }, "saved"],
   "bridge on (OSC only), devices on A": [{ gate: "bridge", reasons: [OSC_A_BRIDGE] }, "saved"],
   "bridge on with native, devices on A": [{ gate: "bridge", reasons: [OSC_A_BRIDGE] }, { gate: "bridge", reasons: [NATIVE_A] }],
-  "bridge on (OSC only), devices on B only": ["saved", "saved"],
-  "bridge on with native, devices on B only": ["saved", { gate: "bridge", reasons: [NATIVE_B] }],
+  // No device on A, but the OSC listener restarts: its key holds A's address.
+  "bridge on (OSC only), devices on B only": [{ gate: "bridge", reasons: [OSC_A_LISTENER] }, "saved"],
+  "bridge on with native, devices on B only": [{ gate: "bridge", reasons: [OSC_A_LISTENER] }, { gate: "bridge", reasons: [NATIVE_B] }],
   "bridge on with native, devices on A and B": [{ gate: "bridge", reasons: [OSC_A_BRIDGE] }, { gate: "bridge", reasons: [NATIVE_A, NATIVE_B] }],
 };
 
@@ -92,6 +96,31 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       expect(outcome(off, { meterTcpPort: 2300, showMode: false })).to.equal("saved");
     });
   }
+
+  // The gate says in its own words what the keys hold: a setting added to a key without it fails here.
+  it("whatever changes the key of a running listener is asked, and nothing else in the bridge's own settings", () => {
+    const CHANGES: Partial<WingConfig>[] = [
+      { host: "10.0.0.9" }, { host: "" }, { oscPort: 2224 }, { discoveryPort: 2300 }, { meterTcpPort: 2300 }, { bridgeOscPort: 2300 }, { bridgeNativePort: 2300 },
+      { bridgeBindAddress: "10.0.0.5" }, { bridgeName: "FOH" }, { bridgeAdvertiseHost: "10.0.0.5" }, { bridgeSerialMode: "real" },
+      { bridgeProtectGlobal: false }, { bridgeSafesMode: "whitelist" }, { bridgeSafesScope: "full" }, { bridgeAllowedOrigins: ["http://desk"] },
+      { bridgeOsc: false }, { bridgeNative: false }, { bridgeDiscovery: false }, { bridgeEnabled: false },
+    ];
+    const STATES: Partial<WingConfig>[] = [{}, { bridgeNative: true }, { bridgeNative: true, bridgeDiscovery: true }, { bridgeNative: true, bridgeDiscovery: true, bridgeOsc: false }];
+    for (const state of STATES) {
+      for (const bridgeDefaultConsole of ["A", "B"] as const) {
+        const base = config({ sync: SYNC_OFF, bridgeEnabled: true, bridgeDefaultConsole, ...state });
+        for (const change of CHANGES) {
+          const next = { ...base, ...change };
+          const [was, now] = [bridgeSettingsFromConfig(base), bridgeSettingsFromConfig(next)];
+          const turnedOff = Object.values(change).includes(false);
+          const restarted = !turnedOff && LISTENER_KINDS.some((kind) => listenerRuns(kind, was) && listenerKey(kind, was) !== listenerKey(kind, now));
+          // Console A moved is asked with devices routed to it whether or not its listeners hold that address.
+          const routed = bridgeDefaultConsole === "A" && ("host" in change || "oscPort" in change);
+          expect(outcome(base, change) !== "saved", JSON.stringify({ state, bridgeDefaultConsole, change })).to.equal(restarted || routed);
+        }
+      }
+    }
+  });
 
   it("the bridge gate reads console A's OSC port, and the native port while the native bridge is on (inputs)", () => {
     const bridgeGate = CONFIG_GATES.find((gate) => gate.id === "bridge-routing")!;
@@ -183,7 +212,11 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       const moved = { gate: "bridge", reasons: ["console A moved (10.0.0.1 -> 10.0.0.9) while tablets find the bridge through it"] };
       expect(outcome(base, { host: "10.0.0.9" })).to.deep.equal(moved);
       expect(outcome(base, { host: "10.0.0.9", discoveryPort: 2300 })).to.deep.equal(moved);
-      expect(outcome({ ...base, bridgeDiscovery: false }, { host: "10.0.0.9" })).to.equal("saved");
+      expect(outcome({ ...base, bridgeDiscovery: false }, { host: "10.0.0.9" })).to.deep.equal({
+        gate: "bridge",
+        reasons: ["console A moved (10.0.0.1 -> 10.0.0.9) while the bridge runs with its address (OSC bridge, native bridge): connected devices are cut off"],
+      });
+      expect(outcome({ ...base, bridgeNative: false, bridgeOsc: false }, { host: "10.0.0.9" })).to.equal("saved");
       // With devices on A, its move under them is what is said (once).
       expect(outcome({ ...base, bridgeDefaultConsole: "A" }, { host: "10.0.0.9" })).to.deep.equal({
         gate: "bridge",

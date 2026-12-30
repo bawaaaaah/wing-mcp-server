@@ -11,7 +11,7 @@ import { BRIDGE_CONSOLES, BridgeProfileSchema, emptyBridgeSafes, type BridgeProf
 import { shownReasons, WingConfigValueError, WingConfirmRequiredError, WingValueError } from "./wing-errors.js";
 import { AUX_COUNT, BUS_COUNT, CHANNEL_COUNT, DCA_COUNT, MAIN_COUNT, MATRIX_COUNT } from "./wing-node-paths.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { clearConfigChange } from "./wing-show-mode.js";
+import { clearConfigChange, onlyListenerSettings } from "./wing-show-mode.js";
 
 /** What `wing_bridge_configure` and `POST /bridge` accept. */
 export const BRIDGE_CONFIGURE_SHAPE = {
@@ -41,7 +41,7 @@ export const BRIDGE_CONFIGURE_SHAPE = {
       'The console a device no profile matches is served by: "A" (default, this server\'s console) or "B" (the Sync settings\' second console, sync.peerHost; ' +
         "needed while the bridge is on). Never falls back to the other one.",
     ),
-  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console."),
+  confirm: z.boolean().optional().describe("Required while show mode is on when the change moves devices to another console, or cuts off connected ones (the bridge's ports, interface, or what discovery announces, while it runs)."),
   dryRun: z
     .boolean()
     .optional()
@@ -91,11 +91,13 @@ export function applySafesChange(current: BridgeSafes, mode: BridgeSafesMode, ch
 }
 
 
-/** A routing change show mode refuses without `confirm: true` (the dashboard answers it with 403). */
+/** A bridge change (its routing, or what restarts its listeners) show mode refuses without `confirm: true` (the dashboard answers it with 403). */
 export class WingBridgeConfirmRequiredError extends WingConfirmRequiredError {
-  constructor(reasons: string[]) {
+  /** `listenersOnly`: no device goes to another console, the bridge's listeners restart (onlyListenerSettings). */
+  constructor(reasons: string[], listenersOnly = false) {
     const shown = shownReasons(reasons);
-    super(`Show mode is on and this bridge change moves devices to another console (${shown}). Confirm with the operator, then send it again with confirm: true.`, reasons);
+    const does = listenersOnly ? "restarts what devices are connected to, or changes how they find it" : "moves devices to another console";
+    super(`Show mode is on and this bridge change ${does} (${shown}). Confirm with the operator, then send it again with confirm: true.`, reasons);
   }
 }
 
@@ -129,11 +131,11 @@ async function persist(ctx: WingPluginContext, patch: WingConfigPatch, opts: { c
     }
     return ctx.bridge.getStatus();
   }
-  // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds routing reasons.
+  // Show mode: every config gate (wing-show-mode.ts); a bridge patch only ever finds the bridge gate's reasons.
   const clearance = clearConfigChange(
     { previous: current, patch: fields },
     { bridgeRouting: () => ctx.bridge.routingGate() },
-    { confirm: opts.confirm, refuse: (reasons) => new WingBridgeConfirmRequiredError(reasons) },
+    { confirm: opts.confirm, refuse: (texts, reasons) => new WingBridgeConfirmRequiredError(texts, onlyListenerSettings(reasons)) },
   );
   try {
     // Checked here (confirm given, or nothing re-pointed); the plugin checks again only if the config changed first.

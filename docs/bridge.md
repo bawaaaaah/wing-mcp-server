@@ -474,14 +474,21 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   discovery port (`discoveryPort`) while the bridge answers discovery (it asks table A there who it is,
   so moved, tablets no longer find the bridge; turned back on at another port counts too, kept in
   `lastDiscoveryPort`), as its `host` then does even with every device on B (the bridge answers in A's
-  name); and turning the bridge back on with a routing that
+  name). The same for whatever restarts one of the bridge's listeners while it runs, or changes what
+  discovery announces, since every device connected to that listener is cut off, whichever table it is
+  on: table A's `host` or `oscPort` even with every device on B, the bridge's own ports
+  (`bridgeOscPort`, `bridgeNativePort`) and interface (`bridgeBindAddress`), and, while discovery is
+  answered, `bridgeName`, `bridgeAdvertiseHost` and `bridgeSerialMode`. A part of the bridge (OSC, native
+  apps, discovery) turned off, then on again after table A moved, asks too: the address each part last
+  ran for is kept in `bridgeLastActiveRouting.lastConsoleA`. Turning a part off never asks. And turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
   would change table are listed in the reasons. Turning the bridge off is never gated. With every device
   on A before and after, profile edits move no one to another table and need no confirmation. The same
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
   there it is refused with "turn show mode off or the bridge off to move console A" (the bridge tools
-  cannot change `host`); the native and discovery ports likewise ("turn show mode off or the bridge off to change it").
+  cannot change `host`); the native and discovery ports likewise ("turn show mode off or the bridge off to change it"). The bridge's own
+  settings are confirmed in the Bridge tab.
   Moved while the bridge was off, it is turning the bridge on that is refused,
   and the Bridge tab or `wing_bridge_*` tools confirm that. When another save (two clients at once) changes the config between a change's
   check and its turn to be applied, the change is checked again on the config then in force: what it
@@ -489,7 +496,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   check reads (console A or B, the default console, a profile's criteria or console, the bridge turned
   on or off, the routing it last ran with while it is off, show mode) answers `403` with every reason it has now, even when they read as before (a
   profile matching other devices, or more devices behind console B, gives the same words); one that
-  changed nothing it reads (safes, a name) does not. The Bridge tab then shows those reasons and asks
+  changed nothing it reads (safes, a profile's name) does not. The Bridge tab then shows those reasons and asks
   again: it never sends the change again on the confirmation given for what it did before. It asks
   the same way when a change it sent without `confirm` is refused (show mode turned on since the page
   read the config), even after the tab's own question: a change goes again with `confirm: true` only
