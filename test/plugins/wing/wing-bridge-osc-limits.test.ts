@@ -103,6 +103,27 @@ describe("WingBridgeOsc limits (untrusted apps)", () => {
     expect(legit.got).to.deep.equal(["/ch/1/fdr"]);
   });
 
+  // What show mode counts as connected (WingBridge.routingGate) when the bridge is turned off under OSC apps: UDP has no
+  // connection to look at. The 10 s after which an app may lose its slot to a newcomer are not it.
+  it("an app is held 30 s after it last spoke, a surface nobody touches included, then forgotten", async () => {
+    const quiet = await app();
+    quiet.sock.send(msg("/ch/1/fdr"), bridge.port, "127.0.0.1");
+    await sleep(100);
+    const sweep = (): number => {
+      (bridge as unknown as { sweep(): void }).sweep();
+      return bridge.getClients().length;
+    };
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + 29_000;
+      expect(sweep(), "after 29 s").to.equal(1);
+      Date.now = () => realNow() + 31_000;
+      expect(sweep(), "after 31 s").to.equal(0);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it("every slot taken, one client per address: a new app from yet another address is ignored, nobody let go", async () => {
     const b = await start({ maxClients: 4 });
     const crowd = [await app("127.0.0.2"), await app("127.0.0.3"), await app("127.0.0.4"), await app("127.0.0.5")];

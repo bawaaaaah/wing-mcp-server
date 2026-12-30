@@ -16,6 +16,7 @@ import { fieldProblemText, WingValueError } from "../../../src/plugins/wing/wing
 import { validateConfigChange, WingPlugin, type WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { bridgeInternals } from "./bridge-internals.js";
+import { freeNativePort } from "./free-native-port.js";
 
 async function takenTcpPort(): Promise<{ port: number; release: () => Promise<void> }> {
   const server = net.createServer();
@@ -458,7 +459,7 @@ describe("The bridge's dry run, judged on what the save changes", () => {
   });
 
   it("a port another listener keeps is not counted as free", async () => {
-    const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: await freePort("udp"), discovery: true, consoleDiscoveryPort: 8959 });
+    const base = settings({ osc: true, oscPort: await freePort("udp"), nativePort: await freeNativePort(), discovery: true, consoleDiscoveryPort: 8959 });
     await bridge.configure(base);
     expect(bridge.getStatus().listenError).to.equal(null);
     expect(await probed(bridge, { ...base, oscPort: base.nativePort })).to.match(/^bridgeOscPort: the OSC bridge would not listen: port \d+ is already in use/);
