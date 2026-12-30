@@ -81,7 +81,7 @@ import {
   type ConfigDraft,
   type ConfigSaveStatus,
 } from "./config-edits.js";
-import { showModeReasonsShown } from "./show-mode-confirm.js";
+import { devicesCutOffText, showModeReasonsShown } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -348,7 +348,7 @@ export function useConfigEdits(): ConfigEditsHolder {
     saveConfigDraft(configDraftStore, (edits) =>
       patchConfirmingShowMode(edits, {
         patch: (sent, confirmed, devices) => patchPluginConfig("wing", sent, confirmed, devices),
-        ask: ({ reasons, afterConfirm }) =>
+        ask: ({ reasons, afterConfirm, devices }) =>
           confirm({
             title: afterConfirm ? "Show mode asks for a new confirmation" : "Show mode asks for a confirmation",
             message: (
@@ -365,6 +365,7 @@ export function useConfigEdits(): ConfigEditsHolder {
                     ))}
                   </ul>
                 )}
+                {devicesCutOffText(devices) !== null && <p>{devicesCutOffText(devices)}</p>}
               </>
             ),
             confirmLabel: "Confirm and save",

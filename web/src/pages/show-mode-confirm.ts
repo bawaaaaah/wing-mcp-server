@@ -4,6 +4,7 @@
 
 import type { ChangeAsks } from "../../../shared/change-asks.js";
 import { bodyField } from "../../../shared/field-problem.js";
+import { plural } from "./bridge-tables.js";
 import { humaniseSyncText } from "./sync-model.js";
 
 /** Show mode refusing a change (HTTP 403): what the operator is asked about. */
@@ -15,6 +16,8 @@ export interface ShowModeRefusal {
    * operator confirmed it, so what it does now needs a new confirmation.
    */
   afterConfirm: boolean;
+  /** How many connected devices the change cuts off, 0 included; absent when the server did not say. */
+  devices?: number;
 }
 
 /**
@@ -34,6 +37,14 @@ export function showModeReasonsOf(err: unknown): readonly string[] | null {
 export function showModeDevicesOf(err: unknown): number | undefined {
   const devices = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "devices") : undefined;
   return typeof devices === "number" ? devices : undefined;
+}
+
+/** Who the change cuts off, as the question says it; null when the server did not say. */
+export function devicesCutOffText(devices: number | undefined): string | null {
+  if (devices === undefined) {
+    return null;
+  }
+  return devices === 0 ? "No connected device is cut off right now." : `${plural(devices, "connected device")} will be cut off.`;
 }
 
 /** What is changing, as the server's reasons name it before what it changed from and to, and the verb it has there. */
@@ -131,11 +142,12 @@ export async function sendWithShowModeConfirm(opts: {
         return "failed";
       }
       opts.reset();
-      if (!(await opts.ask({ reasons, afterConfirm: confirmed }))) {
+      const counted = showModeDevicesOf(err);
+      if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(counted === undefined ? {} : { devices: counted }) }))) {
         return "declined";
       }
       confirmed = true;
-      devices = showModeDevicesOf(err);
+      devices = counted;
     }
   }
 }

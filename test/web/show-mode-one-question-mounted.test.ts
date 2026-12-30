@@ -299,7 +299,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     });
   });
 
-  it("the Config tab sends back how many devices its question was for", async () => {
+  it("the Config tab says how many devices are cut off, and sends back how many its question was for", async () => {
     const { WingConfigTab, useConfigEdits } = await loadDashboard<{ WingConfigTab: unknown; useConfigEdits: () => object }>("pages/WingPage.js");
     const { configDraftStore } = await loadDashboard<{ configDraftStore: { discard: () => void } }>("pages/config-edits.js");
     const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
@@ -327,8 +327,10 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         form.dispatchEvent(fakeEvent("submit", form));
         await new Promise((resolve) => setTimeout(resolve, 40));
       });
+      expect(dialog(m)).to.include("No connected device is cut off right now.");
       connected = 2;
       await m.click(button(m, "Confirm and save"), 50);
+      expect(dialog(m)).to.include("2 connected devices will be cut off.");
       await m.click(button(m, "Confirm and save"), 50);
       expect(bodies.map(({ confirm, confirmedDevices }) => [confirm, confirmedDevices])).to.deep.equal([[undefined, undefined], [true, 0], [true, 2]]);
     } finally {
