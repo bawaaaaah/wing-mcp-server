@@ -1730,7 +1730,7 @@ describe("show-mode matrix: every path that saves a change", function () {
         expect(out.status, JSON.stringify(out.body)).to.equal(403);
         // The confirmable refusals carry their reasons.
         // With them, how many connected devices it cuts off, where it does.
-        const { told, ...body } = out.body;
+        const { told, ...body } = out.body as Json;
         expect(body).to.deep.equal({ error: message, reasons, ...(devices === undefined ? {} : { devices }) });
         // What a yes to them is sent back with (confirmedAsks), one or more for each: not a real sync's, which no change is.
         if (send.kind === "http" && send.route.endsWith("/sync/now")) {

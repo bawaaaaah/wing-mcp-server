@@ -127,12 +127,19 @@ const ListenerSettingsSchema = z
 /**
  * `schema` with every field required: a default is for what a save leaves out, and this server's record is
  * written whole, so a field gone from it is lost, never what the default says (a profile's `console` erased is
- * not console A). At every depth of objects.
+ * not console A). At every depth of objects, and there only: a default, or an optional field, inside an array,
+ * a union, a pipe or an optional object is left as it is (BridgeProfileSchema has none; one added there would
+ * need its case here, or what is erased of it reads as never set).
+ * `said`: an optional field too, which the record then says it has not (null, saidWhole): a profile's IP erased
+ * would leave it matching every device.
  */
-function withoutDefaults<T extends z.ZodType>(schema: T): T {
+function withoutDefaults<T extends z.ZodType>(schema: T, said = false): T {
   const bare = (type: unknown): unknown => {
     if (type instanceof z.ZodDefault) {
       return bare(type.unwrap());
+    }
+    if (said && type instanceof z.ZodOptional) {
+      return (type.unwrap() as z.ZodType).nullable().transform((value) => value ?? undefined);
     }
     return type instanceof z.ZodObject ? z.object(Object.fromEntries(Object.entries(type.shape).map(([key, field]) => [key, bare(field)])) as z.ZodRawShape) : type;
   };
@@ -181,7 +188,10 @@ function recordSchemas(read: <T extends z.ZodType>(schema: T) => T) {
 
 /** An older server's record may lack a field a profile had not yet: its default then. */
 const OLDER_RECORD = recordSchemas((schema) => schema);
-const WHOLE_RECORD = recordSchemas(withoutDefaults);
+/** A record of version 1: whole, but a criterion a profile lacks is not said to be (read as it always was). */
+const WHOLE_RECORD = recordSchemas((schema) => withoutDefaults(schema));
+/** This version's, and one whose version is damaged: whole, each criterion a profile lacks said (null). */
+const SAID_RECORD = recordSchemas((schema) => withoutDefaults(schema, true));
 type RecordedParts = z.infer<typeof OLDER_RECORD.parts>;
 
 /** Whether `record` says which parts it holds, damaged as that may be: not an older server's. */
@@ -190,7 +200,12 @@ function saysItsParts(record: unknown): boolean {
   return version !== undefined || parts !== undefined;
 }
 
-const schemasOf = (record: unknown): typeof OLDER_RECORD => (saysItsParts(record) ? WHOLE_RECORD : OLDER_RECORD);
+function schemasOf(record: unknown): typeof OLDER_RECORD {
+  if (!saysItsParts(record)) {
+    return OLDER_RECORD;
+  }
+  return (record as { version?: unknown }).version === 1 ? WHOLE_RECORD : SAID_RECORD;
+}
 
 type OptionalKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T] & string;
 type InPart<K extends keyof RecordedParts> = OptionalKeys<NonNullable<RecordedParts[K]>>;
@@ -216,7 +231,8 @@ const RECORD_PARTS = Object.keys({
   lastRights: true, "lastRights.safes": true, "lastRights.profiles": true,
   lastRouting: true,
 } satisfies Record<RecordPart, true>) as RecordPart[];
-const RECORD_VERSION = 1;
+/** 2: a profile's criteria are all in it, null for the ones it has not. */
+const RECORD_VERSION = 2;
 
 /** `parts`' part, undefined when it has none. */
 function partIn(parts: object, part: RecordPart): unknown {
@@ -263,9 +279,23 @@ function stillLost(previous: WingConfig, ran: WingConfig): RecordPart[] {
   return [...parts];
 }
 
+/** `profiles` as they are recorded: every criterion said, null for one a profile has not, so that one erased is seen. */
+function saidWhole<P extends Pick<BridgeProfile, "match">>(profiles: readonly P[]): object[] {
+  return profiles.map(({ match, ...profile }) => {
+    const said = { ip: match.ip ?? null, mac: match.mac ?? null, model: match.model ?? null } satisfies Record<keyof BridgeProfile["match"], string | null>;
+    return { ...profile, match: said };
+  });
+}
+
 /** `record` as it is saved, saying which parts it holds; `lost` ones left out of it and named all the same. */
 function sealed(record: BridgeRoutingView, lost: readonly RecordPart[]): Record<string, unknown> {
-  const saved = asSaved<Record<string, unknown>>({ ...record });
+  const { profiles, lastRights, lastRouting } = record;
+  const saved = asSaved<Record<string, unknown>>({
+    ...record,
+    profiles: saidWhole(profiles),
+    lastRights: lastRights && { ...lastRights, profiles: lastRights.profiles && saidWhole(lastRights.profiles) },
+    lastRouting: lastRouting && { ...lastRouting, profiles: saidWhole(lastRouting.profiles) },
+  });
   for (const part of lost) {
     const [key = "", kind] = part.split(".");
     const within = kind === undefined ? saved : saved[key];

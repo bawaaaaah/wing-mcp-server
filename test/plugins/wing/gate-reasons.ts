@@ -13,22 +13,26 @@ import type { GateReason } from "../../../src/plugins/wing/wing-show-mode.js";
 export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & { lastListeners?: Record<string, unknown> } = {}): Record<string, unknown> {
   const native = config.bridgeNative && config.host !== "";
   const discovery = native && config.bridgeDiscovery;
+  // Each criterion, null for one the profile has not.
+  const said = <P extends { match: object }>(profile: P) => ({ ...profile, match: { ip: null, mac: null, model: null, ...profile.match } });
+  const saidOff = off.lastRouting as { profiles: { match: object }[] } | undefined;
   const record: Record<string, unknown> = {
     host: config.host,
     oscPort: config.oscPort,
     ...(native ? { nativePort: config.meterTcpPort } : {}),
     ...(discovery ? { discoveryPort: config.discoveryPort } : {}),
     defaultConsole: config.bridgeDefaultConsole,
-    profiles: config.bridgeProfiles.map((p) => ({ id: p.id, name: p.name, match: p.match, console: p.console })),
+    profiles: config.bridgeProfiles.map((p) => said({ id: p.id, name: p.name, match: p.match, console: p.console })),
     peerHost: config.sync?.peerHost ?? "",
     peerOscPort: config.sync?.peerOscPort ?? 2223,
     ...off,
+    ...(saidOff ? { lastRouting: { ...saidOff, profiles: saidOff.profiles.map(said) } } : {}),
     lastRights: {
       safesMode: config.bridgeSafesMode,
       safesScope: config.bridgeSafesScope,
       protectGlobal: config.bridgeProtectGlobal,
       safes: config.bridgeSafes,
-      profiles: config.bridgeProfiles.map(({ console: _routing, ...rights }) => rights),
+      profiles: config.bridgeProfiles.map(({ console: _routing, ...rights }) => said(rights)),
     },
     lastListeners: {
       ...off.lastListeners,
@@ -44,7 +48,7 @@ export function bridgeRecord(config: WingConfig, off: Record<string, unknown> & 
   });
   const ORDER = ["oscPort", "nativePort", "lastNativePort", "discoveryPort", "lastDiscoveryPort", "lastConsoleA", "lastListeners", "lastRights", "lastRouting"];
   const at = (part: string): number => ORDER.indexOf(part.split(".")[0] ?? "");
-  return { ...record, version: 1, parts: held.sort((a, b) => at(a) - at(b)) };
+  return { ...record, version: 2, parts: held.sort((a, b) => at(a) - at(b)) };
 }
 
 /** A reason of a given kind (without a port of its own). */
@@ -60,5 +64,12 @@ export const syncChangesNeedingConfirm = (...args: Parameters<typeof showMode.sy
 
 /** `record` as a server from before `version` and `parts` saved it: what it lacks was not kept yet, not lost. */
 export function olderRecord(record: Record<string, unknown> | undefined, ...lacking: string[]): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !["version", "parts", ...lacking].includes(key)));
+  return Object.fromEntries(Object.entries(withoutNulls(record ?? {})).filter(([key]) => !["version", "parts", ...lacking].includes(key)));
+}
+
+/** `record` as version 1 saved it: a criterion a profile has not left out, not said (null). */
+export const version1Record = (record: Record<string, unknown> | undefined): Record<string, unknown> => ({ ...withoutNulls(record ?? {}), version: 1 });
+
+function withoutNulls<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value, (_key, field: unknown) => field ?? undefined)) as T;
 }

@@ -646,7 +646,8 @@ Limits:
   made while it runs records it. Console A's OSC port and the native and discovery ports, missing, are not
   compared. The record now names the optional parts it holds (`version`, `parts`): one of those gone or that
   cannot be read (a config file edited by hand; a profile or a list of strips in it lacking a field, which is then
-  not taken for that field's default) is lost, not missing, the others still read, and turning the
+  not taken for that field's default, nor, from `version` 2, which says `null` for a criterion a profile has not,
+  for a profile without that IP, MAC or model) is lost, not missing, the others still read, and turning the
   bridge on, or the part of it that it concerns, asks, saying so, until a save made while that part runs
   records it again. When the routing itself cannot be read (or the record is not an object, which the server's
   log says at startup), turning the bridge on asks.
