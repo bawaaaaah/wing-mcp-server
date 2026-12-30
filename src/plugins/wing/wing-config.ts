@@ -681,15 +681,21 @@ export interface StoredWingConfig {
   otherIssue: string | null;
 }
 
+/** Whether `stored` has a routing record (bridgeLastActiveRouting) that is no object: nothing can be read of it (withRoutingRecord). */
+export function routingRecordLost(stored: unknown): stored is Record<string, unknown> {
+  return isRecord(stored) && stored.bridgeLastActiveRouting !== undefined && !isRecord(stored.bridgeLastActiveRouting);
+}
+
 const describeIssues = (issues: z.core.$ZodIssue[]): string => formatZodIssues(issues, "config");
 
 /**
  * `stored` with a routing record that is no object ("x", [1], null, 5) made an empty one, which show
  * mode cannot read either: turning the bridge on is then asked for (unreadableRecord, wing-show-mode.ts),
- * where a field reset like the others would read as a bridge that never ran.
+ * where a field reset like the others would read as a bridge that never ran. The plugin says so when it
+ * loads the config (routingRecordLost).
  */
 function withRoutingRecord(stored: unknown): unknown {
-  return isRecord(stored) && stored.bridgeLastActiveRouting !== undefined && !isRecord(stored.bridgeLastActiveRouting) ? { ...stored, bridgeLastActiveRouting: {} } : stored;
+  return routingRecordLost(stored) ? { ...stored, bridgeLastActiveRouting: {} } : stored;
 }
 
 /**

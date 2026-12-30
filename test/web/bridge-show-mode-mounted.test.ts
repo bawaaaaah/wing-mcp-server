@@ -176,7 +176,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
     expect(on.doc.body.textContent).to.include("No connected app is affected now.").and.not.include("0 connected");
     await on.unmount();
 
-    const off = await show({ ...server, enabled: false, consoles, clients: [] }, ["the OSC bridge's port changed (2223 -> 3223) since it last ran: its apps are cut off"]);
+    const off = await show({ ...server, enabled: false, consoles, clients: [] }, ["the OSC bridge's port changed (2223 -> 3223) since it last ran: apps set to the old one no longer reach it"]);
     await off.click(dialogButton(off, "Turn bridge on") as FakeElement, 50);
     expect(off.doc.body.textContent).to.include("No connected app is affected.").and.include("apps set to the old one no longer reach it").and.not.include("cut off");
   });

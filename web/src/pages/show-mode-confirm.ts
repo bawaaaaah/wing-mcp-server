@@ -51,8 +51,7 @@ function consequenceOfMove(text: string): string {
  * Show mode's reasons as the question lists them, each once: a sentence, arrows, no API wording
  * (humaniseSyncText), consoles by their name, and what is asked about told as what will happen, the
  * server naming it in the past ("console A moved (…)"). Left as it is where it is past: a listener or the
- * bridge turned back on after its console or its port changed: nobody is on it to be cut off, so the
- * apps set to what it had before are what is said. A console moving cuts off the apps on it, and console
+ * bridge turned back on after its console or its port changed. A console moving cuts off the apps on it, and console
  * A moving while tablets only find the bridge through it all of them, on console B too: said, the reason
  * not saying it.
  */
@@ -66,7 +65,6 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
       }
       text += consequenceOfMove(text);
     }
-    text = text.replace(/(\) since it last ran: )(?:its (?:apps|tablets)|connected devices) are cut off$/, "$1apps set to the old one no longer reach it");
     text = humaniseSyncText(text).replace(/\bconsole ([AB])\b/g, "Console $1");
     return text.charAt(0).toUpperCase() + text.slice(1);
   });

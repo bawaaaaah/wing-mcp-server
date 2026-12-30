@@ -1,6 +1,6 @@
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { BridgeIdentityDirectory, type BridgeClient, type ConnectedClient } from "./wing-bridge-directory.js";
-import { BridgeListeners, type BridgeListenErrors } from "./wing-bridge-listeners.js";
+import { BridgeListeners, LISTENER_KINDS, type BridgeListenErrors } from "./wing-bridge-listeners.js";
 import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
 import { consoleUnder, peerEndpointKey, routingViewOfSettings, type BridgeSettings } from "./wing-bridge-settings.js";
 import { BridgeConsoleSide, type BridgeSideHost, type MixStrip } from "./wing-bridge-side.js";
@@ -573,13 +573,14 @@ export class WingBridge {
 
   /**
    * What the show-mode gate needs from the running bridge: the routing it last ran with, how many
-   * devices are connected, and which of them a routing change would move (from what is known of them;
-   * nothing is looked up).
+   * devices are connected, which listeners could not listen, and which devices a routing change would
+   * move (from what is known of them; nothing is looked up).
    */
   routingGate(): BridgeRoutingGateOptions {
     return {
       lastActive: this.lastActiveRouting,
       connected: () => ({ osc: this.osc?.getClients().length ?? 0, native: this.native?.getStatus().sessions.length ?? 0 }),
+      notListening: () => LISTENER_KINDS.filter((kind) => this.listeners.errors[kind] !== null),
       movedClients: (before, after) => {
         const moved = new Set<string>();
         for (const client of this.connectedClients()) {

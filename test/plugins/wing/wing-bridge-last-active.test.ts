@@ -185,6 +185,49 @@ describe("bridge show-mode gate: the routing the bridge last ran with survives a
     }
   });
 
+  // Review of dc1689b: replaced by an empty record without a word.
+  it("a stored record that is no object is said once in the server's log as it loads, by its key; one that is, or none, is not", async () => {
+    const saved = store.stored();
+    const warn = console.warn;
+    const said: string[] = [];
+    const loaded = async (record: unknown): Promise<string[]> => {
+      await stopPlugin();
+      await store.set({ ...saved, bridgeLastActiveRouting: record });
+      said.length = 0;
+      plugin = new WingPlugin(store, new EventBus());
+      await plugin.start();
+      return said.filter((line) => line.includes("bridgeLastActiveRouting"));
+    };
+    console.warn = (...args: unknown[]) => void said.push(args.join(" "));
+    try {
+      for (const record of ["garbage", [1], null, 5]) {
+        expect(await loaded(record), JSON.stringify(record)).to.have.length(1);
+      }
+      expect((await loaded("x"))[0]).to.match(/^\[wing-plugin\] persisted config: bridgeLastActiveRouting is not an object/);
+      for (const record of [undefined, {}, lastActiveRoutingFor(null, WingConfigSchema.parse(base))]) {
+        expect(await loaded(record), JSON.stringify(record)).to.deep.equal([]);
+      }
+    } finally {
+      console.warn = warn;
+    }
+  });
+
+  // Review of dc1689b, through the plugin's own saves: what is recorded depends on whether show mode asked.
+  it("the interface changed under the OSC bridge: recorded for the native bridge, off, once confirmed in show mode only", async () => {
+    const nativeRan = { port: 8958, bindAddress: "127.0.0.1" };
+    const native = () => (store.stored().bridgeLastActiveRouting as { lastListeners: { native: unknown } }).lastListeners.native;
+    for (const showMode of [false, true]) {
+      await stopPlugin();
+      const on = WingConfigSchema.parse({ ...base, showMode, bridgeNative: true, bridgeNativePort: 8958 });
+      const off = { ...on, bridgeNative: false };
+      await store.set({ ...off, bridgeLastActiveRouting: lastActiveRoutingFor(on, off) });
+      plugin = new WingPlugin(store, new EventBus());
+      await plugin.start();
+      await configureBridge(ctx(), { bindAddress: "127.0.0.3", confirm: true });
+      expect(native(), `show mode ${showMode}`).to.deep.equal(showMode ? { ...nativeRan, bindAddress: "127.0.0.3" } : nativeRan);
+    }
+  });
+
   it("the generic config route refuses the same after a restart", async () => {
     await configureBridge(ctx(), { enabled: false });
     await configureBridge(ctx(), { defaultConsole: "B" });
@@ -242,8 +285,8 @@ describe("WingBridge's listeners that are not listening, for the show-mode gate"
       await bridge.configure({ ...bridgeSettingsFromConfig(saved), nativeRefusal: "bridgeNativePort: this server's own port" });
       const { osc, native, discovery } = bridge.getStatus().listenErrors;
       expect([osc, native, discovery]).to.not.include(null);
-      expect(asks({ bridgeOscPort: 8956 })).to.deep.equal([`the OSC bridge's port changed (${saved.bridgeOscPort} -> 8956): its apps are cut off`]);
-      expect(asks({ bridgeNativePort: 8957 })).to.deep.equal(["the native bridge's port changed (8955 -> 8957): its tablets are cut off"]);
+      expect(asks({ bridgeOscPort: 8956 })).to.deep.equal([`the OSC bridge's port changed (${saved.bridgeOscPort} -> 8956): apps set to the old one no longer reach it`]);
+      expect(asks({ bridgeNativePort: 8957 })).to.deep.equal(["the native bridge's port changed (8955 -> 8957): apps set to the old one no longer reach it"]);
       expect(asks({ bridgeName: "X" })).to.deep.equal(["the bridge's name changed (default -> X): tablets find it under another name"]);
       expect(asks({ bridgeProtectGlobal: false })).to.deep.equal([]);
     } finally {
@@ -318,7 +361,8 @@ describe("lastActiveRoutingFor", () => {
 });
 
 /** Said of listeners turned on, the record not saying what they last ran with. */
-const NOT_KNOWN = (what: string): string => `turned on (${what}), and the settings last used cannot be read from the saved config: connected devices may be cut off`;
+const NOT_KNOWN = (what: string): string =>
+  `${what} turned on, and the saved config does not say what settings ${what.endsWith("are") ? "they" : "it"} last ran with: apps set to other ones may no longer reach the bridge`;
 
 describe("bridge routing gate: console A's OSC port", () => {
   const config = (patch: Record<string, unknown>): WingConfig => WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, ...patch });
@@ -367,12 +411,12 @@ describe("bridge routing gate: console A's OSC port", () => {
     expect(view).to.not.equal(null);
     expect(view?.oscPort).to.equal(undefined);
     const off = { ...config({ bridgeEnabled: false, oscPort: 2224 }), bridgeLastActiveRouting: old };
-    expect(bridgeRoutingChangesNeedingConfirm(off, config({ oscPort: 2224 }), { lastActive: view })).to.deep.equal([NOT_KNOWN("OSC bridge")]);
+    expect(bridgeRoutingChangesNeedingConfirm(off, config({ oscPort: 2224 }), { lastActive: view })).to.deep.equal([NOT_KNOWN("the OSC bridge is")]);
     // Its host still is.
     expect(bridgeRoutingChangesNeedingConfirm(off, config({ host: "10.0.0.9" }), { lastActive: view })).to.deep.equal([
       "bridge turned on with a routing other than the one it last ran with",
       "console A moved (10.0.0.1 -> 10.0.0.9) while devices are routed to it",
-      NOT_KNOWN("OSC bridge"),
+      NOT_KNOWN("the OSC bridge is"),
     ]);
     // Nor is one that is not a number; what else it says still counts.
     expect(parseRoutingView({ ...old, oscPort: "2223" })).to.deep.equal(old);
@@ -390,7 +434,7 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
     return bridgeRoutingChangesNeedingConfirm(off, { ...off, [part]: true }, { lastActive: parseRoutingView(record) });
   };
 
-  const ALL = "OSC bridge, native bridge, discovery";
+  const ALL = "the OSC bridge, the native bridge and discovery are";
 
   // Review of 32931d1: a config saved by the version before, a listener off at the upgrade: its port changed,
   // then turned back on, was compared with nothing.
@@ -399,9 +443,9 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
     for (const patch of [{ bridgeOscPort: 9000 }, { bridgeNativePort: 9001 }, { bridgeBindAddress: "10.0.0.5" }, { bridgeName: "X" }, { bridgeAdvertiseHost: "10.9.9.9" }, {}]) {
       const text = JSON.stringify(patch);
       expect(backOn("bridgeEnabled", patch, RAN), text).to.deep.equal([NOT_KNOWN(ALL)]);
-      expect(backOn("bridgeOsc", patch, { ...RAN, lastConsoleA: { osc: { host: "10.0.0.1", oscPort: 2223 } } }), text).to.deep.equal([NOT_KNOWN("OSC bridge")]);
-      expect(backOn("bridgeNative", patch, RAN), text).to.deep.equal([NOT_KNOWN("native bridge, discovery")]);
-      expect(backOn("bridgeDiscovery", patch, RAN), text).to.deep.equal([NOT_KNOWN("discovery")]);
+      expect(backOn("bridgeOsc", patch, { ...RAN, lastConsoleA: { osc: { host: "10.0.0.1", oscPort: 2223 } } }), text).to.deep.equal([NOT_KNOWN("the OSC bridge is")]);
+      expect(backOn("bridgeNative", patch, RAN), text).to.deep.equal([NOT_KNOWN("the native bridge and discovery are")]);
+      expect(backOn("bridgeDiscovery", patch, RAN), text).to.deep.equal([NOT_KNOWN("discovery is")]);
     }
     // It does not say that the OSC bridge was off: taken as if it ran.
     expect(backOn("bridgeEnabled", { oscPort: 2224 }, RAN)).to.deep.equal([
@@ -418,15 +462,15 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
       return { ...next, bridgeLastActiveRouting: lastActiveRoutingFor(previous, next) };
     };
     const moved = saved(saved(saved(upgraded, { bridgeOscPort: 9000 }), { bridgeEnabled: false }), { bridgeEnabled: true });
-    expect(bridgeRoutingChangesNeedingConfirm(moved, { ...moved, bridgeOsc: true })).to.deep.equal([NOT_KNOWN("OSC bridge")]);
+    expect(bridgeRoutingChangesNeedingConfirm(moved, { ...moved, bridgeOsc: true })).to.deep.equal([NOT_KNOWN("the OSC bridge is")]);
     const ran = saved(saved(moved, { bridgeOsc: true }), { bridgeOsc: false });
     expect(bridgeRoutingChangesNeedingConfirm(ran, { ...ran, bridgeOsc: true })).to.deep.equal([]);
   });
 
   it("what its listeners ran with not being an object is not known either; the same of one of them", () => {
     for (const lastListeners of ["x", null, 5, [1]]) {
-      expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { ...RAN, lastListeners }), JSON.stringify(lastListeners)).to.deep.equal([NOT_KNOWN("OSC bridge")]);
-      expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { ...RAN, lastListeners: { osc: lastListeners } }), JSON.stringify(lastListeners)).to.deep.equal([NOT_KNOWN("OSC bridge")]);
+      expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { ...RAN, lastListeners }), JSON.stringify(lastListeners)).to.deep.equal([NOT_KNOWN("the OSC bridge is")]);
+      expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { ...RAN, lastListeners: { osc: lastListeners } }), JSON.stringify(lastListeners)).to.deep.equal([NOT_KNOWN("the OSC bridge is")]);
     }
     // One it does not name never ran.
     expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { ...RAN, lastListeners: {} })).to.deep.equal([]);
@@ -451,11 +495,11 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
   });
 
   it("saved before console A was kept for each part, or without its OSC port: the host the bridge ran with is still compared", () => {
-    expect(backOn("bridgeNative", { host: "10.0.0.9" }, RAN), "while the bridge runs, nothing says what the native bridge ran for").to.deep.equal([NOT_KNOWN("native bridge, discovery")]);
+    expect(backOn("bridgeNative", { host: "10.0.0.9" }, RAN), "while the bridge runs, nothing says what the native bridge ran for").to.deep.equal([NOT_KNOWN("the native bridge and discovery are")]);
     expect(backOn("bridgeEnabled", { host: "10.0.0.9", bridgeDiscovery: false }, RAN)).to.deep.equal([
       TURNED_ON,
       "console A moved (10.0.0.1 -> 10.0.0.9) since the bridge last ran with its address (OSC bridge, native bridge, turned back on)",
-      NOT_KNOWN("OSC bridge, native bridge"),
+      NOT_KNOWN("the OSC bridge and the native bridge are"),
     ]);
     const noPort = { ...RAN, oscPort: undefined };
     expect(backOn("bridgeEnabled", { oscPort: 2224 }, noPort)).to.deep.equal([NOT_KNOWN(ALL)]);
@@ -469,7 +513,7 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
       const record = { ...RAN, lastConsoleA: { osc, native: consoleA }, lastListeners: { osc, native: { port: 9001, bindAddress: 7 } } };
       expect(backOn("bridgeNative", { host: "10.0.0.9", bridgeDiscovery: false }, record), JSON.stringify(osc)).to.deep.equal([
         moved,
-        "the native bridge's port changed (9001 -> 2222) since it last ran: its tablets are cut off",
+        "the native bridge's port changed (9001 -> 2222) since it last ran: apps set to the old one no longer reach it",
       ]);
       // The OSC bridge's own part cannot be read: that it ran is still known, for the console A the bridge ran with.
       const off = backOn("bridgeEnabled", { oscPort: 2224, bridgeNative: false }, record);
@@ -493,7 +537,7 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
     }
     // What it says of a part is read all the same.
     expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { profiles: "x", lastListeners: { osc: { port: 3223 } } })).to.deep.equal([
-      "the OSC bridge's port changed (3223 -> 9000) since it last ran: its apps are cut off",
+      "the OSC bridge's port changed (3223 -> 9000) since it last ran: apps set to the old one no longer reach it",
     ]);
   });
 });

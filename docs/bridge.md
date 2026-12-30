@@ -480,12 +480,16 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   (`bridgeOscPort`, `bridgeNativePort`) and interface (`bridgeBindAddress`), and, while discovery is
   answered, `bridgeName`, `bridgeAdvertiseHost` and `bridgeSerialMode`. Also when that listener is on but
   not listening (its port taken, or this server's own: `listenErrors`): its port may have been taken for a
-  moment only, and its devices keep trying the address they know. A part of the bridge (OSC, native apps, discovery), or the whole
+  moment only, and its devices keep trying the address they know (nobody is on it: the reason then says that
+  apps set to the old address no longer reach it, not that they are cut off). A part of the bridge (OSC, native apps, discovery), or the whole
   bridge, turned off, then on again after table A moved or any of these settings changed asks as changing
   them while it runs does: table A's address and the settings each part last ran with are kept in
   `bridgeLastActiveRouting.lastConsoleA` and `.lastListeners`. The interface, one setting for two parts, is
-  asked once: confirmed while one runs, it is not asked again when the other is turned back on. A part that
-  never ran asks nothing when it is turned on. Giving table A its first address asks only while devices routed to B are on the OSC
+  asked once: confirmed while one runs, it is not asked again when the other is turned back on. Changed
+  with show mode off, nobody was asked: the part that is off keeps the interface it last ran on in the record,
+  and turning it back on in show mode asks. A part that never ran asks nothing when it is turned on. With OSC
+  and native apps both off, the bridge on, nobody is on table A: moving it asks nothing, turning a part back
+  on does. Giving table A its first address asks only while devices routed to B are on the OSC
   bridge, which restarts: with everyone on A, or the OSC bridge off, it cuts nobody off. Turning a part
   off (`bridgeOsc`, `bridgeNative`, `bridgeDiscovery`), the bridge staying on, asks only while devices are
   connected to it at that moment, and says how many will be disconnected: OSC apps heard in the last 30 s
@@ -512,7 +516,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
   there it is refused with "turn show mode off or the bridge off to move console A" (the bridge tools
   cannot change `host`); the native and discovery ports likewise ("turn show mode off or the bridge off to change it"). The bridge's own
-  settings are confirmed in the Bridge tab.
+  settings are confirmed in the Bridge tab, or in the Config tab for those the Bridge tab does not edit
+  (`bridgeBindAddress`, `bridgeAdvertiseHost`, `bridgeSerialMode`, `bridgeOsc`): the refusal names the tab;
+  `wing_bridge_configure` with `confirm: true` changes any of them.
   Moved while the bridge was off, it is turning the bridge on that is refused,
   and the Bridge tab or `wing_bridge_*` tools confirm that. When another save (two clients at once) changes the config between a change's
   check and its turn to be applied, the change is checked again on the config then in force: what it
@@ -600,8 +606,8 @@ Limits:
   what a part that is off last ran with: turning it on asks once, whatever changed or not, until a save
   made while it runs records it. Console A's OSC port and the native and discovery ports, missing, are not
   compared. An optional part of the record that cannot be read (a config file edited by hand) counts as
-  missing, the others still read; when the routing itself cannot be read (or the record is not an object),
-  turning the bridge on asks.
+  missing, the others still read; when the routing itself cannot be read (or the record is not an object,
+  which the server's log says at startup), turning the bridge on asks.
 - Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so
   nothing moves from one table to the other. Intentional.

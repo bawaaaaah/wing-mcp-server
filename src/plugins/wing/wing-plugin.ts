@@ -20,7 +20,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { CONFIG_PORT_FIELDS, bridgeBindFamilyProblem, bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { CONFIG_PORT_FIELDS, bridgeBindFamilyProblem, bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, routingRecordLost, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -1447,7 +1447,7 @@ export class WingPlugin implements McpPlugin {
     // Show mode (wing-show-mode.ts), in the queue, where the config in force cannot change under the
     // check: a patch cleared over this very config passes; anything else meets every gate.
     const cleared = patch === undefined ? undefined : { clearance: built ?? clearance, patch };
-    assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, cleared);
+    const confirmed = assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, cleared);
     // Routing a device to console B with no B to reach is refused while the bridge is on, from
     // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's
     // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
@@ -1481,7 +1481,7 @@ export class WingPlugin implements McpPlugin {
       throw new WingValueError(problems.join(" "));
     }
     // The routing the bridge last ran with is the server's record (show-mode gate across restarts).
-    const lastActiveRouting = lastActiveRoutingFor(previous, parsed);
+    const lastActiveRouting = lastActiveRoutingFor(previous, parsed, { confirmed });
     if (lastActiveRouting) {
       parsed.bridgeLastActiveRouting = lastActiveRouting;
     } else {
@@ -1590,6 +1590,11 @@ export class WingPlugin implements McpPlugin {
         // (and writes a still-untouched invalid sync section back as it was, see setConfig).
         if (loaded.otherIssue) {
           console.error(`[wing-plugin] PERSISTED CONFIG PARTLY INVALID: ${loaded.otherIssue} The other settings were kept; the next save rewrites them.`);
+        }
+        if (routingRecordLost(stored)) {
+          console.warn(
+            "[wing-plugin] persisted config: bridgeLastActiveRouting is not an object, so what the bridge last ran with is lost: with show mode on, turning the bridge on asks for a confirmation. The next save rewrites it.",
+          );
         }
         this.syncInvalid = null;
         if (loaded.syncIssue && loaded.syncInvalid) {
