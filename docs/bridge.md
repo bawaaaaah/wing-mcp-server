@@ -478,13 +478,14 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   discovery announces, since every device connected to that listener is cut off, whichever table it is
   on: table A's `host` or `oscPort` even with every device on B, the bridge's own ports
   (`bridgeOscPort`, `bridgeNativePort`) and interface (`bridgeBindAddress`), and, while discovery is
-  answered, `bridgeName`, `bridgeAdvertiseHost` and `bridgeSerialMode`. Not when that listener is on but
-  not listening (its port taken, or this server's own: `listenErrors`): nobody is connected to it, so its
-  port is corrected without a question. A part of the bridge (OSC, native apps, discovery), or the whole
+  answered, `bridgeName`, `bridgeAdvertiseHost` and `bridgeSerialMode`. Also when that listener is on but
+  not listening (its port taken, or this server's own: `listenErrors`): its port may have been taken for a
+  moment only, and its devices keep trying the address they know. A part of the bridge (OSC, native apps, discovery), or the whole
   bridge, turned off, then on again after table A moved or any of these settings changed asks as changing
   them while it runs does: table A's address and the settings each part last ran with are kept in
-  `bridgeLastActiveRouting.lastConsoleA` and `.lastListeners`. A part that never ran asks nothing when it
-  is turned on. Giving table A its first address asks only while devices routed to B are on the OSC
+  `bridgeLastActiveRouting.lastConsoleA` and `.lastListeners`. The interface, one setting for two parts, is
+  asked once: confirmed while one runs, it is not asked again when the other is turned back on. A part that
+  never ran asks nothing when it is turned on. Giving table A its first address asks only while devices routed to B are on the OSC
   bridge, which restarts: with everyone on A, or the OSC bridge off, it cuts nobody off. Turning a part
   off never asks. And turning the bridge back on with a routing that
   differs from the one it last ran with (changes saved while it was off). The connected clients that
@@ -578,11 +579,12 @@ Limits:
   in the config (`bridgeLastActiveRouting`, kept by the server: a saved body's own value is ignored), so
   it holds across a restart. A config last saved with the bridge on records it on its next save; one that
   was off before this record existed has none, and turning the bridge on is then compared with nothing.
-  A record saved by an older server lacks what it did not keep yet (console A's OSC port, the native and
-  discovery ports, `lastConsoleA`, `lastListeners`), and only that is not compared: a listener's port
-  changed while it was off is then not asked for once, until a save made while it runs records it. An
-  optional part of the record that cannot be read (a config file edited by hand) is left out alone, the
-  others still counting; when the routing itself cannot be read, turning the bridge on asks.
+  A record saved by an older server lacks what it did not keep yet. Without `lastListeners`, nothing says
+  what a part that is off last ran with: turning it on asks once, whatever changed or not, until a save
+  made while it runs records it. Console A's OSC port and the native and discovery ports, missing, are not
+  compared. An optional part of the record that cannot be read (a config file edited by hand) counts as
+  missing, the others still read; when the routing itself cannot be read (or the record is not an object),
+  turning the bridge on asks.
 - Setting B's address for the first time (`sync.peerHost` from empty) while profiles already route to B
   is not gated in show mode, though it brings those devices live on B: until then they were refused, so
   nothing moves from one table to the other. Intentional.

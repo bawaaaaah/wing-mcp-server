@@ -8,7 +8,7 @@
 import { expect } from "chai";
 import { BridgeProfileSchema, bridgeConfigDefaults, WingSyncConfigSchema, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import { LISTENER_KINDS, listenerKey, listenerRuns, type ListenerKind } from "../../../src/plugins/wing/wing-bridge-listeners.js";
-import { bridgeSettingsFromConfig } from "../../../src/plugins/wing/wing-bridge-settings.js";
+import { bridgeSettingsFromConfig, type BridgeSettings } from "../../../src/plugins/wing/wing-bridge-settings.js";
 import {
   assertConfigChangeAllowed,
   CONFIG_GATES,
@@ -22,6 +22,7 @@ import { portReason, reason } from "./gate-reasons.js";
 
 const SYNC_ON = WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
 const SYNC_OFF = WingSyncConfigSchema.parse({ enabled: false, peerHost: "10.0.0.2", strips: [{ kind: "ch", a: 1 }] });
+const MON_A = BridgeProfileSchema.parse({ id: "foh", name: "FOH", match: { ip: "10.0.0.8" }, mode: "safes", console: "A" });
 const MON_B = BridgeProfileSchema.parse({ id: "mon", name: "Monitors", match: { ip: "10.0.0.7" }, mode: "safes", console: "B" });
 
 function config(over: Partial<WingConfig> = {}): WingConfig {
@@ -34,11 +35,11 @@ function config(over: Partial<WingConfig> = {}): WingConfig {
 
 /**
  * What the generic route's gate does with `port` changed over `base`: "saved", or the refusal's class and
- * reasons. `lastActive`, `idle`: what the running bridge says (its last routing, what is not listening).
+ * reasons. `lastActive`: the last routing, as the running bridge says it.
  */
-function outcome(base: WingConfig, port: Partial<WingConfig>, lastActive: BridgeRoutingView | null = null, idle?: (kind: ListenerKind) => boolean): "saved" | { gate: string; reasons: string[] } {
+function outcome(base: WingConfig, port: Partial<WingConfig>, lastActive: BridgeRoutingView | null = null): "saved" | { gate: string; reasons: string[] } {
   try {
-    assertConfigChangeAllowed({ previous: base, next: { ...base, ...port } }, { bridgeRouting: () => ({ lastActive, movedClients: () => [], ...(idle ? { idle } : {}) }) });
+    assertConfigChangeAllowed({ previous: base, next: { ...base, ...port } }, { bridgeRouting: () => ({ lastActive, movedClients: () => [] }) });
     return "saved";
   } catch (err) {
     if (err instanceof WingSyncShowModeGateError) {
@@ -103,39 +104,68 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
   // A listener's key is compared with the one it runs with or, off, last ran with, so a change split over
   // several saves (off, changed, on again) is asked as the one that makes it at once.
   describe("whatever changes the key of a listener that runs, or ran, is asked, over any sequence of saves", () => {
-    /** Discovery's key without the native port it announces: the native bridge's own key has it. */
-    const keyOf = (kind: ListenerKind, saved: WingConfig): string => {
-      const settings = bridgeSettingsFromConfig(saved);
-      return listenerKey(kind, kind === "discovery" ? { ...settings, nativePort: 0 } : settings);
-    };
     const consoleAOf = (saved: WingConfig): string => `${saved.host}:${saved.oscPort}`;
+    const routingOf = (saved: WingConfig): string => JSON.stringify([saved.bridgeDefaultConsole, saved.bridgeProfiles.map((p) => [p.id, p.match, p.console])]);
+    const routes = (saved: WingConfig, to: "A" | "B"): boolean => saved.bridgeDefaultConsole === to || saved.bridgeProfiles.some((p) => p.console === to);
 
-    /** Makes each save in turn (one asked is confirmed), checking after each that it was asked when it had to be, and only then. */
+    /**
+     * Makes each save in turn (one asked is confirmed), checking after each that it was asked when it had to
+     * be, and only then: a listener's key is compared whole (discovery's with the native port it announces)
+     * with the settings it last ran with. Two exceptions:
+     * - a setting two keys hold (the interface, OSC's and native's; the native port, native's and discovery's)
+     *   changed under one listener is asked once, for both;
+     * - the OSC bridge running without console A's address served console B's apps only: given its first one,
+     *   it cuts off those, if any, and nobody when it was off.
+     */
     function checkSaves(start: WingConfig, steps: readonly Partial<WingConfig>[]): number {
       const save = (previous: WingConfig | null, next: WingConfig): WingConfig => {
         const record = JSON.parse(JSON.stringify(lastActiveRoutingFor(previous, next))) as Record<string, unknown>;
         return { ...next, bridgeLastActiveRouting: record };
       };
-      const ranWith = new Map<ListenerKind, string>();
-      let routedTo = "";
+      const runs = (kind: ListenerKind, saved: WingConfig): boolean => listenerRuns(kind, bridgeSettingsFromConfig(saved));
+      const ranWith = new Map<ListenerKind, BridgeSettings>();
+      let lastOn = start;
       const run = (saved: WingConfig): void => {
-        for (const kind of LISTENER_KINDS.filter((k) => listenerRuns(k, bridgeSettingsFromConfig(saved)))) {
-          ranWith.set(kind, keyOf(kind, saved));
+        const now = bridgeSettingsFromConfig(saved);
+        const running = LISTENER_KINDS.filter((kind) => runs(kind, saved));
+        for (const [shared, holders] of [["bindAddress", ["osc", "native"]], ["nativePort", ["native", "discovery"]]] as const) {
+          for (const from of holders.filter((kind) => running.includes(kind)).flatMap((kind) => ranWith.get(kind)?.[shared] ?? [])) {
+            for (const [kind, last] of ranWith) {
+              if ((holders as readonly ListenerKind[]).includes(kind) && last[shared] === from) {
+                ranWith.set(kind, { ...last, [shared]: now[shared] });
+              }
+            }
+          }
         }
-        routedTo = saved.bridgeEnabled ? consoleAOf(saved) : routedTo;
+        for (const kind of running) {
+          ranWith.set(kind, now);
+        }
+        lastOn = saved.bridgeEnabled ? saved : lastOn;
       };
       let current = save(null, start);
       run(current);
       let asked = 0;
       for (const [i, step] of steps.entries()) {
         const next = { ...current, ...step };
-        const running = LISTENER_KINDS.filter((kind) => listenerRuns(kind, bridgeSettingsFromConfig(next)));
-        const changed = running.some((kind) => ranWith.has(kind) && ranWith.get(kind) !== keyOf(kind, next));
-        // Console A moved is asked with devices routed to it whether or not a listener holds that address.
-        const routed = next.bridgeEnabled && next.bridgeDefaultConsole === "A" && consoleAOf(next) !== routedTo;
-        const was = outcome(current, step, parseRoutingView(current.bridgeLastActiveRouting)) !== "saved";
-        expect(was, JSON.stringify({ osc: start.bridgeOsc, native: start.bridgeNative, discovery: start.bridgeDiscovery, console: start.bridgeDefaultConsole, steps: steps.slice(0, i + 1) })).to.equal(changed || routed);
-        asked += was ? 1 : 0;
+        const changed = LISTENER_KINDS.some((kind) => {
+          const was = ranWith.get(kind);
+          // On, or stopped by console A's address cleared alone.
+          if (!was || !(runs(kind, next) || (runs(kind, current) && runs(kind, { ...next, host: current.host })))) {
+            return false;
+          }
+          const now = bridgeSettingsFromConfig(next);
+          const nobody = kind === "osc" && was.consoleHost === "" && !(runs(kind, current) && routes(current, "B"));
+          return listenerKey(kind, nobody ? { ...was, consoleHost: now.consoleHost, consoleOscPort: now.consoleOscPort } : was) !== listenerKey(kind, { ...now, native: was.native });
+        });
+        // Asked whether or not a listener holds it: console A moved with devices routed to it, and a device
+        // that may go to another console.
+        const moved = lastOn.host !== "" && consoleAOf(next) !== consoleAOf(lastOn) && routes(lastOn, "A") && routes(next, "A");
+        const rerouted = routingOf(next) !== routingOf(lastOn) && (routes(lastOn, "B") || routes(next, "B"));
+        const refused = outcome(current, step, parseRoutingView(current.bridgeLastActiveRouting)) !== "saved";
+        expect(refused, JSON.stringify({ osc: start.bridgeOsc, native: start.bridgeNative, discovery: start.bridgeDiscovery, console: start.bridgeDefaultConsole, steps: steps.slice(0, i + 1) })).to.equal(
+          next.bridgeEnabled && (changed || moved || rerouted),
+        );
+        asked += refused ? 1 : 0;
         current = save(current, next);
         run(current);
       }
@@ -190,23 +220,56 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     });
 
     it("random saves of several settings and switches at once, one after another", () => {
-      // A fixed seed: the same walks every run.
+      // mulberry32 from a fixed seed: the same walks every run, no two alike (a generator whose product
+      // passes 2^53 falls into a short cycle: 1500 walks, 492 of them distinct).
       let seed = 22;
+      /* eslint-disable no-bitwise -- the generator is made of them */
       const pick = (n: number): number => {
-        seed = (seed * 1103515245 + 12345) % 2147483648;
-        return Math.floor((seed / 2147483648) * n);
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
       };
+      /* eslint-enable no-bitwise */
       const pool: Partial<WingConfig>[] = [
         ...KEY_SETTINGS, ...OTHER_SETTINGS,
         { host: "10.0.0.1" }, { oscPort: 2223 }, { discoveryPort: 2222 }, { meterTcpPort: 2222 }, { bridgeBindAddress: "" }, { bridgeName: "" },
+        { host: "" }, { bridgeProfiles: [MON_B] }, { bridgeProfiles: [MON_A] }, { bridgeProfiles: [] },
         ...SWITCHES.flatMap((key) => [{ [key]: true }, { [key]: true }, { [key]: false }]),
       ];
       let asked = 0;
+      const walks = new Set<string>();
       for (let walk = 0; walk < 1500; walk += 1) {
         const steps = Array.from({ length: 8 }, () => Object.assign({}, ...Array.from({ length: 1 + pick(3) }, () => pool[pick(pool.length)])) as Partial<WingConfig>);
-        asked += checkSaves(STARTS[pick(STARTS.length)]!, steps);
+        const start = pick(STARTS.length);
+        walks.add(JSON.stringify([start, steps]));
+        asked += checkSaves(STARTS[start]!, steps);
       }
+      expect(walks.size, "distinct walks").to.equal(1500);
       expect(asked).to.be.greaterThan(1000);
+    });
+
+    it("the native port changed while discovery is off is asked under the native bridge's words, and not again when discovery is back on", () => {
+      const start = STARTS.find((each) => each.bridgeDiscovery)!;
+      for (const steps of [[{ bridgeDiscovery: false }, { bridgeNativePort: 9001 }, { bridgeDiscovery: true }], [{ bridgeNative: false }, { bridgeNativePort: 9001 }, { bridgeDiscovery: false, bridgeNative: true }, { bridgeDiscovery: true }]]) {
+        expect(checkSaves(start, steps), JSON.stringify(steps)).to.equal(1);
+      }
+      expect(outcome(start, { bridgeNativePort: 9001 })).to.deep.equal({ gate: "bridge", reasons: [`the native bridge's port changed (${start.bridgeNativePort} -> 9001): its tablets are cut off`] });
+    });
+
+    // Review of 32931d1: asked, the interface confirmed under the OSC bridge was asked again of the native
+    // bridge turned back on (on the whole-config PUT, a refusal that cannot be confirmed).
+    it("the interface changed under one listener is not asked again when the other is turned back on; what was not asked still is", () => {
+      const start = config({ sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true });
+      const bind = { bridgeBindAddress: "10.0.0.5" };
+      expect(checkSaves(start, [{ bridgeNative: false }, bind, { bridgeNative: true }])).to.equal(1);
+      expect(checkSaves(start, [{ bridgeOsc: false }, bind, { bridgeOsc: true }])).to.equal(1);
+      // Both off when it changed: asked of the first one back on, for both.
+      expect(checkSaves(start, [{ bridgeOsc: false, bridgeNative: false }, bind, { bridgeOsc: true }, { bridgeNative: true }])).to.equal(1);
+      // Its own port, changed at the same time, was asked of nobody.
+      expect(checkSaves(start, [{ bridgeNative: false }, { ...bind, bridgeNativePort: 9001 }, { bridgeNative: true }])).to.equal(2);
+      // Never on another interface than the one it is back on: nothing to ask, whatever the other did meanwhile.
+      expect(checkSaves(start, [{ bridgeNative: false }, bind, { bridgeBindAddress: "" }, { bridgeNative: true }])).to.equal(2);
     });
   });
 
@@ -277,18 +340,6 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
         expect(outcome(off, { [part]: true }, parseRoutingView(off.bridgeLastActiveRouting)), `${part} back on, devices on ${bridgeDefaultConsole}`).to.equal("saved");
       }
     }
-  });
-
-  it("a listener that is on but not listening (its port taken, or refused): its settings are corrected without a question", () => {
-    const base = config({ sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeDiscovery: true, bridgeDefaultConsole: "B" });
-    const port = { bridgeNativePort: 9001 };
-    const only = (...kinds: ListenerKind[]) => (kind: ListenerKind): boolean => kinds.includes(kind);
-    expect(outcome(base, port, null, only("native", "discovery"))).to.equal("saved");
-    expect(outcome(base, port, null, only("osc"))).to.have.property("gate", "bridge");
-    // The interface is the OSC bridge's too, which listens; and console A's address under it.
-    expect(outcome(base, { bridgeBindAddress: "10.0.0.5" }, null, only("native", "discovery"))).to.have.property("gate", "bridge");
-    expect(outcome(base, { bridgeBindAddress: "10.0.0.5" }, null, only("osc", "native", "discovery"))).to.equal("saved");
-    expect(outcome({ ...base, bridgeNative: false }, { host: "10.0.0.9" }, null, only("osc"))).to.equal("saved");
   });
 
   it("the bridge gate reads console A's OSC port, and the native port while the native bridge is on (inputs)", () => {

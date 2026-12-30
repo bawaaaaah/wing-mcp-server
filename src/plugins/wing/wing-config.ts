@@ -684,15 +684,25 @@ export interface StoredWingConfig {
 const describeIssues = (issues: z.core.$ZodIssue[]): string => formatZodIssues(issues, "config");
 
 /**
+ * `stored` with a routing record that is no object ("x", [1], null, 5) made an empty one, which show
+ * mode cannot read either: turning the bridge on is then asked for (unreadableRecord, wing-show-mode.ts),
+ * where a field reset like the others would read as a bridge that never ran.
+ */
+function withRoutingRecord(stored: unknown): unknown {
+  return isRecord(stored) && stored.bridgeLastActiveRouting !== undefined && !isRecord(stored.bridgeLastActiveRouting) ? { ...stored, bridgeLastActiveRouting: {} } : stored;
+}
+
+/**
  * Parses a persisted config without losing more than it must. Valid: as is. Otherwise:
  * - a `sync` section the schema refuses (rules made stricter since it was saved: empty scope lists,
  *   peerHost equal to host, an index out of range...) is repaired and turned off (see
  *   `repairStoredSync`) or set aside, and `syncIssue` says so; `syncInvalid` holds it as stored, turned off;
  * - any other field refused is reset to its default (taken from `fallback`, built only then), every field that
  *   parses kept, and `otherIssue` says which.
- * Null only when `stored` is not an object. Saving stays strict (WingConfigSchema itself).
+ * Null only when `saved` is not an object. Saving stays strict (WingConfigSchema itself).
  */
-export function parseStoredWingConfig(stored: unknown, fallback?: WingConfig | (() => WingConfig)): StoredWingConfig | null {
+export function parseStoredWingConfig(saved: unknown, fallback?: WingConfig | (() => WingConfig)): StoredWingConfig | null {
+  const stored = withRoutingRecord(saved);
   const full = WingConfigSchema.safeParse(stored);
   if (full.success) {
     return { config: full.data, syncIssue: null, otherIssue: null };
