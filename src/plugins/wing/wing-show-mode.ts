@@ -301,12 +301,11 @@ function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { c
     return null;
   }
   const devices = devicesCutOff(change, sources);
+  const reasons = reasonsOf(change, sources);
   if (devices !== undefined && confirmedDevices !== undefined && devices > confirmedDevices) {
-    const reasons = reasonsOf(change, sources);
     const more = devices - confirmedDevices;
     return telling(refuse([...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`], reasons, devices), reasons);
   }
-  const reasons = confirmedAsks === undefined ? [] : reasonsOf(change, sources);
   return confirmedAsks !== undefined && beyondTold(reasons, confirmedAsks) ? telling(new WingConfigChangedMeanwhileError(textsOf(reasons), devices), reasons) : null;
 }
 

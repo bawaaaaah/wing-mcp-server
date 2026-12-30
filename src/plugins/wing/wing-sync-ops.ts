@@ -128,7 +128,8 @@ export function syncConfigFromBody(body: unknown): { config: Record<string, unkn
   if (!isRecord(body)) {
     throw new WingRequestError("sync: the body must be a JSON object with the sync settings (Content-Type: application/json).");
   }
-  const { confirm: confirmField, dryRun: _dryRun, confirmedDevices: _devices, confirmedAsks: _asks, ...fields } = body;
+  const { confirm: confirmField, ...rest } = body;
+  const fields = Object.fromEntries(Object.entries(rest).filter(([key]) => !Object.hasOwn(HOW_SHAPE, key)));
   const read = z.object(HOW_SHAPE).safeParse(body);
   if (!read.success) {
     throw new WingRequestError(describeSyncIssues(read.error));
