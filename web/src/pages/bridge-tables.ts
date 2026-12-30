@@ -359,9 +359,12 @@ export function endSentence(text: string): string {
   return /[.…!?]$/.test(t) ? t : `${t}.`;
 }
 
-/** A server warning as a sentence of the page: Console names normalised, first letter capital, no "…." */
+/** A server warning as a sentence of the page: Console names normalised, first letter capital, no "….", one profile in the singular. */
 export function tidyWarning(text: string): string {
-  const t = normalizeConsoleNames(text.trim()).replace(/…\.+/g, "…").replace(/\.{3,}\./g, "…");
+  const t = normalizeConsoleNames(text.trim())
+    .replace(/…\.+/g, "…")
+    .replace(/\.{3,}\./g, "…")
+    .replace(/^(profile ".*?") only let their devices change what they list\b/, "$1 only lets its devices change what it lists");
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
@@ -427,6 +430,12 @@ export function affectedClients(
 
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The question of "Clear all" for `n` strips marked, allowed ones or safe ones. */
+export function clearSafesTitle(n: number, allowed: boolean): string {
+  const kind = allowed ? "allowed" : "safe";
+  return n === 1 ? `Clear the only ${kind} strip?` : `Clear all ${n} ${kind} strips?`;
 }
 
 /** A bridge change that drops connected apps: the bridge turned off, or a listener moved to another port. */

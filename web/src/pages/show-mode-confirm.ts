@@ -35,12 +35,26 @@ const NOT_DONE_YET: readonly (readonly [RegExp, string])[] = [
   [/^(profile ".*") removed(?=: its devices go)/, "$1 will be removed"],
 ];
 
+/** Who a console about to move cuts off, for a reason that does not say it ("" for any other one). */
+function consequenceOfMove(text: string): string {
+  const move = /^console [AB] will move \(([^)]*)\) while (devices are routed to it|tablets find the bridge through it)$/i.exec(text);
+  const [, change = "", why = ""] = move ?? [];
+  if (!move || (why.startsWith("tablets") && change.includes(" port "))) {
+    return "";
+  }
+  // The OSC port alone, on the same host: only the OSC bridge talks to it; the native port, the native one.
+  const osc = /^(.+):\d+ -> \1:\d+$/.test(change);
+  return `: connected ${change.includes(" native port ") ? "tablets" : osc ? "OSC apps" : "devices"} are cut off`;
+}
+
 /**
  * Show mode's reasons as the question lists them, each once: a sentence, arrows, no API wording
  * (humaniseSyncText), consoles by their name, and what is asked about told as what will happen, the
  * server naming it in the past ("console A moved (…)"). Left as it is where it is past: a listener or the
- * bridge turned back on after its console or its port changed. Console A moving while tablets only find
- * the bridge through it cuts their apps off as well, on console B too: said, the reason not saying it.
+ * bridge turned back on after its console or its port changed: nobody is on it to be cut off, so the
+ * apps set to what it had before are what is said. A console moving cuts off the apps on it, and console
+ * A moving while tablets only find the bridge through it all of them, on console B too: said, the reason
+ * not saying it.
  */
 export function showModeReasonsShown(reasons: readonly string[]): string[] {
   const turnedOn = reasons.some((reason) => reason.startsWith("bridge turned on"));
@@ -50,10 +64,9 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
       for (const [past, future] of NOT_DONE_YET) {
         text = text.replace(past, future);
       }
-      if (/^console A will move \((?![^)]* port )[^)]*\) while tablets find the bridge through it$/i.test(text)) {
-        text += ": connected devices are cut off";
-      }
+      text += consequenceOfMove(text);
     }
+    text = text.replace(/(\) since it last ran: )(?:its (?:apps|tablets)|connected devices) are cut off$/, "$1apps set to the old one no longer reach it");
     text = humaniseSyncText(text).replace(/\bconsole ([AB])\b/g, "Console $1");
     return text.charAt(0).toUpperCase() + text.slice(1);
   });
