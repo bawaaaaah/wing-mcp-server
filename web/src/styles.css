@@ -4128,6 +4128,11 @@ label.json-schema-form__field--checkbox {
 }
 
 .patch-actions__why {
+/* "Unsaved changes" beside a title, from the first edit on: the row keeps the title's height. */
+.mixer-processing-card__header > .status-pill {
+  margin-block: -0.25rem;
+}
+
   font-size: 0.8rem;
   color: var(--text-muted);
 }
@@ -4436,6 +4441,8 @@ label.json-schema-form__field--checkbox {
 }
 
 /* The console as the root of the box tree, with its own "in the PDF" switch. */
+  /* "Generate PDF" and "Generate PDF (saved boxes)" take the same room: the longer one, said from the
+     first edit on, went to a line of its own and pushed the boxes down under the finger. */
 .patch-root {
   display: flex;
   flex-wrap: wrap;

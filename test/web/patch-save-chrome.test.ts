@@ -1,5 +1,7 @@
-// Patch tab, in a real Chrome with touch: a box's name typed, then one tap on "Save boxes" saves it. The
-// button was disabled until the field was left, so the first tap only left the field (UI review).
+// Patch tab, in a real Chrome: a box's name typed, then one tap (or click) on "Save boxes" saves it, at
+// every size. The button was disabled until the field was left, so the first tap only left the field;
+// then the page jumped up as the field left marked the tab ("Patch •"), and the button with it, between
+// the press and its click (UI review).
 //
 // Skipped, saying why, when no Chromium can be started (chrome.ts); REQUIRE_CHROME=1 fails instead.
 
@@ -17,7 +19,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ConfirmProvider } from "./components/ConfirmDialog";
-import { WingPatchTab } from "./pages/WingPatchTab";
+import { WingPage } from "./pages/WingPage";
 let config = { boxMap: { A: [{ range: [1, 8], device: "DL16" }] }, boxPresets: {} };
 window.saves = [];
 window.fetch = async (path, init = {}) => {
@@ -32,13 +34,13 @@ window.fetch = async (path, init = {}) => {
 };
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 client.setQueryData(["plugin-config", "wing"], { config });
-createRoot(document.getElementById("root")).render(<QueryClientProvider client={client}><MemoryRouter><ConfirmProvider><WingPatchTab /></ConfirmProvider></MemoryRouter></QueryClientProvider>);
+createRoot(document.getElementById("root")).render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/wing?tab=patch"]}><ConfirmProvider><main className="layout__content"><WingPage /></main></ConfirmProvider></MemoryRouter></QueryClientProvider>);
 `;
 
 type TouchPage = PageLike & { fill(selector: string, text: string): Promise<void>; tap(selector: string, options?: { force: boolean }): Promise<void> };
 type TouchBrowser = { newPage(options: { viewport: { width: number; height: number }; hasTouch: boolean; isMobile: boolean }): Promise<TouchPage> };
 
-describe("Patch tab: Save boxes in one tap, in Chrome with touch", function () {
+describe("Patch tab: Save boxes in one tap, in Chrome", function () {
   this.timeout(60_000);
   let browser: BrowserLike | null = null;
   let script = "";
@@ -57,8 +59,9 @@ describe("Patch tab: Save boxes in one tap, in Chrome with touch", function () {
 
   const save = '[data-focus="save-boxes"]';
   const disabled = () => page.evaluate<boolean>(`document.querySelector('${save}').disabled`);
-  async function open(): Promise<void> {
-    page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+  async function open(width = 820, height = 1180): Promise<void> {
+    const touch = width < 1440;
+    page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
     await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script>${script}</script></body></html>`);
     await page.waitForFunction(`document.querySelector('[aria-label="Name of DL16"]') !== null`);
     await frames(page, 4);
@@ -67,18 +70,20 @@ describe("Patch tab: Save boxes in one tap, in Chrome with touch", function () {
   for (const [field, text, saved] of [
     ["Name of DL16", "Stage left", { A: [{ range: [1, 8], device: "Stage left" }] }],
     ["Number of channels of DL16", "4", { A: [{ range: [1, 4], device: "DL16" }] }],
+    ["First port of DL16", "9", { A: [{ range: [9, 16], device: "DL16" }] }],
   ] as const) {
+    const cases = [[360, 780], [390, 844], [430, 932], [820, 1180], [1180, 820], [1440, 900]].map(([width, height]) => ({ width, height, safari: false }));
     // Safari leaves the focus in the field when a button is tapped.
-    for (const safari of [false, true]) {
-      it(`${field}: one tap saves what is typed${safari ? ", the field keeping the focus (Safari)" : ""}`, async () => {
-        await open();
+    for (const { width, height, safari } of [...cases, { width: 820, height: 1180, safari: true }]) {
+      it(`${field} at ${width}x${height}: one tap saves what is typed${safari ? ", the field keeping the focus (Safari)" : ""}`, async () => {
+        await open(width, height);
         expect(await disabled(), "nothing to save").to.equal(true);
         if (safari) {
           await page.evaluate(`void window.addEventListener("mousedown", (e) => e.preventDefault(), true)`);
         }
         await page.fill(`[aria-label="${field}"]`, text);
         expect(await disabled(), "as soon as it is typed").to.equal(false);
-        await page.tap(save);
+        await (width === 1440 ? page.click(save) : page.tap(save));
         await page.waitForFunction("window.saves.length > 0", undefined, { timeout: 3000 });
         expect(await page.evaluate("window.saves")).to.deep.equal([saved]);
       });
