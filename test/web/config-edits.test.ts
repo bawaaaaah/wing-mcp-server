@@ -30,7 +30,6 @@ import {
   configSaveProblems,
   configSaveFieldProblems,
   configSaveReconnects,
-  configShowModeReasons,
   configFormValue,
   configPatchEdits,
   resolveConfigConflicts,
@@ -476,16 +475,6 @@ describe("Config tab: what the bar and the show-mode question say", () => {
     expect(configSaveReconnects({ oscPort: { value: 1, base: 2 } })).to.equal(true);
     expect(configSaveReconnects({ showMode: { value: true, base: false } })).to.equal(false);
     expect(configSaveReconnects(null)).to.equal(false);
-  });
-
-  it("show mode's reasons in plain words (arrows, a capital, no API instruction), each once", () => {
-    expect(
-      configShowModeReasons([
-        "console A OSC port changed (2223 -> 3223)",
-        "console A OSC port changed (2223 -> 3223)",
-        "default console A -> B, send it again with confirm: true",
-      ]),
-    ).to.deep.equal(["Console A OSC port changed (2223 → 3223)", "Default console A → B"]);
   });
 });
 

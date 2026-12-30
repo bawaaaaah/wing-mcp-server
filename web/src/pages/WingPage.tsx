@@ -73,7 +73,6 @@ import {
   configSaveFieldProblems,
   type ConfigSaveProblem,
   configSaveReconnects,
-  configShowModeReasons,
   isValueRefusal,
   patchConfirmingShowMode,
   refusedSettingValues,
@@ -82,6 +81,7 @@ import {
   type ConfigDraft,
   type ConfigSaveStatus,
 } from "./config-edits.js";
+import { showModeReasonsShown } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -347,7 +347,7 @@ export function useConfigEdits(): ConfigEditsHolder {
                 </p>
                 {reasons.length > 0 && (
                   <ul>
-                    {configShowModeReasons(reasons).map((reason) => (
+                    {showModeReasonsShown(reasons).map((reason) => (
                       <li key={reason}>{reason}</li>
                     ))}
                   </ul>
@@ -432,11 +432,12 @@ function shownValue(value: unknown): string {
 /**
  * Why a Save was refused, in the bar: each setting named by a button that goes to it (its field is often far
  * above). Several on a phone, three or more on a tablet too: the names only, so the sticky bar stays low;
- * why is said under each field.
+ * why is said under each field. By how many the Save was refused for (`refused`), not how many are left:
+ * the bar does not grow back to the long words as they are corrected.
  */
-function ConfigRefusals({ parts, onShow }: { parts: readonly ConfigSaveProblem[]; onShow: (key: string) => void }): JSX.Element {
+function ConfigRefusals({ parts, refused, onShow }: { parts: readonly ConfigSaveProblem[]; refused: number; onShow: (key: string) => void }): JSX.Element {
   return (
-    <span className={`config-refusals${parts.length > 1 ? " config-refusals--many" : ""}${parts.length > 2 ? " config-refusals--several" : ""}`}>
+    <span className={`config-refusals${refused > 1 ? " config-refusals--many" : ""}${refused > 2 ? " config-refusals--several" : ""}`}>
       Not saved:
       {parts.map((part, i) => (
         <Fragment key={i}>
@@ -626,6 +627,8 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const blocked = isSaving || !held.dirty || conflicts.length > 0 || checkingSignIn;
   // A 422: by setting, under its field, and in the bar in the form's own words (labels, not keys).
   const problems = configSaveFieldProblems(status, conflicts.length, fields, label, corrected, editedSince);
+  // How many were refused, corrected since or not: the bar keeps the words it started with as they are corrected.
+  const refusedCount = configSaveFieldProblems(status, conflicts.length, fields, label)?.parts.length ?? 0;
   const conflictShown = status.state === "error" && status.conflict && conflicts.length > 0;
   // A 422 whose every refused value is corrected: nothing left to say (the bar says what is unsaved),
   // until one is typed back.
@@ -726,7 +729,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
             </p>
           ) : status.state === "error" && configSaveErrorShown(status, conflicts.length) && !refusalCorrected ? (
             <p className="error" ref={errorRef} tabIndex={-1}>
-              {problems ? <ConfigRefusals parts={problems.parts} onShow={showField} /> : status.message}
+              {problems ? <ConfigRefusals parts={problems.parts} refused={refusedCount} onShow={showField} /> : status.message}
             </p>
           ) : isSaving ? (
             // What the draft holds is on its way (saved, or the console reconnecting to it): not "Unsaved";
@@ -985,7 +988,7 @@ export function WingMetersTab(): JSX.Element {
     <section className="card">
       <p className={"status-pill status-pill--" + pill.tone}>
         <span className="status-pill__dot" />
-        {pill.text}
+        <span>{pill.text}</span>
       </p>
 
       <h3>RTA</h3>
@@ -1244,7 +1247,7 @@ function WingPresetsTab() {
           placeholder="e.g. 1 or 17,18,19,20,21,22,23,24"
         />
       </div>
-      <label className="param-field">
+      <label className="param-field param-field--check">
         <span className="param-field__label" />
         <input type="checkbox" checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)} />
         <span>Overwrite a preset with the same name</span>

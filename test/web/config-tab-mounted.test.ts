@@ -225,6 +225,25 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     expect(p.doc.activeElement.textContent, "the message focused").to.include("Not saved: Meter UDP port");
   });
 
+  // UI review: on a tablet the bar grew back to the long words once one of three was corrected.
+  it("a 422: the bar keeps the short words it started with as the settings are corrected", async () => {
+    const three = ["host", "meterUdpPort", "oscPort"].map((field) => ({ field, message: `${field} is refused` }));
+    page = await mountPage(WingConfigTab, { held: held({ state: "idle" }) }, {
+      seed: [[["plugin-config", "wing"], { config: { host: "bad host", meterUdpPort: 70000, oscPort: 70000 }, schema: { ...schema, properties: { ...schema.properties, oscPort: { type: "integer" } } } }]],
+      answer: () => new Promise(() => undefined),
+    });
+    const p = page;
+    await p.setProps({ held: held({ state: "error", conflict: false, httpStatus: 422, message: three.map((x) => `${x.field}: ${x.message}`).join("; "), problems: three }) });
+    const bar = () => p.container.querySelector(".config-refusals");
+    for (const [left, correct] of [[3, "oscPort"], [2, "meterUdpPort"], [1, null]] as const) {
+      expect(bar()?.querySelectorAll("button"), `${left} left`).to.have.length(left);
+      expect(bar()?.className, `${left} left`).to.equal("config-refusals config-refusals--many config-refusals--several");
+      if (correct) {
+        await p.type(input(p, correct), "2223");
+      }
+    }
+  });
+
   // Review of 344a933: several settings refused, only the first one scrolled to: the bar named the others,
   // with no way to them.
   it("a 422: each setting named in the bar is a button to its field", async () => {
@@ -314,7 +333,7 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     const dialog = p.doc.body.querySelector("dialog") as FakeElement;
-    expect(dialog.textContent).to.include("Console A moved (console.local discovery port 2222 → 2300) while tablets find the bridge through it");
+    expect(dialog.textContent).to.include("Console A will move (console.local discovery port 2222 → 2300) while tablets find the bridge through it");
     await p.click(p.byText("Confirm and save").find((e) => e.tagName === "BUTTON") as FakeElement);
     const sent = p.requests.filter((r) => r.method === "PATCH").map((r) => r.body as { confirm?: boolean });
     expect(sent.map((b) => b.confirm === true)).to.deep.equal([false, true]);

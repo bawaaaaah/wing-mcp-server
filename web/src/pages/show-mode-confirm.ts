@@ -2,6 +2,8 @@
 // show mode is sent again with `confirm: true` only once the operator, shown the server's reasons,
 // has said yes.
 
+import { humaniseSyncText } from "./sync-model.js";
+
 /** Show mode refusing a change (HTTP 403): what the operator is asked about. */
 export interface ShowModeRefusal {
   /** The server's reasons (what the change does now). */
@@ -24,6 +26,38 @@ export function showModeReasonsOf(err: unknown): readonly string[] | null {
   }
   const { status, reasons } = err as { status?: unknown; reasons?: unknown };
   return status === 403 && Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === "string") : null;
+}
+
+/** What is changing, as the server's reasons name it before what it changed from and to, and the verb it has there. */
+const NOT_DONE_YET: readonly (readonly [RegExp, string])[] = [
+  [/^(console [AB]) moved(?= \()/i, "$1 will move"],
+  [/^((?:console A (?:host|OSC port)|peer|the bridge's [a-z ]+|the (?:OSC|native) bridge's [a-z ]+)) changed\b/i, "$1 will change"],
+  [/^(profile ".*") removed(?=: its devices go)/, "$1 will be removed"],
+];
+
+/**
+ * Show mode's reasons as the question lists them, each once: a sentence, arrows, no API wording
+ * (humaniseSyncText), consoles by their name, and what is asked about told as what will happen, the
+ * server naming it in the past ("console A moved (…)"). Left as it is where it is past: a listener or the
+ * bridge turned back on after its console or its port changed. Console A moving while tablets only find
+ * the bridge through it cuts their apps off as well, on console B too: said, the reason not saying it.
+ */
+export function showModeReasonsShown(reasons: readonly string[]): string[] {
+  const turnedOn = reasons.some((reason) => reason.startsWith("bridge turned on"));
+  const shown = reasons.map((reason) => {
+    let text = reason;
+    if (!turnedOn && !/\bturned back on\b|\) since it last ran\b/.test(reason)) {
+      for (const [past, future] of NOT_DONE_YET) {
+        text = text.replace(past, future);
+      }
+      if (/^console A will move \((?![^)]* port )[^)]*\) while tablets find the bridge through it$/i.test(text)) {
+        text += ": connected devices are cut off";
+      }
+    }
+    text = humaniseSyncText(text).replace(/\bconsole ([AB])\b/g, "Console $1");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  });
+  return [...new Set(shown.filter((text) => text !== ""))];
 }
 
 /** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */

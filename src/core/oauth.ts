@@ -740,7 +740,8 @@ const PASSKEY_APPROVAL_SCRIPT = `(() => {
   });
 })();`;
 
-function renderApprovalPage(opts: {
+/** The page of /oauth/approve (exported for its tests). */
+export function renderApprovalPage(opts: {
   requestId: string;
   clientName: string;
   redirectUri: string;
@@ -751,16 +752,21 @@ function renderApprovalPage(opts: {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Authorize access</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 420px; margin: 10vh auto; padding: 0 1.5rem; color: #1a1a1a; }
-  input { width: 100%; padding: .6rem; font-size: 1rem; box-sizing: border-box; margin: .5rem 0; }
-  button { width: 100%; padding: .6rem; font-size: 1rem; background: #111; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+  :root { color-scheme: light dark; --bg: #fff; --text: #1a1a1a; --muted: #666; --inset: #f4f4f5; --border: #e0e0e2; --action: #111; --on-action: #fff; --error: #b00020; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #18181b; --text: #f4f4f5; --muted: #a1a1aa; --inset: #27272a; --border: #3f3f46; --action: #f4f4f5; --on-action: #18181b; --error: #ff8a9a; }
+  }
+  body { font-family: system-ui, sans-serif; max-width: 420px; margin: 10vh auto; padding: 0 1.5rem; color: var(--text); background: var(--bg); overflow-wrap: anywhere; }
+  input { width: 100%; min-height: 44px; padding: .6rem; font-size: 1rem; box-sizing: border-box; margin: .5rem 0; color: inherit; background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; }
+  button { width: 100%; min-height: 44px; padding: .6rem; font-size: 1rem; background: var(--action); color: var(--on-action); border: none; border-radius: 4px; cursor: pointer; }
   button:disabled { opacity: .6; cursor: default; }
-  .error { color: #b00020; font-size: .9rem; }
-  .separator { text-align: center; color: #666; font-size: .9rem; margin: 1.25rem 0 .5rem; }
-  .target { background: #f4f4f5; border: 1px solid #e0e0e2; border-radius: 4px; padding: .6rem .75rem; margin: 1rem 0; }
-  .target dt { color: #666; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+  .error { color: var(--error); font-size: .9rem; }
+  .separator { text-align: center; color: var(--muted); font-size: .9rem; margin: 1.25rem 0 .5rem; }
+  .target { background: var(--inset); border: 1px solid var(--border); border-radius: 4px; padding: .6rem .75rem; margin: 1rem 0; }
+  .target dt { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
   .target dd { margin: .15rem 0 0; font-family: ui-monospace, monospace; font-size: .9rem; word-break: break-all; }
 </style>
 </head>
@@ -774,7 +780,7 @@ function renderApprovalPage(opts: {
     <dt>The authorization will be sent to</dt>
     <dd>${escapeHtml(opts.redirectUri)}</dd>
   </dl>
-  <p>Only authorize if this is the address of the client you are connecting right now. It will get tokens of its own for the MCP endpoint, which you can revoke from the dashboard's Connect page.</p>
+  <p>Only authorize if this is the address of the client you are connecting right now. It will get tokens of its own for the MCP endpoint, which you can revoke from the dashboard's Overview page (OAuth clients).</p>
   ${opts.error ? `<p class="error">${escapeHtml(opts.error)}</p>` : ""}
   ${
     opts.passkeysAvailable
@@ -787,7 +793,7 @@ function renderApprovalPage(opts: {
   }
   <form method="POST" action="/oauth/approve">
     <input type="hidden" name="request_id" value="${escapeHtml(opts.requestId)}">
-    <input type="password" name="token" placeholder="Server auth token" autofocus required>
+    <input type="password" name="token" placeholder="Server auth token" aria-label="Server auth token" autofocus required>
     <button type="submit">Authorize</button>
   </form>
   ${opts.passkeysAvailable ? `<script>${PASSKEY_APPROVAL_SCRIPT}</script>` : ""}

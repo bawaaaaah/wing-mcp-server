@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type MouseEvent, type RefObject } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePluginConfig, usePlugins, type PluginSummary } from "../api/queries.js";
@@ -171,6 +171,17 @@ export function ConsoleBanner({
       }
     };
   }, []);
+  // The console answers again but its meters do not come yet: the banner stays, Retry goes, with the focus
+  // when it had it. To what the banner now says, not lost.
+  const textRef = useRef<HTMLDivElement>(null);
+  const retryFocused = useRef(false);
+  const retryOffered = bannerHeadline(health).aboutConsole;
+  useLayoutEffect(() => {
+    if (!retryOffered && retryFocused.current) {
+      textRef.current?.focus({ preventScroll: true });
+    }
+    retryFocused.current = false;
+  }, [retryOffered]);
   // The link followed here is gone on the Config tab: the focus goes to that tab, not to the top of the page.
   const followed = useRef(false);
   useEffect(() => {
@@ -187,7 +198,7 @@ export function ConsoleBanner({
   const headline = bannerHeadline(health);
   return (
     <div className={degraded ? "console-banner console-banner--warn" : "console-banner"} ref={ref}>
-      <div className="console-banner__text" role="alert">
+      <div className="console-banner__text" role="alert" ref={textRef} tabIndex={-1}>
         <strong>{headline.text}</strong>{" "}
         {headline.aboutConsole && address ? (
           <>
@@ -201,10 +212,7 @@ export function ConsoleBanner({
       <div className="console-banner__actions">
         {/* Reading everything again finds a console that is back; it frees no port of this server. */}
         {headline.aboutConsole && (
-          // aria-disabled, not disabled: pressed, it keeps the focus.
-          <button type="button" aria-disabled={retry.busy} aria-busy={retry.busy} data-pending={retry.busy || undefined} onClick={() => void askAgain()}>
-            {retry.busy ? "Checking…" : "Retry now"}
-          </button>
+          <RetryButton busy={retry.busy} onPress={() => void askAgain()} hadFocus={retryFocused} />
         )}
         {/* Mounted all along (a live region): how the retry ended, read out alone. */}
         <span className="console-banner__result" role="status">
@@ -217,5 +225,22 @@ export function ConsoleBanner({
         )}
       </div>
     </div>
+  );
+}
+
+/** "Retry now". Unmounted with the focus on it, it says so (`hadFocus`), for the banner to place it. */
+function RetryButton({ busy, onPress, hadFocus }: { busy: boolean; onPress: () => void; hadFocus: RefObject<boolean> }): JSX.Element {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = ref.current;
+    return () => {
+      hadFocus.current = button !== null && document.activeElement === button;
+    };
+  }, [hadFocus]);
+  // aria-disabled, not disabled: pressed, it keeps the focus.
+  return (
+    <button type="button" ref={ref} aria-disabled={busy} aria-busy={busy} data-pending={busy || undefined} onClick={onPress}>
+      {busy ? "Checking…" : "Retry now"}
+    </button>
   );
 }

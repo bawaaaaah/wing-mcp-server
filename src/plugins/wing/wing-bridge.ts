@@ -905,8 +905,8 @@ function bridgeWarnings(s: BridgeSettings | null): string[] {
     warnings.push(
       `${allowProfiles.length === 1 ? "profile" : "profiles"} ${allowProfiles.map((p) => `"${p.name}"`).join(", ")} only let their devices change what they list, ` +
         "but nothing is safe for the other devices: a device the profile does not recognise (the same tablet through an OSC app or WING Edit, which send no model, " +
-        "or one sending another model) and any guest may change everything, scene recall included. Make the global safes a whitelist " +
-        '(bridgeSafesMode "whitelist") or mark strips safe, and key the profiles on IP and MAC.',
+        "or one sending another model) and any guest may change everything, scene recall included. Make the strips marked " +
+        "for every device the only ones writable, or mark strips safe, and key the profiles on IP and MAC.",
     );
   }
   for (const profile of s.profiles) {

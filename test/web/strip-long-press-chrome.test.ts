@@ -30,7 +30,8 @@ function Strips() {
         <span className="mixer-strip__index">{index}</span>
         <span className="mixer-strip__identity" id={"name-" + index}>{name}</span>
         <span className="mixer-strip__buttons"><button id={"mute-" + index} onClick={() => window.log.push("tap " + index)}>Mute</button>{menuButton}</span>
-        <input type="range" id={"fader-" + index} />
+        <input type="range" id={"fader-" + index} min={0} max={1000} defaultValue={475} />
+        <input type="range" id={"pan-" + index} min={-100} max={100} defaultValue={0} />
       </>)}
     </StripRow>
   ));
@@ -255,6 +256,96 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
       expect(await menu(), id).to.equal(null);
       await touch("touchEnd", []);
     }
+  });
+
+  // UI review: the tap that closes a strip's menu moved the fader it landed on (475 -> 617), a pan, or
+  // toggled a Mute.
+  const values = () => page.evaluate<string>(`["fader-9", "pan-9"].map((id) => document.getElementById(id).value).join()`);
+  const openMenu = async (): Promise<void> => {
+    const at = await middle("name-1");
+    await touch("touchStart", [at]);
+    await wait(650);
+    await touch("touchEnd", []);
+    await wait(50);
+    expect(await menu()).to.equal("Ch 1 actions");
+  };
+  /** 80% along a slider: far from the value it has. */
+  const along = (id: string) => page.evaluate<Point>(`(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return { x: r.x + r.width * 0.8, y: r.y + r.height / 2 }; })()`);
+
+  for (const ios of [true, false]) {
+    it(`the tap that closes the menu does nothing else: a fader, a pan, Mute; the next one does (${ios ? "no contextmenu" : "with contextmenu"})`, async () => {
+      await open(ios);
+      for (const id of ["fader-9", "pan-9", "mute-9"]) {
+        const at = id === "mute-9" ? await middle(id) : await along(id);
+        await openMenu();
+        await touch("touchStart", [at]);
+        await touch("touchMove", [{ x: at.x - 12, y: at.y }]);
+        await touch("touchEnd", []);
+        await wait(50);
+        expect(await menu(), `${id}: closed`).to.equal(null);
+        expect(await values(), id).to.equal("475,0");
+        expect(await log(), id).to.deep.equal([]);
+      }
+      // A tap right after is the operator's own.
+      await touch("touchStart", [await middle("mute-9")]);
+      await touch("touchEnd", []);
+      await wait(100);
+      expect(await log()).to.deep.equal(["tap 9"]);
+      await touch("touchStart", [await along("fader-9")]);
+      await touch("touchEnd", []);
+      await wait(100);
+      expect(await values()).to.not.match(/^475,/);
+      expect(said, "said by Chrome").to.deep.equal([]);
+    });
+  }
+
+  it("a second finger on a fader while the first still holds the menu open: closed, the fader not moved", async () => {
+    await open(true);
+    const held = await middle("name-1");
+    for (const id of ["fader-9", "pan-9", "mute-9"]) {
+      const at = id === "mute-9" ? await middle(id) : await along(id);
+      await touch("touchStart", [held]);
+      await wait(650);
+      expect(await menu()).to.equal("Ch 1 actions");
+      await touch("touchStart", [held, at]);
+      await touch("touchMove", [held, { x: at.x - 12, y: at.y }]);
+      await touch("touchEnd", [held]);
+      await touch("touchEnd", []);
+      await wait(400);
+      expect(await menu(), id).to.equal(null);
+      expect(await values(), id).to.equal("475,0");
+      expect(await log(), id).to.deep.equal([]);
+    }
+  });
+
+  it("the mouse: a click elsewhere only closes the menu, a right-click opens the one there, the next click and the keyboard work", async () => {
+    await open(false);
+    const mouse = (page as unknown as { mouse: { click(x: number, y: number, options?: { button: string }): Promise<void> } }).mouse;
+    const rightClick = async (id: string) => {
+      const point = await middle(id);
+      await mouse.click(point.x, point.y, { button: "right" });
+      await frames(page);
+    };
+    await rightClick("name-1");
+    // Past the first menu, which covers the strips under it.
+    await rightClick("name-10");
+    expect(await menu()).to.equal("Ch 10 actions");
+    for (const id of ["fader-9", "mute-9"]) {
+      await rightClick("name-10");
+      expect(await menu()).to.equal("Ch 10 actions");
+      const at = id === "mute-9" ? await middle(id) : await along(id);
+      await mouse.click(at.x, at.y);
+      await frames(page);
+      expect(await menu(), id).to.equal(null);
+      expect(await values(), id).to.equal("475,0");
+      expect(await log(), id).to.deep.equal([]);
+    }
+    await page.focus("#mute-9");
+    await page.keyboard.press("Enter");
+    expect(await log(), "Enter at once").to.deep.equal(["tap 9"]);
+    const mute = await middle("mute-9");
+    await mouse.click(mute.x, mute.y);
+    expect(await log()).to.deep.equal(["tap 9", "tap 9"]);
   });
 
   it("the strip's text is not selectable by touch, the rename field's is", async () => {

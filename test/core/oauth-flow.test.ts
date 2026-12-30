@@ -8,6 +8,7 @@ import path from "node:path";
 import { ConfigStore } from "../../src/core/config-store.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { McpGatewayServer } from "../../src/core/mcp-gateway-server.js";
+import { renderApprovalPage } from "../../src/core/oauth.js";
 
 interface RegisteredClient {
   client_id: string;
@@ -453,5 +454,27 @@ describe("OAuth authorization flow (alongside direct Bearer-token auth)", () => 
     } finally {
       await restarted.stop();
     }
+  });
+});
+
+// UI review: no viewport (the page drawn at desktop width on a phone), white in dark mode, and the
+// tokens said to be revoked from the Connect page, which has no such thing.
+describe("OAuth approval page", () => {
+  const html = renderApprovalPage({ requestId: "r1", clientName: "<b>App</b>", redirectUri: "https://app.example/cb", passkeysAvailable: true, error: "No." });
+
+  it("fits a phone and follows the dark scheme", () => {
+    expect(html).to.include('<meta name="viewport" content="width=device-width, initial-scale=1">');
+    expect(html).to.match(/color-scheme: light dark/);
+    const dark = /@media \(prefers-color-scheme: dark\) \{([^@]*?)\}\s*\}/.exec(html)?.[1] ?? "";
+    const names = (css: string) => [...css.matchAll(/(--[a-z-]+):/g)].map((m) => m[1]);
+    const light = /:root \{([^}]*)\}/.exec(html)?.[1] ?? "";
+    expect(names(dark), "every colour has its dark one").to.deep.equal(names(light)).and.not.be.empty;
+    const rules = html.slice(html.indexOf("  body {"), html.indexOf("</style>"));
+    expect(rules, "no colour outside them").to.not.match(/#[0-9a-f]{3,6}/i);
+  });
+
+  it("says where the access is revoked: the Overview page", () => {
+    expect(html).to.include("revoke from the dashboard's Overview page (OAuth clients)").and.not.include("Connect page");
+    expect(html).to.include("&lt;b&gt;App&lt;/b&gt;");
   });
 });
