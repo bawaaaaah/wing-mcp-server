@@ -69,8 +69,8 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
   });
 
   /** `ios`: the browser's own contextmenu never reaches the page. */
-  async function open(ios: boolean): Promise<void> {
-    page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+  async function open(ios: boolean, width = 820, height = 1180): Promise<void> {
+    page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width, height }, hasTouch: true, isMobile: true });
     said = [];
     page.on("console", (message) => {
       if (/error|warning/.test(message.type())) {
@@ -424,6 +424,37 @@ describe("a long press on a mixer strip, in Chrome with touch (StripActions.tsx)
     await mouse.click(mute.x, mute.y);
     expect(await log()).to.deep.equal(["tap 9", "tap 9"]);
   });
+
+  // UI review: pressed on its title, a separator or a row's name, the menu lost the keyboard to the page.
+  for (const [width, height] of [[360, 780], [390, 844], [430, 932], [820, 1180], [1180, 820], [1440, 900]] as const) {
+    it(`a press on the menu's title or a label (a separator) at ${width}x${height}: Escape and the arrows still work`, async () => {
+      await open(false, width, height);
+      const at = await middle("name-1");
+      const mouse = (page as unknown as { mouse: { click(x: number, y: number, options?: { button: string }): Promise<void> } }).mouse;
+      // Chrome gives a finger on a 1 px separator the item next to it: the mouse alone meets one.
+      for (const part of [".context-menu__title", ".context-menu__swatches > .context-menu__label", ...(width < 1440 ? [] : [".context-menu__separator"])]) {
+        await mouse.click(at.x, at.y, { button: "right" });
+        await frames(page);
+        const point = await page.evaluate<Point>(`(() => { const r = document.querySelector("${part}").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+        if (width < 1440) {
+          await touch("touchStart", [point]);
+          await touch("touchEnd", []);
+        } else {
+          await mouse.click(point.x, point.y);
+        }
+        await wait(50);
+        expect(await menu(), `${part}: left open`).to.equal("Ch 1 actions");
+        await page.keyboard.press("ArrowDown");
+        expect(await page.evaluate<boolean>(`document.activeElement === document.querySelector("[role=menu] [data-menu-row]")`), `${part}: the first item`).to.equal(true);
+        await mouse.click(point.x, point.y);
+        await page.keyboard.press("Escape");
+        await frames(page);
+        expect(await menu(), `${part}: Escape`).to.equal(null);
+        expect(await page.evaluate<boolean>("document.activeElement !== document.body"), "the focus back").to.equal(true);
+      }
+      expect(await log()).to.deep.equal([]);
+    });
+  }
 
   it("the strip's text is not selectable by touch, the rename field's is", async () => {
     await open(true);

@@ -1248,8 +1248,12 @@ label.json-schema-form__field--checkbox {
   cursor: pointer;
 }
 
+/* Not an opacity: it paled the code in it as well (4.4:1). */
+.meters-status:not(.status-pill) {
+  color: var(--text-muted);
+}
+
 .meters-status {
-  opacity: 0.6;
   font-size: 0.85rem;
 }
 
@@ -2326,7 +2330,7 @@ label.json-schema-form__field--checkbox {
     padding: 1rem;
   }
 
-  .param-field {
+  .param-field:not(.param-field--check) {
     flex-wrap: wrap;
   }
 
@@ -3788,6 +3792,8 @@ label.json-schema-form__field--checkbox {
     0 8px 24px rgba(15, 23, 42, 0.18),
     0 2px 6px rgba(15, 23, 42, 0.12);
   font-size: 0.85rem;
+  /* It holds the focus only when what was pressed in it is no item. */
+  outline: none;
 }
 
 .context-menu__header {
@@ -4122,6 +4128,11 @@ label.json-schema-form__field--checkbox {
   margin-left: auto;
 }
 
+/* "Unsaved changes" beside a title, from the first edit on: the row keeps the title's height. */
+.mixer-processing-card__header > .status-pill {
+  margin-block: -0.25rem;
+}
+
 /* "Save boxes" and "Saving..." take the same room. */
 .patch-actions__save {
   min-width: 7.5rem;
@@ -4430,7 +4441,10 @@ label.json-schema-form__field--checkbox {
     justify-content: space-between;
   }
 
+  /* "Generate PDF" and "Generate PDF (saved boxes)" take the same room: the longer one, said from the
+     first edit on, went to a line of its own and pushed the boxes down under the finger. */
   .patch-toolbar__end {
+    min-width: 16rem;
     margin-left: 0;
   }
 }
@@ -6229,8 +6243,17 @@ html {
   min-height: 0;
 }
 
-/* The strip's colours (Identity): full size under a finger, 18 of them wrapping. */
+/* The strip's colours and icons (Identity): full size under a finger, wrapping. */
 @media (pointer: coarse) {
+  .icon-picker {
+    grid-template-columns: repeat(auto-fill, 44px);
+  }
+
+  .icon-picker__option {
+    width: 44px;
+    height: 44px;
+  }
+
   .color-picker__swatch {
     width: 44px;
     height: 44px;
@@ -6340,8 +6363,23 @@ html {
   .config-actions__long {
     display: none;
   }
+}
 
-  /* Several settings refused: their names, each a link to its field, which says why. */
+/* Several settings refused: however many, the sticky bar leaves the page three quarters of the screen. */
+.config-refusals--many {
+  display: block;
+  max-height: 25vh;
+  overflow-y: auto;
+}
+
+/* Inside its box: the scrolling one around it would cut the ring. */
+.config-refusals--many .link-button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* On a phone or a tablet, either way up: their names, each a link to its field, which says why (two
+   reasons took a ninth of an iPad, three a quarter of it held sideways). */
+@media (max-width: 1180px) {
   .config-refusals--many {
     display: flex;
     flex-flow: row wrap;
@@ -6350,20 +6388,6 @@ html {
   }
 
   .config-refusals--many .config-refusals__why {
-    display: none;
-  }
-}
-
-/* The same for three or more on a tablet held upright: their reasons took a sixth of the page. */
-@media (max-width: 1024px) {
-  .config-refusals--several {
-    display: flex;
-    flex-flow: row wrap;
-    align-items: baseline;
-    column-gap: 0.75rem;
-  }
-
-  .config-refusals--several .config-refusals__why {
     display: none;
   }
 }

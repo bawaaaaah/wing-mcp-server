@@ -52,7 +52,7 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     expect(got.button, "to tap").to.be.at.least(40);
   });
 
-  it("Config: several settings refused, the bar lists their names on a phone, why under each field; one, or a wider screen, says it all", async () => {
+  it("Config: several settings refused, the bar lists their names on a phone or a tablet, why under each field; one, or a wider screen, says it all", async () => {
     const one = (id: string) => `<span class="config-refusals__one"><button type="button" class="link-button">${id}</button><span class="config-refusals__why">: ${"The console runs on this machine and already uses this port. ".repeat(2)}</span></span>`;
     const bar = (many: boolean) =>
       `<div class="card config-actions"><div class="config-actions__line"><p class="error"><span class="config-refusals${many ? " config-refusals--many" : ""}">Not saved: ${many ? [one("Console IP address"), one("OSC port"), one("Meter UDP port")].join(" ") : one("OSC port")}</span></p></div></div>`;
@@ -64,7 +64,10 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     const single = await show(390, bar(false));
     expect(await single.evaluate(why)).to.deep.equal([true]);
     await single.close();
-    expect(await (await show(820, bar(true))).evaluate(why)).to.deep.equal([true, true, true]);
+    const tablet = await show(1180, bar(true));
+    expect(await tablet.evaluate(why)).to.deep.equal([false, false, false]);
+    await tablet.close();
+    expect(await (await show(1440, bar(true))).evaluate(why)).to.deep.equal([true, true, true]);
   });
 
   it("Overview: a plugin's error is shown whole", async () => {

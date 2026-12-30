@@ -74,6 +74,30 @@ describe("Bridge tab: show mode's question (mounted)", function () {
     });
   }
 
+  // UI review: "0 connected apps will reconnect to Console B", and the bridge turned back on said "its apps
+  // are cut off" beside "No connected app is affected".
+  it("no app connected: said as such, by the default console's question and by the bridge turned back on", async () => {
+    const server = new WingBridge(new WingStateCache()).getStatus();
+    const consoles = { ...server.consoles, A: { ...server.consoles.A, configured: true, host: "10.0.0.1" }, B: { ...server.consoles.B, configured: true, host: "10.0.0.2" } };
+    const show = async (status: BridgeStatus, reasons: string[] = []): Promise<Mounted> => {
+      mounted = await mountPage(WingBridgeTab, {}, {
+        seed: [[["wing-bridge"], status]],
+        answer: (path, init) => (!path.endsWith("/bridge") ? undefined : init.method === "POST" ? { status: 403, body: { error: "Show mode is on.", reasons } } : status),
+      });
+      return mounted;
+    };
+    const on = await show({ ...server, enabled: true, consoles, clients: [] });
+    const select = on.container.querySelectorAll("select").find((e) => e.parentNode?.textContent.startsWith("Devices no profile matches")) as FakeElement;
+    await on.type(select, "B");
+    await on.click(on.container.querySelectorAll("button").find((e) => e.textContent.startsWith("Apply") && e.className === "button--primary") as FakeElement, 50);
+    expect(on.doc.body.textContent).to.include("No connected app is affected now.").and.not.include("0 connected");
+    await on.unmount();
+
+    const off = await show({ ...server, enabled: false, consoles, clients: [] }, ["the OSC bridge's port changed (2223 -> 3223) since it last ran: its apps are cut off"]);
+    await off.click(dialogButton(off, "Turn bridge on") as FakeElement, 50);
+    expect(off.doc.body.textContent).to.include("No connected app is affected.").and.include("apps set to the old one no longer reach it").and.not.include("cut off");
+  });
+
   // UI review: "Apply name" sent its change bare, and so did other controls of the tab: the refusal
   // was shown in the API's words and nothing was saved. Every control, whatever the server refuses.
   for (const [state, on] of [["the bridge on", true], ["the bridge off", false]] as const) {

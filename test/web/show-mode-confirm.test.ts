@@ -162,7 +162,7 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
     ).to.deep.equal([
       "Console A host will change",
       "Peer will change (10.0.0.2:2223 → 10.0.0.3:2223)",
-      "Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it",
+      "Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected devices are cut off",
       "The bridge's name will change (FOH → Monitors): tablets find it under another name",
       "The OSC bridge's port will change (2223 → 3223): its apps are cut off",
       'Profile "Lead" will be removed: its devices go from Console B to another profile\'s or A',
@@ -177,6 +177,32 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
       "The bridge's name changed (FOH → Monitors) since it last ran: tablets find it under another name",
     ]);
     expect(showModeReasonsShown(["bridge turned on with a routing other than the one it last ran with", "console A moved (10.0.0.1 -> 10.0.0.5) while devices are routed to it"])[1]).to.match(/^Console A moved/);
+  });
+
+  // UI review: said for a console every app is on B of, not for one the apps are on.
+  it("a console moving with devices on it: who is cut off", () => {
+    for (const [change, who] of [
+      ["10.0.0.1 -> 10.0.0.5", "devices"],
+      ["10.0.0.1:2223 -> 10.0.0.1:2224", "OSC apps"],
+      ["10.0.0.1 native port 2222 -> 2300", "tablets"],
+    ] as const) {
+      expect(showModeReasonsShown([`console A moved (${change}) while devices are routed to it`])).to.deep.equal([
+        `Console A will move (${change.replace("->", "→")}) while devices are routed to it: connected ${who} are cut off`,
+      ]);
+    }
+    const back = "console A moved (10.0.0.1 native port 2222 -> 2300: native bridge turned back on at another port) while devices are routed to it";
+    expect(showModeReasonsShown([back])[0], "turned back on: nobody is on it").to.not.include("cut off");
+  });
+
+  // UI review: "its apps are cut off" beside "No connected app is affected", the bridge being off.
+  it("a listener turned back on with other settings: no app is cut off, the ones set to the old ones are lost", () => {
+    for (const reason of [
+      "the OSC bridge's port changed (2223 -> 3223) since it last ran: its apps are cut off",
+      "the native bridge's port changed (2222 -> 3222) since it last ran: its tablets are cut off",
+      "the bridge's interface changed (all -> 10.0.0.9) since it last ran: connected devices are cut off",
+    ]) {
+      expect(showModeReasonsShown([reason])[0]).to.match(/ changed \(.*\) since it last ran: apps set to the old one no longer reach it$/);
+    }
   });
 
   it("console A's host changed with every app on console B: they are cut off, said; its discovery port cuts nobody off", () => {

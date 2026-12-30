@@ -21,6 +21,7 @@ import { wingColorHex } from "../components/ParamPanel.js";
 import { useConfirm, type ConfirmOptions } from "../components/ConfirmDialog.js";
 import {
   affectedClients,
+  clearSafesTitle,
   consoleState,
   friendlyError,
   portRefusal,
@@ -522,7 +523,13 @@ function TablesSection({ status }: { status: BridgeStatus }) {
         message: (
           <>
             <p>
-              <strong>{plural(apps, "connected app")}</strong> will reconnect to {tableLabel(status, value)}.
+              {apps === 0 ? (
+                "No connected app is affected now."
+              ) : (
+                <>
+                  <strong>{plural(apps, "connected app")}</strong> will reconnect to {tableLabel(status, value)}.
+                </>
+              )}
             </p>
             <p>
               Devices no profile matches, now and later, are served by Console {value}; they see that console only, and the global
@@ -1003,7 +1010,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
         <span className="card-hint">{stateText}</span>
         <button type="button" disabled={status.safeCount === 0 || setSafes.isPending} onClick={() => void (async () => {
             const ok = await confirm({
-              title: whitelist ? `Clear all ${status.safeCount} allowed strips?` : `Clear all ${status.safeCount} safe strips?`,
+              title: clearSafesTitle(status.safeCount, whitelist),
               message: whitelist ? (
                 <p>With no strip allowed, bridged apps can change nothing until you mark strips again.</p>
               ) : (
@@ -1263,7 +1270,7 @@ function DeviceProfilesCard({
                 "No connected app uses it now."
               ) : (
                 <>
-                  <strong>{plural(apps, "connected app")}</strong> {moves ? `will move to ${tableLabel(status, defaultConsole)}` : `stay on Console ${defaultConsole}`}
+                  <strong>{plural(apps, "connected app")}</strong> {moves ? `will move to ${tableLabel(status, defaultConsole)}` : `will stay on Console ${defaultConsole}`}
                   {" "}and fall back to the global safes.
                 </>
               )}
