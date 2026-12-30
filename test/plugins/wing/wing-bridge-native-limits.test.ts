@@ -112,16 +112,15 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
     await waitFor(() => other.count("end") === 1, 2000, "a well-behaved tablet answered");
   });
 
-  it("stops reading from tablets while the shared queue is full, and reads again once it drains", async () => {
-    // Replies never end: requests pile up in the queue as they would behind a slow console.
-    await setup({ limits: { maxPendingPerSession: 400, maxWaiting: 250 } }, { dataReplyEnd: false });
-    const fdr = mock.idOf("ch/1/fdr");
+  /**
+   * Two tablets tied to A, its connection open: each request then goes out at once up to the in-flight
+   * window, so a first batch as large as the queue's cap never fills it alone. (Under load, a connection
+   * still opening held the whole batch waiting, and paused the first tablet too.)
+   */
+  async function twoTabletsOnA(): Promise<[NativeTestClient, NativeTestClient]> {
     const first = await new NativeTestClient().connect(proxy.port);
     const second = await new NativeTestClient().connect(proxy.port);
     clients.push(first, second);
-    // Both tied to A, its connection open: each request then goes out at once up to the in-flight
-    // window, so the first batch alone never fills the queue (under load, a connection still opening
-    // held all 250 waiting, and paused the first tablet too).
     await waitFor(
       () => {
         const status = proxy.getStatus();
@@ -130,6 +129,14 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       10_000,
       "tablets tied to a connected console A",
     );
+    return [first, second];
+  }
+
+  it("stops reading from tablets while the shared queue is full, and reads again once it drains", async () => {
+    // Replies never end: requests pile up in the queue as they would behind a slow console.
+    await setup({ limits: { maxPendingPerSession: 400, maxWaiting: 250 } }, { dataReplyEnd: false });
+    const fdr = mock.idOf("ch/1/fdr");
+    const [first, second] = await twoTabletsOnA();
     first.send(encodeNodeId(fdr), Buffer.alloc(250, TOKEN_DATA_REQUEST));
     await waitFor(() => queueA().waiting + queueA().inFlight === 250, 2000, "first batch queued");
     second.send(encodeNodeId(fdr), Buffer.alloc(100, TOKEN_DATA_REQUEST));
@@ -179,10 +186,7 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
   it("a tablet that leaves while the queue is full leaves nothing behind, nor does a closed console link", async () => {
     await setup({ limits: { maxPendingPerSession: 400, maxWaiting: 250 } }, { dataReplyEnd: false });
     const fdr = mock.idOf("ch/1/fdr");
-    const first = await new NativeTestClient().connect(proxy.port);
-    const second = await new NativeTestClient().connect(proxy.port);
-    clients.push(first, second);
-    await waitFor(() => proxy.getStatus().sessions.length === 2, 2000, "tablets registered");
+    const [first, second] = await twoTabletsOnA();
     first.send(encodeNodeId(fdr), Buffer.alloc(250, TOKEN_DATA_REQUEST));
     await waitFor(() => queueA().waiting + queueA().inFlight === 250, 2000, "first batch queued");
     second.send(encodeNodeId(fdr), Buffer.alloc(100, TOKEN_DATA_REQUEST));
