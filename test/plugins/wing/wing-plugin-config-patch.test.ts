@@ -677,6 +677,56 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  // Review: a conflict was answered while a value the schema refuses, or an unsound box map, was sent with it.
+  it("a conflict beside a value refused for itself: the value first, whichever check refuses it", async () => {
+    await withPlugin({ bridgeName: "theirs", host: "10.0.0.1" }, async ({ plugin, writes }) => {
+      const stale = { path: ["bridgeName"], value: "FOH", expect: "mine" };
+      const twice = { A: [{ range: [1, 8] as [number, number], device: "DL16" }, { range: [9, 16] as [number, number], device: "DL16" }] };
+      for (const [edit, field] of [
+        [{ path: ["oscPort"], value: 70000 }, "oscPort"],
+        [{ path: ["host"], value: "bad host!" }, "host"],
+        [{ path: ["boxMap"], value: twice }, "boxMap"],
+        [{ path: ["boxPresets", "constructor"], value: twice }, "boxPresets"],
+      ] satisfies [object, string][]) {
+        const err = (await rejection(plugin.patchConfig([stale, edit]))) as ConfigPatchError;
+        expect(err, field).to.be.instanceOf(ConfigPatchError).and.include({ status: 422 });
+        expect((err.details as { errors: { field: string }[] }).errors.map((e) => e.field)).to.deep.equal([field]);
+      }
+      // Refused beside the other settings only (a port the bridge would share): which are kept is asked first.
+      expect(await rejection(plugin.patchConfig([stale, { path: ["host"], value: "10.0.0.3" }]))).to.be.instanceOf(ConfigConflictError);
+      expect(await rejection(plugin.patchConfig([stale, { path: ["bridgeEnabled"], value: true }, { path: ["meterUdpPort"], value: (plugin.getConfig() as WingConfig).bridgeOscPort }]))).to.be.instanceOf(ConfigConflictError);
+      expect(writes()).to.equal(0);
+    });
+  });
+
+  // Review: asked to confirm in show mode, then refused once confirmed.
+  it("the default console moved to a console B with no host: refused with the rest, before any question, confirmed or not", async () => {
+    await withPlugin({ showMode: true, bridgeEnabled: true }, async ({ plugin, writes }) => {
+      for (const opts of [{}, { confirm: true }]) {
+        const alone = (await rejection(plugin.patchConfig([{ path: ["bridgeDefaultConsole"], value: "B" }], opts))) as ConfigPatchError;
+        expect(alone.status).to.equal(422);
+        const { errors } = alone.details as { errors: { field: string; message: string }[] };
+        expect(errors.map(({ field }) => field)).to.deep.equal(["bridgeDefaultConsole"]);
+        expect(errors[0]?.message).to.include("it has no host (sync.peerHost) yet");
+        const two = (await rejection(plugin.patchConfig([{ path: ["bridgeDefaultConsole"], value: "B" }, { path: ["oscPort"], value: 70000 }], opts))) as ConfigPatchError;
+        expect((two.details as { errors: { field: string }[] }).errors.map(({ field }) => field)).to.have.members(["bridgeDefaultConsole", "oscPort"]);
+      }
+      expect(writes()).to.equal(0);
+    });
+    await withPlugin({ showMode: true, bridgeEnabled: false, bridgeDefaultConsole: "B" }, async ({ plugin }) => {
+      const err = (await rejection(plugin.patchConfig([{ path: ["bridgeEnabled"], value: true }]))) as ConfigPatchError;
+      expect(err.status).to.equal(422);
+      expect((err.details as { errors: { field: string }[] }).errors.map(({ field }) => field)).to.deep.equal(["bridgeEnabled"]);
+    });
+  });
+
+  it("several refusals in one message: a full stop on the last one only", async () => {
+    await withPlugin({}, async ({ plugin }) => {
+      const err = (await rejection(plugin.patchConfig([{ path: ["host"], value: null }, { path: ["bridgeName"], value: { on: true } }]))) as ConfigPatchError;
+      expect(err.message).to.equal("host: host has no default: give it a value; bridgeName: a string, a number, a boolean or null (back to the default) is expected.");
+    });
+  });
+
   // The Config tab's save had no number to send back: tablets connecting while its question was open were cut off unasked.
   it("in show mode, says how many devices it cuts off, and asks again when more are by the time it is confirmed", async () => {
     await withPlugin({ showMode: true, bridgeEnabled: true }, async ({ ctx, plugin, disk, writes }) => {

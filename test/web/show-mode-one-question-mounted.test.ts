@@ -5,7 +5,7 @@
 
 import { expect } from "chai";
 import { configureBridge, setBridgeProfiles, setBridgeSafes, WingBridge, type BridgeConfigureInput, type BridgeStatus } from "../../src/plugins/wing/wing-bridge.js";
-import { type BridgeRoutingView } from "../../src/plugins/wing/wing-show-mode.js";
+import type { BridgeRoutingView } from "../../src/plugins/wing/wing-show-mode.js";
 import { BridgeProfileSchema, WingConfigSchema, WingSyncConfigSchema, type BridgeProfile, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import { WingConfirmRequiredError } from "../../src/plugins/wing/wing-errors.js";
 import { parseConfigChange, type WingPluginContext } from "../../src/plugins/wing/wing-plugin.js";

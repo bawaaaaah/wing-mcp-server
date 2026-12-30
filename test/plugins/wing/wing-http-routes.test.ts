@@ -474,14 +474,13 @@ describe("WING REST routes", () => {
         expect(profile.body.asks).to.deep.equal({ showMode, reasons: ['profile "Monitors" console A -> B'] });
         const bridge = await post("/bridge", { defaultConsole: "A", dryRun: true });
         expect(bridge.body.asks).to.deep.equal({ showMode, reasons: ["default console B -> A"] });
-        const { enabled: _enabled, ...settings } = SYNC;
-        const moved = await put({ ...settings, peerHost: "10.0.0.3", confirm: true, dryRun: true });
+        const moved = await put({ ...SYNC, peerHost: "10.0.0.3", confirm: true, dryRun: true });
         expect(moved.status).to.equal(200);
         expect(moved.body).to.deep.equal({
           config: SYNC,
           asks: { showMode, reasons: ["peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"] },
         });
-        expect((await put({ ...settings, peerHost: "10.0.0.2", dryRun: true })).body.asks).to.deep.equal({ showMode, reasons: [] });
+        expect((await put({ ...SYNC, peerHost: "10.0.0.2", dryRun: true })).body.asks).to.deep.equal({ showMode, reasons: [] });
         // The OFF too is only looked at.
         for (const off of [{ enabled: false }, { ...SYNC, enabled: false }]) {
           expect((await put({ ...off, dryRun: true })).body).to.deep.equal({ config: SYNC, asks: { showMode, reasons: [] } });

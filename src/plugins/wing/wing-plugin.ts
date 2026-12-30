@@ -20,7 +20,7 @@ import { registerWingResources } from "./resources.js";
 import { buildWingToolCatalogue } from "./tool-catalogue.js";
 import { registerWingTools } from "./tools/index.js";
 import { warmNames } from "./tools/names.js";
-import { CONFIG_PORT_FIELDS, bridgeBindFamilyProblem, bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, parseStoredWingConfig, peerHostFormatProblem, routingRecordLost, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
+import { CONFIG_PORT_FIELDS, bridgeBindFamilyProblem, bridgeHttpPortClash, configLeafSettings, meterUdpPortClashes, configRequiredSettings, defaultWingConfigFromEnv, effectiveStrictSourcePort, hostFormatProblem, isPort, parseStoredWingConfig, peerHostFormatProblem, routingRecordLost, syncTurnedOff, WingBoxMapInputSchema, WingBoxMapSchema, WingConfigSchema, wingConfigJsonSchema, type HttpListen, type WingBoxMap, type WingConfig, type WingSyncConfig } from "./wing-config.js";
 import { WingMeterClient } from "./wing-meter-client.js";
 import { mergeMeterSnapshots } from "./wing-meter-protocol.js";
 import type { MeterFrame, MeterRequest, MeterSnapshot } from "./wing-meter-types.js";
@@ -34,7 +34,7 @@ import {
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
 import { judgedAsSavedNote, type JUDGED_HOSTS } from "#shared/field-problem.js";
-import { errorMessage, WingConfigValueError, WingPluginStoppingError, zodIssueProblem, type FieldProblem, WingQueueOverflowError, WingRequestError, WingSyncOffNotSavedError, WingValueError } from "./wing-errors.js";
+import { errorMessage, WingConfigValueError, WingPluginStoppingError, zodIssueProblem, type FieldProblem, WingQueueOverflowError, WingRequestError, WingSyncOffNotSavedError } from "./wing-errors.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { errnoCode, isLocalSocketError, statusOf } from "./wing-error-status.js";
 import { TimerSet } from "../../core/timer-set.js";
@@ -234,11 +234,14 @@ function presetNamesRefused(presets: unknown, stored: Readonly<Record<string, un
  * client that re-sends it in another order is not taken for a change).
  */
 function boxMapProblems(next: Pick<WingConfig, "boxMap" | "boxPresets">, previous: WingConfig | null): FieldProblem[] {
-  const unchanged = (map: WingBoxMap | undefined, saved: WingBoxMap | undefined): boolean => stableStringify(map ?? {}) === stableStringify(saved ? normalizeBoxMap(saved) : {});
+  // A stored map that cannot be read equals none.
+  const unchanged = (map: WingBoxMap | undefined, saved: WingBoxMap | undefined): boolean => boxMapKey(map, "{}") !== null && boxMapKey(map, "{}") === boxMapKey(saved, "{}");
+  // A preset may be named "constructor".
+  const savedPreset = (name: string): WingBoxMap | undefined => (previous?.boxPresets && Object.hasOwn(previous.boxPresets, name) ? previous.boxPresets[name] : undefined);
   return [
     ...(unchanged(next.boxMap, previous?.boxMap) ? [] : validateBoxMap(next.boxMap).map((message) => ({ field: "boxMap", message }))),
     ...Object.entries(next.boxPresets ?? {}).flatMap(([name, map]) =>
-      unchanged(map, previous?.boxPresets?.[name]) ? [] : validateBoxMap(map).map((message) => ({ field: "boxPresets", message: `Preset "${name}": ${message}` })),
+      unchanged(map, savedPreset(name)) ? [] : validateBoxMap(map).map((message) => ({ field: "boxPresets", message: `Preset "${name}": ${message}` })),
     ),
   ];
 }
@@ -330,6 +333,25 @@ function patchTargets(edits: readonly ConfigLeafEdit[]): { sets: { edit: ConfigL
     }
   }
   return { sets, refused };
+}
+
+/**
+ * Whether the setting `target` is refused `value` whatever the others hold: by its own schema (a port over
+ * 65535, a name too long), or as a console host that is none (unless it is the one stored). The box maps
+ * are checked apart (boxMapProblems).
+ */
+function refusedForItself(target: PatchTarget, value: unknown, stored: WingConfig): boolean {
+  if (target.kind !== "leaf" || value === null) {
+    return false;
+  }
+  const schema = (WingConfigSchema.shape as Record<string, z.ZodType>)[target.key];
+  if (schema?.safeParse(value).success === false) {
+    return true;
+  }
+  // The port range is checked by the whole schema, the host's format beyond it.
+  return (CONFIG_PORT_FIELDS as readonly string[]).includes(target.key)
+    ? !isPort(value as number)
+    : target.key === "host" && typeof value === "string" && !sameHost(value, stored.host) && hostFormatProblem(value, "host") !== null;
 }
 
 /** `run`'s result, or what it is refused for (a ZodError or a WingConfigValueError) added to `problems`, none told twice; any other error is thrown. */
@@ -666,6 +688,30 @@ export function validateConfigChange(previous: WingConfig | null, next: WingConf
   }
 }
 
+/**
+ * Routing a device to console B with no B to reach (bridgeRoutingIssue) is refused while the bridge is
+ * on, from every path, when `next` brings it: the bridge turned on, the default console or what routes a
+ * profile changed (a profile's name or safes edited does not send anyone to B). Allowed while the bridge is
+ * off, to prepare it. Clearing B's host from the Sync tab is not refused: its devices are then turned away
+ * (fail closed). Before any question of show mode: nobody is asked to confirm a change that is then refused.
+ */
+function routingProblem(previous: WingConfig | null, next: WingConfig): FieldProblem | null {
+  // A body without `sync` keeps the settings in force (saveInQueue).
+  const sync = next.sync ?? previous?.sync;
+  const message = previous ? bridgeRoutingIssue(sync ? { ...next, sync } : next) : null;
+  if (!previous || message === null) {
+    return null;
+  }
+  const routes = (c: WingConfig) => c.bridgeProfiles.map(({ id, match, console: consoleId }) => ({ id, match, console: consoleId }));
+  if (previous.bridgeDefaultConsole !== next.bridgeDefaultConsole) {
+    return { field: "bridgeDefaultConsole", message };
+  }
+  if (!isDeepStrictEqual(routes(previous), routes(next))) {
+    return { field: "bridgeProfiles", message };
+  }
+  return previous.bridgeEnabled ? null : { field: "bridgeEnabled", message };
+}
+
 /** validateConfigChange's refusals, every one of them (none: the change passes). */
 export function configChangeProblems(previous: WingConfig | null, next: WingConfig, http: HttpListen | null): FieldProblem[] {
   const problems: FieldProblem[] = [];
@@ -691,6 +737,10 @@ export function configChangeProblems(previous: WingConfig | null, next: WingConf
   const bindFamily = bridgeBindFamilyProblem(next);
   if (bindFamily && (!previous || bridgeBindFamilyProblem(previous) !== bindFamily)) {
     problems.push({ field: "bridgeBindAddress", message: bindFamily });
+  }
+  const routing = routingProblem(previous, next);
+  if (routing) {
+    problems.push(routing);
   }
   // A profile's MAC that is none: refused when new, as the hosts are.
   problems.push(...profileMacProblems(next.bridgeProfiles, previous?.bridgeProfiles ?? []));
@@ -1423,22 +1473,23 @@ export class WingPlugin implements McpPlugin {
           if (refusal !== null && target.kind === "boxPreset") {
             problems.push({ field: "boxPresets", message: refusal });
             // As stored for the checks that follow, which would say it otherwise.
-            setTarget(fields, { ...target, value: (storedPresets?.[target.name] as WingBoxMap | undefined) ?? null }, null);
+            setTarget(fields, { ...target, value: targetValue({ boxPresets: storedPresets }, target) as WingBoxMap | null }, null);
           }
         }
         const presetsAfter = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets).length : 0;
         if (presetsAfter > MAX_BOX_PRESETS && presetsAfter > presetsBefore.length) {
           problems.push({ field: "boxPresets", message: `at most ${MAX_BOX_PRESETS} presets can be saved: delete one first.` });
         }
-        // Every refusal at once (parseConfigChange), before show mode's question: a bad host
-        // used to hide a port clash, a value of the wrong type every other one.
-        if (conflicts.length > 0 && problems.length === 0) {
-          throw new ConfigConflictError(conflicts);
-        }
         // The box maps sent (each checked against the input schema already), as the save checks them.
         const sentPresets = sets.flatMap(({ target }) => (target.kind === "boxPreset" && target.value !== null ? [[target.name, target.value] as const] : []));
         const sentMap = sets.flatMap(({ target }) => (target.kind === "boxMap" && target.value !== null ? [target.value] : [])).at(-1);
         problems.push(...boxMapProblems({ boxMap: sentMap ?? {}, boxPresets: Object.fromEntries(sentPresets) }, { ...base, boxMap: sentMap ? base.boxMap : {} }));
+        // A conflict is told once nothing sent is refused whatever is kept: a value no config could take.
+        if (conflicts.length > 0 && problems.length === 0 && !sets.some(({ edit, target }) => refusedForItself(target, edit.value, base))) {
+          throw new ConfigConflictError(conflicts);
+        }
+        // Every refusal at once (parseConfigChange), before show mode's question: a bad host
+        // used to hide a port clash, a value of the wrong type every other one.
         const checked = withProblems(problems, () => parseConfigChange(current, fields, this.opts.httpListen ?? null));
         const sizeAfter = jsonBytes(fields);
         if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
@@ -1518,21 +1569,6 @@ export class WingPlugin implements McpPlugin {
     // check: a patch cleared over this very config passes; anything else meets every gate.
     const cleared = patch === undefined ? undefined : { clearance: built ?? clearance, patch };
     const confirmed = assertConfigChangeAllowed({ previous, next: parsed }, { bridgeRouting: () => this.bridge.routingGate() }, cleared);
-    // Routing a device to console B with no B to reach is refused while the bridge is on, from
-    // every path (the bridge tools check it too); allowed while off, to prepare it. Clearing B's
-    // host from the Sync tab is not refused here: its devices are then turned away (fail closed).
-    const routingIssue = previous ? bridgeRoutingIssue(parsed) : null;
-    if (previous && routingIssue !== null) {
-      // Only what decides routing: a profile's name or safes edited does not send anyone to B.
-      const routing = (c: WingConfig) => c.bridgeProfiles.map(({ id, match, console: consoleId }) => ({ id, match, console: consoleId }));
-      const routingTouched =
-        !previous.bridgeEnabled ||
-        previous.bridgeDefaultConsole !== parsed.bridgeDefaultConsole ||
-        !isDeepStrictEqual(routing(previous), routing(parsed));
-      if (routingTouched) {
-        throw new WingValueError(routingIssue);
-      }
-    }
     // A preset's name follows the same rule whichever route saves it (presetNameRefusal): a preset
     // kept as it is stored passes whatever its name, so a config holding a name stored before the
     // rule is still saved as it is.

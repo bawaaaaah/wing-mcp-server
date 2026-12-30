@@ -19,9 +19,14 @@ export function exhaustive(_value: never): void {
   // The check is the parameter's type; nothing to do.
 }
 
+/** Refusals said one after the other: "a; b.", a sentence's own full stop kept on the last one only (never "a.; b."). */
+export function joinRefusals(texts: readonly string[]): string {
+  return texts.map((text, i) => (i < texts.length - 1 ? text.replace(/(?<!\.)\.$/, "") : text)).join("; ");
+}
+
 /** "path.to.field: message; ..." for each zod issue; an issue on the root is named `root`. */
 export function formatZodIssues(issues: readonly z.core.$ZodIssue[], root: string): string {
-  return issues.map((issue) => `${issue.path.join(".") || root}: ${issue.message}`).join("; ");
+  return joinRefusals(issues.map((issue) => `${issue.path.join(".") || root}: ${issue.message}`));
 }
 
 /** The first `max` reasons joined with "; ", then "; … N more" for the rest. */
@@ -83,7 +88,7 @@ export function zodIssueProblem(issue: z.core.$ZodIssue, root: string): FieldPro
  */
 export class WingConfigValueError extends WingValueError {
   constructor(readonly problems: readonly [FieldProblem, ...FieldProblem[]]) {
-    super(problems.map(fieldProblemText).join("; "));
+    super(joinRefusals(problems.map(fieldProblemText)));
   }
 
   /** A schema's refusal as this error, `root` naming an issue on the root: every issue, in `problems` and in the message. */

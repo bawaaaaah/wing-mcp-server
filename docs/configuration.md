@@ -270,7 +270,8 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > is no longer its `expect` then refuses the whole save with 409 (`code: "config_conflict"`,
 > `conflicts: [{path, expected, actual}]`): it was changed elsewhere since it was read; one whose
 > setting already holds the value asked for (a save sent again after its answer was lost) is not a
-> conflict (a reset to `null` sent again finds the default). Values are compared as JSON carries
+> conflict (a reset to `null` sent again finds the default). A value refused for itself, whatever the
+> others are (a port over 65535, a malformed host, two boxes of one name), is told first, as the 422 it is. Values are compared as JSON carries
 > them (`-0` is `0`); box maps as the schema reads them, whatever order a box's keys come in. A box
 > map or preset sent is checked as the box-map tools check one (a device name of 60 characters at
 > most, 64 boxes a group; a group or preset named `__proto__` is refused). A preset's name, by this
@@ -284,7 +285,8 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > routing) is refused with 403 and its `reasons`, as the Sync and Bridge routes answer it: send it
 > again with `"confirm": true` once the operator has agreed (the Config tab asks), and with
 > `"confirmedDevices"`, the refusal's `devices`, when the change cuts connected devices off: more of them by
-> then is asked again (see [bridge.md](bridge.md)). Other refusals:
+> then is asked again (see [bridge.md](bridge.md)). A change that would be refused is refused before that
+> question (devices routed to a console B with no `sync.peerHost`, among others). Other refusals:
 > 400 a body that is not a list of edits or a path this route does not edit (`sync`, a list, an
 > unknown setting), 422 the values refused, every one of them in one answer (`errors`), 503 the plugin is stopping, 500 the
 > config could not be written (the generic message below; the reason is in the server's log). The answer is the config in force, as the server reads it (normalised). In the Config

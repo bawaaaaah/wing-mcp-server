@@ -1009,7 +1009,7 @@ export function meterUdpPortClashes(
 }
 
 /** Whether `value` is a port something can listen on. */
-function isPort(value: number): boolean {
+export function isPort(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= 65535;
 }
 
