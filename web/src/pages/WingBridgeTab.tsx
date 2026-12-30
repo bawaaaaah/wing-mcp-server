@@ -6,6 +6,7 @@ import {
   useDeleteBridgeProfile,
   useSaveBridgeProfile,
   type BridgeClient,
+  type BridgeConfigureRequest,
   type BridgeConsole,
   type BridgeProfile,
   type BridgeSafes,
@@ -155,6 +156,20 @@ async function confirmAndSend(
     },
   });
   return outcome === "saved";
+}
+
+/**
+ * A bridge setting sent as it is picked, nothing asked up front: show mode's 403, when one comes (a
+ * setting discovery announces, a bridge turned on elsewhere meanwhile), is asked as any other.
+ * Every change of the bridge's settings goes through this or confirmAndSend, never a bare mutate():
+ * the API's "send it again with confirm: true" would be shown as an error, and nothing saved.
+ */
+function sendSetting(confirm: AskConfirm, configure: ReturnType<typeof useConfigureBridge>, change: BridgeConfigureRequest): Promise<boolean> {
+  return confirmAndSend(confirm, {
+    showMode: false,
+    send: (confirmed) => configure.mutateAsync({ ...change, ...(confirmed ? { confirm: true } : {}) }),
+    reset: configure.reset,
+  });
 }
 
 /**
@@ -364,7 +379,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
               const send = (confirmed: boolean) => configure.mutateAsync({ oscPort, ...(confirmed ? { confirm: true } : {}) });
               // Only a listening bridge has apps to drop.
               if (!status.enabled) {
-                configure.mutate({ oscPort });
+                void sendSetting(confirm, configure, { oscPort });
               } else {
                 // Checked first: a port the server refuses is said before the operator is asked to drop the apps.
                 void passesCheck(configure, { oscPort }).then((ok) => {
@@ -383,7 +398,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
             type="checkbox"
             checked={status.protectGlobal}
             disabled={configure.isPending}
-            onChange={(event) => configure.mutate({ protectGlobal: event.target.checked })}
+            onChange={(event) => void sendSetting(confirm, configure, { protectGlobal: event.target.checked })}
           />
           <span>Also lock scene recall and console config while anything is safe</span>
         </label>
@@ -712,11 +727,7 @@ function NativeAppsSection({
               // Turned back on at another port than tablets last used, show mode asks (the server's
               // reasons, then confirm: true), as for any routing change.
               const native = event.target.checked;
-              void confirmAndSend(confirm, {
-                showMode,
-                send: (confirmed) => configure.mutateAsync({ native, ...(confirmed ? { confirm: true } : {}) }),
-                reset: configure.reset,
-              });
+              void sendSetting(confirm, configure, { native });
             }}
           />
           <span>Serve native apps</span>
@@ -729,11 +740,7 @@ function NativeAppsSection({
             onChange={(event) => {
               // Turned back on after console A's discovery port moved, show mode asks, as for the native apps.
               const discovery = event.target.checked;
-              void confirmAndSend(confirm, {
-                showMode,
-                send: (confirmed) => configure.mutateAsync({ discovery, ...(confirmed ? { confirm: true } : {}) }),
-                reset: configure.reset,
-              });
+              void sendSetting(confirm, configure, { discovery });
             }}
           />
           <span>Answer discovery (apps list the bridge)</span>
@@ -764,7 +771,7 @@ function NativeAppsSection({
                 return;
               }
               if (!status.enabled || !status.native.enabled) {
-                configure.mutate({ nativePort }, { onSuccess: () => setEditedPort(null) });
+                void sendSetting(confirm, configure, { nativePort }).then((saved) => saved && setEditedPort(null));
                 return;
               }
               const send = (confirmed: boolean) => configure.mutateAsync({ nativePort, ...(confirmed ? { confirm: true } : {}) });
@@ -791,8 +798,12 @@ function NativeAppsSection({
           </label>
           <button
             type="button"
-            disabled={configure.isPending || name.trim() === status.discovery.name}
-            onClick={() => configure.mutate({ name: name.trim() })}
+            aria-disabled={configure.isPending || name.trim() === status.discovery.name}
+            onClick={() => {
+              if (!configure.isPending && name.trim() !== status.discovery.name) {
+                void sendSetting(confirm, configure, { name: name.trim() });
+              }
+            }}
             title="The name apps list the bridge under. Empty: the console's name followed by -BR."
           >
             Apply name
@@ -1017,7 +1028,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
           <select
             value={status.safesMode}
             disabled={configure.isPending}
-            onChange={(e) => configure.mutate({ safesMode: e.target.value as BridgeStatus["safesMode"] })}
+            onChange={(e) => void sendSetting(confirm, configure, { safesMode: e.target.value as BridgeStatus["safesMode"] })}
           >
             <option value="blacklist">protected (everything else writable)</option>
             <option value="whitelist">the only ones writable (everything else read-only)</option>
@@ -1029,7 +1040,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
             <select
               value={status.safesScope}
               disabled={configure.isPending}
-              onChange={(e) => configure.mutate({ safesScope: e.target.value as BridgeStatus["safesScope"] })}
+              onChange={(e) => void sendSetting(confirm, configure, { safesScope: e.target.value as BridgeStatus["safesScope"] })}
             >
               <option value="mix">Mix: its own bus (not its sends out), levels/pan of the sends into it</option>
               <option value="full">Everything (EQ, dynamics…)</option>

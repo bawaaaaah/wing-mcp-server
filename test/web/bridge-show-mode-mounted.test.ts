@@ -73,4 +73,92 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       expect(posts.at(-1)).to.deep.equal({ [field]: true, confirm: true });
     });
   }
+
+  // UI review: "Apply name" sent its change bare, and so did other controls of the tab: the refusal
+  // was shown in the API's words and nothing was saved. Every control, whatever the server refuses.
+  for (const [state, on] of [["the bridge on", true], ["the bridge off", false]] as const) {
+    it(`no control shows the API's words, each refusal is asked (${state})`, async () => {
+      const server = new WingBridge(new WingStateCache()).getStatus();
+      const profile = { id: "lead", name: "Lead", match: { ip: "10.0.0.9" }, mode: "protect" as const, safes: server.safes, allow: server.safes, scope: "full" as const, applyGlobal: true, console: "A" as const };
+      const status: BridgeStatus = {
+        ...server,
+        enabled: on,
+        safesMode: "whitelist",
+        safeCount: 1,
+        safes: { ...server.safes, ch: [1] },
+        profiles: [profile],
+        osc: { ...(server.osc ?? {}), port: 2223, listening: on } as BridgeStatus["osc"],
+        native: { ...server.native, enabled: true, port: 2222 },
+        discovery: { ...server.discovery, enabled: true, name: "FOH" },
+        consoles: { ...server.consoles, A: { ...server.consoles.A, configured: true, host: "10.0.0.1" }, B: { ...server.consoles.B, configured: true, host: "10.0.0.2" } },
+      };
+      const refusal = { status: 403, body: { error: "Show mode is on and this bridge change does something (why). Confirm with the operator, then send it again with confirm: true.", reasons: ["why"] } };
+      const refused = new Set<string>();
+      let refusals = 0;
+      const open = async (): Promise<Mounted> => {
+        const m = await mountPage(WingBridgeTab, {}, {
+          seed: [[["wing-bridge"], status]],
+          answer: (path, init) => {
+            const body = (init.body ?? {}) as Record<string, unknown>;
+            if (path.endsWith("/bridge/safes") || body.dryRun === true || (init.method ?? "GET") === "GET") {
+              return path.includes("/bridge") ? status : undefined;
+            }
+            if (body.confirm === true) {
+              return status;
+            }
+            refusals++;
+            for (const key of path.endsWith("/bridge") ? Object.keys(body) : [`${init.method} profile`]) {
+              refused.add(key);
+            }
+            return refusal;
+          },
+        });
+        mounted = m;
+        // Something to apply for each Apply button.
+        const texts = m.container.querySelectorAll("input").filter((e) => e.type === "number");
+        await m.type(texts[0] as FakeElement, "3223");
+        await m.type(texts[1] as FakeElement, "3222");
+        await m.type(m.container.querySelectorAll("input").find((e) => e.type === "text") as FakeElement, "Monitors");
+        const console_ = m.container.querySelectorAll("select").find((e) => e.options.map((o) => o.value).join() === "A,B");
+        if (console_) {
+          await m.type(console_, "B");
+        }
+        await m.click(m.byLabel("Edit profile Lead") as FakeElement);
+        return m;
+      };
+      const controls = (m: Mounted): FakeElement[] =>
+        m.container
+          .querySelectorAll("button, input, select")
+          .filter((e) => !e.className.includes("safe-chip") && !e.className.includes("link-button") && !(e.tagName === "INPUT" && e.type !== "checkbox"));
+      const count = controls(await open()).length;
+      await mounted?.unmount();
+      expect(count, "controls found").to.be.greaterThan(12);
+      for (let i = 0; i < count; i++) {
+        const m = await open();
+        const control = controls(m)[i] as FakeElement;
+        const what = `${control.tagName} ${control.textContent || (control.parentNode?.textContent ?? "")}`;
+        const before = refusals;
+        if (control.tagName === "SELECT") {
+          await m.type(control, control.options.find((o) => o.value !== control.value)?.value ?? "");
+          await m.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+        } else {
+          control.checked = !control.checked;
+          await m.click(control, 30);
+        }
+        // The page's own question first, answered yes.
+        const asked = m.doc.body.querySelector("dialog");
+        const yes = asked?.open ? asked.querySelectorAll("button").at(-1) : undefined;
+        if (yes && yes.textContent !== "Confirm and save") {
+          await m.click(yes, 30);
+        }
+        expect(m.doc.body.textContent, what).to.not.include("confirm: true");
+        if (refusals > before) {
+          expect(dialogButton(m, "Confirm and save"), `${what}: asked`).to.not.equal(undefined);
+        }
+        await m.unmount();
+        mounted = null;
+      }
+      expect([...refused]).to.include.members(["enabled", "oscPort", "protectGlobal", "native", "discovery", "nativePort", "name", "safesMode", "safesScope", "POST profile", "DELETE profile"]);
+    }).timeout(60_000);
+  }
 });
