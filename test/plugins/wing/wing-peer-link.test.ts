@@ -143,6 +143,39 @@ describe("PeerConsoleLink", () => {
     expect(sync.codes[1]).to.equal("osc_timeout");
   });
 
+  // UI review: "Connecting…" for some 14 s (two heartbeats, 7 s apart) before a wrong address was said silent.
+  it("asks console B as soon as sync watches it, and again shortly after a miss; no more than that before the heartbeat", async () => {
+    const link = (read: () => Promise<unknown>) => {
+      const sync = new FakeSync();
+      return { sync, peer: new FakePeer("b1", null, read), link: new PeerConsoleLink<FakePeer>({ sync, bridge: new FakeBridge(), heartbeatPath: "/x", heartbeatIntervalMs: 60_000, firstAnswerRetryMs: 10 }) };
+    };
+    const misses = (sync: FakeSync): number => sync.events.filter((e) => e === "heartbeat B false timeout").length;
+    const silent = link(async () => {
+      throw new Error("timeout");
+    });
+    await silent.link.follow("10.0.0.2:2223", () => silent.peer, true);
+    silent.link.settleSync(true);
+    await waitFor(() => misses(silent.sync) === 2);
+    await sleep(40);
+    expect(silent.peer.reads).to.equal(2);
+    // Let go of between the two: the second read is not made.
+    silent.link.settleSync(false);
+    silent.link.settleSync(true);
+    await waitFor(() => misses(silent.sync) === 3);
+    silent.link.settleSync(false);
+    await sleep(40);
+    expect(silent.peer.reads).to.equal(3);
+    await silent.link.disconnect();
+
+    const there = link(async () => "WING");
+    await there.link.follow("10.0.0.2:2223", () => there.peer, true);
+    there.link.settleSync(true);
+    await waitFor(() => there.sync.events.includes("heartbeat B true"));
+    await sleep(40);
+    expect(there.peer.reads).to.equal(1);
+    await there.link.disconnect();
+  });
+
   /** A promise and what settles it: a connect (or a close) that ends when the test says so. */
   function deferred(): { promise: Promise<void>; resolve: () => void } {
     let resolve!: () => void;
