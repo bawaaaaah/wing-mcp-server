@@ -7,6 +7,7 @@ import {
   type WingSyncStripReport,
 } from "../api/queries.js";
 import { failureOf } from "../api/api-error.js";
+import { plural } from "./bridge-tables.js";
 import { diffKeyLabel, diffValueText, refusalText } from "./sync-diff.js";
 import { differPhrase, friendlyError, humaniseSyncText, NO_STRIP_TO_SYNC, reportSummary, stripLabel } from "./sync-model.js";
 
@@ -195,7 +196,7 @@ export function SyncPreviewDialog({ request, onClose }: Props): JSX.Element {
 
         {/* The full diff is a plain, focusable region (no aria-live: it is long). Only this short line is announced. */}
         <p className="sr-only" role="status">
-          {reading ? "Reading both consoles…" : applying ? "Applying…" : report && report.strips.length > 0 ? `${reportSummary(report, written !== null)}${report.ok ? "" : `, ${failuresText(report)}`}` : ""}
+          {reading ? "Reading both consoles…" : applying ? "Applying…" : report && report.strips.length > 0 ? `${reportSummary(report, written !== null)}${report.ok ? "" : `, ${failuresText(report, written !== null)}`}` : ""}
         </p>
 
         <div ref={reportRef} className="sync-dialog__report" aria-busy={reading || applying} tabIndex={0} role="region" aria-label="Changes to be written">
@@ -255,8 +256,9 @@ function doneText(written: WingSyncReport): { title: string; button: string } {
   if (written.ok) {
     return { title: "Sync done", button: "Applied" };
   }
-  // A strip refused may be written in part all the same, and one whose answer was lost: neither is said not to be.
-  return written.totalChanged === 0 && !written.strips.some(wasRefused)
+  // A strip refused may be written in part all the same, and one whose answer was lost: neither is said not to be
+  // (each one's line says which it is), but with no value confirmed, "in part" would say that some was.
+  return written.totalChanged === 0
     ? { title: "Nothing confirmed written", button: "Not confirmed" }
     : { title: "Sync done, with failures", button: "Applied in part" };
 }
@@ -270,9 +272,13 @@ const hasFailed = (strip: WingSyncStripReport): boolean => !NOT_FAILED.has(strip
 const wasRefused = (strip: WingSyncStripReport): boolean => hasFailed(strip) && (strip.refused !== undefined || !strip.error);
 
 /** How many strips of a report that is not ok failed. */
-function failuresText({ strips }: WingSyncReport): string {
+function failuresText({ strips, totalChanged }: WingSyncReport, applied: boolean): string {
   if (!strips.every(hasFailed)) {
     return "some strips failed";
+  }
+  // Beside "Written: 3 values": "it failed" would contradict it.
+  if (applied && totalChanged > 0) {
+    return strips.length === 1 ? "not all written" : "no strip fully written";
   }
   return strips.length === 1 ? "it failed" : "all strips failed";
 }
@@ -300,8 +306,8 @@ function ReportView({ report, applied, summaryRef }: { report: WingSyncReport; a
     <>
       <p ref={summaryRef} tabIndex={-1} className="sync-dialog__summary">
         {applied ? "Written" : "Would change"}: <strong>{report.totalChanged}</strong> value{report.totalChanged === 1 ? "" : "s"} on{" "}
-        {report.strips.filter((s) => s.changed.length > 0).length} of {report.strips.length} strips
-        {!report.ok && <span className="error"> — {failuresText(report)}</span>}.
+        {report.strips.filter((s) => s.changed.length > 0).length} of {plural(report.strips.length, "strip")}
+        {!report.ok && <span className="error"> — {failuresText(report, applied)}</span>}.
         {report.strips.length > 6 && <span className="sync-dialog__hint"> Open a strip to see its values.</span>}
       </p>
       <ul className="sync-diff">
