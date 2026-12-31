@@ -95,7 +95,8 @@ answer keeps its right at the first check, and loses it at the second in a row t
 apart count as one), so at the second or the third heartbeat; a check stops after two such strips, and those left are the first read at the next
 heartbeat. A strip whose inserts are not known gives no FX, and is asked again apart from the heartbeats, two
 silent ones at a time at most, later and later (30 s at most): from a second later again once a strip has just
-lost its right, or answered again, those that answered before having every other turn. One whose insert the
+lost its right, or answered again, those that answered before having every other turn. When inserts pushed without
+end leave no time between two reads, two of them are asked for at the end of the next one. One whose insert the
 console says changed is read at once, before the others; after those that hold an FX when its last read went
 unanswered, so that one pushed without end and never answering keeps none of them from being read. When changes may have gone unheard (the console silent
 for one heartbeat, then back; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten

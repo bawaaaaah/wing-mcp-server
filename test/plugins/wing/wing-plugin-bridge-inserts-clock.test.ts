@@ -368,6 +368,31 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     });
   }
 
+  for (const [everyMs, latencyMs, silentForGood] of [
+    [1000, 100, 0],
+    [1000, 100, 6],
+    [200, 200, 0],
+    [200, 300, 0],
+  ] as const) {
+    it(`an insert pushed every ${everyMs} ms, the console ${latencyMs} ms to answer, ${silentForGood} strips silent for good: one that answers again gives its FX all the same`, async () => {
+      const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 40: 1, 21: 2 }, latencyMs, silent: channels.slice(0, silentForGood) });
+      const { clock } = rig;
+      expect(await clock.until(() => rig.writable(1) && rig.writable(2), 120_000), "given").to.be.below(120_000);
+      let turn = 0;
+      const pushes = setInterval(() => rig.push(30, (turn += 1) % 2 === 0 ? "FX7" : "FX8", "postins"), everyMs);
+      await clock.pass(8000);
+      rig.silent.add(21);
+      expect(await clock.until(() => !rig.writable(2), 120_000), "two checks").to.be.below(120_000);
+      rig.silent.delete(21);
+      // The read under way, one the retry comes due during, then the one that ends with it.
+      expect(await clock.until(() => rig.writable(2), 240_000)).to.be.below(3 * (80 * latencyMs + 3000));
+      expect(rig.writable(1)).to.equal(true);
+      clearInterval(pushes);
+      await clock.pass(5000);
+    });
+  }
+
   it("the strips never heard are asked for after the others, those a scene moved read first", async () => {
     const channels = Array.from({ length: 20 }, (_, i) => i + 1);
     await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 20: 1 }, silent: channels.slice(0, 16) });
