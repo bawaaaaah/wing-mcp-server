@@ -176,4 +176,41 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.pass(3000);
     expect(rig.writable(6), "after the reads").to.equal(false);
   });
+
+  it("an FX pushed into a strip that was silent is writable at once, not at that strip's next retry", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1, 2], slots: { 1: 1 }, silent: [2] });
+    const { clock } = rig;
+    expect(await clock.until(() => rig.asked(2) === 3, 20_000), "asked again later and later").to.be.below(20_000);
+    // The third time out: the next is seconds away.
+    await clock.pass(1100);
+    rig.silent.clear();
+    rig.push(2, "FX5");
+    expect(await clock.until(() => rig.writable(5), 5000)).to.be.at.most(100);
+  });
+
+  it("the same while many others stay silent, some of them not asked for yet", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 39: 1 }, silent: channels.slice(0, 20).concat(40) });
+    const { clock } = rig;
+    // The first of them alone were asked for: a second for each, one more before the next two.
+    await clock.pass(3000);
+    rig.silent.delete(40);
+    rig.push(40, "FX5");
+    // The read of a silent one under way, at most.
+    expect(await clock.until(() => rig.writable(5), 20_000)).to.be.at.most(1200);
+  });
+
+  it("a scene loaded: a strip whose last reply was lost is read again at once, as the others", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1, 2], slots: { 1: 1, 2: 2 } });
+    const { clock } = rig;
+    await clock.pass(4000);
+    rig.silent.add(2);
+    rig.bridge.consoleAnswered();
+    await clock.pass(2500);
+    expect([rig.writable(1), rig.writable(2)], "one reply lost").to.deep.equal([true, true]);
+    rig.silent.clear();
+    rig.bridge.pushesMayBeLost();
+    expect(rig.writable(2)).to.equal(false);
+    expect(await clock.until(() => rig.writable(1) && rig.writable(2), 5000)).to.be.at.most(100);
+  });
 });

@@ -85,7 +85,7 @@ server's own request queue is full, it is put off and tried again from one secon
 answer keeps its right at the first check, and loses it at the second in a row; a check stops after two such
 strips, and those left are the first read at the next heartbeat. A strip whose inserts are not known gives no
 FX, and is asked again apart from the heartbeats, two silent ones at a time at most, later and later (30 s at
-most). When changes may have gone unheard (the console silent for one heartbeat, then back; the server's
+most); one whose insert the console says changed is read at once, before the others. When changes may have gone unheard (the console silent for one heartbeat, then back; the server's
 subscription interrupted, or just opened; a scene loaded), what was read is forgotten first: no FX is writable,
 and all of `/io/in` is protected where a channel or aux is safe, until both are read again, a fraction of a
 second when the console answers. After a scene, the inserts are read once more 1.5 s after its last push: the
