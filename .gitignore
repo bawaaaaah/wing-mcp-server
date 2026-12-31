@@ -25,6 +25,10 @@ docs/WING_Remote-Protocols-3.1-03.pdf
 macos/build/
 macos/WingMenuBar/.build/
 
+# Windows tray app build output (windows/build-exe.sh, windows/build-exe.ps1).
+windows/build/
+windows/*.syso
+
 # Traffic recorded by scripts/wing-native-capture.ts (tablet sessions against a real console).
 captures/
 

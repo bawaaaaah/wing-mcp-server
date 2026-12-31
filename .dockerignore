@@ -24,6 +24,7 @@ docker-compose*.yaml
 Dockerfile
 .dockerignore
 macos
+windows
 *.md
 .DS_Store
 
