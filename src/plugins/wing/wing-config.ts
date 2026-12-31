@@ -943,9 +943,10 @@ export function bridgeHttpPortClash(
   return `bridgeNativePort: port ${http.port} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
 }
 
-/** The interface `bridgeBindAddress` names: every one is empty, 0.0.0.0 being the same (the listeners bind it for an empty one). */
+/** The interface `bridgeBindAddress` names: every one is empty, 0.0.0.0 being the same (the listeners bind it for an empty one); spaces around it are none of it. */
 export function listenInterface(bindAddress: string): string {
-  return bindAddress === "0.0.0.0" ? "" : bindAddress;
+  const address = bindAddress.trim();
+  return address === "0.0.0.0" ? "" : address;
 }
 
 /**

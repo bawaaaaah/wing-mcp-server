@@ -69,6 +69,9 @@ function settings(overrides: Partial<BridgeSettings> = {}): BridgeSettings {
   };
 }
 
+/** What the listeners bind of an interface saved with spaces around it: the name lookup of " " fails. */
+const boundAs = (bridgeBindAddress: string): string => bridgeSettingsFromConfig(WingConfigSchema.parse({ host: "10.0.0.1", bridgeBindAddress })).bindAddress;
+
 const errno = (code: string): Error => Object.assign(new Error(`bind ${code} 127.0.0.1`), { code, syscall: "bind" });
 
 /** A port free (or, `held`, taken until released) on 127.0.0.1. */
@@ -90,6 +93,10 @@ async function localPort(protocol: "tcp" | "udp", held = false): Promise<{ port:
 }
 
 describe("BridgeListeners", () => {
+  it("bind the interface saved without the spaces around it, a blank one being every interface", () => {
+    expect([" ", "10.0.0.5 ", "0.0.0.0 ", "::"].map(boundAs)).to.deep.equal(["", "10.0.0.5", "0.0.0.0", "::"]);
+  });
+
   let rig: Rig;
   let logged: string[];
   const original = console.error;

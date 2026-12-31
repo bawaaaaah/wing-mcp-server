@@ -60,7 +60,7 @@ export function bridgeSettingsFromConfig(config: WingConfig, http: HttpListen | 
     oscPort: config.bridgeOscPort,
     nativePort: config.bridgeNativePort,
     discovery: config.bridgeDiscovery,
-    bindAddress: config.bridgeBindAddress,
+    bindAddress: config.bridgeBindAddress.trim(),
     name: config.bridgeName,
     advertiseHost: config.bridgeAdvertiseHost,
     serialMode: config.bridgeSerialMode,
