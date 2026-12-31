@@ -441,7 +441,7 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       const { p, submit, dialog, answer, sent, config } = await rig({ devices: 1 });
       await p.type(input(p, "bridgeNativePort"), "3222");
       await submit();
-      expect(dialog()).to.include("Move the bridge's native port to 3222?").and.include("1 connected native app will be disconnected").and.include("(now 2222)").and.not.match(/show mode|port changed/i);
+      expect(dialog()).to.include("Move the bridge's native port to 3222?").and.include("1 connected app will be disconnected").and.include("(now 2222)").and.not.match(/show mode|port changed/i);
       await answer("Cancel");
       expect(sent().map((b) => b.dryRun)).to.deep.equal([true]);
       expect(p.container.textContent).to.not.include("Saved.");

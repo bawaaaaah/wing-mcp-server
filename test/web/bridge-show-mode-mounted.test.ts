@@ -84,7 +84,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
   describe("a part turned off, the strips' mode, the scene lock: the server's gates answering", () => {
     const SELECT = "The strips marked here are";
     const CASES: { what: string; control: string; value: boolean | string; over: Partial<WingConfig>; devices: { osc: number; native: number }; change: Record<string, unknown>; asked: string | null }[] = [
-      { what: "discovery off, a tablet connected", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 1 }, change: { discovery: false }, asked: "The bridge will no longer appear in the apps' list: 1 connected tablet will not find it there again after a disconnection" },
+      { what: "discovery off, a tablet connected", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 1 }, change: { discovery: false }, asked: "The bridge will no longer appear in the apps' list: 1 connected app will not find it there again after a disconnection" },
       { what: "discovery off, nobody", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 0 }, change: { discovery: false }, asked: null },
       { what: "only the marked strips writable", control: SELECT, value: "whitelist", over: { bridgeSafes: CH1 }, devices: { osc: 0, native: 0 }, change: { safesMode: "whitelist" }, asked: "The marked strips will be the only ones bridged apps can change: everything else will become read-only for them" },
       { what: "back to everything writable, none marked", control: SELECT, value: "blacklist", over: { bridgeSafesMode: "whitelist" }, devices: { osc: 1, native: 1 }, change: { safesMode: "blacklist" }, asked: null },
@@ -297,7 +297,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       expect(posts).to.deep.equal([{ enabled: false, confirm: true, confirmedDevices: 1, told: [["native off", 1], ["cut off", 1]] }]);
       expect(on(), "not yet").to.equal(true);
       const asked = m.doc.body.querySelector("dialog")?.textContent;
-      expect(asked).to.include("2 connected tablets will be disconnected").and.include("1 connected device more than when this was confirmed");
+      expect(asked).to.include("2 connected apps will be disconnected").and.include("1 connected app more than when this was confirmed");
       await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
       expect(posts.at(-1)).to.deep.equal({ enabled: false, confirm: true, confirmedDevices: 2, told: [["native off", 2], ["cut off", 2]] });
       expect(on()).to.equal(false);
@@ -312,7 +312,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       await m.click(dialogButton(m, "Turn off") as FakeElement, 50);
       expect(on(), "not yet").to.equal(true);
       const asked = m.doc.body.querySelector("dialog")?.textContent;
-      expect(asked).to.include("Confirm again?").and.include("This change does more than when you confirmed it").and.include("2 connected tablets will be disconnected").and.not.match(/show mode/i);
+      expect(asked).to.include("Confirm again?").and.include("This change does more than when you confirmed it").and.include("2 connected apps will be disconnected").and.not.match(/show mode/i);
       await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
       expect(posts.at(-1)).to.deep.include({ enabled: false, confirm: true, confirmedDevices: 2 });
       expect(on()).to.equal(false);
@@ -352,7 +352,7 @@ describe("Bridge tab: show mode's question (mounted)", function () {
         };
         await pick();
         const asked = m.doc.body.querySelector("dialog")?.textContent;
-        expect(asked).to.include("Stop serving native apps?").and.include("2 connected native apps will be disconnected").and.not.include("no longer be served");
+        expect(asked).to.include("Stop serving native apps?").and.include("2 connected apps will be disconnected").and.not.include("no longer be served");
         await m.click(dialogButton(m, "Cancel") as FakeElement, 50);
         expect(posts, "not sent on a no").to.deep.equal([]);
         await pick();

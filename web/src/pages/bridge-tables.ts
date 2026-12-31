@@ -549,10 +549,9 @@ export function disconnectText(change: DisconnectingChange, dropped: number): st
     return `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until the bridge is back on.`;
   }
   if (change.kind === "nativeOff") {
-    return `${plural(dropped, "connected native app")} will be disconnected, and cannot reach the console through this server until native apps are served again.`;
+    return `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until native apps are served again.`;
   }
-  const which = change.kind === "oscPort" ? "OSC" : "native";
-  return `${plural(dropped, `connected ${which} app`)} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`;
+  return `${plural(dropped, "connected app")} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`;
 }
 
 /**

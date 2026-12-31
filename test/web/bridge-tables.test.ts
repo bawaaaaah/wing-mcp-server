@@ -180,15 +180,15 @@ describe("bridge tables (two consoles)", () => {
     expect(disconnectQuestion(OSC, 2)?.title).to.equal("Move the bridge's OSC port to 3223?");
     expect([OFF, OSC, NATIVE].map((change) => droppedApps(change, clients))).to.deep.equal([3, 2, 1]);
     expect(disconnectText(OFF, 3)).to.match(/^3 connected apps will be disconnected/);
-    expect(disconnectText(OSC, 2)).to.match(/^2 connected OSC apps will be disconnected.*port 3223 \(now 2223\)/);
-    expect(disconnectText(NATIVE, 1)).to.match(/^1 connected native app will be disconnected: it reaches/);
+    expect(disconnectText(OSC, 2)).to.match(/^2 connected apps will be disconnected.*port 3223 \(now 2223\)/);
+    expect(disconnectText(NATIVE, 1)).to.match(/^1 connected app will be disconnected: it reaches/);
   });
 
   it("the Config tab's edits that may cut connected apps off, and the Bridge tab's question for them when it has one", () => {
     const edit = (key: string, value: unknown, expected?: unknown) => ({ path: [key], value, expect: expected });
     const NATIVE_OFF = { kind: "nativeOff" } as const;
     expect(disconnectQuestion(NATIVE_OFF, 1)?.title).to.equal("Stop serving native apps?");
-    expect(disconnectText(NATIVE_OFF, 1)).to.match(/^1 connected native app will be disconnected/);
+    expect(disconnectText(NATIVE_OFF, 1)).to.match(/^1 connected app will be disconnected/);
     expect(droppedApps(NATIVE_OFF, [{ transport: "osc" }, { transport: "native" }])).to.equal(1);
     for (const [edits, may, change] of [
       [[edit("bridgeEnabled", false, true)], true, { kind: "off" }],

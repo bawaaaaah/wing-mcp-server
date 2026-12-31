@@ -113,16 +113,16 @@ export function confirmation(confirmed: boolean, devices?: number, told?: readon
 
 /**
  * Who the change cuts off, as the question says it beside its `reasons`; null when the server did not say. None while a
- * reason says who a move cuts off ("connected devices are cut off"): why none is, where it read as the contrary.
+ * reason says who a move cuts off ("connected apps are cut off"): why none is, where it read as the contrary.
  */
 export function devicesCutOffText(devices: number | undefined, reasons: readonly string[] = []): string | null {
   if (devices === undefined) {
     return null;
   }
   if (devices === 0 && reasons.some((reason) => /\bcut off\b/.test(reason))) {
-    return "No device is connected there right now, so none is cut off.";
+    return "No app is connected there right now, so none is cut off.";
   }
-  return devices === 0 ? "No connected device is cut off right now." : `${plural(devices, "connected device")} will be cut off.`;
+  return devices === 0 ? "No connected app is cut off right now." : `${plural(devices, "connected app")} will be cut off.`;
 }
 
 /** What is changing, as the server's reasons name it before what it changed from and to, and the verb it has there. */
@@ -142,7 +142,18 @@ function consequenceOfMove(text: string): string {
   }
   // The OSC port alone, on the same host: only the OSC bridge talks to it; the native port, the native one.
   const osc = /^(.+):\d+ -> \1:\d+$/.test(change);
-  return `: connected ${change.includes(" native port ") ? "tablets" : osc ? "OSC apps" : "devices"} are cut off`;
+  return `: connected ${change.includes(" native port ") ? "apps using the native port" : osc ? "apps using OSC" : "apps"} are cut off`;
+}
+
+/**
+ * Who is connected, in the words of the page's own questions, a first one and the one asked again after it reading alike: the
+ * server says tablets, devices or OSC apps, for a tool's caller too. What they are connected to is named beside it.
+ */
+function inAppsWords(text: string): string {
+  return text
+    .replace(/\b(\d+) connected OSC apps? and (\d+) connected tablets?\b/, (_, osc: string, native: string) => plural(Number(osc) + Number(native), "connected app"))
+    .replace(/\b(connected) (?:OSC app|tablet|device)(s?)\b/gi, "$1 app$2")
+    .replace(/\bits (?:apps|tablets) are cut off\b/, "its connected apps are cut off");
 }
 
 /**
@@ -151,7 +162,7 @@ function consequenceOfMove(text: string): string {
  * server naming it in the past ("console A moved (…)"). Left as it is where it is past: a listener or the
  * bridge turned back on after its console or its port changed. A console moving cuts off the apps on it, and console
  * A moving while tablets only find the bridge through it all of them, on console B too: said, the reason
- * not saying it. The sync's "peer" is Console B, as everywhere on the page, and its address said once: not again
+ * not saying it. Who is connected is a connected app, whatever the server calls it (inAppsWords). The sync's "peer" is Console B, as everywhere on the page, and its address said once: not again
  * beside the bridge's own reason for the same move.
  */
 export function showModeReasonsShown(reasons: readonly string[]): string[] {
@@ -164,7 +175,7 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
       }
       text += consequenceOfMove(text);
     }
-    text = humaniseSyncText(text)
+    text = inAppsWords(humaniseSyncText(text))
       .replace(/^peer (?=(?:will change|changed) \()/i, "Console B ")
       .replace(/\bconsole ([AB])\b/g, "Console $1");
     return keepArrows(text.charAt(0).toUpperCase() + text.slice(1));
