@@ -111,10 +111,12 @@ describe("WingOscClient queue-wait deadline (nothing ever answers)", () => {
     try {
       const waiting = [get("/ch/1/fdr"), get("/ch/2/fdr"), get("/ch/3/fdr")];
       expect((await get("/ch/4/fdr")).error, "full").to.be.instanceOf(WingQueueOverflowError);
-      const ahead = await get("/$syscfg/$cnsmdl", true);
-      expect((ahead.error as WingTimeoutError).code, "sent").to.equal("osc_timeout");
+      const ahead = [get("/$syscfg/$cnsmdl", true), get("/ch/1/preins/ins", true), get("/ch/1/postins/ins", true)];
+      for (const { error } of await Promise.all(ahead)) {
+        expect((error as WingTimeoutError).code, "sent").to.equal("osc_timeout");
+      }
       await Promise.all(waiting);
-      expect(sent).to.deep.equal(["/ch/1/fdr", "/$syscfg/$cnsmdl", "/ch/2/fdr", "/ch/3/fdr"]);
+      expect(sent, "those ahead in the order asked for").to.deep.equal(["/ch/1/fdr", "/$syscfg/$cnsmdl", "/ch/1/preins/ins", "/ch/1/postins/ins", "/ch/2/fdr", "/ch/3/fdr"]);
     } finally {
       await small.close();
     }

@@ -131,6 +131,8 @@ interface QueueEntry {
   queueTimer?: NodeJS.Timeout;
   /** See `enqueue`. */
   trackLateReply?: boolean;
+  /** See `get`. */
+  ahead?: boolean;
 }
 
 /**
@@ -407,8 +409,9 @@ export class WingOscClient extends EventEmitter {
 
   /**
    * `onSent`: called as it is sent, its wait in the queue over, for a caller that times the console's answer alone.
-   * `ahead`: sent next, before those waiting and however many they are: a heartbeat asks whether the console
-   * answers, whatever this server has piled up.
+   * `ahead`: sent next, before those waiting and however many they are (after those sent ahead already, in the
+   * order asked for): a heartbeat asks whether the console answers, whatever this server has piled up. For a few
+   * requests only, one at a time: the others wait behind them.
    */
   async get(path: string, { onSent, ahead }: { onSent?: () => void; ahead?: boolean } = {}): Promise<WingGetResult | WingBranchResult> {
     const { args } = await this.enqueue({
@@ -687,9 +690,11 @@ export class WingOscClient extends EventEmitter {
         resolve,
         reject,
         trackLateReply: opts.trackLateReply,
+        ahead: opts.ahead,
       };
       // The first of the queue is sent already.
-      this.queue.splice(opts.ahead ? 1 : this.queue.length, 0, entry);
+      const firstBehind = this.queue.findIndex((waiting, at) => at > 0 && !waiting.ahead);
+      this.queue.splice(opts.ahead && firstBehind > 0 ? firstBehind : this.queue.length, 0, entry);
       if (wasEmpty) {
         this.activateHead();
         return;
