@@ -342,17 +342,27 @@ function normalisedSetting(key: string, value: unknown): { value: unknown; refus
   return parsed?.success ? { value: parsed.data, refused: false } : { value, refused: parsed !== undefined };
 }
 
+/** What takes no room on a screen, or only a blank: spaces, control and format characters, those a font draws nothing for (U+3164, U+FE0F), the Braille blank. */
+const UNSEEN = /[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
+/** The joiners Persian and Indic words are spelt with (U+200C, U+200D), inside such a word: a machine's name may have them. */
+const JOINERS_IN_WORD = /(?<=[^\0-\x7f])[\u200c\u200d](?=[^\0-\x7f])/gu;
+
 /**
  * A bridge interface with a space inside it, or a character nobody sees (a zero-width space, pasted from a page):
  * neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save.
  */
 function bindAddressSpaceProblem(address: string, stored: string | undefined): string | null {
-  const [hidden] = /[\s\p{Cc}\p{Cf}]/u.exec(address) ?? [];
-  if (hidden === undefined || address === stored) {
+  const [unseen] = UNSEEN.exec(address.replace(JOINERS_IN_WORD, "")) ?? [];
+  if (unseen === undefined || address === stored) {
     return null;
   }
-  const what = /\s/.test(hidden) ? "a space inside it" : `an invisible character in it (U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")})`;
-  return `"${address}" has ${what}: enter this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.`;
+  const code = (char: string): string => (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0");
+  const shown = address.replace(new RegExp(UNSEEN, "gu"), (char) => (char === " " ? char : code(char).length > 4 ? `\\u{${code(char)}}` : `\\u${code(char)}`));
+  const what =
+    unseen === " "
+      ? "has a space inside it: enter"
+      : `has an invisible character in it (U+${code(unseen)}): delete it and type it again, as`;
+  return `"${shown}" ${what} this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.`;
 }
 
 /**

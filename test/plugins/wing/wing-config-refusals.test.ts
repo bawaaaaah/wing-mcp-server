@@ -104,16 +104,42 @@ describe("Config refusals", () => {
 
     it("a space inside it is refused, new only; an address, a machine's name and none are not", () => {
       const as = (bridgeBindAddress: string): WingConfig => WingConfigSchema.parse({ ...stored(), bridgeBindAddress });
-      for (const typed of ["127.0.0. 1", "10.0.0.5 10.0.0.6", "10.0.0.5\t/24"]) {
+      for (const typed of ["127.0.0. 1", "10.0.0.5 10.0.0.6"]) {
         const err = thrown(() => validateConfigChange(stored(), as(typed), null));
         expect(refusedFields(err), typed).to.deep.equal(["bridgeBindAddress"]);
         expect((err as Error).message).to.match(/has a space inside it/);
         expect(() => validateConfigChange(as(typed), { ...as(typed), showMode: true }, null), "stored").to.not.throw();
       }
-      const hidden = thrown(() => validateConfigChange(stored(), as("10.0.\u200b0.5"), null));
-      expect(refusedFields(hidden), "a zero-width space").to.deep.equal(["bridgeBindAddress"]);
-      expect((hidden as Error).message).to.include("has an invisible character in it (U+200B)");
       for (const typed of ["", " 10.0.0.5 ", "0.0.0.0", "localhost", "tablets.lan"]) {
+        expect(() => validateConfigChange(stored(), as(typed), null), typed).to.not.throw();
+      }
+    });
+
+    it("a character nobody sees in it is refused by its code, and shown as it", () => {
+      const as = (bridgeBindAddress: string): WingConfig => WingConfigSchema.parse({ ...stored(), bridgeBindAddress });
+      for (const [typed, shown, code] of [
+        ["10.0.\u200b0.5", String.raw`10.0.\u200B0.5`, "200B"],
+        ["10.0.\ufeff0.5", String.raw`10.0.\uFEFF0.5`, "FEFF"],
+        ["10.0.\u00a00.5", String.raw`10.0.\u00A00.5`, "00A0"],
+        ["10.0.0.5\t/24", String.raw`10.0.0.5\u0009/24`, "0009"],
+        ["10.0.0.5\u0000", String.raw`10.0.0.5\u0000`, "0000"],
+        ["\u001b[31m10.0.0.5", String.raw`\u001B[31m10.0.0.5`, "001B"],
+        ["10.0.0.5\u3164", String.raw`10.0.0.5\u3164`, "3164"],
+        ["\u115f10.0.0.5", String.raw`\u115F10.0.0.5`, "115F"],
+        ["10.0.0.5\u2800", String.raw`10.0.0.5\u2800`, "2800"],
+        ["10.0.0.5\ufe0f", String.raw`10.0.0.5\uFE0F`, "FE0F"],
+        ["10.0.\u034f0.5", String.raw`10.0.\u034F0.5`, "034F"],
+        ["10.0.\u{e0020}0.5", String.raw`10.0.\u{E0020}0.5`, "E0020"],
+        // The joiners, beside anything but the letters they join.
+        ["10.0.\u200d0.5", String.raw`10.0.\u200D0.5`, "200D"],
+        ["\u0645\u06cc\u200c", "\u0645\u06cc" + String.raw`\u200C`, "200C"],
+      ] as const) {
+        const err = thrown(() => validateConfigChange(stored(), as(typed), null));
+        expect(refusedFields(err), code).to.deep.equal(["bridgeBindAddress"]);
+        expect((err as Error).message).to.include(`"${shown}" has an invisible character in it (U+${code}): delete it and type it again`);
+      }
+      // A Persian machine's name; digits of another width, which are seen.
+      for (const typed of ["\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.lan", "\uff11\uff10.0.0.5"]) {
         expect(() => validateConfigChange(stored(), as(typed), null), typed).to.not.throw();
       }
     });
