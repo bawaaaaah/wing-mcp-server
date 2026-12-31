@@ -764,7 +764,11 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       expect(second).to.be.instanceOf(ConfigPatchError);
       expect(second.status).to.equal(403);
       expect(second.details.reasons).to.deep.equal(["console A host changed", ...(first.details.reasons as string[])]);
-      expect(second.message).to.include("does more than what was confirmed");
+      // Why it asks again, then what this path says of any change it asks about, then what to send.
+      expect(second.message)
+        .to.match(/^This change does more than what was confirmed \(something confirmedAsks does not list, or to more connected devices\): it needs a new confirmation\. Show mode is on and this config change acts on a running show \(/)
+        .and.match(/Confirm with the operator, then send it again with confirm: true\. No connected device is cut off: send confirmedDevices: 0 .* Send this answer's told as confirmedAsks with it\.$/);
+      expect(second.details.code).to.equal("more_than_confirmed");
       expect(disk().host, "not saved").to.equal("127.0.0.1");
       await plugin.patchConfig(edits, { confirm: true, confirmedAsks: second.details.told as { ask: string }[] });
       expect(disk().host).to.equal("127.0.0.3");

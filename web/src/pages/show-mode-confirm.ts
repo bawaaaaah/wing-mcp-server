@@ -219,11 +219,13 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
 
 /** What comes before the reasons of a question asked again: why it is. */
 function introAgain({ why, showMode }: ShowModeRefusal, listed: boolean): string {
+  // Off, show mode asks nothing: the server does, or what an older one's answer reads as.
+  const again = showMode === false ? "Confirm again" : "Show mode asks again";
   if (why === "changed_meanwhile") {
-    return "Show mode asks again: what this change depends on changed since you confirmed it.";
+    return `${again}: what this change depends on changed since you confirmed it.`;
   }
   if (why === "other_state") {
-    return "Show mode asks again: the state this change starts from changed since you confirmed it. What it does now:";
+    return `${again}: the state this change starts from changed since you confirmed it. What it does now:`;
   }
   return `${showMode === false ? "This" : "Show mode is on, and this"} change does more than when you confirmed it${listed ? ". What it does now:" : ": it needs a new confirmation."}`;
 }

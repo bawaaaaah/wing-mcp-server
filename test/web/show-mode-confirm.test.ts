@@ -226,6 +226,13 @@ describe("show mode's question: only show mode's 403 is one (showModeReasonsOf, 
 describe("show mode's question, in the words of every tab (showModeQuestion)", () => {
   const refusal = (over: Partial<ShowModeRefusal> = {}): ShowModeRefusal => ({ reasons: ["default console A -> B"], afterConfirm: true, ...over });
 
+  it("asked again with show mode off, says nothing of show mode, whatever the reason", () => {
+    for (const why of ["more_than_confirmed", "changed_meanwhile", "other_state", undefined] as const) {
+      const { title, intro } = showModeQuestion(refusal({ showMode: false, ...(why ? { why } : {}) }), "first");
+      expect(`${title} ${intro}`, String(why)).to.match(/^Confirm again\? (?:This change|Confirm again: )/).and.not.match(/show mode/i);
+    }
+  });
+
   // Review: the second question said the count the page took at the click, beside the server's newer reasons.
   it("counts the devices as the server does now, not as the page did; an older server's 403 has the page's only", () => {
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 3 } }), "first", { apps: 1 })).to.deep.equal({

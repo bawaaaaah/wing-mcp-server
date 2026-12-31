@@ -329,23 +329,29 @@ const movingOf = (reasons: readonly GateReason[]): MovingDevices | undefined => 
  * with what it does now. Null: no more than told, or not said what was. Show mode off, the number of devices alone counts:
  * an app that connected while the question was open is not cut off uncounted; what else the change does asks nobody then.
  */
-function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { confirmedDevices, confirmedAsks }: Confirmation): WingConfirmRequiredError | null {
+function moreThanConfirmed(
+  change: ConfigChange,
+  sources: ConfigGateSources,
+  { confirmedDevices, confirmedAsks, refuse }: Pick<Confirmation, "confirmedDevices" | "confirmedAsks"> & { readonly refuse: RefuseChange },
+): WingConfirmRequiredError | null {
   const showMode = showModeApplies(change);
   if (confirmedDevices === undefined && (confirmedAsks === undefined || !showMode)) {
     return null;
   }
   const reasons = reasonsOf(change, sources);
   const devices = devicesCutOff(change, sources, reasons);
+  const again = (code: NotAsConfirmed["code"], texts: string[]): WingConfirmRequiredError => {
+    const asked = showMode ? { path: refuse(texts, reasons, devices).message, asks: confirmedAsks !== undefined } : null;
+    return telling(new WingMoreThanConfirmedError(texts, { code, devices, asked }), reasons, devices, showMode);
+  };
   if (devices !== undefined && confirmedDevices !== undefined && devices > confirmedDevices) {
-    const more = devices - confirmedDevices;
-    const texts = [...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`];
-    return telling(new WingMoreThanConfirmedError(texts, { code: "more_than_confirmed", devices, asks: confirmedAsks !== undefined, showMode }), reasons, devices, showMode);
+    return again("more_than_confirmed", [...textsOf(reasons), `${counted(devices - confirmedDevices, "device")} more than when this was confirmed`]);
   }
   const told = toldWith(reasons, devices);
   if (confirmedAsks === undefined || !showMode || !beyondTold(told, confirmedAsks)) {
     return null;
   }
-  return telling(new WingMoreThanConfirmedError(textsOf(reasons), { code: saysNoMore(told, confirmedAsks) ? "other_state" : "more_than_confirmed", devices, asks: true, showMode }), reasons, devices);
+  return again(saysNoMore(told, confirmedAsks) ? "other_state" : "more_than_confirmed", textsOf(reasons));
 }
 
 /**
@@ -400,33 +406,39 @@ export class WingConfigChangedMeanwhileError extends WingConfirmRequiredError {
   }
 }
 
-/** Why a WingMoreThanConfirmedError asks again, and what the client said of its yes. */
+/** Why a WingMoreThanConfirmedError asks again, and in what words. */
 interface NotAsConfirmed {
   readonly code: Exclude<AskedAgain, "changed_meanwhile">;
   /** How many connected devices it cuts off now. */
   readonly devices: number | undefined;
-  /** The yes came with what it was given for (`confirmedAsks`), so the next one may; else with a number of devices alone. */
-  readonly asks: boolean;
-  /** Off: asked again for the devices alone. */
-  readonly showMode: boolean;
+  /** What show mode asks; null: it is off, and the change asked again for the devices alone. */
+  readonly asked: {
+    /** The path's own refusal: what the change does, in its words, and how it is confirmed there. */
+    readonly path: string;
+    /** The yes came with what it was given for (`confirmedAsks`), so the next one may; else with a number of devices alone. */
+    readonly asks: boolean;
+  } | null;
 }
 
 /**
  * A change confirmed for what it was said to do (`confirmedAsks`, `confirmedDevices`) that does something else, or to more
  * connected devices, or the same from another state (`code`): the settings may have changed since, or a device
- * connected, or the list sent be another change's, which nothing tells apart here. Refused with every reason it has now.
+ * connected, or the list sent be another change's, which nothing tells apart here. Refused with every reason it has now,
+ * in the words of the path it came by, whose advice is its own.
  */
 export class WingMoreThanConfirmedError extends WingConfirmRequiredError {
   override readonly code: NotAsConfirmed["code"];
 
-  constructor(reasons: string[], { code, devices, asks, showMode }: NotAsConfirmed) {
+  constructor(reasons: string[], { code, devices, asked }: NotAsConfirmed) {
     const why =
       code === "other_state"
         ? "reads as what was confirmed, but the settings it starts from are no longer the ones it was confirmed over"
-        : `does more than what was confirmed (${asks ? "something confirmedAsks does not list, or to" : "to"} more connected devices)`;
+        : `does more than what was confirmed (${asked?.asks ? "something confirmedAsks does not list, or to" : "to"} more connected devices)`;
     super(
-      `${showMode ? "Show mode is on and this" : "This"} change ${why}: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
-        `Review it with the operator, then send it again with confirm: true${asks ? " and this answer's told as confirmedAsks" : ""}.${confirmedDevicesNote(devices)}`,
+      asked
+        ? `This change ${why}: it needs a new confirmation. ${asked.path}${asked.asks ? " Send this answer's told as confirmedAsks with it." : ""}`
+        : `This change ${why}: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
+            `Review it with the operator, then send it again with confirm: true.${confirmedDevicesNote(devices)}`,
       reasons,
       devices,
     );

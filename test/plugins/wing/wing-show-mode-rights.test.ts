@@ -285,6 +285,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         const more = again(before, { connected: [tablet(21), tablet(22)] });
         expect(more).to.be.instanceOf(WingMoreThanConfirmedError);
         expect(statusOf(more)).to.deep.include({ status: 403, code: "more_than_confirmed" });
+        expect(more?.message, "the path's own words kept").to.match(/^This change does more than what was confirmed .*: it needs a new confirmation\. asked Send this answer's told as confirmedAsks with it\.$/);
         expect(statusOf(refuse([])), "a first question has none").to.not.have.property("code");
         expect(more?.reasons).to.deep.equal(['profile "P" will apply to 2 connected apps: they will only be able to change the strips it lists']);
         // Its own `told` is what the next yes covers.
@@ -548,10 +549,12 @@ describe("show mode's rights gate: what each device may write, before and after"
         // Review: show mode off, it was cut off without having been counted.
         for (const more of [
           thrownBy(() => clearConfigChange({ previous: off, patch }, at(2), { confirm: true, confirmedDevices: 1, refuse })),
+          // What it was told is not compared, show mode off: not said to be either.
+          thrownBy(() => clearConfigChange({ previous: off, patch }, at(2), { confirm: true, confirmedDevices: 1, confirmedAsks: [], refuse })),
           thrownBy(() => assertConfigChangeAllowed({ previous: off, next: { ...off, ...patch } }, at(2), { clearance: clearConfigChange({ previous: off, patch }, at(1), { confirm: true, confirmedDevices: 1, refuse }), patch })),
         ]) {
           expect(more).to.be.instanceOf(WingConfirmRequiredError);
-          expect((more as Error).message).to.match(/^This change /).and.not.include("Show mode");
+          expect((more as Error).message).to.match(/^This change does more than what was confirmed \(to more connected devices\): /).and.not.include("Show mode");
           expect(statusOf(more)).to.deep.include({ status: 403, code: "more_than_confirmed", showMode: false, devices: 2 });
         }
         // Nothing else asks: nobody more, no number said, no confirm, or no device involved.
