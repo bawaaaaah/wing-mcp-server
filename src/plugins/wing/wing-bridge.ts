@@ -317,7 +317,9 @@ export class WingBridge {
       }
       this.rebuildRules();
       void this.resolveSources();
-      void this.resolveInserts();
+      for (const side of Object.values(this.sides)) {
+        side.readInsertsAnew();
+      }
     }
     if (next.enabled) {
       this.lastActiveRouting = routingViewOfSettings(next);
@@ -457,7 +459,7 @@ export class WingBridge {
     return !!s && ((s.defaultConsole ?? "A") === "B" || s.profiles.some((p) => p.console === "B"));
   }
 
-  /** The strips an allow-list (the global one, a profile's) gives the inserted FX of: those FX are followed (resolveInserts). */
+  /** The strips an allow-list (the global one, a profile's) gives the inserted FX of: those FX are followed (BridgeConsoleSide.resolveInserts). */
   private insertStrips(): InsertStrip[] {
     const strips = new Map<string, InsertStrip>();
     const s = this.settings;
@@ -477,11 +479,6 @@ export class WingBridge {
       }
     }
     return [...strips.values()];
-  }
-
-  /** Reads which FX slot each insert of those strips holds on each console (BridgeConsoleSide.resolveInserts). */
-  private async resolveInserts(): Promise<void> {
-    await Promise.all(BRIDGE_CONSOLES.map((id) => this.sides[id].resolveInserts()));
   }
 
   /** Channels/auxes made safe globally or by a profile: their input patch decides what /io/in protects. */

@@ -121,7 +121,16 @@ class Rig implements AsyncDisposable {
   }
 
   configure(change: Record<string, unknown>): Promise<void> {
-    return this.clock.during(this.plugin.setConfig({ ...this.config, ...change }));
+    return this.clock.during(this.save(change));
+  }
+
+  /** The same, the clock left to the test. */
+  save(change: Record<string, unknown>): Promise<void> {
+    return this.plugin.setConfig({ ...this.config, ...change });
+  }
+
+  get settings(): Readonly<Record<string, unknown>> {
+    return this.config;
   }
 
   /** The console's heartbeats answered are the test's alone from now on: what makes one. */
@@ -792,6 +801,26 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     // The longest wait between two retries, then the check it comes due during.
     expect(await clock.until(() => rig.writable(3), 180_000)).to.be.below(25_000);
     await clock.pass(2000);
+  });
+
+  it("a profile saved every two seconds, a console 90 ms to answer: the FX moved unheard from the last strips read lose their right at the next heartbeat's check", async () => {
+    await using rig = await sixteenHolders(90);
+    const { clock } = rig;
+    const { bridgeProfiles } = rig.settings;
+    let saves = 0;
+    const saving = setInterval(() => {
+      saves += 1;
+      void rig.save({ bridgeProfiles: (bridgeProfiles as object[]).map((profile) => ({ ...profile, name: `Sub ${saves}` })) });
+    }, 2000);
+    await clock.pass(4500);
+    for (const strip of [14, 15, 16]) {
+      rig.hold(strip, "NONE");
+    }
+    // The heartbeat, a second for the read under way, then sixteen strips and their rests.
+    expect(await clock.until(() => [14, 15, 16].every((slot) => !rig.writable(slot)), 60_000)).to.be.below(14_000);
+    clearInterval(saving);
+    await clock.pass(5000);
+    expect(saves).to.be.above(2);
   });
 
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {

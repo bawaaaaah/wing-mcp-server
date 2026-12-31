@@ -190,7 +190,7 @@ class InsertNews {
 class InsertReading {
   /** The insert pushes heard since it began, which its answers may predate. */
   readonly pushed = new InsertNews();
-  /** They are to be read again after it: one changed since it began, or a link opened. */
+  /** They are to be read again after it: one changed since it began, or readInsertsAnew. */
   again = false;
   /** Aborted once a check has been due for CHECK_WAITS_MS, or once given up: its request not sent yet is not, and no other follows but a check's own. */
   readonly giveWay = new AbortController();
@@ -1122,8 +1122,6 @@ export class BridgeConsoleSide implements Disposable {
    * already open, nor are the silent strips forgotten for one `resumed`, which was not lost: they would all be
    * asked for again each time, everyone else's requests behind them for a minute. The strips that answered before stay
    * known as such (they are read through the OSC client, not this link), or they would wait behind the silent ones.
-   * A read under way goes on, and they are read again after it: given up at every opening, a link that opens again
-   * and again would have a slow console's first strips read alone, a right gone from the others never seen.
    */
   linkOpened(resumed = false): void {
     if (!this.safeRules.sourcesReady) {
@@ -1140,6 +1138,15 @@ export class BridgeConsoleSide implements Disposable {
       }
       this.insertsRetry.reset();
     }
+    this.readInsertsAnew();
+  }
+
+  /**
+   * Has the inserts of the followed strips read, the settings or a link having changed. A read under way goes on, and
+   * they are read again after it: given up each time, changes in a row would have a slow console's first strips read
+   * alone, a right gone from the others never seen.
+   */
+  readInsertsAnew(): void {
     if (this.reading) {
       this.reading.again = true;
     } else {
