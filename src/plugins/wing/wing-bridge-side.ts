@@ -285,6 +285,8 @@ export class BridgeConsoleSide implements Disposable {
   private insertsDue: NodeJS.Timeout | null = null;
   /** The inserts are read once more when the scene loaded has settled (sceneLoaded). */
   private sceneSettling: NodeJS.Timeout | null = null;
+  /** When the last scene was announced, or an insert pushed since before it had settled, the bridge on or off (performance.now()). */
+  private sceneAt = -Infinity;
   /** The insert pushes heard since the read under way began (null: none under way), which its answers may predate. */
   private pushedMeanwhile: InsertNews | null = null;
   /** A check was due while a read was under way: it follows that read. */
@@ -466,8 +468,20 @@ export class BridgeConsoleSide implements Disposable {
    * scene or insert push, what was read meanwhile standing until then.
    */
   sceneLoaded(): void {
+    this.sceneAt = performance.now();
     this.pushesMayBeLost();
     if (this.host.configured() && this.host.enabled()) {
+      this.readOnceSettled();
+    }
+  }
+
+  /**
+   * The bridge was turned on: nothing followed the console meanwhile, what was read is forgotten (the caller
+   * has it read again). A scene announced just before may not be applied yet: read once more then, as ever.
+   */
+  turnedOn(): void {
+    this.forgetReads();
+    if (performance.now() - this.sceneAt < SCENE_SETTLE_MS) {
       this.readOnceSettled();
     }
   }
@@ -800,6 +814,9 @@ export class BridgeConsoleSide implements Disposable {
    * every push, a steady stream of them would let none ever finish.
    */
   insertChanged(push: InsertPush): void {
+    if (performance.now() - this.sceneAt < SCENE_SETTLE_MS) {
+      this.sceneAt = performance.now();
+    }
     if (!this.inUse() || !this.host.enabled() || this.host.insertStrips().length === 0) {
       return;
     }

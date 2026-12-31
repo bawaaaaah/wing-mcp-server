@@ -368,4 +368,29 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     clearInterval(others);
     await clock.pass(5000);
   });
+
+  for (const [when, announcedOff] of [
+    ["just before the bridge is turned off and on", false],
+    ["while the bridge is off, just before it is turned on", true],
+  ] as const) {
+    it(`a scene announced ${when}, applied with no push once it is on: the right it takes away leaves`, async () => {
+      await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
+      const { clock } = rig;
+      expect(await clock.until(() => rig.writable(1), 5000)).to.be.below(5000);
+      await clock.pass(3000);
+      if (announcedOff) {
+        await rig.configure({ bridgeEnabled: false });
+      }
+      rig.loadScene();
+      await clock.pass(100);
+      if (!announcedOff) {
+        await rig.configure({ bridgeEnabled: false });
+      }
+      await clock.pass(200);
+      await rig.configure({ bridgeEnabled: true });
+      expect(await clock.until(() => rig.writable(1), 200), "read before the scene is applied").to.be.below(200);
+      rig.hold(1, "NONE");
+      expect(await clock.until(() => !rig.writable(1), 7000)).to.be.at.most(1700);
+    });
+  }
 });

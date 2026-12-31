@@ -310,9 +310,9 @@ export class WingBridge {
       JSON.stringify(previous.profiles) !== JSON.stringify(next.profiles)
     ) {
       if (previous && next.enabled && !previous.enabled) {
-        // Nothing followed the consoles meanwhile: closed until read, not as it was before.
+        // Closed until read, not as it was before.
         for (const side of Object.values(this.sides)) {
-          side.forgetReads();
+          side.turnedOn();
         }
       }
       this.rebuildRules();
