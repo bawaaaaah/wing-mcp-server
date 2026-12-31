@@ -687,6 +687,8 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       for (const [edit, field] of [
         [{ path: ["oscPort"], value: 70000 }, "oscPort"],
         [{ path: ["host"], value: "bad host!" }, "host"],
+        [{ path: ["bridgeBindAddress"], value: "10.0. 0.5" }, "bridgeBindAddress"],
+        [{ path: ["bridgeBindAddress"], value: "10.0. 0.5", expect: "10.0.0.7" }, "bridgeBindAddress"],
         [{ path: ["boxMap"], value: twice }, "boxMap"],
         [{ path: ["boxPresets", "constructor"], value: twice }, "boxPresets"],
       ] satisfies [object, string][]) {
@@ -696,6 +698,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       }
       // Refused beside the other settings only (a port the bridge would share): which are kept is asked first.
       expect(await rejection(plugin.patchConfig([stale, { path: ["host"], value: "10.0.0.3" }]))).to.be.instanceOf(ConfigConflictError);
+      expect(await rejection(plugin.patchConfig([stale, { path: ["bridgeBindAddress"], value: " 10.0.0.5 " }]))).to.be.instanceOf(ConfigConflictError);
       // Nor is a host the schema makes a good one of: judged as typed, it lost the conflict, and the save overwrote "theirs".
       for (const host of [" 10.0.0.9 ", "10.0.0.9.", "[10.0.0.9]", "foh.local ", "\t10.0.0.9\n", "10.0.0.9\r\n", " ", "", " 10.0.0.1 "]) {
         const err = await rejection(plugin.patchConfig([stale, { path: ["host"], value: host }]));

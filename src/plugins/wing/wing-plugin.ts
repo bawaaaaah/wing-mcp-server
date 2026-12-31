@@ -337,29 +337,42 @@ function patchTargets(edits: readonly ConfigLeafEdit[]): { sets: { edit: ConfigL
 }
 
 /** What the setting `key` holds once `value` is saved, as its schema normalises it (" 10.0.0.9 " is 10.0.0.9); `value` itself when the schema refuses it. */
-function normalisedSetting(key: string, value: unknown): unknown {
+function normalisedSetting(key: string, value: unknown): { value: unknown; refused: boolean } {
   const parsed = (WingConfigSchema.shape as Record<string, z.ZodType>)[key]?.safeParse(value);
-  return parsed?.success ? parsed.data : value;
+  return parsed?.success ? { value: parsed.data, refused: false } : { value, refused: parsed !== undefined };
+}
+
+/** A bridge interface with a space inside it: neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save. */
+function bindAddressSpaceProblem(address: string, stored: string | undefined): string | null {
+  return /\s/.test(address) && address !== stored
+    ? `"${address}" has a space inside it: enter this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.`
+    : null;
 }
 
 /**
  * Whether the setting `target` is refused `value` whatever the others hold: by its own schema (a port over
- * 65535, a name too long), or as a console host that is none (unless it is the one stored), judged as the
- * schema normalises it (" 10.0.0.9 ", "[10.0.0.9]" are 10.0.0.9). The box maps are checked apart (boxMapProblems).
+ * 65535, a name too long), or as a console host or a bridge interface that is none (unless it is the one stored),
+ * judged as the schema normalises it (" 10.0.0.9 ", "[10.0.0.9]" are 10.0.0.9). The box maps are checked apart
+ * (boxMapProblems).
  */
-function refusedForItself(target: PatchTarget, value: unknown, stored: WingConfig): boolean {
-  if (target.kind !== "leaf" || value === null) {
+function refusedForItself(target: PatchTarget, sent: unknown, stored: WingConfig): boolean {
+  if (target.kind !== "leaf" || sent === null) {
     return false;
   }
-  const parsed = (WingConfigSchema.shape as Record<string, z.ZodType>)[target.key]?.safeParse(value);
-  if (parsed?.success === false) {
+  const { value, refused } = normalisedSetting(target.key, sent);
+  if (refused) {
     return true;
   }
-  const saved = parsed ? parsed.data : value;
-  // The port range is checked by the whole schema, the host's format beyond it.
-  return (CONFIG_PORT_FIELDS as readonly string[]).includes(target.key)
-    ? !isPort(saved as number)
-    : target.key === "host" && typeof saved === "string" && !sameHost(saved, stored.host) && hostFormatProblem(saved, "host") !== null;
+  // The port range is checked by the whole schema, the host's format and the interface's beyond it.
+  if ((CONFIG_PORT_FIELDS as readonly string[]).includes(target.key)) {
+    return !isPort(value as number);
+  }
+  if (typeof value !== "string") {
+    return false;
+  }
+  return target.key === "host"
+    ? !sameHost(value, stored.host) && hostFormatProblem(value, "host") !== null
+    : target.key === "bridgeBindAddress" && bindAddressSpaceProblem(value, stored.bridgeBindAddress) !== null;
 }
 
 /** `run`'s result, or what it is refused for (a ZodError or a WingConfigValueError) added to `problems`, none told twice; any other error is thrown. */
@@ -746,9 +759,9 @@ export function configChangeProblems(previous: WingConfig | null, next: WingConf
   if (bindFamily && (!previous || bridgeBindFamilyProblem(previous) !== bindFamily)) {
     problems.push({ field: "bridgeBindAddress", message: bindFamily });
   }
-  // A space inside it: neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save.
-  if (/\s/.test(next.bridgeBindAddress) && next.bridgeBindAddress !== previous?.bridgeBindAddress) {
-    problems.push({ field: "bridgeBindAddress", message: `"${next.bridgeBindAddress}" has a space inside it: enter this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.` });
+  const bindSpace = bindAddressSpaceProblem(next.bridgeBindAddress, previous?.bridgeBindAddress);
+  if (bindSpace) {
+    problems.push({ field: "bridgeBindAddress", message: bindSpace });
   }
   const routing = routingProblem(previous, next);
   if (routing) {
@@ -1529,7 +1542,7 @@ export class WingPlugin implements McpPlugin {
         const actual = targetValue(fields, target);
         // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
         // null asks for the default: a reset replayed finds it.
-        const asked = target.kind !== "leaf" ? edit.value : edit.value === null ? settingDefault(fields, target.key) : normalisedSetting(target.key, edit.value);
+        const asked = target.kind !== "leaf" ? edit.value : edit.value === null ? settingDefault(fields, target.key) : normalisedSetting(target.key, edit.value).value;
         if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) {
           continue;
         }
