@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { OscArgument } from "osc";
 import { TimerSet } from "../../core/timer-set.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy, type InsertKind, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
@@ -8,9 +9,11 @@ import type { WingMeterClient } from "./wing-meter-client.js";
 import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
 
-/** Backoff for reading a console's safe strips' input patches again while some are unknown. */
-const SOURCES_RETRY_MIN_MS = 1000;
-const SOURCES_RETRY_MAX_MS = 30_000;
+/** Backoff for reading a console's input patches or inserts again while some are unknown. */
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 30_000;
+/** How long the inserts are left to settle once one changed, before they are read again. */
+const INSERTS_SETTLE_MS = 50;
 
 /**
  * A console that sent nothing to the server's OSC client for this long is reported unreachable: two
@@ -96,6 +99,55 @@ export interface BridgeSideOptions {
   subscribes: boolean;
 }
 
+/** Reads again what a console did not give, later and later, while the bridge is on. */
+class ReadRetry {
+  private timer: NodeJS.Timeout | null = null;
+  private delay = RETRY_MIN_MS;
+
+  constructor(
+    private readonly timers: TimerSet,
+    private readonly of: { readonly enabled: () => boolean; readonly read: () => void },
+  ) {}
+
+  /** A read is due. */
+  get pending(): boolean {
+    return this.timer !== null;
+  }
+
+  /** How long the next one will wait. */
+  get delayMs(): number {
+    return this.delay;
+  }
+
+  schedule(): void {
+    if (this.timer) {
+      return;
+    }
+    const delay = this.delay;
+    this.delay = Math.min(delay * 2, RETRY_MAX_MS);
+    this.timer = this.timers.timeout(() => {
+      this.timer = null;
+      if (!this.of.enabled()) {
+        this.delay = RETRY_MIN_MS;
+        return;
+      }
+      this.of.read();
+    }, delay);
+  }
+
+  /** None due any more; the backoff earned stays. */
+  clear(): void {
+    this.timers.clear(this.timer);
+    this.timer = null;
+  }
+
+  /** None due, and the next one from the shortest delay. */
+  reset(): void {
+    this.clear();
+    this.delay = RETRY_MIN_MS;
+  }
+}
+
 /**
  * One console's side of the bridge: the OSC client the bridge reads it through, what its safe
  * strips are patched from and which FX its mix strips hold (both differ between consoles), the
@@ -107,7 +159,11 @@ export class BridgeConsoleSide implements Disposable {
   private attachedAt = 0;
   private subscription: WingSubscriptionHandle | null = null;
   private readonly sources = new Map<string, StripSources>();
-  private readonly inserts = new Map<string, number[]>();
+  private inserts: ReadonlyMap<string, number[]> = new Map();
+  /** Every insert followed was read. */
+  private insertsKnown = true;
+  /** The inserts are read again shortly (insertChanged). */
+  private insertsDue: NodeJS.Timeout | null = null;
   private insertGeneration = 0;
   private resolveGeneration = 0;
   private safeRules: SafeRules;
@@ -116,11 +172,11 @@ export class BridgeConsoleSide implements Disposable {
   private readonly profilePolicies = new Map<string, ClientPolicy>();
   readonly meters = new WingBridgeMeters();
   private ioSizesReading: Promise<void> | null = null;
-  /** Reading the safe strips' input patches again after some could not be read (the console not answering yet). */
-  private sourcesRetry: NodeJS.Timeout | null = null;
-  /** The patch-read retry (sourcesRetry): cleared with it. */
   private readonly timers = new TimerSet();
-  private sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+  /** Reading the safe strips' input patches again after some could not be read (the console not answering yet). */
+  private readonly sourcesRetry = new ReadRetry(this.timers, { enabled: () => this.host.enabled(), read: () => void this.resolveSources() });
+  /** The same for the followed strips' inserts. */
+  private readonly insertsRetry = new ReadRetry(this.timers, { enabled: () => this.host.enabled(), read: () => void this.resolveInserts() });
 
   private readonly onPush = (msg: ConsolePush): void => this.host.onPush(this.id, msg);
   private readonly onChange = (change: WingParamChange): void => this.host.onChange(this.id, change);
@@ -211,11 +267,11 @@ export class BridgeConsoleSide implements Disposable {
     this.attachedAt = Date.now();
     this.resolveGeneration += 1;
     this.insertGeneration += 1;
-    this.clearSourcesRetry();
+    this.clearInsertsDue();
     // A new client starts afresh: the backoff earned by the previous one says nothing about it.
-    this.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+    this.cancelRetries();
     this.sources.clear();
-    this.inserts.clear();
+    this.inserts = new Map();
     this.host.rulesChanged();
   }
 
@@ -241,55 +297,85 @@ export class BridgeConsoleSide implements Disposable {
   }
 
   /**
-   * Reads which FX slot each insert of those strips (insertStrips) holds — the state cache first (console A),
-   * then the console itself. A strip that cannot be read keeps no FX writable rather than guessing.
+   * Reads which FX slot each insert of those strips (insertStrips) holds, from the console: the state
+   * cache only while there is none (console A), an insert the console emptied without a push still
+   * being in it. A strip that cannot be read keeps no FX writable rather than guessing, and is asked
+   * for again (backing off): the bridge is given its client before that one is connected.
    */
   async resolveInserts(): Promise<void> {
+    this.clearInsertsDue();
     const generation = ++this.insertGeneration;
+    const wanted = this.inUse() ? this.host.insertStrips() : [];
     const resolved = new Map<string, number[]>();
-    if (this.inUse()) {
-      for (const { kind, index } of this.host.insertStrips()) {
-        const slots: number[] = [];
-        let known = true;
-        // An aux has no post-insert: asked for, it would never be known.
-        for (const insert of kind === "aux" ? ["preins"] : ["preins", "postins"]) {
-          const path = `/${kind}/${index}/${insert}/ins`;
-          // The state cache mirrors console A only.
-          let value = this.options.cache?.get(path)?.value;
-          if (value === undefined && this.current) {
-            try {
-              const result = await this.current.get(path);
-              if (result.kind === "leaf") {
-                value = result.value;
-              }
-            } catch {
-              // Unknown: no FX writable for this strip.
-            }
-          }
-          if (value === undefined) {
-            known = false;
-          }
-          const slot = /^FX(\d+)$/i.exec(String(value ?? ""));
-          if (slot) {
-            slots.push(Number(slot[1]));
-          }
-        }
-        if (generation !== this.insertGeneration) {
-          return;
-        }
-        if (known) {
-          resolved.set(`${kind}:${index}`, slots);
-        }
+    for (const strip of wanted) {
+      const slots = await this.readInserts(strip);
+      if (generation !== this.insertGeneration) {
+        return;
+      }
+      if (slots) {
+        resolved.set(`${strip.kind}:${strip.index}`, slots);
       }
     }
-    if (generation !== this.insertGeneration) {
+    // Unchanged, nothing is built again: that would hold the tablets' writes until the node map is walked again.
+    if (!isDeepStrictEqual(this.inserts, resolved)) {
+      this.inserts = resolved;
+      this.host.rulesChanged();
+    }
+    this.insertsKnown = resolved.size === wanted.length;
+    if (!this.insertsKnown && this.current && this.host.enabled()) {
+      this.insertsRetry.schedule();
+    } else {
+      this.insertsRetry.reset();
+    }
+  }
+
+  /**
+   * An insert of any strip of this console changed: all those followed are read again. An FX moved to a
+   * strip nobody follows is gone from the one it was in, which the console may not say. Once for the
+   * many a scene recall changes.
+   */
+  insertChanged(): void {
+    if (this.insertsDue || !this.inUse() || !this.host.enabled() || this.host.insertStrips().length === 0) {
       return;
     }
-    this.inserts.clear();
-    for (const [key, value] of resolved) {
-      this.inserts.set(key, value);
+    // A read under way may have read what was there before: it must not land.
+    this.insertGeneration += 1;
+    this.insertsDue = this.timers.timeout(() => void this.resolveInserts(), INSERTS_SETTLE_MS);
+  }
+
+  private clearInsertsDue(): void {
+    this.timers.clear(this.insertsDue);
+    this.insertsDue = null;
+  }
+
+  /** The FX slots inserted in a strip, or undefined when one of its inserts cannot be read. */
+  private async readInserts({ kind, index }: InsertStrip): Promise<number[] | undefined> {
+    const slots: number[] = [];
+    // An aux has no post-insert: asked for, it would never be known.
+    for (const insert of kind === "aux" ? ["preins"] : ["preins", "postins"]) {
+      const value = await this.readLeaf(`/${kind}/${index}/${insert}/ins`);
+      if (value === undefined) {
+        return undefined;
+      }
+      const slot = /^FX(\d+)$/i.exec(String(value));
+      if (slot) {
+        slots.push(Number(slot[1]));
+      }
     }
-    this.host.rulesChanged();
+    return slots;
+  }
+
+  /** A leaf as the console has it (without one, as the state cache does); undefined when it does not answer. */
+  private async readLeaf(path: string): Promise<number | string | undefined> {
+    if (!this.current) {
+      return this.options.cache?.get(path)?.value;
+    }
+    try {
+      const result = await this.current.get(path);
+      return result.kind === "leaf" ? result.value : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -323,62 +409,45 @@ export class BridgeConsoleSide implements Disposable {
     // re-patch. Console A as console B. Only while the bridge is on and the console's client is
     // there: off (or closed, or the client gone), nothing would use what the retries read.
     if (resolved.size < wanted.length && this.inUse() && this.current && this.host.enabled()) {
-      this.scheduleSourcesRetry();
+      this.sourcesRetry.schedule();
     } else {
-      this.clearSourcesRetry();
-      this.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+      this.sourcesRetry.reset();
     }
   }
 
-  /** A link to this console just opened: patches it did not give earlier may come now. */
-  retryUnresolvedSources(): void {
-    if (this.safeRules.sourcesReady) {
-      return;
-    }
-    this.clearSourcesRetry();
-    void this.resolveSources();
-  }
-
-  private scheduleSourcesRetry(): void {
-    if (this.sourcesRetry) {
-      return;
-    }
-    const delay = this.sourcesRetryMs;
-    this.sourcesRetryMs = Math.min(delay * 2, SOURCES_RETRY_MAX_MS);
-    this.sourcesRetry = this.timers.timeout(() => {
-      this.sourcesRetry = null;
-      if (!this.host.enabled()) {
-        this.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
-        return;
-      }
+  /** A link to this console just opened: patches and inserts it did not give earlier may come now. */
+  retryUnresolved(): void {
+    if (!this.safeRules.sourcesReady) {
+      this.sourcesRetry.clear();
       void this.resolveSources();
-    }, delay);
-  }
-
-  private clearSourcesRetry(): void {
-    this.timers.clear(this.sourcesRetry);
-    this.sourcesRetry = null;
+    }
+    if (!this.insertsKnown) {
+      this.insertsRetry.clear();
+      void this.resolveInserts();
+    }
   }
 
   /**
    * The retries given up (the bridge turned off, or closed): the backoff they earned goes too, so
    * turned back on they start again from the shortest delay.
    */
-  cancelSourcesRetry(): void {
-    this.clearSourcesRetry();
-    this.sourcesRetryMs = SOURCES_RETRY_MIN_MS;
+  cancelRetries(): void {
+    this.sourcesRetry.reset();
+    this.insertsRetry.reset();
   }
 
-  /** A patch read still running (or a retry due) must not land, nor schedule another: the bridge is closing. */
-  abandonSourceReads(): void {
+  /** A read still running (or a retry due) must not land, nor schedule another: the bridge is closing. */
+  abandonReads(): void {
     this.resolveGeneration += 1;
-    this.cancelSourcesRetry();
+    this.insertGeneration += 1;
+    this.clearInsertsDue();
+    this.cancelRetries();
   }
 
   /** The bridge closed: its meter fan-out stops, and no retry is left behind. */
   close(): void {
     this.meters.close();
-    this.clearSourcesRetry();
+    this.cancelRetries();
     // Whatever else of the side's own is pending: none outlives the bridge.
     this.timers.clearAll();
   }

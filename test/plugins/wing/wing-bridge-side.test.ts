@@ -202,6 +202,99 @@ describe("BridgeConsoleSide", () => {
     side.close();
   });
 
+  const mixOfBus2 = (): FakeHost => {
+    const host = new FakeHost();
+    host.settings = { safes: { ...emptyBridgeSafes(), bus: [2] }, safesMode: "whitelist", safesScope: "mix", protectGlobal: true, profiles: [] };
+    host.mix = [{ kind: "bus", index: 2 }];
+    return host;
+  };
+  const inserts = (client: FakeClient): number => client.reads.filter((path) => path === "/bus/2/preins/ins").length;
+
+  it("reads the inserts again until the console answers, its rules built again only when what they hold changed", async () => {
+    const host = mixOfBus2();
+    const side = sideOf("A", host);
+    let up = false;
+    const client = new FakeClient((path) => (up ? patched(path) : new Error("WING OSC client is not connected")));
+    side.attach(client);
+    await sleep(10);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.not.equal(null);
+    const rebuilds = host.rebuilds;
+    await sleep(1100);
+    expect(inserts(client), "read again after a second").to.equal(2);
+    expect(host.rebuilds, "nothing learnt").to.equal(rebuilds);
+    up = true;
+    await sleep(2100);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.equal(null);
+    expect(host.rebuilds).to.equal(rebuilds + 1);
+    await side.resolveInserts();
+    expect(host.rebuilds, "read again, the same").to.equal(rebuilds + 1);
+    side.close();
+  }).timeout(5000);
+
+  it("a link just opened reads the inserts not known yet at once; none is read while the bridge is off or closing", async () => {
+    const host = mixOfBus2();
+    const side = sideOf("A", host);
+    let up = false;
+    const client = new FakeClient((path) => (up ? patched(path) : new Error("timeout")));
+    side.attach(client);
+    await sleep(10);
+    up = true;
+    side.retryUnresolved();
+    await sleep(10);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.equal(null);
+    const reads = inserts(client);
+    side.retryUnresolved();
+    host.on = false;
+    side.insertChanged();
+    await sleep(100);
+    expect(inserts(client), "all known, then off").to.equal(reads);
+    host.on = true;
+    side.insertChanged();
+    side.abandonReads();
+    await sleep(100);
+    expect(inserts(client), "closing").to.equal(reads);
+    side.close();
+  });
+
+  it("any strip's insert changing reads those followed again from the console, not the cache, once for a burst; a read under way does not land", async () => {
+    const cache = new WingStateCache();
+    cache.applyChange({ path: "/bus/2/preins/ins", value: "FX3" });
+    const host = mixOfBus2();
+    const side = sideOf("A", host, cache);
+    let slot = "FX3";
+    let answerNow: (() => void) | null = null;
+    let held = false;
+    const client = new (class extends FakeClient {
+      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
+        const result = await super.get(path);
+        if (held && path === "/bus/2/preins/ins") {
+          held = false;
+          await new Promise<void>((resolve) => (answerNow = resolve));
+        }
+        return result;
+      }
+    })((path) => (path === "/bus/2/preins/ins" ? leaf(path, slot) : patched(path)));
+    side.attach(client);
+    await sleep(10);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.equal(null);
+    // Being read as FX3 when the engineer moves it to a strip nobody follows.
+    held = true;
+    void side.resolveInserts();
+    await sleep(5);
+    slot = "NONE";
+    const reads = inserts(client);
+    for (let i = 0; i < 100; i += 1) {
+      side.insertChanged();
+    }
+    await sleep(80);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.not.equal(null);
+    expect(inserts(client) - reads, "once").to.equal(1);
+    (answerNow as (() => void) | null)?.();
+    await sleep(10);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix"), "the old answer").to.not.equal(null);
+    side.close();
+  });
+
   it("forwards its client's pushes, and on B its own subscription's changes, until another client replaces it", () => {
     const host = new FakeHost();
     const side = sideOf("B", host);
@@ -268,7 +361,7 @@ describe("BridgeConsoleSide", () => {
     void side.resolveSources();
     await sleep(10);
     const reads = client.reads.length;
-    side.abandonSourceReads();
+    side.abandonReads();
     await sleep(1100);
     expect(client.reads.length, "abandoned: no retry").to.equal(reads);
     side.close();

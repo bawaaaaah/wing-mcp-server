@@ -404,7 +404,7 @@ while True:
       });
     const settings = (enabled: boolean) =>
       bridgeSettings({ enabled, safes: { ...emptyBridgeSafes(), ch: [1] }, profiles: [profile({ id: "mon", match: { ip: "10.0.0.21" }, console: "B" })] });
-    type Side = { sourcesRetry: NodeJS.Timeout | null; sourcesRetryMs: number; resolveGeneration: number };
+    type Side = { sourcesRetry: { pending: boolean; delayMs: number }; resolveGeneration: number };
     const sideB = (bridge: WingBridge) => (bridge as unknown as { sides: Record<"A" | "B", Side> }).sides.B;
 
     it("does not retry while the bridge is off, and stops retrying when it is turned off", async () => {
@@ -414,7 +414,7 @@ while True:
         await off.configure(settings(false));
         off.attachPeerClient(failing(count));
         await sleep(20);
-        expect(sideB(off).sourcesRetry).to.equal(null);
+        expect(sideB(off).sourcesRetry.pending).to.equal(false);
       } finally {
         await off.close();
       }
@@ -422,12 +422,12 @@ while True:
       try {
         await on.configure(settings(true));
         on.attachPeerClient(failing(count));
-        await waitFor(() => sideB(on).sourcesRetry !== null, 1000, "retry scheduled");
-        expect(sideB(on).sourcesRetryMs, "backing off").to.be.above(1000);
+        await waitFor(() => sideB(on).sourcesRetry.pending, 1000, "retry scheduled");
+        expect(sideB(on).sourcesRetry.delayMs, "backing off").to.be.above(1000);
         await on.configure(settings(false));
-        expect(sideB(on).sourcesRetry).to.equal(null);
+        expect(sideB(on).sourcesRetry.pending).to.equal(false);
         // Turned back on later, its retries start from the shortest delay, not where they were.
-        expect(sideB(on).sourcesRetryMs).to.equal(1000);
+        expect(sideB(on).sourcesRetry.delayMs).to.equal(1000);
       } finally {
         await on.close();
       }
@@ -440,8 +440,8 @@ while True:
       try {
         await bridge.configure(settings(true));
         bridge.attachPeerClient(failing(count));
-        await waitFor(() => sideB(bridge).sourcesRetry !== null, 1000, "retry scheduled");
-        expect(sideB(bridge).sourcesRetryMs).to.be.above(1000);
+        await waitFor(() => sideB(bridge).sourcesRetry.pending, 1000, "retry scheduled");
+        expect(sideB(bridge).sourcesRetry.delayMs).to.be.above(1000);
         const gate = new Promise<void>((resolve) => (release = resolve));
         bridge.attachPeerClient(
           fakeClient(async () => {
@@ -449,13 +449,13 @@ while True:
             throw new Error("timeout");
           }),
         );
-        expect(sideB(bridge).sourcesRetryMs).to.equal(1000);
+        expect(sideB(bridge).sourcesRetry.delayMs).to.equal(1000);
         const generation = sideB(bridge).resolveGeneration;
         await bridge.close();
         expect(sideB(bridge).resolveGeneration).to.be.above(generation);
         release();
         await sleep(20);
-        expect(sideB(bridge).sourcesRetry).to.equal(null);
+        expect(sideB(bridge).sourcesRetry.pending).to.equal(false);
       } finally {
         release();
         await bridge.close();
@@ -467,7 +467,7 @@ while True:
       Object.assign(new EventEmitter(), { get, getLastActivityAt: () => null, subscribe: () => Object.assign(new EventEmitter(), { close() {} }) }) as never;
     const leaf = (path: string) => ({ kind: "leaf", value: path.endsWith("/grp") ? "A" : path.endsWith("altgrp") ? "OFF" : 7 });
     const settings = (enabled = true) => bridgeSettings({ enabled, peerHost: "", safes: { ...emptyBridgeSafes(), ch: [1] } });
-    type Side = { sourcesRetry: NodeJS.Timeout | null; sourcesRetryMs: number; resolveGeneration: number };
+    type Side = { sourcesRetry: { pending: boolean; delayMs: number }; resolveGeneration: number };
     const sideA = (bridge: WingBridge) => (bridge as unknown as { sides: Record<"A" | "B", Side> }).sides.A;
 
     it("reads them again, backing off, until A answers (a patch read timed out)", async function () {
@@ -486,14 +486,14 @@ while True:
         }),
       );
       try {
-        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled");
+        await waitFor(() => sideA(bridge).sourcesRetry.pending, 1000, "retry scheduled");
         expect(bridge.getStatus().consoles.A.safesState).to.equal("resolving");
         up = true;
         const before = gets;
         await waitFor(() => bridge.getStatus().consoles.A.safesState === "ready", 1500, "A's patches read again");
         expect(gets).to.be.above(before);
-        expect(sideA(bridge).sourcesRetry).to.equal(null);
-        expect(sideA(bridge).sourcesRetryMs).to.equal(1000);
+        expect(sideA(bridge).sourcesRetry.pending).to.equal(false);
+        expect(sideA(bridge).sourcesRetry.delayMs).to.equal(1000);
       } finally {
         await bridge.close();
       }
@@ -514,7 +514,7 @@ while True:
         );
         await sleep(30);
         expect(bridge.getStatus().consoles.A.safesState).to.equal("resolving");
-        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        expect(sideA(bridge).sourcesRetry.pending).to.equal(false);
         up = true;
         await bridge.configure(settings(true));
         await waitFor(() => bridge.getStatus().consoles.A.safesState === "ready", 1000, "A's patches read on enable");
@@ -556,22 +556,22 @@ while True:
       try {
         await bridge.configure(settings());
         bridge.attachClient(failing);
-        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled");
-        expect(sideA(bridge).sourcesRetryMs).to.be.above(1000);
+        await waitFor(() => sideA(bridge).sourcesRetry.pending, 1000, "retry scheduled");
+        expect(sideA(bridge).sourcesRetry.delayMs).to.be.above(1000);
         bridge.attachClient(null);
-        expect(sideA(bridge).sourcesRetry).to.equal(null);
-        expect(sideA(bridge).sourcesRetryMs).to.equal(1000);
+        expect(sideA(bridge).sourcesRetry.pending).to.equal(false);
+        expect(sideA(bridge).sourcesRetry.delayMs).to.equal(1000);
         bridge.attachClient(failing);
-        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled again");
+        await waitFor(() => sideA(bridge).sourcesRetry.pending, 1000, "retry scheduled again");
         await bridge.configure(settings(false));
-        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        expect(sideA(bridge).sourcesRetry.pending).to.equal(false);
         // Turned back on: A's patches are read again (and retried) without a new client.
         await bridge.configure(settings(true));
-        await waitFor(() => sideA(bridge).sourcesRetry !== null, 1000, "retry scheduled a third time");
+        await waitFor(() => sideA(bridge).sourcesRetry.pending, 1000, "retry scheduled a third time");
         await bridge.close();
-        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        expect(sideA(bridge).sourcesRetry.pending).to.equal(false);
         await sleep(20);
-        expect(sideA(bridge).sourcesRetry).to.equal(null);
+        expect(sideA(bridge).sourcesRetry.pending).to.equal(false);
       } finally {
         await bridge.close();
       }

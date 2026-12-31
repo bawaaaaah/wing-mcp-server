@@ -2008,6 +2008,8 @@ export class WingPlugin implements McpPlugin {
 
     try {
       await client.connect();
+      // It could answer nothing before: asked now, ahead of what warms the caches.
+      this.bridge.clientConnected();
     } catch (err) {
       console.error("[wing-plugin] failed to connect the WING OSC client:", err);
     }

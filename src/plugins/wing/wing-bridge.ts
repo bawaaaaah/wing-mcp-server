@@ -318,7 +318,7 @@ export class WingBridge {
       // Off since the process started: the routing it last ran with is the one saved (a restart).
       this.lastActiveRouting ??= next.lastActiveRouting ?? null;
       for (const side of Object.values(this.sides)) {
-        side.cancelSourcesRetry();
+        side.cancelRetries();
       }
     }
     this.identities.updateRecheck(next.enabled);
@@ -365,6 +365,11 @@ export class WingBridge {
     this.sides.A.attach(client);
   }
 
+  /** The client attached is connected: what it could not read before (attachClient comes first) is read now. */
+  clientConnected(): void {
+    this.sides.A.retryUnresolved();
+  }
+
   /**
    * Console B's OSC client (the one sync uses too; the plugin opens it while sync is on or a device
    * is routed to B), or null. The bridge keeps a subscription on it of its own, so its OSC apps hear
@@ -384,9 +389,9 @@ export class WingBridge {
     if (processor !== undefined && this.native && this.hasRestrictions()) {
       this.native.forgetSubtree(processor, consoleId);
     }
-    const insert = INSERT_PATH_RE.exec(change.path);
-    if (insert && this.insertStrips().some((strip) => strip.kind === insert[1] && strip.index === Number(insert[2]))) {
-      void this.resolveInserts(consoleId);
+    // Any strip's: an FX moved to one nobody follows is no longer in the one it was in.
+    if (INSERT_PATH_RE.test(change.path)) {
+      this.sides[consoleId].insertChanged();
     }
     const match = CONN_PATH_RE.exec(change.path);
     if (!match || !this.settings) {
@@ -432,13 +437,9 @@ export class WingBridge {
     return [...strips.values()];
   }
 
-  /**
-   * Reads which FX slot each insert of those strips holds on each console (or `only` that one) —
-   * console A's state cache first, then the console itself. A strip that cannot be read keeps no
-   * FX writable rather than guessing.
-   */
-  private async resolveInserts(only?: BridgeConsole): Promise<void> {
-    await Promise.all((only ? [only] : BRIDGE_CONSOLES).map((id) => this.sides[id].resolveInserts()));
+  /** Reads which FX slot each insert of those strips holds on each console (BridgeConsoleSide.resolveInserts). */
+  private async resolveInserts(): Promise<void> {
+    await Promise.all(BRIDGE_CONSOLES.map((id) => this.sides[id].resolveInserts()));
   }
 
   /** Channels/auxes made safe globally or by a profile: their input patch decides what /io/in protects. */
@@ -705,9 +706,9 @@ export class WingBridge {
     this.attachClient(null);
     this.attachPeerClient(null);
     this.identities.stopRecheck();
-    // A patch read still running (or a retry due) must not land, nor schedule another, once closed.
+    // A read of its patches or inserts still running (or a retry due) must not land, nor schedule another, once closed.
     for (const side of Object.values(this.sides)) {
-      side.abandonSourceReads();
+      side.abandonReads();
     }
     this.routingKeyInUse = "";
     await this.listeners.close();
@@ -836,12 +837,12 @@ export class WingBridge {
       // Read live: a list changed in the config applies to the next connection, no restart.
       allowedOrigins: () => this.settings?.allowedOrigins ?? [],
     });
-    // A console's native link just opened: it answers, so patches it did not give earlier may come now.
+    // A console's native link just opened: it answers, so patches and inserts it did not give earlier may come now.
     native.on("connected", (consoleId) => {
       if (!isConsoleId(consoleId)) {
         return;
       }
-      this.sides[consoleId].retryUnresolvedSources();
+      this.sides[consoleId].retryUnresolved();
     });
     native.on("blocked", (entry) =>
       this.noteBlocked({
