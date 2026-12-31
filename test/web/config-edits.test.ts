@@ -141,6 +141,7 @@ describe("Config tab: the draft", () => {
     for (const [typedHost, sent] of [[" 10.0.0.9 ", "10.0.0.9"], ["\t10.0.0.9\n", "10.0.0.9"], ["[10.0.0.9]", "10.0.0.9"], ["10.0.0.9.", "10.0.0.9"], ["foh.local ", "foh.local"], [" ", ""], ["bad host", "bad host"]]) {
       expect(configPatchEdits({ host: { value: typedHost, base: "10.0.0.1" } })).to.deep.equal([{ path: ["host"], value: sent, expect: "10.0.0.1" }]);
     }
+    expect(configPatchEdits({ bridgeBindAddress: { value: " 127.0.0.2 ", base: "127.0.0.1" } })).to.deep.equal([{ path: ["bridgeBindAddress"], value: "127.0.0.2", expect: "127.0.0.1" }]);
     expect(configPatchEdits({ bridgeName: { value: " FOH ", base: "" } })[0]?.value, "another setting is sent as typed").to.equal(" FOH ");
   });
 });

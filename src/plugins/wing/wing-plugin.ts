@@ -336,6 +336,12 @@ function patchTargets(edits: readonly ConfigLeafEdit[]): { sets: { edit: ConfigL
   return { sets, refused };
 }
 
+/** What the setting `key` holds once `value` is saved, as its schema normalises it (" 10.0.0.9 " is 10.0.0.9); `value` itself when the schema refuses it. */
+function normalisedSetting(key: string, value: unknown): unknown {
+  const parsed = (WingConfigSchema.shape as Record<string, z.ZodType>)[key]?.safeParse(value);
+  return parsed?.success ? parsed.data : value;
+}
+
 /**
  * Whether the setting `target` is refused `value` whatever the others hold: by its own schema (a port over
  * 65535, a name too long), or as a console host that is none (unless it is the one stored), judged as the
@@ -1519,7 +1525,7 @@ export class WingPlugin implements McpPlugin {
         const actual = targetValue(fields, target);
         // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
         // null asks for the default: a reset replayed finds it.
-        const asked = target.kind === "leaf" && edit.value === null ? settingDefault(fields, target.key) : edit.value;
+        const asked = target.kind !== "leaf" ? edit.value : edit.value === null ? settingDefault(fields, target.key) : normalisedSetting(target.key, edit.value);
         if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) {
           continue;
         }

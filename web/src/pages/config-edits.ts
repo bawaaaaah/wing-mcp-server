@@ -396,10 +396,15 @@ export function resolveConfigConflicts(draft: ConfigDraft | null, current: Value
 
 /**
  * PATCH's edits for the draft: each setting, its value (null: its default), the base it was edited from. The
- * console's host as the server saves it (normalizePeerHost: a space pasted with it is no part of it).
+ * console's host and the bridge's interface as the server saves them (a space pasted with one is no part of it).
  */
 export function configPatchEdits(draft: ConfigDraft): ConfigPatchEdit[] {
-  const sent = (key: string, value: unknown): unknown => (key === "host" && typeof value === "string" ? normalizePeerHost(value) : (value ?? null));
+  const sent = (key: string, value: unknown): unknown => {
+    if (typeof value !== "string") {
+      return value ?? null;
+    }
+    return key === "host" ? normalizePeerHost(value) : key === "bridgeBindAddress" ? value.trim() : value;
+  };
   return Object.entries(draft).map(([key, leaf]) => ({ path: [key], value: sent(key, leaf.value), expect: leaf.base ?? null }));
 }
 

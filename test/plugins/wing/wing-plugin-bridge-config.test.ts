@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import osc from "osc";
 import type { OscArgument, OscMessage, UDPPort } from "osc";
 import type { ScopedConfigStore } from "../../../src/core/config-store.js";
+import { ConfigConflictError } from "../../../src/core/plugin.js";
 import { EventBus } from "../../../src/core/event-bus.js";
 import type { BridgeStatus } from "../../../src/plugins/wing/wing-bridge.js";
 import type { WingConfig } from "../../../src/plugins/wing/wing-config.js";
@@ -172,6 +173,11 @@ describe("WingPlugin bridge config", () => {
   it("the bridge's interface typed with spaces around it is saved without, by the Config tab as by the whole config", async () => {
     await plugin.patchConfig([{ path: ["bridgeBindAddress"], expect: "127.0.0.1", value: " 127.0.0.2 " }]);
     expect(store.stored().bridgeBindAddress).to.equal("127.0.0.2");
+    // Sent again, its answer lost: as asked already, no conflict; another value still is one.
+    await plugin.patchConfig([{ path: ["bridgeBindAddress"], expect: "127.0.0.1", value: " 127.0.0.2 " }]);
+    expect(store.stored().bridgeBindAddress).to.equal("127.0.0.2");
+    const other = await plugin.patchConfig([{ path: ["bridgeBindAddress"], expect: "127.0.0.1", value: " 127.0.0.3 " }]).then(() => null, (err: unknown) => err);
+    expect(other).to.be.instanceOf(ConfigConflictError);
     await plugin.setConfig({ ...store.stored(), bridgeBindAddress: "127.0.0.1 " });
     expect(store.stored().bridgeBindAddress).to.equal("127.0.0.1");
   });
