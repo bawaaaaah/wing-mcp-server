@@ -36,7 +36,6 @@ import {
 } from "./wing-osc-client.js";
 import { judgedAsSavedNote, type JUDGED_HOSTS } from "#shared/field-problem.js";
 import { errorMessage, WingConfigValueError, WingPluginStoppingError, zodIssueProblem, type FieldProblem, WingRequestError, WingSyncOffNotSavedError } from "./wing-errors.js";
-import { HeartbeatFailures } from "./wing-heartbeat.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { errnoCode, isLocalSocketError, statusOf } from "./wing-error-status.js";
 import { TimerSet } from "../../core/timer-set.js";
@@ -2092,11 +2091,9 @@ export class WingPlugin implements McpPlugin {
         console.error("[wing-plugin] failed to warm the name cache:", err);
       });
 
-    const failures = new HeartbeatFailures();
     this.heartbeatTimer = this.timers.interval(() => {
-      client.get(OSC_HEARTBEAT_PATH).then(
+      client.get(OSC_HEARTBEAT_PATH, { ahead: true }).then(
         () => {
-          failures.reset();
           // A read that outlived its client (a reconnect, stop()) says nothing about the console now.
           if (this.client === client) {
             this.onHeartbeat(true);
@@ -2104,11 +2101,7 @@ export class WingPlugin implements McpPlugin {
         },
         // Not logged: a failed heartbeat simply means lastActivityAt won't advance, which
         // getHealth() already surfaces as ERROR — no need to also spam the log every cycle.
-        (err: unknown) => {
-          // One never sent says this server is busy, not that the console went away, unless none is for long.
-          if (!failures.isMiss(err)) {
-            return;
-          }
+        () => {
           // Closing the client rejects the read in flight: that is not the console going away, and
           // would make the new client's first success drop the cache.
           if (this.client === client) {

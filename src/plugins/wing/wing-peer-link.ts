@@ -2,14 +2,14 @@ import type { ConsoleFailure } from "#shared/console-failure.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { consoleFailureOf } from "./wing-error-status.js";
 import { errorMessage } from "./wing-errors.js";
-import { HeartbeatFailures } from "./wing-heartbeat.js";
 import type { SyncPeerState } from "./wing-sync.js";
 
 /** What the link uses of console B's OSC client (WingOscClient is one). */
 export interface PeerLinkClient {
   connect(): Promise<void>;
   close(): Promise<void>;
-  get(path: string): Promise<unknown>;
+  /** `ahead`: sent before the requests waiting. */
+  get(path: string, opts: { ahead: true }): Promise<unknown>;
 }
 
 /** What the link tells the sync engine (WingSyncEngine is one): which client it has for B, and how B is doing. */
@@ -65,7 +65,6 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
   private attachment: symbol | null = null;
   /** The client's last heartbeat went unanswered. */
   private silent = false;
-  private readonly failures = new HeartbeatFailures();
   /** Why `client` failed to connect, null when it did. */
   private connectError: { message: string; failure: ConsoleFailure | null } | null = null;
 
@@ -196,23 +195,16 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
   private readHeartbeat(peer: C, missed?: () => void): void {
     const { attachment } = this;
     const forSync = (): boolean => attachment !== null && this.attachment === attachment;
-    peer.get(this.options.heartbeatPath).then(
+    // Ahead of sync's requests and the bridge's own reads: however many wait, it is B that answers, or not.
+    peer.get(this.options.heartbeatPath, { ahead: true }).then(
       () => {
-        if (this.current === peer) {
-          this.failures.reset();
-        }
         this.noteAnswered(peer, true);
         if (forSync()) {
           this.options.sync.noteHeartbeat("B", true);
         }
       },
-      // A full queue (sync's requests and the bridge's own reads), or one waited in too long, says what this server asks piles up, not
-      // that B is silent: nothing for the bridge to forget, as with console A's, unless none is sent for long. Sync counts it as a miss
-      // all the same: B is not keeping up with what sync sends it.
       (err: unknown) => {
-        if (this.current === peer && this.failures.isMiss(err)) {
-          this.noteAnswered(peer, false);
-        }
+        this.noteAnswered(peer, false);
         if (forSync()) {
           this.options.sync.noteHeartbeat("B", false, errorMessage(err), consoleFailureOf(err));
           missed?.();
@@ -248,7 +240,6 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
     this.attachment = null;
     this.connectError = null;
     this.silent = false;
-    this.failures.reset();
     this.key = "";
     const peer = this.current;
     this.current = null;

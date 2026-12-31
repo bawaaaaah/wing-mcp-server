@@ -7,7 +7,7 @@
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
-import { WingQueueWaitTimeoutError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 
 /** Binds a UDP socket, immediately closes it, and returns the (now-free, nobody-listening) port. */
@@ -100,6 +100,23 @@ describe("WingOscClient queue-wait deadline (nothing ever answers)", () => {
       }
     } finally {
       await forgiving.close();
+    }
+  });
+
+  it("sends a request asked for ahead next, before those waiting, their queue full", async () => {
+    const small = new WingOscClient({ host: "127.0.0.1", port: await getClosedPort(), requestTimeoutMs: 60, maxQueueWaitMs: 5000, maxQueueLength: 3 });
+    await small.connect();
+    const sent: string[] = [];
+    const get = (path: string, ahead = false) => settle(small.get(path, { ahead, onSent: () => sent.push(path) }));
+    try {
+      const waiting = [get("/ch/1/fdr"), get("/ch/2/fdr"), get("/ch/3/fdr")];
+      expect((await get("/ch/4/fdr")).error, "full").to.be.instanceOf(WingQueueOverflowError);
+      const ahead = await get("/$syscfg/$cnsmdl", true);
+      expect((ahead.error as WingTimeoutError).code, "sent").to.equal("osc_timeout");
+      await Promise.all(waiting);
+      expect(sent).to.deep.equal(["/ch/1/fdr", "/$syscfg/$cnsmdl", "/ch/2/fdr", "/ch/3/fdr"]);
+    } finally {
+      await small.close();
     }
   });
 });

@@ -405,14 +405,19 @@ export class WingOscClient extends EventEmitter {
     return discoverWingConsoles(opts);
   }
 
-  /** `onSent`: called as it is sent, its wait in the queue over, for a caller that times the console's answer alone. */
-  async get(path: string, { onSent }: { onSent?: () => void } = {}): Promise<WingGetResult | WingBranchResult> {
+  /**
+   * `onSent`: called as it is sent, its wait in the queue over, for a caller that times the console's answer alone.
+   * `ahead`: sent next, before those waiting and however many they are: a heartbeat asks whether the console
+   * answers, whatever this server has piled up.
+   */
+  async get(path: string, { onSent, ahead }: { onSent?: () => void; ahead?: boolean } = {}): Promise<WingGetResult | WingBranchResult> {
     const { args } = await this.enqueue({
       send: () => {
         onSent?.();
         this.sendRaw(path, []);
       },
       matches: (msg) => msg.address === path,
+      ahead,
     });
     return this.parseGetReply(path, args);
   }
@@ -667,8 +672,9 @@ export class WingOscClient extends EventEmitter {
     send: () => void;
     matches: (msg: { address: string; args: OscArgument[] }) => boolean;
     trackLateReply?: boolean;
+    ahead?: boolean;
   }): Promise<{ address: string; args: OscArgument[] }> {
-    if (this.queue.length >= this.maxQueueLength) {
+    if (!opts.ahead && this.queue.length >= this.maxQueueLength) {
       return Promise.reject(
         new WingQueueOverflowError(`WING OSC request queue is full (max ${this.maxQueueLength})`),
       );
@@ -682,7 +688,8 @@ export class WingOscClient extends EventEmitter {
         reject,
         trackLateReply: opts.trackLateReply,
       };
-      this.queue.push(entry);
+      // The first of the queue is sent already.
+      this.queue.splice(opts.ahead ? 1 : this.queue.length, 0, entry);
       if (wasEmpty) {
         this.activateHead();
         return;

@@ -84,15 +84,16 @@ requests, two seconds in all, and may take a few heartbeats. The first read of a
 writable until it ends, takes no rest: as long as the console takes to answer for each insert, one at a time with
 the server's other requests. A
 check due while the inserts are being read waits for that read to end, and as long again (5 s at most); while the
-server's own request queue is full, it is put off and tried again from one second later. A strip that does not
+server's own request queue is full, it is put off and tried again from one second later, later and later (30 s at
+most), what is known standing meanwhile: the heartbeats themselves go ahead of the queue, so a busy server is not
+taken for a silent console. A strip that does not
 answer keeps its right at the first check, and loses it at the second in a row, a heartbeat later (checks closer
 than that count as one); a check stops after two such strips, and those left are the first read at the next
 heartbeat. A strip whose inserts are not known gives no FX, and is asked again apart from the heartbeats, two
 silent ones at a time at most, later and later (30 s at most): from a second later again once a strip has just
 lost its right, or answered again, those that answered before having every other turn. One whose insert the
 console says changed is read at once, before the others. When changes may have gone unheard (the console silent
-for one heartbeat, then back, or three heartbeats in a row never sent, some thirty seconds, the server's own queue
-not moving on; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten
+for one heartbeat, then back; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten
 first: no FX is writable, and all of `/io/in` is protected where a channel or aux is safe, until both are read again, a fraction of a
 second when the console answers. After a scene, the inserts are read once more 1.5 s after its last push: the
 console may announce it before it has applied it. An FX read in two listed strips at once is writable in neither

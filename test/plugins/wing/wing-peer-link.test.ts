@@ -3,7 +3,7 @@
 // sync watches the client it was read from.
 
 import type { ConsoleFailure } from "../../../shared/console-failure.js";
-import { WingOscTimeoutError, WingQueueOverflowError, WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingOscTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { expect } from "chai";
 import { PeerConsoleLink, type PeerLinkBridge, type PeerLinkClient, type PeerLinkSync } from "../../../src/plugins/wing/wing-peer-link.js";
 import type { SyncPeerState } from "../../../src/plugins/wing/wing-sync.js";
@@ -16,6 +16,8 @@ class FakePeer implements PeerLinkClient {
   /** While set, close() waits for it. */
   closing: Promise<void> | null = null;
   reads = 0;
+  /** Those of the reads sent ahead of the queue. */
+  readsAhead = 0;
   constructor(
     readonly name: string,
     private readonly connectError: Error | null = null,
@@ -34,8 +36,9 @@ class FakePeer implements PeerLinkClient {
     this.closes += 1;
     await this.closing;
   }
-  get(): Promise<unknown> {
+  get(_path: string, { ahead }: { ahead: boolean }): Promise<unknown> {
     this.reads += 1;
+    this.readsAhead += ahead ? 1 : 0;
     return this.read();
   }
 }
@@ -332,6 +335,7 @@ describe("PeerConsoleLink", () => {
     await link.follow("10.0.0.2:2223", () => peer, false);
     await waitFor(() => peer.reads >= 2);
     expect(bridge.doubts, "answering all along").to.equal(0);
+    expect(peer.readsAhead, "whatever waits in the queue").to.equal(peer.reads);
     for (const [silent, doubts] of [[true, 1], [false, 2]] as const) {
       fail = silent;
       const from = peer.reads;
@@ -340,39 +344,6 @@ describe("PeerConsoleLink", () => {
     }
     await link.disconnect();
   });
-
-  for (const [how, notSent] of [
-    ["a full queue", new WingQueueOverflowError("full")],
-    ["one waited in too long", new WingQueueWaitTimeoutError("full")],
-  ] as const) {
-    it(`${how} is a miss for sync, not console B silent for the bridge, told of each answer besides`, async () => {
-      const { link, bridge, sync } = linkOf(10);
-      let full = false;
-      let unsent = 0;
-      const peer = new FakePeer("b1", null, async () => {
-        if (full && unsent < 2) {
-          unsent += 1;
-          throw notSent;
-        }
-        return "WING";
-      });
-      await link.follow("10.0.0.2:2223", () => peer, true);
-      link.settleSync(true);
-      await waitFor(() => bridge.answered >= 2);
-      full = true;
-      await waitFor(() => sync.events.filter((e) => e === "heartbeat B false full").length >= 2);
-      const { answered } = bridge;
-      await waitFor(() => bridge.answered > answered);
-      expect(bridge.doubts, "two in a row").to.equal(0);
-      // None sent for long: B may be silent behind it.
-      unsent = -10;
-      await waitFor(() => bridge.doubts === 1);
-      expect(unsent, "the third").to.be.within(-7, -6);
-      full = false;
-      await waitFor(() => bridge.doubts === 2);
-      await link.disconnect();
-    });
-  }
 
   it("counts a heartbeat for sync only while sync is attached to the client it was read from", async () => {
     const { link, sync } = linkOf(20);
