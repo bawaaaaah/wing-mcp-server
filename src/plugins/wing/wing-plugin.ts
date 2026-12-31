@@ -35,7 +35,7 @@ import {
   type WingSubscriptionHandle,
 } from "./wing-osc-client.js";
 import { judgedAsSavedNote, type JUDGED_HOSTS } from "#shared/field-problem.js";
-import { errorMessage, WingConfigValueError, WingPluginStoppingError, zodIssueProblem, type FieldProblem, WingQueueOverflowError, WingRequestError, WingSyncOffNotSavedError } from "./wing-errors.js";
+import { errorMessage, WingConfigValueError, WingPluginStoppingError, zodIssueProblem, type FieldProblem, neverSent, WingRequestError, WingSyncOffNotSavedError } from "./wing-errors.js";
 import { consoleAddress, consoleHost } from "./wing-console-address.js";
 import { errnoCode, isLocalSocketError, statusOf } from "./wing-error-status.js";
 import { TimerSet } from "../../core/timer-set.js";
@@ -2099,9 +2099,9 @@ export class WingPlugin implements McpPlugin {
         // Not logged: a failed heartbeat simply means lastActivityAt won't advance, which
         // getHealth() already surfaces as ERROR — no need to also spam the log every cycle.
         (err: unknown) => {
-          // A full queue says this server is busy, not that the console went away: counting it as
+          // A full queue, or one waited in too long, says this server is busy, not that the console went away: counting it as
           // a failure would make the next success drop the whole state cache for nothing.
-          if (err instanceof WingQueueOverflowError) {
+          if (neverSent(err)) {
             return;
           }
           // Closing the client rejects the read in flight: that is not the console going away, and

@@ -4,7 +4,7 @@ import { TimerSet } from "../../core/timer-set.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy, type InsertKind, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
 import { WingBridgeMeters } from "./wing-bridge-meters.js";
 import { emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes } from "./wing-config.js";
-import { errorMessage, WingQueueOverflowError, WingQueueWaitTimeoutError } from "./wing-errors.js";
+import { errorMessage, neverSent } from "./wing-errors.js";
 import type { WingMeterClient } from "./wing-meter-client.js";
 import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
@@ -762,7 +762,7 @@ export class BridgeConsoleSide implements Disposable {
       const result = await this.current.get(path);
       return result.kind === "leaf" ? result.value : undefined;
     } catch (err) {
-      return err instanceof WingQueueOverflowError || err instanceof WingQueueWaitTimeoutError ? NOT_SENT : undefined;
+      return neverSent(err) ? NOT_SENT : undefined;
     }
   }
 

@@ -9,7 +9,7 @@ import osc from "osc";
 import type { UDPPort } from "osc";
 import { EventBus } from "../../../src/core/event-bus.js";
 import type { WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
-import { WingQueueOverflowError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingQueueOverflowError, WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
@@ -269,6 +269,24 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     expect(refusal("/fx/7/dcy")).to.equal(null);
     client.get = get;
     await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused, read again", 1500);
+  });
+
+  it("a heartbeat never sent, this server's own queue full or not moving on, is not the console silent: the right stands", async () => {
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
+    await settled();
+    const { bridge, client } = plugin as unknown as { bridge: WingBridge; client: { get(path: string): Promise<unknown> } };
+    const policy = bridge.policyFor({ address: "127.0.0.1" });
+    const get = client.get.bind(client);
+    for (const err of [new WingQueueOverflowError("full"), new WingQueueWaitTimeoutError("waited 10 s")]) {
+      client.get = () => Promise.reject(err);
+      heartbeat();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      client.get = get;
+      expect(refusal("/fx/7/dcy"), err.message).to.equal(null);
+      heartbeat();
+      await settled();
+      expect(bridge.policyFor({ address: "127.0.0.1" }), "nothing forgotten").to.equal(policy);
+    }
   });
 
   it("one check unanswered takes nothing away; two in a row do", async () => {

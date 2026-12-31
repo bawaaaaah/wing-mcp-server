@@ -31,7 +31,7 @@ import {
   type WingSyncConfig,
   peerHostFormatProblem,
 } from "./wing-config.js";
-import { errorMessage, exhaustive, WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "./wing-errors.js";
+import { errorMessage, exhaustive, neverSent, WingTimeoutError } from "./wing-errors.js";
 import { consoleAddress } from "./wing-console-address.js";
 import { consoleFailureOf } from "./wing-error-status.js";
 import { findParamMeta, pathToTemplate, type WingParamMeta } from "./wing-param-catalog.js";
@@ -2692,11 +2692,6 @@ export function stripLabel(stripId: string): string {
 
 /** A sync write or dump that got no answer within `inFlightMaxMs` (it may still have been applied). */
 export class SyncWaitTimeoutError extends WingTimeoutError {}
-
-/** A request the client refused before sending it: it cannot have changed anything. */
-function neverSent(err: unknown): boolean {
-  return err instanceof WingQueueOverflowError || err instanceof WingQueueWaitTimeoutError;
-}
 
 /** "ch:1|eq.1g" -> ["ch:1", "eq.1g"]. */
 function splitKeyId(id: string): [string, string] {

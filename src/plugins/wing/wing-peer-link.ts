@@ -1,7 +1,7 @@
 import type { ConsoleFailure } from "#shared/console-failure.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { consoleFailureOf } from "./wing-error-status.js";
-import { errorMessage, WingQueueOverflowError } from "./wing-errors.js";
+import { errorMessage, neverSent } from "./wing-errors.js";
 import type { SyncPeerState } from "./wing-sync.js";
 
 /** What the link uses of console B's OSC client (WingOscClient is one). */
@@ -201,11 +201,11 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
           this.options.sync.noteHeartbeat("B", true);
         }
       },
-      // A full queue (sync's requests and the bridge's own reads) says what this server asks piles up, not
+      // A full queue (sync's requests and the bridge's own reads), or one waited in too long, says what this server asks piles up, not
       // that B is silent: nothing for the bridge to forget, as with console A's. Sync counts it as a miss
       // all the same: B is not keeping up with what sync sends it.
       (err: unknown) => {
-        if (!(err instanceof WingQueueOverflowError)) {
+        if (!neverSent(err)) {
           this.noteAnswered(peer, false);
         }
         if (forSync()) {

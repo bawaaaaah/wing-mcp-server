@@ -192,6 +192,11 @@ export class WingProtocolError extends WingError {
 /** The client's outbound request queue is full; the request was rejected without being sent. */
 export class WingQueueOverflowError extends WingError {}
 
+/** Whether a request failed with nothing sent, this server's own queue being full or not moving on: it says nothing of the console, and changed nothing there. */
+export function neverSent(err: unknown): boolean {
+  return err instanceof WingQueueOverflowError || err instanceof WingQueueWaitTimeoutError;
+}
+
 /**
  * The caller cancelled a long-running operation. Raised at the loop boundaries of the automation
  * tools (see long-running.ts) so a cancelled request actually stops driving the console, instead of
