@@ -628,9 +628,11 @@ describe("BridgeConsoleSide", () => {
     await sleep(1100);
     slots.set(1, 5);
     side.insertChanged({ kind: "ch", index: 1, node: "preins", value: "FX5" });
-    await sleep(1000);
-    expect(client.timeouts, "one of the two it would have read").to.equal(3);
+    for (const until = Date.now() + 5000; side.globalPolicy.refusalFor("/fx/5/mix") !== null && Date.now() < until; await sleep(5)) {
+      // The one under way, then the strip pushed.
+    }
     expect(side.globalPolicy.refusalFor("/fx/5/mix")).to.equal(null);
+    expect(client.timeouts, "one of the two it would have read").to.equal(3);
     side.close();
   }).timeout(8000);
 
@@ -665,25 +667,39 @@ describe("BridgeConsoleSide", () => {
     side.close();
   }).timeout(6000);
 
-  it("a retry that finds a read under way asks for nothing until it ends, then at once, and earned no longer a wait for that", async () => {
+  it("a silent strip whose turn comes during a read is asked for as it ends", async () => {
     const side = sideOf("A", listed(4));
     const client = new SerialClient(insertsHolding(new Map()), 0, 20);
     client.silent = (path) => path.startsWith("/ch/4/");
-    const { insertsRetry } = side as unknown as { insertsRetry: { readonly delayMs: number } };
     side.attach(client);
     await sleep(60);
-    expect(insertsRetry.delayMs, "due in one second, then two").to.equal(2000);
+    expect(client.timeouts, "asked again a second later").to.equal(1);
     (client as unknown as { rttMs: number }).rttMs = 200;
     await sleep(600);
     void side.resolveInserts();
-    // Six reads, as long a rest after each: the retry comes due among them.
+    // Six reads, as long a rest after each: its turn comes among them.
     await sleep(2100);
-    expect([client.timeouts, insertsRetry.delayMs], "nothing asked for, the read under way").to.deep.equal([1, 1000]);
+    expect(client.timeouts, "the read under way").to.equal(1);
     await sleep(700);
-    expect([client.timeouts, insertsRetry.delayMs], "once it ended; the next in two seconds, then four").to.deep.equal([2, 4000]);
-    expect((side as unknown as { retryNext: ReadonlySet<string> }).retryNext.size, "that retry's own, not the next read's of them all").to.equal(0);
+    expect(client.timeouts, "once it ended").to.equal(2);
     side.close();
   }).timeout(6000);
+
+  it("the last silent strip no longer listed: nothing is woken up for it", async () => {
+    const host = listed(4);
+    const side = sideOf("A", host);
+    const client = new FakeClient(insertsHolding(new Map()));
+    side.attach(client);
+    await sleep(30);
+    const internals = side as unknown as { silentRetry: unknown; unreadRetry: unknown; readBetween(): Promise<void>; betweenSoon: unknown };
+    // As they were when some were left.
+    internals.silentRetry = { dueInMs: () => 0, turns: () => 1, putBack: () => undefined };
+    internals.unreadRetry = { dueInMs: () => 0 };
+    host.mix = host.mix.slice(0, 2);
+    await internals.readBetween();
+    expect(internals.betweenSoon).to.equal(null);
+    side.close();
+  });
 
   it("a strip whose last reply was lost, then the bridge turned off and on: pushed, it is read before the others again", async () => {
     const side = sideOf("A", listed(4));

@@ -295,10 +295,11 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
         await settled();
         expect(refusal("/fx/7/dcy") === null, `${later} ms later`).to.equal(stands);
       }
+      // Before the clock is set back, which the real one never is.
+      await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable once it answers", 1500);
     } finally {
       Reflect.deleteProperty(performance, "now");
     }
-    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable once it answers", 1500);
   });
 
   it("moved during the warm-up, before the subscription: read again once subscribed", async () => {

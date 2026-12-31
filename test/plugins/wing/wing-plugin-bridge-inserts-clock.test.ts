@@ -263,7 +263,7 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(await clock.until(() => rig.writable(1), 300_000)).to.be.below(3000);
   });
 
-  it("the same when it answers only later, two of them gone: every other turn is for those that answered before", async () => {
+  it("the same when it answers only later, two of them gone: each of the silent has its turn, a round of them all at most", async () => {
     const channels = Array.from({ length: 40 }, (_, i) => i + 1);
     await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 12: 1, 13: 2 }, silent: channels.slice(20) });
     const { clock } = rig;
@@ -275,9 +275,10 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     rig.silent.delete(30);
     rig.hold(30, "FX3");
     rig.silent.delete(12);
-    // One of the two at each turn, 30 s apart.
-    expect(await clock.until(() => rig.writable(1), 300_000)).to.be.below(70_000);
-    expect(await clock.until(() => rig.writable(3), 900_000)).to.be.below(900_000);
+    // Twenty-two of them, one every eight seconds, a check at most in the way of each.
+    const round = 22 * 9000;
+    expect(await clock.until(() => rig.writable(1), 300_000)).to.be.below(round);
+    expect(await clock.until(() => rig.writable(3), 900_000)).to.be.below(round);
   });
 
   it("two checks a few seconds apart, unanswered, are one: the right stands until a heartbeat later", async () => {
@@ -492,7 +493,7 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
       await join();
       await join();
       await clock.pass(20_000);
-      expect(silences() - before, "a retry's two at most").to.be.at.most(2);
+      expect(silences() - before, "one every eight seconds, as before it joined").to.be.at.most(4);
       expect(rig.writable(1)).to.equal(true);
       // All gone, the link closed a while after; one comes back.
       for (const tablet of tablets.splice(0)) {
@@ -504,7 +505,7 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
       await join();
       expect(rig.asked(2), "read again").to.be.above(readBefore);
       await clock.pass(20_000);
-      expect(silences() - silentBefore, "not the silent ones").to.be.at.most(2);
+      expect(silences() - silentBefore, "not the silent ones, but at their turns").to.be.at.most(3);
     } finally {
       for (const tablet of tablets) {
         tablet.close();
@@ -995,6 +996,71 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     });
   }
 
+  for (const [latencyMs, holding, listed, silentStrips, withinMs] of [
+    [90, 14, 24, 2, 45_000],
+    [90, 14, 24, 4, 45_000],
+    [200, 14, 24, 4, 45_000],
+    [400, 14, 24, 3, 45_000],
+    [400, 14, 24, 4, 45_000],
+    [600, 4, 20, 3, 60_000],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer, ${holding} FX given of ${listed} strips, ${silentStrips} that never answered: each gives its FX within ${withinMs / 1000} s of answering, for the first time or again`, async () => {
+      const channels = Array.from({ length: listed }, (_, i) => i + 1);
+      const silent = channels.slice(-silentStrips);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, holding).map((n) => [n, n])), latencyMs, silent });
+      const { clock } = rig;
+      await clock.pass(120_000);
+      for (const [turn, strip] of [...silent, silent[0], silent[1]].entries()) {
+        await clock.pass(40_000 + turn * 7300);
+        rig.hold(strip, "FX16");
+        rig.silent.delete(strip);
+        expect(await clock.until(() => rig.writable(16), 600_000), `${strip}, turn ${turn}`).to.be.below(withinMs);
+        rig.silent.add(strip);
+        rig.push(strip, "NONE");
+      }
+      await clock.pass(3000);
+    }).timeout(60_000);
+  }
+
+  for (const [latencyMs, holding, listed] of [
+    [90, 8, 16],
+    [400, 14, 24],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer: a strip silent for twenty minutes gives its FX within a minute once it answers, two others silent for three minutes`, async () => {
+      const channels = Array.from({ length: listed }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { ...Object.fromEntries(channels.slice(0, holding).map((n) => [n, n])), [listed]: 16 }, latencyMs });
+      const { clock } = rig;
+      await clock.pass(60_000);
+      rig.silent.add(listed);
+      expect(await clock.until(() => !rig.writable(16), 60_000), "two checks").to.be.below(60_000);
+      await clock.pass(20 * 60_000);
+      rig.silent.add(holding + 1).add(holding + 2);
+      await clock.pass(3 * 60_000);
+      rig.silent.delete(listed);
+      expect(await clock.until(() => rig.writable(16), 1_200_000)).to.be.below(60_000);
+      await clock.pass(3000);
+    }).timeout(60_000);
+  }
+
+  it("a silent strip that answers just as a check due cuts the read it is in is read whole, or first at the next turn", async () => {
+    await using rig = await Rig.start({ kind: "ch", strips: [1, 2, 3], slots: { 1: 1, 3: 3 }, latencyMs: 90, silent: [2, 3] });
+    const { clock } = rig;
+    const heartbeat = rig.ownHeartbeats();
+    const { side } = rig as unknown as { side: { silentRetry: { putBack(ms: number): void } } };
+    await clock.pass(60_000);
+    rig.silent.delete(3);
+    for (let turn = 0; turn < 6 && !rig.writable(3); turn += 1) {
+      const asked = rig.asked(2);
+      expect(await clock.until(() => rig.asked(2) > asked, 60_000), "strip 2 has its turn").to.be.below(60_000);
+      // Late enough for the two of them at the next turn: the first times out, and rests as long; the check is due meanwhile.
+      side.silentRetry.putBack(-20_000);
+      await clock.pass(1005);
+      heartbeat();
+      await clock.pass(10_000);
+    }
+    expect(rig.writable(3)).to.equal(true);
+  });
+
   for (const silentStrips of [0, 4]) {
     it(`a console 90 ms to answer, asked for eight things a second by others, its checks of fifteen FX lasting past the next heartbeat, ${silentStrips} strips silent: an FX moved in unheard is found all the same`, async () => {
       const channels = Array.from({ length: 24 }, (_, i) => i + 1);
@@ -1016,14 +1082,14 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
   }
 
   for (const holding of [8, 16]) {
-    it(`a console 90 ms to answer, asked for eight things a second by others, ${holding} FX given and four strips that never answer: those are asked for every half minute, the others hardly kept waiting`, async () => {
+    it(`a console 90 ms to answer, asked for eight things a second by others, ${holding} FX given and four strips that never answer: those are asked for four times a minute at most, the others hardly kept waiting`, async () => {
       const channels = Array.from({ length: holding + 8 }, (_, i) => i + 1);
       const silent = channels.slice(holding, holding + 4);
       await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, holding).map((n) => [n, n])), latencyMs: 90, silent });
       await rig.clock.pass(80_000);
       const asked = rig.reads.length;
       const waits = await othersWait(rig, 180_000, 125);
-      expect(rig.reads.slice(asked).filter((path) => silent.some((strip) => path.startsWith(`/ch/${strip}/`))).length, "two at a time, six times in three minutes").to.be.at.most(12);
+      expect(rig.reads.slice(asked).filter((path) => silent.some((strip) => path.startsWith(`/ch/${strip}/`))).length, "four a minute").to.be.at.most(12);
       expect(waits[Math.floor(waits.length / 2)], "half of them").to.be.below(330);
       expect(waits[Math.floor(waits.length * 0.95)], "behind two that time out").to.be.below(1200);
       expect(waits.at(-1), "their rests, none taken from them by the retries before").to.be.below(1800);
