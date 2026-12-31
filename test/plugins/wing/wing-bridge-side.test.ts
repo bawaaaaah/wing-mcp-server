@@ -553,7 +553,8 @@ describe("BridgeConsoleSide", () => {
     expect(side.globalPolicy.refusalFor("/fx/1/mix")).to.equal(null);
     dropped = true;
     side.checkInserts();
-    await sleep(330);
+    // Then ahead of the queue, dropped too.
+    await sleep(630);
     dropped = false;
     const reads = client.reads.length;
     side.checkInserts();

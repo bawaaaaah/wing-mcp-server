@@ -112,6 +112,10 @@ class Rig implements AsyncDisposable {
     return (this.plugin as unknown as { bridge: WingBridge }).bridge;
   }
 
+  get side(): BridgeConsoleSide {
+    return (this.bridge as unknown as { sides: { A: BridgeConsoleSide } }).sides.A;
+  }
+
   get client(): WingOscClient {
     return (this.plugin as unknown as { client: WingOscClient }).client;
   }
@@ -144,7 +148,7 @@ class Rig implements AsyncDisposable {
 
   /** A first tablet's link to the console, as the native proxy announces it. */
   nativeLinkOpens(): void {
-    (this.bridge as unknown as { sides: { A: BridgeConsoleSide } }).sides.A.linkOpened();
+    this.side.linkOpened();
   }
 
   writable(slot: number): boolean {
@@ -165,7 +169,7 @@ class Rig implements AsyncDisposable {
 }
 
 describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
-  it("a right an answer took away stays so when that read is given up, the strip not read again", async () => {
+  it("a right an answer took away stays so when that read is given up, the strip answering no more", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1, 2, 3], slots: { 3: 3 }, latencyMs: 30 });
     const { clock } = rig;
     expect(await clock.until(() => rig.writable(3), 2000), "given").to.be.below(2000);
@@ -174,13 +178,10 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     rig.hold(3, "NONE");
     rig.bridge.consoleAnswered();
     expect(await clock.until(() => !rig.writable(3), 1000), "gone with that answer").to.be.below(100);
-    const asked = rig.asked(3);
-    // Given up for a read of them all, which stops at the two silent buses before bus 3.
-    rig.silent.add(1).add(2);
-    rig.bridge.clientConnected();
-    // Bus 1 a second (the check's read of it, then this one's), as long a rest, then bus 2.
+    // Given up for a read of them all (as a save has it), which none answers.
+    rig.silent.add(1).add(2).add(3);
+    void rig.side.resolveInserts();
     await clock.pass(3600);
-    expect(rig.asked(3), "not asked again yet").to.equal(asked);
     expect(rig.writable(3)).to.equal(false);
     rig.silent.clear();
     await clock.pass(10_000);
@@ -636,6 +637,121 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
       await clock.pass(30_000);
     });
   }
+
+  /** Sixteen strips that hold an FX and eight that hold none, all known, the names read. */
+  const sixteenHolders = async (latencyMs: number): Promise<Rig> => {
+    const channels = Array.from({ length: 24 }, (_, i) => i + 1);
+    const rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, 16).map((n) => [n, n])), latencyMs });
+    await rig.clock.pass(150 * latencyMs + 15_000);
+    expect(channels.slice(0, 16).filter((slot) => !rig.writable(slot)), "given").to.deep.equal([]);
+    return rig;
+  };
+
+  it("a console 90 ms to answer, asked for three quarters of what it can by others: the checks of sixteen FX hardly keep them waiting, nor follow one another without a pause", async () => {
+    await using rig = await sixteenHolders(90);
+    const waits: number[] = [];
+    let failed = 0;
+    const { clock } = rig;
+    const others = setInterval(() => {
+      const at = clock.now;
+      void rig.client.get("/ch/1/fdr").then(
+        () => waits.push(clock.now - at),
+        () => (failed += 1),
+      );
+    }, 125);
+    await clock.pass(10_000);
+    const asked = rig.reads.length;
+    await clock.pass(60_000);
+    expect(rig.reads.length - asked, "of six hundred requests at most").to.be.below(200);
+    // Moved just after its turn at worst: that check, a pause, the next one.
+    rig.hold(16, "NONE");
+    expect(await clock.until(() => !rig.writable(16), 60_000)).to.be.below(30_000);
+    clearInterval(others);
+    await clock.pass(5000);
+    expect(failed).to.equal(0);
+    waits.sort((a, b) => a - b);
+    expect(waits[Math.floor(waits.length * 0.95)], "the request under way, one of the inserts', a heartbeat, its own").to.be.at.most(400);
+  });
+
+  it("a console 90 ms to answer, the queue full: a check asks for the sixteen inserts that give an FX alone, two of the others' requests between two, and every right gone leaves with it", async () => {
+    await using rig = await sixteenHolders(90);
+    const { clock } = rig;
+    const heartbeat = rig.ownHeartbeats();
+    let served = 0;
+    const others = setInterval(
+      () =>
+        void rig.client.get("/ch/1/fdr").then(
+          () => (served += 1),
+          () => undefined,
+        ),
+      20,
+    );
+    await clock.pass(15_000);
+    expect(rig.client.getQueueDepth(), "full").to.be.at.least(99);
+    const strips = Array.from({ length: 16 }, (_, i) => i + 1);
+    for (const strip of strips) {
+      rig.hold(strip, "NONE");
+    }
+    const [asked, before] = [rig.reads.length, served];
+    heartbeat();
+    const took = await clock.until(() => strips.every((slot) => !rig.writable(slot)), 60_000);
+    // A second for a request of the read under way, one for the check's first, then three requests' time for each.
+    expect(took).to.be.below(2000 + 16 * 3 * 90 + 500);
+    expect(rig.reads.length - asked, "one each, and that read's").to.be.within(16, 17);
+    expect(served - before, "the others'").to.be.at.least(28);
+    clearInterval(others);
+    await clock.pass(15_000);
+  });
+
+  it("someone always waiting before each request, for less than a second: an FX moved as forty strips are read leaves a second or two after the heartbeat, not once they all are", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 1: 1 }, latencyMs: 100 });
+    const { clock, client } = rig;
+    await clock.pass(40_000);
+    expect(rig.writable(1), "given").to.equal(true);
+    const heartbeat = rig.ownHeartbeats();
+    let on = true;
+    for (let i = 0; i < 8; i += 1) {
+      void (async () => {
+        while (on) {
+          await client.get("/ch/1/fdr").catch(() => (on = false));
+        }
+      })();
+    }
+    await clock.pass(2000);
+    // A strip that holds none, pushed: they are all read again, a minute's worth.
+    rig.push(20, "NONE");
+    const [asked, all] = [rig.asked(1), rig.reads.length];
+    await clock.until(() => rig.asked(1) > asked, 10_000);
+    await clock.pass(3000);
+    rig.hold(1, "NONE");
+    heartbeat();
+    expect(await clock.until(() => !rig.writable(1), 60_000)).to.be.below(1000 + 2 * 900 + 500);
+    // The rest is read after it, by the retries.
+    expect(await clock.until(() => new Set(rig.reads.slice(all).filter((path) => path.endsWith("/postins/ins"))).size === 40, 120_000)).to.be.below(120_000);
+    on = false;
+    await clock.pass(5000);
+  });
+
+  it("a request of a read that gives way to a check is not sent later, nor asked for twice", async () => {
+    await using rig = await Rig.start({ kind: "ch", strips: [1, 2, 3], slots: { 1: 1 }, latencyMs: 100 });
+    const { clock, client } = rig;
+    await clock.pass(20_000);
+    const heartbeat = rig.ownHeartbeats();
+    const known = [rig.asked(2), rig.asked(3)] as const;
+    const waiting = Array.from({ length: 40 }, () => client.get("/ch/1/fdr"));
+    rig.push(2, "NONE");
+    await clock.pass(200);
+    const asked = rig.reads.length;
+    expect(client.getQueueDepth(), "the read's first request behind them").to.equal(40);
+    heartbeat();
+    // A second, then as long for the check's own.
+    await clock.pass(2300);
+    expect(rig.reads.slice(asked), "the check's alone, ahead of them").to.deep.equal(["/ch/1/preins/ins"]);
+    await clock.during(Promise.all(waiting));
+    await clock.pass(5000);
+    expect([rig.asked(2), rig.asked(3)], "once more, by the retry").to.deep.equal([known[0] + 1, known[1] + 1]);
+  });
 
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
