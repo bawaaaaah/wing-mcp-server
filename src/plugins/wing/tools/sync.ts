@@ -22,7 +22,7 @@ const DIRECTION_HELP =
 
 /**
  * A key this tool does not take is refused, as on the routes: the SDK would drop it, and a dryRun asked for would be the
- * change made. Not in the way of an OFF (enabled: false), but for a dry run.
+ * change made. Not in the way of an OFF (enabled: false), but for a dry run: the schema published names no other key all the same.
  */
 const SYNC_CONFIGURE_INPUT = z
   .looseObject({ ...SYNC_CONFIGURE_SHAPE, direction: SYNC_CONFIGURE_SHAPE.direction.describe(DIRECTION_HELP) })
@@ -31,7 +31,8 @@ const SYNC_CONFIGURE_INPUT = z
     if (unknown.length > 0) {
       issues.addIssue({ code: "unrecognized_keys", keys: unknown, message: `${unknown.join(", ")}: not taken by this tool, and nothing was changed` });
     }
-  });
+  })
+  .meta({ additionalProperties: false });
 
 function describeConfig(sync: WingSyncConfig | null): string {
   if (!sync) {

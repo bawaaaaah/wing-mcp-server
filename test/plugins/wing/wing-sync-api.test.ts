@@ -168,6 +168,10 @@ describe("wing sync tools", () => {
     expect(rig.B.state.get("/ch/1/eq/1g"), "no real run").to.equal(0);
     const { tools } = await client.listTools();
     expect(Object.keys(tools.find(({ name }) => name === "wing_sync_configure")?.inputSchema.properties ?? {}), "its fields are still listed").to.include.members(["enabled", "peerHost", "confirm"]);
+    // Review: wing_sync_configure published that it takes any key, and refused them.
+    for (const name of ["wing_sync_configure", "wing_sync_strip_set", "wing_sync_now", "wing_bridge_configure", "wing_bridge_set_safes", "wing_bridge_set_profiles"]) {
+      expect((tools.find((tool) => tool.name === name)?.inputSchema as { additionalProperties?: unknown }).additionalProperties, `${name} publishes that it takes no other key`).to.equal(false);
+    }
     expect((await call("wing_sync_configure", { enabled: false, later: 1 })).isError, "never in an OFF's way").to.equal(false);
     expect(rig.config().sync?.enabled).to.equal(false);
     await client.close();
