@@ -258,4 +258,16 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(rig.writable(1), "one moment of trouble").to.equal(true);
     expect(await clock.until(() => !rig.writable(1), 10_000), "the next heartbeat's").to.be.below(4000);
   });
+
+  it("the strips never heard are asked for after the others, those a scene moved read first", async () => {
+    const channels = Array.from({ length: 20 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 20: 1 }, silent: channels.slice(0, 16) });
+    const { clock } = rig;
+    // Some of the first sixteen still not asked for: two at a time.
+    expect(await clock.until(() => rig.writable(1), 60_000), "given").to.be.below(60_000);
+    rig.hold(20, "FX2");
+    rig.loadScene();
+    expect(await clock.until(() => rig.writable(2), 60_000)).to.be.at.most(300);
+    expect(rig.writable(1)).to.equal(false);
+  });
 });

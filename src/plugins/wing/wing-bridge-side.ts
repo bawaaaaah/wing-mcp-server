@@ -521,7 +521,8 @@ export class BridgeConsoleSide implements Disposable {
    * being in it. A strip that cannot be read keeps no FX writable rather than guessing, and is asked
    * for again (backing off): the bridge is given its client before that one is connected. One silent
    * (isSilent) is that retry's alone: it would hold back the others, and every other request of the
-   * server, for as long as it takes to time out. Those just pushed come first, then those a read stopped before.
+   * server, for as long as it takes to time out. Those just pushed come first, then those that answered before (the ones
+   * a read stopped before ahead), the others last: two silent among them would stop the read before the rest.
    */
   async resolveInserts(): Promise<void> {
     // Off, nothing uses them: turned on, all of them are read.
@@ -530,7 +531,13 @@ export class BridgeConsoleSide implements Disposable {
     }
     this.clearInsertsDue();
     const strips = this.followedStrips().filter((strip) => this.isKnown(strip) || !this.isSilent(strip));
-    const rank = (strip: InsertStrip): number => (this.justPushed.has(stripKey(strip)) ? 0 : this.putOff.has(stripKey(strip)) ? 1 : 2);
+    const rank = (strip: InsertStrip): number => {
+      const name = stripKey(strip);
+      if (this.justPushed.has(name)) {
+        return 0;
+      }
+      return this.isHeard(strip) ? (this.putOff.has(name) ? 1 : 2) : 3;
+    };
     // Something changed: read now, whatever rest the last answer called for.
     this.restUntil = 0;
     await this.readInsertsOf(
@@ -543,6 +550,11 @@ export class BridgeConsoleSide implements Disposable {
   private isSilent(strip: InsertStrip): boolean {
     const name = stripKey(strip);
     return this.failuresOf(strip) >= (this.everAnswered.has(name) ? SILENT_CHECKS : 1);
+  }
+
+  /** It answered before, on this link. */
+  private isHeard(strip: InsertStrip): boolean {
+    return this.isKnown(strip) || this.everAnswered.has(stripKey(strip));
   }
 
   private failuresOf(strip: InsertStrip): number {
@@ -618,8 +630,8 @@ export class BridgeConsoleSide implements Disposable {
 
   /**
    * Reads the inserts of `strips`, a read under way given up. What an answer takes away leaves with it, what
-   * they give comes at the end; what those just pushed give, once they are read, and a
-   * silent one that answers again, at once. It stops after SILENT_PER_READ strips that did not answer: those left
+   * they give comes at the end; what those just pushed give, or those heard before, once
+   * they are read, and a silent one that answers again, at once. It stops after SILENT_PER_READ strips that did not answer: those left
    * are read at the next check, or by a retry a second later.
    */
   private async readInsertsOf(strips: readonly InsertStrip[], why: InsertRead): Promise<void> {
@@ -636,8 +648,10 @@ export class BridgeConsoleSide implements Disposable {
     // A strip was just held silent, or one that was answered again: worth asking for the others now, not at the backoff's end.
     let turned = false;
     let left: readonly InsertStrip[] = [];
-    // Those come first (resolveInserts).
-    const pushedCount = why === "all" ? strips.filter((strip) => this.justPushed.has(stripKey(strip))).length : 0;
+    // Those come first, then those heard before (resolveInserts): what each of the two gives waits for no other.
+    const pushedCount = strips.filter((strip) => this.justPushed.has(stripKey(strip))).length;
+    const heardCount = strips.filter((strip) => this.justPushed.has(stripKey(strip)) || this.isHeard(strip)).length;
+    const givenAt = new Set(why === "all" ? [pushedCount, heardCount] : []);
     for (const [i, strip] of strips.entries()) {
       if (why === "retry" && (this.checkDue || !pushed.empty)) {
         // A check comes first, a right gone leaving with it, and so do the inserts that just changed.
@@ -700,7 +714,7 @@ export class BridgeConsoleSide implements Disposable {
         left = why === "check" ? [] : strips.slice(i + 1);
         break;
       }
-      if (back || i + 1 === pushedCount) {
+      if (back || givenAt.has(i + 1)) {
         this.giveInserts(pushed.keptOf(read));
       }
     }
