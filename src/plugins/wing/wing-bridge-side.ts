@@ -18,6 +18,8 @@ const INSERTS_SETTLE_MS = 50;
 const SCENE_SETTLE_MS = 1500;
 /** The strips checked at a heartbeat beside those whose inserts hold an FX (sixteen FX, so as many strips at most). */
 const OTHER_STRIPS_PER_CHECK = 8;
+/** The strips just pushed that are read before the check a read of them all makes: an FX moved from one strip to another is a push of each. */
+const PUSHED_BEFORE_CHECK = 2;
 /** The strips left unanswered a read of several stops after: each keeps every other request of the server waiting until it times out. */
 const SILENT_PER_READ = 2;
 /** The reads in a row that find the same FX in the same two inserts before that is left to the heartbeats, and to what the console says next. */
@@ -142,6 +144,15 @@ interface InsertAnswer {
   slots: readonly (readonly [key: string, slot: number | null])[];
   /** `complete`: all it was asked for, which may be one of its two inserts (NOT_ASKED). `not asked`: neither was. */
   outcome: "complete" | "silent" | "not sent" | "not asked";
+}
+
+/**
+ * How a strip is asked for. `urgent`: by a check, an FX being given there. `hurried`: it is such a strip, or comes
+ * before one, so it waits CHECK_WAITS_MS at most for the queue.
+ */
+interface AskedFor {
+  urgent: boolean;
+  hurried: boolean;
 }
 
 /** The request was never sent, this server's own queue being full: it says nothing of the console. */
@@ -616,7 +627,7 @@ export class BridgeConsoleSide implements Disposable {
    * stopped before ahead), the rest last: two silent among them would stop the read before what follows. One just
    * pushed whose last read had no answer comes after those that hold an FX, or its pushes in a row would keep
    * them from ever being read; and after the others too in a read that makes the check due. That one begins with the
-   * strips that give an FX: those just pushed may be many, and each waits for the queue.
+   * strips that give an FX when more than PUSHED_BEFORE_CHECK were just pushed: each waits for the queue.
    */
   async resolveInserts(): Promise<void> {
     // First: left set once it has fired, it would have every push, check and retry after it wait for a read that never comes.
@@ -626,9 +637,11 @@ export class BridgeConsoleSide implements Disposable {
       return;
     }
     const strips = this.followedStrips().filter((strip) => !this.isLeftToRetry(strip) || this.retryNext.has(stripKey(strip)));
+    // Each of their requests may wait CHECK_WAITS_MS for the queue: many would hold the check back.
+    const manyPushed = strips.filter((strip) => this.isPushedFirst(strip)).length > PUSHED_BEFORE_CHECK;
     const rank = (strip: InsertStrip): number => {
       const name = stripKey(strip);
-      if (this.checkDue && this.givesFx(strip)) {
+      if (this.checkDue && manyPushed && this.givesFx(strip)) {
         return -1;
       }
       if (this.isPushedFirst(strip)) {
@@ -839,7 +852,8 @@ export class BridgeConsoleSide implements Disposable {
       }
       this.justPushed.delete(stripKey(strip));
       this.retryNext.delete(stripKey(strip));
-      const answer = await this.readInserts(strip, reading, urgent);
+      const hurried = checks && strips.slice(i).some((its) => this.givesFx(its));
+      const answer = await this.readInserts(strip, reading, { urgent, hurried });
       if (this.reading !== reading) {
         return;
       }
@@ -1038,7 +1052,7 @@ export class BridgeConsoleSide implements Disposable {
    * asked for ahead of the others' requests, and the other insert is not; nor is one known to give
    * nothing in a check short of time (rightsAlone): with both, strips never read would have little of it left.
    */
-  private async readInserts({ kind, index }: InsertStrip, reading: InsertReading, urgent: boolean): Promise<InsertAnswer> {
+  private async readInserts({ kind, index }: InsertStrip, reading: InsertReading, { urgent, hurried }: AskedFor): Promise<InsertAnswer> {
     const slots: [string, number | null][] = [];
     for (const node of insertNodes({ kind, index })) {
       const key = insertKey(kind, index, node);
@@ -1047,7 +1061,7 @@ export class BridgeConsoleSide implements Disposable {
           return NOT_ASKED;
         }
         await this.rest();
-        return this.reading === reading ? this.askInsert(`${key}/ins`, reading, urgent) : NOT_SENT;
+        return this.reading === reading ? this.askInsert(`${key}/ins`, reading, { urgent, hurried }) : NOT_SENT;
       };
       let value = await ask();
       if (value === NOT_SENT && urgent && !reading.hindered && this.reading === reading) {
@@ -1066,13 +1080,13 @@ export class BridgeConsoleSide implements Disposable {
   }
 
   /** Asks for an insert: see CHECK_WAITS_MS for how long it may wait to be sent. */
-  private async askInsert(path: string, reading: InsertReading, urgent: boolean): Promise<number | string | undefined | typeof NOT_SENT> {
+  private async askInsert(path: string, reading: InsertReading, { urgent, hurried }: AskedFor): Promise<number | string | undefined | typeof NOT_SENT> {
     const waited = new AbortController();
-    const timer = urgent && !reading.hindered ? this.timers.timeout(() => waited.abort(), CHECK_WAITS_MS) : null;
+    const timer = hurried && !(urgent && reading.hindered) ? this.timers.timeout(() => waited.abort(), CHECK_WAITS_MS) : null;
     const askedAt = performance.now();
     // From when it was sent: what it waited behind others in the queue is not the console's slowness, nor is one never sent.
     let sentAt: number | null = null;
-    const value = await this.readLeaf(path, { ahead: urgent && reading.hindered, signal: urgent ? waited.signal : reading.giveWay.signal, onSent: () => (sentAt = performance.now()) });
+    const value = await this.readLeaf(path, { ahead: urgent && reading.hindered, signal: hurried ? waited.signal : reading.giveWay.signal, onSent: () => (sentAt = performance.now()) });
     this.timers.clear(timer);
     reading.queuedMs += (sentAt ?? performance.now()) - askedAt;
     if (this.reading === reading && sentAt !== null) {

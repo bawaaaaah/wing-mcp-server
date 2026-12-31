@@ -892,6 +892,45 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.pass(5000);
   });
 
+  for (const [latencyMs, within] of [
+    [90, 700],
+    [400, 3500],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer, fourteen FX given: another one inserted just before a heartbeat is writable once its strip is read, not once those fourteen are`, async () => {
+      const channels = Array.from({ length: 38 }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, 14).map((n) => [n, n])), latencyMs });
+      const { clock } = rig;
+      await clock.pass(250 * latencyMs);
+      expect(rig.writable(14), "given").to.equal(true);
+      const heartbeat = rig.ownHeartbeats();
+      await clock.pass(40_000);
+      rig.push(30, "FX15");
+      rig.hold(14, "NONE");
+      await clock.pass(20);
+      heartbeat();
+      expect(await clock.until(() => rig.writable(15), 60_000)).to.be.below(within);
+      expect(await clock.until(() => !rig.writable(14), 60_000), "moved unheard: the check goes on").to.be.below(40 * latencyMs + 2000);
+      await clock.pass(5000);
+    });
+  }
+
+  it("a heartbeat answered just after a push, forty requests waiting: the check waits a second at most for the strip pushed", async () => {
+    await using rig = await Rig.start({ kind: "ch", strips: [1, 2, 3], slots: { 1: 1 }, latencyMs: 100 });
+    const { clock, client } = rig;
+    await clock.pass(20_000);
+    const heartbeat = rig.ownHeartbeats();
+    await clock.pass(5000);
+    const waiting = Array.from({ length: 40 }, () => client.get("/ch/1/fdr"));
+    rig.push(2, "FX2");
+    rig.hold(1, "NONE");
+    await clock.pass(20);
+    heartbeat();
+    // A second for the strip pushed, another for its own request, then ahead of the others.
+    expect(await clock.until(() => !rig.writable(1), 20_000)).to.be.below(2500);
+    await clock.during(Promise.all(waiting));
+    expect(await clock.until(() => rig.writable(2), 20_000), "the retry's").to.be.below(3000);
+  });
+
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
     const { clock } = rig;
