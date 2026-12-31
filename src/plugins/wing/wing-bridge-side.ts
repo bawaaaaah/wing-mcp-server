@@ -221,6 +221,8 @@ export interface BridgeSideOptions {
 class ReadRetry {
   private timer: NodeJS.Timeout | null = null;
   private delay = RETRY_MIN_MS;
+  /** How long the last one waited. */
+  private waited = RETRY_MIN_MS;
 
   constructor(
     private readonly timers: TimerSet,
@@ -242,6 +244,7 @@ class ReadRetry {
       return;
     }
     const delay = this.delay;
+    this.waited = delay;
     this.delay = Math.min(delay * 2, RETRY_MAX_MS);
     this.timer = this.timers.timeout(() => {
       this.timer = null;
@@ -251,6 +254,11 @@ class ReadRetry {
       }
       this.of.read();
     }, delay);
+  }
+
+  /** The one just fired read nothing, another read being under way: it earned no longer a wait. */
+  skipped(): void {
+    this.delay = this.waited;
   }
 
   /** None due any more; the backoff earned stays. */
@@ -545,11 +553,12 @@ export class BridgeConsoleSide implements Disposable {
    * a read stopped before ahead), the others last: two silent among them would stop the read before the rest.
    */
   async resolveInserts(): Promise<void> {
+    // First: left set once it has fired, it would have every push, check and retry after it wait for a read that never comes.
+    this.clearInsertsDue();
     // Off, nothing uses them: turned on, all of them are read.
     if (!this.host.enabled()) {
       return;
     }
-    this.clearInsertsDue();
     const strips = this.followedStrips().filter((strip) => this.isKnown(strip) || !this.isSilent(strip));
     const rank = (strip: InsertStrip): number => {
       const name = stripKey(strip);
@@ -588,7 +597,9 @@ export class BridgeConsoleSide implements Disposable {
    */
   private retryInserts(): void {
     // The read under way, or due, has this one scheduled again when it ends.
-    if (!this.pushedMeanwhile && !this.insertsDue) {
+    if (this.pushedMeanwhile || this.insertsDue) {
+      this.insertsRetry.skipped();
+    } else {
       const strips = this.byAge(this.stripsToRetry()).sort((a, b) => this.failuresOf(a) - this.failuresOf(b));
       const answeredBefore = (strip: InsertStrip): boolean => this.everAnswered.has(stripKey(strip));
       const known = strips.filter(answeredBefore);
@@ -746,7 +757,8 @@ export class BridgeConsoleSide implements Disposable {
     // An answer from before a push heard meanwhile gives nothing that push took away.
     const given = this.giveInserts(pushed.keptOf(read));
     const twice = [...this.knownInserts].flatMap(([key, slot]) => (slot === null || given.has(key) ? [] : [key])).sort();
-    this.twice = { keys: twice, reads: isDeepStrictEqual(twice, this.twice.keys) ? this.twice.reads + 1 : 1 };
+    // Found the same again only by a read that did ask for them.
+    this.twice = { keys: twice, reads: isDeepStrictEqual(twice, this.twice.keys) ? this.twice.reads + (twice.every((key) => told.has(key)) ? 1 : 0) : 1 };
     if (!pushed.empty) {
       this.readInsertsSoon();
     }
@@ -879,7 +891,7 @@ export class BridgeConsoleSide implements Disposable {
   private restAfter(tookMs: number): void {
     const rest = tookMs < REST_FROM_MS ? 0 : Math.min(tookMs, REST_MAX_MS, this.restLeftMs);
     this.restLeftMs -= rest;
-    this.restUntil = performance.now() + rest;
+    this.restUntil = rest > 0 ? performance.now() + rest : 0;
   }
 
   /** Leaves the queue to others for a while, after an answer that took long (REST_FROM_MS). */
@@ -963,7 +975,7 @@ export class BridgeConsoleSide implements Disposable {
    * The retries given up (the bridge turned off, or closed): the backoff they earned goes too, so
    * turned back on they start again from the shortest delay.
    */
-  cancelRetries(): void {
+  private cancelRetries(): void {
     this.sourcesRetry.reset();
     this.insertsRetry.reset();
   }

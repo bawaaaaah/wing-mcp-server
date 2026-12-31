@@ -584,6 +584,53 @@ describe("BridgeConsoleSide", () => {
     side.close();
   }).timeout(10_000);
 
+  it("the same FX in two strips: a read stopped before them is not one more that found them so", async () => {
+    const slots = new Map([[3, 1], [4, 1]]);
+    const side = sideOf("A", listed(4));
+    const client = new SerialClient(insertsHolding(slots), 0, 50);
+    side.attach(client);
+    await sleep(30);
+    client.silent = (path) => /^\/ch\/[12]\//.test(path);
+    void side.resolveInserts();
+    await sleep(4000);
+    expect(client.reads.filter((path) => path === "/ch/3/preins/ins").length, "the first read, then twice more").to.equal(3);
+    side.close();
+  }).timeout(6000);
+
+  it("a retry that finds a read under way asks for nothing, and waits no longer the next time for that", async () => {
+    const side = sideOf("A", listed(4));
+    const client = new SerialClient(insertsHolding(new Map()), 0, 20);
+    client.silent = (path) => path.startsWith("/ch/4/");
+    const { insertsRetry } = side as unknown as { insertsRetry: { readonly delayMs: number } };
+    side.attach(client);
+    await sleep(60);
+    expect(insertsRetry.delayMs, "due in one second, then two").to.equal(2000);
+    (client as unknown as { rttMs: number }).rttMs = 200;
+    await sleep(600);
+    void side.resolveInserts();
+    // Six reads, as long a rest after each: the retry comes due among them.
+    await sleep(2700);
+    expect(insertsRetry.delayMs, "due in one second still").to.equal(2000);
+    side.close();
+  }).timeout(6000);
+
+  it("the bridge off as a read due begins: once on again, a push is followed by a read", async () => {
+    const host = listed(1);
+    const side = sideOf("A", host);
+    const client = new FakeClient(insertsHolding(new Map([[1, 1]])));
+    side.attach(client);
+    await sleep(10);
+    side.insertChanged({ kind: "ch", index: 1, node: "preins", value: "FX1" });
+    host.on = false;
+    await sleep(100);
+    host.on = true;
+    const reads = client.reads.length;
+    side.insertChanged({ kind: "ch", index: 1, node: "preins", value: "FX1" });
+    await sleep(100);
+    expect(client.reads.length).to.equal(reads + 2);
+    side.close();
+  });
+
   it("an FX moved out of an insert that answers leaves at that check, the strip's other one silent", async () => {
     const slots = new Map([[1, 1], [2, 2]]);
     const side = sideOf("A", listed(2));
