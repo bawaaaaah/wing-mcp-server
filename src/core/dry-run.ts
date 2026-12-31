@@ -42,9 +42,9 @@ function queryAsks(req: Request): boolean {
   return Object.entries(req.query).some(([key, value]) => namesDryRun(key) || [value].flat().some((each) => typeof each === "string" && namesDryRun(each)));
 }
 
-/** A header does: by its name (`X-Dry-Run`, `Dry-Run`), or `Prefer`, which other APIs take one in, by its value (`Prefer: dry-run`). */
+/** A header does: by its name (`X-Dry-Run`, `Dry-Run`), or `Prefer`, which other APIs take one in, by its value (`Prefer: dry-run`; given twice, Node makes one of them). */
 function headersAsk(req: Request): boolean {
-  return Object.keys(req.headers).some(namesDryRun) || namesDryRun([req.headers.prefer ?? ""].flat().join(" "));
+  return Object.keys(req.headers).some(namesDryRun) || namesDryRun(String(req.headers.prefer ?? ""));
 }
 
 /**

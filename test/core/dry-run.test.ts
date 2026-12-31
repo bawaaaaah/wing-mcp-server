@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import express, { type Request, type Response } from "express";
+import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { jsonBody, namesDryRun, refuseDryRunBesideBody } from "../../src/core/dry-run.js";
 
@@ -40,6 +41,11 @@ describe("a write route that takes no dry run", () => {
           body: { error: "dryRun: not taken in a header, and nothing was changed. Where a route takes it, send dryRun: true in the JSON body." },
         });
       }
+      const twice = await new Promise<number | undefined>((resolve, reject) => {
+        const { port } = server.address() as AddressInfo;
+        http.request({ host: "127.0.0.1", port, method: "POST", headers: { Prefer: ["return=minimal", "dry-run"] } }, (res) => resolve(res.resume().statusCode)).on("error", reject).end();
+      });
+      expect(twice, "Prefer given twice").to.equal(400);
       expect((await post("?confirm=1&mode=laundryRunner", {}, { Prefer: "return=minimal", "X-Laundry-Runner": "1" })).status).to.equal(200);
       const read = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { headers: { "X-Dry-Run": "1" } });
       expect(read.status, "a read changes nothing: no such route here, not refused").to.equal(404);

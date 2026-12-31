@@ -993,6 +993,9 @@ function patchRefusal(err: unknown): unknown {
   });
 }
 
+/** Why the state cache no longer stands: the event of it says so. */
+type CacheInvalidation = "scene-change" | "console-reconnected" | "subscription-renewal-gap";
+
 export class WingPlugin implements McpPlugin {
   readonly id = "wing";
   readonly name = "Behringer WING";
@@ -1132,7 +1135,7 @@ export class WingPlugin implements McpPlugin {
   }
 
   /** The bridge forgets, and reads again, what its rules were built from too: ahead of the names, a hundred reads. */
-  private invalidateCache(reason: string, detail: Record<string, unknown>): void {
+  private invalidateCache(reason: CacheInvalidation, detail: Record<string, unknown>): void {
     this.cache.clear();
     if (reason === "scene-change") {
       this.bridge.sceneLoaded();
