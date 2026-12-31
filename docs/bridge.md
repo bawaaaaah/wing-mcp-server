@@ -90,7 +90,8 @@ subscription interrupted, or just opened; a scene loaded), what was read is forg
 and all of `/io/in` is protected where a channel or aux is safe, until both are read again, a fraction of a
 second when the console answers. After a scene, the inserts are read once more 1.5 s after its last push: the
 console may announce it before it has applied it. An FX read in two listed strips at once is writable in neither
-(its move was missed), until a later read finds it in one.
+(its move was missed), until a later read finds it in one: a second later, two more after that, then at the
+heartbeats only.
 
 **The safes do not protect `/fx`.** Marking a strip safe protects its inserts (which FX, on or off), not
 the settings of the FX inserted in it, in the global list as in a profile's extra safes: a device those

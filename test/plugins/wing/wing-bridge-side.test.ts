@@ -547,6 +547,24 @@ describe("BridgeConsoleSide", () => {
     side.close();
   }).timeout(5000);
 
+  it("the same FX in two strips, read after read: given to neither, asked for again twice, then left to the heartbeats", async () => {
+    const slots = new Map([[1, 1], [2, 1], [3, 3]]);
+    const side = sideOf("A", listed(20));
+    const client = new FakeClient(insertsHolding(slots));
+    side.attach(client);
+    await sleep(3300);
+    const given = (slot: number): boolean => side.globalPolicy.refusalFor(`/fx/${slot}/mix`) === null;
+    expect([given(1), given(3)]).to.deep.equal([false, true]);
+    expect(client.reads.length, "all of them, then the two after one second and after two more").to.equal(40 + 2 * 4);
+    await sleep(4500);
+    expect(client.reads.length, "no more").to.equal(48);
+    slots.delete(1);
+    side.checkInserts();
+    await sleep(20);
+    expect(given(1), "in one, at a heartbeat").to.equal(true);
+    side.close();
+  }).timeout(10_000);
+
   it("an FX moved out of an insert that answers leaves at that check, the strip's other one silent", async () => {
     const slots = new Map([[1, 1], [2, 2]]);
     const side = sideOf("A", listed(2));

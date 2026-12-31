@@ -20,6 +20,8 @@ const SCENE_SETTLE_MS = 1500;
 const OTHER_STRIPS_PER_CHECK = 8;
 /** The strips left unanswered a read of several stops after: each keeps every other request of the server waiting until it times out. */
 const SILENT_PER_READ = 2;
+/** The reads in a row that find the same FX in the same two inserts before that is left to the heartbeats, and to what the console says next. */
+const SAME_TWICE_READS = 3;
 /** The checks in a row a strip leaves unanswered before what it was read as holding no longer stands. */
 const SILENT_CHECKS = 2;
 /**
@@ -279,6 +281,8 @@ export class BridgeConsoleSide implements Disposable {
   private readonly unanswered = new Map<string, number>();
   /** The strips (stripKey) a read stopped before: read by the next retry, known or not. */
   private readonly putOff = new Set<string>();
+  /** The inserts (insertKey) last read as holding the FX of another one, and in how many reads in a row the same. */
+  private twice: { keys: readonly string[]; reads: number } = { keys: [], reads: 0 };
   /** When the next insert may be asked for (performance.now()): see REST_FROM_MS. */
   private restUntil = 0;
   private insertGeneration = 0;
@@ -513,10 +517,9 @@ export class BridgeConsoleSide implements Disposable {
     }
   }
 
-  /** The followed strips whose inserts are not all known, those a read stopped before, and those the same FX was read in. */
+  /** The followed strips whose inserts are not all known, those a read stopped before, and those the same FX was read in, unless it stays so. */
   private stripsToRetry(): InsertStrip[] {
-    const given = slotsGiven(this.knownInserts);
-    const twice = new Set([...this.knownInserts].flatMap(([key, slot]) => (slot === null || given.has(key) ? [] : [key])));
+    const twice = new Set(this.twice.reads < SAME_TWICE_READS ? this.twice.keys : []);
     return this.followedStrips().filter((strip) => !this.isKnown(strip) || this.putOff.has(stripKey(strip)) || insertKeys(strip).some((key) => twice.has(key)));
   }
 
@@ -627,7 +630,10 @@ export class BridgeConsoleSide implements Disposable {
     const followed = new Set(this.followedStrips().flatMap(insertKeys));
     // An answer from before a push heard meanwhile gives nothing that push took away.
     this.knownInserts = pushed.keptOf(new Map([...read].filter(([key]) => followed.has(key))));
-    this.setInserts(slotsGiven(this.knownInserts));
+    const given = slotsGiven(this.knownInserts);
+    this.setInserts(given);
+    const twice = [...this.knownInserts].flatMap(([key, slot]) => (slot === null || given.has(key) ? [] : [key])).sort();
+    this.twice = { keys: twice, reads: isDeepStrictEqual(twice, this.twice.keys) ? this.twice.reads + 1 : 1 };
     if (!pushed.empty) {
       this.readInsertsSoon();
     }
@@ -837,6 +843,7 @@ export class BridgeConsoleSide implements Disposable {
     this.pushedMeanwhile = null;
     this.checkDue = false;
     this.putOff.clear();
+    this.twice = { keys: [], reads: 0 };
     this.clearCheckSoon();
     this.clearInsertsDue();
     this.clearSceneSettling();
