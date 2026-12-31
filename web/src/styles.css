@@ -6573,6 +6573,16 @@ html {
   display: none;
 }
 
+/* A long path, or an IPv6 address, goes over several lines rather than push the reason past the edge. */
+.blocks-table code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.blocks-table td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+
 /* A narrow window: one list under the other, what each means right under it, not under both. */
 @media (max-width: 640px) {
   .bridge-list-choices {

@@ -179,6 +179,32 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     }
   });
 
+  // UI review: a long path pushed the reason past the edge of an iPad held upright.
+  it("Bridge: a blocked write's reason is on the screen of a tablet or a narrow window beside a long path and an IPv6 address", async () => {
+    const { WingBridgeTab } = await loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js");
+    const longPath = "/$ctl/lib/$actionidx/a/very/long/path/to/break/somewhere";
+    expect(longPath).to.have.length(56);
+    const recentBlocks = [
+      { at: "2026-01-01T20:15:42.000Z", client: "[2001:0db8:85a3:0000:0000:8a2e:0370:7334]:50412", console: "B", path: longPath, reason: "now routed to console A: disconnected so it reconnects there" },
+      { at: "2026-01-01T20:15:43.000Z", client: "192.168.100.120", console: "A", path: "/ch/12/fdr", reason: "global safes: channel 12" },
+    ];
+    const html = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, recentBlocks }]]);
+    for (const width of [481, 640, 820, 980, 1180]) {
+      const p = await show(width, html);
+      const got = await p.evaluate<{ scrolls: number; outside: string[]; short: number }>(`(() => {
+        const table = document.querySelector(".blocks-table"), frame = table.parentElement;
+        const edge = Math.min(frame.getBoundingClientRect().right, innerWidth) + 1;
+        return {
+          scrolls: frame.scrollWidth - frame.clientWidth,
+          outside: [...table.querySelectorAll("td, code")].filter((e) => e.getBoundingClientRect().right > edge).map((e) => e.textContent),
+          short: [...table.querySelectorAll("tbody code")].at(-1).getClientRects().length,
+        };
+      })()`);
+      expect(got, `${width}px`).to.deep.equal({ scrolls: 0, outside: [], short: 1 });
+      await p.close();
+    }
+  });
+
   // UI review: "Mix: its own bus (not its sends out), le…" cut at 360 and 390 px, for the choice that says what a tablet may do.
   // And "the only ones writable (everythi…" for what the list is; the last column of the blocked writes off the screen, the others' rows tall.
   it("Bridge and Config on a phone: what the only strips writable give is read whole in its select, what it means under it", async () => {
