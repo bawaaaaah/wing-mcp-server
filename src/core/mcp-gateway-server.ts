@@ -11,7 +11,7 @@ import type { AuthMiddleware } from "./auth.js";
 import { createAuthMiddleware } from "./auth.js";
 import { CONFIRMED_ASKS } from "./confirmed-asks.js";
 import type { ConfigStore } from "./config-store.js";
-import { jsonBody, refuseQueryDryRun } from "./dry-run.js";
+import { jsonBody, jsonBodyOnly, refuseQueryDryRun } from "./dry-run.js";
 import type { EventBus } from "./event-bus.js";
 import { createHealthRoute, createStatusRoute } from "./health.js";
 import { errorHandler, HttpError } from "./http-errors.js";
@@ -61,6 +61,8 @@ const ConfigPatchBodySchema = z
     confirmedDevices: z.number().int().min(0).optional(),
     // And what they were told it does (its `told`).
     confirmedAsks: CONFIRMED_ASKS,
+    // Nothing saved: the answer's `asks` says what the change would do.
+    dryRun: z.boolean().optional(),
   })
   .strict();
 
@@ -735,7 +737,7 @@ export class McpGatewayServer {
     app.patch(
       "/api/plugins/:id/config",
       requireAuth,
-      jsonBody(),
+      jsonBodyOnly(),
       async (req: Request, res: Response, next: NextFunction) => {
         const id = getPluginIdParam(req);
         const plugin = this.findPlugin(id);
@@ -750,15 +752,22 @@ export class McpGatewayServer {
         const parsed = ConfigPatchBodySchema.safeParse(req.body);
         if (!parsed.success) {
           const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
-          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...], confirm?, confirmedDevices?, confirmedAsks? }: ${issues}`));
+          next(new HttpError(400, `Expected { edits: [{ path: [key, ...], value, expect? }, ...], confirm?, confirmedDevices?, confirmedAsks?, dryRun? }, and nothing was changed: ${issues}`));
           return;
         }
-        const { edits, ...confirmation } = parsed.data;
+        const { edits: sent, dryRun, ...confirmation } = parsed.data;
+        const edits = sent.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) }));
+        if (dryRun && !plugin.dryRunPatch) {
+          next(new HttpError(400, `dryRun: the ${id} plugin takes no dry run, and nothing was changed.`));
+          return;
+        }
         try {
-          await plugin.patchConfig(
-            edits.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) })),
-            confirmation,
-          );
+          if (dryRun && plugin.dryRunPatch) {
+            const asks = await plugin.dryRunPatch(edits);
+            res.status(200).json({ config: plugin.getConfig(), asks });
+            return;
+          }
+          await plugin.patchConfig(edits, confirmation);
           res.status(200).json({ config: plugin.getConfig() });
         } catch (err) {
           answerConfigRefusal(plugin, err, res, next);

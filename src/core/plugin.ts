@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Router } from "express";
-import type { Confirmation } from "#shared/change-asks.js";
+import type { ChangeAsks, Confirmation } from "#shared/change-asks.js";
 import type { PluginToolCatalogue } from "./tool-catalogue.js";
 
 export interface PluginHealth {
@@ -131,6 +131,11 @@ export interface McpPlugin {
    * status), anything else as configRefusal reads it. Absent: the route answers 405.
    */
   patchConfig?(edits: readonly ConfigLeafEdit[], opts?: Confirmation): Promise<void>;
+  /**
+   * The same edits only looked at (`dryRun: true` in that body), nothing saved: what the change would do live, show
+   * mode on or off, or patchConfig's refusals but show mode's question. Absent: the route refuses the dry run (400).
+   */
+  dryRunPatch?(edits: readonly ConfigLeafEdit[]): Promise<ChangeAsks>;
   /**
    * How the config routes (PUT and PATCH /api/plugins/:id/config) answer an error setConfig or
    * patchConfig threw that is neither a ConfigConflictError nor a ConfigPatchError: the plugin's own

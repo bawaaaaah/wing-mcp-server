@@ -752,6 +752,39 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
   });
 
+  // Review: show mode off, the Config tab moved the bridge's port under a tablet without a word: it had nothing to ask from.
+  it("a dry run says what the edits cut off, show mode on or not, all of them together, or what the save refuses; nothing saved", async () => {
+    for (const showMode of [false, true]) {
+      await withPlugin({ showMode, bridgeEnabled: true }, async ({ ctx, plugin, writes }) => {
+        const gate = ctx.bridge.routingGate.bind(ctx.bridge);
+        ctx.bridge.routingGate = () => ({ ...gate(), connected: () => ({ osc: 2, native: 0 }) });
+        const port = await freeUdpPort();
+        const asks = await plugin.dryRunPatch([{ path: ["bridgeOscPort"], value: port }, { path: ["bridgeName"], value: "FOH" }]);
+        expect([asks.showMode, asks.devices]).to.deep.equal([showMode, 2]);
+        expect(asks.reasons[0]).to.match(/^the OSC bridge's port changed /);
+        expect(asks.told).to.not.have.length(0);
+        expect((await plugin.dryRunPatch([{ path: ["warmCacheOnConnect"], value: true }])).devices).to.equal(undefined);
+
+        const refusal = async (edits: Parameters<WingPlugin["dryRunPatch"]>[0]) => {
+          const err = (await rejection(plugin.dryRunPatch(edits))) as ConfigPatchError;
+          expect(err).to.be.instanceOf(ConfigPatchError);
+          return [err.status, (err.details as { errors?: { field: string }[] }).errors?.map(({ field }) => field)];
+        };
+        expect(await refusal([{ path: ["bridgeOscPort"], value: 70000 }])).to.deep.equal([422, ["bridgeOscPort"]]);
+        expect((await rejection(plugin.dryRunPatch([{ path: ["bridgeOscPort"], value: port, expect: 1 }])))).to.be.instanceOf(ConfigConflictError);
+        // Another program's: the save would leave the apps with nothing to come back to.
+        const other = dgram.createSocket("udp4");
+        await new Promise<void>((resolve) => other.bind(0, "0.0.0.0", resolve));
+        try {
+          expect(await refusal([{ path: ["bridgeOscPort"], value: other.address().port }])).to.deep.equal([422, ["bridgeOscPort"]]);
+        } finally {
+          await new Promise<void>((resolve) => other.close(() => resolve()));
+        }
+        expect(writes()).to.equal(0);
+      });
+    }
+  });
+
   // Review: the yes went as a bare `confirm: true`, for whatever the change did by the time it applied.
   it("in show mode, a yes to what was told covers no more: sync turned on meanwhile is asked about", async () => {
     await withPlugin({ showMode: true, host: "127.0.0.1", bridgeEnabled: true, sync: { ...SYNC_ON, enabled: false } }, async ({ ctx, plugin, disk }) => {
@@ -833,5 +866,6 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
     });
     const err = await rejection((stopped as unknown as WingPlugin).patchConfig([{ path: ["bridgeName"], value: "FOH" }]));
     expect((err as ConfigPatchError).status).to.equal(503);
+    expect(((await rejection((stopped as unknown as WingPlugin).dryRunPatch([{ path: ["bridgeName"], value: "FOH" }]))) as ConfigPatchError).status).to.equal(503);
   });
 });

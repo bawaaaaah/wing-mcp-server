@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { getEnvString } from "../../core/env.js";
-import type { Confirmation } from "#shared/change-asks.js";
+import type { ChangeAsks, Confirmation } from "#shared/change-asks.js";
 import { ConfigConflictError, ConfigPatchError, sameSettingValue, type ConfigConflict, type ConfigLeafEdit, type LiveTopic, type McpPlugin, type PluginHealth } from "../../core/plugin.js";
 import { throttleMerge } from "../../core/throttle.js";
 import type { PluginToolCatalogue } from "../../core/tool-catalogue.js";
@@ -43,7 +43,7 @@ import { WingStateCache } from "./wing-state-cache.js";
 import { WingWriteJournal } from "./wing-write-journal.js";
 import { PeerConsoleLink } from "./wing-peer-link.js";
 import { WingSyncEngine } from "./wing-sync.js";
-import { assertConfigChangeAllowed, clearConfigChange, lastActiveRoutingFor, WingConfigPatchConfirmRequiredError, type ShowModeClearance } from "./wing-show-mode.js";
+import { assertConfigChangeAllowed, changeAsks, clearConfigChange, lastActiveRoutingFor, WingConfigPatchConfirmRequiredError, type ShowModeClearance } from "./wing-show-mode.js";
 import { wingLiveTopics } from "./wing-live-topics.js";
 
 /**
@@ -1443,80 +1443,112 @@ export class WingPlugin implements McpPlugin {
    */
   async patchConfig(edits: readonly ConfigLeafEdit[], opts: Confirmation = {}): Promise<void> {
     try {
-      const { sets, refused } = patchTargets(edits);
-      // Called twice (see applyConfig): over the config of the moment, to refuse an invalid change at
-      // once, then in the queue over the config in force at its turn, which is what is saved. Pure:
-      // it reads `current` only and builds fresh objects (targets hold the checked values).
+      const build = this.patchBuild(edits);
       await this.applyConfig((current) => {
-        const base = current ?? defaultWingConfigFromEnv();
-        const fields = configFields(base);
-        const conflicts: ConfigConflict[] = [];
-        for (const { edit, target } of sets) {
-          if (edit.expect === undefined) {
-            continue;
-          }
-          const actual = targetValue(fields, target);
-          // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
-          // null asks for the default: a reset replayed finds it.
-          const asked = target.kind === "leaf" && edit.value === null ? settingDefault(fields, target.key) : edit.value;
-          if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) {
-            continue;
-          }
-          conflicts.push({ path: edit.path, expected: edit.expect, actual });
-        }
-        const presetsBefore = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets) : [];
-        const storedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : undefined;
-        const sizeBefore = jsonBytes(fields);
-        sets.forEach(({ edit, target }) => setTarget(fields, target, edit.value));
-        // The presets saved here, by the rule every route follows (presetNameRefusal): before the
-        // schema's parse, whose "Invalid key in record" would say it otherwise.
-        const savedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : {};
-        const names = Object.keys(savedPresets);
-        const problems = [...refused];
-        for (const { target } of sets) {
-          const refusal = target.kind !== "boxPreset" || target.value === null ? null : presetNameRefusal(target.name, target.value, storedPresets, names);
-          if (refusal !== null && target.kind === "boxPreset") {
-            problems.push({ field: "boxPresets", message: refusal });
-            // As stored for the checks that follow, which would say it otherwise.
-            setTarget(fields, { ...target, value: targetValue({ boxPresets: storedPresets }, target) as WingBoxMap | null }, null);
-          }
-        }
-        const presetsAfter = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets).length : 0;
-        if (presetsAfter > MAX_BOX_PRESETS && presetsAfter > presetsBefore.length) {
-          problems.push({ field: "boxPresets", message: `at most ${MAX_BOX_PRESETS} presets can be saved: delete one first.` });
-        }
-        // The box maps sent (each checked against the input schema already), as the save checks them.
-        const sentPresets = sets.flatMap(({ target }) => (target.kind === "boxPreset" && target.value !== null ? [[target.name, target.value] as const] : []));
-        const sentMap = sets.flatMap(({ target }) => (target.kind === "boxMap" && target.value !== null ? [target.value] : [])).at(-1);
-        problems.push(...boxMapProblems({ boxMap: sentMap ?? {}, boxPresets: Object.fromEntries(sentPresets) }, { ...base, boxMap: sentMap ? base.boxMap : {} }));
-        // A conflict is told once nothing sent is refused whatever is kept: a value no config could take.
-        if (conflicts.length > 0 && problems.length === 0 && !sets.some(({ edit, target }) => refusedForItself(target, edit.value, base))) {
-          throw new ConfigConflictError(conflicts);
-        }
-        // Every refusal at once (parseConfigChange), before show mode's question: a bad host
-        // used to hide a port clash, a value of the wrong type every other one.
-        const checked = withProblems(problems, () => parseConfigChange(current, fields, this.opts.httpListen ?? null));
-        // Nothing refused after all: whatever refusedForItself made of the values, a conflict is never saved over.
-        if (conflicts.length > 0) {
-          throw new ConfigConflictError(conflicts);
-        }
-        const sizeAfter = jsonBytes(fields);
-        if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
-          throw new ConfigPatchError(`The config would grow too large (over ${Math.round(MAX_CONFIG_JSON_BYTES / 1024)} KB): delete a preset or shorten its boxes' names first.`, 413);
-        }
-        // The settings as they will be saved (defaults filled in): what the gates compare.
-        const parsed = configFields(checked);
-        const patch = Object.fromEntries(sets.map(({ target }) => targetField(target)).map((key) => [key, parsed[key]])) as Partial<WingConfig>;
+        const { config, patch, previous } = build(current);
         const clearance = clearConfigChange(
-          { previous: base, patch },
+          { previous, patch },
           { bridgeRouting: () => this.bridge.routingGate() },
           { ...opts, refuse: (reasons, _typed, devices) => new WingConfigPatchConfirmRequiredError(reasons, devices) },
         );
-        return { config: fields, patch, clearance };
+        return { config, patch, clearance };
       });
     } catch (err) {
       throw patchRefusal(err);
     }
+  }
+
+  /**
+   * PATCH's dry run (the Config tab, before it cuts connected apps off): what patchConfig would refuse, show
+   * mode's question aside, and a bridge port another program holds, as the bridge's own dry run; else what the
+   * change does, show mode on or off.
+   */
+  async dryRunPatch(edits: readonly ConfigLeafEdit[]): Promise<ChangeAsks> {
+    try {
+      if (this.stopped) {
+        throw new WingPluginStoppingError("The Wing plugin is stopping: this change was not looked at.");
+      }
+      const { patch, previous, parsed } = this.patchBuild(edits)(this.config);
+      const taken = await this.bridge.probeListeners(bridgeSettingsFromConfig(parsed, this.opts.httpListen ?? null));
+      if (taken) {
+        throw new WingConfigValueError([taken]);
+      }
+      return changeAsks({ previous, patch }, { bridgeRouting: () => this.bridge.routingGate() });
+    } catch (err) {
+      throw patchRefusal(err);
+    }
+  }
+
+  /**
+   * What `edits` make of the config they are laid over (`previous`: that config), every refusal but show mode's thrown.
+   * Called twice for a save (see applyConfig): over the config of the moment, to refuse an invalid change at
+   * once, then in the queue over the config in force at its turn, which is what is saved. Pure:
+   * it reads `current` only and builds fresh objects (targets hold the checked values).
+   */
+  private patchBuild(edits: readonly ConfigLeafEdit[]): (current: WingConfig | null) => { config: Record<string, unknown>; patch: Partial<WingConfig>; previous: WingConfig; parsed: WingConfig } {
+    const { sets, refused } = patchTargets(edits);
+    return (current) => {
+      const base = current ?? defaultWingConfigFromEnv();
+      const fields = configFields(base);
+      const conflicts: ConfigConflict[] = [];
+      for (const { edit, target } of sets) {
+        if (edit.expect === undefined) {
+          continue;
+        }
+        const actual = targetValue(fields, target);
+        // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
+        // null asks for the default: a reset replayed finds it.
+        const asked = target.kind === "leaf" && edit.value === null ? settingDefault(fields, target.key) : edit.value;
+        if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) {
+          continue;
+        }
+        conflicts.push({ path: edit.path, expected: edit.expect, actual });
+      }
+      const presetsBefore = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets) : [];
+      const storedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : undefined;
+      const sizeBefore = jsonBytes(fields);
+      sets.forEach(({ edit, target }) => setTarget(fields, target, edit.value));
+      // The presets saved here, by the rule every route follows (presetNameRefusal): before the
+      // schema's parse, whose "Invalid key in record" would say it otherwise.
+      const savedPresets = isPlainObject(fields.boxPresets) ? fields.boxPresets : {};
+      const names = Object.keys(savedPresets);
+      const problems = [...refused];
+      for (const { target } of sets) {
+        const refusal = target.kind !== "boxPreset" || target.value === null ? null : presetNameRefusal(target.name, target.value, storedPresets, names);
+        if (refusal !== null && target.kind === "boxPreset") {
+          problems.push({ field: "boxPresets", message: refusal });
+          // As stored for the checks that follow, which would say it otherwise.
+          setTarget(fields, { ...target, value: targetValue({ boxPresets: storedPresets }, target) as WingBoxMap | null }, null);
+        }
+      }
+      const presetsAfter = isPlainObject(fields.boxPresets) ? Object.keys(fields.boxPresets).length : 0;
+      if (presetsAfter > MAX_BOX_PRESETS && presetsAfter > presetsBefore.length) {
+        problems.push({ field: "boxPresets", message: `at most ${MAX_BOX_PRESETS} presets can be saved: delete one first.` });
+      }
+      // The box maps sent (each checked against the input schema already), as the save checks them.
+      const sentPresets = sets.flatMap(({ target }) => (target.kind === "boxPreset" && target.value !== null ? [[target.name, target.value] as const] : []));
+      const sentMap = sets.flatMap(({ target }) => (target.kind === "boxMap" && target.value !== null ? [target.value] : [])).at(-1);
+      problems.push(...boxMapProblems({ boxMap: sentMap ?? {}, boxPresets: Object.fromEntries(sentPresets) }, { ...base, boxMap: sentMap ? base.boxMap : {} }));
+      // A conflict is told once nothing sent is refused whatever is kept: a value no config could take.
+      if (conflicts.length > 0 && problems.length === 0 && !sets.some(({ edit, target }) => refusedForItself(target, edit.value, base))) {
+        throw new ConfigConflictError(conflicts);
+      }
+      // Every refusal at once (parseConfigChange), before show mode's question: a bad host
+      // used to hide a port clash, a value of the wrong type every other one.
+      const checked = withProblems(problems, () => parseConfigChange(current, fields, this.opts.httpListen ?? null));
+      // Nothing refused after all: whatever refusedForItself made of the values, a conflict is never saved over.
+      if (conflicts.length > 0) {
+        throw new ConfigConflictError(conflicts);
+      }
+      const sizeAfter = jsonBytes(fields);
+      if (sizeAfter > MAX_CONFIG_JSON_BYTES && sizeAfter > sizeBefore) {
+        throw new ConfigPatchError(`The config would grow too large (over ${Math.round(MAX_CONFIG_JSON_BYTES / 1024)} KB): delete a preset or shorten its boxes' names first.`, 413);
+      }
+      // The settings as they will be saved (defaults filled in): what the gates compare.
+      const parsed = configFields(checked);
+      const patch = Object.fromEntries(sets.map(({ target }) => targetField(target)).map((key) => [key, parsed[key]])) as Partial<WingConfig>;
+      return { config: fields, patch, previous: base, parsed: checked };
+    };
   }
 
   /**

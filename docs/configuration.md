@@ -287,7 +287,10 @@ Seeded from `WING_*` on first boot, editable from the dashboard's Config tab aft
 > again with `"confirm": true` once the operator has agreed (the Config tab asks), and with
 > `"confirmedDevices"`, the refusal's `devices`, when the change cuts connected devices off, and
 > `"confirmedAsks"`, its `told`: a change that does more by then (sync turned on by another client meanwhile,
-> more devices connected) is asked again (see [bridge.md](bridge.md)). A change that would be refused is refused before that
+> more devices connected) is asked again (see [bridge.md](bridge.md)). With `"dryRun": true` nothing is saved: the
+> same refusals but show mode's question, a bridge port another program holds added, else `asks` beside the
+> config, what the change would do live, show mode on or off (the Config tab reads it before it turns the bridge or a part of it off, or moves its
+> ports, and asks while an app that would be cut off is connected). A change that would be refused is refused before that
 > question (devices routed to a console B with no `sync.peerHost`, among others). Other refusals:
 > 400 a body that is not a list of edits or a path this route does not edit (`sync`, a list, an
 > unknown setting), 422 the values refused, every one of them in one answer (`errors`), 503 the plugin is stopping, 500 the

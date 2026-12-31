@@ -225,7 +225,7 @@ describe("PATCH /api/plugins/:id/config", () => {
     expect(leaf.received).to.deep.equal([[{ path: ["boxPresets", "constructor"], value: 1 }]]);
   });
 
-  // Neither route takes a dry run: one asked for in the query was ignored, and the change saved.
+  // A dry run goes in the body, where a route takes one: one asked for in the query was ignored, and the change saved.
   it("refuses a dryRun in the query (400), PATCH or PUT, without asking the plugin", async () => {
     const before = leaf.config;
     for (const [method, body] of [["PATCH", { edits: [{ path: ["greeting"], value: "x" }] }], ["PUT", { greeting: "x" }]] as const) {
@@ -241,7 +241,7 @@ describe("PATCH /api/plugins/:id/config", () => {
     expect(leaf.config).to.equal(before);
   });
 
-  it("refuses a dryRun in the body too, and in the query of any write route of the API", async () => {
+  it("refuses a dryRun in the body too, for a plugin that takes none, and in the query of any write route of the API", async () => {
     const before = leaf.config;
     const send = async (method: string, route: string, body: object) => {
       const res = await fetch(`http://127.0.0.1:${port}/api${route}`, { method, headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -256,6 +256,33 @@ describe("PATCH /api/plugins/:id/config", () => {
     }
     expect(leaf.received).to.deep.equal([]);
     expect(leaf.config).to.equal(before);
+  });
+
+  it("a dry run is handed to the plugin that takes one, nothing patched: its answer beside the config; refused as a patch is; a misspelled one a 400", async () => {
+    const looked: unknown[] = [];
+    const asks = { showMode: false, reasons: ["x will be turned off"], devices: 2, told: [{ ask: "x" }] };
+    (leaf as McpPlugin).dryRunPatch = async (edits) => {
+      looked.push(edits);
+      if (edits[0]?.value === "bad") {
+        throw new ConfigPatchError("greeting: refused", 422);
+      }
+      return asks;
+    };
+    try {
+      const edits = [{ path: ["greeting"], value: "x", expect: "hello" }];
+      const res = await patch("leaf", { edits, dryRun: true });
+      expect([res.status, await res.json()]).to.deep.equal([200, { config: leaf.config, asks }]);
+      expect((await patch("leaf", { edits: [{ path: ["greeting"], value: "bad" }], dryRun: true })).status).to.equal(422);
+      for (const body of [{ edits, dry_run: true }, { edits, dryRun: "true" }]) {
+        expect((await patch("leaf", body)).status, JSON.stringify(body)).to.equal(400);
+      }
+      expect(looked).to.deep.equal([edits, [{ path: ["greeting"], value: "bad" }]]);
+      expect(leaf.received).to.deep.equal([]);
+      expect((await patch("leaf", { edits, dryRun: false })).status).to.equal(200);
+      expect(leaf.received).to.have.length(1);
+    } finally {
+      delete (leaf as McpPlugin).dryRunPatch;
+    }
   });
 
   it("answers the plugin's 413 as it is", async () => {
