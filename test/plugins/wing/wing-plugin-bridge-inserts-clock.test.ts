@@ -73,7 +73,13 @@ class Rig implements AsyncDisposable {
       bridgeProfiles: [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { [options.kind]: options.strips } }],
       ...settings,
     });
-    await rig.clock.during(rig.plugin.start());
+    try {
+      await rig.clock.during(rig.plugin.start());
+    } catch (err) {
+      // Real time again, or the run would never end.
+      rig.clock[Symbol.dispose]();
+      throw err;
+    }
     return rig;
   }
 
@@ -393,4 +399,20 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
       expect(await clock.until(() => !rig.writable(1), 7000)).to.be.at.most(1700);
     });
   }
+
+  it("the console gone while others ask ten things a second: seen within some thirty seconds, and all read again once it is back", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
+    const { clock } = rig;
+    await clock.pass(10_000);
+    const others = setInterval(() => void rig.client.get("/ch/1/fdr").catch(() => undefined), 100);
+    await clock.pass(20_000);
+    expect(rig.writable(1), "a busy server is no outage").to.equal(true);
+    rig.off = true;
+    expect(await clock.until(() => !rig.writable(1), 60_000), "seen").to.be.below(35_000);
+    rig.hold(1, "FX2");
+    rig.off = false;
+    expect(await clock.until(() => rig.writable(2), 60_000), "read again").to.be.below(20_000);
+    clearInterval(others);
+    await clock.pass(2000);
+  });
 });

@@ -348,8 +348,10 @@ describe("PeerConsoleLink", () => {
     it(`${how} is a miss for sync, not console B silent for the bridge, told of each answer besides`, async () => {
       const { link, bridge, sync } = linkOf(10);
       let full = false;
+      let unsent = 0;
       const peer = new FakePeer("b1", null, async () => {
-        if (full) {
+        if (full && unsent < 2) {
+          unsent += 1;
           throw notSent;
         }
         return "WING";
@@ -360,9 +362,14 @@ describe("PeerConsoleLink", () => {
       full = true;
       await waitFor(() => sync.events.filter((e) => e === "heartbeat B false full").length >= 2);
       const { answered } = bridge;
-      full = false;
       await waitFor(() => bridge.answered > answered);
-      expect(bridge.doubts).to.equal(0);
+      expect(bridge.doubts, "two in a row").to.equal(0);
+      // None sent for long: B may be silent behind it.
+      unsent = -10;
+      await waitFor(() => bridge.doubts === 1);
+      expect(unsent, "the third").to.be.within(-7, -6);
+      full = false;
+      await waitFor(() => bridge.doubts === 2);
       await link.disconnect();
     });
   }
