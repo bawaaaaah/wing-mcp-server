@@ -547,6 +547,25 @@ describe("BridgeConsoleSide", () => {
     side.close();
   }).timeout(5000);
 
+  it("an FX inserted while silent strips are asked again is given without waiting for them", async () => {
+    const slots = new Map([[1, 1]]);
+    const side = sideOf("A", listed(4));
+    const client = new SerialClient(insertsHolding(slots), 0, 400);
+    client.silent = (path) => /^\/ch\/[234]\/preins/.test(path);
+    side.attach(client);
+    // Two silent, a rest between them; the retry a second later, on the third of them, then the first again.
+    for (const until = Date.now() + 5000; client.timeouts < 2 && Date.now() < until; await sleep(5)) {
+      // Its first read.
+    }
+    await sleep(1100);
+    slots.set(1, 5);
+    side.insertChanged({ kind: "ch", index: 1, node: "preins", value: "FX5" });
+    await sleep(1000);
+    expect(client.timeouts, "one of the two it would have read").to.equal(3);
+    expect(side.globalPolicy.refusalFor("/fx/5/mix")).to.equal(null);
+    side.close();
+  }).timeout(8000);
+
   it("the same FX in two strips, read after read: given to neither, asked for again twice, then left to the heartbeats", async () => {
     const slots = new Map([[1, 1], [2, 1], [3, 3]]);
     const side = sideOf("A", listed(20));

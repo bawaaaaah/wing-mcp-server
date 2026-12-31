@@ -581,8 +581,8 @@ export class BridgeConsoleSide implements Disposable {
     let queueFull = false;
     let left: readonly InsertStrip[] = [];
     for (const [i, strip] of strips.entries()) {
-      if (why === "retry" && this.checkDue) {
-        // A check comes first: it is what a right gone leaves with.
+      if (why === "retry" && (this.checkDue || !pushed.empty)) {
+        // A check comes first, a right gone leaving with it, and so do the inserts that just changed.
         left = strips.slice(i);
         break;
       }
