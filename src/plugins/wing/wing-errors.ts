@@ -192,9 +192,16 @@ export class WingProtocolError extends WingError {
 /** The client's outbound request queue is full; the request was rejected without being sent. */
 export class WingQueueOverflowError extends WingError {}
 
-/** Whether a request failed with nothing sent, this server's own queue being full or not moving on: it says nothing of the console, and changed nothing there. */
+/** Its caller gave a request up while it still waited in the client's queue: it was not sent, nor will be. */
+export class WingRequestDroppedError extends WingError {
+  constructor() {
+    super("WING OSC request given up before it was sent");
+  }
+}
+
+/** Whether a request failed with nothing sent, this server's own queue being full or not moving on (or its caller waiting no longer): it says nothing of the console, and changed nothing there. */
 export function neverSent(err: unknown): boolean {
-  return err instanceof WingQueueOverflowError || err instanceof WingQueueWaitTimeoutError;
+  return err instanceof WingQueueOverflowError || err instanceof WingQueueWaitTimeoutError || err instanceof WingRequestDroppedError;
 }
 
 /**

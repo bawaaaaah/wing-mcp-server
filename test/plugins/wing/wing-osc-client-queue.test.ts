@@ -7,7 +7,7 @@
 import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
-import { WingQueueOverflowError, WingQueueWaitTimeoutError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
+import { neverSent, WingQueueOverflowError, WingQueueWaitTimeoutError, WingRequestDroppedError, WingTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 
 /** Binds a UDP socket, immediately closes it, and returns the (now-free, nobody-listening) port. */
@@ -119,6 +119,33 @@ describe("WingOscClient queue-wait deadline (nothing ever answers)", () => {
       expect(sent, "those ahead in the order asked for").to.deep.equal(["/ch/1/fdr", "/$syscfg/$cnsmdl", "/ch/1/preins/ins", "/ch/1/postins/ins", "/ch/2/fdr", "/ch/3/fdr"]);
     } finally {
       await small.close();
+    }
+  });
+
+  it("drops a request its caller gives up while it waits, never sent; one sent already is waited for", async () => {
+    const patient = new WingOscClient({ host: "127.0.0.1", port: await getClosedPort(), requestTimeoutMs: 60, maxQueueWaitMs: 5000 });
+    await patient.connect();
+    const sent: string[] = [];
+    const get = (path: string, signal?: AbortSignal) => settle(patient.get(path, { signal, onSent: () => sent.push(path) }));
+    try {
+      const [head, waiting] = [new AbortController(), new AbortController()];
+      const first = get("/ch/1/fdr", head.signal);
+      const givenUp = get("/ch/1/preins/ins", waiting.signal);
+      const last = get("/ch/2/fdr", waiting.signal);
+      const kept = get("/ch/3/fdr", new AbortController().signal);
+      expect(patient.getQueueDepth()).to.equal(4);
+      waiting.abort();
+      head.abort();
+      expect(patient.getQueueDepth(), "queued no longer").to.equal(2);
+      for (const { error } of await Promise.all([givenUp, last, get("/ch/4/fdr", waiting.signal)])) {
+        expect(error).to.be.instanceOf(WingRequestDroppedError);
+        expect(neverSent(error)).to.equal(true);
+      }
+      expect(((await first).error as WingTimeoutError).code, "sent").to.equal("osc_timeout");
+      expect(((await kept).error as WingTimeoutError).code, "sent in its turn").to.equal("osc_timeout");
+      expect(sent).to.deep.equal(["/ch/1/fdr", "/ch/3/fdr"]);
+    } finally {
+      await patient.close();
     }
   });
 });

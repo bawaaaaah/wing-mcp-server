@@ -5,7 +5,7 @@ import type { OscArgument, OscMessage, OscRemoteInfo, UDPPort } from "osc";
 import { discoverWingConsoles, type WingDiscoveryResult } from "./wing-discovery.js";
 import { createDropReporter, createPortDropReporter, isFromConsole, resolveConsoleSources, type ConsoleSources } from "./wing-source-filter.js";
 import { isAudiblePath, isAudibleWrite, type WingJournalEntry, type WingWriteJournal } from "./wing-write-journal.js";
-import { errorMessage, WingError, WingQueueOverflowError, WingQueueWaitTimeoutError, WingOscTimeoutError, WingUnavailableError } from "./wing-errors.js";
+import { errorMessage, WingError, WingQueueOverflowError, WingQueueWaitTimeoutError, WingRequestDroppedError, WingOscTimeoutError, WingUnavailableError } from "./wing-errors.js";
 import {
   assertBulkSetKey,
   assertStringFits,
@@ -133,6 +133,8 @@ interface QueueEntry {
   trackLateReply?: boolean;
   /** See `get`. */
   ahead?: boolean;
+  /** It waits no longer (sent, or dropped): its caller's signal is not listened to any more. */
+  left?: () => void;
 }
 
 /**
@@ -394,6 +396,7 @@ export class WingOscClient extends EventEmitter {
       if (entry.queueTimer) {
         clearTimeout(entry.queueTimer);
       }
+      entry.left?.();
       entry.reject(new WingUnavailableError("WING OSC client closed"));
     }
     this.abandoned.length = 0;
@@ -412,8 +415,10 @@ export class WingOscClient extends EventEmitter {
    * `ahead`: sent next, before those waiting and however many they are (after those sent ahead already, in the
    * order asked for): a heartbeat asks whether the console answers, whatever this server has piled up. For a few
    * requests only, one at a time: the others wait behind them.
+   * `signal`: aborted while it still waits, it leaves the queue (WingRequestDroppedError) and is never sent; once
+   * sent, its answer is waited for all the same.
    */
-  async get(path: string, { onSent, ahead }: { onSent?: () => void; ahead?: boolean } = {}): Promise<WingGetResult | WingBranchResult> {
+  async get(path: string, { onSent, ahead, signal }: { onSent?: () => void; ahead?: boolean; signal?: AbortSignal } = {}): Promise<WingGetResult | WingBranchResult> {
     const { args } = await this.enqueue({
       send: () => {
         onSent?.();
@@ -421,6 +426,7 @@ export class WingOscClient extends EventEmitter {
       },
       matches: (msg) => msg.address === path,
       ahead,
+      signal,
     });
     return this.parseGetReply(path, args);
   }
@@ -676,7 +682,11 @@ export class WingOscClient extends EventEmitter {
     matches: (msg: { address: string; args: OscArgument[] }) => boolean;
     trackLateReply?: boolean;
     ahead?: boolean;
+    signal?: AbortSignal;
   }): Promise<{ address: string; args: OscArgument[] }> {
+    if (opts.signal?.aborted) {
+      return Promise.reject(new WingRequestDroppedError());
+    }
     if (!opts.ahead && this.queue.length >= this.maxQueueLength) {
       return Promise.reject(
         new WingQueueOverflowError(`WING OSC request queue is full (max ${this.maxQueueLength})`),
@@ -708,6 +718,12 @@ export class WingOscClient extends EventEmitter {
         );
       }, this.maxQueueWaitMs);
       entry.queueTimer.unref?.();
+      if (opts.signal) {
+        const { signal } = opts;
+        const drop = (): void => this.dropQueuedEntry(entry, new WingRequestDroppedError());
+        signal.addEventListener("abort", drop, { once: true });
+        entry.left = () => signal.removeEventListener("abort", drop);
+      }
     });
   }
 
@@ -721,6 +737,7 @@ export class WingOscClient extends EventEmitter {
     if (entry.queueTimer) {
       clearTimeout(entry.queueTimer);
     }
+    entry.left?.();
     entry.reject(err);
   }
 
@@ -733,6 +750,7 @@ export class WingOscClient extends EventEmitter {
       clearTimeout(head.queueTimer);
       head.queueTimer = undefined;
     }
+    head.left?.();
     head.timer = setTimeout(() => {
       // Only a timeout can leave a reply in flight: a `send()` failure below never put anything on
       // the wire, and close() tears the socket down entirely.
