@@ -2,7 +2,7 @@
 
 What the console **stores** for a name and what its screen **shows** are two different limits. This page keeps
 them apart and says, for each statement, where it comes from. The display behaviour below has not been tested
-through this server on a real console (see `docs/bench-test.md`): it was reported by an operator who edited layer
+through this server on a real console (step 5.1d of `docs/bench-test.md`): it was reported by an operator who edited layer
 names on the console itself.
 
 | Source | Meaning |

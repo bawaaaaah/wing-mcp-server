@@ -454,6 +454,32 @@ Each is coded to fail safe; the answers decide whether a default can change.
   ______. Until then a bulk-set with a backslash passes only when it splits the same either way
   ([bridge.md](bridge.md), A16).
 
+### 5.1d Names on the layers (docs/wing-protocol/10-displayed-names.md)
+
+To verify: nothing below was seen by this server yet. On console A, bridge off; note the name of the slot
+used, to put it back.
+
+- [ ] **Do (`|`):** on the console, name a slot of a user layer `|BUBBLE SMOKE`, then `BUBBLE |SMOKE`, then
+  `|BUBBLE |SMOKE`. After each, read it back: `wing_dump` of `/$ctl/layer` (or of the branch of that bank and
+  slot), and look for the name.
+- [ ] **Expect (to verify):** the name is stored as typed, `|` included; the word after each `|` alone is
+  highlighted, up to the next space, and no `|` is drawn.
+- [ ] **Write down:** path the name is at ______ (none found ______); read back ______ / ______ / ______;
+  highlighted ______ / ______ / ______.
+- [ ] **Do (width):** name the slot 16 times the same character, for each of `i`, `K`, `M`, `W`, then `n`, and
+  count those drawn whole.
+- [ ] **Expect (to verify):** about 11 or 12 for ordinary text, more with `i`, fewer with `M` and `W`.
+- [ ] **Write down:** drawn: `i` ______ `K` ______ `M` ______ `W` ______ `n` ______; cut or shrunk ______.
+- [ ] **Do (length):** on the console, type as many `i` as the slot takes, then as many `é`; read each back.
+- [ ] **Expect (to verify):** 16 `i` and 8 `é`, if the 16 bytes of a strip's name hold for a layer's.
+- [ ] **Write down:** stored: `i` ______ `é` ______; does a `|` count as one of them ______.
+- [ ] **Do (elsewhere):** set channel 40's name to `|Ab Cd` with `wing_channel_set_name`, then a custom
+  control's label to the same on the console.
+- [ ] **Write down:** channel 40 reads back ______, its scribble strip highlights ______; the label highlights
+  ______.
+- [ ] **If it fails:** a name not found in the node tree can only be judged on the screen: say so. Put the
+  names back.
+
 ### 5.2 OSC app on B
 
 - [ ] **Do:** give the OSC app's device a profile on `console: "B"`. Move a fader in the app, then on B's
@@ -618,6 +644,7 @@ echo d (optional): pushed anyway (yes/no/not tested):
 5.1  OSC app on A ok (yes/no):   5.2 OSC app on B: A moved / app saw A (must be no/no):
 5.1c source port A replies / pushes, B replies / pushes:  WING-Q Origin iOS / Android:
      index forms the console took (/CH, 040, //, $mute):  \' honoured (from 5.1b):
+5.1d layer name path, | stored / highlighted:  drawn i / K / M / W / n:  stored i / é:
 5.3  WING-Q on A / on B ok (yes/no), meters follow own table (yes/no):
 5.4  sockets per WING-Q instance:  left open after leaving:  after reopening:
 5.5  WING Edit on A / on B ok (yes/no):  warnings with model-only profile:
