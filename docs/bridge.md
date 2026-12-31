@@ -84,12 +84,17 @@ a second when the console answers promptly; a slow console (more than 50 ms an a
 own queue aside) is given as long a rest after each, for the server's other requests, two seconds in all. The
 first read of all the listed strips, no FX being writable until it ends, takes no rest: as long as the console
 takes to answer for each insert, one at a time with the server's other requests. The reads a change calls for
-take the strips just pushed first, then those that hold an FX, and stand for a check due before them (they then
-begin with the strips that give an FX). A check that comes due during such a read, while an FX is given, has it
+take the strips just pushed first, then those that hold an FX, and stand for a check due before them. When more than
+two strips were just pushed, they then begin with those that give an FX; one or two are still read first, so that an
+FX just inserted does not wait for that check, which starts later by as much (measured: 0.4 s a strip on a console
+that answers in 90 ms, 1.6 s in 400 ms, 2 s when others ask for nearly all it can answer; each of their two requests
+waits a second at most for the queue). A check that comes due during such a read, while an FX is given, has it
 give way: after a second, the request already sent (a second at most) and the rest under way (a second at most),
 so within three seconds. During a retry it waits for the strip being read and no more; during another check,
 for that one to end, and as long again (5 s at most); during a read while no FX is given, for that read. What a
-read had left is read once the check is done. While some of the listed strips were never read (just added to a
+read had left is read once the check is done; what a check had left of the strips that hold no FX, during the pause
+before the next one: an FX moved in unheard is then found within some fifteen seconds with fifteen FX given, 90 ms an
+answer and others asking for eight things a second, two minutes with ten a second. While some of the listed strips were never read (just added to a
 profile, say), a check asks for no insert known to give nothing, which leaves them the time between two checks:
 with fourteen FX given and a console that answers in 90 ms, twenty-four strips added are all read in some fifteen
 seconds, nine without the checks; in under a minute when others ask for eight things a second, twenty-five seconds
@@ -104,9 +109,9 @@ requests at most, one in three. They wait longer for it: a request the queue acc
 ten seconds, and fails with `WING OSC request waited more than 10000ms in the queue without being sent` (one in ten
 of those accepted, asked for thirty a second at 90 ms), beside those refused at once as without a check, `WING OSC
 request queue is full (max 100)`. Both mean the same: more is asked of the console than it can answer. The other
-strips wait: read again one second, then three, after each answered heartbeat whose check finds the queue still
-full, then later and later (30 s at most), what is known of them standing meanwhile, and an FX just inserted may
-give nothing before the queue empties.
+strips wait for the next check, what is known of them standing meanwhile. Those a change called to read are asked for
+again one second, then three, after each answered heartbeat whose check finds the queue still full: an FX just
+inserted may give nothing before the queue empties.
 
 A check whose requests each wait less than a second never goes ahead. When it still goes on at the next heartbeat
 for that, it asks for no more insert known to give nothing, and that is all: going ahead there, on a console asked
@@ -136,12 +141,21 @@ than 5 s apart count as one), so at the second or the third heartbeat; a check s
 and those left are the first read at the next heartbeat. A strip whose inserts are not known gives no FX, and
 is asked again apart from the heartbeats, two silent ones at a time at most, later and later (30 s at most):
 from a second later again once a strip has just lost its right, or answered again, those that answered before
-having every other turn. A retry that comes due during a check follows it at once. When one comes due while
+having every other turn. A retry that comes due during a check follows it at once. So a strip that answers again, or
+for the first time, gives its FX within half a minute, the check under way more (measured: 2 to 22 s on a console
+that answers in 200 to 400 ms). Two silent strips asked for keep everyone else's requests waiting for up to a second each, then for the
+queue to empty: with four that never answer and others asking for eight things a second of a console that answers in
+90 ms, half of those requests are answered within 0.3 s, and one in twenty takes more than 1.2 s, where all but
+one in twenty take less than 0.4 s with none silent; in the half minute after strips known until then go silent,
+half take more than 0.8 s, one in twenty more than 1.8 s. When a retry comes due while
 inserts just pushed are about to be read again (pushed without end, they leave it no time between two reads),
-two of those strips are asked for at the end of the next read, or before the others when that read gave way to
-a check before their turn. One whose insert the console says changed is read at once, before the others; after
-those that hold an FX when its last read went unanswered, so that one pushed without end and never answering
-keeps none of them from being read. When changes may have gone unheard (the console silent for one heartbeat,
+two of those strips are asked for at the end of the next read or, when that read gave way to a check before their
+turn, right after the strips that hold an FX in the one after, even if another check is due by then (it waits up to
+two seconds for each). A strip that answers again then gives its FX in 2 to 40 s, measured as above. One
+whose insert the console says changed is read first, or after the strips that give an FX as said above, once the
+read under way ends: a check of fourteen FX lasts up to six seconds on a console that answers in 90 ms, twenty in
+400 ms. It comes after those that hold an FX when its last read went unanswered, so that one pushed without end
+and never answering keeps none of them from being read. When changes may have gone unheard (the console silent for one heartbeat,
 then back; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten
 first: no FX is writable, and all of `/io/in` is protected where a channel or aux is safe, until both are read
 again, a fraction of a second when the console answers. After a scene, the inserts are read once more 1.5 s
