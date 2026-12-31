@@ -47,7 +47,8 @@ Two ready-made ways to run it, both published from this repository:
 | **npm** — `@bawaaaaah/wing-mcp-server` on GitHub Packages, ships a `wing-mcp-server` binary | [docs/install-npm.md](docs/install-npm.md) |
 
 On a Mac running a checkout, a menu bar app can start, stop, rebuild and restart the server and
-launch it at login: see [macos/README.md](macos/README.md).
+launch it at login: see [macos/README.md](macos/README.md). On Windows a tray app does the same: see
+[windows/README.md](windows/README.md).
 
 The shortest version of each:
 
