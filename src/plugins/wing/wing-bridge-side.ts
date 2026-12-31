@@ -683,6 +683,11 @@ export class BridgeConsoleSide implements Disposable {
     return insertKeys(strip).some((key) => typeof this.knownInserts.get(key) === "number");
   }
 
+  /** One of its inserts gives an FX: a right is in force. */
+  private givesFx(strip: InsertStrip): boolean {
+    return insertKeys(strip).some((key) => this.inserts.has(key));
+  }
+
   /** The strips, those not known then those read the longest ago first. */
   private byAge(strips: readonly InsertStrip[]): InsertStrip[] {
     const readAt = new Map([...this.knownInserts.keys()].map((key, at) => [key, at]));
@@ -786,7 +791,7 @@ export class BridgeConsoleSide implements Disposable {
       for (const [key, slot] of answer.slots) {
         told.note(key, slot);
       }
-      const known = this.isKnown(strip) || insertKeys(strip).some((key) => this.inserts.has(key));
+      const known = this.isKnown(strip) || this.givesFx(strip);
       const back = answer.outcome === "complete" && this.mute.delete(stripKey(strip));
       if (answer.outcome === "complete") {
         this.unanswered.delete(stripKey(strip));
@@ -928,7 +933,7 @@ export class BridgeConsoleSide implements Disposable {
     const news = new InsertNews([key, slot]);
     this.knownInserts = news.keptOf(this.knownInserts);
     this.setInserts(news.keptOf(this.inserts));
-    if (!insertKeys(push).some((its) => this.inserts.has(its))) {
+    if (!this.givesFx(push)) {
       // The console speaks of that strip: whatever it left unanswered before, it is asked for now, not at a retry's turn.
       // Not while it gives an FX: a push of one insert says nothing of the other's, which only an answer does.
       this.unanswered.delete(name);
@@ -1085,7 +1090,13 @@ export class BridgeConsoleSide implements Disposable {
       void this.resolveSources();
     }
     if (!resumed) {
-      this.unanswered.clear();
+      // Not those of a strip that gives an FX: only its answer says it still does.
+      const giving = new Set(this.followedStrips().filter((strip) => this.givesFx(strip)).map(stripKey));
+      for (const name of this.unanswered.keys()) {
+        if (!giving.has(name)) {
+          this.unanswered.delete(name);
+        }
+      }
       this.insertsRetry.reset();
     }
     void this.resolveInserts();

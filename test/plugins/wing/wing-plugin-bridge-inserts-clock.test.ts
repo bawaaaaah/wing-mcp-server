@@ -417,6 +417,23 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(await clock.until(() => rig.writable(1), 60_000)).to.be.at.most(300);
   });
 
+  it("the native link opened between the heartbeats: a strip that answers no more loses its FX at the second check all the same", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1, 2], slots: { 1: 1, 2: 2 } });
+    const { clock } = rig;
+    await clock.pass(10_000);
+    expect(rig.writable(1), "given").to.equal(true);
+    // Between one heartbeat and the next.
+    const asked = rig.asked(1);
+    await clock.until(() => rig.asked(1) > asked, 10_000);
+    await clock.pass(3000);
+    rig.silent.add(1);
+    const opens = setInterval(() => rig.nativeLinkOpens(), 7000);
+    expect(await clock.until(() => !rig.writable(1), 60_000)).to.be.below(23_000);
+    expect(rig.writable(2)).to.equal(true);
+    clearInterval(opens);
+    await clock.pass(5000);
+  });
+
   it("a tablet joining the native link already open has no silent strip asked for again", async () => {
     const channels = Array.from({ length: 20 }, (_, i) => i + 1);
     const native = new WingNativeMock();
