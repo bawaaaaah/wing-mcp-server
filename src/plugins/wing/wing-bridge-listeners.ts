@@ -100,6 +100,7 @@ function nativeRefused(s: BridgeSettings): ReturnType<ListenerSpec["refused"]> {
     : null;
 }
 
+/** The interface it binds: empty is every one, as 0.0.0.0 is, so retyping one as the other restarts nothing. */
 const boundTo = (s: BridgeSettings): string => s.bindAddress || "0.0.0.0";
 
 /**
@@ -112,7 +113,7 @@ const LISTENERS: Readonly<Record<ListenerKind, ListenerSpec>> = {
     field: "bridgeOscPort",
     what: "OSC bridge",
     logged: "OSC bridge could not listen on port",
-    key: (s) => JSON.stringify([s.enabled && s.osc, s.oscPort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleOscPort)]),
+    key: (s) => JSON.stringify([s.enabled && s.osc, s.oscPort, boundTo(s), consoleAddress(s.consoleHost, s.consoleOscPort)]),
     endpoint: (s) => (s.enabled && s.osc ? { protocol: "udp", port: s.oscPort, host: boundTo(s) } : null),
     refused: () => null,
   },
@@ -120,7 +121,7 @@ const LISTENERS: Readonly<Record<ListenerKind, ListenerSpec>> = {
     field: "bridgeNativePort",
     what: "native bridge",
     logged: "native bridge could not listen on port",
-    key: (s) => JSON.stringify([s.enabled && s.native, s.nativePort, s.bindAddress, consoleAddress(s.consoleHost, s.consoleNativePort), s.nativeRefusal ?? null]),
+    key: (s) => JSON.stringify([s.enabled && s.native, s.nativePort, boundTo(s), consoleAddress(s.consoleHost, s.consoleNativePort), s.nativeRefusal ?? null]),
     endpoint: (s) => (s.enabled && s.native && s.consoleHost ? { protocol: "tcp", port: s.nativePort, host: boundTo(s) } : null),
     refused: nativeRefused,
   },

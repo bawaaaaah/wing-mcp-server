@@ -943,6 +943,11 @@ export function bridgeHttpPortClash(
   return `bridgeNativePort: port ${http.port} is this server's own web and MCP port, so the native bridge cannot listen there: pick another native port (e.g. 3222).`;
 }
 
+/** The interface `bridgeBindAddress` names: every one is empty, 0.0.0.0 being the same (the listeners bind it for an empty one). */
+export function listenInterface(bindAddress: string): string {
+  return bindAddress === "0.0.0.0" ? "" : bindAddress;
+}
+
 /**
  * The bridge's interface set to an IPv6 address with the OSC bridge on: its sockets are IPv4 only, as
  * the console's are, so it could never listen there. Null when fine.

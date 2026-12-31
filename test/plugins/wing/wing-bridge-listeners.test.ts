@@ -123,6 +123,15 @@ describe("BridgeListeners", () => {
     expect(rig.took().filter((l) => l.startsWith("start "))).to.deep.equal(["start native 5002", "start discovery 5002"]);
   });
 
+  it("the interface retyped from empty to 0.0.0.0, or back, is the same: nothing restarts", async () => {
+    await rig.listeners.apply(settings({ bindAddress: "" }));
+    rig.took();
+    for (const bindAddress of ["0.0.0.0", ""]) {
+      await rig.listeners.apply(settings({ bindAddress }));
+      expect(rig.took(), bindAddress).to.deep.equal(["kept osc 10.0.0.1"]);
+    }
+  });
+
   it("every listener a save restarts is stopped before any starts (ports may change hands)", async () => {
     await rig.listeners.apply(settings());
     rig.took();

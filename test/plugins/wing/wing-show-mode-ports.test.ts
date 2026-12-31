@@ -420,6 +420,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     expect(says({ bridgeOscPort: 9000 }, ["osc"])).to.deep.equal([`the OSC bridge's port changed (9100 -> 9000): ${LOST}`]);
     expect(says({ bridgeNativePort: 9001 }, ["osc"])).to.deep.equal(["the native bridge's port changed (9101 -> 9001): its tablets are cut off"]);
     expect(says({ bridgeBindAddress: "10.0.0.5" }, ["osc"])).to.deep.equal(["the bridge's interface changed (all -> 10.0.0.5): connected devices are cut off"]);
+    expect(says({ bridgeBindAddress: "0.0.0.0" }, ["osc", "native"]), "every interface, as empty is").to.deep.equal([]);
     expect(says({ bridgeBindAddress: "10.0.0.5" }, ["osc", "native"])).to.deep.equal([`the bridge's interface changed (all -> 10.0.0.5): ${LOST}`]);
     expect(says({ oscPort: 2224 }, ["osc"])).to.deep.equal(["console A moved (10.0.0.1:2223 -> 10.0.0.1:2224) while the bridge runs with its address (OSC bridge)"]);
   });

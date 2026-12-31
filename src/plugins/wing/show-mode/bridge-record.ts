@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { consoleHost } from "../wing-console-address.js";
-import { BRIDGE_CONSOLES, BridgeProfileSchema, BridgeSafesSchema, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "../wing-config.js";
+import { BRIDGE_CONSOLES, BridgeProfileSchema, BridgeSafesSchema, listenInterface, type BridgeConsole, type BridgeProfile, type BridgeSafes, type WingConfig } from "../wing-config.js";
 import { consoleAAddress, type ConsoleAAddress } from "./console-a.js";
 
 /** The bridge's listeners (ListenerKind, wing-bridge-listeners.ts), whose keys all hold console A's address. */
@@ -120,7 +120,7 @@ const lenient = <T extends z.ZodType>(schema: T) => schema.optional().catch(unde
 const ConsoleAAddressSchema = lenient(z.object({ host: z.string(), oscPort: z.number() }));
 // Not read, it still says that the listener ran: with settings not known.
 const ListenerSettingsSchema = z
-  .object({ port: lenient(z.number()), bindAddress: lenient(z.string()), name: lenient(z.string()), advertiseHost: lenient(z.string()), serialMode: lenient(z.string()) })
+  .object({ port: lenient(z.number()), bindAddress: lenient(z.string().transform(listenInterface)), name: lenient(z.string()), advertiseHost: lenient(z.string()), serialMode: lenient(z.string()) })
   .optional()
   .catch({});
 
@@ -377,8 +377,8 @@ export const BRIDGE_LISTENERS: readonly {
    */
   readonly settings: (config: WingConfig) => ListenerSettings;
 }[] = [
-  { kind: "osc", what: "OSC bridge", on: (config) => config.bridgeOsc, settings: (config) => ({ port: config.bridgeOscPort, bindAddress: config.bridgeBindAddress }) },
-  { kind: "native", what: "native bridge", on: nativeRuns, settings: (config) => ({ port: config.bridgeNativePort, bindAddress: config.bridgeBindAddress }) },
+  { kind: "osc", what: "OSC bridge", on: (config) => config.bridgeOsc, settings: (config) => ({ port: config.bridgeOscPort, bindAddress: listenInterface(config.bridgeBindAddress) }) },
+  { kind: "native", what: "native bridge", on: nativeRuns, settings: (config) => ({ port: config.bridgeNativePort, bindAddress: listenInterface(config.bridgeBindAddress) }) },
   {
     kind: "discovery",
     what: "discovery",

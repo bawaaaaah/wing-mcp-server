@@ -35,7 +35,7 @@ const asks = (previous: WingConfig, patch: Partial<WingConfig>, gate: BridgeRout
 function isCut(each: Device, was: WingConfig, now: WingConfig): boolean {
   const osc = each.listener === "osc";
   const listener = (at: WingConfig): string =>
-    at.bridgeEnabled && at.host !== "" && (osc ? at.bridgeOsc : at.bridgeNative) ? [at.host, osc ? at.oscPort : at.meterTcpPort, osc ? at.bridgeOscPort : at.bridgeNativePort, at.bridgeBindAddress].join(" ") : "off";
+    at.bridgeEnabled && at.host !== "" && (osc ? at.bridgeOsc : at.bridgeNative) ? [at.host, osc ? at.oscPort : at.meterTcpPort, osc ? at.bridgeOscPort : at.bridgeNativePort, at.bridgeBindAddress || "0.0.0.0"].join(" ") : "off";
   const console = (at: WingConfig): string => {
     const id = consoleOf(at, each);
     return id === "A" ? "A" : ["B", at.sync?.peerHost, osc ? at.sync?.peerOscPort : ""].join(" ");
@@ -103,7 +103,7 @@ describe("how many connected devices a change cuts off", () => {
       () => ({ meterTcpPort: pick([2222, 2230]) }),
       () => ({ bridgeOscPort: pick([bridgeConfigDefaults().bridgeOscPort, 2299]) }),
       () => ({ bridgeNativePort: pick([bridgeConfigDefaults().bridgeNativePort, 2298]) }),
-      () => ({ bridgeBindAddress: pick(["", "10.0.0.5"]) }),
+      () => ({ bridgeBindAddress: pick(["", "0.0.0.0", "10.0.0.5"]) }),
       () => ({ bridgeOsc: pick([true, false]) }),
       () => ({ bridgeNative: pick([true, false]) }),
       () => ({ bridgeEnabled: false }),
