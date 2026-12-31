@@ -135,9 +135,10 @@ function slotsGiven(known: ReadonlyMap<string, number | null>): ReadonlyMap<stri
 
 /**
  * What a read of strips is for: all of them once something changed (or nothing is known); those that hold an FX, and a few
- * others, at a heartbeat; or those a read before did not have an answer for.
+ * others, at a heartbeat; the `rest` of those others, when that one lasted until the next heartbeat; or those a read before
+ * did not have an answer for.
  */
-type InsertRead = "all" | "check" | "retry";
+type InsertRead = "all" | "check" | "rest" | "retry";
 
 /** What a strip answered: the inserts it told of. */
 interface InsertAnswer {
@@ -812,15 +813,17 @@ export class BridgeConsoleSide implements Disposable {
    * Reads the inserts of `strips`, a read under way given up. What an answer takes away leaves with it, what
    * they give comes at the end; what those just pushed give, or those heard before, once they are read, and a
    * silent one that answers again, at once. It stops after SILENT_PER_READ strips that did not answer: those left
-   * are read at the next check, or by a retry a second later. A read of them all makes the check due before it,
-   * unless it stops with some that give an FX left: the check is then still due. `givenAt`: how many strips read have what
-   * was read so far given.
+   * by a check are read at the next one, the others by a retry a second later. Those a check left as the next one was
+   * due are read before that one, as long as it waits. A read of them all makes the check due
+   * before it, unless it stops with some that give an FX left: the check is then still due. `givenAt`: how many strips
+   * read have what was read so far given.
    */
   private async readInsertsOf(strips: readonly InsertStrip[], why: InsertRead, givenAt: ReadonlySet<number> = new Set()): Promise<void> {
     this.reading?.giveWay.abort();
     const startedAt = performance.now();
     // A check due before a read of them all is made by it, or pushes in a row would leave none.
     const checks = why === "check" || (why === "all" && this.checkDue);
+    const ofCheck = checks || why === "rest";
     const reading = new InsertReading(checks, checks && this.someUnread());
     const { pushed } = reading;
     this.reading = reading;
@@ -839,7 +842,7 @@ export class BridgeConsoleSide implements Disposable {
     let turned = false;
     const left: InsertStrip[] = [];
     for (const [i, strip] of strips.entries()) {
-      if (why === "retry" && (this.checkDue || reading.again)) {
+      if ((why === "retry" || why === "rest") && (this.checkDue || reading.again)) {
         // A check comes first, a right gone leaving with it, and so do the inserts that just changed.
         left.push(...strips.slice(i));
         break;
@@ -878,9 +881,9 @@ export class BridgeConsoleSide implements Disposable {
         this.everAnswered.add(stripKey(strip));
       } else if (answer.outcome === "silent") {
         this.mute.add(stripKey(strip));
-        this.noteSilent(strip, known, checks, startedAt);
+        this.noteSilent(strip, known, ofCheck, startedAt);
       }
-      const stands = this.stands(strip, known, answer, checks);
+      const stands = this.stands(strip, known, answer, ofCheck);
       turned ||= back || (known && !stands);
       if (stands) {
         // What it did not tell of keeps its value, read again after the others all the same.
@@ -918,13 +921,16 @@ export class BridgeConsoleSide implements Disposable {
       }
     }
     this.reading = null;
-    if (why !== "check") {
-      this.retryRestMs = reading.giveWay.signal.aborted || this.checkDue ? this.restLeftMs : REST_PER_READ_MS;
+    // Those a check did not come to are not retried, but for a right in force: known, they would take the turns of those that are not.
+    const toRetry = why === "check" || why === "rest" ? left.filter((strip) => this.givesFx(strip)) : left;
+    const unasked = toRetry.some((strip) => !this.unanswered.has(stripKey(strip)));
+    if (why === "all" || why === "retry") {
+      this.retryRestMs = unasked && (reading.giveWay.signal.aborted || this.checkDue) ? this.restLeftMs : REST_PER_READ_MS;
     }
     // Two silent ones ended it before the end of them (a check of its own leaves those to the next one).
     const unmade = checks && !queueFull && left.some((strip) => this.givesFx(strip));
     this.checkDue ||= unmade;
-    for (const strip of left) {
+    for (const strip of toRetry) {
       this.putOff.add(stripKey(strip));
     }
     // An answer from before a push heard meanwhile gives nothing that push took away.
@@ -935,11 +941,15 @@ export class BridgeConsoleSide implements Disposable {
     if (reading.again) {
       this.readInsertsSoon();
     }
-    this.scheduleRetry(queueFull ? why !== "retry" : turned || left.some((strip) => !this.unanswered.has(stripKey(strip))));
+    this.scheduleRetry(queueFull ? why !== "retry" : turned || unasked);
     if (this.checkDue) {
       // Right away when another read gave way to it, or it was not made; else after a pause, or a slow console would be read without end.
-      const atOnce = checks ? unmade : why === "retry" || left.length > 0;
+      const atOnce = checks ? unmade : why !== "all" || left.length > 0;
       this.checkSoon = this.timers.timeout(() => this.checkInserts(), atOnce ? 0 : Math.min(performance.now() - startedAt, CHECK_PAUSE_MAX_MS));
+      if (why === "check" && !queueFull && !reading.again && left.length > 0) {
+        // Or, each check lasting as long, an FX moved in unheard would never be seen.
+        await this.readInsertsOf(left, "rest");
+      }
     }
   }
 

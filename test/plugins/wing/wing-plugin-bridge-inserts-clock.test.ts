@@ -819,8 +819,8 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(await clock.until(() => !rig.writable(3), 60_000), "two checks").to.be.below(26_000);
     await clock.pass(60_000);
     rig.silent.delete(3);
-    // The longest wait between two retries, then the check it comes due during.
-    expect(await clock.until(() => rig.writable(3), 180_000)).to.be.below(25_000);
+    // The longest wait between two retries, thirty seconds, then the check it comes due during.
+    expect(await clock.until(() => rig.writable(3), 180_000)).to.be.below(38_000);
     await clock.pass(2000);
   });
 
@@ -930,6 +930,66 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.during(Promise.all(waiting));
     expect(await clock.until(() => rig.writable(2), 20_000), "the retry's").to.be.below(3000);
   });
+
+  /** One of `listed` strips that gave an FX, `holding` others giving one, is silent until its right is gone and half a minute more. */
+  const lostThenBack = async (latencyMs: number, holding: number, listed: number): Promise<Rig> => {
+    const channels = Array.from({ length: listed }, (_, i) => i + 1);
+    const rig = await Rig.start({ kind: "ch", strips: channels, slots: { ...Object.fromEntries(channels.slice(0, holding).map((n) => [n, n])), [listed]: 16 }, latencyMs });
+    await rig.clock.pass(90_000);
+    expect(rig.writable(16), "given").to.equal(true);
+    rig.silent.add(listed);
+    expect(await rig.clock.until(() => !rig.writable(16), 120_000), "two checks").to.be.below(30_000);
+    await rig.clock.pass(30_000);
+    rig.silent.delete(listed);
+    return rig;
+  };
+
+  for (const [latencyMs, holding, listed] of [
+    [400, 6, 17],
+    [400, 8, 24],
+    [300, 15, 30],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer, its checks of ${holding + 1} FX of ${listed} strips cut each time: a strip that answers again gives its FX within half a minute`, async () => {
+      await using rig = await lostThenBack(latencyMs, holding, listed);
+      expect(await rig.clock.until(() => rig.writable(16), 600_000)).to.be.below(32_000);
+      await rig.clock.pass(2000);
+    });
+  }
+
+  for (const silentStrips of [0, 4]) {
+    it(`a console 90 ms to answer, asked for eight things a second by others, its checks of fifteen FX lasting past the next heartbeat, ${silentStrips} strips silent: an FX moved in unheard is found all the same`, async () => {
+      const channels = Array.from({ length: 24 }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, 15).map((n) => [n, n])), latencyMs: 90, silent: channels.slice(15, 15 + silentStrips) });
+      const { clock } = rig;
+      await clock.pass(90_000);
+      const others = setInterval(() => void rig.client.get("/ch/1/fdr"), 125);
+      await clock.pass(60_000);
+      for (const strip of [24, 21]) {
+        rig.hold(strip, "FX16");
+        // Two checks, and what each leaves of the strips that hold none.
+        expect(await clock.until(() => rig.writable(16), 300_000), `${strip}`).to.be.below(30_000);
+        rig.hold(strip, "NONE");
+        expect(await clock.until(() => !rig.writable(16), 60_000)).to.be.below(30_000);
+      }
+      clearInterval(others);
+      await clock.pass(5000);
+    });
+  }
+
+  for (const holding of [8, 16]) {
+    it(`a console 90 ms to answer, asked for eight things a second by others, ${holding} FX given and four strips that never answer: those are asked for every half minute, the others hardly kept waiting`, async () => {
+      const channels = Array.from({ length: holding + 8 }, (_, i) => i + 1);
+      const silent = channels.slice(holding, holding + 4);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, holding).map((n) => [n, n])), latencyMs: 90, silent });
+      await rig.clock.pass(80_000);
+      const asked = rig.reads.length;
+      const waits = await othersWait(rig, 180_000, 125);
+      expect(rig.reads.slice(asked).filter((path) => silent.some((strip) => path.startsWith(`/ch/${strip}/`))).length, "two at a time, six times in three minutes").to.be.at.most(12);
+      expect(waits[Math.floor(waits.length / 2)], "half of them").to.be.below(330);
+      expect(waits[Math.floor(waits.length * 0.95)], "behind two that time out").to.be.below(1200);
+      expect(waits.at(-1), "their rests, none taken from them by the retries before").to.be.below(1800);
+    });
+  }
 
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
