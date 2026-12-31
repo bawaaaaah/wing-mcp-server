@@ -76,19 +76,22 @@ it answers, then each time any strip's insert changes there. The right leaves wi
 another strip as soon as the console says where it went; what a change gives waits for the inserts to be read
 again. A push may be lost, or the console forget the server's subscription, with nothing to show it: at every
 heartbeat the console answers (one every 7 s), each listed strip that holds an FX is read again (a few of the
-others too, in turn, for an FX moved in unheard, once each listed strip was asked for). So **a moved FX loses its right at the latest at the next
-heartbeat whose check completes**, its device keeping its right meanwhile when nothing moved. The check asks for
+others too, in turn, for an FX moved in unheard, once each listed strip was asked for). So **an FX moved unheard loses its right at the
+next heartbeat whose check completes, as long as the strip it was in answers; if that strip answers no more, at the
+second check in a row it leaves unanswered**, up to the third heartbeat; its device keeps its right meanwhile when
+nothing moved. The check asks for
 one insert at a time: a fraction of a second when the console answers promptly; a slow console (more than 50 ms
 an answer, the wait in the server's own queue aside) is given as long a rest after each, for the server's other
 requests, two seconds in all, and may take a few heartbeats. The first read of all the listed strips, no FX being
 writable until it ends, takes no rest: as long as the console takes to answer for each insert, one at a time with
 the server's other requests. A
-check due while the inserts are being read waits for that read to end, and as long again (5 s at most); while the
+check due while the inserts are being read waits for that read to end, and as long again (5 s at most) when it read
+them all; the reads a change calls for take the strips that hold an FX first, and stand for a check due before them; while the
 server's own request queue is full, it is put off and tried again from one second later, later and later (30 s at
 most), what is known standing meanwhile: the heartbeats themselves go ahead of the queue, so a busy server is not
 taken for a silent console. A strip that does not
-answer keeps its right at the first check, and loses it at the second in a row, a heartbeat later (checks closer
-than that count as one); a check stops after two such strips, and those left are the first read at the next
+answer keeps its right at the first check, and loses it at the second in a row that counts (two less than 5 s
+apart count as one), so at the second or the third heartbeat; a check stops after two such strips, and those left are the first read at the next
 heartbeat. A strip whose inserts are not known gives no FX, and is asked again apart from the heartbeats, two
 silent ones at a time at most, later and later (30 s at most): from a second later again once a strip has just
 lost its right, or answered again, those that answered before having every other turn. One whose insert the
