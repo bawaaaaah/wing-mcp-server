@@ -9,10 +9,10 @@ import {
   MAX_PENDING_PER_SESSION,
   MAX_SESSIONS_PER_ADDRESS,
   MAX_UNROUTED_SESSIONS,
-  originAllowed,
   WingNativeProxy,
   type NativeSafety,
 } from "../../../src/plugins/wing/wing-bridge-native.js";
+import { originAllowed } from "../../../src/plugins/wing/wing-bridge-origins.js";
 import { encodeFloat, encodeNodeId, TOKEN_DATA_REQUEST } from "../../../src/plugins/wing/wing-native-codec.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
@@ -280,8 +280,10 @@ describe("WingNativeProxy limits (untrusted tablets)", () => {
       expect((await webPage("https://console.example")).status).to.equal(403);
       allowed.push("https://console.example");
       const { ws, status } = await webPage("https://console.example");
-      ws.terminate();
       expect(status).to.equal(101);
+      await waitFor(() => proxy.connectedOrigins().includes("https://console.example"), 3000, "its origin known, for show mode's gate");
+      ws.terminate();
+      await waitFor(() => !proxy.connectedOrigins().includes("https://console.example"), 3000, "gone with it");
     });
   });
 

@@ -1,7 +1,8 @@
 // Show mode's config gates: what a saved config change would newly do live between the consoles,
-// for every path that saves one. Three gates, in one registry (CONFIG_GATES): sync (one console starts
-// following the other), the bridge's routing (devices move to another console, or are cut off) and
-// what bridged apps may change (more of the console becomes read-only for them).
+// for every path that saves one. Four gates, in one registry (CONFIG_GATES): sync (one console starts
+// following the other), the bridge's routing (devices move to another console, or are cut off),
+// what bridged apps may change (more of the console becomes read-only for them) and the web origins
+// the native bridge lets in (fewer).
 //
 // - The confirmable paths (the sync and bridge tools and their dashboard routes) evaluate every gate
 //   with clearConfigChange() on the patch they save over the config in force: refused with their own
@@ -19,7 +20,7 @@
 //   the first gate that finds something refuses with its WingShowModeGateError (403 on the PUT, no reasons).
 //
 // What each gate finds, and its refusal, is in show-mode/: sync-gate.ts, bridge-routing-gate.ts,
-// bridge-rights-gate.ts, and bridge-record.ts for what the bridge last ran with. Here: the registry, and
+// bridge-rights-gate.ts, bridge-origins-gate.ts, and bridge-record.ts for what the bridge last ran with. Here: the registry, and
 // the clearance. What other modules use of show-mode/ is exported from here.
 //
 // Values are imported (here and in show-mode/) only from modules below the plugin (wing-errors,
@@ -48,6 +49,7 @@ import {
   routingViewOfConfig,
   unreadableRecord,
 } from "./show-mode/bridge-record.js";
+import { bridgeOriginsChangesNeedingConfirm, WingBridgeOriginsShowModeGateError } from "./show-mode/bridge-origins-gate.js";
 import { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
 import { bridgeRoutingChangesNeedingConfirm, turnedOffUnderDevices, WingBridgeShowModeGateError, type BridgeRoutingGateOptions } from "./show-mode/bridge-routing-gate.js";
 import { consoleAAddress } from "./show-mode/console-a.js";
@@ -55,6 +57,7 @@ import { beyondTold, confirmedDevicesNote, counted, saysNoMore, textsOf, toldOf,
 import { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mode/sync-gate.js";
 
 export { lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, type BridgeRoutingView } from "./show-mode/bridge-record.js";
+export { bridgeOriginsChangesNeedingConfirm, WingBridgeOriginsShowModeGateError } from "./show-mode/bridge-origins-gate.js";
 export { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
 export { bridgeRoutingChangesNeedingConfirm, WingBridgeShowModeGateError, type BridgeRoutingGateOptions, type ConnectedDevices } from "./show-mode/bridge-routing-gate.js";
 export { bridgeChangeEffect, confirmedDevicesNote, onlyListenerSettings, type GateReason } from "./show-mode/gate-reason.js";
@@ -63,7 +66,7 @@ export { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mod
 // ---------------------------------------------------------------------------------------------
 // The registry.
 
-export type ConfigGateId = "sync" | "bridge-routing" | "bridge-rights";
+export type ConfigGateId = "sync" | "bridge-routing" | "bridge-rights" | "bridge-origins";
 
 /** A config change as the gates see it: the config in force (null before the first one) and the one to save. */
 export interface ConfigChange {
@@ -152,8 +155,21 @@ const BRIDGE_RIGHTS_GATE: ConfigGate<"bridge-rights"> = Object.freeze({
   refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingBridgeRightsShowModeGateError(reasons),
 });
 
+const originsReasons = ({ previous, next }: ConfigChange, sources: ConfigGateSources): GateReason[] =>
+  bridgeOriginsChangesNeedingConfirm(previous, next, () => sources.bridgeRouting().origins?.() ?? []);
+
+const BRIDGE_ORIGINS_GATE: ConfigGate<"bridge-origins"> = Object.freeze({
+  id: "bridge-origins",
+  // The list says nothing while no native app is served.
+  inputs: (config: WingConfig): unknown => (config.bridgeEnabled && config.bridgeNative ? { origins: config.bridgeAllowedOrigins } : null),
+  reasons: originsReasons,
+  // An app connected since, from an origin the change takes away.
+  liveReasons: originsReasons,
+  refusal: (reasons: readonly GateReason[]): WingShowModeGateError => new WingBridgeOriginsShowModeGateError(reasons),
+});
+
 /** Every gate by its id: an id without its gate does not compile. */
-const GATES = { sync: SYNC_GATE, "bridge-routing": BRIDGE_ROUTING_GATE, "bridge-rights": BRIDGE_RIGHTS_GATE } as const satisfies { [K in ConfigGateId]: ConfigGate<K> };
+const GATES = { sync: SYNC_GATE, "bridge-routing": BRIDGE_ROUTING_GATE, "bridge-rights": BRIDGE_RIGHTS_GATE, "bridge-origins": BRIDGE_ORIGINS_GATE } as const satisfies { [K in ConfigGateId]: ConfigGate<K> };
 
 /**
  * Every gate, in order: sync's reasons come first in a combined refusal (a sync change that also

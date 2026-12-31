@@ -86,8 +86,8 @@ function thrownBy(fn: () => unknown): unknown {
 }
 
 describe("show mode gate registry", () => {
-  it("holds the sync gate, then the bridge routing gate, then the bridge rights gate, frozen", () => {
-    expect(CONFIG_GATES.map((gate) => gate.id)).to.deep.equal(["sync", "bridge-routing", "bridge-rights"]);
+  it("holds the sync gate, then the bridge routing gate, then the bridge rights gate, then the web origins gate, frozen", () => {
+    expect(CONFIG_GATES.map((gate) => gate.id)).to.deep.equal(["sync", "bridge-routing", "bridge-rights", "bridge-origins"]);
     expect(Object.isFrozen(CONFIG_GATES)).to.equal(true);
     for (const gate of CONFIG_GATES) {
       expect(Object.isFrozen(gate), gate.id).to.equal(true);
@@ -119,6 +119,10 @@ describe("show mode gate registry", () => {
       ["bridge-rights", { bridgeProfiles: [{ ...MON_B, mode: "allow" }] }],
       ["bridge-rights", { bridgeProfiles: [{ ...MON_B, safes: { ...base.bridgeSafes, ch: [1] } }] }],
     ];
+    // Said nothing of while no native app is served.
+    expect(CONFIG_GATES.at(-1)!.inputs({ ...base, bridgeAllowedOrigins: ["https://desk"] })).to.deep.equal(CONFIG_GATES.at(-1)!.inputs(base));
+    const native = { ...base, bridgeNative: true };
+    expect(CONFIG_GATES.at(-1)!.inputs({ ...native, bridgeAllowedOrigins: ["https://desk"] })).to.not.deep.equal(CONFIG_GATES.at(-1)!.inputs(native));
     for (const [id, change] of read) {
       const gate = CONFIG_GATES.find((g) => g.id === id)!;
       expect(gate.inputs({ ...base, ...change }), `${id} ${JSON.stringify(change)}`).to.not.deep.equal(gate.inputs(base));

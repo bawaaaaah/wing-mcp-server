@@ -338,6 +338,8 @@ export interface BridgeRoutingGateOptions {
   connected?: () => ConnectedDevices;
   /** Who they are, one entry a connection, as far as is known (a MAC not looked up yet: null). Absent: nobody. */
   identities?: () => readonly ConnectedIdentity[];
+  /** The Origin of each device connected from one (a web page, an app's WebView). */
+  readonly origins?: () => readonly string[];
   /** The listeners that are on and could not listen: nobody is connected to them. Absent: none. */
   notListening?: () => readonly BridgeListener[];
 }

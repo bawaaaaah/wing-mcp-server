@@ -41,6 +41,8 @@ export type GateReason = {
   | { readonly kind: "console-b"; readonly devices: number | undefined }
   /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
   | { readonly kind: "rights" }
+  /** Web origins the native bridge lets in no more (bridgeOriginsChangesNeedingConfirm). */
+  | { readonly kind: "origins" }
   /** The connected devices that go to the other console, how many to each. */
   | { readonly kind: "moving"; readonly to: MovingDevices }
 );
@@ -111,13 +113,14 @@ export function onlyListenerSettings(reasons: readonly GateReason[]): boolean {
 export function bridgeChangeEffect(reasons: readonly GateReason[]): string {
   const has = (...kinds: GateReason["kind"][]): boolean => reasons.some((reason) => kinds.includes(reason.kind));
   // Listeners restart when devices move, too: the move is what is said.
-  const moves = reasons.some(({ kind }) => kind !== "listener" && kind !== "part-off" && kind !== "rights");
+  const moves = reasons.some(({ kind }) => kind !== "listener" && kind !== "part-off" && kind !== "rights" && kind !== "origins");
   const effects = [
     ...(moves ? ["moves devices to another console"] : has("listener") ? ["restarts what devices are connected to, or changes how they find it"] : []),
     ...(has("part-off")
       ? [reasons.some((reason) => reason.kind === "part-off" && reason.part === "bridge") ? "turns the bridge off under connected devices" : "turns off a part of the bridge connected devices use"]
       : []),
     ...(has("rights") ? ["makes more of the console read-only for bridged apps"] : []),
+    ...(has("origins") ? ["stops letting in web pages the native bridge lets in"] : []),
   ];
   return effects.join(" and ");
 }

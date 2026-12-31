@@ -25,7 +25,7 @@
 //   native apps, discovery) turned off, with devices connected to it or not · K19 what bridged apps may change
 //   restricted (safes mode, scope, the scene lock) or opened, live or while the bridge was off.
 //   K20 a device profile's rights restricted or opened · K21 where devices go changed while no listener of
-//   the bridge runs, then one turned back on.
+//   the bridge runs, then one turned back on · K22 the web origins the native bridge lets in.
 //   Turning sync OFF is never gated, nor the whole bridge with nobody connected to it.
 //
 // Everything runs on a real WingPlugin (loopback mock console + meter simulator), its MCP tools
@@ -88,6 +88,7 @@ import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import {
   confirmedDevicesNote,
+  WingBridgeOriginsShowModeGateError,
   WingBridgeRightsShowModeGateError,
   WingBridgeShowModeGateError,
   WingConfigChangedMeanwhileError,
@@ -104,7 +105,7 @@ import { WingMockServer } from "./wing-mock-server.js";
 // The messages, byte for byte. Literal text on purpose: a refactor that rewords one fails here.
 // ---------------------------------------------------------------------------------------------
 
-type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M3b" | "M3c" | "M3d" | "M3e" | "M3f" | "M4a" | "M4b" | "M4c" | "M4d" | "M4e" | "M4f" | "M4g" | "M4h" | "M4i" | "M4j" | "M4k" | "M5" | "M6" | "M7" | "M8";
+type MessageId = "M1" | "M1b" | "M2a" | "M2b" | "M3" | "M3b" | "M3c" | "M3d" | "M3e" | "M3f" | "M4a" | "M4b" | "M4c" | "M4d" | "M4e" | "M4f" | "M4g" | "M4h" | "M4i" | "M4j" | "M4k" | "M4l" | "M5" | "M6" | "M7" | "M8";
 
 /** `shown` is the reasons as the errors list them: "a; b" (the matrix rows stay under six reasons). */
 const MESSAGE: Record<MessageId, (shown: string) => string> = {
@@ -146,6 +147,8 @@ const MESSAGE: Record<MessageId, (shown: string) => string> = {
     `Show mode is on and this config change makes more of the console read-only for bridged apps (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
   M3f: (shown) =>
     `Show mode is on and this bridge change turns the bridge off under connected devices (${shown}). Confirm with the operator, then send it again with confirm: true.`,
+  M4l: (shown) =>
+    `Show mode is on and this config change stops letting in web pages the native bridge lets in (${shown}). Turn show mode off to change bridgeAllowedOrigins, then turn it back on.`,
   M4j: (shown) =>
     `Show mode is on and this config change turns the bridge off under connected devices (${shown}). Change it through the Bridge tab or the wing_bridge_* tools with confirm: true, not the plugin config.`,
   // The OSC bridge's own switch is on the Config tab.
@@ -181,6 +184,7 @@ const MESSAGE_CLASS: Partial<Record<MessageId, abstract new (...args: never[]) =
   M4j: WingBridgeShowModeGateError,
   M4k: WingBridgeShowModeGateError,
   M4i: WingBridgeRightsShowModeGateError,
+  M4l: WingBridgeOriginsShowModeGateError,
   M8: WingConfigChangedMeanwhileError,
 };
 
@@ -549,6 +553,7 @@ const EMPTIED = "no strip will be marked any more, and only marked strips are wr
 const KEYS_ONLY_BUS3 = { ...KEYS_A, mode: "allow", allow: { bus: [3] } };
 const KEYS_ALL_SAFE = { ...KEYS_A, safes: { ch: Array.from({ length: 40 }, (_, i) => i + 1) } };
 const EVERYONE_BUS3 = { id: "all", name: "Everyone", match: {}, mode: "allow", allow: { bus: [3] }, console: "A" };
+const ORIGINS_EMPTIED = "no web page's address will be allowed on the native bridge any more (https://ipad.local): an app that opens from there will be refused when it reconnects";
 const KEYS_ONLY = 'profile "Keys" will let its devices change less: they will only be able to change the strips it lists';
 const KEYS_LESS = 'profile "Keys" will let its devices change less: more of the console will become read-only for them';
 const EVERYONE_ONLY = 'profile "Everyone" will apply to every device no other profile recognises: they will only be able to change the strips it lists';
@@ -1122,6 +1127,16 @@ const CASES: Case[] = [
       // Said once: both are among everything else.
       on(refused("M4i", ONLY_ONES)),
       at("off->on", "absent", refused("M4i", ONLY_ONES)),
+    ],
+  },
+  {
+    id: "P12.K22", path: "P12 PUT /config", change: "K22 the web origins the native bridge lets in emptied, or left out of the config sent",
+    given: { ...BRIDGE_ON, bridgeNative: true, bridgeAllowedOrigins: ["https://ipad.local"] }, send: generic((c) => Object.fromEntries(Object.entries(c).filter(([key]) => key !== "bridgeAllowedOrigins"))),
+    columns: [
+      off(saved(["bridgeAllowedOrigins", []])),
+      on(refused("M4l", ORIGINS_EMPTIED)),
+      at("off->on", "absent", refused("M4l", ORIGINS_EMPTIED)),
+      at("on->off", "absent", refused("M4l", ORIGINS_EMPTIED)),
     ],
   },
   {

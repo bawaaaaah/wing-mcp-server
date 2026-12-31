@@ -252,7 +252,8 @@ served. An app that sends another web origin, or `null`, can be let in by listin
 `bridgeAllowedOrigins` (plugin config, e.g. `["https://ipad.local"]` or `["null"]`; read on every
 connection). Entries are origins only, `scheme://host[:port]`: a path, query or wildcard is refused
 when the config is saved; case, a trailing slash and the default port (80, 443) do not count. A
-refused page shows in the Bridge tab's refusals.
+refused page shows in the Bridge tab's refusals. In show mode, emptying the list, or taking away the
+origin of a connected app, is refused.
 
 **What the client caps guarantee.** The native port holds 64 tablets (32 per table, 16 per address).
 When a cap is reached:
@@ -558,9 +559,12 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   it is turning the bridge back on that asks: what apps could change when it last ran is kept in
   `bridgeLastActiveRouting.lastRights` (a record saved by an older server lacks part of it: the global
   safes it does not hold are not compared, but a profile without criteria that restricts every device is asked
-  about once, the first time the bridge is turned on). Not asked: `bridgeAllowedOrigins` emptied or
-  shortened, though a web page it no longer lists is refused when it reconnects (the server does not
-  keep which page a connected app came from).
+  about once, the first time the bridge is turned on). `bridgeAllowedOrigins` asks as well while
+  native apps are served before and after: emptied, whoever is connected; shortened, or an origin replaced, when a
+  connected app came from one no longer listed (it stays connected, and is refused when it reconnects). Only the
+  whole plugin config sets it, which has no `confirm`: refused with "turn show mode off to change
+  bridgeAllowedOrigins" (so is a config sent without it, which empties it). Not asked: the list changed while the native bridge is
+  off, nor turning it on then.
   The same
   check runs from every path: `wing_bridge_*` tools, the Bridge routes, `wing_sync_configure` and the
   Sync routes, and the plugin config. Moving table A (`host`) is only possible from the plugin config:
