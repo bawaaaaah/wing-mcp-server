@@ -342,11 +342,17 @@ function normalisedSetting(key: string, value: unknown): { value: unknown; refus
   return parsed?.success ? { value: parsed.data, refused: false } : { value, refused: parsed !== undefined };
 }
 
-/** A bridge interface with a space inside it: neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save. */
+/**
+ * A bridge interface with a space inside it, or a character nobody sees (a zero-width space, pasted from a page):
+ * neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save.
+ */
 function bindAddressSpaceProblem(address: string, stored: string | undefined): string | null {
-  return /\s/.test(address) && address !== stored
-    ? `"${address}" has a space inside it: enter this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.`
-    : null;
+  const [hidden] = /[\s\p{Cc}\p{Cf}]/u.exec(address) ?? [];
+  if (hidden === undefined || address === stored) {
+    return null;
+  }
+  const what = /\s/.test(hidden) ? "a space inside it" : `an invisible character in it (U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")})`;
+  return `"${address}" has ${what}: enter this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.`;
 }
 
 /**
@@ -1540,10 +1546,12 @@ export class WingPlugin implements McpPlugin {
           continue;
         }
         const actual = targetValue(fields, target);
+        // As it is stored, the spaces typed around it no part of it: what was expected, as what is asked for.
+        const asStored = (value: unknown): unknown => (target.kind !== "leaf" || value === null ? value : normalisedSetting(target.key, value).value);
         // Already as asked (a save replayed after a lost answer): nothing of anyone's is overwritten.
         // null asks for the default: a reset replayed finds it.
-        const asked = target.kind !== "leaf" ? edit.value : edit.value === null ? settingDefault(fields, target.key) : normalisedSetting(target.key, edit.value).value;
-        if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asked)) {
+        const asked = target.kind === "leaf" && edit.value === null ? settingDefault(fields, target.key) : asStored(edit.value);
+        if (sameTargetValue(target, actual, edit.expect) || sameTargetValue(target, actual, asStored(edit.expect)) || sameTargetValue(target, actual, asked)) {
           continue;
         }
         conflicts.push({ path: edit.path, expected: edit.expect, actual });

@@ -110,6 +110,9 @@ describe("Config refusals", () => {
         expect((err as Error).message).to.match(/has a space inside it/);
         expect(() => validateConfigChange(as(typed), { ...as(typed), showMode: true }, null), "stored").to.not.throw();
       }
+      const hidden = thrown(() => validateConfigChange(stored(), as("10.0.\u200b0.5"), null));
+      expect(refusedFields(hidden), "a zero-width space").to.deep.equal(["bridgeBindAddress"]);
+      expect((hidden as Error).message).to.include("has an invisible character in it (U+200B)");
       for (const typed of ["", " 10.0.0.5 ", "0.0.0.0", "localhost", "tablets.lan"]) {
         expect(() => validateConfigChange(stored(), as(typed), null), typed).to.not.throw();
       }

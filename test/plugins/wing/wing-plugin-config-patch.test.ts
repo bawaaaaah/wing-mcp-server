@@ -689,6 +689,8 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
         [{ path: ["host"], value: "bad host!" }, "host"],
         [{ path: ["bridgeBindAddress"], value: "10.0. 0.5" }, "bridgeBindAddress"],
         [{ path: ["bridgeBindAddress"], value: "10.0. 0.5", expect: "10.0.0.7" }, "bridgeBindAddress"],
+        [{ path: ["bridgeBindAddress"], value: "10.0.\u200b0.5" }, "bridgeBindAddress"],
+        [{ path: ["bridgeBindAddress"], value: "10.0.0.5\u2060" }, "bridgeBindAddress"],
         [{ path: ["boxMap"], value: twice }, "boxMap"],
         [{ path: ["boxPresets", "constructor"], value: twice }, "boxPresets"],
       ] satisfies [object, string][]) {
@@ -707,6 +709,19 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       }
       expect(await rejection(plugin.patchConfig([stale, { path: ["bridgeEnabled"], value: true }, { path: ["meterUdpPort"], value: (plugin.getConfig() as WingConfig).bridgeOscPort }]))).to.be.instanceOf(ConfigConflictError);
       expect(writes()).to.equal(0);
+    });
+  });
+
+  it("what was expected is compared as it is stored, the spaces typed around it no part of it", async () => {
+    await withPlugin({ bridgeBindAddress: "127.0.0.1", host: "10.0.0.1" }, async ({ plugin }) => {
+      await plugin.patchConfig([
+        { path: ["bridgeBindAddress"], value: "127.0.0.2", expect: " 127.0.0.1 " },
+        { path: ["host"], value: "10.0.0.2", expect: "[10.0.0.1]" },
+      ]);
+      expect(plugin.getConfig()).to.include({ bridgeBindAddress: "127.0.0.2", host: "10.0.0.2" });
+      const err = (await rejection(plugin.patchConfig([{ path: ["bridgeBindAddress"], value: "127.0.0.3", expect: " 127.0.0.1 " }]))) as ConfigConflictError;
+      expect(err, "another one").to.be.instanceOf(ConfigConflictError);
+      expect(err.conflicts).to.deep.equal([{ path: ["bridgeBindAddress"], expected: " 127.0.0.1 ", actual: "127.0.0.2" }]);
     });
   });
 
