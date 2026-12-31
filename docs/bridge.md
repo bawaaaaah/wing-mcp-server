@@ -76,7 +76,7 @@ it answers, then each time any strip's insert changes there. The right leaves wi
 another strip as soon as the console says where it went; what a change gives waits for the inserts to be read
 again. A push may be lost, or the console forget the server's subscription, with nothing to show it: at every
 heartbeat the console answers (one every 7 s), each listed strip that holds an FX is read again (a few of the
-others too, in turn, for an FX moved in unheard). So **a moved FX loses its right at the latest at the next
+others too, in turn, for an FX moved in unheard, once each listed strip was asked for). So **a moved FX loses its right at the latest at the next
 heartbeat whose check completes**, its device keeping its right meanwhile when nothing moved. The check asks for
 one insert at a time: a fraction of a second when the console answers promptly; a slow console (more than 50 ms
 an answer, the wait in the server's own queue aside) is given as long a rest after each, for the server's other

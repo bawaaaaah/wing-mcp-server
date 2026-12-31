@@ -356,6 +356,13 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     });
   }
 
+  it("a console 200 ms to answer, silent for the first twenty of forty strips: the heartbeats' checks do not keep the last one from being read", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 40: 1 }, latencyMs: 200, silent: channels.slice(0, 20) });
+    // Twenty timeouts and as many rests, two at a time a second apart; then forty reads.
+    expect(await rig.clock.until(() => rig.writable(1), 300_000)).to.be.below(85_000);
+  });
+
   it("a console 200 ms to answer, someone asking for more meanwhile: a check rests two seconds at most, not for the queue it waited in", async () => {
     const strips = Array.from({ length: 16 }, (_, i) => i + 1);
     await using rig = await Rig.start({ kind: "bus", strips, slots: Object.fromEntries(strips.map((strip) => [strip, strip])), latencyMs: 200 });

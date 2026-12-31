@@ -653,7 +653,9 @@ export class BridgeConsoleSide implements Disposable {
     const strips = this.byAge(this.followedStrips());
     const holdsFx = (strip: InsertStrip): boolean => insertKeys(strip).some((key) => typeof this.knownInserts.get(key) === "number");
     const others = strips.filter((strip) => !holdsFx(strip) && this.isKnown(strip));
-    const checked = [...strips.filter(holdsFx), ...others.slice(0, OTHER_STRIPS_PER_CHECK)];
+    // While some were never asked for, the retry it interrupts reads those: what they hold is not known at all.
+    const unread = strips.some((strip) => !this.isKnown(strip) && this.failuresOf(strip) === 0);
+    const checked = [...strips.filter(holdsFx), ...others.slice(0, unread ? 0 : OTHER_STRIPS_PER_CHECK)];
     if (checked.length > 0) {
       void this.readInsertsOf(checked, "check");
     }
@@ -661,8 +663,8 @@ export class BridgeConsoleSide implements Disposable {
 
   /**
    * Reads the inserts of `strips`, a read under way given up. What an answer takes away leaves with it, what
-   * they give comes at the end; what those just pushed give, or those heard before, once
-   * they are read, and a silent one that answers again, at once. It stops after SILENT_PER_READ strips that did not answer: those left
+   * they give comes at the end; what those just pushed give, or those heard before, once they are read, and a
+   * silent one that answers again, at once. It stops after SILENT_PER_READ strips that did not answer: those left
    * are read at the next check, or by a retry a second later.
    */
   private async readInsertsOf(strips: readonly InsertStrip[], why: InsertRead): Promise<void> {
