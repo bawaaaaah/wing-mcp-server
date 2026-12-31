@@ -380,6 +380,17 @@ describe("BridgeConsoleSide", () => {
     side.close();
   });
 
+  it("a push of a strip nobody follows leaves nothing kept of it", async () => {
+    const side = sideOf("A", mixOfBus2());
+    side.attach(new FakeClient(patched));
+    await sleep(10);
+    const kept = side as unknown as { justPushed: Set<string>; everAnswered: Set<string> };
+    side.insertChanged(moved(5));
+    side.insertChanged({ kind: "bus", index: 2, node: "preins", value: "FX3" });
+    expect([[...kept.justPushed], [...kept.everAnswered]]).to.deep.equal([["bus:2"], ["bus:2"]]);
+    side.close();
+  });
+
   it("its reads abandoned in the middle, an insert pushed later is followed by a read all the same", async () => {
     const side = sideOf("A", mixOfBus2());
     let answering = false;
@@ -565,7 +576,7 @@ describe("BridgeConsoleSide", () => {
     expect(client.reads.length).to.equal(16);
     // Unknown, then silent: asked again in turn, each time by a retry a check comes before.
     client.silent = (path) => /^\/ch\/[234]\//.test(path);
-    side.forgetReads();
+    side.turnedOn();
     void side.resolveInserts();
     await sleep(1100);
     expect(side.globalPolicy.refusalFor("/fx/1/mix"), "given").to.equal(null);

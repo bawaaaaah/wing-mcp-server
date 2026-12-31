@@ -435,7 +435,7 @@ export class BridgeConsoleSide implements Disposable {
    * What was read from the console no longer stands, nor does a read under way: all of /io/in
    * protected and no FX writable until read again. The caller builds the rules again.
    */
-  forgetReads(): void {
+  private forgetReads(): void {
     this.resolveGeneration += 1;
     this.abandonInserts();
     // The backoff earned until now says nothing about what comes next.
@@ -608,10 +608,11 @@ export class BridgeConsoleSide implements Disposable {
       const answeredBefore = (strip: InsertStrip): boolean => this.everAnswered.has(stripKey(strip));
       const known = strips.filter(answeredBefore);
       const others = strips.filter((strip) => !answeredBefore(strip));
-      void this.readInsertsOf(
-        Array.from({ length: Math.max(known.length, others.length) }, (_, i) => [...known.slice(i, i + 1), ...others.slice(i, i + 1)]).flat(),
-        "retry",
-      );
+      const inTurn: InsertStrip[] = [];
+      for (let i = 0; i < Math.max(known.length, others.length); i += 1) {
+        inTurn.push(...known.slice(i, i + 1), ...others.slice(i, i + 1));
+      }
+      void this.readInsertsOf(inTurn, "retry");
     }
   }
 
@@ -741,7 +742,7 @@ export class BridgeConsoleSide implements Disposable {
           read.delete(key);
           inserts.delete(key);
         }
-        this.knownInserts = new Map([...this.knownInserts].filter(([key]) => read.has(key) || !insertKeys(strip).includes(key)));
+        this.knownInserts = new Map([...this.knownInserts].filter(([key]) => !insertKeys(strip).includes(key)));
       }
       this.setInserts(inserts);
       if (answer.outcome === "not sent") {
@@ -844,8 +845,10 @@ export class BridgeConsoleSide implements Disposable {
       return;
     }
     const name = stripKey(push);
-    this.everAnswered.add(name);
-    this.justPushed.add(name);
+    if (this.host.insertStrips().some((strip) => stripKey(strip) === name)) {
+      this.everAnswered.add(name);
+      this.justPushed.add(name);
+    }
     const key = insertKey(push.kind, push.index, push.node);
     const slot = insertedSlot(push.value);
     const news = new InsertNews([key, slot]);
