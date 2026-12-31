@@ -21,6 +21,7 @@ import {
   useSavePreset,
   useSetRtaSource,
   useStepScene,
+  dryRunPluginConfig,
   patchPluginConfig,
   storeRefusedConfigValues,
   storeSavedConfig,
@@ -81,8 +82,8 @@ import {
   type ConfigDraft,
   type ConfigSaveStatus,
 } from "./config-edits.js";
-import { SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
-import { showModeQuestion } from "./show-mode-confirm.js";
+import { disconnectingChangeOf, disconnectQuestion, disconnectText, mayDisconnect, SAID_OF_DISCONNECTING, SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
+import { showModeQuestion, showModeReasonsShown } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -320,6 +321,17 @@ export interface ConfigRefusal {
   editedSince: boolean;
 }
 
+/** The Bridge tab's question for the `devices` connected apps a Save of `edits` cuts off, with what else it does (`reasons`). */
+function configDisconnectQuestion(edits: Parameters<typeof disconnectingChangeOf>[0], devices: number, reasons: readonly string[]): { title: string; intro: string; reasons: readonly string[]; confirmLabel?: string } {
+  const change = disconnectingChangeOf(edits);
+  const question = change && disconnectQuestion(change, devices);
+  if (!change || !question) {
+    const apps = devices === 1 ? "1 connected app" : `${devices} connected apps`;
+    return { title: `Disconnect ${apps}?`, intro: `Saving these settings disconnects ${apps}:`, reasons: showModeReasonsShown(reasons) };
+  }
+  return { ...question, intro: disconnectText(change, devices), reasons: showModeReasonsShown(reasons.filter((reason) => !SAID_OF_DISCONNECTING.test(reason))) };
+}
+
 /**
  * The Config tab's unsaved edits, held outside the tab and the page (configDraftStore): they survive
  * a look at another tab and an expired session, mark the tab ("Config •"), and leaving the page (in
@@ -348,37 +360,44 @@ export function useConfigEdits(): ConfigEditsHolder {
     const sentDraft = configDraftStore.get();
     const reconnects = configSaveReconnects(sentDraft);
     setStatus({ state: "saving", reconnects });
+    const askOperator = async ({ title, intro, reasons, notes = [], confirmLabel = "Confirm and save" }: { title: string; intro: string; reasons: readonly string[]; notes?: readonly string[]; confirmLabel?: string }): Promise<boolean> => {
+      setStatus({ state: "saving", reconnects, asking: true });
+      const yes = await confirm({
+        title,
+        message: (
+          <>
+            <p>{intro}</p>
+            {reasons.length > 0 && (
+              <ul>
+                {reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            )}
+            {notes.map((note) => (
+              <p key={note}>{note}</p>
+            ))}
+          </>
+        ),
+        confirmLabel,
+        danger: true,
+      });
+      if (yes) {
+        setStatus({ state: "saving", reconnects });
+      }
+      return yes;
+    };
     saveConfigDraft(configDraftStore, (edits) =>
       patchConfirmingShowMode(edits, {
         patch: (sent, confirmation) => patchPluginConfig("wing", sent, confirmation),
-        ask: async (asked) => {
-          setStatus({ state: "saving", reconnects, asking: true });
-          const { title, intro, reasons, notes } = showModeQuestion(asked, "Show mode is on. Saving these settings acts on the running show:");
-          const yes = await confirm({
-            title,
-            message: (
-              <>
-                <p>{intro}</p>
-                {reasons.length > 0 && (
-                  <ul>
-                    {reasons.map((reason) => (
-                      <li key={reason}>{reason}</li>
-                    ))}
-                  </ul>
-                )}
-                {notes.map((note) => (
-                  <p key={note}>{note}</p>
-                ))}
-              </>
-            ),
-            confirmLabel: "Confirm and save",
-            danger: true,
-          });
-          if (yes) {
-            setStatus({ state: "saving", reconnects });
-          }
-          return yes;
-        },
+        ask: (asked) => askOperator(showModeQuestion(asked, "Show mode is on. Saving these settings acts on the running show:")),
+        // As the Bridge tab does. In show mode the server asks, all of it in its question: not twice.
+        first: mayDisconnect(edits)
+          ? {
+              probe: () => dryRunPluginConfig("wing", edits),
+              ask: async (asks) => (asks.showMode || !asks.devices ? null : askOperator(configDisconnectQuestion(edits, asks.devices, asks.reasons))),
+            }
+          : undefined,
       }),
     )
       .then(async (saved) => {

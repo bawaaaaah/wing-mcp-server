@@ -381,4 +381,125 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     expect(sent.map((b) => b.confirm === true)).to.deep.equal([false, true]);
     expect(p.container.textContent).to.include("Saved.");
   });
+
+  // Review: show mode off, "Bridge native port" changed with a tablet connected saved at once ("Saved."), where the Bridge tab asks.
+  describe("what cuts connected apps off asks first, show mode off too, as the Bridge tab does", () => {
+    interface Patch {
+      edits: { path: string[]; value: unknown }[];
+      dryRun?: boolean;
+      confirm?: boolean;
+      confirmedDevices?: number;
+      confirmedAsks?: unknown;
+    }
+    const bridgeSchema = { type: "object", properties: { host: { type: "string" }, bridgeEnabled: { type: "boolean" }, bridgeNative: { type: "boolean" }, bridgeNativePort: { type: "integer" }, bridgeOscPort: { type: "integer" } } };
+    const TOLD = [{ ask: "cut off", devices: 1 }];
+
+    async function rig(asks: { showMode?: boolean; devices?: number; reasons?: string[] }, save?: (body: Patch) => unknown) {
+      const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
+      const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
+      const Page = (): unknown => React.createElement(WingConfigTab, { held: useConfigEdits() });
+      let config: Record<string, unknown> = { host: "console.local", bridgeEnabled: true, bridgeNative: true, bridgeNativePort: 2222, bridgeOscPort: 2223 };
+      const p = await mountPage(Page, {}, {
+        seed: [[["plugin-config", "wing"], { config, schema: bridgeSchema }]],
+        answer: (path, init) => {
+          if (init.method !== "PATCH") {
+            return path.endsWith("/wing/config") ? { config, schema: bridgeSchema } : undefined;
+          }
+          const body = init.body as Patch;
+          if (body.dryRun) {
+            return { config, asks: { showMode: false, reasons: ["the native bridge's port changed (2222 -> 3222): its tablets are cut off"], told: TOLD, ...asks } };
+          }
+          const other = save?.(body);
+          if (other !== undefined) {
+            return other;
+          }
+          config = { ...config, ...Object.fromEntries(body.edits.map(({ path: [key = ""], value }) => [key, value])) };
+          return { config };
+        },
+      });
+      page = p;
+      const submit = () =>
+        p.act(async () => {
+          const form = p.container.querySelector("form") as FakeElement;
+          form.dispatchEvent(fakeEvent("submit", form));
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+      const dialog = (): string | null => (p.doc.body.querySelector("dialog")?.open ? (p.doc.body.querySelector("dialog")?.textContent ?? "") : null);
+      const answer = (label: string) => p.click(p.byText(label).find((e) => e.tagName === "BUTTON") as FakeElement, 50);
+      const sent = (): Patch[] => p.requests.filter((r) => r.method === "PATCH").map((r) => r.body as Patch);
+      const uncheck = async (key: string) => {
+        const field = input(p, key);
+        field.checked = false;
+        await p.click(field, 20);
+      };
+      return { p, submit, dialog, answer, sent, uncheck, config: () => config };
+    }
+
+    it("the native port: asked in the Bridge tab's words; not sent on a no, for those told on a yes", async () => {
+      const { p, submit, dialog, answer, sent, config } = await rig({ devices: 1 });
+      await p.type(input(p, "bridgeNativePort"), "3222");
+      await submit();
+      expect(dialog()).to.include("Move the bridge's native port to 3222?").and.include("1 connected native app will be disconnected").and.include("(now 2222)").and.not.match(/show mode|port changed/i);
+      await answer("Cancel");
+      expect(sent().map((b) => b.dryRun)).to.deep.equal([true]);
+      expect(p.container.textContent).to.not.include("Saved.");
+      expect(input(p, "bridgeNativePort").value, "still to save").to.equal("3222");
+      await submit();
+      await answer("Move port");
+      expect({ ...sent().at(-1), edits: null }).to.deep.equal({ edits: null, confirm: true, confirmedDevices: 1, confirmedAsks: TOLD });
+      expect(config().bridgeNativePort).to.equal(3222);
+      expect(p.container.textContent).to.include("Saved.");
+    });
+
+    it("the bridge, or its native apps, turned off: asked; several at once: the server's words for each", async () => {
+      for (const [key, title] of [["bridgeEnabled", "Turn the bridge off?"], ["bridgeNative", "Stop serving native apps?"]] as const) {
+        const one = await rig({ devices: 2, reasons: [] });
+        await one.uncheck(key);
+        await one.submit();
+        expect(one.dialog(), key).to.include(title).and.include("will be disconnected");
+        await one.answer("Cancel");
+        await one.p.unmount();
+        drafts.configDraftStore.discard();
+      }
+      const { p, submit, dialog, uncheck } = await rig({ devices: 3, reasons: ["native apps will no longer be served: 1 connected tablet will be disconnected", "the OSC bridge's port changed (2223 -> 3223): its apps are cut off"] });
+      await uncheck("bridgeNative");
+      await p.type(input(p, "bridgeOscPort"), "3223");
+      await submit();
+      expect(dialog()).to.include("Disconnect 3 connected apps?").and.include("Native apps will no longer be served").and.include("OSC bridge's port");
+    });
+
+    it("more connected by the time it is confirmed: asked again; nobody connected: saved, nothing asked", async () => {
+      const more = { status: 403, body: { error: "more", code: "more_than_confirmed", showMode: false, devices: 2, told: [{ ask: "cut off", devices: 2 }], reasons: ["2 connected devices will be disconnected"] } };
+      const { p, submit, dialog, answer, sent } = await rig({ devices: 1 }, (body) => (body.confirmedDevices === 1 ? more : undefined));
+      await p.type(input(p, "bridgeNativePort"), "3222");
+      await submit();
+      await answer("Move port");
+      expect(dialog()).to.include("Confirm again?");
+      await answer("Confirm and save");
+      expect(sent().at(-1)?.confirmedDevices).to.equal(2);
+      await p.unmount();
+      drafts.configDraftStore.discard();
+
+      const none = await rig({ devices: 0 });
+      await none.p.type(input(none.p, "bridgeNativePort"), "3222");
+      await none.submit();
+      expect(none.dialog()).to.equal(null);
+      expect(none.sent().map(({ dryRun, confirm }) => [dryRun, confirm])).to.deep.equal([[true, undefined], [undefined, undefined]]);
+      expect(none.p.container.textContent).to.include("Saved.");
+    });
+
+    it("show mode on: one question, the server's; an edit that cuts nobody off: no dry run", async () => {
+      const refusal = { status: 403, body: { error: "Show mode is on", devices: 1, told: TOLD, reasons: ["the native bridge's port changed (2222 -> 3222): its tablets are cut off"] } };
+      const { p, submit, dialog, answer, sent } = await rig({ showMode: true, devices: 1 }, (body) => (body.confirm ? undefined : refusal));
+      await p.type(input(p, "bridgeNativePort"), "3222");
+      await submit();
+      expect(dialog()).to.include("Show mode asks for a confirmation");
+      await answer("Confirm and save");
+      expect(dialog()).to.equal(null);
+      expect(sent().map(({ dryRun, confirm }) => [dryRun, confirm])).to.deep.equal([[true, undefined], [undefined, undefined], [undefined, true]]);
+      await p.type(input(p, "host"), "console2.local");
+      await submit();
+      expect(sent()).to.have.length(4);
+    });
+  });
 });

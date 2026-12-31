@@ -84,8 +84,6 @@ describe("Bridge tab: show mode's question (mounted)", function () {
   describe("a part turned off, the strips' mode, the scene lock: the server's gates answering", () => {
     const SELECT = "The strips marked here are";
     const CASES: { what: string; control: string; value: boolean | string; over: Partial<WingConfig>; devices: { osc: number; native: number }; change: Record<string, unknown>; asked: string | null }[] = [
-      { what: "native apps off, two tablets connected", control: "Serve native apps", value: false, over: {}, devices: { osc: 0, native: 2 }, change: { native: false }, asked: "Native apps will no longer be served: 2 connected tablets will be disconnected" },
-      { what: "native apps off, nobody but an OSC app", control: "Serve native apps", value: false, over: {}, devices: { osc: 1, native: 0 }, change: { native: false }, asked: null },
       { what: "discovery off, a tablet connected", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 1 }, change: { discovery: false }, asked: "The bridge will no longer appear in the apps' list: 1 connected tablet will not find it there again after a disconnection" },
       { what: "discovery off, nobody", control: "Answer discovery (apps list the bridge)", value: false, over: {}, devices: { osc: 0, native: 0 }, change: { discovery: false }, asked: null },
       { what: "only the marked strips writable", control: SELECT, value: "whitelist", over: { bridgeSafes: CH1 }, devices: { osc: 0, native: 0 }, change: { safesMode: "whitelist" }, asked: "The marked strips will be the only ones bridged apps can change: everything else will become read-only for them" },
@@ -341,6 +339,34 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       expect(posts.at(-1)).to.deep.equal({ nativePort: 3222, confirm: true, confirmedDevices: 3, told: [[moved, undefined], ["cut off", 3]] });
       expect(port()).to.equal(3222);
     });
+
+    // Review: turned off with show mode off, their tablets were cut off without a word, where the port asks.
+    for (const showMode of [true, false]) {
+      it(`native apps no longer served, the same (show mode ${showMode ? "on" : "off"}); nobody connected: nothing asked`, async () => {
+        const devices = { native: 2 };
+        const { m, posts } = await served(devices, showMode);
+        const pick = async (): Promise<void> => {
+          const field = checkbox(m, "Serve native apps");
+          field.checked = false;
+          await m.click(field, 50);
+        };
+        await pick();
+        const asked = m.doc.body.querySelector("dialog")?.textContent;
+        expect(asked).to.include("Stop serving native apps?").and.include("2 connected native apps will be disconnected").and.not.include("no longer be served");
+        await m.click(dialogButton(m, "Cancel") as FakeElement, 50);
+        expect(posts, "not sent on a no").to.deep.equal([]);
+        await pick();
+        await m.click(dialogButton(m, "Stop serving") as FakeElement, 50);
+        expect(posts.at(-1)).to.deep.equal({ native: false, confirm: true, confirmedDevices: 2, told: [["native off", 2], ["cut off", 2]] });
+        await m.unmount();
+        const none = await served({ native: 0 }, showMode);
+        const box = checkbox(none.m, "Serve native apps");
+        box.checked = false;
+        await none.m.click(box, 50);
+        expect(none.m.doc.body.querySelector("dialog")?.open).to.not.equal(true);
+        expect(none.posts).to.deep.equal([{ native: false }]);
+      });
+    }
 
     it("a port the server refuses: said, nothing asked nor sent to save", async () => {
       const { m, posts, port } = await served({ native: 1 });

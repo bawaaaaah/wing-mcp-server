@@ -625,8 +625,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   native link refuses (the native apps on it). A native `lastError` left from an earlier attempt, with
   no tablet on the link, the link not retrying and the console answering OSC, is shown as a past
   attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
-  turning the bridge off or applying a new OSC or native port asks first while an app it would drop is
-  connected, show mode on or not (the server is asked first how many: that dry run; one that connects while the
+  turning the bridge off, no longer serving native apps or applying a new OSC or native port asks first while an app it would drop is
+  connected (so does the Config tab, for these, the OSC bridge turned off or another interface to listen on: `PATCH /api/plugins/wing/config` takes `dryRun: true` too), show mode on or not (the server is asked first how many: that dry run; one that connects while the
   question is open is asked about again, show mode on or not); with none connected, only the server asks, in show mode, for a port moved;
   a new port is checked first (`dryRun: true`: the save's refusals, then each listener the change
   moves to a new port or interface tried on a throwaway socket closed at once, so a port another
@@ -703,9 +703,9 @@ Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
 refused with `400`, nothing saved: in the query string (`?dryRun=true`, `?dry_run=1`, `?dryRun[]=1`, `?a[dryRun]=1`, on every
 write route under `/api`), as another type, or misspelled (these routes, `PUT .../sync/config` and
 `POST .../sync/now` refuse a key they do not know; the OFF, `{ "enabled": false }` alone or with `confirm: true`,
-only one that reads as a dry run misspelled). The plugin's other write routes, the plugin config's and the
+only one that reads as a dry run misspelled). `PATCH /api/plugins/wing/config` takes it as these routes do. The plugin's other write routes, the whole-config PUT and the
 tools' take no dry run: a `dryRun` in their body, however it is spelled, is a `400` too. A body that is not
-JSON is refused by the bridge's routes, `PUT .../sync/config` and `POST .../sync/now`. The `wing_bridge_*` and
+JSON is refused by the bridge's routes, that PATCH, `PUT .../sync/config` and `POST .../sync/now`. The `wing_bridge_*` and
 `wing_sync_*` tools that change something refuse an argument they do not know the same way (`wing_sync_configure` with
 `enabled: false` only a dry run).
 

@@ -6,8 +6,10 @@ import {
   consoleState,
   afterProfileDeleted,
   disconnectQuestion,
+  disconnectingChangeOf,
   disconnectText,
   droppedApps,
+  mayDisconnect,
   friendlyError,
   nativeErrorText,
   safesText,
@@ -180,6 +182,30 @@ describe("bridge tables (two consoles)", () => {
     expect(disconnectText(OFF, 3)).to.match(/^3 connected apps will be disconnected/);
     expect(disconnectText(OSC, 2)).to.match(/^2 connected OSC apps will be disconnected.*port 3223 \(now 2223\)/);
     expect(disconnectText(NATIVE, 1)).to.match(/^1 connected native app will be disconnected: it reaches/);
+  });
+
+  it("the Config tab's edits that may cut connected apps off, and the Bridge tab's question for them when it has one", () => {
+    const edit = (key: string, value: unknown, expected?: unknown) => ({ path: [key], value, expect: expected });
+    const NATIVE_OFF = { kind: "nativeOff" } as const;
+    expect(disconnectQuestion(NATIVE_OFF, 1)?.title).to.equal("Stop serving native apps?");
+    expect(disconnectText(NATIVE_OFF, 1)).to.match(/^1 connected native app will be disconnected/);
+    expect(droppedApps(NATIVE_OFF, [{ transport: "osc" }, { transport: "native" }])).to.equal(1);
+    for (const [edits, may, change] of [
+      [[edit("bridgeEnabled", false, true)], true, { kind: "off" }],
+      [[edit("bridgeNative", false, true)], true, NATIVE_OFF],
+      [[edit("bridgeNativePort", 3222, 2222), edit("bridgeName", "FOH")], true, { kind: "nativePort", from: 2222, to: 3222 }],
+      [[edit("bridgeOscPort", 3223, 2223)], true, { kind: "oscPort", from: 2223, to: 3223 }],
+      // No question of its own on the Bridge tab, or more than one thing: what the server says of it.
+      [[edit("bridgeOsc", false, true)], true, null],
+      [[edit("bridgeBindAddress", "10.0.0.2", "")], true, null],
+      [[edit("bridgeOscPort", null, 3223)], true, null],
+      [[edit("bridgeOscPort", 3223, 2223), edit("bridgeNative", false, true)], true, null],
+      [[edit("bridgeEnabled", true, false), edit("bridgeOscPort", 3223, 2223)], false, null],
+      [[edit("bridgeNative", true, false)], false, null],
+      [[edit("bridgeName", "FOH"), edit("host", "10.0.0.2")], false, null],
+    ] as const) {
+      expect([mayDisconnect(edits), disconnectingChangeOf(edits)], JSON.stringify(edits)).to.deep.equal([may, change]);
+    }
   });
 
   // UI review: deleting one said its devices "fall back to the global safes", with a profile for every device next to it.

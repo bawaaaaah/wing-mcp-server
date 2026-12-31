@@ -301,6 +301,12 @@ export async function patchPluginConfig(id: string, edits: readonly { path: stri
   return answer.config;
 }
 
+/** The same edits only looked at, nothing saved: what they would do live, or their refusals as patchPluginConfig's (show mode's question aside). */
+export async function dryRunPluginConfig(id: string, edits: readonly { path: string[]; value: unknown; expect?: unknown }[]): Promise<ChangeAsks> {
+  const answer = await apiFetch<{ asks: ChangeAsks }>("/api/plugins/" + id + "/config", { method: "PATCH", body: JSON.stringify({ edits, dryRun: true }) });
+  return answer.asks;
+}
+
 /**
  * Saves only the settings named (PATCH, see patchPluginConfig), the server laying them over the
  * config in force; resolves with the config saved, which the cache then holds (storeSavedConfig).

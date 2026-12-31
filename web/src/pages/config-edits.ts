@@ -2,7 +2,7 @@ import { partText, refusalParts, withoutKey, type FieldProblem, type RefusalPart
 import { normalizePeerHost } from "../../../shared/console-host.js";
 import { withoutStaleHostNotes } from "../../../shared/field-problem.js";
 import { createDraftStore, type DraftStore } from "../components/draft-store.js";
-import type { Confirmation } from "../../../shared/change-asks.js";
+import type { ChangeAsks, Confirmation } from "../../../shared/change-asks.js";
 import { confirmation, sendWithShowModeConfirm, showModeReasonsOf, type ShowModeRefusal } from "./show-mode-confirm.js";
 
 /**
@@ -466,16 +466,24 @@ export class ConfigSaveDeclinedError extends Error {
  * PATCH's edits sent as the Sync and Bridge tabs send theirs (sendWithShowModeConfirm): show mode
  * refusing them (403 with reasons), the operator is asked with the server's reasons (`ask`) and they
  * are sent again with `confirm: true` on a yes, given for what the refusal said (its devices, and what it told). Resolves with the config saved; rejects with
- * ConfigSaveDeclinedError on a no, with the error itself for anything else.
+ * ConfigSaveDeclinedError on a no, with the error itself for anything else. `first`, for what may cut connected
+ * apps off, show mode on or not: the server is asked what the edits do (`probe`, a dry run, its refusal the save's), and
+ * the page's own question on it is asked before anything is sent (`ask`: null when there is none), the yes being for that.
  */
 export async function patchConfirmingShowMode(
   edits: ConfigPatchEdit[],
-  opts: { patch: (edits: ConfigPatchEdit[], confirmation: Confirmation) => Promise<Values>; ask: (refusal: ShowModeRefusal) => Promise<boolean> },
+  opts: { patch: (edits: ConfigPatchEdit[], confirmation: Confirmation) => Promise<Values>; ask: (refusal: ShowModeRefusal) => Promise<boolean>; first?: { probe: () => Promise<ChangeAsks>; ask: (asks: ChangeAsks) => Promise<boolean | null> } | undefined },
 ): Promise<Values> {
+  const asks = await opts.first?.probe();
+  const agreed = asks && opts.first ? await opts.first.ask(asks) : null;
+  if (agreed === false) {
+    throw new ConfigSaveDeclinedError();
+  }
   let saved: Values | null = null;
   let failure: unknown = null;
   const outcome = await sendWithShowModeConfirm({
-    confirmed: false,
+    confirmed: agreed === true,
+    ...(agreed ? { devices: asks?.devices, told: asks?.told, reasons: asks?.reasons } : {}),
     send: async (confirmed, devices, told) => {
       try {
         saved = await opts.patch(edits, confirmation(confirmed, devices, told));

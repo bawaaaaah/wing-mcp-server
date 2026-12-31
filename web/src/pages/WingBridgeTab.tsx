@@ -35,6 +35,7 @@ import {
   routingProblems,
   routingProblemText,
   shortRouteError,
+  SAID_OF_DISCONNECTING,
   SCOPE_HELP,
   SCOPE_OPTIONS,
   tableLabel,
@@ -219,11 +220,8 @@ function sendSetting(confirm: AskConfirm, configure: ReturnType<typeof useConfig
   });
 }
 
-/** The server's reasons that disconnectText says already: that the apps on what is turned off, or moved, are cut off. */
-const SAID_OF_DISCONNECTING = /^the bridge will be turned off: |^the (?:OSC|native) bridge's port changed /;
-
 /**
- * Turning the bridge off or moving a listener's port drops the apps on it: the server is asked first who (a refusal,
+ * Turning the bridge or its native apps off, or moving a listener's port, drops the apps on it: the server is asked first who (a refusal,
  * a port taken say, is shown by its field, before any question), then the operator while one is connected, and the
  * yes is for those: should another connect meanwhile, the server asks again, show mode on or off. With none connected the page asks
  * nothing: in show mode the server does, when it has something to say (a port moved), and only then. Resolves
@@ -802,10 +800,14 @@ function NativeAppsSection({
               if (configure.isPending) {
                 return;
               }
-              // Turned off with tablets connected, or back on at another port than they last used, show mode
-              // asks (the server's reasons, then confirm: true), as for any routing change.
+              // Turned off with tablets connected, it asks as the port does; back on at another port than they last
+              // used, show mode asks (the server's reasons, then confirm: true), as for any routing change.
               const native = event.target.checked;
-              void sendSetting(confirm, configure, { native });
+              if (native || !status.enabled) {
+                void sendSetting(confirm, configure, { native });
+              } else {
+                void sendDisconnecting(confirm, status, showMode, { kind: "nativeOff" }, { native }, configure);
+              }
             }}
           />
           <span>Serve native apps</span>
