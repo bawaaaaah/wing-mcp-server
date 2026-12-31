@@ -19,9 +19,11 @@ export interface Confirmation {
 
 /**
  * Why a change already confirmed is refused with a 403 again (its `code`): the settings it depends on changed while it
- * waited to be saved, or it does something the yes was not given for, or to more connected devices.
+ * waited to be saved; or it does something the yes was not given for, or to more connected devices; or it does what
+ * was told, to no more devices, but from another state than the one it was told for (another client changed what the
+ * same words stand for: where a console is, who a profile matches...).
  */
-export type AskedAgain = "changed_meanwhile" | "more_than_confirmed";
+export type AskedAgain = "changed_meanwhile" | "more_than_confirmed" | "other_state";
 
 /** How many connected devices a change sends to each console. */
 export type MovingDevices = Readonly<Record<"A" | "B", number>>;

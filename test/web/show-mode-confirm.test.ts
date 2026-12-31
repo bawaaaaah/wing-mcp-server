@@ -152,7 +152,8 @@ describe("show mode's question (Bridge and Sync tabs): a change refused with 403
       expect(await again({ code: "more_than_confirmed", told: [{ ask: "b" }] }, { reasons: [] }), "the page's own question had none").to.equal(MORE);
     });
     it("it does nothing that was not shown: the state it starts from changed", async () => {
-      expect(await again({ code: "more_than_confirmed", told: [{ ask: "a 2", devices: 1 }], devices: 1 })).to.equal(STATE);
+      expect(await again({ code: "other_state", told: [{ ask: "a 2", devices: 1 }], devices: 1 })).to.equal(STATE);
+      expect(await again({ told: [{ ask: "a 2", devices: 1 }], devices: 1 }), "an older server, which does not say").to.equal(STATE);
       expect(await again({ told: [{ ask: "a 2" }] }, { reasons: [...MOVED, "another reason"] }), "fewer reasons, an older server").to.equal(STATE);
     });
   });

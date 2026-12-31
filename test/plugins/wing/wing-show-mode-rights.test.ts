@@ -300,6 +300,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         const [words, now] = [changeAsks(before, at({})), changeAsks({ ...before, ...wider }, at({}))];
         expect(now.reasons).to.deep.equal(words.reasons);
         expect(again(before, wider)).to.be.instanceOf(WingMoreThanConfirmedError);
+        expect(again(before, wider)?.code, "the same words").to.equal("other_state");
         // Undone meanwhile by the other client: nothing left to ask.
         expect(again(before, { previous: config(drums({ allow: { bus: [3] } })) })).to.equal(null);
       });
@@ -388,7 +389,12 @@ describe("show mode's rights gate: what each device may write, before and after"
             expect(words, "asked about").to.not.deep.equal([]);
             expect(again(before, {}), "as told").to.equal(null);
             const second = again(before, then);
-            expect(second).to.be.instanceOf(WingConfirmRequiredError);
+            expect(second).to.be.instanceOf(WingMoreThanConfirmedError);
+            // Why it is asked again: it does more, or reads the same from another state.
+            const alsoOther = changeAsks({ ...before, ...then }, at({ ...before, ...then })).reasons.some((reason) => !words.includes(reason));
+            const more = alsoOther || [now.moved, now.connected, now.tablets].some((given) => given !== undefined);
+            expect(second?.code).to.equal(more ? "more_than_confirmed" : "other_state");
+            expect(second?.message).to.include(more ? "does more than what was confirmed" : "reads as what was confirmed");
             // Its own `told` is what the next yes covers.
             const at2 = { ...before, ...then };
             expect(thrownBy(() => clearConfigChange(at2, at(at2), { confirm: true, confirmedAsks: second?.told, refuse }))).to.equal(null);

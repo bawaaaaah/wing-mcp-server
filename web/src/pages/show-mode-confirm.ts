@@ -13,11 +13,8 @@ export interface ShowModeRefusal {
   reasons: readonly string[];
   /** The change refused already carried `confirm: true`: what it does now needs a new confirmation. */
   afterConfirm: boolean;
-  /**
-   * With it, why: the server says (AskedAgain), but that it does nothing the operator was not shown, to no more
-   * devices, is seen here only ("other_state": it starts from another one).
-   */
-  why?: AskedAgain | "other_state";
+  /** With it, why: as the server says, or, from an older one that does not, as the question answered and this one compare (saysNoMore). */
+  why?: AskedAgain;
   /** How many connected devices the change cuts off, 0 included; absent when the server did not say. */
   devices?: number;
   /** How many go to each console, none included; absent when the server did not say (an older one). */
@@ -49,10 +46,12 @@ export function showModeToldOf(err: unknown): readonly ToldAsk[] | undefined {
   return Array.isArray(told) && told.every(isToldAsk) ? told : undefined;
 }
 
+const ASKED_AGAIN: readonly AskedAgain[] = ["changed_meanwhile", "more_than_confirmed", "other_state"];
+
 /** Why the server asks again about a change already confirmed; undefined when it does not say (an older one's). */
 function askedAgainOf(err: unknown): AskedAgain | undefined {
   const code = typeof err === "object" && err !== null ? bodyField((err as { body?: unknown }).body, "code") : undefined;
-  return code === "changed_meanwhile" || code === "more_than_confirmed" ? code : undefined;
+  return ASKED_AGAIN.find((why) => why === code);
 }
 
 /** What the operator said yes to, and what the server asks about now. */
@@ -265,8 +264,7 @@ export async function sendWithShowModeConfirm(opts: {
       }
       opts.reset();
       const now: Asked = { reasons, devices: showModeDevicesOf(err), told: showModeToldOf(err) };
-      const again = askedAgainOf(err);
-      const why = !confirmed ? undefined : again !== "changed_meanwhile" && saysNoMore(asked, now) ? "other_state" : again;
+      const why = confirmed ? (askedAgainOf(err) ?? (saysNoMore(asked, now) ? "other_state" : undefined)) : undefined;
       const moving = showModeMovingOf(err);
       if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(why === undefined ? {} : { why }), ...(now.devices === undefined ? {} : { devices: now.devices }), ...(moving === undefined ? {} : { moving }) }))) {
         return "declined";

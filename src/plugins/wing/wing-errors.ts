@@ -43,8 +43,7 @@ export class WingError extends Error {
 
   /**
    * A machine-readable code the dashboard routes put in their error body (`code`), for a client to
-   * act on; none by default. A plain property, as on a Node error: a subclass sets its own, a thrower
-   * may tag one. Declared only, so an error without one has no such property (nor `code: undefined`
+   * act on; none by default. A plain property, as on a Node error: a subclass sets its own. Declared only, so an error without one has no such property (nor `code: undefined`
    * in its log line).
    */
   declare readonly code?: string;

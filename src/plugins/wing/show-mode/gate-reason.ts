@@ -64,6 +64,27 @@ export function beyondTold(now: readonly ToldAsk[], confirmed: readonly ToldAsk[
   const told = new Map(confirmed.map(({ ask, devices }) => [ask, devices ?? 0]));
   return now.some(({ ask, devices = 0 }) => devices > (told.get(ask) ?? -1));
 }
+/** What an ask says in words, without the digest of what decides it (toldBy). */
+const wordsOf = (ask: string): string => ask.replace(/ [0-9a-f]{16}$/, "");
+/**
+ * Whether `now` says nothing in words that `confirmed` did not, as many times at most, nor to more connected devices: where it is
+ * beyondTold all the same, the state the change starts from is another one, rather than the change doing more.
+ */
+export function saysNoMore(now: readonly ToldAsk[], confirmed: readonly ToldAsk[]): boolean {
+  const said = (asks: readonly ToldAsk[]): Map<string, { times: number; devices: number }> => {
+    const all = new Map<string, { times: number; devices: number }>();
+    for (const { ask, devices = 0 } of asks) {
+      const { times, devices: others } = all.get(wordsOf(ask)) ?? { times: 0, devices: 0 };
+      all.set(wordsOf(ask), { times: times + 1, devices: others + devices });
+    }
+    return all;
+  };
+  const then = said(confirmed);
+  return [...said(now)].every(([words, { times, devices }]) => {
+    const was = then.get(words);
+    return was !== undefined && times <= was.times && devices <= was.devices;
+  });
+}
 export const counted = (n: number, one: string): string => `${n} connected ${one}${n === 1 ? "" : "s"}`;
 
 /**
