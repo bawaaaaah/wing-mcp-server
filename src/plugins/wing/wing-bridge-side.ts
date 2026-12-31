@@ -843,9 +843,7 @@ export class BridgeConsoleSide implements Disposable {
     if (!this.inUse() || !this.host.enabled() || this.host.insertStrips().length === 0) {
       return;
     }
-    // The console speaks of that strip: whatever it left unanswered before, it is asked for now, not at a retry's turn.
     const name = stripKey(push);
-    this.unanswered.delete(name);
     this.everAnswered.add(name);
     this.justPushed.add(name);
     const key = insertKey(push.kind, push.index, push.node);
@@ -853,6 +851,11 @@ export class BridgeConsoleSide implements Disposable {
     const news = new InsertNews([key, slot]);
     this.knownInserts = news.keptOf(this.knownInserts);
     this.setInserts(news.keptOf(this.inserts));
+    if (!insertKeys(push).some((its) => this.inserts.has(its))) {
+      // The console speaks of that strip: whatever it left unanswered before, it is asked for now, not at a retry's turn.
+      // Not while it gives an FX: a push of one insert says nothing of the other's, which only an answer does.
+      this.unanswered.delete(name);
+    }
     if (this.sceneSettling) {
       this.readOnceSettled();
     }

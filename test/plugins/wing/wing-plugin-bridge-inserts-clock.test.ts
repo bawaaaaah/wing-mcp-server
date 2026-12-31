@@ -121,8 +121,8 @@ class Rig implements AsyncDisposable {
   }
 
   /** The same, pushed as the console does. */
-  push(strip: number, value: string): void {
-    this.mock.setParam(`/${this.options.kind}/${strip}/preins/ins`, value);
+  push(strip: number, value: string, node: "preins" | "postins" = "preins"): void {
+    this.mock.setParam(`/${this.options.kind}/${strip}/${node}/ins`, value);
   }
 
   loadScene(): void {
@@ -287,6 +287,19 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
       await clock.pass(5000);
     });
   }
+
+  it("a strip that answers no more, its other insert pushed unchanged every four seconds: its FX is lost at the second check all the same", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 40: 1 } });
+    const { clock } = rig;
+    await clock.pass(10_000);
+    expect(rig.writable(1), "given").to.equal(true);
+    rig.silent.add(40);
+    const pushes = setInterval(() => rig.push(40, "NONE", "postins"), 4000);
+    expect(await clock.until(() => !rig.writable(1), 60_000)).to.be.below(23_000);
+    clearInterval(pushes);
+    await clock.pass(5000);
+  });
 
   it("the strips never heard are asked for after the others, those a scene moved read first", async () => {
     const channels = Array.from({ length: 20 }, (_, i) => i + 1);
