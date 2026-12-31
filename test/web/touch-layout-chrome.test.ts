@@ -54,6 +54,19 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     expect(got.button, "to tap").to.be.at.least(40);
   });
 
+  // UI review: "Waiting for your confirmation…" twice at 360px, the sentence on two lines and the button on its own.
+  it("Config at 360px: while the question is open, the bar is as low as with nothing to save", async () => {
+    const bar = (line: string, label: string) => `<div class="layout"><div class="layout__content"><div class="card config-actions" id="config-actions"><div class="config-actions__line"><p>${line}</p></div><div class="config-actions__row"><button type="button" class="button--primary config-actions__save">${label}</button><button type="button">Discard</button></div></div></div></div>`;
+    const height = (p: PageLike) => p.evaluate<{ bar: number; button: number; scrolls: boolean }>(`(() => ({ bar: document.querySelector(".config-actions").getBoundingClientRect().height, button: document.querySelector("button").getBoundingClientRect().height, scrolls: document.documentElement.scrollWidth > innerWidth }))()`);
+    const idle = await height(await show(360, bar("No unsaved changes.", "Save")));
+    await page?.close();
+    const asking = await height(await show(360, bar("Waiting for your confirmation…", "Waiting…")));
+    expect(asking).to.deep.equal(idle);
+    expect(asking.scrolls).to.equal(false);
+    await page?.close();
+    expect((await height(await show(360, bar("Waiting for your confirmation…", "Waiting for your confirmation…")))).bar, "the label it had").to.be.greaterThan(idle.bar);
+  });
+
   it("a device's move: its name's end and \"A → B\" on one line, at 390px and 360px", async () => {
     const { showModeReasonsShown } = await import("../../web/src/pages/show-mode-confirm.js");
     for (const width of [360, 390]) {

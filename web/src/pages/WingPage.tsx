@@ -660,6 +660,8 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
   const savingLabel = (saving: { reconnects: boolean; asking?: boolean }): string =>
     saving.asking ? "Waiting for your confirmation…" : saving.reconnects ? "Reconnecting to the console…" : "Saving…";
   const saveLabel = status.state === "saving" ? savingLabel(status) : "Save";
+  // On a phone, the whole sentence is beside the button already: said twice, the bar took a line more.
+  const saveButton = status.state === "saving" && status.asking ? "Waiting…" : saveLabel;
   const editedDuringSave = isSaving ? configEditedDuringSave(draft, configSaveInFlight(configDraftStore)) : null;
   const announced = status.state === "saving" ? saveLabel : status.state === "saved" && !held.dirty ? "Saved." : "";
 
@@ -780,7 +782,7 @@ function WingConfigForm({ held, current, schema }: { held: ConfigEditsHolder; cu
         <div className="config-actions__row">
           {/* aria-disabled, not disabled: the button the operator just pressed keeps the focus. */}
           <button type="submit" form={formId} ref={saveRef} className="button--primary config-actions__save" data-pending={isSaving || undefined} aria-disabled={blocked} aria-describedby={checkingSignIn && held.dirty && !isSaving ? `${formId}-checking` : undefined}>
-            {saveLabel}
+            {saveButton}
           </button>
           <button type="button" aria-disabled={!held.dirty || isSaving} onClick={discardEdits}>
             Discard

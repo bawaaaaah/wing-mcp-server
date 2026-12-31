@@ -367,6 +367,10 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     // UI review: "Reconnecting to the console…" while nothing was sent yet.
     const bar = (): string => p.container.querySelector("div.config-actions__line")?.textContent ?? "";
     expect(bar()).to.equal("Waiting for your confirmation…");
+    // UI review: the button said it all again, two lines of it at 360px.
+    const save = (): string => p.container.querySelectorAll("button").find((e) => e.getAttribute("type") === "submit")?.textContent ?? "";
+    expect(save()).to.equal("Waiting…");
+    expect(p.container.querySelectorAll("span").some((e) => e.getAttribute("role") === "status" && e.textContent === "Waiting for your confirmation…"), "read out whole").to.equal(true);
     await p.click(p.byText("Confirm and save").find((e) => e.tagName === "BUTTON") as FakeElement);
     expect(bar()).to.equal("Reconnecting to the console…");
     await p.act(async () => {
