@@ -6,15 +6,23 @@ const READS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
  * `dryrun` as a word of its own, once a key is split in words: at the start or end of one on both sides, so not the
- * middle of `laundryRunner`. Its letters may be apart, and the words a client puts around it glued to it (isdryrun).
+ * middle of `laundryRunner`. Its letters may be apart, and the words a client puts around it glued to it (isdryrun,
+ * nodryrun, dryrunenabled, dryruns): those listed alone, each side of them being the end of a word too, so that no
+ * longer word is taken for one.
  */
-const DRY_RUN = /(?:^| )(?:is|x|do)?d ?r ?y ?r ?u ?n(?:only|mode)?(?: |$)/;
+const DRY_RUN = /(?:^| )(?:is|x|do|no|use|with)?d ?r ?y ?r ?u ?n(?:s|only|mode|enabled)?(?: |$)/;
 
 /**
- * Whether `key` is how a client spells a dry run, as the routes that take one name it or not: dryRun, dry_run, dry-run,
- * "dryRun ", isDryRun, x-dry-run, dryRunOnly, DRYRUN, in brackets or beside them (dryRun[], dryRun[0], [0]dryRun, [dryRun],
- * a[dryRun]: the query string is not parsed further, and a body's key may be a form's), the same in full-width letters or
- * with accents (NFKD). Not taken for one: a longer word holding those letters (laundryRunner, foundryRun).
+ * Whether `key` is how a client spells a dry run, as the routes that take one name it or not. Taken for one:
+ * - dryRun, dry_run, dry-run, "dryRun ", DRYRUN, and beside any other word set apart (isDryRun, x-dry-run, dryRunOnly);
+ * - in the plural (dryRuns, dry_runs, dryruns);
+ * - all in lowercase, glued to is, x, do, no, use or with before it, or to only, mode or enabled after it (usedryrun,
+ *   nodryrun, dryrunenabled);
+ * - in brackets or beside them (dryRun[], dryRun[0], [0]dryRun, [dryRun], a[dryRun]: the query string is not parsed
+ *   further, and a body's key may be a form's);
+ * - the same in full-width letters or with accents (NFKD).
+ * Not taken for one: a longer word holding those letters (laundryRunner, foundryRun, dryRunner, dryRunning), and so, all in
+ * lowercase, any word but those above glued to it (mydryrun), nothing telling the two apart.
  * Not seen: letters of another alphabet that look the same (a Cyrillic "у"), which no client types by mistake; a key
  * nested under another one of a JSON body ({"options": {"dryRun": true}}), only the body's own being read; and of a JSON
  * key given twice, the last one alone is there to read (JSON.parse): `{"dryRun": true, "dryRun": false}` is no dry run.

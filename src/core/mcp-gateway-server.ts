@@ -757,12 +757,12 @@ export class McpGatewayServer {
         }
         const { edits: sent, dryRun, ...confirmation } = parsed.data;
         const edits = sent.map((edit) => ({ path: edit.path, value: edit.value, ...("expect" in edit ? { expect: edit.expect } : {}) }));
-        if (dryRun && !plugin.dryRunPatch) {
-          next(new HttpError(400, `dryRun: the ${id} plugin takes no dry run, and nothing was changed.`));
-          return;
-        }
         try {
-          if (dryRun && plugin.dryRunPatch) {
+          if (dryRun) {
+            if (!plugin.dryRunPatch) {
+              next(new HttpError(400, `dryRun: the ${id} plugin takes no dry run, and nothing was changed.`));
+              return;
+            }
             const asks = await plugin.dryRunPatch(edits);
             res.status(200).json({ config: plugin.getConfig(), asks });
             return;
