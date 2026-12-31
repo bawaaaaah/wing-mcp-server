@@ -6424,9 +6424,17 @@ html {
   box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.18);
 }
 
+/* However long a message (what was typed quoted in it), it scrolls in there: Save and the field stay on the screen.
+   The room around it is for the ring of what has the focus and the height a link takes a tap over, which a scrolling
+   box cuts. */
 .config-actions__line {
   flex: 1 1 16rem;
   min-width: 0;
+  max-height: 35vh;
+  margin: -12px -4px;
+  padding: 12px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
   overflow-wrap: anywhere;
 }
 

@@ -35,8 +35,8 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     page = null;
   });
 
-  async function show(width: number, body: string): Promise<PageLike> {
-    page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width, height: 1000 }, hasTouch: true, isMobile: true });
+  async function show(width: number, body: string, height = 1000): Promise<PageLike> {
+    page = await (browser as unknown as TouchBrowser).newPage({ viewport: { width, height }, hasTouch: true, isMobile: true });
     await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><main>${body}</main></body></html>`);
     return page;
   }
@@ -593,6 +593,22 @@ window.start = (client) => createRoot(document.getElementById("root")).render(<Q
     const p = await show(390, [form, `<p class="error">${said}</p>`, `<p class="param-field__error error">${said}</p>`, `<p class="sync-field-error">${said}</p>`, `<p class="card-hint sync-add__error">${said}</p>`].map((html) => `<section class="card">${html}</section>`).join(""));
     const got = await p.evaluate<{ page: number; past: number[] }>(`(() => ({ page: document.documentElement.scrollWidth, past: [...document.querySelectorAll(".card")].map((c) => c.scrollWidth - c.clientWidth) }))()`);
     expect(got).to.deep.equal({ page: 390, past: [0, 0, 0, 0, 0] });
+  });
+
+  // UI review: a pasted page quoted in a refusal pushed Save off a phone's screen, the field covered.
+  it("Config: however long the message in the bar, Save stays on the screen and most of the page is seen, either way up", async () => {
+    for (const [width, screen] of [[390, 844], [844, 390]] as const) {
+      const p = await show(
+        width,
+        `<div style="height: 1500px"></div><div class="card config-actions"><div class="config-actions__line"><p class="error"><span class="config-refusals">Not saved: <span class="config-refusals__one"><button type="button" class="link-button">Bridge interface</button><span class="config-refusals__why">: ${"0123456789".repeat(300)}</span></span></span></p></div><div class="config-actions__row"><button id="save">Save</button><button>Discard</button></div></div>`,
+        screen,
+      );
+      const got = await p.evaluate<{ bar: number; save: number; scrolls: boolean }>(`(() => { const line = document.querySelector(".config-actions__line"); return { bar: document.querySelector(".config-actions").getBoundingClientRect().height / innerHeight, save: document.getElementById("save").getBoundingClientRect().bottom, scrolls: line.scrollHeight > line.clientHeight }; })()`);
+      expect(got.bar, `${width} px wide`).to.be.below(0.6);
+      expect(got.save).to.be.at.most(screen);
+      expect(got.scrolls, "the message is read by scrolling").to.equal(true);
+      await p.close();
+    }
   });
 
   it("a card's title is an h2 as large as when it was an h3, a heading under it an h3 as large as an h4", async () => {
