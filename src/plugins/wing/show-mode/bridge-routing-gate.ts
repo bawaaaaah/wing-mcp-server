@@ -91,10 +91,16 @@ function matchKey(match: BridgeProfile["match"]): string {
   return JSON.stringify([match.ip ?? "", match.mac ? (normalizeMac(match.mac) ?? match.mac) : "", (match.model ?? "").toLowerCase()]);
 }
 
-/** Who goes where under a view, connected or not: what a yes to a console moving under them is bound to (toldBy). */
-const routesOf = ({ defaultConsole, profiles }: BridgeRoutingView): unknown => [defaultConsole, profiles.map(({ id, match, console }) => [id, matchKey(match), console])];
+/** Where each console that devices go to under a view is, for each kind of app (its OSC port, the native one): null for one nobody is sent to. */
+const destinationsOf = (view: BridgeRoutingView): unknown => [
+  viewRoutesToA(view) ? [view.host, view.oscPort, view.nativePort] : null,
+  viewRoutesToB(view) ? [view.peerHost, view.peerOscPort, view.nativePort] : null,
+];
 
-/** Those before and after a change: another client's edit of any of them (the default console, a profile, the order) makes the same words another change. */
+/** Who goes where under a view, connected or not, "A" and "B" being the addresses they have in it: what a yes to a console moving under them, or to them moving, is bound to (toldBy). */
+const routesOf = (view: BridgeRoutingView): unknown => [view.defaultConsole, view.profiles.map(({ id, match, console }) => [id, matchKey(match), console]), destinationsOf(view)];
+
+/** Those before and after a change: another client's edit of any of them (the default console, a profile, the order, the address of a console they use) makes the same words another change. */
 const routesOfBoth = (before: BridgeRoutingView, after: BridgeRoutingView): unknown => [routesOf(before), routesOf(after)];
 
 /** A view's consoles and who goes to each. */

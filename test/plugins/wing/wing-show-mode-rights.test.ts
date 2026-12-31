@@ -7,7 +7,7 @@ import { expect } from "chai";
 import type { ClientIdentity } from "../../../src/plugins/wing/wing-bridge-identity.js";
 import { configureBridge, setBridgeProfiles } from "../../../src/plugins/wing/wing-bridge.js";
 import { profileMacProblems } from "../../../src/plugins/wing/wing-bridge-settings.js";
-import { bridgeConfigDefaults, BridgeProfileSchema, WingSyncConfigSchema, type BridgeProfile, type BridgeSafes, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
+import { bridgeConfigDefaults, BridgeProfileSchema, WingSyncConfigSchema, WingSyncStripSchema, type BridgeProfile, type BridgeSafes, type WingConfig } from "../../../src/plugins/wing/wing-config.js";
 import type { WingPluginContext } from "../../../src/plugins/wing/wing-plugin.js";
 import {
   assertConfigChangeAllowed,
@@ -328,6 +328,7 @@ describe("show mode's rights gate: what each device may write, before and after"
         const on = (...bridgeProfiles: BridgeProfile[]): Partial<WingConfig> => ({ bridgeProfiles });
         const [B1, B9] = [WingSyncConfigSchema.parse({ ...SYNC_B, peerOscPort: 2300 }), WingSyncConfigSchema.parse({ ...SYNC_B, peerHost: "10.0.0.9" })];
         const oscB = tablet(21);
+        const CH1 = WingSyncStripSchema.parse({ kind: "ch", a: 1 });
         const [D, E1, E2] = [P("d", { match: { ip: "10.0.0.7" }, console: "B" }), P("e", { name: "Keys", match: { model: "SM-X700" }, console: "B" }), P("f", { name: "Bass", match: { model: "SM-X700" } })];
         const CHANGES: { what: string; was: Partial<WingConfig>; patch: Partial<WingConfig>; meanwhile: Partial<Omit<Now, "previous">> & { was?: Partial<WingConfig> } }[] = [
           {
@@ -345,6 +346,18 @@ describe("show mode's rights gate: what each device may write, before and after"
             what: "the default console, a profile that kept its device on A gone by then",
             was: { sync: SYNC_B, ...on(P("d", { match: { ip: "10.0.0.7" } })) }, patch: { bridgeDefaultConsole: "B" }, meanwhile: { was: on() },
           },
+          // The words name a console by its letter: where it is by then is another change.
+          { what: "the default console sent to B, console B at another address by then", was: { sync: SYNC_B }, patch: { bridgeDefaultConsole: "B" }, meanwhile: { was: { sync: B9 } } },
+          { what: "the default console sent to B, console B at another OSC port by then", was: { sync: SYNC_B }, patch: { bridgeDefaultConsole: "B" }, meanwhile: { was: { sync: B1 } } },
+          { what: "the default console back on A, console A at another address by then", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { bridgeDefaultConsole: "A" }, meanwhile: { was: { host: "10.0.0.5" } } },
+          { what: "a profile sent to B, console B at another address by then", was: { sync: SYNC_B, ...on(P("d", { match: { ip: "10.0.0.7" } })) }, patch: on(D), meanwhile: { was: { sync: B9 } } },
+          { what: "the default console sent to B, the native port both serve tablets at another by then", was: { sync: SYNC_B, bridgeNative: true }, patch: { bridgeDefaultConsole: "B" }, meanwhile: { was: { meterTcpPort: 2300 } } },
+          {
+            what: "a strip that starts syncing, toward another console B by then",
+            was: { sync: { ...SYNC_B, enabled: true } }, patch: { sync: { ...SYNC_B, enabled: true, strips: [CH1] } },
+            meanwhile: { was: { sync: { ...B9, enabled: true } }, patch: { sync: { ...B9, enabled: true, strips: [CH1] } } },
+          },
+          { what: "sync's direction, console A at another address by then", was: { sync: { ...SYNC_B, enabled: true } }, patch: { sync: { ...SYNC_B, enabled: true, direction: "toMaster" } }, meanwhile: { was: { host: "10.0.0.5" } } },
           { what: "the default console, one more device moving with it", was: { sync: SYNC_B }, patch: { bridgeDefaultConsole: "B" }, meanwhile: { moved: ["10.0.0.21: A -> B"] } },
           { what: "console B moved, one more device on it", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { connected: [oscB, tablet(22)] } },
           { what: "console B moved, from another port than it was at", was: { sync: SYNC_B, bridgeDefaultConsole: "B" }, patch: { sync: B9 }, meanwhile: { was: { sync: B1 } } },
@@ -390,6 +403,11 @@ describe("show mode's rights gate: what each device may write, before and after"
           // A name, the bridge's or a profile's, the same MAC-less match typed otherwise: the routing is the one told of.
           const renamed = { ...E1, name: "Synths", match: { model: "sm-x700" } };
           expect(again(before, { previous: { ...before.previous, bridgeName: "FOH", ...on(X, renamed) }, patch: on(D, renamed) })).to.equal(null);
+          // A console moved while nobody goes there, before or after: every device goes where it was said to.
+          const [ownWay, limited] = [P("d", { match: { ip: "10.0.0.7" }, console: "B" }), P("d", { match: { ip: "10.0.0.8" }, console: "B" })];
+          const everyoneOnB: Now = { previous: config({ sync: SYNC_B, bridgeDefaultConsole: "B", ...on(ownWay) }), patch: on(limited) };
+          expect(changeAsks(everyoneOnB, at({})).reasons).to.have.length(1);
+          expect(again(everyoneOnB, { previous: { ...everyoneOnB.previous, host: "10.0.0.5" } }), "console A, which nobody uses").to.equal(null);
           // What only changes how tablets find the bridge is the same wherever they go.
           const found: Now = { previous: config({ sync: SYNC_B, bridgeNative: true, bridgeDiscovery: true }), patch: { discoveryPort: 2333, bridgeName: "FOH" }, tablets: 1 };
           expect(changeAsks(found, at(found)).reasons).to.have.length(2);

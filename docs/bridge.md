@@ -516,7 +516,8 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   alone: another profile of the same name, console B left from another port; and, for what sends devices to
   another console or moves a console, the consoles' native port or the OSC and native listeners' own port or
   interface under them, where every device goes before and after: the default console, or a profile's console, criteria, place in
-  the list or presence changed by another client meanwhile, its devices connected or not), or the same done to
+  the list or presence, or the address of a console they are sent to, changed by another client meanwhile, its
+  devices connected or not; the same for sync, which names its strips but not where the two consoles are), or the same done to
   more connected devices:
   cut off, sent to the other console, on the console B that moves, or let change less. Fewer of them is not, nor
   is what only changes how tablets find the bridge, however many are connected. Without `confirmedAsks` (a tool, another client), `confirm: true` covers whatever the change does then.
