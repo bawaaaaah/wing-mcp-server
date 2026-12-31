@@ -31,7 +31,7 @@ If you're new to this protocol, start with these two:
 | [`07-value-encoding.md`](./07-value-encoding.md) | How values are encoded on the wire: dB and `-oo`, booleans, enums, `$`-shadow addresses, hash addressing. |
 | [`08-model-differences.md`](./08-model-differences.md) | Hardware differences between WING Standard, WING Rack, and WING Compact. |
 | [`09-error-codes.md`](./09-error-codes.md) | Bulk-set ACK status codes and the protocol's known limitations. |
-| [`10-displayed-names.md`](./10-displayed-names.md) | Stored name length versus what the screen shows: about 11-12 characters, proportional font, `\|word` highlight. |
+| [`10-displayed-names.md`](./10-displayed-names.md) | Stored name length versus what the screen shows: about 11-12 characters, proportional font, `\|word` highlight (reported on layer names only). |
 
 `05-node-tree/` additionally contains per-namespace parameter tables (`channel.md`, `bus.md`, `main.md`,
 `matrix.md`, `dca.md`, `mutegroup.md`, and a few more) that are **generated** from
