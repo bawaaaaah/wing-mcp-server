@@ -213,4 +213,49 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(rig.writable(2)).to.equal(false);
     expect(await clock.until(() => rig.writable(1) && rig.writable(2), 5000)).to.be.at.most(100);
   });
+
+  it("a strip that missed two checks gives its FX again within seconds, twenty others silent for good and asked for every 30 s", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 12: 1 }, silent: channels.slice(20) });
+    const { clock } = rig;
+    await clock.pass(180_000);
+    expect(rig.writable(1), "given").to.equal(true);
+    rig.silent.add(12);
+    expect(await clock.until(() => !rig.writable(1), 30_000), "lost at the second check").to.be.within(7000, 16_000);
+    rig.silent.delete(12);
+    expect(await clock.until(() => rig.writable(1), 300_000)).to.be.below(3000);
+  });
+
+  it("the same when it answers only later, two of them gone: every other turn is for those that answered before", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 12: 1, 13: 2 }, silent: channels.slice(20) });
+    const { clock } = rig;
+    await clock.pass(60_000);
+    // Two gone for good, and one never heard yet that comes at last: it has its turn all the same.
+    rig.silent.add(12).add(13);
+    expect(await clock.until(() => !rig.writable(1) && !rig.writable(2), 40_000)).to.be.below(40_000);
+    await clock.pass(60_000);
+    rig.silent.delete(30);
+    rig.hold(30, "FX3");
+    rig.silent.delete(12);
+    // One of the two at each turn, 30 s apart.
+    expect(await clock.until(() => rig.writable(1), 300_000)).to.be.below(70_000);
+    expect(await clock.until(() => rig.writable(3), 900_000)).to.be.below(900_000);
+  });
+
+  it("two checks a few seconds apart, unanswered, are one: the right stands until a heartbeat later", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
+    const { clock } = rig;
+    // Just after a heartbeat's own check, the next one 7 s away.
+    const asked = rig.asked(1);
+    await clock.until(() => rig.asked(1) > asked + 1 && clock.now > 7000, 20_000);
+    await clock.pass(200);
+    rig.silent.add(1);
+    rig.bridge.consoleAnswered();
+    await clock.pass(3000);
+    rig.bridge.consoleAnswered();
+    await clock.pass(1500);
+    expect(rig.writable(1), "one moment of trouble").to.equal(true);
+    expect(await clock.until(() => !rig.writable(1), 10_000), "the next heartbeat's").to.be.below(4000);
+  });
 });

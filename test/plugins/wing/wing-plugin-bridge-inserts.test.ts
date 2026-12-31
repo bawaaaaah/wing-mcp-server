@@ -289,7 +289,7 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     }
   });
 
-  it("one check unanswered takes nothing away; two in a row do", async () => {
+  it("one check unanswered takes nothing away; two in a row, a heartbeat apart, do", async () => {
     await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
     await settled();
     const { client } = plugin as unknown as { client: { get(path: string): Promise<unknown> } };
@@ -304,11 +304,17 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     // Answered since: it counts from none again.
     internals().onHeartbeat(true);
     await settled();
-    for (const stands of [true, false]) {
-      losses = 1;
-      internals().onHeartbeat(true);
-      await settled();
-      expect(refusal("/fx/7/dcy") === null).to.equal(stands);
+    const now = performance.now.bind(performance);
+    try {
+      for (const [stands, later] of [[true, 0], [true, 1000], [false, 7000]] as const) {
+        performance.now = () => now() + later;
+        losses = 1;
+        internals().onHeartbeat(true);
+        await settled();
+        expect(refusal("/fx/7/dcy") === null, `${later} ms later`).to.equal(stands);
+      }
+    } finally {
+      Reflect.deleteProperty(performance, "now");
     }
     await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable once it answers", 1500);
   });
