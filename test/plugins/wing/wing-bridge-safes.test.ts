@@ -8,6 +8,7 @@ import {
   type InsertLookup,
   type SourceLookup,
 } from "../../../src/plugins/wing/wing-bridge-safes.js";
+import { givenBy } from "./rights-oracle.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeProfile, type BridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 
 function safes(partial: Partial<BridgeSafes>): BridgeSafes {
@@ -224,6 +225,34 @@ describe("wing-bridge-safes", () => {
       const policy = policyOf(profile({ mode: "allow", scope: "full", allow: safes({ bus: [3] }) }), emptyBridgeSafes(), noSources);
       expect(policy.refusalFor("/ch/5/send/3/somefuture")).to.equal(null);
       expect(policy.refusalFor("/bus/4/fdr")).to.not.equal(null);
+    });
+
+    // Review: "Everything" refused the FX inserted in the strips, which "Mix" gives.
+    it("full scope gives the inserted FX of any strip too, its model aside; none of a strip whose inserts are not known", () => {
+      const inserts: InsertLookup = (kind, index) => new Map([["bus:3", [3]], ["ch:5", [6, 7]], ["aux:1", [8]], ["ch:6", [9]]]).get(`${kind}:${index}`);
+      const allow = safes({ bus: [3], ch: [5, 7], aux: [1], dca: [1] });
+      for (const policy of [
+        policyOf(profile({ mode: "allow", scope: "full", allow }), emptyBridgeSafes(), noSources, {}, inserts),
+        buildGlobalPolicy(allow, noSources, { mode: "whitelist", scope: "full" }, inserts),
+      ]) {
+        for (const ok of ["/fx/3/dcy", "/fx/6/dcy", "/fx/7/fxmix", "/fx/8/dcy", "/ch/5/preins/ins"]) {
+          expect(policy.refusalFor(ok), ok).to.equal(null);
+        }
+        for (const no of ["/fx/3/mdl", "/fx/6/mdl", "/fx/9/dcy", "/fx/1/dcy"]) {
+          expect(policy.refusalFor(no), no).to.not.equal(null);
+        }
+      }
+      // Under "mix" a channel's FX stays the engineer's, as its processing.
+      expect(policyOf(profile({ mode: "allow", scope: "mix", allow }), emptyBridgeSafes(), noSources, {}, inserts).refusalFor("/fx/6/dcy")).to.not.equal(null);
+    });
+
+    it("full scope gives all that mix gives, whatever the strips", () => {
+      for (const allow of [{ ch: [1, 5] }, { aux: [1] }, { bus: [3, 4] }, { main: [1] }, { mtx: [1, 2] }, { dca: [8] }, { ch: [5], bus: [9], mtx: [2] }].map(safes)) {
+        const [mix, full] = [givenBy(allow, "mix"), givenBy(allow, "full")];
+        expect(full, JSON.stringify(allow)).to.include.members(mix);
+        expect(full.length, JSON.stringify(allow)).to.be.greaterThan(mix.length);
+      }
+      expect(givenBy(safes({ bus: [3] }), "mix"), "its FX among them").to.include("/fx/5/dcy");
     });
 
     it("applies the global safes to an allow-list device by default", () => {

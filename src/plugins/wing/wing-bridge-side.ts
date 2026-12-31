@@ -1,6 +1,6 @@
 import type { OscArgument } from "osc";
 import { TimerSet } from "../../core/timer-set.js";
-import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
+import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy, type InsertKind, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
 import { WingBridgeMeters } from "./wing-bridge-meters.js";
 import { emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes } from "./wing-config.js";
 import { errorMessage } from "./wing-errors.js";
@@ -51,9 +51,9 @@ export function oscReachability(side: { readonly client: Pick<BridgeSideClient, 
   return { oscReachable: now - side.clientSince < BRIDGE_OSC_ANSWER_WITHIN_MS ? "unknown" : "unreachable", oscLastAnswerAt: last };
 }
 
-/** A bus, main or matrix whose inserted FX a "mix" profile may set. */
-export interface MixStrip {
-  kind: "bus" | "main" | "mtx";
+/** A strip whose inserted FX an allow-list may set (INSERTS_GIVEN). */
+export interface InsertStrip {
+  kind: InsertKind;
   index: number;
 }
 
@@ -76,8 +76,8 @@ export interface BridgeSideHost {
   usesB(): boolean;
   /** Channels/auxes made safe globally or by a profile. */
   safeStrips(kind: "ch" | "aux"): number[];
-  /** Buses/mains/matrices a "mix" profile allows. */
-  mixStrips(): MixStrip[];
+  /** The strips an allow-list gives the inserted FX of. */
+  insertStrips(): InsertStrip[];
   /** What a side read changed: every side's rules are built again. */
   rulesChanged(): void;
   /** The bridge's lastError. */
@@ -223,7 +223,7 @@ export class BridgeConsoleSide implements Disposable {
   rebuild(s: SideRuleSettings): void {
     const opts = { protectGlobal: s.protectGlobal, mode: s.safesMode, scope: s.safesScope };
     const lookup = (kind: "ch" | "aux", index: number) => this.sources.get(`${kind}:${index}`);
-    const inserts = (kind: "bus" | "main" | "mtx", index: number) => this.inserts.get(`${kind}:${index}`);
+    const inserts = (kind: InsertKind, index: number) => this.inserts.get(`${kind}:${index}`);
     this.safeRules = s.safesMode === "blacklist" ? buildSafeRules(s.safes, lookup, opts) : buildSafeRules(emptyBridgeSafes(), lookup, opts);
     this.global = buildGlobalPolicy(s.safes, lookup, opts, inserts);
     this.profilePolicies.clear();
@@ -241,17 +241,18 @@ export class BridgeConsoleSide implements Disposable {
   }
 
   /**
-   * Reads which FX slot each insert of the mix strips holds — the state cache first (console A),
+   * Reads which FX slot each insert of those strips (insertStrips) holds — the state cache first (console A),
    * then the console itself. A strip that cannot be read keeps no FX writable rather than guessing.
    */
   async resolveInserts(): Promise<void> {
     const generation = ++this.insertGeneration;
     const resolved = new Map<string, number[]>();
     if (this.inUse()) {
-      for (const { kind, index } of this.host.mixStrips()) {
+      for (const { kind, index } of this.host.insertStrips()) {
         const slots: number[] = [];
         let known = true;
-        for (const insert of ["preins", "postins"]) {
+        // An aux has no post-insert: asked for, it would never be known.
+        for (const insert of kind === "aux" ? ["preins"] : ["preins", "postins"]) {
           const path = `/${kind}/${index}/${insert}/ins`;
           // The state cache mirrors console A only.
           let value = this.options.cache?.get(path)?.value;

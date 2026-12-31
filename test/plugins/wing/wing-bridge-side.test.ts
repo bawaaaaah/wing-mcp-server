@@ -5,7 +5,7 @@
 import { expect } from "chai";
 import type { TimerSet } from "../../../src/core/timer-set.js";
 import { EventEmitter } from "node:events";
-import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type MixStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
+import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type InsertStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole } from "../../../src/plugins/wing/wing-config.js";
 import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
@@ -76,7 +76,7 @@ class FakeHost implements BridgeSideHost {
   settings: SideRuleSettings | null = { safes: { ...emptyBridgeSafes(), ch: [1] }, safesMode: "blacklist", safesScope: "mix", protectGlobal: true, profiles: [] };
   on = true;
   routesToB = false;
-  mix: MixStrip[] = [];
+  mix: InsertStrip[] = [];
   rebuilds = 0;
   readonly errors: string[] = [];
   readonly pushes: [BridgeConsole, ConsolePush][] = [];
@@ -94,7 +94,7 @@ class FakeHost implements BridgeSideHost {
   safeStrips(kind: "ch" | "aux"): number[] {
     return this.settings?.safes[kind] ?? [];
   }
-  mixStrips(): MixStrip[] {
+  insertStrips(): InsertStrip[] {
     return this.mix;
   }
   rulesChanged(): void {

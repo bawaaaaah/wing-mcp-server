@@ -60,7 +60,10 @@ every device: it is the default. When several match, the most specific (most cri
   engineer's (the bridge follows the slot inserted, live; while it is unknown, no FX is writable; a plain
   write on the insert node itself, `preins` or `postins`, is refused too). Its own
   outgoing sends — to matrices, other buses and mains — stay read-only: they feed other people's mixes. A channel's `tapwid` stays
-  read-only for the same reason. With `scope: "full"`, everything about them. Typical: a musician's tablet
+  read-only for the same reason. With `scope: "full"`, everything about them: all that
+  "mix" gives, the rest of the strip (a channel's or aux's processing, a bus's own sends, which FX is inserted), and the
+  parameters of the FX inserted in any of them, channels and auxes included. The model of an FX stays the
+  engineer's there too. Typical: a musician's tablet
   that may only mix its in-ear bus.
 - **Extra safes** (`mode: "safes"`): more safe strips for that device only.
 

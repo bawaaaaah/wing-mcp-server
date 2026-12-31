@@ -4,6 +4,7 @@ import { WingBridge, type BridgeSettings } from "../../../src/plugins/wing/wing-
 import { BridgeProfileSchema, emptyBridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 import { discoverWingConsoles } from "../../../src/plugins/wing/wing-discovery.js";
 import { encodeFloat, encodeInt, encodeNodeId, encodeString } from "../../../src/plugins/wing/wing-native-codec.js";
+import type { WingParamChange } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 import { WingMockServer } from "./wing-mock-server.js";
 import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
@@ -155,6 +156,31 @@ describe("WingBridge with the native proxy and discovery on", () => {
     expect(native.get("bus/2/preins/ins")).to.equal("NONE");
     expect(native.get("fx/2/mdl")).to.equal("HALL");
     expect(native.get("fx/1/dcy")).to.equal(2);
+  });
+
+  // Review: "Everything" refused it. On a channel too, whose FX "mix" does not give.
+  it("a full profile sets the FX inserted in its channel, and in another one once the engineer moves it there", async () => {
+    cache.applyChange({ path: "/ch/3/preins/ins", value: "FX2" });
+    cache.applyChange({ path: "/ch/3/postins/ins", value: "NONE" });
+    await bridge.configure({
+      ...settings,
+      safes: emptyBridgeSafes(),
+      profiles: [BridgeProfileSchema.parse({ id: "keys", name: "Keys", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { ...emptyBridgeSafes(), ch: [3] } })],
+    });
+    const ready = (): boolean => bridge.getStatus().native.proxy?.map.state === "ready" && !bridge.getStatus().native.proxy?.map.stale;
+    const t = await tablet();
+    await waitFor(ready, 3000, "map ready");
+    t.send(encodeNodeId(native.idOf("fx/2/dcy")), encodeFloat(3.5));
+    t.send(encodeNodeId(native.idOf("fx/1/dcy")), encodeFloat(9));
+    await waitFor(() => native.get("fx/2/dcy") === 3.5, 2000, "its FX applied");
+    await waitFor(() => bridge.getStatus().recentBlocks.length === 1, 2000, "another FX refused");
+    const moved: WingParamChange = { path: "/ch/3/preins/ins", shadow: false, value: "FX1", valueKind: "string", receivedAt: Date.now() };
+    cache.applyChange(moved);
+    bridge.onParamChange(moved);
+    await waitFor(() => !ready(), 2000, "mapped again").catch(() => undefined);
+    await waitFor(ready, 3000, "map ready");
+    t.send(encodeNodeId(native.idOf("fx/1/dcy")), encodeFloat(4));
+    await waitFor(() => native.get("fx/1/dcy") === 4, 2000, "the FX now there");
   });
 
   it("stops listening when turned off", async () => {

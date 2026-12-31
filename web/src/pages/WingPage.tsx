@@ -135,7 +135,7 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
   bridgeSafesScope: {
     label: "On the only strips writable",
     help: "What bridged apps may change on them. Not used while the marked strips are protected.",
-    options: { mix: "Mix: its own bus (not its sends out), levels/pan of the sends into it", full: "Everything (EQ, dynamics…)" },
+    options: { mix: "Mix: its own bus (not its sends out), levels/pan of the sends into it", full: "Everything (EQ, dynamics, inserted FX…)" },
     shownWith: "bridgeEnabled",
   },
   bridgeNative: {

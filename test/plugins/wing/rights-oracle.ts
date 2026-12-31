@@ -7,7 +7,7 @@ import type { BridgeProfile, BridgeSafes, WingConfig } from "../../../src/plugin
 
 const N = { ch: [1, 2, 5], aux: [1], bus: [3, 4, 9], main: [1, 2], mtx: [1, 2], dca: [8, 9] } as const;
 const WRITES = [
-  "/$ctl/lib/$action", "/cfg/mon/1/lvl", "/cfg/solo/dim", "/io/out/LCL/1/in", "/mgrp/1/mute",
+  "/$ctl/lib/$action", "/cfg/mon/1/lvl", "/cfg/solo/dim", "/io/out/LCL/1/in", "/mgrp/1/mute", ...Array.from({ length: 16 }, (_, i) => [`/fx/${i + 1}/dcy`, `/fx/${i + 1}/mdl`]).flat(),
   ...Object.entries(N).flatMap(([kind, all]) => all.flatMap((n) => ["fdr", "mute", "name", "eq/on", "eq/1g", "dyn/thr", "preins/ins", "preins/on"].map((leaf) => `/${kind}/${n}/${leaf}`))),
   ...(["ch", "aux", "bus", "main"] as const).flatMap((from) =>
     N[from].flatMap((n) =>
@@ -15,6 +15,8 @@ const WRITES = [
     ),
   ),
 ];
+/** An FX inserted in every strip tried that takes one. */
+const INSERTED: Record<string, number[]> = { "ch:1": [1], "ch:2": [10], "ch:5": [2, 3], "aux:1": [4], "bus:3": [5], "bus:4": [6], "bus:9": [7], "main:1": [8], "main:2": [11], "mtx:1": [12], "mtx:2": [9] };
 const recognises = ({ match }: BridgeProfile, d: ClientIdentity): boolean =>
   (match.ip === undefined || match.ip === d.ip) && (match.mac === undefined || match.mac === d.mac) && (match.model === undefined || match.model === d.model);
 const profileOf = (c: WingConfig, d: ClientIdentity): BridgeProfile | undefined => {
@@ -22,10 +24,11 @@ const profileOf = (c: WingConfig, d: ClientIdentity): BridgeProfile | undefined 
   const most = Math.max(...candidates.map((p) => Object.keys(p.match).length));
   return candidates.find((p) => Object.keys(p.match).length === most);
 };
+const inserted = (kind: string, n: number): number[] => INSERTED[`${kind}:${n}`] ?? [];
 const mayWrite = (c: WingConfig, own: BridgeProfile | undefined): boolean[] => {
   const opts = { protectGlobal: c.bridgeProtectGlobal, mode: c.bridgeSafesMode, scope: c.bridgeSafesScope };
-  const global = buildGlobalPolicy(c.bridgeSafes, () => undefined, opts);
-  const policy = own ? buildClientPolicy(own, global, () => undefined, opts) : global;
+  const global = buildGlobalPolicy(c.bridgeSafes, () => undefined, opts, inserted);
+  const policy = own ? buildClientPolicy(own, global, () => undefined, opts, inserted) : global;
   return WRITES.map((path) => policy.refusalFor(path) === null);
 };
 const both = (a: BridgeSafes, b: BridgeSafes): BridgeSafes =>
@@ -55,3 +58,9 @@ function pool(was: WingConfig, next: WingConfig, connected: readonly ClientIdent
 
 /** The gate has to ask: one of them loses something. */
 export const someoneLoses = (was: WingConfig, next: WingConfig, connected: readonly ClientIdentity[] = []): boolean => pool(was, next, connected).some((d) => loses(was, next, d));
+
+/** The writes a global allow-list gives under each scope, the FX inserted in its strips among them. */
+export const givenBy = (bridgeSafes: BridgeSafes, scope: "mix" | "full"): string[] => {
+  const policy = buildGlobalPolicy(bridgeSafes, () => undefined, { mode: "whitelist", scope }, inserted);
+  return WRITES.filter((path) => policy.refusalFor(path) === null);
+};

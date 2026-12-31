@@ -1,9 +1,9 @@
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { BridgeIdentityDirectory, type BridgeClient, type ConnectedClient } from "./wing-bridge-directory.js";
 import { BridgeListeners, LISTENER_KINDS, type BridgeListenErrors } from "./wing-bridge-listeners.js";
-import { countSafes, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
+import { countSafes, INSERTS_GIVEN, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
 import { consoleUnder, peerEndpointKey, routingViewOfSettings, type BridgeSettings } from "./wing-bridge-settings.js";
-import { BridgeConsoleSide, type BridgeSideHost, type MixStrip } from "./wing-bridge-side.js";
+import { BridgeConsoleSide, type BridgeSideHost, type InsertStrip } from "./wing-bridge-side.js";
 import { matchProfile, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import type { BridgeMeterStatus, WingBridgeMeters } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
@@ -178,8 +178,8 @@ function sameConsole(started: BridgeSettings, live: BridgeSettings | null): Brid
   return live && consoleAddress(live.consoleHost, live.consoleNativePort) === consoleAddress(started.consoleHost, started.consoleNativePort) ? live : null;
 }
 
-/** Which FX an insert holds: a mix profile may set that FX's parameters, so the bridge follows it. */
-const INSERT_PATH_RE = /^\/(bus|main|mtx)\/(\d+)\/(preins|postins)\/ins$/;
+/** Which FX an insert holds: an allow-list may give that FX's parameters, so the bridge follows it. */
+const INSERT_PATH_RE = /^\/(ch|aux|bus|main|mtx)\/(\d+)\/(preins|postins)\/ins$/;
 
 /** A processing model leaf: changing it gives the nodes below its parent new ids (assumed, A15). */
 const MODEL_PATH_RE = /^(.*)\/\$?mdl$/i;
@@ -230,7 +230,7 @@ export class WingBridge {
       enabled: () => !!this.settings?.enabled,
       usesB: () => this.usesB(),
       safeStrips: (kind) => this.safeStrips(kind),
-      mixStrips: () => this.mixStrips(),
+      insertStrips: () => this.insertStrips(),
       rulesChanged: () => this.rebuildRules(),
       noteError: (message) => (this.lastError = message),
       onPush: (consoleId, msg) => this.osc?.handleConsolePush(msg.address, msg.args, consoleId),
@@ -385,7 +385,7 @@ export class WingBridge {
       this.native.forgetSubtree(processor, consoleId);
     }
     const insert = INSERT_PATH_RE.exec(change.path);
-    if (insert && this.mixStrips().some((strip) => strip.kind === insert[1] && strip.index === Number(insert[2]))) {
+    if (insert && this.insertStrips().some((strip) => strip.kind === insert[1] && strip.index === Number(insert[2]))) {
       void this.resolveInserts(consoleId);
     }
     const match = CONN_PATH_RE.exec(change.path);
@@ -410,25 +410,23 @@ export class WingBridge {
     return !!s && ((s.defaultConsole ?? "A") === "B" || s.profiles.some((p) => p.console === "B"));
   }
 
-  /** Buses/mains/matrices a "mix" profile allows: the FX inserted in them is followed (resolveInserts). */
-  private mixStrips(): MixStrip[] {
-    const strips = new Map<string, MixStrip>();
+  /** The strips an allow-list (the global one, a profile's) gives the inserted FX of: those FX are followed (resolveInserts). */
+  private insertStrips(): InsertStrip[] {
+    const strips = new Map<string, InsertStrip>();
     const s = this.settings;
-    if (s?.safesMode === "whitelist" && s.safesScope === "mix") {
-      for (const kind of ["bus", "main", "mtx"] as const) {
-        for (const index of s.safes[kind]) {
+    const give = (allow: BridgeSafes, scope: "mix" | "full"): void => {
+      for (const kind of INSERTS_GIVEN[scope]) {
+        for (const index of allow[kind]) {
           strips.set(`${kind}:${index}`, { kind, index });
         }
       }
+    };
+    if (s?.safesMode === "whitelist") {
+      give(s.safes, s.safesScope);
     }
-    for (const profile of this.settings?.profiles ?? []) {
-      if (profile.mode !== "allow" || profile.scope !== "mix") {
-        continue;
-      }
-      for (const kind of ["bus", "main", "mtx"] as const) {
-        for (const index of profile.allow[kind]) {
-          strips.set(`${kind}:${index}`, { kind, index });
-        }
+    for (const profile of s?.profiles ?? []) {
+      if (profile.mode === "allow") {
+        give(profile.allow, profile.scope);
       }
     }
     return [...strips.values()];

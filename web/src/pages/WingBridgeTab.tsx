@@ -1130,7 +1130,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
               onChange={(e) => void (configure.isPending || sendSetting(confirm, configure, { safesScope: e.target.value as BridgeStatus["safesScope"] }))}
             >
               <option value="mix">Mix: its own bus (not its sends out), levels/pan of the sends into it</option>
-              <option value="full">Everything (EQ, dynamics…)</option>
+              <option value="full">Everything (EQ, dynamics, inserted FX…)</option>
             </select>
           </label>
         )}
@@ -1670,7 +1670,7 @@ function ProfileEditor({
             <span>On them</span>
             <select value={profile.scope} onChange={(e) => set({ scope: e.target.value as BridgeProfile["scope"] })}>
               <option value="mix">Mix: its own bus (not its sends out), levels/pan of the sends into it</option>
-              <option value="full">Everything (EQ, dynamics…)</option>
+              <option value="full">Everything (EQ, dynamics, inserted FX…)</option>
             </select>
           </label>
         )}

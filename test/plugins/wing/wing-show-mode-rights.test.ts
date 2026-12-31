@@ -58,6 +58,13 @@ describe("show mode's rights gate: what each device may write, before and after"
       reasons: ['profile "P" will apply to 1 connected app: it will only be able to change the strips it lists'],
     },
     {
+      // The oracle's: the FX of a strip the global list gives stays writable under extra safe strips.
+      what: "the FX inserted in bus 3 is all a tablet could still set",
+      was: { ...WHITELIST, bridgeSafes: strips({ bus: [3] }), bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, safes: { bus: [3] } })] },
+      patch: { bridgeProfiles: [profile({ match: { ip: "10.0.0.21" }, mode: "allow", allow: { main: [1] }, applyGlobal: false })] }, connected: T21,
+      reasons: ['profile "P" will let its devices change less: they will only be able to change the strips it lists (1 connected app now)'],
+    },
+    {
       what: "a new profile on a model, two of them connected",
       was: {}, patch: { bridgeProfiles: [profile({ match: { model: "ipad" }, ...BUS3 })] }, connected: [tablet(21, { model: "iPad" }), tablet(22, { model: "iPad" }), tablet(23)],
       reasons: ['profile "P" will apply to 2 connected apps: they will only be able to change the strips it lists'],

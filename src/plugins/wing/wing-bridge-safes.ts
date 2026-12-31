@@ -313,10 +313,17 @@ interface AllowRule {
 }
 
 /**
- * The FX slots inserted in a bus/main/matrix (`/bus/N/preins/ins` = "FX3" -> 3), or undefined while
+ * The strips an FX can be inserted in, and the kinds whose inserted FX an allow-list gives under each scope: under "mix",
+ * those that are the device's own mix; under "full", every one (a DCA has no insert).
+ */
+export type InsertKind = "ch" | "aux" | "bus" | "main" | "mtx";
+export const INSERTS_GIVEN: Readonly<Record<"mix" | "full", readonly InsertKind[]>> = { mix: ["bus", "main", "mtx"], full: ["ch", "aux", "bus", "main", "mtx"] };
+
+/**
+ * The FX slots inserted in a strip (`/bus/N/preins/ins` = "FX3" -> 3), or undefined while
  * not known: then none of its FX is writable.
  */
-export type InsertLookup = (kind: "bus" | "main" | "mtx", index: number) => number[] | undefined;
+export type InsertLookup = (kind: InsertKind, index: number) => number[] | undefined;
 
 /**
  * Under "mix", refused on the device's own bus/main/matrix: which FX is loaded in an insert (switching
@@ -328,7 +335,7 @@ export type InsertLookup = (kind: "bus" | "main" | "mtx", index: number) => numb
 const INSERT_NODES = new Set(["preins", "postins"]);
 const denyOwnMix = (rest: string[]) =>
   (INSERT_NODES.has(rest[0] as string) && (rest.length === 1 || rest[1] === "ins")) || rest[0] === "send" || rest[0] === "main";
-/** ...and so does the model of the FX loaded there: only its parameters are the device's. */
+/** Under either scope, the model of the FX loaded there: only its parameters are the device's. */
 const denyFxModel = (rest: string[]) => rest[0] === "mdl";
 
 function allowRules(allow: BridgeSafes, scope: "mix" | "full", insertLookup: InsertLookup): AllowRule[] {
@@ -336,19 +343,13 @@ function allowRules(allow: BridgeSafes, scope: "mix" | "full", insertLookup: Ins
   // Under "mix", an allowed bus/main/matrix is the device's own mix: all of its processing (EQ,
   // dynamics...) is its own to set, and so are the parameters of the FX inserted in it — but not
   // which FX is inserted, nor that FX's model. An allowed channel/aux/DCA feeds everyone, so only
-  // its mixing controls.
+  // its mixing controls. "full" gives all of that and the rest of the strip, any kind of it: which FX is
+  // inserted too, its model aside (an FX belongs to the console, not to the strip it is lent to).
   const strip = (kind: SafeKind, n: number) => {
-    const ownMix = OWN_MIX_KINDS.has(kind);
-    if (scope === "full") {
-      rules.push({ pattern: [is(kind), is(String(n))] });
-      return;
-    }
-    if (!ownMix) {
-      rules.push({ pattern: [is(kind), is(String(n))], leaves: STRIP_MIX_LEAVES[kind] });
-      return;
-    }
-    rules.push({ pattern: [is(kind), is(String(n))], deny: denyOwnMix });
-    for (const slot of insertLookup(kind as "bus" | "main" | "mtx", n) ?? []) {
+    const pattern = [is(kind), is(String(n))];
+    rules.push(scope === "full" ? { pattern } : OWN_MIX_KINDS.has(kind) ? { pattern, deny: denyOwnMix } : { pattern, leaves: STRIP_MIX_LEAVES[kind] });
+    const inserts = INSERTS_GIVEN[scope].find((each) => each === kind);
+    for (const slot of inserts === undefined ? [] : (insertLookup(inserts, n) ?? [])) {
       rules.push({ pattern: [is("fx"), is(String(slot))], deny: denyFxModel });
     }
   };
@@ -488,6 +489,12 @@ function namedStrips(kind: SafeKind, lists: readonly BridgeSafes[]): number[] {
   return unnamed === undefined ? named : [...named, unnamed];
 }
 
+/**
+ * An FX of its own for every strip, numbered past the console's: which strip's FX a device may set is compared, not
+ * which slot is in it now. It can be all a change takes: extra safe strips leave the FX of a strip the global list gives.
+ */
+const insertedIn: InsertLookup = (kind, index) => [1000 * (1 + INSERTS_GIVEN.full.indexOf(kind)) + index];
+
 /** One path of each part of the console the rules tell apart, for the strips `lists` name. */
 function samplePaths(lists: readonly BridgeSafes[]): string[] {
   const of = (kind: SafeKind): number[] => namedStrips(kind, lists);
@@ -496,6 +503,7 @@ function samplePaths(lists: readonly BridgeSafes[]): string[] {
     // Its mix, its processing, and what "mix" keeps from the owner of a bus.
     paths.push(...of(kind).flatMap((n) => [`/${kind}/${n}/fdr`, `/${kind}/${n}/eq/on`, `/${kind}/${n}/preins/ins`]));
   }
+  paths.push(...INSERTS_GIVEN.full.flatMap((kind) => of(kind).flatMap((n) => (insertedIn(kind, n) ?? []).map((slot) => `/fx/${slot}/dcy`))));
   const into = { send: of("bus").map((n) => `send/${n}`), main: of("main").map((n) => `main/${n}`), mtx: of("mtx").map((n) => `send/MX${n}`) };
   for (const from of ["ch", "aux", "bus", "main"] as const) {
     const targets = from === "main" ? into.mtx : [...into.send, ...into.main, ...into.mtx];
@@ -512,10 +520,10 @@ export interface DeviceRights {
 
 /** Whether a device with `rights` may write a path: the policies the bridge enforces answer (buildClientPolicy). */
 export function writableUnder({ global, profile }: DeviceRights): (path: string) => boolean {
-  // The input patches and the inserted FX are the console's: no setting of the rights changes them.
+  // The input patches are the console's: no setting of the rights changes them.
   const noSources: SourceLookup = () => ({ main: null, alt: null });
-  const everyone = buildGlobalPolicy(global.safes, noSources, global);
-  const policy = profile ? buildClientPolicy({ id: "", name: "", match: {}, console: "A", ...profile }, everyone, noSources, global) : everyone;
+  const everyone = buildGlobalPolicy(global.safes, noSources, global, insertedIn);
+  const policy = profile ? buildClientPolicy({ id: "", name: "", match: {}, console: "A", ...profile }, everyone, noSources, global, insertedIn) : everyone;
   return (path) => policy.refusalFor(path) === null;
 }
 
