@@ -456,8 +456,8 @@ Each is coded to fail safe; the answers decide whether a default can change.
 
 ### 5.1d Names on the layers (docs/wing-protocol/10-displayed-names.md)
 
-To verify: nothing below was seen by this server yet. On console A, bridge off; note the name of the slot
-used, to put it back.
+To verify: nothing below was seen by this server yet. On console A, bridge off; before changing them, note
+what to put back: the name of the slot used ______, channel 40's name ______, the custom control's label ______.
 
 - [ ] **Do (`|`):** on the console, name a slot of a user layer `|BUBBLE SMOKE`, then `BUBBLE |SMOKE`, then
   `|BUBBLE |SMOKE`. After each, read it back: `wing_dump` of `/$ctl/layer` (or of the branch of that bank and
@@ -474,11 +474,11 @@ used, to put it back.
 - [ ] **Expect (to verify):** 16 `i` and 8 `é`, if the 16 bytes of a strip's name hold for a layer's.
 - [ ] **Write down:** stored: `i` ______ `é` ______; does a `|` count as one of them ______.
 - [ ] **Do (elsewhere):** set channel 40's name to `|Ab Cd` with `wing_channel_set_name`, then a custom
-  control's label to the same on the console.
+  control's label to the same on the console (both noted first).
 - [ ] **Write down:** channel 40 reads back ______, its scribble strip highlights ______; the label highlights
   ______.
-- [ ] **If it fails:** a name not found in the node tree can only be judged on the screen: say so. Put the
-  names back.
+- [ ] **If it fails:** a name not found in the node tree can only be judged on the screen: say so.
+- [ ] **Afterwards:** put back the slot's name, channel 40's and the custom control's label, as noted.
 
 ### 5.2 OSC app on B
 
