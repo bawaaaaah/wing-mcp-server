@@ -823,6 +823,26 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(saves).to.be.above(2);
   });
 
+  it("strips added to a profile while the checks of fourteen FX take most of the time: they are read within two heartbeats or so", async () => {
+    const channels = Array.from({ length: 38 }, (_, i) => i + 1);
+    const giving = channels.slice(0, 14);
+    const profileOf = (ch: readonly number[]) => ({ bridgeProfiles: [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { ch } }] });
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { ...Object.fromEntries(giving.map((n) => [n, n])), 38: 15 }, latencyMs: 90 }, profileOf(giving));
+    const { clock } = rig;
+    await clock.pass(40_000);
+    expect(giving.filter((slot) => !rig.writable(slot)), "given").to.deep.equal([]);
+    const asked = rig.asked(1);
+    await clock.until(() => rig.asked(1) > asked, 10_000);
+    await clock.pass(3000);
+    await rig.configure(profileOf(channels));
+    // All seventy-six reads, a rest for the first of them, would take nine seconds.
+    expect(await clock.until(() => rig.writable(15), 120_000)).to.be.below(18_500);
+    // A right gone leaves at the next check all the same, the others' reads still left.
+    rig.hold(3, "NONE");
+    expect(await clock.until(() => !rig.writable(3), 60_000)).to.be.below(12_000);
+    await clock.pass(2000);
+  });
+
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
     const { clock } = rig;

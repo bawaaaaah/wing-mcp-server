@@ -32,8 +32,9 @@ const SILENT_CHECKS_APART_MS = 5000;
 /**
  * A console slower than this to answer is given a rest as long as its answer took, before the next insert
  * is asked for: the requests of others, one at a time with these, find the queue free. At most REST_MAX_MS, and
- * REST_PER_READ_MS in one read of several strips: past it, a slow console with many strips would never be done
- * with. None in the read of them all while nothing is known, no FX being writable until it ends.
+ * REST_PER_READ_MS in one read of several strips, the retry that goes on with it after a check included: past it, a
+ * slow console with many strips would never be done with. None in the read of them all while nothing is known, no FX
+ * being writable until it ends.
  */
 const REST_FROM_MS = 50;
 const REST_MAX_MS = 1000;
@@ -196,6 +197,9 @@ class InsertReading {
   readonly giveWay = new AbortController();
   /** A check whose request waited too long for the queue, or found it full: the rest goes ahead (CHECK_WAITS_MS). */
   hindered = false;
+
+  /** `rightsAlone`: a check that asks for no insert known to give nothing, other strips waiting to be read for the first time. */
+  constructor(readonly rightsAlone: boolean) {}
 }
 
 /** What the rules of every side are built from: the bridge settings that bear on safes. */
@@ -352,6 +356,8 @@ export class BridgeConsoleSide implements Disposable {
   private restUntil = 0;
   /** What the read under way may still rest (REST_PER_READ_MS). */
   private restLeftMs = 0;
+  /** What the next retry may rest: what the read it goes on with had left, when that one gave way to a check. */
+  private retryRestMs = REST_PER_READ_MS;
   private resolveGeneration = 0;
   private safeRules: SafeRules;
   private global: ClientPolicy;
@@ -707,6 +713,11 @@ export class BridgeConsoleSide implements Disposable {
     return this.followedStrips().filter((strip) => !this.isKnown(strip) || this.putOff.has(stripKey(strip)) || insertKeys(strip).some((key) => twice.has(key)));
   }
 
+  /** Some of the followed strips were not asked for yet: those just added to a profile, say. */
+  private someUnread(): boolean {
+    return this.followedStrips().some((strip) => !this.isKnown(strip) && this.failuresOf(strip) === 0);
+  }
+
   private isKnown(strip: InsertStrip): boolean {
     return insertKeys(strip).every((key) => this.knownInserts.has(key));
   }
@@ -757,8 +768,7 @@ export class BridgeConsoleSide implements Disposable {
     const strips = this.byAge(this.followedStrips());
     const others = strips.filter((strip) => !this.holdsFx(strip) && this.isKnown(strip));
     // While some were never asked for, the retry it interrupts reads those: what they hold is not known at all.
-    const unread = strips.some((strip) => !this.isKnown(strip) && this.failuresOf(strip) === 0);
-    const checked = [...strips.filter((strip) => this.holdsFx(strip)), ...others.slice(0, unread ? 0 : OTHER_STRIPS_PER_CHECK)];
+    const checked = [...strips.filter((strip) => this.holdsFx(strip)), ...others.slice(0, this.someUnread() ? 0 : OTHER_STRIPS_PER_CHECK)];
     if (checked.length > 0) {
       void this.readInsertsOf(checked, "check");
     }
@@ -775,17 +785,17 @@ export class BridgeConsoleSide implements Disposable {
   private async readInsertsOf(strips: readonly InsertStrip[], why: InsertRead, givenAt: ReadonlySet<number> = new Set()): Promise<void> {
     this.reading?.giveWay.abort();
     const startedAt = performance.now();
-    const reading = new InsertReading();
-    const { pushed } = reading;
-    this.reading = reading;
     // A check due before a read of them all is made by it, or pushes in a row would leave none.
     const checks = why === "check" || (why === "all" && this.checkDue);
+    const reading = new InsertReading(checks && this.someUnread());
+    const { pushed } = reading;
+    this.reading = reading;
     this.checkDue = false;
     if (checks) {
       // The one to come after a pause is this one.
       this.clearCheckSoon();
     }
-    this.restLeftMs = why === "all" && this.knownInserts.size === 0 ? 0 : REST_PER_READ_MS;
+    this.restLeftMs = why === "retry" ? this.retryRestMs : why === "all" && this.knownInserts.size === 0 ? 0 : REST_PER_READ_MS;
     let read = new Map(this.knownInserts);
     // What this read's own answers told: the same FX in two of them is in neither, where one read before just moved.
     const told = new InsertNews();
@@ -869,6 +879,9 @@ export class BridgeConsoleSide implements Disposable {
       }
     }
     this.reading = null;
+    if (why !== "check") {
+      this.retryRestMs = reading.giveWay.signal.aborted || this.checkDue ? this.restLeftMs : REST_PER_READ_MS;
+    }
     // Two silent ones ended it before the end of them (a check of its own leaves those to the next one).
     const unmade = checks && !queueFull && left.some((strip) => this.givesFx(strip));
     this.checkDue ||= unmade;
@@ -997,14 +1010,15 @@ export class BridgeConsoleSide implements Disposable {
   /**
    * The FX slot in each insert of a strip (null: none), up to the first that cannot be read, or until the read is
    * given up. `urgent`: for a check, and an FX is given there. The queue hindering it, its insert that gives one is
-   * asked for ahead of the others' requests, and the other insert is not.
+   * asked for ahead of the others' requests, and the other insert is not; nor is one known while strips were
+   * never read (rightsAlone): a check of both would leave those little of the time between two heartbeats.
    */
   private async readInserts({ kind, index }: InsertStrip, reading: InsertReading, urgent: boolean): Promise<InsertAnswer> {
     const slots: [string, number | null][] = [];
     for (const node of insertNodes({ kind, index })) {
       const key = insertKey(kind, index, node);
       const ask = async (): Promise<number | string | undefined | typeof NOT_SENT | typeof NOT_ASKED> => {
-        if (urgent && reading.hindered && !this.inserts.has(key)) {
+        if (urgent && !this.inserts.has(key) && (reading.hindered || (reading.rightsAlone && this.knownInserts.has(key)))) {
           return NOT_ASKED;
         }
         await this.rest();
