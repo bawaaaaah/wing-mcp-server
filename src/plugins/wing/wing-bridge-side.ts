@@ -912,15 +912,19 @@ export class BridgeConsoleSide implements Disposable {
   /**
    * A link to this console just opened: patches it did not give earlier may come now. The inserts are
    * read again even when known: the link may have dropped with the network, too briefly for the
-   * heartbeat to see, and a change made meanwhile gone unheard.
+   * heartbeat to see, and a change made meanwhile gone unheard. Never for a mere tablet joining a link
+   * already open, nor are the silent strips forgotten for one `resumed`, which was not lost: they would all be
+   * asked for again each time, everyone else's requests behind them for a minute.
    */
-  linkOpened(): void {
+  linkOpened(resumed = false): void {
     if (!this.safeRules.sourcesReady) {
       this.sourcesRetry.clear();
       void this.resolveSources();
     }
-    this.forgetSilences();
-    this.insertsRetry.reset();
+    if (!resumed) {
+      this.forgetSilences();
+      this.insertsRetry.reset();
+    }
     void this.resolveInserts();
   }
 

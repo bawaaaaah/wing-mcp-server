@@ -880,11 +880,11 @@ export class WingBridge {
       allowedOrigins: () => this.settings?.allowedOrigins ?? [],
     });
     // A console's native link just opened: it answers, so patches and inserts it did not give earlier may come now.
-    native.on("connected", (consoleId) => {
+    native.on("connected", (consoleId, resumed) => {
       if (!isConsoleId(consoleId)) {
         return;
       }
-      this.sides[consoleId].linkOpened();
+      this.sides[consoleId].linkOpened(resumed);
     });
     native.on("blocked", (entry) =>
       this.noteBlocked({

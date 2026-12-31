@@ -939,6 +939,9 @@ class ConsoleLane {
    * its lane was idle is noticed, and its map is not used for another console.
    */
   boundTo: string | null = null;
+  /** The connection opened, and the bridge was not told yet (takeOpened): "resumed" after this side closed it, no tablet left. */
+  private opened: "new" | "resumed" | null = null;
+  private closedIdle = false;
   private walking: Promise<void> | null = null;
   private lingerTimer: NodeJS.Timeout | null = null;
   private readonly readbacks = new Map<number, NodeJS.Timeout>();
@@ -961,6 +964,8 @@ class ConsoleLane {
       // Whatever went wrong before is over. The map and connection now belong to this address, even
       // with no safes (a map learned from tablets' own listings must be reset if the console moves).
       this.failed = null;
+      this.opened = this.closedIdle ? "resumed" : "new";
+      this.closedIdle = false;
       this.boundTo = this.upstream.endpointKey;
     });
     this.upstream.on("value", (id: number, value: Buffer) => this.broadcast(Buffer.concat([encodeNodeId(id), value])));
@@ -1013,6 +1018,13 @@ class ConsoleLane {
     return true;
   }
 
+  /** Whether the connection opened since this was last asked: once for all the tablets that share it. */
+  takeOpened(): "new" | "resumed" | null {
+    const { opened } = this;
+    this.opened = null;
+    return opened;
+  }
+
   /** A tablet routed to this console: the connection, lingering after the last one left, is kept. */
   add(session: NativeSession): void {
     if (this.lingerTimer) {
@@ -1032,6 +1044,7 @@ class ConsoleLane {
       this.lingerTimer = setTimeout(() => {
         this.lingerTimer = null;
         if (this.sessions.size === 0) {
+          this.closedIdle = this.upstream.state === "connected";
           this.upstream.close();
         }
       }, this.timing.upstreamLingerMs);
@@ -1057,6 +1070,7 @@ class ConsoleLane {
     // Another console may sit at the new address: what was mapped says nothing about it.
     this.map.clear();
     this.boundTo = null;
+    this.closedIdle = false;
     this.mapState = "idle";
     this.mapStale = false;
   }
@@ -1078,6 +1092,7 @@ class ConsoleLane {
   /** This console's connection failed: `message` says it, `err` (when an error did it) gives its code. */
   noteFailure(message: string, err?: unknown): void {
     this.failed = { message, failure: consoleFailureOf(err) };
+    this.closedIdle = false;
   }
 
   /** What is protected, or the console, changed: the map is walked again (now, when tablets are on it). */
@@ -1270,8 +1285,11 @@ class ConsoleLane {
 export interface WingNativeProxyEvents {
   /** A tablet connected ("address:port"). */
   session: [address: string];
-  /** A console's connection opened (the bridge reads that console's safe patches again then). */
-  connected: [consoleId: ConsoleId];
+  /**
+   * A console's connection opened, not one more tablet on it (the bridge reads that console's safe patches and
+   * inserts again then). `resumed`: it was not lost, but closed here once the last tablet had left.
+   */
+  connected: [consoleId: ConsoleId, resumed: boolean];
   /** A write, or a whole connection, refused (also kept in `blocked`). */
   blocked: [entry: NativeBlockedWrite];
 }
@@ -1780,7 +1798,10 @@ export class WingNativeProxy extends EventEmitter<WingNativeProxyEvents> {
     // Handled before anything of the tablet is played: whatever route() does, never unhandled.
     void opening.then(
       () => {
-        this.emit("connected", lane.consoleId);
+        const opened = lane.takeOpened();
+        if (opened) {
+          this.emit("connected", lane.consoleId, opened === "resumed");
+        }
         void lane.ensureMap();
         // Served: only now may the caps let another tablet go for it.
         if (!session.closed) {

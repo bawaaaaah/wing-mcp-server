@@ -7,11 +7,14 @@ import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
 import type { WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import { encodeChannelSelect } from "../../../src/plugins/wing/wing-meter-protocol.js";
+import { CONTROL_CHANNEL_ID } from "../../../src/plugins/wing/wing-native-codec.js";
 import type { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { VirtualClock } from "./virtual-clock.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
+import { NativeTestClient, WingNativeMock } from "./wing-native-mock.js";
 
 async function freeUdpPort(): Promise<number> {
   const socket = dgram.createSocket("udp4");
@@ -269,5 +272,51 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     rig.loadScene();
     expect(await clock.until(() => rig.writable(2), 60_000)).to.be.at.most(300);
     expect(rig.writable(1)).to.equal(false);
+  });
+
+  it("a tablet joining the native link already open has no silent strip asked for again", async () => {
+    const channels = Array.from({ length: 20 }, (_, i) => i + 1);
+    const native = new WingNativeMock();
+    const { port: meterTcpPort } = await native.start();
+    const tablets: NativeTestClient[] = [];
+    try {
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 1: 1 }, silent: channels.slice(4) }, { meterTcpPort, bridgeNative: true, bridgeDiscovery: false, bridgeNativePort: await freeUdpPort(), bridgeBindAddress: "127.0.0.1" });
+      const { clock } = rig;
+      // As a tablet does, or it is let go.
+      setInterval(() => tablets.forEach((tablet) => tablet.sendRaw(encodeChannelSelect(CONTROL_CHANNEL_ID))), 10_000);
+      const join = async (): Promise<void> => {
+        tablets.push(await clock.during(new NativeTestClient().connect(rig.bridge.getStatus().native.proxy?.listenPort ?? 0)));
+        await clock.pass(3000);
+        expect(rig.bridge.getStatus().consoles.A.native?.sessions).to.equal(tablets.length);
+      };
+      await clock.pass(100_000);
+      const silences = (): number => rig.reads.filter((path) => channels.slice(4).some((n) => path.startsWith(`/ch/${n}/`))).length;
+      const known = rig.asked(2);
+      await join();
+      expect(rig.asked(2), "the link opens: all read again").to.be.above(known);
+      await clock.pass(100_000);
+      const before = silences();
+      await join();
+      await join();
+      await clock.pass(20_000);
+      expect(silences() - before, "a retry's two at most").to.be.at.most(2);
+      expect(rig.writable(1)).to.equal(true);
+      // All gone, the link closed a while after; one comes back.
+      for (const tablet of tablets.splice(0)) {
+        tablet.close();
+      }
+      await clock.pass(40_000);
+      expect(rig.bridge.getStatus().consoles.A.native?.upstream).to.equal("disconnected");
+      const [silentBefore, readBefore] = [silences(), rig.asked(2)];
+      await join();
+      expect(rig.asked(2), "read again").to.be.above(readBefore);
+      await clock.pass(20_000);
+      expect(silences() - silentBefore, "not the silent ones").to.be.at.most(2);
+    } finally {
+      for (const tablet of tablets) {
+        tablet.close();
+      }
+      await native.stop();
+    }
   });
 });
