@@ -77,6 +77,36 @@ describe("Bridge tab: port refusals (mounted)", function () {
     expect(m.doc.getElementById("bridge-osc-port-error")).to.equal(null);
   });
 
+  // UI review: on a phone the words were under the screen's edge, the field alone in red.
+  it("a refusal comes into view; a listener failing on the saved port, there when the tab opens, moves nothing", async () => {
+    const failing = { ...status, enabled: true, listenErrors: { osc: "port 2223 is taken", native: null, discovery: null } } as BridgeStatus;
+    const scrolled: unknown[] = [];
+    let m: Awaited<ReturnType<typeof mountPage>> | null = null;
+    let proto: { scrollIntoView?: unknown } = {};
+    try {
+      m = await mountPage(WingBridgeTab, {}, {
+        seed: [[["wing-bridge"], failing]],
+        answer: (path, init) => (path.endsWith("/bridge") && init.method === "POST" ? { status: 422, body: { error: "bridgeNativePort: port 8980 is this server's own web and MCP port." } } : undefined),
+      });
+      mounted = m;
+      proto = Object.getPrototypeOf(m.container) as typeof proto;
+      proto.scrollIntoView = function (this: FakeElement, options: unknown): void {
+        scrolled.push([this.getAttribute("id"), options]);
+      };
+      await m.act(async () => {
+        m?.client.setQueryData(["wing-bridge"], { ...failing, listenErrors: { osc: "port 2223 is still taken", native: null, discovery: null } });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(m.doc.getElementById("bridge-osc-port-error")?.textContent).to.include("still taken");
+      expect(scrolled).to.deep.equal([]);
+      await m.type(portField(m, "Native port"), "8980");
+      await m.click(applyButtons(m)[1] as FakeElement, 50);
+      expect(scrolled).to.deep.equal([["bridge-native-port-error", { block: "nearest" }]]);
+    } finally {
+      delete proto.scrollIntoView;
+    }
+  });
+
   it("a refused native port is cleared when the field is edited (the saved port typed back)", async () => {
     const m = await mountPage(WingBridgeTab, {}, {
       seed: [[["wing-bridge"], status]],

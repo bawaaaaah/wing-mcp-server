@@ -449,11 +449,7 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
           <span>Also lock scene recall and console config while anything is safe</span>
         </label>
       </div>
-      {oscField.said && (
-        <p id="bridge-osc-port-error" className="error" role="alert">
-          {oscField.said}
-        </p>
-      )}
+      <PortMessage id="bridge-osc-port-error" error={oscField} />
       {configure.isError && !portRefusal(configure.error, configure.variables) && <p className="error">{friendlyError(configure.error)}</p>}
       {/* Another failure (console B's meters); an older server's listener failures too (no listenErrors). */}
       {status.lastError && <p className="error">{friendlyError(status.lastError)}</p>}
@@ -476,6 +472,8 @@ function BridgeStatusCard({ status }: { status: BridgeStatus }) {
 /** What a port field shows: the words said by it, whether it is marked invalid, and what describes it. */
 interface PortFieldError {
   said: string | null;
+  /** `said` answers the port just applied, rather than its listener failing on the one saved. */
+  refused: boolean;
   invalid: boolean;
   describedBy: string | undefined;
 }
@@ -494,10 +492,11 @@ function portErrors(
     return refusal ? [refusal] : [];
   });
   const field = (name: PortField): PortFieldError => {
-    const said = refusals.find((r) => r.typed === name)?.text ?? status.listenErrors?.[name] ?? null;
+    const refusal = refusals.find((r) => r.typed === name)?.text;
+    const said = refusal ?? status.listenErrors?.[name] ?? null;
     const other = refusals.find((r) => r.fields.has(name));
     const describedBy = said !== null ? `bridge-${name}-port-error` : other ? `bridge-${other.typed}-port-error` : undefined;
-    return { said, invalid: describedBy !== undefined, describedBy };
+    return { said, refused: refusal !== undefined, invalid: describedBy !== undefined, describedBy };
   };
   return {
     osc: field("osc"),
@@ -510,6 +509,21 @@ function portErrors(
       }
     },
   };
+}
+
+/** What a port field says, under its card's settings: a refusal, on a phone below the screen's edge, comes into view. */
+function PortMessage({ id, error: { said, refused } }: { id: string; error: PortFieldError }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (refused) {
+      ref.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [refused, said]);
+  return said === null ? null : (
+    <p id={id} ref={ref} className="error" role="alert">
+      {said}
+    </p>
+  );
 }
 
 /** A port typed in a field, or undefined when it is not one (empty, 0, a fraction, over 65535). */
@@ -869,11 +883,7 @@ function NativeAppsSection({
           </button>
         </div>
       </div>
-      {portError.said && (
-        <p id="bridge-native-port-error" className="error" role="alert">
-          {portError.said}
-        </p>
-      )}
+      <PortMessage id="bridge-native-port-error" error={portError} />
       {status.listenErrors?.discovery && (
         <p className="error" role="alert">
           {status.listenErrors.discovery}
