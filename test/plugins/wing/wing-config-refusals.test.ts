@@ -151,6 +151,22 @@ describe("Config refusals", () => {
       }
     });
 
+    it("a long one pasted is quoted around what it is refused for, no character nor code cut in two", () => {
+      const quotedOf = (typed: string): string => {
+        const err = thrown(() => validateConfigChange(stored(), WingConfigSchema.parse({ ...stored(), bridgeBindAddress: typed }), null));
+        const { message } = err as Error;
+        expect(message.length, "the whole of it").to.be.below(280);
+        return /"(.*)" has/s.exec(message)?.[1] ?? message;
+      };
+      const zero = String.raw`\u200B`;
+      expect(quotedOf("10.0.0.5\u200b" + "x".repeat(700)), "near its start").to.equal(`10.0.0.5${zero}${"x".repeat(56)}…`);
+      expect(quotedOf("x".repeat(700) + "\u200b.5"), "at its end").to.equal(`…${"x".repeat(30)}${zero}.5`);
+      expect(quotedOf("x".repeat(400) + "\u200b".repeat(300)), "in the middle").to.equal(`…${"x".repeat(30)}${zero.repeat(6)}…`);
+      expect(quotedOf("a".repeat(200) + " " + "b".repeat(200)), "a space").to.equal(`…${"a".repeat(30)} ${"b".repeat(39)}…`);
+      expect(quotedOf("\u{1f468}".repeat(100) + "\u200b" + "\u{1f468}".repeat(100))).to.equal(`…${"\u{1f468}".repeat(30)}${zero}${"\u{1f468}".repeat(2)}…`);
+      expect(quotedOf("x".repeat(61) + "\u{e0020}"), "as long as is quoted").to.equal("x".repeat(61) + String.raw`\u{E0020}`);
+    });
+
     it("an IPv6 address is refused with the OSC bridge on (IPv4 sockets), new only", () => {
       const v6 = { ...stored(), bridgeBindAddress: "fd00::5" };
       const err = thrown(() => validateConfigChange(stored(), v6, null));

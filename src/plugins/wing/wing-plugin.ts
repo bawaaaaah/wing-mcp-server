@@ -351,6 +351,26 @@ const JOINED_LETTER =
  */
 const UNSEEN = new RegExp(String.raw`(?!(?<=${JOINED_LETTER})[\u200c\u200d]${JOINED_LETTER})[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]`, "gv");
 
+/** At most how long a refused interface is quoted, and how much of it before what it is refused for. */
+const QUOTED_MAX = 70;
+const QUOTED_BEFORE = 30;
+
+/** `shown`, or QUOTED_MAX of it (a page was pasted) with what is `at` that character in it: no character is cut in two, nor the code one is told by. */
+function quoted(shown: string, at: number): string {
+  const before = [...shown.slice(0, at)];
+  // Told by its code, that one is nine long at most.
+  const from = at + 9 <= QUOTED_MAX ? 0 : before.length - QUOTED_BEFORE;
+  const parts = [...before.slice(from), ...(shown.slice(at).match(/\\u\{[\dA-F]+\}|\\u[\dA-F]{4}|./gsu) ?? [])];
+  let kept = "";
+  for (const part of parts) {
+    if (kept.length + part.length > QUOTED_MAX) {
+      break;
+    }
+    kept += part;
+  }
+  return `${from > 0 ? "…" : ""}${kept}${kept.length < parts.join("").length ? "…" : ""}`;
+}
+
 /**
  * A bridge interface with a space inside it, or a character nobody sees (a zero-width space, pasted from a page):
  * neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save.
@@ -366,7 +386,8 @@ function bindAddressSpaceProblem(address: string, stored: string | undefined): s
     unseen === " "
       ? "has a space inside it: enter this machine's address on that interface"
       : `has an invisible character in it (U+${code(unseen)}): clear the field and type this machine's address on that interface again`;
-  return `"${shown}" ${what} (e.g. 192.168.1.5), or leave it empty for every interface.`;
+  // As far in what is shown as in the address: nothing before it is told otherwise.
+  return `"${quoted(shown, address.search(UNSEEN))}" ${what} (e.g. 192.168.1.5), or leave it empty for every interface.`;
 }
 
 /**
