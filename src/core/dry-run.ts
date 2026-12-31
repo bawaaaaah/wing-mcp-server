@@ -1,6 +1,6 @@
 // A dry run asked for where no route reads it: refused rather than the change made.
 
-import express, { type RequestHandler } from "express";
+import express, { type Request, type RequestHandler } from "express";
 
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -37,13 +37,26 @@ export function namesDryRun(key: string): boolean {
   return DRY_RUN.test(words);
 }
 
+/** The query string names a dry run, as a parameter or as the value of one (`?mode=dryRun`): no write route takes a value that reads so. */
+function queryAsks(req: Request): boolean {
+  return Object.entries(req.query).some(([key, value]) => namesDryRun(key) || [value].flat().some((each) => typeof each === "string" && namesDryRun(each)));
+}
+
+/** A header does: by its name (`X-Dry-Run`, `Dry-Run`), or `Prefer`, which other APIs take one in, by its value (`Prefer: dry-run`). */
+function headersAsk(req: Request): boolean {
+  return Object.keys(req.headers).some(namesDryRun) || namesDryRun([req.headers.prefer ?? ""].flat().join(" "));
+}
+
 /**
- * Refuses (400) a write whose query string asks for a dry run (`?dryRun=true`, `?dry_run=1`, however it is spelled):
- * a route that takes one reads it in the body, and would make the change the client asked to look at.
+ * Refuses (400) a write that asks for a dry run beside its body, however it is spelled, in the query string
+ * (`?dryRun=true`, `?dry_run=1`, `?mode=dryRun`) or in a header, its value being `false` or not: a route that takes one
+ * reads it in the body, and would make the change the client asked to look at. Not seen: one in the value of any
+ * other header.
  */
-export const refuseQueryDryRun: RequestHandler = (req, res, next) => {
-  if (!READS.has(req.method) && Object.keys(req.query).some(namesDryRun)) {
-    res.status(400).json({ error: "dryRun: not taken in the query string, and nothing was changed. Where a route takes it, send dryRun: true in the JSON body." });
+export const refuseDryRunBesideBody: RequestHandler = (req, res, next) => {
+  const where = READS.has(req.method) ? null : queryAsks(req) ? "the query string" : headersAsk(req) ? "a header" : null;
+  if (where !== null) {
+    res.status(400).json({ error: `dryRun: not taken in ${where}, and nothing was changed. Where a route takes it, send dryRun: true in the JSON body.` });
     return;
   }
   next();

@@ -199,7 +199,7 @@ While show mode is on, `wing_sync_configure`, `wing_sync_strip_set` and `PUT ...
 Narrowing (removing strips or scopes, turning sync off) needs none. The route
 answers `403 { error, reasons: string[] }` without it; `confirm` is sent in the config body itself
 (`{ ...syncConfig, confirm: true }`) and is never stored. `dryRun: true` in that body (a boolean: any
-other value, a misspelled key (`dry_run`, `isDryRun`, `x-dry-run`, full-width letters...) or `?dryRun=` in the query is a `400`, nothing saved;
+other value, a misspelled key (`dry_run`, `isDryRun`, `x-dry-run`, full-width letters...) or one named beside the body (`?dryRun=` in the query, an `X-Dry-Run` header) is a `400`, nothing saved;
 not seen: a key in look-alike letters of another alphabet, and of a key given twice in the JSON the last one alone counts) saves nothing and turns nothing off. The change is read as sent
 without `confirm`, one beside it or not: what a save would refuse then is refused alike (the whole settings
 turning sync off with other changes included, which `confirm: true` would make the OFF), and any other

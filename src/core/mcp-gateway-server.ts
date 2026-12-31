@@ -11,7 +11,7 @@ import type { AuthMiddleware } from "./auth.js";
 import { createAuthMiddleware } from "./auth.js";
 import { CONFIRMED_ASKS } from "./confirmed-asks.js";
 import type { ConfigStore } from "./config-store.js";
-import { jsonBody, jsonBodyOnly, refuseQueryDryRun } from "./dry-run.js";
+import { jsonBody, jsonBodyOnly, refuseDryRunBesideBody } from "./dry-run.js";
 import type { EventBus } from "./event-bus.js";
 import { createHealthRoute, createStatusRoute } from "./health.js";
 import { errorHandler, HttpError } from "./http-errors.js";
@@ -277,7 +277,7 @@ export class McpGatewayServer {
     }
 
     // Every route of the API, a plugin's and the ones to come included: none reads a dry run there.
-    app.use("/api", refuseQueryDryRun);
+    app.use("/api", refuseDryRunBesideBody);
 
     this.mountMcpRoutes(app, () =>
       createMcpServer(this.plugins, {
