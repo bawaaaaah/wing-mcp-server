@@ -66,49 +66,69 @@ every device: it is the default. When several match, the most specific (most cri
   that may only mix its in-ear bus.
 - **Extra safes** (`mode: "safes"`): more safe strips for that device only.
 
-**Inserted FX, under a list of the only strips writable** (a profile's, or the global one with
-`bridgeSafesMode: "whitelist"`). The rights follow the allowed strip: the settings of the FX (`/fx/N`)
-inserted in it are writable, its model (`mdl`) aside, and those of no other FX. Which FX is inserted
-(`preins/ins`, `postins/ins`) is the engineer's under both scopes: a device that could choose it would get any
-FX of the console by inserting it in its own strip, one another strip uses included. A plain write on the
-insert node itself, `preins` or `postins`, is refused too. The bridge reads the inserts from the console: once
-it answers, then each time any strip's insert changes there. The right leaves with an FX the engineer moves to
-another strip as soon as the console says where it went; what a change gives waits for the inserts to be read
-again. A push may be lost, or the console forget the server's subscription, with nothing to show it: at every
-heartbeat the console answers (one every 7 s), each listed strip that holds an FX is read again (a few of the
-others too, in turn, for an FX moved in unheard, once each listed strip was asked for). So **an FX moved unheard loses its right at the
-next heartbeat whose check completes, as long as the strip it was in answers; if that strip answers no more, at the
-second check in a row it leaves unanswered**, up to the third heartbeat; its device keeps its right meanwhile when
-nothing moved. The check asks for
-one insert at a time: a fraction of a second when the console answers promptly; a slow console (more than 50 ms
-an answer, the wait in the server's own queue aside) is given as long a rest after each, for the server's other
-requests, two seconds in all, and may take a few heartbeats. The first read of all the listed strips, no FX being
-writable until it ends, takes no rest: as long as the console takes to answer for each insert, one at a time with
-the server's other requests. A
-check due while the inserts are being read waits for that read to end, and as long again (5 s at most) when it read
-them all; the reads a change calls for take the strips just pushed first, then those that hold an FX, and stand for a check
-due before them, still due when they stop with known strips left. While the
-server's own request queue is full, the check of the strips that hold an FX goes ahead of it all the same, one request
-at a time, each letting one of the others' through: an FX moved unheard still leaves at the next heartbeat (a second
-more at most, for a request that was waiting). The other strips wait: read again from one second later, later and later
-(30 s at most; in practice every four seconds or so, each answered heartbeat whose check finds the queue still full
-starting again from one second), what is known of them standing meanwhile, and an FX just inserted may give nothing
-before the queue empties. The heartbeats go ahead of the queue too, so a busy server is not
-taken for a silent console. A strip that does not
-answer keeps its right at the first check, and loses it at the second in a row that counts (two less than 5 s
-apart count as one), so at the second or the third heartbeat; a check stops after two such strips, and those left are the first read at the next
-heartbeat. A strip whose inserts are not known gives no FX, and is asked again apart from the heartbeats, two
-silent ones at a time at most, later and later (30 s at most): from a second later again once a strip has just
-lost its right, or answered again, those that answered before having every other turn. When inserts pushed without
-end leave no time between two reads, two of them are asked for at the end of the next one. One whose insert the
-console says changed is read at once, before the others; after those that hold an FX when its last read went
-unanswered, so that one pushed without end and never answering keeps none of them from being read. When changes may have gone unheard (the console silent
-for one heartbeat, then back; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten
-first: no FX is writable, and all of `/io/in` is protected where a channel or aux is safe, until both are read again, a fraction of a
-second when the console answers. After a scene, the inserts are read once more 1.5 s after its last push: the
-console may announce it before it has applied it. An FX read in two listed strips at once is writable in neither
-(its move was missed), until a later read finds it in one: a second later, two more after that, then at the
-heartbeats only.
+**Inserted FX, under a list of the only strips writable** (a profile's, or the global one with `bridgeSafesMode:
+"whitelist"`). The rights follow the allowed strip: the settings of the FX (`/fx/N`) inserted in it are
+writable, its model (`mdl`) aside, and those of no other FX. Which FX is inserted (`preins/ins`, `postins/ins`)
+is the engineer's under both scopes: a device that could choose it would get any FX of the console by inserting
+it in its own strip, one another strip uses included. A plain write on the insert node itself, `preins` or
+`postins`, is refused too. The bridge reads the inserts from the console: once it answers, then each time any
+strip's insert changes there. The right leaves with an FX the engineer moves to another strip as soon as the
+console says where it went; what a change gives waits for the inserts to be read again. A push may be lost, or
+the console forget the server's subscription, with nothing to show it: at every heartbeat the console answers
+(one every 7 s), each listed strip that holds an FX is read again (a few of the others too, in turn, for an FX
+moved in unheard, once each listed strip was asked for). So **an FX moved unheard loses its right at the next
+heartbeat, once that check comes to its strip (the time such a check takes is below), as long as that strip
+answers; if it answers no more, at the second check in a row it leaves unanswered**, up to the third heartbeat;
+its device keeps its right meanwhile when nothing moved. The check asks for one insert at a time: a fraction of
+a second when the console answers promptly; a slow console (more than 50 ms an answer, the wait in the server's
+own queue aside) is given as long a rest after each, for the server's other requests, two seconds in all. The
+first read of all the listed strips, no FX being writable until it ends, takes no rest: as long as the console
+takes to answer for each insert, one at a time with the server's other requests. The reads a change calls for
+take the strips just pushed first, then those that hold an FX, and stand for a check due before them. A check
+that comes due during such a read, or a retry, starts a second later at the latest, that read giving way to it
+(what it had left is read from a second after the check); due during another check, it waits for that one to
+end, and as long again (5 s at most).
+
+A check waits its turn in the server's own request queue as any other request, unless the queue hinders it: a
+request for a strip that gives an FX not sent within a second, or refused because the queue is full, and the
+rest of that check goes ahead of the queue. It then asks only for the inserts that give an FX, sixteen at most
+since there are sixteen FX, and lets two of the others' requests through between two of its own (one when the
+console answers within 50 ms). That is all a check takes from the others when the queue is full: sixteen
+requests at most, one in three. The other strips wait: read again one second, then three, after each answered
+heartbeat whose check finds the queue still full, then later and later (30 s at most), what is known of them
+standing meanwhile, and an FX just inserted may give nothing before the queue empties.
+
+How long after the heartbeat's answer the rights leave, measured with sixteen strips that hold an FX and eight
+that do not, the sixteen FX all moved unheard just before it:
+
+| The console answers in | The server's other requests | First right gone | Half of them | The last |
+|---|---|---|---|---|
+| 90 ms | none | 0.3 s | 3.2 s | 4.9 s |
+| 90 ms | 8 a second (three quarters of what the console can answer) | 1.1 s | 6.5 s | 11 s |
+| 90 ms | more than it can answer, the queue full | 1.2 s | 3.4 s | 5.3 s |
+| 400 ms | none | 0.4 s | 7.2 s | 20 s |
+| 400 ms | more than it can answer, the queue full | 0.4 s | 10 s | 18 s |
+
+An FX moved just after its strip was asked for waits for the next check: a heartbeat more (7 s), or the end of a
+check that lasts longer and its pause.
+
+The heartbeats go ahead of the queue too, so a busy server is not taken for a silent console. A strip that does
+not answer keeps its right at the first check, and loses it at the second in a row that counts (two less than 5
+s apart count as one), so at the second or the third heartbeat; a check stops after two such strips, and those
+left are the first read at the next heartbeat. A strip whose inserts are not known gives no FX, and is asked
+again apart from the heartbeats, two silent ones at a time at most, later and later (30 s at most): from a
+second later again once a strip has just lost its right, or answered again, those that answered before having
+every other turn. When a retry comes due while inserts just pushed are about to be read again (pushed without
+end, they leave it no time between two reads), two of those strips are asked for at the end of the next read, or
+before the others when that read gave way to a check before their turn. One whose insert the console says
+changed is read at once, before the others; after those that hold an FX when its last read went unanswered, so
+that one pushed without end and never answering keeps none of them from being read. When changes may have gone
+unheard (the console silent for one heartbeat, then back; the server's subscription interrupted, or just opened;
+a scene loaded), what was read is forgotten first: no FX is writable, and all of `/io/in` is protected where a
+channel or aux is safe, until both are read again, a fraction of a second when the console answers. After a
+scene, the inserts are read once more 1.5 s after its last push: the console may announce it before it has
+applied it. An FX read in two listed strips at once is writable in neither (its move was missed), until a later
+read finds it in one: a second later, two more after that, then at the heartbeats only.
 
 **The safes do not protect `/fx`.** Marking a strip safe protects its inserts (which FX, on or off), not
 the settings of the FX inserted in it, in the global list as in a profile's extra safes: a device those
