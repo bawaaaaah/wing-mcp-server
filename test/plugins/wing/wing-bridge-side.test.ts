@@ -652,8 +652,30 @@ describe("BridgeConsoleSide", () => {
     // Six reads, as long a rest after each: the retry comes due among them.
     await sleep(2700);
     expect(insertsRetry.delayMs, "due in one second still").to.equal(2000);
+    expect((side as unknown as { retryNext: ReadonlySet<string> }).retryNext.size, "that retry's own, not the next read's of them all").to.equal(0);
     side.close();
   }).timeout(6000);
+
+  it("a strip whose last reply was lost, then the bridge turned off and on: pushed, it is read before the others again", async () => {
+    const side = sideOf("A", listed(4));
+    const client = new SerialClient(insertsHolding(new Map([[1, 1]])), 0, 20);
+    side.attach(client);
+    await sleep(30);
+    client.silent = (path) => path.startsWith("/ch/3/");
+    side.checkInserts();
+    await sleep(100);
+    expect(client.timeouts, "its last read").to.equal(1);
+    client.silent = () => false;
+    side.turnedOff();
+    side.turnedOn();
+    side.insertChanged({ kind: "ch", index: 3, node: "preins", value: "FX5" });
+    side.checkInserts();
+    const reads = client.reads.length;
+    await sleep(150);
+    const later = client.reads.slice(reads);
+    expect(later.slice(later.lastIndexOf("/ch/3/preins/ins")).filter((path) => path.endsWith("/preins/ins")), "the last read of them all").to.have.length(4);
+    side.close();
+  });
 
   it("the bridge off as a read due begins: once on again, a push is followed by a read", async () => {
     const host = listed(1);

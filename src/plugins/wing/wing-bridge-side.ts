@@ -325,13 +325,13 @@ export class BridgeConsoleSide implements Disposable {
   private readonly unanswered = new Map<string, { count: number; at: number }>();
   /** The strips (stripKey) this console told of, in an answer or a push, since its OSC client connected: one silent since may well answer again. */
   private readonly everAnswered = new Set<string>();
-  /** The strips (stripKey) whose last read had no answer, whatever a push said since: only an answer in full takes one out. */
+  /** The strips (stripKey) whose last read had no answer, whatever a push said since: an answer in full takes one out, or what was read being forgotten. */
   private readonly mute = new Set<string>();
   /** The strips (stripKey) whose insert a push just changed: asked for before the others. */
   private readonly justPushed = new Set<string>();
   /** The strips (stripKey) a read stopped before: read by the next retry, known or not. */
   private readonly putOff = new Set<string>();
-  /** The strips (stripKey) of a retry that found a read under way, or due: the next read of them all ends with those. */
+  /** The strips (stripKey) of a retry that found a read due, or to be followed by another: the next read of them all ends with those. None once a retry has its turn. */
   private readonly retryNext = new Set<string>();
   /** The inserts (insertKey) last read as holding the FX of another one, and in how many reads in a row the same. */
   private twice: { keys: readonly string[]; reads: number } = { keys: [], reads: 0 };
@@ -468,6 +468,7 @@ export class BridgeConsoleSide implements Disposable {
     // A strip that answers as a rule is read with the others at once, whatever reply it last lost.
     for (const name of this.everAnswered) {
       this.unanswered.delete(name);
+      this.mute.delete(name);
     }
     this.sources.clear();
     this.inserts = new Map();
@@ -658,16 +659,19 @@ export class BridgeConsoleSide implements Disposable {
   private retryInserts(): void {
     const strips = this.stripsToRetry();
     if (!this.reading && !this.insertsDue) {
+      this.retryNext.clear();
       void this.readInsertsOf(this.inRetryOrder(strips), "retry");
       return;
     }
-    // The read under way, or due, has this one scheduled again when it ends; pushes in a row would then never leave it a turn.
+    // The read under way has this one scheduled again when it ends.
+    if (!this.insertsDue && !this.reading?.again) {
+      this.insertsRetry.skipped();
+      return;
+    }
+    // Another one follows it: pushes in a row would then never leave this one a turn.
     this.retryNext.clear();
     for (const strip of this.inRetryOrder(strips.filter((its) => this.isLeftToRetry(its))).slice(0, SILENT_PER_READ)) {
       this.retryNext.add(stripKey(strip));
-    }
-    if (!this.insertsDue && !this.reading?.again) {
-      this.insertsRetry.skipped();
     }
   }
 
@@ -805,6 +809,7 @@ export class BridgeConsoleSide implements Disposable {
         told.note(key, slot);
       }
       const known = this.isKnown(strip) || this.givesFx(strip);
+      // It answers again, whichever read asked: a check or a read of them all gives what it holds as soon as a retry does.
       const back = answer.outcome === "complete" && this.mute.delete(stripKey(strip));
       if (answer.outcome === "complete") {
         this.unanswered.delete(stripKey(strip));
@@ -1144,6 +1149,7 @@ export class BridgeConsoleSide implements Disposable {
    */
   turnedOff(): void {
     this.unanswered.clear();
+    this.mute.clear();
     this.abandonInserts();
     this.cancelRetries();
   }
