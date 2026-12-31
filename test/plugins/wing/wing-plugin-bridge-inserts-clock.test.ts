@@ -462,6 +462,22 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     });
   }
 
+  it("a scene announced just before the console is connected to anew, applied with no push once it is: the right it takes away leaves", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
+    const { clock, client } = rig;
+    expect(await clock.until(() => rig.writable(1), 5000)).to.be.below(5000);
+    // Just after a heartbeat's check: no other one before the scene has settled.
+    const asked = rig.asked(1);
+    await clock.until(() => rig.asked(1) > asked, 10_000);
+    rig.loadScene();
+    await clock.pass(100);
+    await rig.configure({ discoveryPort: 2299 });
+    expect(rig.client, "another client").to.not.equal(client);
+    expect(await clock.until(() => rig.writable(1), 500), "read before the scene is applied").to.be.below(500);
+    rig.hold(1, "NONE");
+    expect(await clock.until(() => !rig.writable(1), 7000)).to.be.at.most(1700);
+  });
+
   it("a console 400 ms to answer, asked for more than it can by others for a minute, the queue full: no right is lost, one moved with its push heard leaves", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1, 2], slots: { 1: 1, 2: 2 }, latencyMs: 400 });
     const { clock } = rig;

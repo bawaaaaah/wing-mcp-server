@@ -410,6 +410,7 @@ export class BridgeConsoleSide implements Disposable {
       }
       void this.resolveSources();
       void this.resolveInserts();
+      this.readOnceSceneSettled();
     }
   }
 
@@ -489,6 +490,11 @@ export class BridgeConsoleSide implements Disposable {
    */
   turnedOn(): void {
     this.forgetReads();
+    this.readOnceSceneSettled();
+  }
+
+  /** A scene announced just before, on a client since replaced or while the bridge was off, may not be applied yet. */
+  private readOnceSceneSettled(): void {
     if (performance.now() - this.sceneAt < SCENE_SETTLE_MS) {
       this.readOnceSettled();
     }
