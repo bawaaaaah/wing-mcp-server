@@ -189,18 +189,21 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
       { at: "2026-01-01T20:15:43.000Z", client: "192.168.100.120", console: "A", path: "/ch/12/fdr", reason: "global safes: channel 12" },
     ];
     const html = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, recentBlocks }]]);
-    for (const width of [481, 640, 820, 980, 1180]) {
+    for (const width of [481, 560, 640, 641, 820, 980, 1180]) {
       const p = await show(width, html);
-      const got = await p.evaluate<{ scrolls: number; outside: string[]; short: number }>(`(() => {
+      const got = await p.evaluate<{ scrolls: number; outside: string[]; short: number; stacked: boolean; app: number }>(`(() => {
         const table = document.querySelector(".blocks-table"), frame = table.parentElement;
         const edge = Math.min(frame.getBoundingClientRect().right, innerWidth) + 1;
         return {
           scrolls: frame.scrollWidth - frame.clientWidth,
           outside: [...table.querySelectorAll("td, code")].filter((e) => e.getBoundingClientRect().right > edge).map((e) => e.textContent),
           short: [...table.querySelectorAll("tbody code")].at(-1).getClientRects().length,
+          stacked: getComputedStyle(table.querySelector("tbody tr")).display === "grid",
+          // The lines the IPv4 address itself takes.
+          app: (() => { const range = document.createRange(); range.selectNode(table.querySelector("tbody tr:last-child td:nth-child(2)").firstChild); return range.getClientRects().length; })(),
         };
       })()`);
-      expect(got, `${width}px`).to.deep.equal({ scrolls: 0, outside: [], short: 1 });
+      expect(got, `${width}px`).to.deep.equal({ scrolls: 0, outside: [], short: 1, stacked: width <= 640, app: 1 });
       await p.close();
     }
   });

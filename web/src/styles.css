@@ -6598,8 +6598,9 @@ html {
   }
 }
 
-/* A phone: each blocked write as three lines (when and which app, the path, why), nothing to scroll to. */
-@media (max-width: 480px) {
+/* A phone or a narrow window: each blocked write as three lines (when and which app, the path, why), nothing to scroll
+   to. Four columns left the app's some 70 px, its address broken anywhere. */
+@media (max-width: 640px) {
   .blocks-table,
   .blocks-table tbody {
     display: block;
