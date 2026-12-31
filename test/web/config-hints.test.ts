@@ -35,4 +35,22 @@ describe("Config tab hints", () => {
     }
     expect(form).to.include("Devices no profile matches").and.not.match(/>(?:blacklist|whitelist|mix|full)<|Bridge table|Bridge safes/);
   });
+
+  it("what the only strips writable give is said under the choice, for the one selected, in both tabs", async () => {
+    const [{ CONFIG_HINTS }, { WingBridgeTab }, { JsonSchemaForm }] = await Promise.all([
+      loadDashboard<{ CONFIG_HINTS: JsonSchemaFieldHints }>("pages/WingPage.js"),
+      loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js"),
+      loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js"),
+    ]);
+    const bridge = new WingBridge(new WingStateCache()).getStatus();
+    const SAYS = { mix: /A channel, aux or DCA: fader, mute and pan only\./, full: /Which FX is inserted, and the FX.s model, stay the engineer.s\./ };
+    for (const scope of ["mix", "full"] as const) {
+      const config = WingConfigSchema.parse({ host: "10.0.0.1", bridgeEnabled: true, bridgeSafesScope: scope });
+      const form = await renderDashboard(JsonSchemaForm, { schema: wingConfigJsonSchema(), value: config, hints: CONFIG_HINTS, onSubmit: () => undefined }, []);
+      const tab = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...bridge, enabled: true, safesMode: "whitelist", safesScope: scope }]]);
+      for (const html of [form, tab]) {
+        expect(html, scope).to.match(SAYS[scope]).and.not.match(SAYS[scope === "mix" ? "full" : "mix"]);
+      }
+    }
+  });
 });

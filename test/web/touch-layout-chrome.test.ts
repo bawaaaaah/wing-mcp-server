@@ -179,6 +179,56 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     }
   });
 
+  // UI review: "Mix: its own bus (not its sends out), le…" cut at 360 and 390 px, for the choice that says what a tablet may do.
+  it("Bridge and Config on a phone: what the only strips writable give is read whole in its select, what it means under it", async () => {
+    const status = { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, safesMode: "whitelist" };
+    const script = await bundle({
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+        import { MemoryRouter } from "react-router-dom";
+        import { ConfirmProvider } from "./components/ConfirmDialog.js";
+        import { JsonSchemaForm } from "./components/JsonSchemaForm.js";
+        import { WingBridgeTab } from "./pages/WingBridgeTab.js";
+        import { CONFIG_HINTS } from "./pages/WingPage.js";
+        window.fetch = () => new Promise(() => undefined);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+        client.setQueryData(["wing-bridge"], ${JSON.stringify(status)});
+        const schema = { properties: { bridgeSafesScope: { type: "string", enum: ["mix", "full"] } } };
+        const hints = { bridgeSafesScope: { ...CONFIG_HINTS.bridgeSafesScope, shownWith: undefined } };
+        createRoot(document.getElementById("root")).render(
+          <QueryClientProvider client={client}><MemoryRouter><ConfirmProvider>
+            <WingBridgeTab />
+            <div className="card"><JsonSchemaForm schema={schema} value={{ bridgeSafesScope: "mix" }} hints={hints} onSubmit={() => undefined} /></div>
+          </ConfirmProvider></MemoryRouter></QueryClientProvider>,
+        );`,
+    });
+    for (const width of [360, 390]) {
+      const p = await show(width, `<div class="layout"><div class="layout__content" id="root"></div></div>`);
+      await p.evaluate(`{ const s = document.createElement("script"); s.textContent = ${JSON.stringify(script)}; document.body.append(s); }`);
+      const newProfile = `[...document.querySelectorAll("button")].find((b) => b.textContent === "New profile")`;
+      await p.waitForFunction(`${newProfile} !== undefined`);
+      await p.evaluate(`${newProfile}.click()`);
+      await p.waitForFunction(`document.querySelector(".profile-editor") !== null`);
+      await p.evaluate(`{ const rights = [...document.querySelectorAll(".profile-editor select")].find((s) => s.options[0].value === "allow"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(rights, "allow"); rights.dispatchEvent(new Event("change", { bubbles: true })); }`);
+      await p.waitForFunction(`[...document.querySelectorAll("select")].filter((s) => s.querySelector("option[value=mix]")).length === 3`);
+      const cut = await p.evaluate<{ text: string; spare: number; help: number }[]>(`[...document.querySelectorAll("select")].filter((s) => s.querySelector("option[value=mix]")).flatMap((select) => {
+        const style = getComputedStyle(select), context = document.createElement("canvas").getContext("2d");
+        context.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+        // What is left of the box for the text: the arrow takes some 20 px of it.
+        const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 20;
+        return [...select.options].filter((o) => !o.disabled).map((o) => ({ text: o.text, spare: room - context.measureText(o.text).width, help: document.getElementById(select.getAttribute("aria-describedby")).textContent.length }));
+      })`);
+      expect(cut.map(({ text }) => text), `${width}px`).to.deep.equal([1, 2, 3].flatMap(() => ["Mix (levels, own bus)", "Everything"]));
+      for (const { text, spare, help } of cut) {
+        expect(spare, `${width}px: "${text}"`).to.be.at.least(0);
+        expect(help, "what it means").to.be.greaterThan(100);
+      }
+      expect(await p.evaluate<number>("document.documentElement.scrollWidth - innerWidth"), `${width}px: scrolled sideways`).to.be.at.most(0);
+      await p.close();
+    }
+  });
+
   // UI review: "drawImage… width or height of 0" in the console, the tab drawn before it had a width.
   it("Meters: drawn while the grid has no width, no error; the meters come with the width", async () => {
     const script = await bundle({

@@ -35,13 +35,22 @@ interface RoutingStatus {
   profiles: readonly { id?: string; name?: string; console: Table }[];
 }
 
-/** "Console A · 192.168.1.20" — the console a device is served by, named for the operator. */
+/** What an "only these strips" list gives on the strips it names, short enough for a phone's select; SCOPE_HELP says the rest under it. */
+export const SCOPE_OPTIONS = { mix: "Mix (levels, own bus)", full: "Everything" } as const;
+export const SCOPE_HELP: Readonly<Record<keyof typeof SCOPE_OPTIONS, string>> = {
+  mix:
+    "A bus, main or matrix: its own processing and the settings of its inserted FX, and levels/pan of the sends into it, not its sends out. " +
+    "A channel, aux or DCA: fader, mute and pan only.",
+  full: "All of the strip: EQ, dynamics, sends, inserts on or off and the settings of the FX inserted in it. Which FX is inserted, and the FX’s model, stay the engineer’s.",
+};
+
+/** "Console A · 192.168.1.20" — the console a device is served by, named for the operator. Never cut at a line's end: "Console" / "B ·" / its address. */
 export function tableLabel(status: { consoles: Record<Table, TableSide> }, id: Table): string {
   const side = status.consoles[id];
   if (!side.configured) {
-    return id === "B" ? "Console B · not set — Sync tab" : "Console A · no console host";
+    return id === "B" ? "Console\u00a0B\u00a0· not set — Sync tab" : "Console\u00a0A\u00a0· no console host";
   }
-  return `Console ${id} · ${side.host}`;
+  return `Console\u00a0${id}\u00a0·\u00a0${side.host}`;
 }
 
 /** Whether two consoles are in play: console B is configured, or something is routed to it. */

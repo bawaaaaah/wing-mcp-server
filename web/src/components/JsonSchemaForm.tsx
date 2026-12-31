@@ -16,9 +16,10 @@ interface JsonSchemaProperty {
  */
 /**
  * A field's hints. `emptyMeans`: what an empty number field stands for, said in place of "Empty: the
- * default, N." where N is no value in the operator's terms (a port of 0 is none).
+ * default, N." where N is no value in the operator's terms (a port of 0 is none). `optionHelp`: a choice's
+ * own line of help, by value, after `help`: that of the one selected.
  */
-export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string; min?: number; max?: number; emptyMeans?: string; options?: Readonly<Record<string, string>> }>;
+export type JsonSchemaFieldHints = Record<string, { label?: string; help?: string; shownWith?: string; min?: number; max?: number; emptyMeans?: string; options?: Readonly<Record<string, string>>; optionHelp?: Readonly<Record<string, string>> }>;
 
 interface JsonSchemaFormProps {
   schema: { properties?: Record<string, JsonSchemaProperty> } | undefined;
@@ -149,7 +150,7 @@ export function JsonSchemaForm({ schema, value, onSubmit, onChange, hints, edite
     const label = hint?.label ?? propSchema.title ?? humanizeKey(key);
     const isNumber = propSchema.type === "number" || propSchema.type === "integer";
     const defaultNote = !isNumber ? null : hint?.emptyMeans !== undefined ? `Empty: ${hint.emptyMeans}.` : typeof propSchema.default === "number" ? `Empty: the default, ${propSchema.default}.` : null;
-    const help = [hint?.help ?? propSchema.description, defaultNote].filter(Boolean).join(" ");
+    const help = [hint?.help ?? propSchema.description, hint?.optionHelp?.[inputText(currentValue ?? propSchema.default)], defaultNote].filter(Boolean).join(" ");
     const inputId = `${idBase}-${fieldId}`;
     const helpId = `${inputId}-help`;
     const error = errors?.[fieldId];

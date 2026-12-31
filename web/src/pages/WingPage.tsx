@@ -81,6 +81,7 @@ import {
   type ConfigDraft,
   type ConfigSaveStatus,
 } from "./config-edits.js";
+import { SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
 import { showModeQuestion } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
@@ -135,7 +136,8 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
   bridgeSafesScope: {
     label: "On the only strips writable",
     help: "What bridged apps may change on them. Not used while the marked strips are protected.",
-    options: { mix: "Mix: its own bus (not its sends out), levels/pan of the sends into it", full: "Everything (EQ, dynamics, inserted FX…)" },
+    options: SCOPE_OPTIONS,
+    optionHelp: SCOPE_HELP,
     shownWith: "bridgeEnabled",
   },
   bridgeNative: {

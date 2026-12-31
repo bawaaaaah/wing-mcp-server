@@ -30,10 +30,10 @@ const profile = (console: "A" | "B") => ({ id: "p", console });
 describe("bridge tables (two consoles)", () => {
   it("names each table with its console's host, and says when B is not set", () => {
     const status = { consoles: { A: side("10.0.0.1"), B: side("") } };
-    expect(tableLabel(status, "A")).to.equal("Console A · 10.0.0.1");
-    expect(tableLabel(status, "B")).to.equal("Console B · not set — Sync tab");
-    expect(tableLabel({ consoles: { A: side("10.0.0.1"), B: side("10.0.0.2") } }, "B")).to.equal("Console B · 10.0.0.2");
-    expect(tableLabel({ consoles: { A: side(""), B: side("") } }, "A")).to.equal("Console A · no console host");
+    expect(tableLabel(status, "A")).to.equal("Console\u00a0A\u00a0·\u00a010.0.0.1");
+    expect(tableLabel(status, "B")).to.equal("Console\u00a0B\u00a0· not set — Sync tab");
+    expect(tableLabel({ consoles: { A: side("10.0.0.1"), B: side("10.0.0.2") } }, "B")).to.equal("Console\u00a0B\u00a0·\u00a010.0.0.2");
+    expect(tableLabel({ consoles: { A: side(""), B: side("") } }, "A")).to.equal("Console\u00a0A\u00a0· no console host");
   });
 
   it("shows two tables only once B is set or something is routed to it", () => {

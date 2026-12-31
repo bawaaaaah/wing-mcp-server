@@ -35,6 +35,8 @@ import {
   routingProblems,
   routingProblemText,
   shortRouteError,
+  SCOPE_HELP,
+  SCOPE_OPTIONS,
   tableLabel,
   tidyWarning,
   twoTables,
@@ -1136,15 +1138,21 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
             <span>On them</span>
             <select
               value={status.safesScope}
+              aria-describedby="bridge-scope-help"
               aria-disabled={configure.isPending}
               onChange={(e) => void (configure.isPending || sendSetting(confirm, configure, { safesScope: e.target.value as BridgeStatus["safesScope"] }))}
             >
-              <option value="mix">Mix: its own bus (not its sends out), levels/pan of the sends into it</option>
-              <option value="full">Everything (EQ, dynamics, inserted FX…)</option>
+              <option value="mix">{SCOPE_OPTIONS.mix}</option>
+              <option value="full">{SCOPE_OPTIONS.full}</option>
             </select>
           </label>
         )}
       </div>
+      {whitelist && (
+        <p className="card-hint" id="bridge-scope-help">
+          {SCOPE_HELP[status.safesScope]}
+        </p>
+      )}
       <p className="card-hint">
         Applies to devices no profile below matches{whitelist ? ", and to profiles that apply the global list." : ", and to profiles that apply the global safes."}
       </p>
@@ -1678,13 +1686,18 @@ function ProfileEditor({
         {profile.mode === "allow" && (
           <label className="json-schema-form__field">
             <span>On them</span>
-            <select value={profile.scope} onChange={(e) => set({ scope: e.target.value as BridgeProfile["scope"] })}>
-              <option value="mix">Mix: its own bus (not its sends out), levels/pan of the sends into it</option>
-              <option value="full">Everything (EQ, dynamics, inserted FX…)</option>
+            <select value={profile.scope} aria-describedby="profile-scope-help" onChange={(e) => set({ scope: e.target.value as BridgeProfile["scope"] })}>
+              <option value="mix">{SCOPE_OPTIONS.mix}</option>
+              <option value="full">{SCOPE_OPTIONS.full}</option>
             </select>
           </label>
         )}
       </div>
+      {profile.mode === "allow" && (
+        <p className="card-hint" id="profile-scope-help">
+          {SCOPE_HELP[profile.scope]}
+        </p>
+      )}
       {profile.mode === "allow" && (
         <label className="json-schema-form__field json-schema-form__field--checkbox">
           <input type="checkbox" checked={profile.applyGlobal} onChange={(e) => set({ applyGlobal: e.target.checked })} />
