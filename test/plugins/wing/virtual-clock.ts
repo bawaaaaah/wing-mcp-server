@@ -1,5 +1,6 @@
 // Minutes of the server's life in a moment: setTimeout, setInterval, Date and performance.now() on one
-// clock the test moves, the real sockets (loopback) served between its steps.
+// clock the test moves, the real sockets (loopback) served between its steps. What goes over them takes no time
+// on that clock: no jitter, no packet late or lost is played but those a test makes itself (its console's latency).
 
 import { mock } from "node:test";
 

@@ -60,10 +60,21 @@ class Rig implements AsyncDisposable {
 
   static async start(options: ConsoleOptions, settings: Record<string, unknown> = {}): Promise<Rig> {
     const rig = new Rig(new VirtualClock(), options);
-    const { oscPort } = await rig.mock.start();
-    const { tcpPort } = await rig.meters.start();
-    rig.answerAsTold();
-    Object.assign(rig.config, {
+    try {
+      await rig.begin(settings);
+    } catch (err) {
+      // Real time again, or the run would never end.
+      rig.clock[Symbol.dispose]();
+      throw err;
+    }
+    return rig;
+  }
+
+  private async begin(settings: Record<string, unknown>): Promise<void> {
+    const { oscPort } = await this.mock.start();
+    const { tcpPort } = await this.meters.start();
+    this.answerAsTold();
+    Object.assign(this.config, {
       host: "127.0.0.1",
       oscPort,
       meterTcpPort: tcpPort,
@@ -71,17 +82,10 @@ class Rig implements AsyncDisposable {
       warmCacheOnConnect: false,
       bridgeEnabled: true,
       bridgeOscPort: await freeUdpPort(),
-      bridgeProfiles: [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { [options.kind]: options.strips } }],
+      bridgeProfiles: [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { [this.options.kind]: this.options.strips } }],
       ...settings,
     });
-    try {
-      await rig.clock.during(rig.plugin.start());
-    } catch (err) {
-      // Real time again, or the run would never end.
-      rig.clock[Symbol.dispose]();
-      throw err;
-    }
-    return rig;
+    await this.clock.during(this.plugin.start());
   }
 
   /** The console late by its latency, and silent when it is told to be. */
