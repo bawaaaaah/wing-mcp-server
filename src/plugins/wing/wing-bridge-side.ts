@@ -305,6 +305,8 @@ export class BridgeConsoleSide implements Disposable {
   private readonly unanswered = new Map<string, { count: number; at: number }>();
   /** The strips (stripKey) this console told of, in an answer or a push, since its OSC client connected: one silent since may well answer again. */
   private readonly everAnswered = new Set<string>();
+  /** The strips (stripKey) whose last read had no answer, whatever a push said since: only an answer in full takes one out. */
+  private readonly mute = new Set<string>();
   /** The strips (stripKey) whose insert a push just changed: asked for before the others. */
   private readonly justPushed = new Set<string>();
   /** The strips (stripKey) a read stopped before: read by the next retry, known or not. */
@@ -429,6 +431,7 @@ export class BridgeConsoleSide implements Disposable {
   /** Another OSC client, or another console: who was silent, and who was not, says nothing about it. */
   private forgetSilences(): void {
     this.unanswered.clear();
+    this.mute.clear();
     this.everAnswered.clear();
   }
 
@@ -557,7 +560,9 @@ export class BridgeConsoleSide implements Disposable {
    * (isSilent) is that retry's alone: it would hold back the others, and every other request of the
    * server, for as long as it takes to time out. Those just pushed come first, then those known to hold an FX, the longest
    * unread first (a right gone leaves with their answer), then the others that answered before (the ones a read
-   * stopped before ahead), the rest last: two silent among them would stop the read before what follows.
+   * stopped before ahead), the rest last: two silent among them would stop the read before what follows. One just
+   * pushed whose last read had no answer comes after those that hold an FX, or its pushes in a row would keep
+   * them from ever being read; and after the others too in a read that makes the check due.
    */
   async resolveInserts(): Promise<void> {
     // First: left set once it has fired, it would have every push, check and retry after it wait for a read that never comes.
@@ -569,13 +574,19 @@ export class BridgeConsoleSide implements Disposable {
     const strips = this.followedStrips().filter((strip) => this.isKnown(strip) || !this.isSilent(strip));
     const rank = (strip: InsertStrip): number => {
       const name = stripKey(strip);
-      if (this.justPushed.has(name)) {
+      if (this.isPushedFirst(strip)) {
         return 0;
       }
-      if (!this.isHeard(strip)) {
-        return 4;
+      if (this.holdsFx(strip)) {
+        return 1;
       }
-      return this.holdsFx(strip) ? 1 : this.putOff.has(name) ? 2 : 3;
+      if (this.justPushed.has(name)) {
+        return this.checkDue ? 5 : 2;
+      }
+      if (!this.isHeard(strip)) {
+        return 6;
+      }
+      return this.putOff.has(name) ? 3 : 4;
     };
     // Something changed: read now, whatever rest the last answer called for.
     this.restUntil = 0;
@@ -589,6 +600,12 @@ export class BridgeConsoleSide implements Disposable {
   private isSilent(strip: InsertStrip): boolean {
     const name = stripKey(strip);
     return this.failuresOf(strip) >= (this.everAnswered.has(name) ? SILENT_CHECKS : 1);
+  }
+
+  /** A push just changed one of its inserts, and it answered its last read. */
+  private isPushedFirst(strip: InsertStrip): boolean {
+    const name = stripKey(strip);
+    return this.justPushed.has(name) && !this.mute.has(name);
   }
 
   /** It answered before, this OSC client. */
@@ -679,14 +696,15 @@ export class BridgeConsoleSide implements Disposable {
    * Reads the inserts of `strips`, a read under way given up. What an answer takes away leaves with it, what
    * they give comes at the end; what those just pushed give, or those heard before, once they are read, and a
    * silent one that answers again, at once. It stops after SILENT_PER_READ strips that did not answer: those left
-   * are read at the next check, or by a retry a second later.
+   * are read at the next check, or by a retry a second later. A read of them all makes the check due before it,
+   * unless it stops with some known left: the check is then still due.
    */
   private async readInsertsOf(strips: readonly InsertStrip[], why: InsertRead): Promise<void> {
     const generation = ++this.insertGeneration;
     const startedAt = performance.now();
     const pushed = new InsertNews();
     this.pushedMeanwhile = pushed;
-    // Those that hold an FX come first in a read of them all: a check due before it is made by it, or pushes in a row would leave none.
+    // A check due before a read of them all is made by it, or pushes in a row would leave none.
     const checks = why === "check" || (why === "all" && this.checkDue);
     this.checkDue = false;
     if (checks) {
@@ -703,7 +721,7 @@ export class BridgeConsoleSide implements Disposable {
     let turned = false;
     let left: readonly InsertStrip[] = [];
     // Those come first, then those heard before (resolveInserts): what each of the two gives waits for no other.
-    const pushedCount = strips.filter((strip) => this.justPushed.has(stripKey(strip))).length;
+    const pushedCount = strips.filter((strip) => this.isPushedFirst(strip)).length;
     const heardCount = strips.filter((strip) => this.justPushed.has(stripKey(strip)) || this.isHeard(strip)).length;
     const givenAt = new Set(why === "all" ? [pushedCount, heardCount] : []);
     for (const [i, strip] of strips.entries()) {
@@ -727,15 +745,15 @@ export class BridgeConsoleSide implements Disposable {
         told.note(key, slot);
       }
       const known = this.isKnown(strip) || insertKeys(strip).some((key) => this.inserts.has(key));
-      const failed = this.failuresOf(strip);
+      const back = answer.outcome === "complete" && this.mute.delete(stripKey(strip));
       if (answer.outcome === "complete") {
         this.unanswered.delete(stripKey(strip));
         this.everAnswered.add(stripKey(strip));
       } else if (answer.outcome === "silent") {
+        this.mute.add(stripKey(strip));
         this.noteSilent(strip, known, checks, startedAt);
       }
       const stands = this.stands(strip, known, answer, checks);
-      const back = why === "retry" && failed > 0 && answer.outcome === "complete";
       turned ||= back || (known && !stands);
       if (stands) {
         // What it did not tell of keeps its value, read again after the others all the same.
@@ -763,8 +781,8 @@ export class BridgeConsoleSide implements Disposable {
       }
       this.putOff.delete(stripKey(strip));
       silent += answer.outcome === "silent" ? 1 : 0;
-      // One is enough when an insert changed meanwhile: it is read next.
-      if (silent >= (pushed.empty ? SILENT_PER_READ : 1) && this.current) {
+      // One is enough when an insert changed meanwhile: it is read next. Not for a check, or pushes in a row would leave none.
+      if (silent >= (checks || pushed.empty ? SILENT_PER_READ : 1) && this.current) {
         left = why === "check" ? [] : strips.slice(i + 1);
         break;
       }
@@ -773,6 +791,9 @@ export class BridgeConsoleSide implements Disposable {
       }
     }
     this.pushedMeanwhile = null;
+    if (why === "all" && checks && left.some((strip) => this.isKnown(strip))) {
+      this.checkDue = true;
+    }
     for (const strip of left) {
       this.putOff.add(stripKey(strip));
     }

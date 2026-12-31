@@ -86,7 +86,8 @@ requests, two seconds in all, and may take a few heartbeats. The first read of a
 writable until it ends, takes no rest: as long as the console takes to answer for each insert, one at a time with
 the server's other requests. A
 check due while the inserts are being read waits for that read to end, and as long again (5 s at most) when it read
-them all; the reads a change calls for take the strips that hold an FX first, and stand for a check due before them; while the
+them all; the reads a change calls for take the strips just pushed first, then those that hold an FX, and stand for a check
+due before them, still due when they stop with known strips left; while the
 server's own request queue is full, it is put off and tried again from one second later, later and later (30 s at
 most), what is known standing meanwhile: the heartbeats themselves go ahead of the queue, so a busy server is not
 taken for a silent console. A strip that does not
@@ -95,7 +96,8 @@ apart count as one), so at the second or the third heartbeat; a check stops afte
 heartbeat. A strip whose inserts are not known gives no FX, and is asked again apart from the heartbeats, two
 silent ones at a time at most, later and later (30 s at most): from a second later again once a strip has just
 lost its right, or answered again, those that answered before having every other turn. One whose insert the
-console says changed is read at once, before the others. When changes may have gone unheard (the console silent
+console says changed is read at once, before the others; after those that hold an FX when its last read went
+unanswered, so that one pushed without end and never answering keeps none of them from being read. When changes may have gone unheard (the console silent
 for one heartbeat, then back; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten
 first: no FX is writable, and all of `/io/in` is protected where a channel or aux is safe, until both are read again, a fraction of a
 second when the console answers. After a scene, the inserts are read once more 1.5 s after its last push: the
