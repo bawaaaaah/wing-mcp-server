@@ -285,8 +285,8 @@ describe("WingBridge's listeners that are not listening, for the show-mode gate"
       await bridge.configure({ ...bridgeSettingsFromConfig(saved), nativeRefusal: "bridgeNativePort: this server's own port" });
       const { osc, native, discovery } = bridge.getStatus().listenErrors;
       expect([osc, native, discovery]).to.not.include(null);
-      expect(asks({ bridgeOscPort: 8956 })).to.deep.equal([`the OSC bridge's port changed (${saved.bridgeOscPort} -> 8956): apps set to the old one no longer reach it`]);
-      expect(asks({ bridgeNativePort: 8957 })).to.deep.equal(["the native bridge's port changed (8955 -> 8957): apps set to the old one no longer reach it"]);
+      expect(asks({ bridgeOscPort: 8956 })).to.deep.equal([`the OSC bridge's port changed (${saved.bridgeOscPort} -> 8956): apps set to the old one will no longer reach it`]);
+      expect(asks({ bridgeNativePort: 8957 })).to.deep.equal(["the native bridge's port changed (8955 -> 8957): apps set to the old one will no longer reach it"]);
       expect(asks({ bridgeName: "X" })).to.deep.equal(["the bridge's name changed (default -> X): tablets find it under another name"]);
       expect(asks({ bridgeProtectGlobal: false })).to.deep.equal([]);
     } finally {
@@ -704,7 +704,7 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
       const record = { ...RAN, lastConsoleA: { osc, native: consoleA }, lastListeners: { osc, native: { port: 9001, bindAddress: 7 } } };
       expect(backOn("bridgeNative", { host: "10.0.0.9", bridgeDiscovery: false }, record), JSON.stringify(osc)).to.deep.equal([
         moved,
-        "the native bridge's port changed (9001 -> 2222) since it last ran: apps set to the old one no longer reach it",
+        "the native bridge's port changed (9001 -> 2222) since it last ran: apps set to the old one will no longer reach it",
       ]);
       // The OSC bridge's own part cannot be read: that it ran is still known, for the console A the bridge ran with.
       const off = backOn("bridgeEnabled", { oscPort: 2224, bridgeNative: false }, record);
@@ -728,7 +728,7 @@ describe("bridge routing gate: a record of an older server, or one that cannot b
     }
     // What it says of a part is read all the same.
     expect(backOn("bridgeOsc", { bridgeOscPort: 9000 }, { profiles: "x", lastListeners: { osc: { port: 3223 } } })).to.deep.equal([
-      "the OSC bridge's port changed (3223 -> 9000) since it last ran: apps set to the old one no longer reach it",
+      "the OSC bridge's port changed (3223 -> 9000) since it last ran: apps set to the old one will no longer reach it",
     ]);
   });
 });

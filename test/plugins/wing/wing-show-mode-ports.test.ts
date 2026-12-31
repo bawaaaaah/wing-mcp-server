@@ -343,7 +343,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       }
       const changed = `the native bridge's port changed (${start.bridgeNativePort} -> 9001)`;
       expect(outcome(start, { bridgeNativePort: 9001 }, null, BOTH)).to.deep.equal({ gate: "bridge", reasons: [`${changed}: its tablets are cut off`] });
-      expect(outcome(start, { bridgeNativePort: 9001 }), "nobody on it").to.deep.equal({ gate: "bridge", reasons: [`${changed}: apps set to the old one no longer reach it`] });
+      expect(outcome(start, { bridgeNativePort: 9001 }), "nobody on it").to.deep.equal({ gate: "bridge", reasons: [`${changed}: apps set to the old one will no longer reach it`] });
     });
 
     // Review of 32931d1: asked, the interface confirmed under the OSC bridge was asked again of the native
@@ -366,7 +366,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
   // moved from under the OSC bridge; turned back on in show mode, the native bridge asked nothing.
   it("the interface changed under one listener with show mode off: the other one keeps the one it last ran on, and is asked about when it is back on", () => {
     const bind = { bridgeBindAddress: "10.0.0.5" };
-    const INTERFACE = { gate: "bridge", reasons: ["the bridge's interface changed (all -> 10.0.0.5) since it last ran: apps set to the old one no longer reach it"] };
+    const INTERFACE = { gate: "bridge", reasons: ["the bridge's interface changed (all -> 10.0.0.5) since it last ran: apps set to the old one will no longer reach it"] };
     const saved = (previous: WingConfig, patch: Partial<WingConfig>, confirmed = false): WingConfig => {
       const next = { ...previous, ...patch };
       return { ...next, bridgeLastActiveRouting: lastActiveRoutingFor(previous, next, { confirmed }) };
@@ -420,7 +420,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     const asks = (patch: Partial<WingConfig>, devices: ConnectedDevices) =>
       CONFIG_GATES.find(({ id }) => id === "bridge-routing")!.reasons({ previous: base, next: { ...base, ...patch } }, { bridgeRouting: () => ({ connected: () => devices }) });
     const says = (patch: Partial<WingConfig>, devices: ConnectedDevices): string[] => asks(patch, devices).map(({ text }) => text.replace(/^.*\): /, ""));
-    const LOST = "apps set to the old one no longer reach it";
+    const LOST = "apps set to the old one will no longer reach it";
     expect(says({ bridgeOscPort: 9000 }, { osc: 0, native: 1 })).to.deep.equal([LOST]);
     expect(says({ bridgeOscPort: 9000 }, { osc: 1, native: 0 })).to.deep.equal(["its apps are cut off"]);
     expect(says({ bridgeNativePort: 9001 }, { osc: 1, native: 0 })).to.deep.equal([LOST]);
@@ -434,7 +434,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     const base = config({ sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeOscPort: 9100, bridgeNativePort: 9101, bridgeDefaultConsole: "B" });
     const says = (patch: Partial<WingConfig>, notListening: readonly ListenerKind[]) =>
       CONFIG_GATES.find(({ id }) => id === "bridge-routing")!.reasons({ previous: base, next: { ...base, ...patch } }, { bridgeRouting: () => ({ notListening: () => notListening }) }).map(({ text }) => text);
-    const LOST = "apps set to the old one no longer reach it";
+    const LOST = "apps set to the old one will no longer reach it";
     expect(says({ bridgeOscPort: 9000 }, ["osc"])).to.deep.equal([`the OSC bridge's port changed (9100 -> 9000): ${LOST}`]);
     expect(says({ bridgeNativePort: 9001 }, ["osc"])).to.deep.equal(["the native bridge's port changed (9101 -> 9001): its tablets are cut off"]);
     expect(says({ bridgeBindAddress: "10.0.0.5" }, ["osc"])).to.deep.equal(["the bridge's interface changed (all -> 10.0.0.5): connected devices are cut off"]);
@@ -492,7 +492,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     };
     expect(outcome(turnedOff({ bridgeOsc: false, bridgeOscPort: 9000 }), { bridgeOsc: true })).to.deep.equal({
       gate: "bridge",
-      reasons: [`the OSC bridge's port changed (${ran.bridgeOscPort} -> 9000) since it last ran: apps set to the old one no longer reach it`],
+      reasons: [`the OSC bridge's port changed (${ran.bridgeOscPort} -> 9000) since it last ran: apps set to the old one will no longer reach it`],
     });
     expect(outcome(turnedOff({ bridgeDiscovery: false, bridgeName: "X", bridgeAdvertiseHost: "10.9.9.9" }), { bridgeDiscovery: true })).to.deep.equal({
       gate: "bridge",
@@ -505,7 +505,7 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
     const off = turnedOff({ bridgeEnabled: false, bridgeBindAddress: "10.0.0.5" });
     expect(outcome(off, { bridgeEnabled: true }, parseRoutingView(off.bridgeLastActiveRouting))).to.deep.equal({
       gate: "bridge",
-      reasons: ["the bridge's interface changed (all -> 10.0.0.5) since it last ran: apps set to the old one no longer reach it"],
+      reasons: ["the bridge's interface changed (all -> 10.0.0.5) since it last ran: apps set to the old one will no longer reach it"],
     });
   });
 

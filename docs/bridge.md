@@ -526,7 +526,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   answered, `bridgeName`, `bridgeAdvertiseHost` and `bridgeSerialMode`. Also when that listener is on but
   not listening (its port taken, or this server's own: `listenErrors`): its port may have been taken for a
   moment only, and its devices keep trying the address they know (nobody is on it: the reason then says that
-  apps set to the old address no longer reach it, not that they are cut off). A part of the bridge (OSC, native apps, discovery), or the whole
+  apps set to the old address will no longer reach it, not that they are cut off). A part of the bridge (OSC, native apps, discovery), or the whole
   bridge, turned off, then on again after table A moved or any of these settings changed asks as changing
   them while it runs does: table A's address and the settings each part last ran with are kept in
   `bridgeLastActiveRouting.lastConsoleA` and `.lastListeners`. The interface, one setting for two parts, is
