@@ -160,12 +160,24 @@ export function configDraftPending(draft: ConfigDraft | null): boolean {
 
 /**
  * The edited settings whose value in `current` is no longer their base: changed elsewhere since. Not
- * one `current` holds as edited: nothing of anyone's to overwrite (see configDraftSettled).
+ * one `current` holds as edited: nothing of anyone's to overwrite (see configDraftSettled). What was edited as
+ * it is sent (settingAsSent), not as typed.
  */
 export function configConflicts(draft: ConfigDraft | null, current: Values): ConfigConflict[] {
   return Object.entries(draft ?? {})
-    .filter(([key, leaf]) => !same(current[key], leaf.base) && !same(current[key], leaf.value))
-    .map(([key, leaf]) => ({ key, base: leaf.base ?? null, current: current[key] ?? null, mine: leaf.value ?? null }));
+    .map(([key, leaf]) => ({ key, base: leaf.base ?? null, current: current[key] ?? null, mine: settingAsSent(key, leaf.value) }))
+    .filter(({ base, current: now, mine }) => !same(now, base) && !same(now, mine));
+}
+
+/**
+ * An edited setting as PATCH sends it (null: its default): the console's host and the bridge's interface as the
+ * server saves them (a space pasted with one is no part of it).
+ */
+function settingAsSent(key: string, value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value ?? null;
+  }
+  return key === "host" ? normalizePeerHost(value) : key === "bridgeBindAddress" ? value.trim() : value;
 }
 
 /**
@@ -394,18 +406,9 @@ export function resolveConfigConflicts(draft: ConfigDraft | null, current: Value
   return Object.keys(next).length === 0 ? null : next;
 }
 
-/**
- * PATCH's edits for the draft: each setting, its value (null: its default), the base it was edited from. The
- * console's host and the bridge's interface as the server saves them (a space pasted with one is no part of it).
- */
+/** PATCH's edits for the draft: each setting, its value (settingAsSent), the base it was edited from. */
 export function configPatchEdits(draft: ConfigDraft): ConfigPatchEdit[] {
-  const sent = (key: string, value: unknown): unknown => {
-    if (typeof value !== "string") {
-      return value ?? null;
-    }
-    return key === "host" ? normalizePeerHost(value) : key === "bridgeBindAddress" ? value.trim() : value;
-  };
-  return Object.entries(draft).map(([key, leaf]) => ({ path: [key], value: sent(key, leaf.value), expect: leaf.base ?? null }));
+  return Object.entries(draft).map(([key, leaf]) => ({ path: [key], value: settingAsSent(key, leaf.value), expect: leaf.base ?? null }));
 }
 
 /**

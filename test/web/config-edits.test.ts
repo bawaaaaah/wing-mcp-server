@@ -225,6 +225,15 @@ describe("Config tab: a setting changed elsewhere since it was edited", () => {
     ]);
   });
 
+  // UI review: "yours: “ 127.0.0.2 ”", over two lines, for what is saved as 127.0.0.2.
+  it("says mine as it is sent, not as typed with spaces; none when that is what is there now", () => {
+    const spaced: ConfigDraft = { host: { value: " 10.0.0.9 ", base: "10.0.0.1" }, bridgeBindAddress: { value: " 127.0.0.2 ", base: "" } };
+    const elsewhere = { ...saved, host: "10.0.0.5", bridgeBindAddress: "127.0.0.3" };
+    expect(configConflicts(spaced, elsewhere).map(({ mine }) => mine)).to.deep.equal(["10.0.0.9", "127.0.0.2"]);
+    expect(configPatchEdits(spaced).map(({ value }) => value)).to.deep.equal(["10.0.0.9", "127.0.0.2"]);
+    expect(configConflicts(spaced, { ...elsewhere, bridgeBindAddress: "127.0.0.2" }).map(({ key }) => key)).to.deep.equal(["host"]);
+  });
+
   it("is resolved by keeping mine (over what is there now) or taking theirs", () => {
     // Mine over theirs: the base moves on; an edit now equal to the config is no edit.
     expect(resolveConfigConflicts(draft, now, "mine")).to.deep.equal({ host: { value: "10.0.0.9", base: "10.0.0.5" } });
