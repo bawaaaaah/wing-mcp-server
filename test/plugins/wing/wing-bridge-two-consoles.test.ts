@@ -233,6 +233,7 @@ describe("WingBridge with two consoles (devices routed per profile)", () => {
     const status = bridge.getStatus();
     expect(status.consoles.B).to.deep.include({ configured: false, isDefault: true });
     expect(status.recentBlocks.map((b) => b.reason).join(" ")).to.match(/console B, which is not configured/);
+    expect(status.recentBlocks.map((b) => b.path), "the tablet let go, not a write of its own").to.include("(connected app)");
     expect(status.clients.find((c) => c.transport === "osc")?.routeError).to.match(/not configured/);
   });
 

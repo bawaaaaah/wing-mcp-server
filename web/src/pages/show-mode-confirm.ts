@@ -133,6 +133,14 @@ const NOT_DONE_YET: readonly (readonly [RegExp, string])[] = [
   [/^(profile ".*") removed(?=: its devices go)/, "$1 will be removed"],
 ];
 
+/**
+ * A console a device or the default is moved from and to, set apart from what is moved: "default console: A -> B", whose
+ * "Console A" took a capital in the middle of it.
+ */
+function whereItGoes(text: string): string {
+  return text.replace(/^(default|profile ".*") console (?=[AB] -> [AB]\b)/, "$1 console: ");
+}
+
 /** Who a console about to move cuts off, for a reason that does not say it ("" for any other one). */
 function consequenceOfMove(text: string): string {
   const move = /^console [AB] will move \(([^)]*)\) while (?:devices are routed to it|tablets find the bridge through it)$/i.exec(text);
@@ -175,7 +183,8 @@ export function showModeReasonsShown(reasons: readonly string[]): string[] {
       }
       text += consequenceOfMove(text);
     }
-    text = inAppsWords(humaniseSyncText(text))
+    // Who is on it is said by who is cut off, in the page's own words.
+    text = inAppsWords(humaniseSyncText(whereItGoes(text.replace(/\) while devices are routed to it(?=$|:)/, ")"))))
       .replace(/^peer (?=(?:will change|changed) \()/i, "Console B ")
       .replace(/\bconsole ([AB])\b/g, "Console $1");
     return keepArrows(text.charAt(0).toUpperCase() + text.slice(1));
@@ -221,7 +230,7 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
       ? first
       : "Show mode is on. This change needs your confirmation.";
   const moved = refusal.moving ? refusal.moving.A + refusal.moving.B : apps;
-  const movedSaid = moved !== undefined && (moved > 0 || apps !== undefined) ? movedText(moved) : null;
+  const movedSaid = moved !== undefined && (moved > 0 || apps !== undefined) ? movedText(moved, reasons) : null;
   // A reason that counts the devices disconnected says it already, and so does how many change console when those are all.
   const cutOffSaid = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) || (movedSaid !== null && moved === refusal.devices);
   const counts = [cutOffSaid ? null : devicesCutOffText(refusal.devices, reasons), movedSaid].filter((text) => text !== null);
@@ -242,11 +251,24 @@ function introAgain({ why, showMode }: ShowModeRefusal, listed: boolean): string
   return `${showMode === false ? "This" : "Show mode is on, and this"} change does more than when you confirmed it${listed ? ". What it does now:" : ": it needs a new confirmation."}`;
 }
 
-function movedText(apps: number): string {
+function movedText(apps: number, reasons: readonly string[]): string {
   if (apps === 0) {
     return "No connected app changes console.";
   }
-  return `${plural(apps, "connected app")} affected; ${apps === 1 ? "it reconnects and then sees" : "they reconnect and then see"} the other console.`;
+  return `${plural(apps, "connected app")} affected; ${sentToOther(apps === 1 ? "it" : "they", apps, reasons)}`;
+}
+
+/**
+ * What becomes of the `apps` connected ones sent to the other console (`who`), beside the `reasons` as the question lists
+ * them: they reconnect, but not by themselves where the port or the interface they are set to moves too.
+ */
+export function sentToOther(who: string, apps: number, reasons: readonly string[]): string {
+  const moves = (what: RegExp): boolean => reasons.some((reason) => what.test(reason));
+  const moved = [...(moves(/^The (?:OSC|native) bridge's port will change\b/) ? ["port"] : []), ...(moves(/^The bridge's interface will change\b/) ? ["address"] : [])];
+  if (moved.length === 0) {
+    return `${who} ${apps === 1 ? "reconnects and then sees" : "reconnect and then see"} the other console.`;
+  }
+  return `${who} ${apps === 1 ? "goes" : "go"} to the other console. Those on a moved ${moved.join(" or ")} reconnect only once pointed at the new one; they then see the other console.`;
 }
 
 /** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */

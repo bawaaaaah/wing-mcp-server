@@ -393,14 +393,14 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       confirmedDevices?: number;
       confirmedAsks?: unknown;
     }
-    const bridgeSchema = { type: "object", properties: { host: { type: "string" }, warmCacheOnConnect: { type: "boolean" }, bridgeDefaultConsole: { type: "string", enum: ["A", "B"] }, bridgeEnabled: { type: "boolean" }, bridgeNative: { type: "boolean" }, bridgeNativePort: { type: "integer" }, bridgeOscPort: { type: "integer" } } };
+    const bridgeSchema = { type: "object", properties: { host: { type: "string" }, warmCacheOnConnect: { type: "boolean" }, bridgeDefaultConsole: { type: "string", enum: ["A", "B"] }, bridgeEnabled: { type: "boolean" }, bridgeNative: { type: "boolean" }, bridgeOsc: { type: "boolean" }, bridgeNativePort: { type: "integer" }, bridgeOscPort: { type: "integer" } } };
     const TOLD = [{ ask: "cut off", devices: 1 }];
 
     async function rig(asks: { showMode?: boolean; devices?: number; reasons?: string[]; moving?: { A: number; B: number } }, save?: (body: Patch) => unknown) {
       const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
       const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
       const Page = (): unknown => React.createElement(WingConfigTab, { held: useConfigEdits() });
-      let config: Record<string, unknown> = { host: "console.local", warmCacheOnConnect: true, bridgeDefaultConsole: "A", bridgeEnabled: true, bridgeNative: true, bridgeNativePort: 2222, bridgeOscPort: 2223 };
+      let config: Record<string, unknown> = { host: "console.local", warmCacheOnConnect: true, bridgeDefaultConsole: "A", bridgeEnabled: true, bridgeNative: true, bridgeOsc: true, bridgeNativePort: 2222, bridgeOscPort: 2223 };
       const p = await mountPage(Page, {}, {
         seed: [[["plugin-config", "wing"], { config, schema: bridgeSchema }]],
         answer: (path, init) => {
@@ -454,7 +454,7 @@ describe("Config tab, mounted: a Save refused (422)", function () {
     });
 
     it("the bridge, or its native apps, turned off: asked; several at once: the server's words for each", async () => {
-      for (const [key, title] of [["bridgeEnabled", "Turn the bridge off?"], ["bridgeNative", "Stop serving native apps?"]] as const) {
+      for (const [key, title] of [["bridgeEnabled", "Turn the bridge off?"], ["bridgeNative", "Stop serving native apps?"], ["bridgeOsc", "Stop serving OSC apps?"]] as const) {
         const one = await rig({ devices: 2, reasons: [] });
         await one.uncheck(key);
         await one.submit();
@@ -529,6 +529,30 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       await p.type(input(p, "host"), "console2.local");
       await submit();
       expect(dialog()).to.include("Disconnect 2 connected apps?").and.include("native bridge's port").and.not.match(/connected native app|pointed at/);
+    });
+
+    it("the default console and the native port in one Save: those on the moved port do not reconnect by themselves", async () => {
+      const { p, submit, dialog } = await rig({ devices: 2, moving: { A: 0, B: 2 }, reasons: ["default console A -> B", "the native bridge's port changed (2222 -> 3222): its tablets are cut off"] });
+      await p.type(p.container.querySelectorAll("select").find((e) => e.id.endsWith("-bridgeDefaultConsole")) as FakeElement, "B");
+      await p.type(input(p, "bridgeNativePort"), "3222");
+      await submit();
+      expect(dialog())
+        .to.include("They go to the other console. Those on a moved port reconnect only once pointed at the new one; they then see the other console.")
+        .and.not.include("They reconnect");
+    });
+
+    it("the count said once: not in the intro, nor by the reason that has them all; a part of them is", async () => {
+      const off = (n: number) => `the OSC bridge will be turned off: ${n} connected OSC apps will be disconnected`;
+      for (const [devices, said, count] of [[2, "The OSC bridge will be turned off", 1], [3, "The OSC bridge will be turned off: 2 connected apps will be disconnected", 2]] as const) {
+        const { p, submit, dialog, uncheck } = await rig({ devices, reasons: [off(2), "console A moved (console.local -> console2.local) while devices are routed to it"] });
+        await uncheck("bridgeOsc");
+        await p.type(input(p, "host"), "console2.local");
+        await submit();
+        expect(dialog()).to.include(said).and.include("Saving these settings disconnects them:");
+        expect(dialog()?.match(/\d connected app/g), String(devices)).to.have.length(count);
+        await p.unmount();
+        drafts.configDraftStore.discard();
+      }
     });
 
     it("the default console: how many are disconnected, and that they reconnect to the other one", async () => {

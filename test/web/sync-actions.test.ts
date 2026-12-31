@@ -51,7 +51,7 @@ async function settle(): Promise<void> {
 }
 
 describe("Sync tab actions: the server's reasons beside the page's own lines", () => {
-  const reasons = ["Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected OSC apps are cut off", "Another one"];
+  const reasons = ["Console B will move (10.0.0.2 → 10.0.0.3): connected OSC apps are cut off", "Another one"];
 
   it("Console B's change is said once: the server's line keeps who is cut off", () => {
     for (const line of ["Console B changes from 10.0.0.2 to 10.0.0.3.", "Console B's OSC port changes from 2223 to 2224."]) {

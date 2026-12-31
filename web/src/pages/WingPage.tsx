@@ -84,7 +84,7 @@ import {
 } from "./config-edits.js";
 import type { ChangeAsks } from "../../../shared/change-asks.js";
 import { disconnectingChangeOf, disconnectQuestion, disconnectText, LIST_HELP, LIST_OPTIONS, mayDisconnect, plural, SAID_OF_DISCONNECTING, SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
-import { showModeQuestion, showModeReasonsShown } from "./show-mode-confirm.js";
+import { sentToOther, showModeQuestion, showModeReasonsShown } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
 /** Labels and help for the wing config form — the schema itself carries only field names. */
@@ -338,11 +338,13 @@ function configDisconnectQuestion(
     const apps = plural(devices, "connected app");
     const moved = moving ? moving.A + moving.B : 0;
     const who = moved < devices ? `${moved} of them` : moved === 1 ? "It" : "They";
+    // How many is the title's to say, not again by a reason that has them all.
+    const shown = showModeReasonsShown(reasons).map((reason) => reason.replace(`: ${apps} will be disconnected`, ""));
     return {
       title: `Disconnect ${apps}?`,
-      intro: `Saving these settings disconnects ${apps}:`,
-      reasons: showModeReasonsShown(reasons),
-      notes: moved === 0 ? [] : [`${who} ${moved === 1 ? "reconnects and then sees" : "reconnect and then see"} the other console.`],
+      intro: `Saving these settings disconnects ${devices === 1 ? "it" : "them"}:`,
+      reasons: shown,
+      notes: moved === 0 ? [] : [sentToOther(who, moved, shown)],
     };
   }
   return { ...question, intro: disconnectText(change, devices), reasons: showModeReasonsShown(reasons.filter((reason) => !SAID_OF_DISCONNECTING.test(reason))) };

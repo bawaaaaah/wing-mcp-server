@@ -238,7 +238,7 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 3 } }), "first", { apps: 1 })).to.deep.equal({
       title: "Show mode asks for a new confirmation",
       intro: "Show mode is on, and this change does more than when you confirmed it. What it does now:",
-      reasons: ["Default Console A\u00a0→\u00a0B"],
+      reasons: ["Default console:\u00a0A\u00a0→\u00a0B"],
       notes: ["3 connected apps affected; they reconnect and then see the other console."],
     });
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first", { apps: 1 }).notes).to.deep.equal(["No connected app changes console."]);
@@ -247,6 +247,15 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     expect(showModeQuestion(refusal({ devices: 4, moving: { A: 0, B: 3 } }), "first").notes).to.have.length(2);
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first").notes, "no move asked about: nothing to count").to.deep.equal([]);
     expect(showModeQuestion(refusal(), "first", { apps: 1 }).notes).to.deep.equal(["1 connected app affected; it reconnects and then sees the other console."]);
+  });
+
+  it("sent to the other console with their port or the bridge's interface moved: back only once pointed at the new one", () => {
+    const port = "the native bridge's port changed (2222 -> 3222): its tablets are cut off";
+    const at = "the bridge's interface changed (all -> 10.0.0.5): connected devices are cut off";
+    const notes = (n: number, ...reasons: string[]) => showModeQuestion(refusal({ devices: n, moving: { A: 0, B: n }, reasons: ["default console A -> B", ...reasons] }), "first").notes;
+    expect(notes(2, port)).to.deep.equal(["2 connected apps affected; they go to the other console. Those on a moved port reconnect only once pointed at the new one; they then see the other console."]);
+    expect(notes(1, at)).to.deep.equal(["1 connected app affected; it goes to the other console. Those on a moved address reconnect only once pointed at the new one; they then see the other console."]);
+    expect(notes(2, port, at).join()).to.include("Those on a moved port or address reconnect only");
   });
 
   it("who is cut off, unless a reason says it already; a first question in its page's words", () => {
@@ -283,13 +292,13 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
   it("in plain words (arrows, a capital, console names, no API instruction), each once", () => {
     expect(showModeReasonsShown(["console A OSC port changed (2223 -> 3223)", "console A OSC port changed (2223 -> 3223)", "default console A -> B, send it again with confirm: true"])).to.deep.equal([
       "Console A OSC port will change (2223 → 3223)",
-      "Default Console A → B",
+      "Default console: A → B",
     ]);
   });
 
   it("an arrow stays with what it goes from and to; two long addresses part after it only", () => {
     expect(shownAsRendered(["default console A -> B", "console A host changed (10.0.0.1 -> 10.0.0.5)", "peer changed (192.168.100.10:2223 -> 192.168.100.11:2223)"])).to.deep.equal([
-      "Default Console A\u00a0→\u00a0B",
+      "Default console:\u00a0A\u00a0→\u00a0B",
       "Console A host will change (10.0.0.1\u00a0→\u00a010.0.0.5)",
       "Console B will change (192.168.100.10:2223\u00a0→ 192.168.100.11:2223)",
     ]);
@@ -300,7 +309,7 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
     const peer = "peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)";
     const move = "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it";
     for (const reasons of [[peer, move], [move, peer]]) {
-      expect(showModeReasonsShown(reasons)).to.deep.equal(["Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected apps are cut off"]);
+      expect(showModeReasonsShown(reasons)).to.deep.equal(["Console B will move (10.0.0.2 → 10.0.0.3): connected apps are cut off"]);
     }
   });
 
@@ -310,10 +319,10 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
     expect(asked(base, { host: "10.0.0.5" }, "sync")).to.deep.equal(["Console A host will change"]);
     expect(asked(base, { sync: { ...base.sync!, peerHost: "10.0.0.3" } }, "sync")).to.deep.equal(["Console B will change (10.0.0.2:2223 → 10.0.0.3:2223)"]);
     expect(asked(base, { sync: { ...base.sync!, peerHost: "10.0.0.3" } })).to.deep.equal([
-      "Console B will move (10.0.0.2 → 10.0.0.3) while devices are routed to it: connected apps are cut off",
+      "Console B will move (10.0.0.2 → 10.0.0.3): connected apps are cut off",
     ]);
     expect(asked(base, { bridgeProfiles: [{ ...odd!, console: "B" }] })).to.deep.equal([
-      'Profile "moved (x) changed" Console A → B',
+      'Profile "moved (x) changed" console: A → B',
       'Profile "Lead" will be removed: its devices go from Console B to another profile\'s or B',
     ]);
   });
@@ -358,7 +367,7 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
     const now = config({ bridgeDefaultConsole: "B" });
     const moved = { ...now, sync: { ...now.sync!, peerOscPort: 2224 } };
     expect(routingReasons(now, moved)).to.deep.equal(["console B moved (10.0.0.2:2223 -> 10.0.0.2:2224) while devices are routed to it"]);
-    expect(asked(now, { sync: moved.sync })).to.deep.equal(["Console B will move (10.0.0.2:2223 → 10.0.0.2:2224) while devices are routed to it: connected apps using OSC are cut off"]);
+    expect(asked(now, { sync: moved.sync })).to.deep.equal(["Console B will move (10.0.0.2:2223 → 10.0.0.2:2224): connected apps using OSC are cut off"]);
   });
 
   it("left in the past where it is: a part of the bridge, or the bridge, turned back on after console A moved", () => {
@@ -371,7 +380,7 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
     allOff.bridgeLastActiveRouting = lastActiveRoutingFor(ranOnA, allOff);
     expect(asked(allOff, { bridgeEnabled: true })).to.deep.equal([
       "Bridge turned on with a routing other than the one it last ran with",
-      "Console A moved (10.0.0.1 → 10.0.0.5) while devices are routed to it",
+      "Console A moved (10.0.0.1 → 10.0.0.5)",
     ]);
   });
 
@@ -397,13 +406,13 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
       [{ oscPort: 2224 }, "10.0.0.1:2223 → 10.0.0.1:2224", "apps using OSC"],
       [{ meterTcpPort: 2300 }, "10.0.0.1 native port 2222 → 2300", "apps using the native port"],
     ] as const) {
-      expect(asked(config(), change)).to.deep.equal([`Console A will move (${said}) while devices are routed to it: connected ${who} are cut off`]);
+      expect(asked(config(), change)).to.deep.equal([`Console A will move (${said}): connected ${who} are cut off`]);
     }
     const ran = config();
     const off = { ...ran, bridgeNative: false, meterTcpPort: 2300 };
     off.bridgeLastActiveRouting = lastActiveRoutingFor(ran, off);
     expect(asked(off, { bridgeNative: true }), "turned back on: nobody is on it").to.deep.equal([
-      "Console A moved (10.0.0.1 native port 2222 → 2300: native bridge turned back on at another port) while devices are routed to it",
+      "Console A moved (10.0.0.1 native port 2222 → 2300: native bridge turned back on at another port)",
     ]);
   });
 

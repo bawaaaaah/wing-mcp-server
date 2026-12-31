@@ -139,7 +139,7 @@ export function besideConsoleBLine(lines: readonly string[], reasons: readonly s
   }
   const beside = reasons.map((reason) =>
     reason.replace(
-      /^Console B will move \([^)]*\) while devices are routed to it: connected (.+) are cut off$/,
+      /^Console B will move \([^)]*\): connected (.+) are cut off$/,
       (_, who: string) => cutOff ?? `Connected ${who} routed to Console B will be cut off.`,
     ),
   );

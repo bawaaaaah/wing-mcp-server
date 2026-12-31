@@ -190,13 +190,18 @@ describe("bridge tables (two consoles)", () => {
     expect(disconnectQuestion(NATIVE_OFF, 1)?.title).to.equal("Stop serving native apps?");
     expect(disconnectText(NATIVE_OFF, 1)).to.match(/^1 connected app will be disconnected/);
     expect(droppedApps(NATIVE_OFF, [{ transport: "osc" }, { transport: "native" }])).to.equal(1);
+    const OSC_OFF = { kind: "oscOff" } as const;
+    expect(disconnectQuestion(OSC_OFF, 2)?.title).to.equal("Stop serving OSC apps?");
+    expect(disconnectText(OSC_OFF, 2)).to.match(/^2 connected apps will be disconnected.*until OSC apps are served again\.$/);
+    expect(droppedApps(OSC_OFF, [{ transport: "osc" }, { transport: "native" }, { transport: "osc" }])).to.equal(2);
     for (const [edits, may, change] of [
       [[edit("bridgeEnabled", false, true)], true, { kind: "off" }],
       [[edit("bridgeNative", false, true)], true, NATIVE_OFF],
       [[edit("bridgeNativePort", 3222, 2222), edit("bridgeName", "FOH")], true, { kind: "nativePort", from: 2222, to: 3222 }],
       [[edit("bridgeOscPort", 3223, 2223)], true, { kind: "oscPort", from: 2223, to: 3223 }],
-      // No question of its own on the Bridge tab, or more than one thing: what the server says of it.
-      [[edit("bridgeOsc", false, true)], true, null],
+      [[edit("bridgeOsc", false, true)], true, { kind: "oscOff" }],
+      // No question of its own, or more than one thing: what the server says of it.
+      [[edit("bridgeOsc", true, false)], true, null],
       [[edit("bridgeBindAddress", "10.0.0.2", "")], true, null],
       [[edit("bridgeOscPort", null, 3223)], true, null],
       [[edit("bridgeOscPort", 3223, 2223), edit("bridgeNative", false, true)], true, null],

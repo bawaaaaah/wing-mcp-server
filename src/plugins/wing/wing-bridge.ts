@@ -891,7 +891,7 @@ export class WingBridge {
         at: entry.at,
         transport: "native",
         client: entry.client,
-        path: entry.session ? "(tablet connection)" : (entry.path ?? (entry.id !== null ? `(node 0x${entry.id.toString(16)}, not mapped)` : "(position unknown)")),
+        path: entry.session ? "(connected app)" : (entry.path ?? (entry.id !== null ? `(node 0x${entry.id.toString(16)}, not mapped)` : "(position unknown)")),
         reason: entry.reason,
         console: entry.console,
       }),

@@ -487,16 +487,16 @@ export function clearSafesTitle(n: number, allowed: boolean): string {
   return n === 1 ? `Clear the only ${kind} strip?` : `Clear all ${n} ${kind} strips?`;
 }
 
-/** A bridge change that drops connected apps: the bridge turned off, or a listener moved to another port. */
-export type DisconnectingChange = { kind: "off" } | { kind: "nativeOff" } | { kind: "oscPort" | "nativePort"; from: number; to: number };
+/** A bridge change that drops connected apps: the bridge or one of its two listeners turned off, or a listener moved to another port. */
+export type DisconnectingChange = { kind: "off" } | { kind: "nativeOff" } | { kind: "oscOff" } | { kind: "oscPort" | "nativePort"; from: number; to: number };
 
-/** The connected apps `change` drops: all of them (the bridge off), or those of the listener it moves. */
+/** The connected apps `change` drops: all of them (the bridge off), or those of the listener it moves or turns off. */
 export function droppedApps(change: DisconnectingChange, clients: readonly { transport: "osc" | "native" }[]): number {
-  return change.kind === "off" ? clients.length : clients.filter((c) => c.transport === (change.kind === "oscPort" ? "osc" : "native")).length;
+  return change.kind === "off" ? clients.length : clients.filter((c) => c.transport === (change.kind === "oscPort" || change.kind === "oscOff" ? "osc" : "native")).length;
 }
 
 /** The server's reasons that disconnectText says already: that the apps on what is turned off, or moved, are cut off. */
-export const SAID_OF_DISCONNECTING = /^the bridge will be turned off: |^native apps will no longer be served: |^the (?:OSC|native) bridge's port changed /;
+export const SAID_OF_DISCONNECTING = /^the (?:OSC )?bridge will be turned off: |^native apps will no longer be served: |^the (?:OSC|native) bridge's port changed /;
 
 /**
  * Whether the Config tab's `edits` may cut connected apps off, or send them to another console: a console's address, or
@@ -524,8 +524,8 @@ export function disconnectingChangeOf(edits: readonly { path: readonly string[];
     return null;
   }
   const [key] = edit.path;
-  if (key === "bridgeNative") {
-    return edit.value === false ? { kind: "nativeOff" } : null;
+  if (key === "bridgeNative" || key === "bridgeOsc") {
+    return edit.value === false ? { kind: key === "bridgeOsc" ? "oscOff" : "nativeOff" } : null;
   }
   if ((key === "bridgeOscPort" || key === "bridgeNativePort") && typeof edit.value === "number" && typeof edit.expect === "number") {
     return { kind: key === "bridgeOscPort" ? "oscPort" : "nativePort", from: edit.expect, to: edit.value };
@@ -545,6 +545,9 @@ export function disconnectQuestion(change: DisconnectingChange, dropped: number)
   if (change.kind === "nativeOff") {
     return { title: "Stop serving native apps?", confirmLabel: "Stop serving" };
   }
+  if (change.kind === "oscOff") {
+    return { title: "Stop serving OSC apps?", confirmLabel: "Stop serving" };
+  }
   return change.kind === "off"
     ? { title: "Turn the bridge off?", confirmLabel: "Turn off" }
     : { title: `Move the bridge's ${change.kind === "oscPort" ? "OSC" : "native"} port to ${change.to}?`, confirmLabel: "Move port" };
@@ -555,8 +558,8 @@ export function disconnectText(change: DisconnectingChange, dropped: number): st
   if (change.kind === "off") {
     return `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until the bridge is back on.`;
   }
-  if (change.kind === "nativeOff") {
-    return `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until native apps are served again.`;
+  if (change.kind === "nativeOff" || change.kind === "oscOff") {
+    return `${plural(dropped, "connected app")} will be disconnected, and cannot reach the console through this server until ${change.kind === "oscOff" ? "OSC" : "native"} apps are served again.`;
   }
   return `${plural(dropped, "connected app")} will be disconnected: ${dropped === 1 ? "it reaches" : "they reach"} the bridge again only once pointed at port ${change.to} (now ${change.from}).`;
 }
