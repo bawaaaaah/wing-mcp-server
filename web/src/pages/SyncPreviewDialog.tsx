@@ -9,7 +9,7 @@ import {
 import { failureOf } from "../api/api-error.js";
 import { plural } from "./bridge-tables.js";
 import { diffKeyLabel, diffValueText, refusalText } from "./sync-diff.js";
-import { keepArrows } from "./show-mode-confirm.js";
+import { keepArrows } from "./keep-arrows.js";
 import { differPhrase, friendlyError, humaniseSyncText, NO_STRIP_TO_SYNC, reportSummary, stripLabel } from "./sync-model.js";
 
 export interface SyncPreviewRequest {

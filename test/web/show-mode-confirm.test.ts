@@ -366,6 +366,12 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
   });
 
   // UI review: said for a console every app is on B of, not for one the apps are on.
+  // UI review: "10.0.0.20 (iPad):" ended a phone's line, "A → B" began the next.
+  it("a device's move stays with its name", () => {
+    const [shown] = shownAsRendered(["connected now and moving: 10.0.0.20 (iPad): A -> B, 10.0.0.21: B -> A"]);
+    expect(shown).to.equal("Connected now and moving: 10.0.0.20 (iPad):\u00a0A\u00a0→\u00a0B, 10.0.0.21:\u00a0B\u00a0→\u00a0A");
+  });
+
   it("a console moving with devices on it: who is cut off", () => {
     for (const [change, said, who] of [
       [{ host: "10.0.0.5" }, "10.0.0.1 → 10.0.0.5", "devices"],

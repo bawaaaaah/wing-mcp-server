@@ -5,6 +5,7 @@
 import type { AskedAgain, ChangeAsks, Confirmation, MovingDevices, ToldAsk } from "../../../shared/change-asks.js";
 import { bodyField } from "../../../shared/field-problem.js";
 import { plural } from "./bridge-tables.js";
+import { keepArrows } from "./keep-arrows.js";
 import { humaniseSyncText } from "./sync-model.js";
 
 /** Show mode refusing a change (HTTP 403): what the operator is asked about. */
@@ -131,14 +132,6 @@ const NOT_DONE_YET: readonly (readonly [RegExp, string])[] = [
   [/^(profile ".*") now matches(?= other devices )/, "$1 will match"],
   [/^(profile ".*") removed(?=: its devices go)/, "$1 will be removed"],
 ];
-
-/**
- * An arrow kept with what it goes from and to ("A → B", an address changed): a line ended on "→", or began with it.
- * Two long addresses may part after it: neither would fit a phone's line with the other.
- */
-export function keepArrows(text: string): string {
-  return text.replace(/(\S+) → (?=(\S+))/g, (_, from: string, to: string) => `${from}\u00a0→${from.length + to.length > 26 ? " " : "\u00a0"}`);
-}
 
 /** Who a console about to move cuts off, for a reason that does not say it ("" for any other one). */
 function consequenceOfMove(text: string): string {

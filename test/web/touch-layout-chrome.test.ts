@@ -54,6 +54,24 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     expect(got.button, "to tap").to.be.at.least(40);
   });
 
+  it("a device's move: its name's end and \"A → B\" on one line, at 390px and 360px", async () => {
+    const { showModeReasonsShown } = await import("../../web/src/pages/show-mode-confirm.js");
+    for (const width of [360, 390]) {
+      const devices = Array.from({ length: 6 }, (_, i) => `192.168.100.${i + 20}${i % 2 ? " (SM-X700)" : ""}: A -> B`).join(", ");
+      const [reason] = showModeReasonsShown([`connected now and moving: ${devices}`]);
+      const p = await show(width, `<dialog class="confirm-dialog" open><div class="confirm-dialog__body"><ul><li id="r">${reason}</li></ul></div></dialog>`);
+      const parted = await p.evaluate<number>(`(() => {
+        const node = document.getElementById("r").firstChild;
+        const top = (i) => { const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + 1); return Math.round(r.getBoundingClientRect().top); };
+        const moves = [...node.data.matchAll(/:\\u00a0A\\u00a0→\\u00a0B/g)];
+        return moves.filter((m) => top(m.index) !== top(m.index + m[0].length - 1)).length + (moves.length === 6 ? 0 : 100);
+      })()`);
+      expect(parted, `${width}px`).to.equal(0);
+      await page?.close();
+      page = null;
+    }
+  });
+
   it("Config: several settings refused, the bar lists their names on a phone or a tablet, why under each field; one, or a wider screen, says it all", async () => {
     const one = (id: string) => `<span class="config-refusals__one"><button type="button" class="link-button">${id}</button><span class="config-refusals__why">: ${"The console runs on this machine and already uses this port. ".repeat(2)}</span></span>`;
     const bar = (many: boolean) =>
