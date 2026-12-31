@@ -387,7 +387,22 @@ export class WingBridge {
     this.sides.A.pushesMayBeLost();
   }
 
-  /** The same for console B, silent or back: its side renews its own subscription first. */
+  /** A scene was loaded on console A: pushesMayBeLost, and the inserts read once more when it has settled (BridgeConsoleSide.sceneLoaded). */
+  sceneLoaded(): void {
+    this.sides.A.sceneLoaded();
+  }
+
+  /** Console A answered a heartbeat: the inserts are checked, whether or not a push was lost (BridgeConsoleSide.checkInserts). */
+  consoleAnswered(): void {
+    this.sides.A.checkInserts();
+  }
+
+  /** The same for console B. */
+  peerLinkAnswered(): void {
+    this.sides.B.checkInserts();
+  }
+
+  /** Console B silent or back: as pushesMayBeLost, its side renewing its own subscription first. */
   peerLinkInDoubt(): void {
     this.sides.B.linkInDoubt();
   }
@@ -418,7 +433,7 @@ export class WingBridge {
     } else if (consoleId === "B" && SYNC_SCENE_CHANGE_PATHS.has(change.path)) {
       // A scene rewrites most of the console at once: not every push of it is sure to be heard (console
       // A's, the plugin says, once it has dropped the state cache).
-      this.sides.B.pushesMayBeLost();
+      this.sides.B.sceneLoaded();
     }
     const match = CONN_PATH_RE.exec(change.path);
     if (!match || !this.settings) {

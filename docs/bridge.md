@@ -69,16 +69,23 @@ every device: it is the default. When several match, the most specific (most cri
 **Inserted FX, under a list of the only strips writable** (a profile's, or the global one with
 `bridgeSafesMode: "whitelist"`). The rights follow the allowed strip: the settings of the FX (`/fx/N`)
 inserted in it are writable, its model (`mdl`) aside, and those of no other FX. Which FX is inserted
-(`preins/ins`, `postins/ins`) is the engineer's under both scopes: a device that could choose it would
-get any FX of the console by inserting it in its own strip, one another strip uses included. A plain
-write on the insert node itself, `preins` or `postins`, is refused too. The bridge reads the inserts from
-the console: once it answers, then each time any strip's insert changes there. The right leaves with an FX
-the engineer moves to another strip as soon as the console says where it went; what a change gives waits for
-the inserts to be read again. When changes may have gone unheard (the console silent for one heartbeat, then
-back; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten first:
-no FX is writable, and all of `/io/in` is protected where a channel or aux is safe, until both are read again,
-a fraction of a second when the console answers. While a strip's inserts are not known, none of its FX is
-writable. An FX inserted in two strips at once is writable for a device allowed either, once both are read.
+(`preins/ins`, `postins/ins`) is the engineer's under both scopes: a device that could choose it would get any
+FX of the console by inserting it in its own strip, one another strip uses included. A plain write on the
+insert node itself, `preins` or `postins`, is refused too. The bridge reads the inserts from the console: once
+it answers, then each time any strip's insert changes there. The right leaves with an FX the engineer moves to
+another strip as soon as the console says where it went; what a change gives waits for the inserts to be read
+again. A push may be lost, or the console forget the server's subscription, with nothing to show it: at every
+heartbeat the console answers (one every 7 s), each listed strip that holds an FX is read again (a few of the
+others too, in turn, for an FX moved in unheard). So **a moved FX loses its right at the latest at the next
+heartbeat the console answers**, once those reads are answered (a fraction of a second, one request at a
+time), its device keeping its right meanwhile when nothing moved. Only while the server's own request queue is
+full are they put off, and tried again from one second later. When changes may have gone unheard (the console
+silent for one heartbeat, then back; the server's subscription interrupted, or just opened; a scene loaded),
+what was read is forgotten first: no FX is writable, and all of `/io/in` is protected where a channel or aux
+is safe, until both are read again, a fraction of a second when the console answers. After a scene, the
+inserts are read once more 1.5 s after its last push: the console may announce it before it has applied it.
+While a strip's inserts are not known, none of its FX is writable. An FX read in two listed strips at once is
+writable in neither (its move was missed), until a later read finds it in one.
 
 **The safes do not protect `/fx`.** Marking a strip safe protects its inserts (which FX, on or off), not
 the settings of the FX inserted in it, in the global list as in a profile's extra safes: a device those

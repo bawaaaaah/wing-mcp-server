@@ -335,6 +335,41 @@ describe("BridgeConsoleSide", () => {
     side.close();
   });
 
+  it("its reads abandoned in the middle, an insert pushed later is followed by a read all the same", async () => {
+    const side = sideOf("A", mixOfBus2());
+    let answering = false;
+    const client = new (class extends FakeClient {
+      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
+        const result = super.get(path);
+        return answering ? result : new Promise(() => undefined);
+      }
+    })(patched);
+    side.attach(client);
+    side.abandonReads();
+    answering = true;
+    side.insertChanged(moved(5));
+    await sleep(100);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix"), "read").to.equal(null);
+    side.close();
+  });
+
+  it("a scene still changing inserts is left to settle: read once more after its last push, not before", async () => {
+    const side = sideOf("A", mixOfBus2());
+    const client = new FakeClient(patched);
+    side.attach(client);
+    await sleep(10);
+    side.sceneLoaded();
+    await sleep(1000);
+    side.insertChanged(moved(5));
+    await sleep(1000);
+    const reads = client.reads.length;
+    await sleep(700);
+    expect(client.reads.length - reads, "the two inserts of bus 2").to.equal(2);
+    await sleep(1600);
+    expect(client.reads.length - reads, "once").to.equal(2);
+    side.close();
+  }).timeout(6000);
+
   it("a steady stream of insert pushes does not keep the inserts from being read, nor gives back what it took", async () => {
     const host = mixOfBus2();
     host.mix = [{ kind: "bus", index: 2 }, { kind: "bus", index: 3 }];

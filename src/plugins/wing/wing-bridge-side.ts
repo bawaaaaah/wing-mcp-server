@@ -4,7 +4,7 @@ import { TimerSet } from "../../core/timer-set.js";
 import { buildClientPolicy, buildGlobalPolicy, buildSafeRules, policyFromRules, type ClientPolicy, type InsertKind, type SafeRules, type StripSources } from "./wing-bridge-safes.js";
 import { WingBridgeMeters } from "./wing-bridge-meters.js";
 import { emptyBridgeSafes, type BridgeConsole, type BridgeProfile, type BridgeSafes } from "./wing-config.js";
-import { errorMessage } from "./wing-errors.js";
+import { errorMessage, WingQueueOverflowError, WingQueueWaitTimeoutError } from "./wing-errors.js";
 import type { WingMeterClient } from "./wing-meter-client.js";
 import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
@@ -14,6 +14,10 @@ const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 /** How long the inserts are left to settle once one changed, before they are read again. */
 const INSERTS_SETTLE_MS = 50;
+/** How long a loaded scene is given, from its last scene or insert push, before the inserts are read once more. */
+const SCENE_SETTLE_MS = 1500;
+/** The strips checked at a heartbeat beside those whose inserts hold an FX (sixteen FX, so as many strips at most). */
+const OTHER_STRIPS_PER_CHECK = 8;
 
 /**
  * A console that sent nothing to the server's OSC client for this long is reported unreachable: two
@@ -78,6 +82,19 @@ function insertedSlot(value: number | string): number | null {
   return slot ? Number(slot[1]) : null;
 }
 
+function insertKeys(strip: InsertStrip): string[] {
+  return insertNodes(strip).map((node) => insertKey(strip.kind, strip.index, node));
+}
+
+/** The FX slots those inserts give. One read in two of them was moved between the two reads, or its move missed: neither gives it. */
+function slotsGiven(known: ReadonlyMap<string, number | null>): ReadonlyMap<string, number> {
+  const inserted = [...known].flatMap(([key, slot]): [string, number][] => (slot === null ? [] : [[key, slot]]));
+  return new Map(inserted.filter(([key, slot]) => inserted.every(([other, its]) => other === key || its !== slot)));
+}
+
+/** The request was never sent, this server's own queue being full: it says nothing of the console. */
+const NOT_SENT = Symbol("not sent");
+
 /** An insert as the console pushed it: which one, and what it now holds. */
 export interface InsertPush {
   kind: InsertKind;
@@ -86,16 +103,16 @@ export interface InsertPush {
   value: number | string;
 }
 
-/** Insert pushes heard, the last of each insert and of each FX slot: what they take away from inserts read before them. */
-class InsertPushes {
-  /** What each insert pushed holds. */
+/** What the console said of its inserts (a push, an answer), the last of each insert and of each FX slot: what it takes away from inserts read before. */
+class InsertNews {
+  /** What each insert told of holds. */
   private readonly slotOf = new Map<string, number | null>();
-  /** The insert each FX slot pushed went to. */
+  /** The insert each FX slot told of is in. */
   private readonly insertOf = new Map<number, string>();
 
-  constructor(...pushes: InsertPush[]) {
-    for (const push of pushes) {
-      this.note(push);
+  constructor(...news: (readonly [key: string, slot: number | null])[]) {
+    for (const [key, slot] of news) {
+      this.note(key, slot);
     }
   }
 
@@ -103,18 +120,16 @@ class InsertPushes {
     return this.slotOf.size === 0;
   }
 
-  note({ kind, index, node, value }: InsertPush): void {
-    const key = insertKey(kind, index, node);
-    const slot = insertedSlot(value);
+  note(key: string, slot: number | null): void {
     this.slotOf.set(key, slot);
     if (slot !== null) {
       this.insertOf.set(slot, key);
     }
   }
 
-  /** The inserts among those no push contradicts: none is added, only a read gives one. */
-  keptOf(inserts: ReadonlyMap<string, number>): ReadonlyMap<string, number> {
-    return new Map([...inserts].filter(([key, slot]) => (this.slotOf.get(key) ?? slot) === slot && this.slotOf.get(key) !== null && (this.insertOf.get(slot) ?? key) === key));
+  /** The inserts among those nothing here contradicts: none is added, only a read gives one. */
+  keptOf<Slot extends number | null>(inserts: ReadonlyMap<string, Slot>): ReadonlyMap<string, Slot> {
+    return new Map([...inserts].filter(([key, slot]) => (!this.slotOf.has(key) || this.slotOf.get(key) === slot) && (slot === null || (this.insertOf.get(slot) ?? key) === key)));
   }
 }
 
@@ -217,12 +232,18 @@ export class BridgeConsoleSide implements Disposable {
   private attachedAt = 0;
   private subscription: WingSubscriptionHandle | null = null;
   private readonly sources = new Map<string, StripSources>();
-  /** The FX slot in each insert followed that holds one, by its key (insertKey). */
+  /** The FX slot each insert followed gives, by its key (insertKey): what the rules are built from. */
   private inserts: ReadonlyMap<string, number> = new Map();
+  /** What each insert followed was last read as holding (null: no FX), the longest ago first; one not known is not there. */
+  private knownInserts: ReadonlyMap<string, number | null> = new Map();
   /** The inserts are read again shortly (insertChanged). */
   private insertsDue: NodeJS.Timeout | null = null;
+  /** The inserts are read once more when the scene loaded has settled (sceneLoaded). */
+  private sceneSettling: NodeJS.Timeout | null = null;
   /** The insert pushes heard since the read under way began (null: none under way), which its answers may predate. */
-  private pushedMeanwhile: InsertPushes | null = null;
+  private pushedMeanwhile: InsertNews | null = null;
+  /** A check was due while a read was under way: it follows that read. */
+  private checkDue = false;
   private insertGeneration = 0;
   private resolveGeneration = 0;
   private safeRules: SafeRules;
@@ -345,6 +366,7 @@ export class BridgeConsoleSide implements Disposable {
     this.cancelRetries();
     this.sources.clear();
     this.inserts = new Map();
+    this.knownInserts = new Map();
   }
 
   /**
@@ -361,6 +383,26 @@ export class BridgeConsoleSide implements Disposable {
     this.host.rulesChanged();
     void this.resolveSources();
     void this.resolveInserts();
+  }
+
+  /**
+   * A scene was loaded: pushesMayBeLost. The console may announce it before it has applied it, and then
+   * answers with the inserts of the one before: they are read once more SCENE_SETTLE_MS after the last
+   * scene or insert push, what was read meanwhile standing until then.
+   */
+  sceneLoaded(): void {
+    this.pushesMayBeLost();
+    if (this.host.configured() && this.host.enabled()) {
+      this.readOnceSettled();
+    }
+  }
+
+  private readOnceSettled(): void {
+    this.timers.clear(this.sceneSettling);
+    this.sceneSettling = this.timers.timeout(() => {
+      this.sceneSettling = null;
+      void this.resolveInserts();
+    }, SCENE_SETTLE_MS);
   }
 
   /** The console was silent or came back: it may have forgotten the side's own subscription, sent again before what was read is. */
@@ -394,6 +436,11 @@ export class BridgeConsoleSide implements Disposable {
     return this.id === "A" || this.host.usesB();
   }
 
+  /** The strips whose inserts are followed on this console. */
+  private followedStrips(): InsertStrip[] {
+    return this.inUse() ? this.host.insertStrips() : [];
+  }
+
   /**
    * Reads which FX slot each insert of those strips (insertStrips) holds, from the console: the state
    * cache only while there is none (console A), an insert the console emptied without a push still
@@ -402,34 +449,89 @@ export class BridgeConsoleSide implements Disposable {
    */
   async resolveInserts(): Promise<void> {
     this.clearInsertsDue();
+    this.insertsRetry.clear();
+    await this.readInsertsOf(this.followedStrips());
+  }
+
+  /**
+   * The console answered a heartbeat: what the followed strips hold is read again, nothing forgotten
+   * first. A lost push, or a subscription the console forgot, shows nowhere else: an FX moved unheard
+   * would stay writable. The strips that hold an FX are all read, so that a right gone leaves at this
+   * check; a few of the others with them, those read the longest ago. One request at a time, and one
+   * check at a time: one due during a read follows it.
+   */
+  checkInserts(): void {
+    // A read is due within moments anyway.
+    if (!this.current || !this.host.enabled() || this.insertsDue) {
+      return;
+    }
+    if (this.pushedMeanwhile) {
+      this.checkDue = true;
+      return;
+    }
+    const strips = this.followedStrips();
+    const holdsFx = (strip: InsertStrip): boolean => insertKeys(strip).some((key) => typeof this.knownInserts.get(key) === "number");
+    const readOrder = [...this.knownInserts.keys()];
+    // Not known (-1), then the longest ago, first.
+    const readAt = (strip: InsertStrip): number => Math.min(...insertKeys(strip).map((key) => readOrder.indexOf(key)));
+    const others = strips.filter((strip) => !holdsFx(strip)).sort((a, b) => readAt(a) - readAt(b));
+    const checked = [...strips.filter(holdsFx), ...others.slice(0, OTHER_STRIPS_PER_CHECK)];
+    if (checked.length > 0) {
+      void this.readInsertsOf(checked);
+    }
+  }
+
+  /** Reads the inserts of `strips`, a read under way given up. What an answer takes away leaves with it, what they give comes at the end. */
+  private async readInsertsOf(strips: readonly InsertStrip[]): Promise<void> {
     const generation = ++this.insertGeneration;
-    const wanted = this.inUse() ? this.host.insertStrips() : [];
-    const resolved = new Map<string, number>();
-    const pushed = new InsertPushes();
+    const pushed = new InsertNews();
     this.pushedMeanwhile = pushed;
-    let known = 0;
-    for (const strip of wanted) {
-      const slots = await this.readInserts(strip);
+    this.checkDue = false;
+    const read = new Map(this.knownInserts);
+    let allSent = true;
+    for (const strip of strips) {
+      const keys = insertKeys(strip);
+      let slots = await this.readInserts(strip);
+      if (slots !== NOT_SENT && slots.length === 0 && keys.some((key) => this.inserts.has(key))) {
+        // One datagram lost is no reason to take a right away.
+        slots = await this.readInserts(strip);
+      }
       if (generation !== this.insertGeneration) {
         return;
       }
-      if (slots) {
-        known += 1;
-        for (const [key, slot] of slots) {
-          resolved.set(key, slot);
+      if (slots === NOT_SENT) {
+        // The rest would fare no better: what was known of them stands until the retry.
+        allSent = false;
+        break;
+      }
+      const kept = new Map(new InsertNews(...slots).keptOf(this.inserts));
+      for (const key of keys) {
+        read.delete(key);
+        if (slots.length === 0) {
+          kept.delete(key);
         }
       }
+      for (const [key, slot] of slots) {
+        read.set(key, slot);
+      }
+      this.setInserts(kept);
     }
     this.pushedMeanwhile = null;
+    const followed = this.followedStrips().flatMap(insertKeys);
     // An answer from before a push heard meanwhile gives nothing that push took away.
-    this.setInserts(pushed.keptOf(resolved));
+    this.knownInserts = pushed.keptOf(new Map([...read].filter(([key]) => followed.includes(key))));
+    const given = slotsGiven(this.knownInserts);
+    this.setInserts(given);
+    const inserted = [...this.knownInserts.values()].filter((slot) => slot !== null).length;
     if (!pushed.empty) {
       this.readInsertsSoon();
-    }
-    if (known < wanted.length && this.current && this.host.enabled()) {
+    } else if (this.current && this.host.enabled() && !(allSent && this.knownInserts.size === followed.length && given.size === inserted)) {
       this.insertsRetry.schedule();
     } else {
       this.insertsRetry.reset();
+    }
+    if (this.checkDue) {
+      this.checkInserts();
     }
   }
 
@@ -452,9 +554,16 @@ export class BridgeConsoleSide implements Disposable {
     if (!this.inUse() || !this.host.enabled() || this.host.insertStrips().length === 0) {
       return;
     }
-    this.setInserts(new InsertPushes(push).keptOf(this.inserts));
+    const key = insertKey(push.kind, push.index, push.node);
+    const slot = insertedSlot(push.value);
+    const news = new InsertNews([key, slot]);
+    this.knownInserts = news.keptOf(this.knownInserts);
+    this.setInserts(news.keptOf(this.inserts));
+    if (this.sceneSettling) {
+      this.readOnceSettled();
+    }
     if (this.pushedMeanwhile) {
-      this.pushedMeanwhile.note(push);
+      this.pushedMeanwhile.note(key, slot);
     } else {
       this.readInsertsSoon();
     }
@@ -469,33 +578,32 @@ export class BridgeConsoleSide implements Disposable {
     this.insertsDue = null;
   }
 
-  /** The FX slot in each insert of a strip that holds one, or undefined when one of its inserts cannot be read. */
-  private async readInserts(strip: InsertStrip): Promise<[key: string, slot: number][] | undefined> {
-    const { kind, index } = strip;
-    const slots: [string, number][] = [];
-    for (const node of insertNodes(strip)) {
+  /** The FX slot in each insert of a strip (null: none); empty when one of its inserts cannot be read. */
+  private async readInserts({ kind, index }: InsertStrip): Promise<[key: string, slot: number | null][] | typeof NOT_SENT> {
+    const slots: [string, number | null][] = [];
+    for (const node of insertNodes({ kind, index })) {
       const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`);
+      if (value === NOT_SENT) {
+        return NOT_SENT;
+      }
       if (value === undefined) {
-        return undefined;
+        return [];
       }
-      const slot = insertedSlot(value);
-      if (slot !== null) {
-        slots.push([insertKey(kind, index, node), slot]);
-      }
+      slots.push([insertKey(kind, index, node), insertedSlot(value)]);
     }
     return slots;
   }
 
   /** A leaf as the console has it (without one, as the state cache does); undefined when it does not answer. */
-  private async readLeaf(path: string): Promise<number | string | undefined> {
+  private async readLeaf(path: string): Promise<number | string | undefined | typeof NOT_SENT> {
     if (!this.current) {
       return this.options.cache?.get(path)?.value;
     }
     try {
       const result = await this.current.get(path);
       return result.kind === "leaf" ? result.value : undefined;
-    } catch {
-      return undefined;
+    } catch (err) {
+      return err instanceof WingQueueOverflowError || err instanceof WingQueueWaitTimeoutError ? NOT_SENT : undefined;
     }
   }
 
@@ -563,7 +671,10 @@ export class BridgeConsoleSide implements Disposable {
   abandonReads(): void {
     this.resolveGeneration += 1;
     this.insertGeneration += 1;
+    this.pushedMeanwhile = null;
     this.clearInsertsDue();
+    this.timers.clear(this.sceneSettling);
+    this.sceneSettling = null;
     this.cancelRetries();
   }
 

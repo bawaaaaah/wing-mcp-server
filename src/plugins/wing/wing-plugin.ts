@@ -1104,7 +1104,9 @@ export class WingPlugin implements McpPlugin {
    * names until something else happened to clear them. Everything the console did while unreachable
    * was never pushed, so the first successful heartbeat after a failure drops the cache. The bridge
    * does not wait for it: the FX and patches its rules were built from are forgotten at the first
-   * failure already, and again (read once subscribed again) when the console is back.
+   * failure already, and again (read once subscribed again) when the console is back. A success after a
+   * success drops nothing, but has the bridge check which FX its strips hold: a single push may be lost,
+   * or the subscription forgotten by the console, with nothing to show it.
    */
   private onHeartbeat(ok: boolean): void {
     // Sync keeps its own count (two misses in a row before console A is taken as down): A coming
@@ -1124,13 +1126,19 @@ export class WingPlugin implements McpPlugin {
       // is read again below and the next renewal would go unheard.
       this.subscriptionHandle?.renew();
       this.invalidateCache("console-reconnected", {});
+    } else {
+      this.bridge.consoleAnswered();
     }
   }
 
   /** The bridge forgets, and reads again, what its rules were built from too: ahead of the names, a hundred reads. */
   private invalidateCache(reason: string, detail: Record<string, unknown>): void {
     this.cache.clear();
-    this.bridge.pushesMayBeLost();
+    if (reason === "scene-change") {
+      this.bridge.sceneLoaded();
+    } else {
+      this.bridge.pushesMayBeLost();
+    }
     this.eventBus.publish({
       pluginId: this.id,
       type: "cache-invalidated",

@@ -1,7 +1,7 @@
 import type { ConsoleFailure } from "#shared/console-failure.js";
 import { TimerSet } from "../../core/timer-set.js";
 import { consoleFailureOf } from "./wing-error-status.js";
-import { errorMessage } from "./wing-errors.js";
+import { errorMessage, WingQueueOverflowError } from "./wing-errors.js";
 import type { SyncPeerState } from "./wing-sync.js";
 
 /** What the link uses of console B's OSC client (WingOscClient is one). */
@@ -23,6 +23,8 @@ export interface PeerLinkBridge<C> {
   attachPeerClient(client: C | null): void;
   /** Console B stopped answering, or answers again: pushes of it may have been lost. */
   peerLinkInDoubt(): void;
+  /** Console B answered a heartbeat, as it did the one before. */
+  peerLinkAnswered(): void;
 }
 
 /** From one unanswered read to the next while console B has yet to answer sync (askUntilAnswered). */
@@ -199,10 +201,13 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
           this.options.sync.noteHeartbeat("B", true);
         }
       },
-      // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
-      // requests (one per strip at most), so a full one means B is not keeping up.
+      // A full queue (sync's requests and the bridge's own reads) says what this server asks piles up, not
+      // that B is silent: nothing for the bridge to forget, as with console A's. Sync counts it as a miss
+      // all the same: B is not keeping up with what sync sends it.
       (err: unknown) => {
-        this.noteAnswered(peer, false);
+        if (!(err instanceof WingQueueOverflowError)) {
+          this.noteAnswered(peer, false);
+        }
         if (forSync()) {
           this.options.sync.noteHeartbeat("B", false, errorMessage(err), consoleFailureOf(err));
           missed?.();
@@ -211,9 +216,15 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
     );
   }
 
-  /** Told once when `peer` goes silent, once when it is back; a read that outlived its client says nothing. */
+  /** In doubt once when `peer` goes silent, once when it is back; a read that outlived its client says nothing. */
   private noteAnswered(peer: C, answered: boolean): void {
-    if (this.current !== peer || this.silent === !answered) {
+    if (this.current !== peer) {
+      return;
+    }
+    if (this.silent === !answered) {
+      if (answered) {
+        this.options.bridge.peerLinkAnswered();
+      }
       return;
     }
     this.silent = !answered;

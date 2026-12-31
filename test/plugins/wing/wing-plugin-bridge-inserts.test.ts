@@ -9,6 +9,7 @@ import osc from "osc";
 import type { UDPPort } from "osc";
 import { EventBus } from "../../../src/core/event-bus.js";
 import type { WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import { WingQueueOverflowError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
 import { WingMeterSimulator } from "./wing-meter-simulator.js";
 import { WingMockServer } from "./wing-mock-server.js";
@@ -159,6 +160,136 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     expect(refusal("/fx/8/dcy"), "the others stay").to.equal(null);
   });
 
+  /** The timer's own heartbeat, now rather than within 7 s. */
+  const heartbeat = (): void => (plugin as unknown as { heartbeatTimer: { _onTimeout(): void } }).heartbeatTimer._onTimeout();
+  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 300));
+  /** The inserts read from the console, as it is asked for them. */
+  const insertReads = (): string[] => {
+    const reads: string[] = [];
+    const server = mock as unknown as { handleGet(address: string, info: unknown): void };
+    const answer = server.handleGet.bind(mock);
+    server.handleGet = (address, info) => {
+      if (address.endsWith("/ins")) {
+        reads.push(address);
+      }
+      answer(address, info);
+    };
+    return reads;
+  };
+
+  for (const [how, lose] of [
+    ["one push lost", () => undefined],
+    ["the subscription forgotten by the console", () => (mock as unknown as { subscribers: Map<string, unknown> }).subscribers.clear()],
+  ] as const) {
+    it(`moved unheard, ${how}: refused at the next heartbeat answered, the right standing until then and given back with the FX`, async () => {
+      await waitUntil(() => refusal("/fx/7/dcy") === null && mock.subscriberCount() > 0, "FX7 writable");
+      await settled();
+      heartbeat();
+      await settled();
+      expect(refusal("/fx/7/dcy"), "nothing moved").to.equal(null);
+      lose();
+      moveUnheard();
+      heartbeat();
+      await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused", 500);
+      mock.defineLeaf("/mtx/1/preins/ins", "s", "FX7");
+      heartbeat();
+      await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable again", 500);
+    });
+  }
+
+  it("a scene announced before the console applies it: read once more when it has settled", async () => {
+    await waitUntil(() => refusal("/fx/7/dcy") === null && mock.subscriberCount() > 0, "FX7 writable");
+    await settled();
+    mock.setParam("/$ctl/lib/$actidx", 3);
+    await settled();
+    expect(refusal("/fx/7/dcy"), "read again, the scene before is what the console still answers").to.equal(null);
+    moveUnheard();
+    await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused", 2500);
+  });
+
+  it("the same FX read in two listed strips (a move missed): refused in both, until the console names one", async () => {
+    await plugin.stop();
+    mock.defineLeaf("/mtx/2/preins/ins", "s", "NONE");
+    mock.defineLeaf("/mtx/2/postins/ins", "s", "FX3");
+    config.bridgeProfiles = [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { mtx: [1, 2] } }];
+    plugin = new WingPlugin({ get: () => config, set: async () => undefined }, new EventBus());
+    await plugin.start();
+    await waitUntil(() => refusal("/fx/7/dcy") === null && refusal("/fx/3/dcy") === null, "both writable");
+    await settled();
+    mock.defineLeaf("/mtx/2/preins/ins", "s", "FX7");
+    heartbeat();
+    await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused", 500);
+    expect(refusal("/fx/3/dcy"), "the other stays").to.equal(null);
+    mock.defineLeaf("/mtx/1/preins/ins", "s", "NONE");
+    heartbeat();
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable, in one", 500);
+  });
+
+  it("many strips listed: a heartbeat reads those holding an FX and a few of the others in turn, one request at a time, the rules left alone", async () => {
+    await plugin.stop();
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    for (const n of channels) {
+      mock.defineLeaf(`/ch/${n}/preins/ins`, "s", n <= 3 ? `FX${n}` : "NONE");
+      mock.defineLeaf(`/ch/${n}/postins/ins`, "s", "NONE");
+    }
+    config.bridgeProfiles = [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { ch: channels } }];
+    plugin = new WingPlugin({ get: () => config, set: async () => undefined }, new EventBus());
+    await plugin.start();
+    await waitUntil(() => refusal("/fx/3/dcy") === null, "writable");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const { bridge, client } = plugin as unknown as { bridge: WingBridge; client: { getQueueDepth(): number } };
+    const policy = bridge.policyFor({ address: "127.0.0.1" });
+    const reads = insertReads();
+    // Several while a read is under way: one more follows it, not one each.
+    for (let i = 0; i < 5; i += 1) {
+      internals().onHeartbeat(true);
+      expect(client.getQueueDepth()).to.be.at.most(1);
+    }
+    await settled();
+    expect(reads.length, "two rounds of 3 + 8 strips").to.equal(2 * 2 * 11);
+    expect(reads.filter((path) => path === "/ch/1/preins/ins").length).to.equal(2);
+    expect(new Set(reads).size, "others the second time").to.equal(2 * (3 + 16));
+    for (let i = 0; i < 3; i += 1) {
+      internals().onHeartbeat(true);
+      await settled();
+    }
+    expect(new Set(reads).size, "all of them in five").to.equal(80);
+    expect(bridge.policyFor({ address: "127.0.0.1" }), "nothing built again").to.equal(policy);
+  });
+
+  it("this server's own queue full at a check: the right stands, and is checked again once it is not", async () => {
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
+    await settled();
+    const { client } = plugin as unknown as { client: { get(path: string): Promise<unknown> } };
+    const get = client.get.bind(client);
+    client.get = () => Promise.reject(new WingQueueOverflowError("full"));
+    moveUnheard();
+    internals().onHeartbeat(true);
+    await settled();
+    expect(refusal("/fx/7/dcy")).to.equal(null);
+    client.get = get;
+    await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused, read again", 1500);
+  });
+
+  it("one answer lost at a check takes nothing away; none at all does", async () => {
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
+    await settled();
+    const { client } = plugin as unknown as { client: { get(path: string): Promise<unknown> } };
+    const get = client.get.bind(client);
+    let losses = 1;
+    client.get = (path) => (path.endsWith("/ins") && losses-- > 0 ? Promise.reject(new Error("timeout")) : get(path));
+    const { bridge } = plugin as unknown as { bridge: WingBridge };
+    const policy = bridge.policyFor({ address: "127.0.0.1" });
+    internals().onHeartbeat(true);
+    await settled();
+    expect(bridge.policyFor({ address: "127.0.0.1" })).to.equal(policy);
+    losses = 2;
+    internals().onHeartbeat(true);
+    await settled();
+    expect(refusal("/fx/7/dcy")).to.be.a("string");
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable once it answers", 1500);
+  });
+
   it("moved during the warm-up, before the subscription: read again once subscribed", async () => {
     await plugin.stop();
     config.warmCacheOnConnect = true;
@@ -177,8 +308,8 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
   });
 });
 
-describe("WingPlugin: the FX inserted on console B, moved unheard while B was silent", () => {
-  it("is refused from the first heartbeat missed, and once B is back", async () => {
+describe("WingPlugin: the FX inserted on console B, moved unheard", () => {
+  it("is refused from the first heartbeat missed, and once B is back; at the next heartbeat when its push was lost; not when the queue is full", async () => {
     const consoleA = new WingMockServer();
     const consoleB = new WingMockServer();
     consoleB.defineLeaf("/$syscfg/$cnsmdl", "s", "wing");
@@ -212,6 +343,19 @@ describe("WingPlugin: the FX inserted on console B, moved unheard while B was si
         return;
       }
       const get = client.get.bind(client);
+      // This server's own queue full is not B silent: nothing is forgotten.
+      client.get = () => Promise.reject(new WingQueueOverflowError("full"));
+      peer.heartbeatTimer?._onTimeout();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(refusal(), "queue full").to.equal(null);
+      client.get = get;
+      // One push of B lost: gone at the next heartbeat it answers.
+      consoleB.defineLeaf("/mtx/1/preins/ins", "s", "NONE");
+      peer.heartbeatTimer?._onTimeout();
+      await waitUntil(() => typeof refusal() === "string", "refused at the next heartbeat", 500);
+      consoleB.defineLeaf("/mtx/1/preins/ins", "s", "FX7");
+      peer.heartbeatTimer?._onTimeout();
+      await waitUntil(() => refusal() === null, "writable again", 500);
       client.get = () => Promise.reject(new Error("timeout"));
       peer.heartbeatTimer?._onTimeout();
       await waitUntil(() => typeof refusal() === "string", "refused at the first miss");
