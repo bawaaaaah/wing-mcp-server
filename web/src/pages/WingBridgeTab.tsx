@@ -1749,6 +1749,21 @@ function ProfileEditor({
 }
 
 /** Its roles are written out: on a phone its rows are laid out as lines (display), which takes a table's own away. */
+/** An app's address as the bridge says it, its port in one piece: a long address goes over two lines before it. */
+function AppAddress({ client }: { client: string }) {
+  const port = /:\d{1,5}(?=\s|$)/.exec(client);
+  if (!port) {
+    return <span className="blocks-table__app">{client}</span>;
+  }
+  return (
+    <span className="blocks-table__app">
+      {client.slice(0, port.index)}
+      <span className="blocks-table__port">{port[0]}</span>
+      {client.slice(port.index + port[0].length)}
+    </span>
+  );
+}
+
 function RecentBlocksCard({ status }: { status: BridgeStatus }) {
   return (
     <section className="card">
@@ -1771,11 +1786,18 @@ function RecentBlocksCard({ status }: { status: BridgeStatus }) {
                 <tr role="row" key={`${block.at}-${i}`}>
                   <td role="cell">{time(block.at)}</td>
                   <td role="cell">
-                    {block.client}
+                    <AppAddress client={block.client} />
                     {block.console && <small> · Console {block.console}</small>}
                   </td>
                   <td role="cell">
-                    <code>{block.path}</code>
+                    <code>
+                      {block.path.split(/(?<=\/)/).map((part, at) => (
+                        <Fragment key={at}>
+                          {part}
+                          <wbr />
+                        </Fragment>
+                      ))}
+                    </code>
                   </td>
                   <td role="cell">
                     {/* For the eye: the column's header says it to a screen reader. */}

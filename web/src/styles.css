@@ -6579,14 +6579,26 @@ html {
   overflow-wrap: anywhere;
 }
 
-.blocks-table td:nth-child(2) {
+.blocks-table td:nth-child(2),
+.blocks-table td:nth-child(4) {
   overflow-wrap: anywhere;
+}
+
+/* "8:15:40 PM", and an address's ":50412", are not cut. */
+.blocks-table td:first-child,
+.blocks-table__port {
+  white-space: nowrap;
 }
 
 /* An IPv4 address with its port (21 characters at most) is not broken: the path and the reason wrap instead. */
 @media (min-width: 721px) {
   .blocks-table td:nth-child(2) {
     min-width: 22ch;
+  }
+
+  /* Broken anywhere, or a long word in it would push it past the edge: it keeps the room its words take. */
+  .blocks-table td:nth-child(4) {
+    min-width: 16ch;
   }
 }
 

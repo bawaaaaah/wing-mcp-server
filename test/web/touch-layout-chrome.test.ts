@@ -201,7 +201,7 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
           short: [...table.querySelectorAll("tbody code")].at(-1).getClientRects().length,
           stacked: getComputedStyle(table.querySelector("tbody tr")).display === "grid",
           // The lines the IPv4 address itself takes, its port with it as the bridge says it.
-          app: (() => { const range = document.createRange(); range.selectNode(table.querySelector("tbody tr:last-child td:nth-child(2)").firstChild); return range.getClientRects().length; })(),
+          app: (() => { const range = document.createRange(); range.selectNodeContents(table.querySelector("tbody tr:last-child .blocks-table__app")); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size; })(),
         };
       })()`);
       expect(got, `${width}px`).to.deep.equal({ scrolls: 0, outside: [], short: 1, stacked: width <= 720, app: 1 });
@@ -218,10 +218,55 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
       const p = await show(width, html);
       const got = await p.evaluate(`(() => {
         const table = document.querySelector(".blocks-table"), frame = table.parentElement, range = document.createRange();
-        range.selectNode(table.querySelector("tbody td:nth-child(2)").firstChild);
-        return { scrolls: frame.scrollWidth - frame.clientWidth, address: range.getClientRects().length };
+        range.selectNodeContents(table.querySelector("tbody .blocks-table__app"));
+        return { scrolls: frame.scrollWidth - frame.clientWidth, address: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
       })()`);
       expect(got, `${width}px`).to.deep.equal({ scrolls: 0, address: 1 });
+      await p.close();
+    }
+  });
+
+  // UI review: "…/$sta" over "te", "8:15:40" over "PM", an address's port cut in two, a reason of one long word past the edge.
+  it("Bridge: a blocked write's path is cut after a slash, its time and its app's port never, a reason of one long word anywhere", async () => {
+    const { WingBridgeTab } = await loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js");
+    const at = "2026-01-01T20:15:42.000Z";
+    const reason = "now routed to console A: disconnected so it reconnects there";
+    const recentBlocks = [
+      { at, client: "192.168.100.121:50412", console: "B", path: "/$ctl/lib/$actionidx/a/path/to/$state", reason },
+      { at, client: "[2001:db8:85a3:8d3:1319:8a2e:370:7348]:50412", console: "B", path: "/$ctl/lib/$actionidx/a/very/long/path/to/break/somewhere", reason },
+      { at, client: "192.168.100.122:50412", console: "A", path: "/$ctl/lib/$actionidx/a/path/to/$state", reason: `refused:${"x".repeat(112)}` },
+    ];
+    const html = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, recentBlocks }]]);
+    for (const width of [390, 721, 740, 768, 820, 900, 1024, 1180, 1280]) {
+      const p = await show(width, html);
+      const got = await p.evaluate<{ scrolls: number; page: number; paths: string[]; times: number[]; ports: number[]; addresses: number[] }>(`(() => {
+        const table = document.querySelector(".blocks-table"), frame = table.parentElement;
+        // The text of each line of an element, as it is laid out.
+        const linesOf = (element) => {
+          const lines = new Map(), walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            for (let i = 0; i < node.length; i += 1) {
+              const range = document.createRange();
+              range.setStart(node, i);
+              range.setEnd(node, i + 1);
+              const top = Math.round(range.getBoundingClientRect().top);
+              lines.set(top, (lines.get(top) ?? "") + node.data[i]);
+            }
+          }
+          return [...lines.values()];
+        };
+        const each = (css) => [...table.querySelectorAll(css)].map(linesOf);
+        document.querySelectorAll("tbody td:first-child").forEach((td) => (td.textContent = "8:15:40 PM"));
+        return {
+          scrolls: frame.scrollWidth - frame.clientWidth,
+          page: document.documentElement.scrollWidth - innerWidth,
+          paths: each("tbody code").flatMap((lines) => lines.slice(0, -1)),
+          times: each("tbody td:first-child").map((lines) => lines.length),
+          ports: each("tbody .blocks-table__port").map((lines) => lines.length),
+          addresses: each("tbody .blocks-table__app").map((lines) => lines.length).filter((_, i) => i !== 1),
+        };
+      })()`);
+      expect({ ...got, paths: got.paths.filter((line) => !line.endsWith("/")) }, `${width}px`).to.deep.equal({ scrolls: 0, page: 0, paths: [], times: [1, 1, 1], ports: [1, 1, 1], addresses: [1, 1] });
       await p.close();
     }
   });
