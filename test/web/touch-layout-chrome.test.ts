@@ -184,7 +184,7 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
   it("Bridge and Config on a phone: what the only strips writable give is read whole in its select, what it means under it", async () => {
     const BLOCKS = [
       { at: "2026-01-01T20:15:42.000Z", client: "WING Co-Pilot (192.168.100.120)", console: "B", path: "/ch/12/peq/1g", reason: "global safes: channel 12" },
-      { at: "2026-01-01T20:15:43.000Z", client: "192.168.100.121:50412", path: "/$ctl/lib/$actionidx/a/very/long/path/to/break/somewhere", reason: "profile “Drummer’s tablet”: only the strips it lists" },
+      { at: "2026-01-01T20:15:43.000Z", client: "192.168.100.121:50412", path: "/$ctl/lib/$actionidx/a/very/long/path/to/break/somewhere", reason: "now routed to console A: disconnected so it reconnects there" },
     ];
     const status = { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, safesMode: "whitelist", recentBlocks: BLOCKS };
     const script = await bundle({
@@ -241,7 +241,19 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
           said: table.querySelector("tbody tr td:last-child").innerText,
         };
       })()`);
-      expect({ ...blocks, rows: blocks.rows.length }, `${width}px`).to.deep.equal({ scrolls: 0, off: 0, rows: 2, said: "Protected by global safes: channel 12" });
+      expect({ ...blocks, rows: blocks.rows.length }, `${width}px`).to.deep.equal({ scrolls: 0, off: 0, rows: 2, said: "Reason: global safes: channel 12" });
+      const tree = await (p as unknown as { locator(css: string): { ariaSnapshot(): Promise<string> } }).locator(".blocks-table").ariaSnapshot();
+      for (const line of ['columnheader "Time"', 'columnheader "Reason"', 'cell "/ch/12/peq/1g"', 'cell "global safes: channel 12"', 'cell "now routed to Console A: disconnected so it reconnects there"']) {
+        expect(tree, `${width}px: read as a table`).to.include(line);
+      }
+      const under = `(() => { const box = (e) => e.getBoundingClientRect(); return ["bridge-list-help", "bridge-scope-help"].map((id) => { const select = document.querySelector("[aria-describedby=" + id + "]"); return Math.round(box(document.getElementById(id)).top - box(select).bottom); }); })()`;
+      expect(await p.evaluate<number[]>(under), `${width}px: what each list means, right under it`).to.satisfy((gaps: number[]) => gaps.length === 2 && gaps.every((px) => px >= 0 && px <= 12));
+      for (const wide of [660, 1180]) {
+        await p.setViewportSize({ width: wide, height: 900 });
+        const lists = `(() => { const box = document.querySelector(".bridge-list-choices"), edge = box.getBoundingClientRect().right, [a, b] = [...box.querySelectorAll("select")].map((e) => e.getBoundingClientRect()); return { row: a.top === b.top && a.right < b.left, near: b.left - a.right <= 24, out: Math.max(0, ...[...box.children].map((e) => Math.round(e.getBoundingClientRect().right - edge))) }; })()`;
+        expect(await p.evaluate(lists), `${wide}px: side by side, in the card`).to.deep.equal({ row: true, near: true, out: 0 });
+      }
+      await p.setViewportSize({ width, height: 900 });
       expect(Math.max(...blocks.rows), "a row's height").to.be.at.most(125);
       expect(await p.evaluate<number>("document.documentElement.scrollWidth - innerWidth"), `${width}px: scrolled sideways`).to.be.at.most(0);
       await p.close();

@@ -48,6 +48,7 @@ import {
   disconnectText,
   droppedApps,
   globalListClients,
+  normalizeConsoleNames,
   type ConsoleState,
   type DisconnectingChange,
   type PortField,
@@ -1125,7 +1126,7 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
           Clear all
         </button>
       </div>
-      <div className="mixer-fade-actions">
+      <div className="bridge-list-choices">
         <label className="json-schema-form__field">
           <span>The strips marked here are</span>
           <select
@@ -1138,6 +1139,9 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
             <option value="whitelist">{LIST_OPTIONS.whitelist}</option>
           </select>
         </label>
+        <p className="card-hint" id="bridge-list-help">
+          {LIST_HELP[status.safesMode]}
+        </p>
         {whitelist && (
           <label className="json-schema-form__field">
             <span>On them</span>
@@ -1152,15 +1156,12 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
             </select>
           </label>
         )}
+        {whitelist && (
+          <p className="card-hint" id="bridge-scope-help">
+            {SCOPE_HELP[status.safesScope]}
+          </p>
+        )}
       </div>
-      <p className="card-hint" id="bridge-list-help">
-        {LIST_HELP[status.safesMode]}
-      </p>
-      {whitelist && (
-        <p className="card-hint" id="bridge-scope-help">
-          {SCOPE_HELP[status.safesScope]}
-        </p>
-      )}
       <p className="card-hint">
         Applies to devices no profile below matches{whitelist ? ", and to profiles that apply the global list." : ", and to profiles that apply the global safes."}
       </p>
@@ -1747,6 +1748,7 @@ function ProfileEditor({
   );
 }
 
+/** Its roles are written out: on a phone its rows are laid out as lines (display), which takes a table's own away. */
 function RecentBlocksCard({ status }: { status: BridgeStatus }) {
   return (
     <section className="card">
@@ -1755,29 +1757,32 @@ function RecentBlocksCard({ status }: { status: BridgeStatus }) {
         <p className="card-hint">Nothing blocked yet.</p>
       ) : (
         <div className="table-scroll">
-          <table className="plugin-table blocks-table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>App</th>
-                <th>Path</th>
-                <th>Protected by</th>
+          <table role="table" aria-label="Recently blocked writes" className="plugin-table blocks-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">Time</th>
+                <th role="columnheader">App</th>
+                <th role="columnheader">Path</th>
+                <th role="columnheader">Reason</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {status.recentBlocks.map((block, i) => (
-                <tr key={`${block.at}-${i}`}>
-                  <td>{time(block.at)}</td>
-                  <td>
+                <tr role="row" key={`${block.at}-${i}`}>
+                  <td role="cell">{time(block.at)}</td>
+                  <td role="cell">
                     {block.client}
                     {block.console && <small> · Console {block.console}</small>}
                   </td>
-                  <td>
+                  <td role="cell">
                     <code>{block.path}</code>
                   </td>
-                  <td>
-                    <span className="blocks-table__label">Protected by </span>
-                    {block.reason}
+                  <td role="cell">
+                    {/* For the eye: the column's header says it to a screen reader. */}
+                    <span className="blocks-table__label" aria-hidden="true">
+                      Reason:{" "}
+                    </span>
+                    {normalizeConsoleNames(block.reason)}
                   </td>
                 </tr>
               ))}

@@ -6551,19 +6551,57 @@ html {
   margin-top: 8px;
 }
 
+/* What the marked strips are, and what may be changed on them: two lists side by side, what each means under both. */
+.bridge-list-choices {
+  display: grid;
+  /* The last, for the helps alone: they are no wider than the card, and widen neither list. */
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  gap: 0 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.bridge-list-choices > label {
+  grid-row: 1;
+}
+
+.bridge-list-choices > .card-hint {
+  grid-column: 1 / -1;
+  margin: 0.75rem 0 0;
+}
+
 .blocks-table__label {
   display: none;
 }
 
-/* A phone: each blocked write as three lines (when and which app, the path, what protects it), nothing to scroll to. */
+/* A narrow window: one list under the other, what each means right under it, not under both. */
+@media (max-width: 640px) {
+  .bridge-list-choices {
+    display: block;
+  }
+
+  .bridge-list-choices > .card-hint {
+    margin-top: 0.25rem;
+  }
+
+  .bridge-list-choices > .card-hint + label {
+    margin-top: 0.75rem;
+  }
+}
+
+/* A phone: each blocked write as three lines (when and which app, the path, why), nothing to scroll to. */
 @media (max-width: 480px) {
   .blocks-table,
   .blocks-table tbody {
     display: block;
   }
 
+  /* Not seen, still read: the columns' names. */
   .blocks-table thead {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .blocks-table tr {
