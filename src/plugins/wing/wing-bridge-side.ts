@@ -1104,6 +1104,8 @@ export class BridgeConsoleSide implements Disposable {
    * already open, nor are the silent strips forgotten for one `resumed`, which was not lost: they would all be
    * asked for again each time, everyone else's requests behind them for a minute. The strips that answered before stay
    * known as such (they are read through the OSC client, not this link), or they would wait behind the silent ones.
+   * A read under way goes on, and they are read again after it: given up at every opening, a link that opens again
+   * and again would have a slow console's first strips read alone, a right gone from the others never seen.
    */
   linkOpened(resumed = false): void {
     if (!this.safeRules.sourcesReady) {
@@ -1120,7 +1122,11 @@ export class BridgeConsoleSide implements Disposable {
       }
       this.insertsRetry.reset();
     }
-    void this.resolveInserts();
+    if (this.reading) {
+      this.reading.again = true;
+    } else {
+      void this.resolveInserts();
+    }
   }
 
   /**

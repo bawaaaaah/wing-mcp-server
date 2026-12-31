@@ -435,6 +435,29 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.pass(5000);
   });
 
+  for (const [everyMs, resumed] of [
+    [1500, false],
+    [3000, true],
+  ] as const) {
+    it(`the native link ${resumed ? "resumed" : "opened again"} every ${everyMs} ms, the console 90 ms to answer: an FX moved unheard, then one whose strip answers no more, still lose their right`, async () => {
+      const channels = Array.from({ length: 24 }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, 16).map((n) => [n, n])), latencyMs: 90 });
+      const { clock } = rig;
+      await clock.pass(30_000);
+      expect([rig.writable(5), rig.writable(9)], "given").to.deep.equal([true, true]);
+      const opening = setInterval(() => rig.side.linkOpened(resumed), everyMs);
+      await clock.pass(4000);
+      rig.hold(5, "NONE");
+      // Two reads of them all, seven seconds each.
+      expect(await clock.until(() => !rig.writable(5), 60_000), "moved").to.be.below(16_000);
+      rig.silent.add(9);
+      expect(await clock.until(() => !rig.writable(9), 60_000), "two checks").to.be.below(26_000);
+      expect(rig.writable(10), "the others").to.equal(true);
+      clearInterval(opening);
+      await clock.pass(5000);
+    });
+  }
+
   it("a tablet joining the native link already open has no silent strip asked for again", async () => {
     const channels = Array.from({ length: 20 }, (_, i) => i + 1);
     const native = new WingNativeMock();
