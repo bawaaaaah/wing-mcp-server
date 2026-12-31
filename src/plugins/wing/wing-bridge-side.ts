@@ -197,9 +197,17 @@ class InsertReading {
   readonly giveWay = new AbortController();
   /** A check whose request waited too long for the queue, or found it full: the rest goes ahead (CHECK_WAITS_MS). */
   hindered = false;
+  /** How long its requests waited for the queue in all. */
+  queuedMs = 0;
 
-  /** `rightsAlone`: a check that asks for no insert known to give nothing, other strips waiting to be read for the first time. */
-  constructor(readonly rightsAlone: boolean) {}
+  /**
+   * `checks`: it makes a check. `rightsAlone`: a check that asks for no insert known to give nothing, other strips waiting
+   * to be read for the first time, or the queue having it still go on at the next heartbeat.
+   */
+  constructor(
+    readonly checks: boolean,
+    public rightsAlone: boolean,
+  ) {}
 }
 
 /** What the rules of every side are built from: the bridge settings that bear on safes. */
@@ -767,6 +775,11 @@ export class BridgeConsoleSide implements Disposable {
         const { giveWay } = this.reading;
         this.timers.timeout(() => giveWay.abort(), CHECK_WAITS_MS);
       }
+      if (this.reading?.checks && this.reading.queuedMs >= CHECK_WAITS_MS) {
+        // Not done a heartbeat later, for many short waits in the queue: half as many are left. Ahead of the queue, on a
+        // console all but overwhelmed, the checks would have everyone else wait ever longer.
+        this.reading.rightsAlone = true;
+      }
       return;
     }
     const strips = this.byAge(this.followedStrips());
@@ -791,7 +804,7 @@ export class BridgeConsoleSide implements Disposable {
     const startedAt = performance.now();
     // A check due before a read of them all is made by it, or pushes in a row would leave none.
     const checks = why === "check" || (why === "all" && this.checkDue);
-    const reading = new InsertReading(checks && this.someUnread());
+    const reading = new InsertReading(checks, checks && this.someUnread());
     const { pushed } = reading;
     this.reading = reading;
     this.checkDue = false;
@@ -1014,8 +1027,8 @@ export class BridgeConsoleSide implements Disposable {
   /**
    * The FX slot in each insert of a strip (null: none), up to the first that cannot be read, or until the read is
    * given up. `urgent`: for a check, and an FX is given there. The queue hindering it, its insert that gives one is
-   * asked for ahead of the others' requests, and the other insert is not; nor is one known while strips were
-   * never read (rightsAlone): a check of both would leave those little of the time between two heartbeats.
+   * asked for ahead of the others' requests, and the other insert is not; nor is one known to give
+   * nothing in a check short of time (rightsAlone): with both, strips never read would have little of it left.
    */
   private async readInserts({ kind, index }: InsertStrip, reading: InsertReading, urgent: boolean): Promise<InsertAnswer> {
     const slots: [string, number | null][] = [];
@@ -1049,10 +1062,12 @@ export class BridgeConsoleSide implements Disposable {
   private async askInsert(path: string, reading: InsertReading, urgent: boolean): Promise<number | string | undefined | typeof NOT_SENT> {
     const waited = new AbortController();
     const timer = urgent && !reading.hindered ? this.timers.timeout(() => waited.abort(), CHECK_WAITS_MS) : null;
+    const askedAt = performance.now();
     // From when it was sent: what it waited behind others in the queue is not the console's slowness, nor is one never sent.
     let sentAt: number | null = null;
     const value = await this.readLeaf(path, { ahead: urgent && reading.hindered, signal: urgent ? waited.signal : reading.giveWay.signal, onSent: () => (sentAt = performance.now()) });
     this.timers.clear(timer);
+    reading.queuedMs += (sentAt ?? performance.now()) - askedAt;
     if (this.reading === reading && sentAt !== null) {
       this.restAfter(performance.now() - sentAt, reading);
     }

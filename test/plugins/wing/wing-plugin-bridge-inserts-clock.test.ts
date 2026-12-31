@@ -705,6 +705,27 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(waits[Math.floor(waits.length * 0.95)], "the request under way, one of the inserts', a heartbeat, its own").to.be.at.most(400);
   });
 
+  it("a console 90 ms to answer, asked for ten things a second of the eleven it can by others: a check still going on at the next heartbeat asks for the inserts that give an FX alone, not ahead of the others", async () => {
+    await using rig = await sixteenHolders(90);
+    const { clock } = rig;
+    const waits: number[] = [];
+    const others = setInterval(() => {
+      const at = clock.now;
+      void rig.client.get("/ch/1/fdr").then(() => waits.push(clock.now - at));
+    }, 100);
+    await clock.pass(100_000);
+    const strips = Array.from({ length: 16 }, (_, i) => i + 1);
+    for (const strip of strips) {
+      rig.hold(strip, "NONE");
+    }
+    // Thirty-two requests a second or so apart would take twice that.
+    expect(await clock.until(() => strips.every((slot) => !rig.writable(slot)), 100_000)).to.be.below(27_000);
+    clearInterval(others);
+    await clock.pass(5000);
+    waits.sort((a, b) => a - b);
+    expect(waits[Math.floor(waits.length / 2)]).to.be.below(1100);
+  });
+
   it("a console 90 ms to answer, the queue full: a check asks for the sixteen inserts that give an FX alone, two of the others' requests between two, and every right gone leaves with it", async () => {
     await using rig = await sixteenHolders(90);
     const { clock } = rig;
