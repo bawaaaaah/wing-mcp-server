@@ -843,6 +843,34 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.pass(2000);
   });
 
+  it("a heartbeat answered just after a dozen pushes, others' requests always waiting: the FX moved unheard leaves before the strips pushed are read", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 40: 1 }, latencyMs: 100 });
+    const { clock, client } = rig;
+    await clock.pass(40_000);
+    expect(rig.writable(1), "given").to.equal(true);
+    const heartbeat = rig.ownHeartbeats();
+    let on = true;
+    for (let i = 0; i < 8; i += 1) {
+      void (async () => {
+        while (on) {
+          await client.get("/ch/1/fdr").catch(() => (on = false));
+        }
+      })();
+    }
+    await clock.pass(3000);
+    rig.hold(40, "NONE");
+    for (let strip = 5; strip <= 16; strip += 1) {
+      rig.push(strip, "NONE");
+    }
+    await clock.pass(20);
+    heartbeat();
+    // The reads begin, one request behind the eight others'.
+    expect(await clock.until(() => !rig.writable(1), 60_000)).to.be.below(2000);
+    on = false;
+    await clock.pass(5000);
+  });
+
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
     const { clock } = rig;

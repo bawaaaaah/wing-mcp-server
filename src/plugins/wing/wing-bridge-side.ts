@@ -603,7 +603,8 @@ export class BridgeConsoleSide implements Disposable {
    * unread first (a right gone leaves with their answer), then the others that answered before (the ones a read
    * stopped before ahead), the rest last: two silent among them would stop the read before what follows. One just
    * pushed whose last read had no answer comes after those that hold an FX, or its pushes in a row would keep
-   * them from ever being read; and after the others too in a read that makes the check due.
+   * them from ever being read; and after the others too in a read that makes the check due. That one begins with the
+   * strips that give an FX: those just pushed may be many, and each waits for the queue.
    */
   async resolveInserts(): Promise<void> {
     // First: left set once it has fired, it would have every push, check and retry after it wait for a read that never comes.
@@ -615,6 +616,9 @@ export class BridgeConsoleSide implements Disposable {
     const strips = this.followedStrips().filter((strip) => !this.isLeftToRetry(strip) || this.retryNext.has(stripKey(strip)));
     const rank = (strip: InsertStrip): number => {
       const name = stripKey(strip);
+      if (this.checkDue && this.givesFx(strip)) {
+        return -1;
+      }
       if (this.isPushedFirst(strip)) {
         return 0;
       }
