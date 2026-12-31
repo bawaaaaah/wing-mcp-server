@@ -481,9 +481,9 @@ describe("WING REST routes", () => {
         const before = currentConfig();
         const profile = await post("/bridge/profiles", { ...mon, console: "B", confirm: true, dryRun: true });
         expect(profile.status).to.equal(200);
-        expect(asksOf(profile.body)).to.deep.equal({ showMode, reasons: ['profile "Monitors" console A -> B'], told: ['profile "Monitors" console A -> B'] });
+        expect(asksOf(profile.body)).to.deep.equal({ showMode, devices: 0, reasons: ['profile "Monitors" console A -> B'], told: ['profile "Monitors" console A -> B'] });
         const bridge = await post("/bridge", { defaultConsole: "A", dryRun: true });
-        expect(asksOf(bridge.body)).to.deep.equal({ showMode, reasons: ["default console B -> A"], told: ["default console B -> A"] });
+        expect(asksOf(bridge.body)).to.deep.equal({ showMode, devices: 0, reasons: ["default console B -> A"], told: ["default console B -> A"] });
         const moved = await put({ ...SYNC, peerHost: "10.0.0.3", confirm: true, dryRun: true });
         expect(moved.status).to.equal(200);
         const reasons = ["peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];

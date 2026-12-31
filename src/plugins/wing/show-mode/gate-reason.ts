@@ -44,8 +44,8 @@ export type GateReason = {
   | { readonly kind: "port"; readonly port: "native" | "discovery"; readonly backOn: boolean }
   /** The bridge, or a part of it, turned off while devices are connected to it (discovery: to the native bridge it announces). */
   | { readonly kind: "part-off"; readonly part: BridgeListener | "bridge"; /** How many. */ readonly devices: number }
-  /** Console B's address changing under the devices routed to it; `devices`: the connected ones it cuts off, by the listener that serves them; undefined: the bridge served nobody. */
-  | { readonly kind: "console-b"; readonly devices: ConnectedDevices | undefined }
+  /** Console B's address changing under the devices routed to it. */
+  | { readonly kind: "console-b" }
   /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
   | { readonly kind: "rights" }
   /** Web origins the native bridge lets in no more (bridgeOriginsChangesNeedingConfirm). */
@@ -101,7 +101,7 @@ export const counted = (n: number, one: string): string => `${n} connected ${one
 /**
  * Said at the end of a refusal that asks for a confirmation: how many connected devices the change cuts
  * off, and how to confirm it for that many. A tool's caller has only this message. "" when the change cuts
- * nobody off by itself (`devices` undefined: it stops and restarts no listener).
+ * nobody off by itself (`devices` undefined: see devicesCutOff in wing-show-mode.ts).
  */
 export function confirmedDevicesNote(devices: number | undefined): string {
   if (devices === undefined) {

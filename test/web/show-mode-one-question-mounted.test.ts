@@ -23,8 +23,8 @@ async function answered(run: Promise<unknown>): Promise<unknown> {
     return await run;
   } catch (err) {
     expect(err).to.be.instanceOf(WingConfirmRequiredError);
-    const { message, reasons, devices, moving, told, code } = err as WingConfirmRequiredError;
-    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }), ...(code === undefined ? {} : { code }) } };
+    const { message, reasons, devices, moving, told, code, showMode } = err as WingConfirmRequiredError;
+    return { status: 403, body: { error: message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }), ...(code === undefined ? {} : { code }), ...(showMode === false ? { showMode } : {}) } };
   }
 }
 
@@ -163,13 +163,28 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
     expect(posts.map((p) => p.confirm)).to.deep.equal([true]);
     const [move, moving, ...rest] = posts[0]?.confirmedAsks as { ask: string }[];
     expect(move?.ask, "with what the server said it does").to.match(/^profile "Drums" console A -> B [0-9a-f]{16}$/);
-    expect([moving, ...rest]).to.deep.equal([{ ask: "moving: 10.0.0.20: A -> B", devices: 1 }]);
+    expect([moving, ...rest]).to.deep.equal([{ ask: "moving: 10.0.0.20: A -> B", devices: 1 }, { ask: "cut off", devices: 1 }]);
+    expect(posts[0]?.confirmedDevices).to.equal(1);
     expect(config().bridgeProfiles[0]?.console).to.equal("B");
     expect(configReads(), "saved: read again").to.be.greaterThan(before);
     expect(dialog(m)).to.equal(null);
   });
 
   const IPADS = { ...DRUMS, match: { model: "iPad" } };
+
+  // Decided: asked again outside show mode too, for any app cut off uncounted.
+  it("outside show mode, a tablet connecting while it is open: a second question, before it is moved", async () => {
+    const tablets = { n: 1 };
+    const { m, posts, config } = await bridgeTab(tablets, { showMode: false, bridgeProfiles: [IPADS] });
+    await editDrums(m, () => m.type(select(m, "Console"), "B"));
+    tablets.n = 2;
+    await m.click(button(m, "Move and save"), 50);
+    expect(config().bridgeProfiles[0]?.console, "nobody moved yet").to.equal("A");
+    expect(dialog(m)).to.include("Confirm again?").and.include("2 connected apps affected; they reconnect").and.not.include("will be cut off");
+    await m.click(button(m, "Confirm and save"), 50);
+    expect(posts.at(-1)?.confirmedDevices).to.equal(2);
+    expect(config().bridgeProfiles[0]?.console).to.equal("B");
+  });
 
   // Review: the yes went as a bare `confirm: true`, for whatever the change did by the time it was sent.
   it("tablets connecting while it is open: a second question, with them, and only then saved", async () => {

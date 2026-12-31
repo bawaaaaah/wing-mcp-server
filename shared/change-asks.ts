@@ -37,7 +37,10 @@ export interface ChangeAsks {
   readonly showMode: boolean;
   /** The reasons a 403 would list; empty: nothing to ask about. */
   readonly reasons: readonly string[];
-  /** How many connected devices it cuts off, where it stops or restarts a listener (a 403's `devices`). */
+  /**
+   * How many connected devices it cuts off, those sent to the other console (`moving`) included: never fewer (a 403's
+   * `devices`). Absent: it stops or restarts no listener, moves no console and sends nobody elsewhere.
+   */
   readonly devices?: number;
   /** The connected devices that go to the other console, by the one they go to; absent when none does. */
   readonly moving?: MovingDevices;

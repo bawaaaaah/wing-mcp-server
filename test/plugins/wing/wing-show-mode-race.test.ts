@@ -309,7 +309,7 @@ function expectRefused(err: unknown, cls: abstract new (...args: never[]) => Err
   expect((err as { reasons: string[] }).reasons).to.deep.equal(reasons);
 }
 
-/** Said where console B moves with nobody on it (confirmedDevicesNote). */
+/** Said where console B moves, or devices go to another console, with nobody connected (confirmedDevicesNote). */
 const NOBODY_CUT_OFF = " No connected device is cut off: send confirmedDevices: 0 with it, so that more by then are asked about again.";
 
 const bridgeRefusal = (reasons: string[]): WingConfirmRequiredError => new WingBridgeConfirmRequiredError(reasons);
@@ -339,7 +339,7 @@ describe("show mode: a clearance clears its patch over the config it was issued 
         const bridgeOn = configureBridge(ctx, { enabled: true });
         const defaultB = thrownBy(configureBridge(ctx, { defaultConsole: "B", confirm }));
         await bridgeOn;
-        expectRefused(await defaultB, cls, message("default console A -> B"), ["default console A -> B"]);
+        expectRefused(await defaultB, cls, message("default console A -> B") + NOBODY_CUT_OFF, ["default console A -> B"]);
         expectSaved({ bridgeEnabled: true });
       });
     });
@@ -448,7 +448,7 @@ describe("show mode: a clearance clears its patch over the config it was issued 
         const landing = saves[0](rig);
         const confirmed = thrownBy(saves[1](rig.ctx));
         await landing;
-        expectRefused(await confirmed, WingConfigChangedMeanwhileError, M8(reasons.join("; ")), reasons);
+        expectRefused(await confirmed, WingConfigChangedMeanwhileError, M8(reasons.join("; ")) + (reasons[0]?.startsWith("default console") ? NOBODY_CUT_OFF : ""), reasons);
         rig.expectSaved(changes);
       });
     });

@@ -1730,7 +1730,11 @@ describe("show-mode matrix: every path that saves a change", function () {
     }
   }
 
-  function checkRefused(send: Send, out: Outcome, id: MessageId, reasons: string[], devices?: number): void {
+  /** Where devices go changed under a running bridge: those it sends to the other console are cut off, nobody being connected here. */
+  const REROUTED = /^(?:default console [AB] -> [AB]|new profile |profile ".*" (?:console [AB] -> [AB]|now matches other devices |removed: )|profiles reordered: )/;
+
+  function checkRefused(send: Send, out: Outcome, id: MessageId, reasons: string[], cutOff?: number): void {
+    const devices = cutOff ?? (reasons.some((each) => REROUTED.test(each)) && !reasons.some((each) => /^(?:bridge|a part of the bridge) turned (?:back )?on\b/.test(each)) ? 0 : undefined);
     // A bridge or sync path's refusal says how many to confirm it for, a tool's caller having only its words.
     const message = MESSAGE[id](reasons.join("; ")) + (/^M[13]/.test(id) ? confirmedDevicesNote(devices) : "");
     const cls = MESSAGE_CLASS[id];
@@ -2018,9 +2022,9 @@ describe("show-mode matrix: the gates read the running bridge lazily", () => {
       act: (ctx) => setBridgeProfiles(ctx, "replace", [MON_B as never]), reads: 0,
     },
     {
-      id: "L8", what: "bridge path, show on, safes only: who is connected read at the check, then as it is saved (they lose nothing)",
+      id: "L8", what: "bridge path, show on, safes only: who is connected read once at the check, for every gate (they lose nothing)",
       config: { showMode: true, sync: SYNC_DISABLED, bridgeEnabled: true, bridgeProfiles: [BridgeProfileSchema.parse(MON_B)] }, bridge: "counted",
-      act: (ctx) => setBridgeSafes(ctx, "replace", { ch: [1] }), reads: 2,
+      act: (ctx) => setBridgeSafes(ctx, "replace", { ch: [1] }), reads: 1,
     },
     {
       id: "L9", what: "bridge path, show on, K7: routingGate called exactly once",

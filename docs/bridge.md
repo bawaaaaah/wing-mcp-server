@@ -526,12 +526,12 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   its message, all a tool's caller sees, says which number to send): when more are connected to what is
   turned off or moved by the time it applies, it is asked again, show mode on or off (off, the `403` says
   `showMode: false`, and nothing else is asked: what else the change does by then, or a change sent without
-  `confirm`, saves as before). Only devices that lose their connection
-  count: those of the OSC or native listener that stops or restarts, not the tablets that would no longer find
-  the bridge in their list (a name changed cuts nobody off: no `devices` then), and, when console B moves, those on it
-  (the OSC apps alone when only its OSC port does). A native tablet sent to the
-  other console by a routing or profile change is disconnected too, to reconnect there: `devices` does not
-  count it, the reasons name it. The Bridge and Config tabs always
+  `confirm`, saves as before). Every device that loses its connection
+  counts, once, whether it then comes back or not: those of the OSC or native listener that stops or restarts;
+  those a routing or profile change sends to the other console, where they reconnect (all that `moving`
+  counts: `devices` is never less); and, when console B moves, those on it (the OSC apps alone when only its OSC
+  port does). What the other profiles do changes nothing to it. The tablets that would no longer find the bridge in
+  their list are not cut off: a name changed gives no `devices`. The Bridge and Config tabs always
   send it. A confirmation may also say what it was given for: a `403` answers its reasons for the server to
   recognise too (`told`, a list a client keeps as it is), and `confirmedAsks`, that list, beside `confirm: true`
   (`POST /bridge`, the profiles' and safe strips' routes, `PUT .../sync/config`,

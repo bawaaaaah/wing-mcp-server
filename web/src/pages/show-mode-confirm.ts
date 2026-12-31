@@ -210,9 +210,10 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
       ? first
       : "Show mode is on. This change needs your confirmation.";
   const moved = refusal.moving ? refusal.moving.A + refusal.moving.B : apps;
-  // A reason that counts the devices disconnected says it already.
-  const cutOff = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) ? null : devicesCutOffText(refusal.devices, reasons);
-  const counts = [...(cutOff === null ? [] : [cutOff]), ...(moved !== undefined && (moved > 0 || apps !== undefined) ? [movedText(moved)] : [])];
+  const movedSaid = moved !== undefined && (moved > 0 || apps !== undefined) ? movedText(moved) : null;
+  // A reason that counts the devices disconnected says it already, and so does how many change console when those are all.
+  const cutOffSaid = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) || (movedSaid !== null && moved === refusal.devices);
+  const counts = [cutOffSaid ? null : devicesCutOffText(refusal.devices, reasons), movedSaid].filter((text) => text !== null);
   const title = refusal.showMode === false ? "Confirm again?" : `Show mode asks for a ${refusal.afterConfirm ? "new " : ""}confirmation`;
   return { title, intro, reasons, notes: note === undefined ? counts : [note] };
 }

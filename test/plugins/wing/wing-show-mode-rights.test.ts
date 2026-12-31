@@ -480,7 +480,7 @@ describe("show mode's rights gate: what each device may write, before and after"
           expect((await refusal(configureBridge(bridge({ osc: 3, native: 4 }).ctx, { ...change, confirm: true, confirmedDevices: cut - 1 })))?.devices, what).to.equal(cut);
         }
         // Discovery holds no connection: what it announces, or it turned off, cuts nobody off.
-        for (const change of [{ discovery: false }, { name: "FOH" }, { defaultConsole: "B" as const }]) {
+        for (const change of [{ discovery: false }, { name: "FOH" }]) {
           const question = await refusal(configureBridge(bridge({ osc: 3, native: 4 }, config({ bridgeNative: true, bridgeDiscovery: true, sync: SYNC_B })).ctx, change));
           expect(question?.reasons, JSON.stringify(change)).to.not.be.empty;
           expect(question?.devices, JSON.stringify(change)).to.equal(undefined);

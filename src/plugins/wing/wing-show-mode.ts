@@ -51,7 +51,7 @@ import {
 } from "./show-mode/bridge-record.js";
 import { bridgeOriginsChangesNeedingConfirm, WingBridgeOriginsShowModeGateError } from "./show-mode/bridge-origins-gate.js";
 import { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
-import { bridgeRoutingChangesNeedingConfirm, turnedOffUnderDevices, WingBridgeShowModeGateError, type BridgeRoutingGateOptions } from "./show-mode/bridge-routing-gate.js";
+import { bridgeRoutingChangesNeedingConfirm, devicesRerouted, turnedOffUnderDevices, WingBridgeShowModeGateError, type BridgeRoutingGateOptions } from "./show-mode/bridge-routing-gate.js";
 import { consoleAAddress } from "./show-mode/console-a.js";
 import { beyondTold, confirmedDevicesNote, counted, saysNoMore, textsOf, toldOf, type ConnectedDevices, type GateReason } from "./show-mode/gate-reason.js";
 import { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mode/sync-gate.js";
@@ -260,6 +260,12 @@ function spend(value: unknown): ClearedChange | undefined {
   return cleared;
 }
 
+/** `sources`, the running bridge read at most once: what one check says of a change is all of one moment. */
+function readOnce(sources: ConfigGateSources): ConfigGateSources {
+  let read: BridgeRoutingGateOptions | undefined;
+  return { bridgeRouting: () => (read ??= sources.bridgeRouting()) };
+}
+
 /** Every gate's reasons for `change`, in registry order. */
 function reasonsOf(change: ConfigChange, sources: ConfigGateSources): GateReason[] {
   return CONFIG_GATES.flatMap((gate) => gate.reasons(change, sources));
@@ -269,27 +275,33 @@ function reasonsOf(change: ConfigChange, sources: ConfigGateSources): GateReason
 export type RefuseChange = (texts: string[], reasons: readonly GateReason[], devices?: number) => WingConfirmRequiredError;
 
 /**
- * How many connected devices `change` cuts off: those of each listener they are connected to (OSC, native)
- * that it stops or restarts, one restarting when what its key holds changed (wing-bridge-listeners.ts). Only
- * the OSC bridge talks to console A's OSC port, only the native one to its native port. Discovery holds no
- * connection: turned off or announcing something else, it cuts nobody off. No listener restarts for console B:
- * moved, it cuts off the devices on it, as its reason (among `reasons`, the change's) counts them. Both at once: each
- * device once, one on console B being its listener's when that is cut too. Undefined: it stops and
- * restarts none and moves no console B under devices, so there is no number to confirm.
+ * How many connected devices `change` cuts off, each once. One rule: a device whose connection is cut counts,
+ * whether it then comes back or not, and wherever:
+ * - those of each listener (OSC, native) the change stops or restarts, one restarting when what its key holds
+ *   changed (wing-bridge-listeners.ts). Only the OSC bridge talks to console A's OSC port, only the native one to its
+ *   native port. Discovery holds no connection: turned off or announcing something else, it cuts nobody off;
+ * - those sent to the other console (all that `moving` counts), and those on console B when it moves: no listener
+ *   restarts for either (devicesRerouted).
+ * So `devices` is never less than `moving`. Undefined: the change does none of these, so there is no number to confirm.
  */
 function devicesCutOff(change: ConfigChange, sources: ConfigGateSources, reasons: readonly GateReason[]): number | undefined {
-  const onB = reasons.find((reason) => reason.kind === "console-b")?.devices;
   const cut = listenersCut(change);
-  if (cut.length === 0 && onB === undefined) {
+  const rerouted = change.previous ? devicesRerouted(change.previous, change.next, sources.bridgeRouting) : undefined;
+  if (cut.length === 0 && rerouted === undefined) {
     return undefined;
   }
-  const connected = cut.length === 0 ? NO_DEVICES : (sources.bridgeRouting().connected?.() ?? NO_DEVICES);
-  return DEVICE_LISTENERS.reduce((devices, kind) => devices + (cut.includes(kind) ? connected : (onB ?? NO_DEVICES))[kind], 0);
+  const connected = cut.length === 0 ? undefined : sources.bridgeRouting().connected?.();
+  // Of a listener cut, at least those it is known to serve: how many it has may not be known (`connected` absent).
+  const count = Object.keys(DEVICE_LISTENERS).reduce((devices, each) => {
+    const kind = each as keyof ConnectedDevices;
+    return devices + Math.max(cut.includes(kind) ? (connected?.[kind] ?? 0) : 0, rerouted?.[kind] ?? 0);
+  }, 0);
+  const { A, B } = movingOf(reasons) ?? { A: 0, B: 0 };
+  return Math.max(count, A + B);
 }
 
-const NO_DEVICES: ConnectedDevices = { osc: 0, native: 0 };
-/** The listeners devices are connected to. */
-const DEVICE_LISTENERS = ["osc", "native"] as const satisfies readonly (keyof ConnectedDevices)[];
+/** The listeners devices are connected to: every one ConnectedDevices counts them by, or this does not compile. */
+const DEVICE_LISTENERS = { osc: true, native: true } as const satisfies Record<keyof ConnectedDevices, true>;
 
 /** Those `change` stops or restarts. */
 function listenersCut({ previous, next }: ConfigChange): (keyof ConnectedDevices)[] {
@@ -307,8 +319,8 @@ function listenersCut({ previous, next }: ConfigChange): (keyof ConnectedDevices
 }
 
 /**
- * What a yes to `reasons` covers (toldOf), and, where the change stops or restarts a listener, the connected devices
- * it cuts off (`devices`, devicesCutOff): a reason's words do not all say how many.
+ * What a yes to `reasons` covers (toldOf), and, where the change cuts devices off, how many connected ones
+ * (`devices`, devicesCutOff): a reason's words do not all say how many.
  */
 function toldWith(reasons: readonly GateReason[], devices: number | undefined): ToldAsk[] {
   return [...toldOf(reasons), ...(devices ? [{ ask: "cut off", devices }] : [])];
@@ -466,7 +478,8 @@ export class WingConfigPatchConfirmRequiredError extends WingConfirmRequiredErro
  * or not (`showMode` says which), so that whoever asks before sending has everything a 403 would say,
  * even when what it read of show mode is out of date. Refuses nothing, clears nothing.
  */
-export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources): ChangeAsks {
+export function changeAsks(change: ConfigPatchChange, running: ConfigGateSources): ChangeAsks {
+  const sources = readOnce(running);
   const gated = changeOf(change);
   const reasons = reasonsOf(gated, sources);
   const devices = devicesCutOff(gated, sources, reasons);
@@ -488,9 +501,10 @@ export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources
  */
 export function clearConfigChange(
   change: ConfigPatchChange,
-  sources: ConfigGateSources,
+  running: ConfigGateSources,
   opts: Confirmation & { readonly refuse: RefuseChange },
 ): ShowModeClearance {
+  const sources = readOnce(running);
   const confirmed = opts.confirm === true;
   const gated = changeOf(change);
   if (showModeApplies(gated) && !confirmed) {
@@ -530,9 +544,10 @@ export function clearConfigChange(
  */
 export function assertConfigChangeAllowed(
   change: ConfigChange,
-  sources: ConfigGateSources,
+  running: ConfigGateSources,
   cleared?: { readonly clearance: ShowModeClearance | undefined; readonly patch: Partial<WingConfig> },
 ): boolean {
+  const sources = readOnce(running);
   const issuedFor = spend(cleared?.clearance);
   const refuseMore = (confirmed: ClearedChange): void => {
     const more = moreThanConfirmed(change, sources, confirmed);

@@ -242,6 +242,9 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
       notes: ["3 connected apps affected; they reconnect and then see the other console."],
     });
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first", { apps: 1 }).notes).to.deep.equal(["No connected app changes console."]);
+    // Those that change console are cut off too: counted once, unless others are.
+    expect(showModeQuestion(refusal({ devices: 3, moving: { A: 0, B: 3 } }), "first").notes).to.deep.equal(["3 connected apps affected; they reconnect and then see the other console."]);
+    expect(showModeQuestion(refusal({ devices: 4, moving: { A: 0, B: 3 } }), "first").notes).to.have.length(2);
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first").notes, "no move asked about: nothing to count").to.deep.equal([]);
     expect(showModeQuestion(refusal(), "first", { apps: 1 }).notes).to.deep.equal(["1 connected app affected; it reconnects and then sees the other console."]);
   });

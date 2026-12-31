@@ -43,8 +43,8 @@ interface RoutingChange {
   readonly devicesRouted: boolean;
   /** Whether a listener that is on could listen: nobody is connected to one that could not. */
   readonly listens: (kind: BridgeListener) => boolean;
-  /** The devices connected now that are on a console, before it. */
-  readonly connectedOn: (console: BridgeConsole) => ConnectedDevices;
+  /** The devices connected now that `which` keeps, by the listener that serves them: `from` the console each is on before the change, `to` the one it is on after. */
+  readonly connectedWhere: (which: (from: BridgeConsole, to: BridgeConsole) => boolean) => ConnectedDevices;
 }
 
 function viewRoutesToB(view: BridgeRoutingView): boolean {
@@ -349,19 +349,21 @@ function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutin
     lastNativePort: ran.nativePort ?? recordedPort(previous, NATIVE_PORT),
     lastDiscoveryPort: ran.discoveryPort ?? recordedPort(previous, DISCOVERY_PORT),
   };
+  const after = routingViewOfConfig(next);
+  const consoleOf = (view: BridgeRoutingView, identity: ClientIdentity): BridgeConsole => matchProfile(view.profiles, identity)?.console ?? view.defaultConsole;
   return {
     previous,
     next,
     before,
-    after: routingViewOfConfig(next),
+    after,
     turnedOn,
     listenerBackOn,
     devicesRouted: turnedOn ? runsAfter : ranBefore || (listenerBackOn && lastRoutingOf(previous) !== undefined),
     listens,
-    connectedOn: (console) => {
-      const there = identities().filter((identity) => (matchProfile(before.profiles, identity)?.console ?? before.defaultConsole) === console);
-      const native = there.filter(({ listener }) => listener === "native").length;
-      return { osc: there.length - native, native };
+    connectedWhere: (which) => {
+      const kept = identities().filter((identity) => which(consoleOf(before, identity), consoleOf(after, identity)));
+      const native = kept.filter(({ listener }) => listener === "native").length;
+      return { osc: kept.length - native, native };
     },
   };
 }
@@ -478,18 +480,41 @@ function peerMoved(change: RoutingChange): boolean {
   return change.devicesRouted && devicesStayOnB(change) && peer(change.before) !== peer(change.after);
 }
 
+/** Console B keeping its host, its OSC port alone changing: only the OSC bridge talks to it. */
+const peerPortAlone = ({ before, after }: RoutingChange): boolean => before.peerHost === after.peerHost;
+
+/**
+ * The connected devices the routing of a change cuts off, no listener of the bridge restarting, by the listener
+ * that serves them: each one sent to the other console (it reconnects there), whatever else sends devices where, and
+ * each one on console B when that moves; one that is both, once. Undefined: it changes neither where devices go
+ * nor where console B is, or nobody could be on the bridge.
+ */
+export function devicesRerouted(previous: WingConfig, next: WingConfig, gate: () => BridgeRoutingGateOptions): ConnectedDevices | undefined {
+  if (!previous.bridgeEnabled || !next.bridgeEnabled || !listenersRun(previous)) {
+    return undefined;
+  }
+  const change = routingChange(previous, next, routingViewOfConfig(previous), () => true, () => gate().identities?.() ?? []);
+  const bMoved = peerMoved(change);
+  if (!bMoved && reroutedReasons(change).length === 0) {
+    return undefined;
+  }
+  const { osc } = change.connectedWhere((from, to) => from !== to || (bMoved && from === "B"));
+  const { native } = change.connectedWhere((from, to) => from !== to || (bMoved && from === "B" && !peerPortAlone(change)));
+  return { osc, native };
+}
+
 /** Console B, or the native port it serves tablets at, moving under the devices routed to it. */
 function peerReasons(change: RoutingChange): GateReason[] {
   const { before, after } = change;
   if (peerMoved(change)) {
     // The port alone: said, "10.0.0.2 -> 10.0.0.2" telling nothing. Only the OSC bridge talks to it.
-    const portAlone = before.peerHost === after.peerHost;
+    const portAlone = peerPortAlone(change);
     const [from, to] = portAlone ? [`:${before.peerOscPort}`, `:${after.peerOscPort}`] : ["", ""];
     // None of the bridge's parts ran: nobody is on it to cut off.
-    const onB = listenersRun(change.previous) ? change.connectedOn("B") : undefined;
-    const devices = onB && portAlone ? { ...onB, native: 0 } : onB;
+    const { osc, native } = listenersRun(change.previous) ? change.connectedWhere((was) => was === "B") : { osc: 0, native: 0 };
+    const devices = portAlone ? osc : osc + native;
     const text = `console B moved (${before.peerHost}${from} -> ${after.peerHost || "none"}${to}) while devices are routed to it`;
-    return [{ kind: "console-b", devices, text, told: toldBy(text, [consoleAddress(before.peerHost, before.peerOscPort), consoleAddress(after.peerHost, after.peerOscPort), routesOfBoth(before, after)], devices && devices.osc + devices.native) }];
+    return [{ kind: "console-b", text, told: toldBy(text, [consoleAddress(before.peerHost, before.peerOscPort), consoleAddress(after.peerHost, after.peerOscPort), routesOfBoth(before, after)], devices) }];
   }
   return devicesStayOnB(change) && portMoved(before, after, NATIVE_PORT)
     ? [portChange(before, after, NATIVE_PORT, { console: "B", host: before.peerHost, while: "devices are routed to it" })]
