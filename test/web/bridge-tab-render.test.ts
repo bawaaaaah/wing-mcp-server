@@ -43,6 +43,13 @@ describe("Bridge tab at rest", () => {
     expect(buttons[1]).to.include('aria-disabled="true"');
   });
 
+  it("a blocked path may go over to the next line after each slash, and nowhere else", async () => {
+    const blocks = ["/ch/1/fdr", "/ch/", "fx", "/$ctl//x"].map((path) => ({ at: 0, client: "10.0.0.2:5000", transport: "osc" as const, console: "A" as const, path, reason: "safe" }));
+    const html = await render(serverStatus((s) => ({ ...s, enabled: true, recentBlocks: blocks })));
+    const paths = [...html.matchAll(/<td role="cell"><code>(.*?)<\/code>/g)].map((m) => m[1]);
+    expect(paths).to.deep.equal(["/<wbr/>ch/<wbr/>1/<wbr/>fdr<wbr/>", "/<wbr/>ch/<wbr/>", "fx<wbr/>", "/<wbr/>$ctl/<wbr/>/<wbr/>x<wbr/>"]);
+  });
+
   const chipClass = (html: string, name: string): string | undefined =>
     new RegExp(`class="([^"]*)"[^>]*>${name}</button>`).exec(html)?.[1];
 

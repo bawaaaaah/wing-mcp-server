@@ -1748,7 +1748,6 @@ function ProfileEditor({
   );
 }
 
-/** Its roles are written out: on a phone its rows are laid out as lines (display), which takes a table's own away. */
 /** An app's address as the bridge says it, its port in one piece: a long address goes over two lines before it. */
 function AppAddress({ client }: { client: string }) {
   const port = /:\d{1,5}(?=\s|$)/.exec(client);
@@ -1764,6 +1763,7 @@ function AppAddress({ client }: { client: string }) {
   );
 }
 
+/** Its roles are written out: on a phone its rows are laid out as lines (display), which takes a table's own away. */
 function RecentBlocksCard({ status }: { status: BridgeStatus }) {
   return (
     <section className="card">
@@ -1791,7 +1791,7 @@ function RecentBlocksCard({ status }: { status: BridgeStatus }) {
                   </td>
                   <td role="cell">
                     <code>
-                      {block.path.split(/(?<=\/)/).map((part, at) => (
+                      {(block.path.match(/[^/]*\/|[^/]+$/g) ?? []).map((part, at) => (
                         <Fragment key={at}>
                           {part}
                           <wbr />
