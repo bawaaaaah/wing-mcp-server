@@ -209,6 +209,23 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     }
   });
 
+  // UI review: "192.168.100.121:504" over "12", the path and the reason taking what the address needed.
+  it("Bridge: a blocked write's IPv4 address stays on one line beside a long path and a long reason", async () => {
+    const { WingBridgeTab } = await loadDashboard<{ WingBridgeTab: unknown }>("pages/WingBridgeTab.js");
+    const recentBlocks = [{ at: "2026-01-01T20:15:42.000Z", client: "192.168.100.121:50412", console: "B", path: "/$ctl/lib/$actionidx/a/path/to/brea", reason: "now routed to console A: disconnected so it reconnects there" }];
+    const html = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, recentBlocks }]]);
+    for (const width of [721, 768, 820, 1180]) {
+      const p = await show(width, html);
+      const got = await p.evaluate(`(() => {
+        const table = document.querySelector(".blocks-table"), frame = table.parentElement, range = document.createRange();
+        range.selectNode(table.querySelector("tbody td:nth-child(2)").firstChild);
+        return { scrolls: frame.scrollWidth - frame.clientWidth, address: range.getClientRects().length };
+      })()`);
+      expect(got, `${width}px`).to.deep.equal({ scrolls: 0, address: 1 });
+      await p.close();
+    }
+  });
+
   // UI review: "Mix: its own bus (not its sends out), le…" cut at 360 and 390 px, for the choice that says what a tablet may do.
   // And "the only ones writable (everythi…" for what the list is; the last column of the blocked writes off the screen, the others' rows tall.
   it("Bridge and Config on a phone: what the only strips writable give is read whole in its select, what it means under it", async () => {

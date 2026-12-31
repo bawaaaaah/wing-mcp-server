@@ -6583,6 +6583,13 @@ html {
   overflow-wrap: anywhere;
 }
 
+/* An IPv4 address with its port (21 characters at most) is not broken: the path and the reason wrap instead. */
+@media (min-width: 721px) {
+  .blocks-table td:nth-child(2) {
+    min-width: 22ch;
+  }
+}
+
 /* A narrow window: one list under the other, what each means right under it, not under both. */
 @media (max-width: 640px) {
   .bridge-list-choices {
