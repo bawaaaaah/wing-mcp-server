@@ -53,14 +53,14 @@ import { bridgeOriginsChangesNeedingConfirm, WingBridgeOriginsShowModeGateError 
 import { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
 import { bridgeRoutingChangesNeedingConfirm, turnedOffUnderDevices, WingBridgeShowModeGateError, type BridgeRoutingGateOptions } from "./show-mode/bridge-routing-gate.js";
 import { consoleAAddress } from "./show-mode/console-a.js";
-import { beyondTold, confirmedDevicesNote, counted, saysNoMore, textsOf, toldOf, type GateReason } from "./show-mode/gate-reason.js";
+import { beyondTold, confirmedDevicesNote, counted, saysNoMore, textsOf, toldOf, type ConnectedDevices, type GateReason } from "./show-mode/gate-reason.js";
 import { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mode/sync-gate.js";
 
 export { lastActiveRoutingFor, parseRoutingView, routingViewOfConfig, type BridgeRoutingView } from "./show-mode/bridge-record.js";
 export { bridgeOriginsChangesNeedingConfirm, WingBridgeOriginsShowModeGateError } from "./show-mode/bridge-origins-gate.js";
 export { bridgeRightsChangesNeedingConfirm, WingBridgeRightsShowModeGateError } from "./show-mode/bridge-rights-gate.js";
-export { bridgeRoutingChangesNeedingConfirm, WingBridgeShowModeGateError, type BridgeRoutingGateOptions, type ConnectedDevices } from "./show-mode/bridge-routing-gate.js";
-export { bridgeChangeEffect, confirmedDevicesNote, onlyListenerSettings, type GateReason } from "./show-mode/gate-reason.js";
+export { bridgeRoutingChangesNeedingConfirm, WingBridgeShowModeGateError, type BridgeRoutingGateOptions } from "./show-mode/bridge-routing-gate.js";
+export { bridgeChangeEffect, confirmedDevicesNote, onlyListenerSettings, type ConnectedDevices, type GateReason } from "./show-mode/gate-reason.js";
 export { syncChangesNeedingConfirm, WingSyncShowModeGateError } from "./show-mode/sync-gate.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -273,33 +273,37 @@ export type RefuseChange = (texts: string[], reasons: readonly GateReason[], dev
  * that it stops or restarts, one restarting when what its key holds changed (wing-bridge-listeners.ts). Only
  * the OSC bridge talks to console A's OSC port, only the native one to its native port. Discovery holds no
  * connection: turned off or announcing something else, it cuts nobody off. No listener restarts for console B:
- * moved, it cuts off the devices on it, as its reason (among `reasons`, the change's) counts them. Undefined: it stops and
+ * moved, it cuts off the devices on it, as its reason (among `reasons`, the change's) counts them. Both at once: each
+ * device once, one on console B being its listener's when that is cut too. Undefined: it stops and
  * restarts none and moves no console B under devices, so there is no number to confirm.
  */
 function devicesCutOff(change: ConfigChange, sources: ConfigGateSources, reasons: readonly GateReason[]): number | undefined {
   const onB = reasons.find((reason) => reason.kind === "console-b")?.devices;
-  const byListeners = devicesOfListenersCut(change, sources);
-  // Both at once: those on console B are among the listeners'.
-  return onB === undefined || byListeners === undefined ? (byListeners ?? onB) : Math.max(byListeners, onB);
-}
-
-function devicesOfListenersCut({ previous, next }: ConfigChange, sources: ConfigGateSources): number | undefined {
-  if (!previous?.bridgeEnabled) {
+  const cut = listenersCut(change);
+  if (cut.length === 0 && onB === undefined) {
     return undefined;
   }
+  const connected = cut.length === 0 ? NO_DEVICES : (sources.bridgeRouting().connected?.() ?? NO_DEVICES);
+  return DEVICE_LISTENERS.reduce((devices, kind) => devices + (cut.includes(kind) ? connected : (onB ?? NO_DEVICES))[kind], 0);
+}
+
+const NO_DEVICES: ConnectedDevices = { osc: 0, native: 0 };
+/** The listeners devices are connected to. */
+const DEVICE_LISTENERS = ["osc", "native"] as const satisfies readonly (keyof ConnectedDevices)[];
+
+/** Those `change` stops or restarts. */
+function listenersCut({ previous, next }: ConfigChange): (keyof ConnectedDevices)[] {
+  if (!previous?.bridgeEnabled) {
+    return [];
+  }
   const portUsed = { osc: (config: WingConfig) => config.oscPort, native: (config: WingConfig) => config.meterTcpPort };
-  const cut = BRIDGE_LISTENERS.flatMap(({ kind, on, settings }) => {
+  return BRIDGE_LISTENERS.flatMap(({ kind, on, settings }) => {
     if (kind === "discovery" || !on(previous)) {
       return [];
     }
     const key = (config: WingConfig): unknown => [consoleAAddress(config).host, portUsed[kind](config), settings(config)];
     return next.bridgeEnabled && on(next) && isDeepStrictEqual(key(previous), key(next)) ? [] : [kind];
   });
-  if (cut.length === 0) {
-    return undefined;
-  }
-  const connected = sources.bridgeRouting().connected?.() ?? { osc: 0, native: 0 };
-  return cut.reduce((devices, kind) => devices + connected[kind], 0);
 }
 
 /**

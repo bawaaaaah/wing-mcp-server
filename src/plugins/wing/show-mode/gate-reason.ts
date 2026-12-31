@@ -4,6 +4,13 @@ import { createHash } from "node:crypto";
 import type { MovingDevices, ToldAsk } from "#shared/change-asks.js";
 import type { BridgeListener } from "./bridge-record.js";
 
+/** The devices connected to the bridge now, by the listener that serves them. */
+export interface ConnectedDevices {
+  /** OSC apps heard lately (the OSC bridge forgets a silent one). */
+  readonly osc: number;
+  readonly native: number;
+}
+
 /**
  * One thing a change would newly do live: its words, and what kind of change it is, which decides the
  * advice of the refusals (a refusal never reads the words back).
@@ -37,8 +44,8 @@ export type GateReason = {
   | { readonly kind: "port"; readonly port: "native" | "discovery"; readonly backOn: boolean }
   /** The bridge, or a part of it, turned off while devices are connected to it (discovery: to the native bridge it announces). */
   | { readonly kind: "part-off"; readonly part: BridgeListener | "bridge"; /** How many. */ readonly devices: number }
-  /** Console B's address changing under the devices routed to it; `devices`: how many connected ones it cuts off; undefined: the bridge served nobody. */
-  | { readonly kind: "console-b"; readonly devices: number | undefined }
+  /** Console B's address changing under the devices routed to it; `devices`: the connected ones it cuts off, by the listener that serves them; undefined: the bridge served nobody. */
+  | { readonly kind: "console-b"; readonly devices: ConnectedDevices | undefined }
   /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
   | { readonly kind: "rights" }
   /** Web origins the native bridge lets in no more (bridgeOriginsChangesNeedingConfirm). */

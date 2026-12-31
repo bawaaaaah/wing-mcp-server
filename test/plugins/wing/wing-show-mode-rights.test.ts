@@ -512,6 +512,32 @@ describe("show mode's rights gate: what each device may write, before and after"
         }
       });
 
+      // Review: the larger of the two was said, 2, and a tablet more on console B then went uncounted.
+      it("a listener restarting and console B moving at once: each device once, whichever of them cuts it off", () => {
+        const onB = profile({ id: "mon", name: "Mon", match: { model: "iPad" }, console: "B" });
+        const previous = config({ bridgeNative: true, showMode: false, sync: SYNC_B, bridgeProfiles: [onB] });
+        const moved = { ...SYNC_B, peerHost: "10.0.0.7" };
+        const at = (onA: number, tabletsOnB: number, appsOnB = 0): ReturnType<typeof sources> =>
+          sources({
+            connected: () => ({ osc: onA + appsOnB, native: tabletsOnB }),
+            identities: () => [
+              ...Array.from({ length: onA }, (_, i) => ({ ...tablet(21 + i), listener: "osc" as const })),
+              ...Array.from({ length: appsOnB }, (_, i) => ({ ...tablet(31 + i, { model: "iPad" }), listener: "osc" as const })),
+              ...Array.from({ length: tabletsOnB }, (_, i) => ({ ...tablet(41 + i, { model: "iPad" }), listener: "native" as const })),
+            ],
+          });
+        const patch = { bridgeOscPort: previous.bridgeOscPort + 1, sync: moved };
+        expect(changeAsks({ previous, patch }, at(2, 1)).devices).to.equal(3);
+        expect(changeAsks({ previous, patch }, at(2, 1, 1)).devices, "an OSC app on console B, once").to.equal(4);
+        expect(changeAsks({ previous, patch: { sync: moved } }, at(2, 1, 1)).devices, "console B alone").to.equal(2);
+        expect(changeAsks({ previous, patch: { sync: { ...SYNC_B, peerOscPort: 2300 } } }, at(2, 1, 1)).devices, "its OSC port alone").to.equal(1);
+        expect(changeAsks({ previous, patch: { bridgeEnabled: false } }, at(2, 1, 1)).devices, "all of it off").to.equal(4);
+        // A tablet that connects on console B before the yes.
+        const again = thrownBy(() => clearConfigChange({ previous, patch }, at(2, 2), { confirm: true, confirmedDevices: 3, refuse }));
+        expect(statusOf(again)).to.deep.include({ status: 403, code: "more_than_confirmed", showMode: false, devices: 4 });
+        expect(() => clearConfigChange({ previous, patch }, at(2, 1), { confirm: true, confirmedDevices: 3, refuse })).to.not.throw();
+      });
+
       it("connected between the check and the save: asked again; with show mode off too, for the devices alone", () => {
         const previous = config({ bridgeNative: true });
         const patch = { bridgeEnabled: false };
