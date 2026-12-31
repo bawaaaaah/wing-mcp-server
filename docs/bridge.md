@@ -529,7 +529,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   connected, nothing is asked. Who is connected is read again as the change is applied: a tablet that
   connects while it waits for another save is not cut off unasked. A confirmation may say how many devices
   it was given for (`confirmedDevices`, beside `confirm: true` in `POST /bridge`, `wing_bridge_configure`,
-  `PUT .../sync/config`, `wing_sync_configure` and `PATCH /api/plugins/wing/config`; the `403` gives the count as `devices`, `0` when nobody is connected, and
+  `PUT .../sync/config`, `wing_sync_configure` and `PATCH /api/plugins/wing/config`; the `403` gives the count as `devices`, `0` when nobody is connected
+  or, for a change of where devices go, when none of those connected changes console (sent back as it is,
+  it has the server ask about one that connects meanwhile), and
   its message, all a tool's caller sees, says which number to send): when more are connected to what is
   turned off or moved by the time it applies, it is asked again, show mode on or off (off, the `403` says
   `showMode: false`, and nothing else is asked: what else the change does by then, or a change sent without

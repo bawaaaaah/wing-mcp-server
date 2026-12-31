@@ -260,7 +260,11 @@ function spend(value: unknown): ClearedChange | undefined {
   return cleared;
 }
 
-/** `sources`, the running bridge read at most once: what one check says of a change is all of one moment. */
+/**
+ * `sources`, the running bridge asked for its view at most once: every gate of one check is given the same one. Not a
+ * copy: what the view answers (`connected`, `movedClients`) is read each time a gate asks it. A check awaits nothing, so
+ * nobody connects between two of them.
+ */
 function readOnce(sources: ConfigGateSources): ConfigGateSources {
   let read: BridgeRoutingGateOptions | undefined;
   return { bridgeRouting: () => (read ??= sources.bridgeRouting()) };
