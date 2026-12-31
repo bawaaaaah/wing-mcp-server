@@ -756,8 +756,10 @@ textarea:focus-visible {
   border-bottom: none;
 }
 
+/* A refusal may quote what was typed, however long: it wraps, and takes no less room for it in a row or a table. */
 .error {
   color: var(--error-text);
+  overflow-wrap: break-word;
 }
 
 .code-block {
@@ -5468,6 +5470,7 @@ label.json-schema-form__field--checkbox {
 }
 
 .sync-field-error {
+  overflow-wrap: anywhere;
   margin: 0.2rem 0 0.5rem;
   color: var(--error-text);
   font-size: 0.85rem;
@@ -5542,6 +5545,7 @@ html {
 
 .sync-add__error {
   flex-basis: 100%;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--error-text);
 }
@@ -6512,8 +6516,10 @@ html {
   align-items: flex-start;
 }
 
+/* Beside a checkbox too, where the row would else grow to its longest word. */
 .json-schema-form__error {
   font-size: 0.78rem;
+  overflow-wrap: anywhere;
 }
 
 .json-schema-form__save[aria-disabled="true"] {

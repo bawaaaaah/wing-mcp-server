@@ -580,6 +580,21 @@ window.start = (client) => createRoot(document.getElementById("root")).render(<Q
     expect(got.outside, "past the edge").to.be.at.most(1);
   });
 
+  // UI review: an invisible character is told as six visible ones, none of them a place to break the line at.
+  it("a refusal quoting a long value on a phone: wrapped within its card, a setting's, a checkbox's or a Sync field's", async () => {
+    const said = `"10.0.${String.raw`\u200B`.repeat(12)}0.5" has an invisible character in it (U+200B): clear the field.`;
+    const { JsonSchemaForm } = await loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js");
+    const form = await renderDashboard(JsonSchemaForm, {
+      schema: { properties: { bridgeBindAddress: { type: "string" }, strict: { type: "boolean" } } },
+      value: {},
+      onSubmit: () => undefined,
+      errors: { bridgeBindAddress: said, strict: said },
+    });
+    const p = await show(390, [form, `<p class="error">${said}</p>`, `<p class="param-field__error error">${said}</p>`, `<p class="sync-field-error">${said}</p>`, `<p class="card-hint sync-add__error">${said}</p>`].map((html) => `<section class="card">${html}</section>`).join(""));
+    const got = await p.evaluate<{ page: number; past: number[] }>(`(() => ({ page: document.documentElement.scrollWidth, past: [...document.querySelectorAll(".card")].map((c) => c.scrollWidth - c.clientWidth) }))()`);
+    expect(got).to.deep.equal({ page: 390, past: [0, 0, 0, 0, 0] });
+  });
+
   it("a card's title is an h2 as large as when it was an h3, a heading under it an h3 as large as an h4", async () => {
     const p = await show(820, `<section class="card"><h2>Bridge</h2><h3 class="subheading">Consoles</h3></section><h2>Bare</h2>`);
     const sizes = await p.evaluate<string[]>(`[...document.querySelectorAll("h2, h3")].map((e) => { const s = getComputedStyle(e); const rem = parseFloat(getComputedStyle(document.documentElement).fontSize); return [parseFloat(s.fontSize) / rem, parseFloat(s.marginTop) / parseFloat(s.fontSize), parseFloat(s.marginBottom) / parseFloat(s.fontSize)].map((n) => n.toFixed(2)).join(" "); })`);
