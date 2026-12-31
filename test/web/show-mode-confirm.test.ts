@@ -259,7 +259,7 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
   });
 
   it("sent to the other console, the port moved being one nobody is on: they reconnect as ever", () => {
-    const port = "the OSC bridge's port changed (2223 -> 3223): apps set to the old one will no longer reach it";
+    const port = "the OSC bridge's port changed (2223 -> 3223): apps set to the old one no longer reach it";
     expect(showModeQuestion(refusal({ devices: 1, moving: { A: 0, B: 1 }, reasons: ["default console A -> B", port] }), "first").notes).to.deep.equal(["1 connected app affected; it reconnects and then sees the other console."]);
   });
 
@@ -388,7 +388,7 @@ describe("show mode's reasons as the question lists them (every tab)", () => {
       const ran = config();
       const off = { ...ran, ...change, bridgeEnabled: false };
       off.bridgeLastActiveRouting = lastActiveRoutingFor(ran, off);
-      const lost = then.endsWith("cut off") ? "apps set to the old one will no longer reach it" : then;
+      const lost = then.endsWith("cut off") ? "apps set to the old one no longer reach it" : then;
       expect(asked(off, { bridgeEnabled: true })).to.deep.equal([`The ${what} changed (${values}) since it last ran: ${lost}`]);
     }
   });

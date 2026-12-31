@@ -934,7 +934,7 @@ const CASES: Case[] = [
     prepare: [tool("wing_bridge_configure", { osc: false, oscPort: 8974 })],
     send: tool("wing_bridge_configure", { osc: true }),
     columns: [
-      on(refused("M3b", "the OSC bridge's port changed (8973 -> 8974) since it last ran: apps set to the old one will no longer reach it")),
+      on(refused("M3b", "the OSC bridge's port changed (8973 -> 8974) since it last ran: apps set to the old one no longer reach it")),
       onConfirmed(saved(["bridgeOsc", true])),
     ],
   },
@@ -959,7 +959,7 @@ const CASES: Case[] = [
     given: { ...BRIDGE_ON, bridgeOscPort: 8973 },
     prepare: [generic((c) => ({ ...c, bridgeEnabled: false, bridgeOscPort: 8974 }))],
     send: generic((c) => ({ ...c, bridgeEnabled: true })),
-    columns: [on(refused("M4g", "the OSC bridge's port changed (8973 -> 8974) since it last ran: apps set to the old one will no longer reach it"))],
+    columns: [on(refused("M4g", "the OSC bridge's port changed (8973 -> 8974) since it last ran: apps set to the old one no longer reach it"))],
   },
   {
     id: "P6.K15-back", path: "P6 wing_bridge_configure", change: "the same with console A put back: nothing moved",
@@ -1405,7 +1405,7 @@ const CASES: Case[] = [
   {
     id: "P12.K16", path: "P12 PUT /config", change: "K16 the bridge's OSC port changed under its apps",
     given: { ...BRIDGE_ON, bridgeOscPort: 8973 }, send: generic((c) => ({ ...c, bridgeOscPort: 8974 })),
-    columns: [off(saved(["bridgeOscPort", 8974])), on(refused("M4g", "the OSC bridge's port changed (8973 -> 8974): apps set to the old one will no longer reach it"))],
+    columns: [off(saved(["bridgeOscPort", 8974])), on(refused("M4g", "the OSC bridge's port changed (8973 -> 8974): apps set to the old one no longer reach it"))],
   },
   {
     id: "P12.K7", path: "P12 PUT /config", change: "K7 default console A -> B",

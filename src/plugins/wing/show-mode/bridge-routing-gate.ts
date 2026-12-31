@@ -161,7 +161,7 @@ function listenersOfAnotherConsoleA(
 }
 
 /** What a port or an interface changing does where nobody is connected: the listener is turned back on, could not listen, or has no app on it now. */
-const NOBODY_ON_IT = "apps set to the old one will no longer reach it";
+const NOBODY_ON_IT = "apps set to the old one no longer reach it";
 
 /**
  * What each of the listeners' settings changing does, and how an empty one reads. `kinds`: the listeners
