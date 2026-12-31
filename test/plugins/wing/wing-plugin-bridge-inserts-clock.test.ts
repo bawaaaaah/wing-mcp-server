@@ -159,4 +159,21 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.pass(10_000);
     expect(rig.writable(3), "nor once it is").to.equal(false);
   });
+
+  it("an FX the console says is in another strip does not come back to the silent one it left, once gone from there too", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1, 2], slots: { 1: 6 } });
+    const { clock } = rig;
+    expect(await clock.until(() => rig.writable(6), 2000), "given").to.be.below(2000);
+    await clock.pass(3000);
+    // Bus 1 silent, FX6 moves to bus 2, its push lost too: a check finds it there; then on to a strip not listed.
+    rig.silent.add(1);
+    rig.hold(2, "FX6");
+    rig.bridge.consoleAnswered();
+    await clock.pass(2500);
+    expect(rig.writable(6), "found in bus 2").to.equal(true);
+    rig.push(2, "NONE");
+    expect(await clock.until(() => !rig.writable(6), 100)).to.be.below(100);
+    await clock.pass(3000);
+    expect(rig.writable(6), "after the reads").to.equal(false);
+  });
 });

@@ -151,6 +151,11 @@ class InsertNews {
     return this.slotOf.size === 0;
   }
 
+  /** Whether that insert was told of. */
+  has(key: string): boolean {
+    return this.slotOf.has(key);
+  }
+
   note(key: string, slot: number | null): void {
     this.slotOf.set(key, slot);
     if (slot !== null) {
@@ -577,6 +582,8 @@ export class BridgeConsoleSide implements Disposable {
     this.pushedMeanwhile = pushed;
     this.checkDue = false;
     let read = new Map(this.knownInserts);
+    // What this read's own answers told: the same FX in two of them is in neither, where one read before just moved.
+    const told = new InsertNews();
     let silent = 0;
     let queueFull = false;
     let left: readonly InsertStrip[] = [];
@@ -594,18 +601,22 @@ export class BridgeConsoleSide implements Disposable {
       const inserts = new Map(news.keptOf(this.inserts));
       // Given up before its end, this read leaves nothing of what it took away for the next one to start from.
       this.knownInserts = news.keptOf(this.knownInserts);
+      const kept = news.keptOf(read);
+      read = new Map([...read].filter(([key]) => kept.has(key) || told.has(key)));
+      for (const [key, slot] of answer.slots) {
+        told.note(key, slot);
+      }
       if (this.stands(strip, answer, why)) {
         // What it did not tell of keeps its value, read again after the others all the same.
-        const told = new Map(answer.slots);
+        const its = new Map(answer.slots);
         for (const key of insertKeys(strip)) {
-          const slot = told.has(key) ? told.get(key) : read.get(key);
+          const slot = its.has(key) ? its.get(key) : read.get(key);
           read.delete(key);
           if (slot !== undefined) {
             read.set(key, slot);
           }
         }
       } else {
-        read = new Map(news.keptOf(read));
         for (const key of insertKeys(strip)) {
           read.delete(key);
           inserts.delete(key);
