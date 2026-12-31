@@ -5,13 +5,28 @@ import express, { type RequestHandler } from "express";
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
+ * `dryrun` as a word of its own, once a key is split in words: at the start or end of one on both sides, so not the
+ * middle of `laundryRunner`. Its letters may be apart, and the words a client puts around it glued to it (isdryrun).
+ */
+const DRY_RUN = /(?:^| )(?:is|x|do)?d ?r ?y ?r ?u ?n(?:only|mode)?(?: |$)/;
+
+/**
  * Whether `key` is how a client spells a dry run, as the routes that take one name it or not: dryRun, dry_run, dry-run,
- * "dryRun ", dryRun[], dryRun[0], isDryRun, x-dry-run, dryRunOnly, the same in full-width letters or with accents (NFKD).
- * Not seen: letters of another alphabet that look the same (a Cyrillic "у"), which no client types by mistake; and of a JSON
+ * "dryRun ", isDryRun, x-dry-run, dryRunOnly, DRYRUN, in brackets or beside them (dryRun[], dryRun[0], [0]dryRun, [dryRun],
+ * a[dryRun]: the query string is not parsed further, and a body's key may be a form's), the same in full-width letters or
+ * with accents (NFKD). Not taken for one: a longer word holding those letters (laundryRunner, foundryRun).
+ * Not seen: letters of another alphabet that look the same (a Cyrillic "у"), which no client types by mistake; a key
+ * nested under another one of a JSON body ({"options": {"dryRun": true}}), only the body's own being read; and of a JSON
  * key given twice, the last one alone is there to read (JSON.parse): `{"dryRun": true, "dryRun": false}` is no dry run.
  */
 export function namesDryRun(key: string): boolean {
-  return key.normalize("NFKD").replace(/\[.*$/s, "").replace(/[^a-z]/gi, "").toLowerCase().includes("dryrun");
+  const words = key
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[^a-z]+/gi, " ")
+    .toLowerCase();
+  return DRY_RUN.test(words);
 }
 
 /**

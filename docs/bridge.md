@@ -700,7 +700,7 @@ Routes (`/api/plugins/wing`, the same operations as the `wing_bridge_*` tools):
 | `PUT /bridge/profiles`, `POST /bridge/profiles`, `DELETE /bridge/profiles/:id` | replace the list (or apply `mode`), add or update one, remove one (`404` for an id no profile has, with `mode: "remove"` too: nothing is removed then). `PUT` and `POST` with `dryRun: true` save nothing: the refusals of a save, or the status with `asks` (`/bridge/safes` too). `DELETE` takes `confirm` alone (`?confirm=1`, or in a JSON body): to look at a removal first, `PUT` it with `mode: "remove"`, `ids` and `dryRun: true` |
 
 `dryRun` is a boolean in the JSON body. Anywhere else it would be a change made instead of looked at, so it is
-refused with `400`, nothing saved: in the query string (`?dryRun=true`, `?dry_run=1`, `?dryRun[]=1`, on every
+refused with `400`, nothing saved: in the query string (`?dryRun=true`, `?dry_run=1`, `?dryRun[]=1`, `?a[dryRun]=1`, on every
 write route under `/api`), as another type, or misspelled (these routes, `PUT .../sync/config` and
 `POST .../sync/now` refuse a key they do not know; the OFF, `{ "enabled": false }` alone or with `confirm: true`,
 only one that reads as a dry run misspelled). The plugin's other write routes, the plugin config's and the

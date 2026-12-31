@@ -548,7 +548,7 @@ describe("WING REST routes", () => {
         return { status: res.status, error: ((await res.json()) as { error?: string }).error };
       };
       for (const [method, route, body] of routes) {
-        for (const query of ["?dryRun=true", "?dryRun=1", "?dryRun", "?dryrun=true", "?dry_run=1", "?dry-run", "?dryRun[]=1", "?dryRun[0]=1", "?dryRun%20=1"]) {
+        for (const query of ["?dryRun=true", "?dryRun=1", "?dryRun", "?dryrun=true", "?dry_run=1", "?dry-run", "?dryRun[]=1", "?dryRun[0]=1", "?dryRun%20=1", "?a[dryRun]=1", "?[dryRun]=1", "?[0]dryRun=1"]) {
           expect(await send(method, route + query, body), `${method} ${route}${query}`).to.deep.include({ status: 400 });
         }
         const misspelled = await send(method, route, { ...body, dryrun: true });
@@ -559,11 +559,13 @@ describe("WING REST routes", () => {
       // Never in an OFF's way: a setting this server does not know, from another version's page.
       expect((await put({ ...SYNC, enabled: false, later: 1, confirm: true })).body.config).to.deep.include({ enabled: false });
       expect((await put({ enabled: false, later: 1 })).status, "the plain OFF").to.equal(200);
-      for (const key of ["dry_run", "_dryRun", "isDryRun", "x-dry-run", "\uff44\uff52\uff59\uff32\uff55\uff4e"]) {
+      for (const key of ["dry_run", "_dryRun", "isDryRun", "x-dry-run", "opts[dryRun]", "[dryRun]", "[0]dryRun", "\uff44\uff52\uff59\uff32\uff55\uff4e"]) {
         expect((await put({ enabled: false, [key]: true })).status, key).to.equal(400);
         expect((await put({ ...SYNC, enabled: false, confirm: true, [key]: true })).status, key).to.equal(400);
       }
-      expect((await put({ enabled: false, drywall: 1 })).status, "not a dry run").to.equal(200);
+      for (const key of ["drywall", "laundryRunner"]) {
+        expect((await put({ enabled: false, [key]: 1 })).status, `${key}: not a dry run`).to.equal(200);
+      }
       // The whole settings without confirm are an edit: what it does not know is said, as of any other.
       expect(await send("PUT", "/sync/config", { ...SYNC, enabled: false, dirction: "both" })).to.deep.include({ status: 400 });
       expect((await fetch(`${base}/bridge?dryRun=true`)).status, "a read changes nothing").to.equal(200);
@@ -584,7 +586,7 @@ describe("WING REST routes", () => {
 
     it("a dryRun in the body of any other write route is refused (400), however it is spelled, nothing sent to the console", async () => {
       for (const [method, route] of writeRoutes().filter(([, , takesDryRun]) => !takesDryRun)) {
-        for (const key of ["dryRun", "dry_run", "Dry-Run", "x-dry-run", "\uff44\uff52\uff59\uff32\uff55\uff4e"]) {
+        for (const key of ["dryRun", "dry_run", "Dry-Run", "x-dry-run", "a[dryRun]", "\uff44\uff52\uff59\uff32\uff55\uff4e"]) {
           const res = await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: true }) });
           expect(res.status, `${method} ${route} ${key}`).to.equal(400);
           expect(((await res.json()) as { error: string }).error, `${method} ${route}`).to.match(/this route takes no dry run|DELETE takes confirm alone/);
