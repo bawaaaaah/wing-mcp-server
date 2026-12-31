@@ -549,8 +549,9 @@ export class BridgeConsoleSide implements Disposable {
    * being in it. A strip that cannot be read keeps no FX writable rather than guessing, and is asked
    * for again (backing off): the bridge is given its client before that one is connected. One silent
    * (isSilent) is that retry's alone: it would hold back the others, and every other request of the
-   * server, for as long as it takes to time out. Those just pushed come first, then those that answered before (the ones
-   * a read stopped before ahead), the others last: two silent among them would stop the read before the rest.
+   * server, for as long as it takes to time out. Those just pushed come first, then those known to hold an FX, the longest
+   * unread first (a right gone leaves with their answer), then the others that answered before (the ones a read
+   * stopped before ahead), the rest last: two silent among them would stop the read before what follows.
    */
   async resolveInserts(): Promise<void> {
     // First: left set once it has fired, it would have every push, check and retry after it wait for a read that never comes.
@@ -565,12 +566,15 @@ export class BridgeConsoleSide implements Disposable {
       if (this.justPushed.has(name)) {
         return 0;
       }
-      return this.isHeard(strip) ? (this.putOff.has(name) ? 1 : 2) : 3;
+      if (!this.isHeard(strip)) {
+        return 4;
+      }
+      return this.holdsFx(strip) ? 1 : this.putOff.has(name) ? 2 : 3;
     };
     // Something changed: read now, whatever rest the last answer called for.
     this.restUntil = 0;
     await this.readInsertsOf(
-      strips.sort((a, b) => rank(a) - rank(b)),
+      this.byAge(strips).sort((a, b) => rank(a) - rank(b)),
       "all",
     );
   }
@@ -621,6 +625,10 @@ export class BridgeConsoleSide implements Disposable {
     return insertKeys(strip).every((key) => this.knownInserts.has(key));
   }
 
+  private holdsFx(strip: InsertStrip): boolean {
+    return insertKeys(strip).some((key) => typeof this.knownInserts.get(key) === "number");
+  }
+
   /** The strips, those not known then those read the longest ago first. */
   private byAge(strips: readonly InsertStrip[]): InsertStrip[] {
     const readAt = new Map([...this.knownInserts.keys()].map((key, at) => [key, at]));
@@ -636,26 +644,25 @@ export class BridgeConsoleSide implements Disposable {
    * first. A lost push, or a subscription the console forgot, shows nowhere else: an FX moved unheard
    * would stay writable. The strips that hold an FX are all read, so that a right gone leaves at this
    * check; a few of the others known with them, those read the longest ago. One request at a time, and
-   * one check at a time: one due during a read follows it, after a pause as long. A strip not known is
+   * one check at a time: one due during a read follows it, after a pause as long unless
+   * that read stopped before its end; one due just before a read of them all is made by it. A strip not known is
    * not read here: it gives nothing that could be taken away, and would keep the queue until it times
    * out at every heartbeat (insertsRetry asks for it, later and later).
    */
   checkInserts(): void {
     this.clearCheckSoon();
-    // A read is due within moments anyway.
-    if (!this.current || !this.host.enabled() || this.insertsDue) {
+    if (!this.current || !this.host.enabled()) {
       return;
     }
-    if (this.pushedMeanwhile) {
+    if (this.pushedMeanwhile || this.insertsDue) {
       this.checkDue = true;
       return;
     }
     const strips = this.byAge(this.followedStrips());
-    const holdsFx = (strip: InsertStrip): boolean => insertKeys(strip).some((key) => typeof this.knownInserts.get(key) === "number");
-    const others = strips.filter((strip) => !holdsFx(strip) && this.isKnown(strip));
+    const others = strips.filter((strip) => !this.holdsFx(strip) && this.isKnown(strip));
     // While some were never asked for, the retry it interrupts reads those: what they hold is not known at all.
     const unread = strips.some((strip) => !this.isKnown(strip) && this.failuresOf(strip) === 0);
-    const checked = [...strips.filter(holdsFx), ...others.slice(0, unread ? 0 : OTHER_STRIPS_PER_CHECK)];
+    const checked = [...strips.filter((strip) => this.holdsFx(strip)), ...others.slice(0, unread ? 0 : OTHER_STRIPS_PER_CHECK)];
     if (checked.length > 0) {
       void this.readInsertsOf(checked, "check");
     }
@@ -672,6 +679,8 @@ export class BridgeConsoleSide implements Disposable {
     const startedAt = performance.now();
     const pushed = new InsertNews();
     this.pushedMeanwhile = pushed;
+    // Those that hold an FX come first in a read of them all: a check due before it is made by it, or pushes in a row would leave none.
+    const checks = why === "check" || (why === "all" && this.checkDue);
     this.checkDue = false;
     this.restLeftMs = why === "all" && this.knownInserts.size === 0 ? 0 : REST_PER_READ_MS;
     let read = new Map(this.knownInserts);
@@ -712,9 +721,9 @@ export class BridgeConsoleSide implements Disposable {
         this.unanswered.delete(stripKey(strip));
         this.everAnswered.add(stripKey(strip));
       } else if (answer.outcome === "silent") {
-        this.noteSilent(strip, known, why, startedAt);
+        this.noteSilent(strip, known, checks, startedAt);
       }
-      const stands = this.stands(strip, known, answer, why);
+      const stands = this.stands(strip, known, answer, checks);
       const back = why === "retry" && failed > 0 && answer.outcome === "complete";
       turned ||= back || (known && !stands);
       if (stands) {
@@ -766,8 +775,8 @@ export class BridgeConsoleSide implements Disposable {
     }
     this.scheduleRetry(queueFull ? why !== "retry" : turned || left.some((strip) => !this.unanswered.has(stripKey(strip))));
     if (this.checkDue) {
-      // Right away when a retry gave way to it; else after a pause, or a slow console would be read without end.
-      this.checkSoon = this.timers.timeout(() => this.checkInserts(), why === "retry" ? 0 : Math.min(performance.now() - startedAt, CHECK_PAUSE_MAX_MS));
+      // Right away when a retry gave way to it, or strips were left unread; else after a pause, or a slow console would be read without end.
+      this.checkSoon = this.timers.timeout(() => this.checkInserts(), why === "retry" || left.length > 0 ? 0 : Math.min(performance.now() - startedAt, CHECK_PAUSE_MAX_MS));
     }
   }
 
@@ -796,9 +805,9 @@ export class BridgeConsoleSide implements Disposable {
    * `strip` did not answer. What is known of it is held against checks alone, SILENT_CHECKS_APART_MS apart: the
    * other reads come in bursts, at the very moments replies are lost.
    */
-  private noteSilent(strip: InsertStrip, known: boolean, why: InsertRead, startedAt: number): void {
+  private noteSilent(strip: InsertStrip, known: boolean, checks: boolean, startedAt: number): void {
     const last = this.unanswered.get(stripKey(strip));
-    if (!known || (why === "check" && (!last || startedAt - last.at >= SILENT_CHECKS_APART_MS))) {
+    if (!known || (checks && (!last || startedAt - last.at >= SILENT_CHECKS_APART_MS))) {
       this.unanswered.set(stripKey(strip), { count: (last?.count ?? 0) + 1, at: startedAt });
     }
   }
@@ -808,8 +817,8 @@ export class BridgeConsoleSide implements Disposable {
    * reason to take a right away: silent, it stands until SILENT_CHECKS checks in a row had no answer. An FX
    * moved is seen by an answer, not by a silence.
    */
-  private stands(strip: InsertStrip, known: boolean, { outcome }: InsertAnswer, why: InsertRead): boolean {
-    return outcome === "complete" || (known && (outcome === "not sent" || why !== "check" || this.failuresOf(strip) < SILENT_CHECKS));
+  private stands(strip: InsertStrip, known: boolean, { outcome }: InsertAnswer, checks: boolean): boolean {
+    return outcome === "complete" || (known && (outcome === "not sent" || !checks || this.failuresOf(strip) < SILENT_CHECKS));
   }
 
   /** Unchanged, nothing is built again: that would hold the tablets' writes until the node map is walked again. */

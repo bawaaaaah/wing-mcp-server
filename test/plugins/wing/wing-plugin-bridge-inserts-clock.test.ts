@@ -268,6 +268,26 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect(await clock.until(() => !rig.writable(1), 10_000), "the next heartbeat's").to.be.below(4000);
   });
 
+  for (const everyMs of [1900, 2900, 4100, 4900]) {
+    it(`an insert pushed every ${everyMs} ms, two known strips gone silent on a slow console: an FX moved unheard still loses its right, a silent one's too`, async () => {
+      const strips = Array.from({ length: 18 }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "bus", strips, slots: { 2: 2, 18: 4 }, latencyMs: 300 });
+      const { clock } = rig;
+      expect(await clock.until(() => rig.writable(4), 120_000), "given").to.be.below(120_000);
+      await clock.pass(30_000);
+      let turn = 0;
+      const pushes = setInterval(() => rig.push(1, (turn += 1) % 2 === 0 ? "NONE" : "FX9"), everyMs);
+      await clock.pass(15_000);
+      rig.silent.add(2).add(3);
+      // Its push lost.
+      rig.hold(18, "NONE");
+      expect(await clock.until(() => !rig.writable(4), 60_000), "a heartbeat and a read").to.be.below(10_000);
+      expect(await clock.until(() => !rig.writable(2), 60_000), "two checks unanswered").to.be.below(25_000);
+      clearInterval(pushes);
+      await clock.pass(5000);
+    });
+  }
+
   it("the strips never heard are asked for after the others, those a scene moved read first", async () => {
     const channels = Array.from({ length: 20 }, (_, i) => i + 1);
     await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 20: 1 }, silent: channels.slice(0, 16) });
