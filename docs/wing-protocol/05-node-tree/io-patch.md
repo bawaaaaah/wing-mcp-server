@@ -32,6 +32,9 @@ not a bare token, and rejects control characters.
 `name` holds **16 UTF-8 bytes** (not characters: sixteen `é` are stored as eight) and `tags` 80. The console
 truncates a longer value silently and acks `OK`, so the server refuses it instead.
 
+What the console's screen shows of a name is shorter and depends on the letters, and a `|` before a word highlights
+it: see [`../10-displayed-names.md`](../10-displayed-names.md).
+
 ## Strip identity: own, source, effective
 
 Every channel/aux/bus/main/matrix has its own `name` / `col` / `icon`, and read-only shadows `$name` /

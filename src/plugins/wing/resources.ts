@@ -38,6 +38,7 @@ export const WING_DOC_MANIFEST: WingDocManifestEntry[] = [
   { id: "value-encoding", path: "docs/wing-protocol/07-value-encoding.md", title: "Value Encoding" },
   { id: "model-differences", path: "docs/wing-protocol/08-model-differences.md", title: "Model Differences" },
   { id: "error-codes", path: "docs/wing-protocol/09-error-codes.md", title: "Error Codes" },
+  { id: "displayed-names", path: "docs/wing-protocol/10-displayed-names.md", title: "Names as the Surface Displays Them" },
 ];
 
 /**

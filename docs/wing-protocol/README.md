@@ -31,6 +31,7 @@ If you're new to this protocol, start with these two:
 | [`07-value-encoding.md`](./07-value-encoding.md) | How values are encoded on the wire: dB and `-oo`, booleans, enums, `$`-shadow addresses, hash addressing. |
 | [`08-model-differences.md`](./08-model-differences.md) | Hardware differences between WING Standard, WING Rack, and WING Compact. |
 | [`09-error-codes.md`](./09-error-codes.md) | Bulk-set ACK status codes and the protocol's known limitations. |
+| [`10-displayed-names.md`](./10-displayed-names.md) | Stored name length versus what the screen shows: about 11-12 characters, proportional font, `\|word` highlight. |
 
 `05-node-tree/` additionally contains per-namespace parameter tables (`channel.md`, `bus.md`, `main.md`,
 `matrix.md`, `dca.md`, `mutegroup.md`, and a few more) that are **generated** from
@@ -64,6 +65,7 @@ directory:
 | `value-encoding` | `07-value-encoding.md` |
 | `model-differences` | `08-model-differences.md` |
 | `error-codes` | `09-error-codes.md` |
+| `displayed-names` | `10-displayed-names.md` |
 
 This table is meant to stay in lockstep with the manifest used by `src/plugins/wing/resources.ts`. Note that
 `scripts/generate-wing-docs.ts` also produces a few additional per-namespace files under `05-node-tree/`
