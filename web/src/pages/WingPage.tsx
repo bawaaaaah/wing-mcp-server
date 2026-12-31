@@ -83,7 +83,7 @@ import {
   type ConfigSaveStatus,
 } from "./config-edits.js";
 import type { ChangeAsks } from "../../../shared/change-asks.js";
-import { disconnectingChangeOf, disconnectQuestion, disconnectText, mayDisconnect, plural, SAID_OF_DISCONNECTING, SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
+import { disconnectingChangeOf, disconnectQuestion, disconnectText, LIST_HELP, LIST_OPTIONS, mayDisconnect, plural, SAID_OF_DISCONNECTING, SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
 import { showModeQuestion, showModeReasonsShown } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
@@ -132,7 +132,8 @@ export const CONFIG_HINTS: JsonSchemaFieldHints = {
   // The Bridge tab's words for the same settings.
   bridgeSafesMode: {
     label: "The strips marked on the Bridge tab are",
-    options: { blacklist: "protected (everything else writable)", whitelist: "the only ones writable (everything else read-only)" },
+    options: LIST_OPTIONS,
+    optionHelp: LIST_HELP,
     shownWith: "bridgeEnabled",
   },
   bridgeSafesScope: {

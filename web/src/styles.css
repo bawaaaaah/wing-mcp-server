@@ -6545,3 +6545,51 @@ html {
     margin-block: calc((1.25rem - 44px) / 2);
   }
 }
+
+/* What the scope gives, then the checkbox: two things, not one paragraph. */
+.profile-editor .card-hint + .json-schema-form__field.json-schema-form__field--checkbox {
+  margin-top: 8px;
+}
+
+.blocks-table__label {
+  display: none;
+}
+
+/* A phone: each blocked write as three lines (when and which app, the path, what protects it), nothing to scroll to. */
+@media (max-width: 480px) {
+  .blocks-table,
+  .blocks-table tbody {
+    display: block;
+  }
+
+  .blocks-table thead {
+    display: none;
+  }
+
+  .blocks-table tr {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.15rem 0.6rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .blocks-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .blocks-table td {
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .blocks-table td:nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+
+  .blocks-table__label {
+    display: inline;
+    color: var(--text-muted);
+  }
+}

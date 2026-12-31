@@ -180,8 +180,13 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
   });
 
   // UI review: "Mix: its own bus (not its sends out), le…" cut at 360 and 390 px, for the choice that says what a tablet may do.
+  // And "the only ones writable (everythi…" for what the list is; the last column of the blocked writes off the screen, the others' rows tall.
   it("Bridge and Config on a phone: what the only strips writable give is read whole in its select, what it means under it", async () => {
-    const status = { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, safesMode: "whitelist" };
+    const BLOCKS = [
+      { at: "2026-01-01T20:15:42.000Z", client: "WING Co-Pilot (192.168.100.120)", console: "B", path: "/ch/12/peq/1g", reason: "global safes: channel 12" },
+      { at: "2026-01-01T20:15:43.000Z", client: "192.168.100.121:50412", path: "/$ctl/lib/$actionidx/a/very/long/path/to/break/somewhere", reason: "profile “Drummer’s tablet”: only the strips it lists" },
+    ];
+    const status = { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, safesMode: "whitelist", recentBlocks: BLOCKS };
     const script = await bundle({
       contents: `
         import { createRoot } from "react-dom/client";
@@ -194,12 +199,12 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
         window.fetch = () => new Promise(() => undefined);
         const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
         client.setQueryData(["wing-bridge"], ${JSON.stringify(status)});
-        const schema = { properties: { bridgeSafesScope: { type: "string", enum: ["mix", "full"] } } };
-        const hints = { bridgeSafesScope: { ...CONFIG_HINTS.bridgeSafesScope, shownWith: undefined } };
+        const schema = { properties: { bridgeSafesMode: { type: "string", enum: ["blacklist", "whitelist"] }, bridgeSafesScope: { type: "string", enum: ["mix", "full"] } } };
+        const hints = { bridgeSafesMode: { ...CONFIG_HINTS.bridgeSafesMode, shownWith: undefined }, bridgeSafesScope: { ...CONFIG_HINTS.bridgeSafesScope, shownWith: undefined } };
         createRoot(document.getElementById("root")).render(
           <QueryClientProvider client={client}><MemoryRouter><ConfirmProvider>
             <WingBridgeTab />
-            <div className="card"><JsonSchemaForm schema={schema} value={{ bridgeSafesScope: "mix" }} hints={hints} onSubmit={() => undefined} /></div>
+            <div className="card"><JsonSchemaForm schema={schema} value={{ bridgeSafesMode: "whitelist", bridgeSafesScope: "mix" }} hints={hints} onSubmit={() => undefined} /></div>
           </ConfirmProvider></MemoryRouter></QueryClientProvider>,
         );`,
     });
@@ -212,18 +217,32 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
       await p.waitForFunction(`document.querySelector(".profile-editor") !== null`);
       await p.evaluate(`{ const rights = [...document.querySelectorAll(".profile-editor select")].find((s) => s.options[0].value === "allow"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(rights, "allow"); rights.dispatchEvent(new Event("change", { bubbles: true })); }`);
       await p.waitForFunction(`[...document.querySelectorAll("select")].filter((s) => s.querySelector("option[value=mix]")).length === 3`);
-      const cut = await p.evaluate<{ text: string; spare: number; help: number }[]>(`[...document.querySelectorAll("select")].filter((s) => s.querySelector("option[value=mix]")).flatMap((select) => {
+      const cut = await p.evaluate<{ list: boolean; text: string; spare: number; help: number }[]>(`[...document.querySelectorAll("select")].filter((s) => s.querySelector("option[value=mix], option[value=whitelist]")).flatMap((select) => {
         const style = getComputedStyle(select), context = document.createElement("canvas").getContext("2d");
         context.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
         // What is left of the box for the text: the arrow takes some 20 px of it.
         const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 20;
-        return [...select.options].filter((o) => !o.disabled).map((o) => ({ text: o.text, spare: room - context.measureText(o.text).width, help: document.getElementById(select.getAttribute("aria-describedby")).textContent.length }));
+        return [...select.options].filter((o) => !o.disabled).map((o) => ({ list: select.value === "whitelist", text: o.text, spare: room - context.measureText(o.text).width, help: document.getElementById(select.getAttribute("aria-describedby")).textContent.length }));
       })`);
-      expect(cut.map(({ text }) => text), `${width}px`).to.deep.equal([1, 2, 3].flatMap(() => ["Mix (levels, own bus)", "Everything"]));
-      for (const { text, spare, help } of cut) {
+      expect(cut.filter(({ list }) => list).map(({ text }) => text), `${width}px`).to.deep.equal([1, 2].flatMap(() => ["protected", "the only ones writable"]));
+      expect(cut.filter(({ list }) => !list).map(({ text }) => text), `${width}px`).to.deep.equal([1, 2, 3].flatMap(() => ["Mix (levels, own bus)", "Everything"]));
+      for (const { list, text, spare, help } of cut) {
         expect(spare, `${width}px: "${text}"`).to.be.at.least(0);
-        expect(help, "what it means").to.be.greaterThan(100);
+        expect(help, "what it means").to.be.greaterThan(list ? 20 : 100);
       }
+      const gap = `(() => { const help = document.getElementById("profile-scope-help"); return help.nextElementSibling.getBoundingClientRect().top - help.getBoundingClientRect().bottom; })()`;
+      expect(await p.evaluate<number>(gap), "between the scope's help and the checkbox").to.be.at.least(8);
+      const blocks = await p.evaluate<{ scrolls: number; off: number; rows: number[]; said: string }>(`(() => {
+        const table = document.querySelector(".blocks-table"), box = table.parentElement;
+        return {
+          scrolls: box.scrollWidth - box.clientWidth,
+          off: [...table.querySelectorAll("td")].filter((td) => td.getBoundingClientRect().right > innerWidth || td.scrollWidth > td.clientWidth).length,
+          rows: [...table.querySelectorAll("tbody tr")].map((tr) => tr.getBoundingClientRect().height),
+          said: table.querySelector("tbody tr td:last-child").innerText,
+        };
+      })()`);
+      expect({ ...blocks, rows: blocks.rows.length }, `${width}px`).to.deep.equal({ scrolls: 0, off: 0, rows: 2, said: "Protected by global safes: channel 12" });
+      expect(Math.max(...blocks.rows), "a row's height").to.be.at.most(125);
       expect(await p.evaluate<number>("document.documentElement.scrollWidth - innerWidth"), `${width}px: scrolled sideways`).to.be.at.most(0);
       await p.close();
     }

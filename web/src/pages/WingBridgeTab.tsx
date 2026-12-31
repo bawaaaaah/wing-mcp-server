@@ -36,6 +36,8 @@ import {
   routingProblemText,
   shortRouteError,
   SAID_OF_DISCONNECTING,
+  LIST_HELP,
+  LIST_OPTIONS,
   SCOPE_HELP,
   SCOPE_OPTIONS,
   tableLabel,
@@ -1128,11 +1130,12 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
           <span>The strips marked here are</span>
           <select
             value={status.safesMode}
+            aria-describedby="bridge-list-help"
             aria-disabled={configure.isPending}
             onChange={(e) => void (configure.isPending || sendSetting(confirm, configure, { safesMode: e.target.value as BridgeStatus["safesMode"] }))}
           >
-            <option value="blacklist">protected (everything else writable)</option>
-            <option value="whitelist">the only ones writable (everything else read-only)</option>
+            <option value="blacklist">{LIST_OPTIONS.blacklist}</option>
+            <option value="whitelist">{LIST_OPTIONS.whitelist}</option>
           </select>
         </label>
         {whitelist && (
@@ -1150,6 +1153,9 @@ function SafeStripsCard({ status }: { status: BridgeStatus }) {
           </label>
         )}
       </div>
+      <p className="card-hint" id="bridge-list-help">
+        {LIST_HELP[status.safesMode]}
+      </p>
       {whitelist && (
         <p className="card-hint" id="bridge-scope-help">
           {SCOPE_HELP[status.safesScope]}
@@ -1749,7 +1755,7 @@ function RecentBlocksCard({ status }: { status: BridgeStatus }) {
         <p className="card-hint">Nothing blocked yet.</p>
       ) : (
         <div className="table-scroll">
-          <table className="plugin-table">
+          <table className="plugin-table blocks-table">
             <thead>
               <tr>
                 <th>Time</th>
@@ -1769,7 +1775,10 @@ function RecentBlocksCard({ status }: { status: BridgeStatus }) {
                   <td>
                     <code>{block.path}</code>
                   </td>
-                  <td>{block.reason}</td>
+                  <td>
+                    <span className="blocks-table__label">Protected by </span>
+                    {block.reason}
+                  </td>
                 </tr>
               ))}
             </tbody>

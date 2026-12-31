@@ -43,13 +43,15 @@ describe("Config tab hints", () => {
       loadDashboard<{ JsonSchemaForm: unknown }>("components/JsonSchemaForm.js"),
     ]);
     const bridge = new WingBridge(new WingStateCache()).getStatus();
-    const SAYS = { mix: /A channel, aux or DCA: fader, mute and pan only\./, full: /Which FX is inserted, and the FX.s model, stay the engineer.s\./ };
+    const SAYS = { mix: /A channel, aux or DCA: fader, mute and pan only\./, full: /All of the strip: EQ, dynamics/ };
     for (const scope of ["mix", "full"] as const) {
       const config = WingConfigSchema.parse({ host: "10.0.0.1", bridgeEnabled: true, bridgeSafesScope: scope });
       const form = await renderDashboard(JsonSchemaForm, { schema: wingConfigJsonSchema(), value: config, hints: CONFIG_HINTS, onSubmit: () => undefined }, []);
       const tab = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...bridge, enabled: true, safesMode: "whitelist", safesScope: scope }]]);
       for (const html of [form, tab]) {
         expect(html, scope).to.match(SAYS[scope]).and.not.match(SAYS[scope === "mix" ? "full" : "mix"]);
+        // Review: said of "Everything" alone, where it reads as something the other one gives.
+        expect(html, scope).to.match(/Which FX is inserted, and the FX.s model, stay the engineer.s\./);
       }
     }
   });

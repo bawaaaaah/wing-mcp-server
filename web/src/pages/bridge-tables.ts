@@ -35,12 +35,19 @@ interface RoutingStatus {
   profiles: readonly { id?: string; name?: string; console: Table }[];
 }
 
+/** What the strips marked on the Bridge tab are, as short as SCOPE_OPTIONS; LIST_HELP says the rest under it. */
+export const LIST_OPTIONS = { blacklist: "protected", whitelist: "the only ones writable" } as const;
+export const LIST_HELP: Readonly<Record<keyof typeof LIST_OPTIONS, string>> = {
+  blacklist: "Everything else is writable.",
+  whitelist: "Everything else is read-only.",
+};
+
 /** What an "only these strips" list gives on the strips it names, short enough for a phone's select; SCOPE_HELP says the rest under it. */
 export const SCOPE_OPTIONS = { mix: "Mix (levels, own bus)", full: "Everything" } as const;
 export const SCOPE_HELP: Readonly<Record<keyof typeof SCOPE_OPTIONS, string>> = {
   mix:
     "A bus, main or matrix: its own processing and the settings of its inserted FX, and levels/pan of the sends into it, not its sends out. " +
-    "A channel, aux or DCA: fader, mute and pan only.",
+    "A channel, aux or DCA: fader, mute and pan only. Which FX is inserted, and the FX’s model, stay the engineer’s.",
   full: "All of the strip: EQ, dynamics, sends, inserts on or off and the settings of the FX inserted in it. Which FX is inserted, and the FX’s model, stay the engineer’s.",
 };
 
