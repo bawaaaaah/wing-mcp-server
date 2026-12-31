@@ -120,6 +120,14 @@ class Rig implements AsyncDisposable {
     return this.clock.during(this.plugin.setConfig({ ...this.config, ...change }));
   }
 
+  /** The console's heartbeats answered are the test's alone from now on: what makes one. */
+  ownHeartbeats(): () => void {
+    const { bridge } = this;
+    const answered = bridge.consoleAnswered.bind(bridge);
+    bridge.consoleAnswered = () => undefined;
+    return () => answered();
+  }
+
   /** What the strip's pre-insert holds, no push of it sent. */
   hold(strip: number, value: string): void {
     this.mock.defineLeaf(`/${this.options.kind}/${strip}/preins/ins`, "s", value);
@@ -276,6 +284,28 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.pass(1500);
     expect(rig.writable(1), "one moment of trouble").to.equal(true);
     expect(await clock.until(() => !rig.writable(1), 10_000), "the next heartbeat's").to.be.below(4000);
+  });
+
+  it("a heartbeat answered while pushed inserts are read is one check: a silent strip's FX is not lost for it alone", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1, 2, 3, 4, 5], slots: { 1: 1 }, latencyMs: 100 });
+    const { clock } = rig;
+    expect(await clock.until(() => rig.writable(1), 60_000), "given").to.be.below(60_000);
+    const heartbeat = rig.ownHeartbeats();
+    await clock.pass(20_000);
+    rig.push(5, "FX5");
+    await clock.pass(500);
+    // During the read of that push: the check is made by the read of the next one.
+    heartbeat();
+    rig.push(5, "NONE");
+    await clock.pass(500);
+    rig.silent.add(1);
+    await clock.pass(5000);
+    const asked = rig.asked(1);
+    await clock.pass(20_000);
+    expect(rig.asked(1), "none after it").to.equal(asked);
+    expect(rig.writable(1), "one heartbeat").to.equal(true);
+    heartbeat();
+    expect(await clock.until(() => !rig.writable(1), 5000), "the second").to.be.below(5000);
   });
 
   for (const everyMs of [1900, 2900, 4100, 4900]) {

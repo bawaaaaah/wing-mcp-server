@@ -689,6 +689,10 @@ export class BridgeConsoleSide implements Disposable {
     // Those that hold an FX come first in a read of them all: a check due before it is made by it, or pushes in a row would leave none.
     const checks = why === "check" || (why === "all" && this.checkDue);
     this.checkDue = false;
+    if (checks) {
+      // The one to come after a pause is this one.
+      this.clearCheckSoon();
+    }
     this.restLeftMs = why === "all" && this.knownInserts.size === 0 ? 0 : REST_PER_READ_MS;
     let read = new Map(this.knownInserts);
     // What this read's own answers told: the same FX in two of them is in neither, where one read before just moved.
