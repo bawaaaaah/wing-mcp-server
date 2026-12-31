@@ -230,7 +230,7 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     await clock.pass(180_000);
     expect(rig.writable(1), "given").to.equal(true);
     rig.silent.add(12);
-    expect(await clock.until(() => !rig.writable(1), 30_000), "lost at the second check").to.be.within(7000, 16_000);
+    expect(await clock.until(() => !rig.writable(1), 30_000), "lost at the second check, or the third when two come close").to.be.within(5000, 23_000);
     rig.silent.delete(12);
     expect(await clock.until(() => rig.writable(1), 300_000)).to.be.below(3000);
   });

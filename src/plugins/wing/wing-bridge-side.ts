@@ -25,10 +25,10 @@ const SAME_TWICE_READS = 3;
 /** The checks in a row a strip leaves unanswered before what it was read as holding no longer stands. */
 const SILENT_CHECKS = 2;
 /**
- * How long after an unanswered check another one counts: about a heartbeat (7 s), some of its jitter off. Two
- * closer than that, one of them late behind a long read, are the same moment of trouble.
+ * How long after an unanswered check another one counts: a heartbeat (7 s), less what the first may have waited for
+ * a silent strip being asked again. Two closer than that are the same moment of trouble.
  */
-const SILENT_CHECKS_APART_MS = 6000;
+const SILENT_CHECKS_APART_MS = 5000;
 /**
  * A console slower than this to answer is given a rest as long as its answer took, before the next insert
  * is asked for: the requests of others, one at a time with these, find the queue free. At most REST_MAX_MS, and
