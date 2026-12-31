@@ -956,6 +956,23 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     });
   }
 
+  for (const [latencyMs, holding, listed, everyMs] of [
+    [400, 6, 17, 3000],
+    [400, 8, 24, 3000],
+    [300, 15, 30, 3000],
+    // Many known strips, left by each of the reads those pushes call for.
+    [400, 2, 38, 13_000],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer, ${holding + 1} FX of ${listed} strips, an insert pushed every ${everyMs} ms: a strip that answers again gives its FX all the same`, async () => {
+      await using rig = await lostThenBack(latencyMs, holding, listed);
+      const pushes = setInterval(() => rig.push(holding + 1, "NONE", "postins"), everyMs);
+      // Each read makes a check, some ten seconds: one for the retry to find, one that gives way before its turn, then its own.
+      expect(await rig.clock.until(() => rig.writable(16), 600_000)).to.be.below(45_000);
+      clearInterval(pushes);
+      await rig.clock.pass(5000);
+    });
+  }
+
   for (const silentStrips of [0, 4]) {
     it(`a console 90 ms to answer, asked for eight things a second by others, its checks of fifteen FX lasting past the next heartbeat, ${silentStrips} strips silent: an FX moved in unheard is found all the same`, async () => {
       const channels = Array.from({ length: 24 }, (_, i) => i + 1);

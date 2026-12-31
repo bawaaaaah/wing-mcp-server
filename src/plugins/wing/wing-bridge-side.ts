@@ -149,7 +149,7 @@ interface InsertAnswer {
 
 /**
  * How a strip is asked for. `urgent`: by a check, an FX being given there. `hurried`: it is such a strip, or comes
- * before one, so it waits CHECK_WAITS_MS at most for the queue.
+ * before one or the next check, so it waits CHECK_WAITS_MS at most for the queue.
  */
 interface AskedFor {
   urgent: boolean;
@@ -704,6 +704,7 @@ export class BridgeConsoleSide implements Disposable {
    * The strips a read before had no answer for: the fewest reads unanswered first, then the longest ago. Those
    * that answered before take every other turn, the first one included: one of them lost a few replies, and would
    * otherwise wait for a round of all that never answer. Not every turn, or two gone silent would keep the others out.
+   * Nor one still known, which a read stopped before: it gives what it gave, and those come many at a time.
    */
   private retryInserts(): void {
     const strips = this.stripsToRetry();
@@ -727,12 +728,11 @@ export class BridgeConsoleSide implements Disposable {
   /** In the order said of retryInserts. */
   private inRetryOrder(toRetry: readonly InsertStrip[]): InsertStrip[] {
     const strips = this.byAge(toRetry).sort((a, b) => this.failuresOf(a) - this.failuresOf(b));
-    const answeredBefore = (strip: InsertStrip): boolean => this.everAnswered.has(stripKey(strip));
-    const known = strips.filter(answeredBefore);
-    const others = strips.filter((strip) => !answeredBefore(strip));
+    const lost = strips.filter((strip) => this.everAnswered.has(stripKey(strip)) && !this.isKnown(strip));
+    const others = strips.filter((strip) => !lost.includes(strip));
     const inTurn: InsertStrip[] = [];
-    for (let i = 0; i < Math.max(known.length, others.length); i += 1) {
-      inTurn.push(...known.slice(i, i + 1), ...others.slice(i, i + 1));
+    for (let i = 0; i < Math.max(lost.length, others.length); i += 1) {
+      inTurn.push(...lost.slice(i, i + 1), ...others.slice(i, i + 1));
     }
     return inTurn;
   }
@@ -849,13 +849,15 @@ export class BridgeConsoleSide implements Disposable {
       }
       // A right gone leaves with a check, whatever the server has piled up, and whatever else is due.
       const urgent = checks && this.givesFx(strip);
-      if (!urgent && (queueFull || reading.giveWay.signal.aborted)) {
+      // Those that give an FX are read by then. Left again, one a read gave way before never would be, while pushes go on.
+      const itsTurn = checks && this.retryNext.has(stripKey(strip)) && this.putOff.has(stripKey(strip));
+      if (!urgent && !itsTurn && (queueFull || reading.giveWay.signal.aborted)) {
         left.push(strip);
         continue;
       }
       this.justPushed.delete(stripKey(strip));
       this.retryNext.delete(stripKey(strip));
-      const hurried = checks && strips.slice(i).some((its) => this.givesFx(its));
+      const hurried = itsTurn || (checks && strips.slice(i).some((its) => this.givesFx(its)));
       const answer = await this.readInserts(strip, reading, { urgent, hurried });
       if (this.reading !== reading) {
         return;
