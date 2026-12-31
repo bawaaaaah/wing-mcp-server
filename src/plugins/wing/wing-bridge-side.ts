@@ -40,6 +40,8 @@ const REST_MAX_MS = 1000;
 const REST_PER_READ_MS = 2000;
 /** At most how long a check waits after the read it was due during (as long as that read took). */
 const CHECK_PAUSE_MAX_MS = 5000;
+/** At most how long an insert's request waits in the server's own queue once a check of a strip that holds an FX is due. */
+const CHECK_WAITS_FOR_QUEUE_MS = 1000;
 
 /**
  * A console that sent nothing to the server's OSC client for this long is reported unreachable: two
@@ -61,8 +63,8 @@ export interface ConsolePush {
 
 /** What a side uses of the OSC client it reads its console through (WingOscClient is one). */
 export interface BridgeSideClient {
-  /** `onSent`: called as the request is sent, once those before it are done. */
-  get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult>;
+  /** `onSent`: called as the request is sent, once those before it are done; `ahead`: sent before those waiting. */
+  get(path: string, opts?: { onSent?: () => void; ahead?: boolean }): Promise<WingGetResult | WingBranchResult>;
   subscribe(): WingSubscriptionHandle;
   getLastActivityAt(): number | null;
   on(event: "push", listener: (msg: ConsolePush) => void): unknown;
@@ -299,6 +301,8 @@ export class BridgeConsoleSide implements Disposable {
   private pushedMeanwhile: InsertNews | null = null;
   /** A check was due while a read was under way: it follows that read. */
   private checkDue = false;
+  /** Has the insert last asked for taken as never sent, if it still is not. */
+  private stopWaiting = (): void => undefined;
   /** That check, after a pause. */
   private checkSoon: NodeJS.Timeout | null = null;
   /** The reads in a row each strip (stripKey) left unanswered, and when the last of them began: none for one that answered its last. */
@@ -706,6 +710,7 @@ export class BridgeConsoleSide implements Disposable {
     }
     if (this.pushedMeanwhile || this.insertsDue) {
       this.checkDue = true;
+      this.limitWait();
       return;
     }
     const strips = this.byAge(this.followedStrips());
@@ -715,6 +720,13 @@ export class BridgeConsoleSide implements Disposable {
     const checked = [...strips.filter((strip) => this.holdsFx(strip)), ...others.slice(0, unread ? 0 : OTHER_STRIPS_PER_CHECK)];
     if (checked.length > 0) {
       void this.readInsertsOf(checked, "check");
+    }
+  }
+
+  /** A check due goes ahead of the server's queue: it does not wait for a request of the read under way that does not. */
+  private limitWait(): void {
+    if (this.checkDue && this.followedStrips().some((strip) => this.holdsFx(strip))) {
+      this.timers.timeout(this.stopWaiting, CHECK_WAITS_FOR_QUEUE_MS);
     }
   }
 
@@ -746,16 +758,22 @@ export class BridgeConsoleSide implements Disposable {
     let queueFull = false;
     // A strip was just held silent, or one that was answered again: worth asking for the others now, not at the backoff's end.
     let turned = false;
-    let left: readonly InsertStrip[] = [];
+    const left: InsertStrip[] = [];
     for (const [i, strip] of strips.entries()) {
       if (why === "retry" && (this.checkDue || !pushed.empty)) {
         // A check comes first, a right gone leaving with it, and so do the inserts that just changed.
-        left = strips.slice(i);
+        left.push(...strips.slice(i));
         break;
+      }
+      // A right gone leaves with a check, whatever the server has piled up: its requests, one at a time, go ahead of all that.
+      const ahead = checks && this.holdsFx(strip);
+      if (queueFull && !ahead) {
+        left.push(strip);
+        continue;
       }
       this.justPushed.delete(stripKey(strip));
       this.retryNext.delete(stripKey(strip));
-      const answer = await this.readInserts(strip, generation);
+      const answer = await this.readInserts(strip, generation, ahead);
       if (generation !== this.insertGeneration) {
         return;
       }
@@ -798,16 +816,16 @@ export class BridgeConsoleSide implements Disposable {
       }
       this.setInserts(inserts);
       if (answer.outcome === "not sent") {
-        // The rest would fare no better: what was known of them stands until the retry.
+        // The rest would fare no better, but those sent ahead: what was known of them stands until the retry.
         queueFull = true;
-        left = strips.slice(i);
-        break;
+        left.push(strip);
+        continue;
       }
       this.putOff.delete(stripKey(strip));
       silent += answer.outcome === "silent" ? 1 : 0;
       // One is enough when an insert changed meanwhile: it is read next. Not for a check, or pushes in a row would leave none.
       if (silent >= (checks || pushed.empty ? SILENT_PER_READ : 1) && this.current) {
-        left = why === "check" ? [] : strips.slice(i + 1);
+        left.push(...(why === "check" ? [] : strips.slice(i + 1)));
         break;
       }
       if (back || givenAt.has(i + 1)) {
@@ -815,7 +833,8 @@ export class BridgeConsoleSide implements Disposable {
       }
     }
     this.pushedMeanwhile = null;
-    if (why === "all" && checks && left.some((strip) => this.isKnown(strip))) {
+    // The queue full, those that hold an FX were read ahead of it all the same: it is made.
+    if (why === "all" && checks && !queueFull && left.some((strip) => this.isKnown(strip))) {
       this.checkDue = true;
     }
     for (const strip of left) {
@@ -938,8 +957,11 @@ export class BridgeConsoleSide implements Disposable {
     this.insertsDue = null;
   }
 
-  /** The FX slot in each insert of a strip (null: none), up to the first that cannot be read, or until the read is given up. */
-  private async readInserts({ kind, index }: InsertStrip, generation: number): Promise<InsertAnswer> {
+  /**
+   * The FX slot in each insert of a strip (null: none), up to the first that cannot be read, or until the read is
+   * given up. `ahead`: sent before the requests waiting.
+   */
+  private async readInserts({ kind, index }: InsertStrip, generation: number, ahead: boolean): Promise<InsertAnswer> {
     const slots: [string, number | null][] = [];
     for (const node of insertNodes({ kind, index })) {
       await this.rest();
@@ -948,7 +970,7 @@ export class BridgeConsoleSide implements Disposable {
       }
       // From when it was sent: what it waited behind others in the queue is not the console's slowness, nor is one never sent.
       let sentAt: number | null = null;
-      const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`, () => (sentAt = performance.now()));
+      const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`, { ahead, onSent: () => (sentAt = performance.now()) });
       if (generation === this.insertGeneration && sentAt !== null) {
         this.restAfter(performance.now() - sentAt);
       }
@@ -975,16 +997,35 @@ export class BridgeConsoleSide implements Disposable {
   }
 
   /** A leaf as the console has it (without one, as the state cache does); undefined when it does not answer. */
-  private async readLeaf(path: string, onSent: () => void): Promise<number | string | undefined | typeof NOT_SENT> {
+  private async readLeaf(path: string, { onSent, ahead }: { onSent: () => void; ahead: boolean }): Promise<number | string | undefined | typeof NOT_SENT> {
     if (!this.current) {
       return this.options.cache?.get(path)?.value;
     }
-    try {
-      const result = await this.current.get(path, { onSent });
-      return result.kind === "leaf" ? result.value : undefined;
-    } catch (err) {
-      return neverSent(err) ? NOT_SENT : undefined;
+    let sent = false;
+    const answer = this.current
+      .get(path, {
+        ahead,
+        onSent: () => {
+          sent = true;
+          onSent();
+        },
+      })
+      .then(
+        (result) => (result.kind === "leaf" ? result.value : undefined),
+        (err: unknown) => (neverSent(err) ? NOT_SENT : undefined),
+      );
+    if (ahead) {
+      return answer;
     }
+    const stopped = new Promise<typeof NOT_SENT>((resolve) => {
+      this.stopWaiting = () => {
+        if (!sent) {
+          resolve(NOT_SENT);
+        }
+      };
+    });
+    this.limitWait();
+    return Promise.race([answer, stopped]);
   }
 
   /**

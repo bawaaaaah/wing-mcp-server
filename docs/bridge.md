@@ -87,9 +87,13 @@ writable until it ends, takes no rest: as long as the console takes to answer fo
 the server's other requests. A
 check due while the inserts are being read waits for that read to end, and as long again (5 s at most) when it read
 them all; the reads a change calls for take the strips just pushed first, then those that hold an FX, and stand for a check
-due before them, still due when they stop with known strips left; while the
-server's own request queue is full, it is put off and tried again from one second later, later and later (30 s at
-most), what is known standing meanwhile: the heartbeats themselves go ahead of the queue, so a busy server is not
+due before them, still due when they stop with known strips left. While the
+server's own request queue is full, the check of the strips that hold an FX goes ahead of it all the same, one request
+at a time, each letting one of the others' through: an FX moved unheard still leaves at the next heartbeat (a second
+more at most, for a request that was waiting). The other strips wait: read again from one second later, later and later
+(30 s at most; in practice every four seconds or so, each answered heartbeat whose check finds the queue still full
+starting again from one second), what is known of them standing meanwhile, and an FX just inserted may give nothing
+before the queue empties. The heartbeats go ahead of the queue too, so a busy server is not
 taken for a silent console. A strip that does not
 answer keeps its right at the first check, and loses it at the second in a row that counts (two less than 5 s
 apart count as one), so at the second or the third heartbeat; a check stops after two such strips, and those left are the first read at the next

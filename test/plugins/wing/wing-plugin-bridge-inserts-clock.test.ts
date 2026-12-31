@@ -580,6 +580,46 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect([rig.writable(1), rig.writable(2)]).to.deep.equal([true, false]);
   });
 
+  for (const [strips, holding, latencyMs, pushEveryMs] of [
+    [2, 2, 400, 0],
+    [40, 2, 400, 300],
+    [40, 16, 400, 0],
+    [40, 2, 90, 0],
+    [40, 2, 90, 300],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer, the queue full, ${holding} of ${strips} strips holding an FX${pushEveryMs > 0 ? `, another one pushed every ${pushEveryMs} ms` : ""}: an FX moved unheard leaves at the next check, the others still served`, async () => {
+      const channels = Array.from({ length: strips }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, holding).map((strip) => [strip, strip])), latencyMs });
+      const { clock } = rig;
+      expect(await clock.until(() => rig.writable(1) && rig.writable(2), 200_000), "given").to.be.below(200_000);
+      // The names read as the server starts.
+      await clock.pass(60_000);
+      let served = 0;
+      const others = setInterval(
+        () =>
+          void rig.client.get("/ch/1/fdr").then(
+            () => (served += 1),
+            () => undefined,
+          ),
+        20,
+      );
+      const pushes = pushEveryMs > 0 ? setInterval(() => rig.push(20, "NONE"), pushEveryMs) : undefined;
+      await clock.pass(60_000);
+      expect(rig.client.getQueueDepth(), "full").to.be.at.least(99);
+      expect(rig.writable(2), "nothing moved").to.equal(true);
+      served = 0;
+      await clock.pass(60_000);
+      // One of theirs between two of a check's.
+      expect(served, "the others").to.be.at.least(((holding > 2 ? 0.4 : 0.65) * 60_000) / latencyMs);
+      rig.hold(2, "NONE");
+      // The heartbeat, a second for the request under way, then two requests a strip, as many of the others' and a rest.
+      expect(await clock.until(() => !rig.writable(2), 100_000), "moved").to.be.below(7000 + 1000 + 4 * holding * latencyMs + 3000);
+      clearInterval(others);
+      clearInterval(pushes);
+      await clock.pass(30_000);
+    });
+  }
+
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
     const { clock } = rig;
