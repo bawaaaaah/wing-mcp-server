@@ -102,6 +102,19 @@ describe("Config refusals", () => {
       expect(refusedFields(thrown(() => validateConfigChange(stored(), native("tablets.lan"), { port: 3100, host: "desk.lan" })))).to.deep.equal(["bridgeNativePort"]);
     });
 
+    it("a space inside it is refused, new only; an address, a machine's name and none are not", () => {
+      const as = (bridgeBindAddress: string): WingConfig => WingConfigSchema.parse({ ...stored(), bridgeBindAddress });
+      for (const typed of ["127.0.0. 1", "10.0.0.5 10.0.0.6", "10.0.0.5\t/24"]) {
+        const err = thrown(() => validateConfigChange(stored(), as(typed), null));
+        expect(refusedFields(err), typed).to.deep.equal(["bridgeBindAddress"]);
+        expect((err as Error).message).to.match(/has a space inside it/);
+        expect(() => validateConfigChange(as(typed), { ...as(typed), showMode: true }, null), "stored").to.not.throw();
+      }
+      for (const typed of ["", " 10.0.0.5 ", "0.0.0.0", "localhost", "tablets.lan"]) {
+        expect(() => validateConfigChange(stored(), as(typed), null), typed).to.not.throw();
+      }
+    });
+
     it("an IPv6 address is refused with the OSC bridge on (IPv4 sockets), new only", () => {
       const v6 = { ...stored(), bridgeBindAddress: "fd00::5" };
       const err = thrown(() => validateConfigChange(stored(), v6, null));

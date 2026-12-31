@@ -746,6 +746,10 @@ export function configChangeProblems(previous: WingConfig | null, next: WingConf
   if (bindFamily && (!previous || bridgeBindFamilyProblem(previous) !== bindFamily)) {
     problems.push({ field: "bridgeBindAddress", message: bindFamily });
   }
+  // A space inside it: neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save.
+  if (/\s/.test(next.bridgeBindAddress) && next.bridgeBindAddress !== previous?.bridgeBindAddress) {
+    problems.push({ field: "bridgeBindAddress", message: `"${next.bridgeBindAddress}" has a space inside it: enter this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.` });
+  }
   const routing = routingProblem(previous, next);
   if (routing) {
     problems.push(routing);

@@ -660,6 +660,7 @@ describe("WingPlugin.patchConfig: only the settings named, over the config in fo
       expect(all.fields).to.deep.equal(["host", "bridgeName", "boxMap.A.0.device", "boxPresets.Bad", "boxPresets", "boxPresets", "oscPort", "bridgeBindAddress"]);
       expect(all.message).to.match(/host has no default.*bridgeName: a string.*may not start or end with whitespace.*at most 60 characters.*oscPort must be/s);
       expect(writes()).to.equal(0);
+      expect((await refused([{ path: ["bridgeBindAddress"], value: "127.0.0. 1" }])).fields).to.deep.equal(["bridgeBindAddress"]);
       // Too many presets, with the rest.
       const many = Array.from({ length: 64 }, (_, i) => ({ path: ["boxPresets", `P${i}`], value: PRESET }));
       expect((await refused([...many, { path: ["oscPort"], value: 70000 }])).fields).to.deep.equal(["boxPresets", "oscPort"]);
