@@ -231,8 +231,8 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
       : "Show mode is on. This change needs your confirmation.";
   const moved = refusal.moving ? refusal.moving.A + refusal.moving.B : apps;
   const movedSaid = moved !== undefined && (moved > 0 || apps !== undefined) ? movedText(moved, reasons) : null;
-  // A reason that counts the devices disconnected says it already, and so does how many change console when those are all.
-  const cutOffSaid = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) || (movedSaid !== null && moved === refusal.devices);
+  // A reason that counts them all as disconnected says it already, and so does how many change console when those are all.
+  const cutOffSaid = reasons.some((reason) => Number(/: (\d+) connected apps? will be disconnected$/.exec(reason)?.[1]) === refusal.devices) || (movedSaid !== null && moved === refusal.devices);
   const counts = [cutOffSaid ? null : devicesCutOffText(refusal.devices, reasons), movedSaid].filter((text) => text !== null);
   const title = refusal.showMode === false ? "Confirm again?" : `Show mode asks for a ${refusal.afterConfirm ? "new " : ""}confirmation`;
   return { title, intro, reasons, notes: note === undefined ? counts : [note] };
@@ -260,15 +260,22 @@ function movedText(apps: number, reasons: readonly string[]): string {
 
 /**
  * What becomes of the `apps` connected ones sent to the other console (`who`), beside the `reasons` as the question lists
- * them: they reconnect, but not by themselves where the port or the interface they are set to moves too.
+ * them: they reconnect, but not by themselves where the port or the interface they are set to moves too, nor before they
+ * are served again where the bridge, or its part that serves them, is turned off with it.
  */
 export function sentToOther(who: string, apps: number, reasons: readonly string[]): string {
-  const moves = (what: RegExp): boolean => reasons.some((reason) => what.test(reason));
-  const moved = [...(moves(/^The (?:OSC|native) bridge's port will change\b/) ? ["port"] : []), ...(moves(/^The bridge's interface will change\b/) ? ["address"] : [])];
-  if (moved.length === 0) {
+  const says = (what: RegExp): boolean => reasons.some((reason) => what.test(reason));
+  const moved = [...(says(/^The (?:OSC|native) bridge's port will change\b/) ? ["port"] : []), ...(says(/^The bridge's interface will change\b/) ? ["address"] : [])];
+  const bridgeOff = says(/^The bridge will be turned off\b/);
+  const off = [...(bridgeOff || says(/^Native apps will no longer be served\b/) ? ["native"] : []), ...(bridgeOff || says(/^The OSC bridge will be turned off\b/) ? ["OSC"] : [])];
+  const only = [
+    ...(moved.length > 0 ? [`those on a moved ${moved.join(" or ")} reconnect only once pointed at the new one`] : []),
+    ...(off.length > 0 ? [`${off.join(" and ")} apps reconnect only once they are served again`] : []),
+  ].join(", and ");
+  if (only === "") {
     return `${who} ${apps === 1 ? "reconnects and then sees" : "reconnect and then see"} the other console.`;
   }
-  return `${who} ${apps === 1 ? "goes" : "go"} to the other console. Those on a moved ${moved.join(" or ")} reconnect only once pointed at the new one; they then see the other console.`;
+  return `${who} ${apps === 1 ? "goes" : "go"} to the other console. ${only.charAt(0).toUpperCase()}${only.slice(1)}; they then see the other console.`;
 }
 
 /** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */

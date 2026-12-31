@@ -258,6 +258,27 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     expect(notes(2, port, at).join()).to.include("Those on a moved port or address reconnect only");
   });
 
+  // Review: "they reconnect and then see the other console" of native apps no longer served.
+  it("sent to the other console with what serves them turned off: back only once served again, a port or an address moved too or not", () => {
+    const native = "native apps will no longer be served: 2 connected tablets will be disconnected";
+    const oscApps = "the OSC bridge will be turned off: 1 connected OSC app will be disconnected";
+    const port = "the OSC bridge's port changed (2223 -> 3223): its apps are cut off";
+    const notes = (n: number, ...reasons: string[]) => showModeQuestion(refusal({ devices: n, moving: { A: 0, B: n }, reasons: ["default console A -> B", ...reasons] }), "first").notes.at(-1);
+    expect(notes(2, native)).to.equal("2 connected apps affected; they go to the other console. Native apps reconnect only once they are served again; they then see the other console.");
+    expect(notes(1, oscApps)).to.equal("1 connected app affected; it goes to the other console. OSC apps reconnect only once they are served again; they then see the other console.");
+    expect(notes(3, native, oscApps)).to.include("Native and OSC apps reconnect only once they are served again;");
+    expect(notes(3, "the bridge will be turned off: 3 connected tablets will be disconnected")).to.include("Native and OSC apps reconnect only once they are served again;");
+    expect(notes(3, native, port)).to.include("Those on a moved port reconnect only once pointed at the new one, and native apps reconnect only once they are served again; they then see");
+  });
+
+  // Review: console A's address and native apps turned off in one Save: "2 connected apps", six being cut off.
+  it("a reason that counts some of those cut off does not stand for the count of them all", () => {
+    const native = "native apps will no longer be served: 2 connected tablets will be disconnected";
+    const host = "console A moved (10.0.0.1 -> 10.0.0.5) while devices are routed to it";
+    expect(showModeQuestion(refusal({ devices: 6, reasons: [host, native] }), "first").notes).to.deep.equal(["6 connected apps will be cut off."]);
+    expect(showModeQuestion(refusal({ devices: 2, reasons: [host, native] }), "first").notes).to.deep.equal([]);
+  });
+
   it("who is cut off, unless a reason says it already; a first question in its page's words", () => {
     expect(showModeQuestion(refusal({ devices: 2, afterConfirm: false }), "first")).to.deep.include({ title: "Show mode asks for a confirmation", intro: "first", notes: ["2 connected apps will be cut off."] });
     const off = "native apps will no longer be served: 2 connected tablets will be disconnected";

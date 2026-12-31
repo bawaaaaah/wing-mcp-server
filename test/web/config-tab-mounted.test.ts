@@ -541,6 +541,14 @@ describe("Config tab, mounted: a Save refused (422)", function () {
         .and.not.include("They reconnect");
     });
 
+    it("the default console and native apps no longer served in one Save: those do not reconnect by themselves", async () => {
+      const { p, submit, dialog, uncheck } = await rig({ devices: 3, moving: { A: 0, B: 3 }, reasons: ["default console A -> B", "native apps will no longer be served: 3 connected tablets will be disconnected"] });
+      await p.type(p.container.querySelectorAll("select").find((e) => e.id.endsWith("-bridgeDefaultConsole")) as FakeElement, "B");
+      await uncheck("bridgeNative");
+      await submit();
+      expect(dialog()).to.include("They go to the other console. Native apps reconnect only once they are served again; they then see the other console.").and.not.include("They reconnect");
+    });
+
     it("the count said once: not in the intro, nor by the reason that has them all; a part of them is", async () => {
       const off = (n: number) => `the OSC bridge will be turned off: ${n} connected OSC apps will be disconnected`;
       for (const [devices, said, count] of [[2, "The OSC bridge will be turned off", 1], [3, "The OSC bridge will be turned off: 2 connected apps will be disconnected", 2]] as const) {
