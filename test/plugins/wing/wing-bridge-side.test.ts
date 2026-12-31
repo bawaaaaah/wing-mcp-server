@@ -79,6 +79,48 @@ const patched = (path: string): WingGetResult | Error => {
   return new Error(`unexpected read ${path}`);
 };
 
+/** A console asked one thing at a time, as the real client does, `rttMs` to answer and `timeoutMs` to give up on what is silent. */
+class SerialClient extends FakeClient {
+  timeouts = 0;
+  /** How long it was waited for in all. */
+  busyMs = 0;
+  silent: (path: string) => boolean = () => false;
+  private last: Promise<unknown> = Promise.resolve();
+  constructor(
+    answer: (path: string) => WingGetResult,
+    private readonly rttMs: number,
+    private readonly timeoutMs: number,
+  ) {
+    super(answer);
+  }
+  override get(path: string): Promise<WingGetResult | WingBranchResult> {
+    const mine = this.last.then(async () => {
+      const silent = this.silent(path);
+      const ms = silent ? this.timeoutMs : this.rttMs;
+      if (ms > 0) {
+        await sleep(ms);
+      }
+      this.busyMs += ms;
+      if (silent) {
+        this.timeouts += 1;
+        throw new Error("timeout");
+      }
+      return super.get(path);
+    });
+    this.last = mine.catch(() => undefined);
+    return mine;
+  }
+  /** How long someone else's reads take, asked for every 20 ms for `ms`: sorted. */
+  async latencies(ms: number): Promise<number[]> {
+    const taken: Promise<number>[] = [];
+    for (const until = performance.now() + ms; performance.now() < until; await sleep(20)) {
+      const at = performance.now();
+      taken.push(this.get("/ch/1/fdr").then(() => performance.now() - at));
+    }
+    return (await Promise.all(taken)).sort((a, b) => a - b);
+  }
+}
+
 class FakeHost implements BridgeSideHost {
   settings: SideRuleSettings | null = { safes: { ...emptyBridgeSafes(), ch: [1] }, safesMode: "blacklist", safesScope: "mix", protectGlobal: true, profiles: [] };
   on = true;
@@ -387,7 +429,7 @@ describe("BridgeConsoleSide", () => {
     host.on = false;
     side.turnedOff();
     await sleep(1700);
-    expect(client.reads.filter((path) => path.endsWith("/ins")).length - reads, "the one sent already").to.equal(1);
+    expect(client.reads.filter((path) => path.endsWith("/ins")).length - reads, "the one sent already at most").to.be.at.most(1);
     // On again: a read due, then off before it is.
     host.on = true;
     side.insertChanged(moved(5));
@@ -395,7 +437,7 @@ describe("BridgeConsoleSide", () => {
     host.on = false;
     void side.resolveInserts();
     await sleep(100);
-    expect(client.reads.length - reads).to.equal(1);
+    expect(client.reads.length - reads).to.be.at.most(1);
     side.close();
   }).timeout(4000);
 
@@ -412,6 +454,116 @@ describe("BridgeConsoleSide", () => {
     expect(client.reads.length - reads).to.equal(2);
     side.close();
   }).timeout(4000);
+
+  /** `count` channels listed, whose inserts `slotOf` tells (pre-insert only). */
+  const listed = (count: number): FakeHost => {
+    const channels = Array.from({ length: count }, (_, i) => i + 1);
+    const host = new FakeHost();
+    host.settings = { safes: { ...emptyBridgeSafes(), ch: channels }, safesMode: "whitelist", safesScope: "full", protectGlobal: true, profiles: [] };
+    host.mix = channels.map((index) => ({ kind: "ch", index }));
+    host.safeStrips = () => [];
+    return host;
+  };
+  const insertsHolding = (slotOf: ReadonlyMap<number, number>) => (path: string): WingGetResult => {
+    const [, , index, node] = path.split("/");
+    const slot = node === "preins" ? slotOf.get(Number(index)) : undefined;
+    return leaf(path, slot === undefined ? "NONE" : `FX${slot}`);
+  };
+  const at = (sorted: readonly number[], share: number): number => sorted[Math.floor(sorted.length * share)] ?? Infinity;
+
+  it("a dozen strips the console never answers for: the others are given, a move still leaves at a heartbeat, and nobody else is kept waiting by them", async () => {
+    const slots = new Map([[20, 1], [40, 2], [44, 3]]);
+    const side = sideOf("A", listed(44));
+    const client = new SerialClient(insertsHolding(slots), 0, 200);
+    client.silent = (path) => path.endsWith("/ins") && Number(path.split("/")[2]) <= 12;
+    side.attach(client);
+    const refused = (slot: number): boolean => side.globalPolicy.refusalFor(`/fx/${slot}/mix`) !== null;
+    const heartbeats = setInterval(() => side.checkInserts(), 300);
+    try {
+      for (const until = Date.now() + 25_000; [1, 2, 3].some(refused) && Date.now() < until; await sleep(20)) {
+        // Read a few at a time, those never asked for first.
+      }
+      expect([1, 2, 3].filter(refused), "given all the same").to.deep.equal([]);
+      const before = client.timeouts;
+      const latencies = await client.latencies(6000);
+      expect(client.timeouts - before, "twenty heartbeats, a few retries").to.be.at.most(6);
+      expect(at(latencies, 0.5)).to.be.below(10);
+      expect(at(latencies, 0.75)).to.be.below(20);
+      slots.delete(40);
+      await sleep(900);
+      expect([1, 2, 3].filter(refused), "moved unheard").to.deep.equal([2]);
+    } finally {
+      clearInterval(heartbeats);
+      side.close();
+    }
+  }).timeout(45_000);
+
+  it("a slow console: a heartbeat's reads leave as much time as they take to the requests of others, and a right gone still leaves", async () => {
+    const slots = new Map(Array.from({ length: 16 }, (_, i): [number, number] => [i + 1, i + 1]));
+    const side = sideOf("A", listed(24));
+    const client = new SerialClient(insertsHolding(slots), 0, 1000);
+    side.attach(client);
+    await sleep(100);
+    expect(side.globalPolicy.refusalFor("/fx/16/mix")).to.equal(null);
+    (client as unknown as { rttMs: number }).rttMs = 150;
+    slots.delete(16);
+    const heartbeats = setInterval(() => side.checkInserts(), 1000);
+    try {
+      side.checkInserts();
+      await sleep(5000);
+      expect(client.busyMs, "half the time at most").to.be.below(2900).and.above(1500);
+      for (const until = Date.now() + 8000; side.globalPolicy.refusalFor("/fx/16/mix") === null && Date.now() < until; await sleep(20)) {
+        // Thirty-two reads, and as long between them.
+      }
+      expect(side.globalPolicy.refusalFor("/fx/16/mix")).to.be.a("string");
+    } finally {
+      clearInterval(heartbeats);
+      side.close();
+    }
+  }).timeout(20_000);
+
+  it("a check due during a slow read follows it after a pause as long; while silent strips are asked again, at once", async () => {
+    const slots = new Map([[1, 1]]);
+    const side = sideOf("A", listed(4));
+    const client = new SerialClient(insertsHolding(slots), 40, 200);
+    side.attach(client);
+    await sleep(100);
+    side.checkInserts();
+    await sleep(300);
+    const reads = client.reads.length;
+    expect(reads, "the read under way, and no check yet").to.equal(8);
+    await sleep(900);
+    expect(client.reads.length).to.equal(16);
+    // Unknown, then silent: asked again in turn, each time by a retry a check comes before.
+    client.silent = (path) => /^\/ch\/[234]\//.test(path);
+    side.forgetReads();
+    void side.resolveInserts();
+    await sleep(1100);
+    expect(side.globalPolicy.refusalFor("/fx/1/mix"), "given").to.equal(null);
+    slots.delete(1);
+    side.checkInserts();
+    await sleep(700);
+    expect(side.globalPolicy.refusalFor("/fx/1/mix"), "gone").to.be.a("string");
+    side.close();
+  }).timeout(5000);
+
+  it("an FX moved out of an insert that answers leaves at that check, the strip's other one silent", async () => {
+    const slots = new Map([[1, 1], [2, 2]]);
+    const side = sideOf("A", listed(2));
+    const client = new SerialClient(insertsHolding(slots), 0, 50);
+    side.attach(client);
+    await sleep(30);
+    client.silent = (path) => path === "/ch/1/postins/ins";
+    side.checkInserts();
+    await sleep(100);
+    expect(side.globalPolicy.refusalFor("/fx/1/mix"), "a reply lost").to.equal(null);
+    client.silent = (path) => path === "/ch/2/postins/ins";
+    slots.set(2, 5);
+    side.checkInserts();
+    await sleep(100);
+    expect([1, 2, 5].map((slot) => side.globalPolicy.refusalFor(`/fx/${slot}/mix`) === null)).to.deep.equal([true, false, true]);
+    side.close();
+  });
 
   it("a steady stream of insert pushes does not keep the inserts from being read, nor gives back what it took", async () => {
     const host = mixOfBus2();

@@ -271,7 +271,7 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused, read again", 1500);
   });
 
-  it("one answer lost at a check takes nothing away; none at all does", async () => {
+  it("one check unanswered takes nothing away; two in a row do", async () => {
     await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
     await settled();
     const { client } = plugin as unknown as { client: { get(path: string): Promise<unknown> } };
@@ -283,10 +283,15 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     internals().onHeartbeat(true);
     await settled();
     expect(bridge.policyFor({ address: "127.0.0.1" })).to.equal(policy);
-    losses = 2;
+    // Answered since: it counts from none again.
     internals().onHeartbeat(true);
     await settled();
-    expect(refusal("/fx/7/dcy")).to.be.a("string");
+    for (const stands of [true, false]) {
+      losses = 1;
+      internals().onHeartbeat(true);
+      await settled();
+      expect(refusal("/fx/7/dcy") === null).to.equal(stands);
+    }
     await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable once it answers", 1500);
   });
 
