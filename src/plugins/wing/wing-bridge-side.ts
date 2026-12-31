@@ -167,12 +167,12 @@ class ReadRetry {
     private readonly of: { readonly enabled: () => boolean; readonly read: () => void },
   ) {}
 
-  /** A read is due. */
+  /** A read is due. @internal For the tests alone. */
   get pending(): boolean {
     return this.timer !== null;
   }
 
-  /** How long the next one will wait. */
+  /** How long the next one will wait. @internal For the tests alone. */
   get delayMs(): number {
     return this.delay;
   }
