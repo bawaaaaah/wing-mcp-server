@@ -351,6 +351,8 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       answer: (_path, init) =>
         init.method !== "PATCH"
           ? undefined
+          : (init.body as { dryRun?: boolean }).dryRun === true
+            ? { config: { host: "console.local", discoveryPort: 2222 }, asks: { showMode: true, reasons: [], told: [] } }
           : (init.body as { confirm?: boolean }).confirm === true
             ? new Promise((resolve) => (answer = () => resolve({ config: { host: "console.local", discoveryPort: 2300 }, schema: withPort })))
             : { status: 403, body: { error: "Show mode is on", reasons: ["console A's discovery port changed (2222 -> 2300): tablets no longer find the bridge in their list unless the console answers there, but connected ones stay connected"] } },
@@ -378,7 +380,7 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     const sent = p.requests.filter((r) => r.method === "PATCH").map((r) => r.body as { confirm?: boolean });
-    expect(sent.map((b) => b.confirm === true)).to.deep.equal([false, true]);
+    expect(sent.map((b) => b.confirm === true)).to.deep.equal([false, false, true]);
     expect(p.container.textContent).to.include("Saved.");
   });
 
@@ -391,14 +393,14 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       confirmedDevices?: number;
       confirmedAsks?: unknown;
     }
-    const bridgeSchema = { type: "object", properties: { host: { type: "string" }, bridgeEnabled: { type: "boolean" }, bridgeNative: { type: "boolean" }, bridgeNativePort: { type: "integer" }, bridgeOscPort: { type: "integer" } } };
+    const bridgeSchema = { type: "object", properties: { host: { type: "string" }, warmCacheOnConnect: { type: "boolean" }, bridgeDefaultConsole: { type: "string", enum: ["A", "B"] }, bridgeEnabled: { type: "boolean" }, bridgeNative: { type: "boolean" }, bridgeNativePort: { type: "integer" }, bridgeOscPort: { type: "integer" } } };
     const TOLD = [{ ask: "cut off", devices: 1 }];
 
-    async function rig(asks: { showMode?: boolean; devices?: number; reasons?: string[] }, save?: (body: Patch) => unknown) {
+    async function rig(asks: { showMode?: boolean; devices?: number; reasons?: string[]; moving?: { A: number; B: number } }, save?: (body: Patch) => unknown) {
       const { useConfigEdits } = await loadDashboard<{ useConfigEdits: () => object }>("pages/WingPage.js");
       const React = (globalThis as unknown as { React: { createElement: (...a: unknown[]) => unknown } }).React;
       const Page = (): unknown => React.createElement(WingConfigTab, { held: useConfigEdits() });
-      let config: Record<string, unknown> = { host: "console.local", bridgeEnabled: true, bridgeNative: true, bridgeNativePort: 2222, bridgeOscPort: 2223 };
+      let config: Record<string, unknown> = { host: "console.local", warmCacheOnConnect: true, bridgeDefaultConsole: "A", bridgeEnabled: true, bridgeNative: true, bridgeNativePort: 2222, bridgeOscPort: 2223 };
       const p = await mountPage(Page, {}, {
         seed: [[["plugin-config", "wing"], { config, schema: bridgeSchema }]],
         answer: (path, init) => {
@@ -497,9 +499,45 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       await answer("Confirm and save");
       expect(dialog()).to.equal(null);
       expect(sent().map(({ dryRun, confirm }) => [dryRun, confirm])).to.deep.equal([[true, undefined], [undefined, undefined], [undefined, true]]);
+      await p.unmount();
+      drafts.configDraftStore.discard();
+      const other = await rig({ devices: 1 });
+      await other.uncheck("warmCacheOnConnect");
+      await other.submit();
+      expect(other.sent().map(({ dryRun }) => dryRun)).to.deep.equal([undefined]);
+    });
+
+    // Decided: what cuts connected apps off asks first, whichever setting does it, show mode on or off.
+    it("the console's address alone: asked of the server, then the operator; nothing saved on a no", async () => {
+      const { p, submit, dialog, answer, sent, config } = await rig({ devices: 2, reasons: ["console A moved (console.local -> console2.local) while devices are routed to it"] });
       await p.type(input(p, "host"), "console2.local");
       await submit();
-      expect(sent()).to.have.length(4);
+      expect(dialog()).to.include("Disconnect 2 connected apps?").and.include("Console A will move (console.local");
+      await answer("Cancel");
+      expect(config().host).to.equal("console.local");
+      expect(sent().map(({ dryRun }) => dryRun)).to.deep.equal([true]);
+      await submit();
+      await answer("Confirm and save");
+      expect({ ...sent().at(-1), edits: null }).to.deep.equal({ edits: null, confirm: true, confirmedDevices: 2, confirmedAsks: TOLD });
+      expect(config().host).to.equal("console2.local");
+    });
+
+    // Review: "2 connected native apps … pointed at port 3222", the OSC app the host cuts off counted among them.
+    it("the native port and the console's address in one Save: no word of native apps alone", async () => {
+      const { p, submit, dialog } = await rig({ devices: 2, reasons: ["console A moved (console.local -> console2.local) while devices are routed to it", "the native bridge's port changed (2222 -> 3222): its tablets are cut off"] });
+      await p.type(input(p, "bridgeNativePort"), "3222");
+      await p.type(input(p, "host"), "console2.local");
+      await submit();
+      expect(dialog()).to.include("Disconnect 2 connected apps?").and.include("native bridge's port").and.not.match(/connected native app|pointed at/);
+    });
+
+    it("the default console: how many are disconnected, and that they reconnect to the other one", async () => {
+      const { p, submit, dialog, answer, sent } = await rig({ devices: 2, moving: { A: 0, B: 2 }, reasons: ["default console A -> B", "connected now and moving: 10.0.0.20: A -> B, 10.0.0.21: A -> B"] });
+      await p.type(p.container.querySelectorAll("select").find((e) => e.id.endsWith("-bridgeDefaultConsole")) as FakeElement, "B");
+      await submit();
+      expect(dialog()).to.include("Disconnect 2 connected apps?").and.include("They reconnect and then see the other console.");
+      await answer("Confirm and save");
+      expect(sent().at(-1)?.confirmedDevices).to.equal(2);
     });
   });
 });

@@ -492,27 +492,33 @@ export function droppedApps(change: DisconnectingChange, clients: readonly { tra
 export const SAID_OF_DISCONNECTING = /^the bridge will be turned off: |^native apps will no longer be served: |^the (?:OSC|native) bridge's port changed /;
 
 /**
- * Whether the Config tab's `edits` may cut connected apps off as the Bridge tab's switches and ports do: the bridge or
- * one of its listeners turned off, or moved. The bridge turned on in the same save: none is on it yet.
+ * Whether the Config tab's `edits` may cut connected apps off, or send them to another console: a console's address, or
+ * anything of the bridge. Who, if anyone, is the server's to say (a dry run): it knows what each setting restarts.
  */
-export function mayDisconnect(edits: readonly { path: readonly string[]; value: unknown }[]): boolean {
-  const value = new Map(edits.map((edit) => [edit.path[0], edit.value]));
-  return (
-    value.get("bridgeEnabled") !== true &&
-    (["bridgeEnabled", "bridgeOsc", "bridgeNative"].some((key) => value.has(key) && value.get(key) !== true) || ["bridgeOscPort", "bridgeNativePort", "bridgeBindAddress"].some((key) => value.has(key)))
-  );
+export function mayDisconnect(edits: readonly { path: readonly string[] }[]): boolean {
+  return edits.some(({ path: [key = ""] }) => /^(?:host|oscPort|meterTcpPort|discoveryPort|bridge.*)$/.test(key));
 }
 
-/** What `edits` turn off or move, when it is one thing the Bridge tab has a question for; null: more than one, or another. */
+/** The settings whose change cuts connected apps off, or sends them to another console, whichever else changes. */
+const CUTS_OFF = /^(?:host|oscPort|meterTcpPort|bridge(?:Enabled|Osc|Native|OscPort|NativePort|BindAddress|DefaultConsole|Profiles))$/;
+
+/**
+ * What `edits` turn off or move, when the Bridge tab has a question for it; null: another change, or more than one that cuts
+ * apps off (the server's count is then of them all, which no single one's words fit), the whole bridge turned off aside:
+ * nothing else matters then.
+ */
 export function disconnectingChangeOf(edits: readonly { path: readonly string[]; value: unknown; expect?: unknown }[]): DisconnectingChange | null {
-  const own = edits.filter(({ path }) => /^bridge(?:Enabled|Osc|Native|OscPort|NativePort|BindAddress)$/.test(path[0] ?? ""));
+  if (edits.some(({ path, value }) => path[0] === "bridgeEnabled" && value === false)) {
+    return { kind: "off" };
+  }
+  const own = edits.filter(({ path }) => CUTS_OFF.test(path[0] ?? ""));
   const [edit] = own;
   if (own.length !== 1 || !edit) {
     return null;
   }
   const [key] = edit.path;
-  if (key === "bridgeEnabled" || key === "bridgeNative") {
-    return edit.value === false ? { kind: key === "bridgeEnabled" ? "off" : "nativeOff" } : null;
+  if (key === "bridgeNative") {
+    return edit.value === false ? { kind: "nativeOff" } : null;
   }
   if ((key === "bridgeOscPort" || key === "bridgeNativePort") && typeof edit.value === "number" && typeof edit.expect === "number") {
     return { kind: key === "bridgeOscPort" ? "oscPort" : "nativePort", from: edit.expect, to: edit.value };

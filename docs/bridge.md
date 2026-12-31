@@ -630,7 +630,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   no tablet on the link, the link not retrying and the console answering OSC, is shown as a past
   attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
   turning the bridge off, no longer serving native apps or applying a new OSC or native port asks first while an app it would drop is
-  connected (so does the Config tab, for these, the OSC bridge turned off or another interface to listen on: `PATCH /api/plugins/wing/config` takes `dryRun: true` too), show mode on or not (the server is asked first how many: that dry run; one that connects while the
+  connected (so does the Config tab, for these and for whatever else it edits that cuts apps off: the OSC bridge turned off, another interface to listen on, the console's address or ports, the default console, whose apps reconnect to the other one: `PATCH /api/plugins/wing/config` takes `dryRun: true` too), show mode on or not (the server is asked first how many: that dry run; one that connects while the
   question is open is asked about again, show mode on or not); with none connected, only the server asks, in show mode, for a port moved;
   a new port is checked first (`dryRun: true`: the save's refusals, then each listener the change
   moves to a new port or interface tried on a throwaway socket closed at once, so a port another

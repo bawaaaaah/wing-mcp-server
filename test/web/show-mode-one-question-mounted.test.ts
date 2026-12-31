@@ -551,6 +551,9 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
           return undefined;
         }
         const body = init.body as Body;
+        if (body.dryRun === true) {
+          return { config: { oscPort: 2223 }, asks: { showMode: true, reasons: [], devices: connected, told: [] } };
+        }
         bodies.push(body);
         return body.confirm === true && (body.confirmedDevices as number) >= connected
           ? { config: { oscPort: 9000 } }

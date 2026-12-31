@@ -82,7 +82,8 @@ import {
   type ConfigDraft,
   type ConfigSaveStatus,
 } from "./config-edits.js";
-import { disconnectingChangeOf, disconnectQuestion, disconnectText, mayDisconnect, SAID_OF_DISCONNECTING, SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
+import type { ChangeAsks } from "../../../shared/change-asks.js";
+import { disconnectingChangeOf, disconnectQuestion, disconnectText, mayDisconnect, plural, SAID_OF_DISCONNECTING, SCOPE_HELP, SCOPE_OPTIONS } from "./bridge-tables.js";
 import { showModeQuestion, showModeReasonsShown } from "./show-mode-confirm.js";
 
 type Tab = WingTabId;
@@ -321,13 +322,27 @@ export interface ConfigRefusal {
   editedSince: boolean;
 }
 
-/** The Bridge tab's question for the `devices` connected apps a Save of `edits` cuts off, with what else it does (`reasons`). */
-function configDisconnectQuestion(edits: Parameters<typeof disconnectingChangeOf>[0], devices: number, reasons: readonly string[]): { title: string; intro: string; reasons: readonly string[]; confirmLabel?: string } {
+/**
+ * The question for the `devices` connected apps a Save of `edits` cuts off, with what else it does (`reasons`): the Bridge tab's
+ * where it has one. `moving`: those of them that go to the other console, where they reconnect.
+ */
+function configDisconnectQuestion(
+  edits: Parameters<typeof disconnectingChangeOf>[0],
+  devices: number,
+  { reasons, moving }: Pick<ChangeAsks, "reasons" | "moving">,
+): { title: string; intro: string; reasons: readonly string[]; notes?: readonly string[]; confirmLabel?: string } {
   const change = disconnectingChangeOf(edits);
   const question = change && disconnectQuestion(change, devices);
   if (!change || !question) {
-    const apps = devices === 1 ? "1 connected app" : `${devices} connected apps`;
-    return { title: `Disconnect ${apps}?`, intro: `Saving these settings disconnects ${apps}:`, reasons: showModeReasonsShown(reasons) };
+    const apps = plural(devices, "connected app");
+    const moved = moving ? moving.A + moving.B : 0;
+    const who = moved < devices ? `${moved} of them` : moved === 1 ? "It" : "They";
+    return {
+      title: `Disconnect ${apps}?`,
+      intro: `Saving these settings disconnects ${apps}:`,
+      reasons: showModeReasonsShown(reasons),
+      notes: moved === 0 ? [] : [`${who} ${moved === 1 ? "reconnects and then sees" : "reconnect and then see"} the other console.`],
+    };
   }
   return { ...question, intro: disconnectText(change, devices), reasons: showModeReasonsShown(reasons.filter((reason) => !SAID_OF_DISCONNECTING.test(reason))) };
 }
@@ -395,7 +410,7 @@ export function useConfigEdits(): ConfigEditsHolder {
         first: mayDisconnect(edits)
           ? {
               probe: () => dryRunPluginConfig("wing", edits),
-              ask: async (asks) => (asks.showMode || !asks.devices ? null : askOperator(configDisconnectQuestion(edits, asks.devices, asks.reasons))),
+              ask: async (asks) => (asks.showMode || !asks.devices ? null : askOperator(configDisconnectQuestion(edits, asks.devices, asks))),
             }
           : undefined,
       }),

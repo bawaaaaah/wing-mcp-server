@@ -200,9 +200,19 @@ describe("bridge tables (two consoles)", () => {
       [[edit("bridgeBindAddress", "10.0.0.2", "")], true, null],
       [[edit("bridgeOscPort", null, 3223)], true, null],
       [[edit("bridgeOscPort", 3223, 2223), edit("bridgeNative", false, true)], true, null],
-      [[edit("bridgeEnabled", true, false), edit("bridgeOscPort", 3223, 2223)], false, null],
-      [[edit("bridgeNative", true, false)], false, null],
-      [[edit("bridgeName", "FOH"), edit("host", "10.0.0.2")], false, null],
+      [[edit("bridgeEnabled", true, false), edit("bridgeOscPort", 3223, 2223)], true, null],
+      [[edit("bridgeNative", true, false)], true, null],
+      // A console's address, the default console: the server says who, whatever else is saved.
+      [[edit("bridgeName", "FOH"), edit("host", "10.0.0.2")], true, null],
+      [[edit("oscPort", 2224, 2223)], true, null],
+      [[edit("meterTcpPort", 2224, 2222)], true, null],
+      [[edit("discoveryPort", 2224, 2222)], true, null],
+      [[edit("bridgeDefaultConsole", "B", "A")], true, null],
+      // Review: counted with the OSC apps the host cuts off, all said native, to be pointed at the new port.
+      [[edit("bridgeNativePort", 3222, 2222), edit("host", "10.0.0.2")], true, null],
+      [[edit("bridgeNative", false, true), edit("host", "10.0.0.2")], true, null],
+      [[edit("bridgeEnabled", false, true), edit("host", "10.0.0.2")], true, { kind: "off" }],
+      [[edit("showMode", true, false), edit("warmCacheOnConnect", false, true)], false, null],
     ] as const) {
       expect([mayDisconnect(edits), disconnectingChangeOf(edits)], JSON.stringify(edits)).to.deep.equal([may, change]);
     }
