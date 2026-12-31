@@ -8,7 +8,7 @@ import { EventEmitter } from "node:events";
 import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type InsertPush, type InsertStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole } from "../../../src/plugins/wing/wing-config.js";
 import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "../../../src/plugins/wing/wing-osc-client.js";
-import { WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
+import { WingQueueWaitTimeoutError, WingRequestDroppedError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -560,6 +560,33 @@ describe("BridgeConsoleSide", () => {
     side.checkInserts();
     await sleep(100);
     expect(client.reads.length - reads, "the four inserts, no rest before them").to.equal(4);
+    side.close();
+  });
+
+  it("an FX pushed out of its strip while a check's request for it waits in the queue: the strips after it are still read by that check", async () => {
+    const side = sideOf("A", listed(4));
+    let queued = false;
+    const client = new (class extends FakeClient {
+      override async get(path: string, opts: { onSent?: () => void; signal?: AbortSignal } = {}): Promise<WingGetResult | WingBranchResult> {
+        if (queued) {
+          // The first alone, until it is given up.
+          queued = false;
+          await new Promise((resolve) => opts.signal?.addEventListener("abort", resolve));
+          throw new WingRequestDroppedError();
+        }
+        return super.get(path, opts);
+      }
+    })(insertsHolding(new Map([[1, 1]])));
+    side.attach(client);
+    await sleep(20);
+    const reads = client.reads.length;
+    queued = true;
+    side.checkInserts();
+    await sleep(500);
+    side.insertChanged(moved(1));
+    await sleep(800);
+    const askedOf3 = client.reads.slice(reads).filter((path) => path === "/ch/3/preins/ins");
+    expect(askedOf3, "that check, then the read the push calls for").to.have.length(2);
     side.close();
   });
 

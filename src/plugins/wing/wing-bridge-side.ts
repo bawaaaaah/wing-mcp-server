@@ -137,10 +137,11 @@ function slotsGiven(known: ReadonlyMap<string, number | null>): ReadonlyMap<stri
  */
 type InsertRead = "all" | "check" | "retry";
 
-/** What a strip answered: the inserts it told of, in full or not. */
+/** What a strip answered: the inserts it told of. */
 interface InsertAnswer {
   slots: readonly (readonly [key: string, slot: number | null])[];
-  outcome: "complete" | "silent" | "not sent";
+  /** `complete`: all it was asked for, which may be one of its two inserts (NOT_ASKED). `not asked`: neither was. */
+  outcome: "complete" | "silent" | "not sent" | "not asked";
 }
 
 /** The request was never sent, this server's own queue being full: it says nothing of the console. */
@@ -193,7 +194,10 @@ class InsertReading {
   readonly pushed = new InsertNews();
   /** They are to be read again after it: one changed since it began, or readInsertsAnew. */
   again = false;
-  /** Aborted once a check has been due for CHECK_WAITS_MS, or once given up: its request not sent yet is not, and no other follows but a check's own. */
+  /**
+   * Aborted once a check has been due for CHECK_WAITS_MS, or once given up: its request not sent yet is not, and no other
+   * follows but a check's own. One of a check for a strip that gives an FX is still sent, its answer ignored once given up.
+   */
   readonly giveWay = new AbortController();
   /** A check whose request waited too long for the queue, or found it full: the rest goes ahead (CHECK_WAITS_MS). */
   hindered = false;
@@ -350,7 +354,7 @@ export class BridgeConsoleSide implements Disposable {
   private readonly unanswered = new Map<string, { count: number; at: number }>();
   /** The strips (stripKey) this console told of, in an answer or a push, since its OSC client connected: one silent since may well answer again. */
   private readonly everAnswered = new Set<string>();
-  /** The strips (stripKey) whose last read had no answer, whatever a push said since: an answer in full takes one out, or what was read being forgotten. */
+  /** The strips (stripKey) whose last read had no answer, whatever a push said since: an answer to all it was asked for takes one out, or what was read being forgotten. */
   private readonly mute = new Set<string>();
   /** The strips (stripKey) whose insert a push just changed: asked for before the others. */
   private readonly justPushed = new Set<string>();
@@ -839,6 +843,10 @@ export class BridgeConsoleSide implements Disposable {
       if (this.reading !== reading) {
         return;
       }
+      if (answer.outcome === "not asked") {
+        // A push just took what it gave: it is read again after this one.
+        continue;
+      }
       const news = new InsertNews(...answer.slots);
       const inserts = new Map(news.keptOf(this.inserts));
       // Given up before its end, this read leaves nothing of what it took away for the next one to start from.
@@ -1054,8 +1062,7 @@ export class BridgeConsoleSide implements Disposable {
       }
       slots.push([key, insertedSlot(value)]);
     }
-    // None left to ask for, a push having just taken what it gave: no answer.
-    return { slots, outcome: slots.length > 0 ? "complete" : "not sent" };
+    return { slots, outcome: slots.length > 0 ? "complete" : "not asked" };
   }
 
   /** Asks for an insert: see CHECK_WAITS_MS for how long it may wait to be sent. */
