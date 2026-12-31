@@ -43,6 +43,8 @@ interface RoutingChange {
   readonly devicesRouted: boolean;
   /** Whether a listener that is on could listen: nobody is connected to one that could not. */
   readonly listens: (kind: BridgeListener) => boolean;
+  /** Whether some device is on a listener now: true where it is not known. */
+  readonly serves: (kind: "osc" | "native") => boolean;
   /** The devices connected now that `which` keeps, by the listener that serves them: `from` the console each is on before the change, `to` the one it is on after. */
   readonly connectedWhere: (which: (from: BridgeConsole, to: BridgeConsole) => boolean) => ConnectedDevices;
 }
@@ -158,12 +160,12 @@ function listenersOfAnotherConsoleA(
   });
 }
 
-/** What a port or an interface changing does where nobody is connected: the listener is turned back on, or could not listen. */
+/** What a port or an interface changing does where nobody is connected: the listener is turned back on, could not listen, or has no app on it now. */
 const NOBODY_ON_IT = "apps set to the old one no longer reach it";
 
 /**
  * What each of the listeners' settings changing does, and how an empty one reads. `kinds`: the listeners
- * it is a setting of. `nobodyOn`: what it does instead of `then` where nobody is connected (absent: the
+ * it is a setting of. `nobodyOn`: what it does instead of `then` where nobody is connected to them (absent: the
  * same). `configTab`: the setting it is, for one the Bridge tab shows without editing it.
  */
 const LISTENER_SETTING_WORDS: readonly {
@@ -198,7 +200,7 @@ const LISTENER_SETTING_WORDS: readonly {
  * without it being known what it last ran with is asked for as such, unless a setting that is known
  * already is.
  */
-function listenerSettingChanges({ previous, next, before, after, listens }: RoutingChange): GateReason[] {
+function listenerSettingChanges({ previous, next, before, after, listens, serves }: RoutingChange): GateReason[] {
   // The OSC bridge is turned on in the Config tab: the Bridge tab has no switch for it.
   const oscSwitched = previous.bridgeOsc !== next.bridgeOsc;
   const listeners = BRIDGE_LISTENERS.filter((listener) => listener.on(next)).map((listener) => ({
@@ -218,11 +220,15 @@ function listenerSettingChanges({ previous, next, before, after, listens }: Rout
     const tab = (configTab !== undefined && previous[configTab] !== next[configTab]) || (oscSwitched && told.some(({ kind }) => kind === "osc")) ? "config" : undefined;
     const said = told.map(
       ({ running, was, now }) =>
-        `${what} changed (${was?.[key] || empty} -> ${now[key] || empty})${running ? "" : " since it last ran"}: ${listening.length > 0 ? then : (nobodyOn ?? then)}`,
+        `${what} changed (${was?.[key] || empty} -> ${now[key] || empty})${running ? "" : " since it last ran"}: `,
     );
+    const nobody = nobodyOn ?? then;
+    const effect = listening.some(({ kind }) => kind === "discovery" || serves(kind)) ? then : nobody;
+    // What a yes is bound to does not hold whether somebody is on it now: the last one leaving is not another question.
+    const asked = listening.length > 0 ? then : nobody;
     // Those of discovery cut nobody off, whichever console they are on: their words are all of it.
     const bound = !kinds.includes("discovery");
-    return [...new Set(said)].map((text) => ({ kind: "listener", tab, text, ...(bound ? { told: toldBy(text, routesOfBoth(before, after)) } : {}) }));
+    return [...new Set(said)].map((text) => ({ kind: "listener", tab, text: `${text}${effect}`, ...(bound ? { told: toldBy(`${text}${asked}`, routesOfBoth(before, after)) } : {}) }));
   });
   const lacking = (kind: BridgeListener, was: ListenerSettings, now: ListenerSettings): boolean => {
     const own = LISTENER_SETTING_WORDS.filter(({ kinds }) => kinds.includes(kind)).map(({ key }) => key);
@@ -338,7 +344,7 @@ export interface BridgeRoutingGateOptions {
 }
 
 /** `ran`: the routing the bridge runs with in `previous`, or, off there, last ran with. */
-function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutingView, listens: RoutingChange["listens"], identities: () => readonly ConnectedIdentity[]): RoutingChange {
+function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutingView, { listens, serves }: Pick<RoutingChange, "listens" | "serves">, identities: () => readonly ConnectedIdentity[]): RoutingChange {
   const turnedOn = !previous.bridgeEnabled;
   const [ranBefore, runsAfter] = [listenersRun(previous), listenersRun(next)];
   const listenerBackOn = !turnedOn && !ranBefore && runsAfter;
@@ -360,6 +366,7 @@ function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutin
     listenerBackOn,
     devicesRouted: turnedOn ? runsAfter : ranBefore || (listenerBackOn && lastRoutingOf(previous) !== undefined),
     listens,
+    serves,
     connectedWhere: (which) => {
       const kept = identities().filter((identity) => which(consoleOf(before, identity), consoleOf(after, identity)));
       const native = kept.filter(({ listener }) => listener === "native").length;
@@ -493,7 +500,7 @@ export function devicesRerouted(previous: WingConfig, next: WingConfig, gate: ()
   if (!previous.bridgeEnabled || !next.bridgeEnabled || !listenersRun(previous)) {
     return undefined;
   }
-  const change = routingChange(previous, next, routingViewOfConfig(previous), () => true, () => gate().identities?.() ?? []);
+  const change = routingChange(previous, next, routingViewOfConfig(previous), { listens: () => true, serves: () => true }, () => gate().identities?.() ?? []);
   const bMoved = peerMoved(change);
   if (!bMoved && reroutedReasons(change).length === 0) {
     return undefined;
@@ -645,7 +652,8 @@ export function bridgeRoutingChangesNeedingConfirm(
     return unreadableRecord(previous) ? [{ kind: "bridge-on", text, told: toldBy(text, wholeOf(routingViewOfConfig(next))) }] : [];
   }
   const notListening = opts.notListening?.() ?? [];
-  const change = routingChange(previous, next, ran, (kind) => !notListening.includes(kind), () => opts.identities?.() ?? []);
+  const on = { listens: (kind: BridgeListener) => !notListening.includes(kind), serves: (kind: "osc" | "native") => !opts.connected || opts.connected()[kind] > 0 };
+  const change = routingChange(previous, next, ran, on, () => opts.identities?.() ?? []);
   const rerouted = reroutedReasons(change);
   const consoleA = consoleAReasons(change);
   const peer = peerReasons(change);

@@ -258,6 +258,11 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     expect(notes(2, port, at).join()).to.include("Those on a moved port or address reconnect only");
   });
 
+  it("sent to the other console, the port moved being one nobody is on: they reconnect as ever", () => {
+    const port = "the OSC bridge's port changed (2223 -> 3223): apps set to the old one no longer reach it";
+    expect(showModeQuestion(refusal({ devices: 1, moving: { A: 0, B: 1 }, reasons: ["default console A -> B", port] }), "first").notes).to.deep.equal(["1 connected app affected; it reconnects and then sees the other console."]);
+  });
+
   // Review: "they reconnect and then see the other console" of native apps no longer served.
   it("sent to the other console with what serves them turned off: back only once served again, a port or an address moved too or not", () => {
     const native = "native apps will no longer be served: 2 connected tablets will be disconnected";

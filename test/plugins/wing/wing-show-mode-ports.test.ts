@@ -341,7 +341,9 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       for (const steps of [[{ bridgeDiscovery: false }, { bridgeNativePort: 9001 }, { bridgeDiscovery: true }], [{ bridgeNative: false }, { bridgeNativePort: 9001 }, { bridgeDiscovery: false, bridgeNative: true }, { bridgeDiscovery: true }]]) {
         expect(checkSaves(start, steps), JSON.stringify(steps)).to.equal(1);
       }
-      expect(outcome(start, { bridgeNativePort: 9001 })).to.deep.equal({ gate: "bridge", reasons: [`the native bridge's port changed (${start.bridgeNativePort} -> 9001): its tablets are cut off`] });
+      const changed = `the native bridge's port changed (${start.bridgeNativePort} -> 9001)`;
+      expect(outcome(start, { bridgeNativePort: 9001 }, null, BOTH)).to.deep.equal({ gate: "bridge", reasons: [`${changed}: its tablets are cut off`] });
+      expect(outcome(start, { bridgeNativePort: 9001 }), "nobody on it").to.deep.equal({ gate: "bridge", reasons: [`${changed}: apps set to the old one no longer reach it`] });
     });
 
     // Review of 32931d1: asked, the interface confirmed under the OSC bridge was asked again of the native
@@ -410,6 +412,22 @@ describe("show mode and console ports (oscPort, meterTcpPort)", () => {
       off.bridgeLastActiveRouting = lastActiveRoutingFor(ran, off);
       expect(outcome(off, { bridgeEnabled: true }, parseRoutingView(off.bridgeLastActiveRouting)), "the bridge on, its parts off").to.equal("saved");
     }
+  });
+
+  // Review: "The OSC bridge's port will change (…): its connected apps are cut off", no OSC app being connected.
+  it("a listener's port changed with nobody on it, somebody on the other: its apps lost to it, not cut off; the same question once the last one left", () => {
+    const base = config({ sync: SYNC_OFF, bridgeEnabled: true, bridgeNative: true, bridgeOscPort: 9100, bridgeNativePort: 9101 });
+    const asks = (patch: Partial<WingConfig>, devices: ConnectedDevices) =>
+      CONFIG_GATES.find(({ id }) => id === "bridge-routing")!.reasons({ previous: base, next: { ...base, ...patch } }, { bridgeRouting: () => ({ connected: () => devices }) });
+    const says = (patch: Partial<WingConfig>, devices: ConnectedDevices): string[] => asks(patch, devices).map(({ text }) => text.replace(/^.*\): /, ""));
+    const LOST = "apps set to the old one no longer reach it";
+    expect(says({ bridgeOscPort: 9000 }, { osc: 0, native: 1 })).to.deep.equal([LOST]);
+    expect(says({ bridgeOscPort: 9000 }, { osc: 1, native: 0 })).to.deep.equal(["its apps are cut off"]);
+    expect(says({ bridgeNativePort: 9001 }, { osc: 1, native: 0 })).to.deep.equal([LOST]);
+    // The interface is both's.
+    expect(says({ bridgeBindAddress: "10.0.0.5" }, { osc: 0, native: 1 })).to.deep.equal(["connected devices are cut off"]);
+    expect(says({ bridgeBindAddress: "10.0.0.5" }, NOBODY)).to.deep.equal([LOST]);
+    expect(asks({ bridgeOscPort: 9000 }, NOBODY)[0]).to.have.deep.property("told", asks({ bridgeOscPort: 9000 }, BOTH)[0]?.told);
   });
 
   it("a listener that is on and could not listen: asked, its apps lost to it, not cut off; one that listens beside it cuts its own off", () => {

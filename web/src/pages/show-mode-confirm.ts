@@ -268,7 +268,7 @@ function movedText(apps: number, cutOff: number, reasons: readonly string[]): st
  */
 export function sentToOther(who: string, apps: number, reasons: readonly string[]): string {
   const says = (what: RegExp): boolean => reasons.some((reason) => what.test(reason));
-  const moved = [...(says(/^The (?:OSC|native) bridge's port will change\b/) ? ["port"] : []), ...(says(/^The bridge's interface will change\b/) ? ["address"] : [])];
+  const moved = [...(says(/^The (?:OSC|native) bridge's port will change\b.*\bcut off$/) ? ["port"] : []), ...(says(/^The bridge's interface will change\b.*\bcut off$/) ? ["address"] : [])];
   const bridgeOff = says(/^The bridge will be turned off\b/);
   const off = [...(bridgeOff || says(/^Native apps will no longer be served\b/) ? ["native"] : []), ...(bridgeOff || says(/^The OSC bridge will be turned off\b/) ? ["OSC"] : [])];
   const only = [
