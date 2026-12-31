@@ -37,6 +37,8 @@ export type GateReason = {
   | { readonly kind: "port"; readonly port: "native" | "discovery"; readonly backOn: boolean }
   /** The bridge, or a part of it, turned off while devices are connected to it (discovery: to the native bridge it announces). */
   | { readonly kind: "part-off"; readonly part: BridgeListener | "bridge"; /** How many. */ readonly devices: number }
+  /** Console B's address changing under the devices routed to it; `devices`: how many connected ones it cuts off; undefined: the bridge served nobody. */
+  | { readonly kind: "console-b"; readonly devices: number | undefined }
   /** More of the console read-only for bridged apps (bridgeRightsChangesNeedingConfirm). */
   | { readonly kind: "rights" }
   /** The connected devices that go to the other console, how many to each. */

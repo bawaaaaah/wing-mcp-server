@@ -621,12 +621,14 @@ const CASES: Case[] = [
   {
     id: "P1.K10", path: "P1 wing_sync_configure", change: "K10 console B moved while a device is routed to it (sync off): the SYNC error class",
     given: ROUTED_TO_B, send: tool("wing_sync_configure", { peerHost: "10.0.0.3" }),
+    cutOff: 0,
     columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(saved(["sync.peerHost", "10.0.0.3"]))],
     existing: "wing-plugin-bridge-config.test.ts:274 (/console B moved/)",
   },
   {
     id: "P1.K3+K10", path: "P1 wing_sync_configure", change: "K3 + K10 peer changed with sync on and a device on B: sync reasons first, then bridge ones",
     given: { ...ROUTED_TO_B, sync: SYNC_ON }, send: tool("wing_sync_configure", { peerHost: "10.0.0.3" }),
+    cutOff: 0,
     columns: [on(refused("M1", "peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", CONSOLE_B_MOVED)), onConfirmed(saved(["sync.peerHost", "10.0.0.3"]))],
   },
 
@@ -694,11 +696,13 @@ const CASES: Case[] = [
     // confirm: true are what an older Sync tab's OFF button sends; that confirm was taken for the edit
     // (saved). It is asked for again; the Save, which leaves enabled out, confirms it (P3.K10-save).
     // CHANGED IN ROUND 8: asked with M1b, which says so (M1 said to send it again with confirm: true).
+    cutOff: 0,
     columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(refused("M1b", CONSOLE_B_MOVED))],
   },
   {
     id: "P3.K10-save", path: "P3 PUT /sync/config", change: "K10 console B moved, the whole settings without enabled (the Sync tab's Save)",
     given: ROUTED_TO_B, send: http("PUT", "/sync/config", { ...SYNC_OFF_SETTINGS, peerHost: "10.0.0.3" }),
+    cutOff: 0,
     columns: [off(saved(["sync.peerHost", "10.0.0.3"])), on(refused("M1", CONSOLE_B_MOVED)), onConfirmed(saved(["sync.peerHost", "10.0.0.3"]))],
   },
   {
@@ -1712,8 +1716,8 @@ describe("show-mode matrix: every path that saves a change", function () {
   }
 
   function checkRefused(send: Send, out: Outcome, id: MessageId, reasons: string[], devices?: number): void {
-    // A bridge path's refusal says how many to confirm it for, a tool's caller having only its words.
-    const message = MESSAGE[id](reasons.join("; ")) + (id.startsWith("M3") ? confirmedDevicesNote(devices) : "");
+    // A bridge or sync path's refusal says how many to confirm it for, a tool's caller having only its words.
+    const message = MESSAGE[id](reasons.join("; ")) + (/^M[13]/.test(id) ? confirmedDevicesNote(devices) : "");
     const cls = MESSAGE_CLASS[id];
     const checkThrown = (thrown: unknown) => {
       expect(thrown, "the thrown error").to.be.instanceOf(cls!);

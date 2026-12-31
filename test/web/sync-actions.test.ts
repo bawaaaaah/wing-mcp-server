@@ -59,6 +59,14 @@ describe("Sync tab actions: the server's reasons beside the page's own lines", (
     }
   });
 
+  // Review: who is cut off was not counted, where the Bridge and Config tabs do.
+  it("with the server's count: how many instead of who, none included", () => {
+    const line = "Console B changes from 10.0.0.2 to 10.0.0.3.";
+    expect(besideConsoleBLine([line], reasons, 2)).to.deep.equal(["2 connected devices will be cut off.", "Another one"]);
+    expect(besideConsoleBLine([line], reasons, 0)).to.deep.equal(["No device is connected there right now, so none is cut off.", "Another one"]);
+    expect(besideConsoleBLine(["Sync will be turned on."], reasons, 1)).to.deep.equal([...reasons, "1 connected device will be cut off."]);
+  });
+
   it("not said by the page: the server's line whole", () => {
     expect(besideConsoleBLine(["Sync will be turned on."], reasons)).to.deep.equal(reasons);
   });

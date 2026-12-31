@@ -190,7 +190,8 @@ While show mode is on, `wing_sync_configure`, `wing_sync_strip_set` and `PUT ...
 `confirm: true` when the change makes **more** follow live:
 
 - sync turned on, or, while on, `master`, the global `direction` or the peer console (`peerHost` /
-  `peerOscPort`: reason `peer changed (old -> new)`) changed;
+  `peerOscPort`: reason `peer changed (old -> new)`) changed (while the bridge routes devices to it, the refusal
+  counts those it cuts off, `devices`: send it as `confirmedDevices`, so that more by then are asked about);
 - a strip that starts syncing (or now feeds another strip of B), or gains a direction;
 - a syncing strip gaining any scope (processing and cosmetic ones too: the next move rewrites that
   section of the other console).

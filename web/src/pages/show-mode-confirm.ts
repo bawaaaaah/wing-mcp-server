@@ -61,10 +61,25 @@ interface Asked {
   told: readonly ToldAsk[] | undefined;
 }
 
-/** Whether `now` says nothing that `then` did not, to no more connected devices: its question must not say that it does more. */
+/** The connected devices what was told is done to: the most of any one thing, and all of them together. */
+function devicesTold(told: readonly ToldAsk[] = []): { most: number; all: number } {
+  const counts = told.map(({ devices = 0 }) => devices);
+  return { most: Math.max(0, ...counts), all: counts.reduce((sum, devices) => sum + devices, 0) };
+}
+
+/**
+ * Whether `now` says nothing that `then` did not, to no more connected devices: its question must not say that it does more.
+ * A thing told is compared with itself; one named otherwise since (its `ask` holds where the change starts from) by how many
+ * devices in all, a rise under another name being more all the same.
+ */
 function saysNoMore(then: Asked, now: Asked): boolean {
   const devicesThen = new Map((then.told ?? []).map(({ ask, devices }) => [ask, devices ?? 0]));
-  const more = (now.devices ?? 0) > (then.devices ?? 0) || (now.told ?? []).some(({ ask, devices = 0 }) => devicesThen.has(ask) && devices > (devicesThen.get(ask) ?? 0));
+  const renamed = (now.told ?? []).some(({ ask }) => !devicesThen.has(ask));
+  const [was, is] = [devicesTold(then.told), devicesTold(now.told)];
+  const more =
+    (now.devices ?? 0) > (then.devices ?? 0) ||
+    (now.told ?? []).some(({ ask, devices = 0 }) => devicesThen.has(ask) && devices > (devicesThen.get(ask) ?? 0)) ||
+    (renamed && (is.most > was.most || is.all > was.all));
   const reasons = now.reasons ?? [];
   return !more && reasons.length > 0 && reasons.every((reason) => then.reasons?.includes(reason));
 }

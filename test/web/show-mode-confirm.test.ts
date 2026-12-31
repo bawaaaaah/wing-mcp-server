@@ -1,5 +1,6 @@
 import { bridgeRoutingChangesNeedingConfirm as routingReasons, olderRecord } from "../plugins/wing/gate-reasons.js";
 import { expect } from "chai";
+import type { ToldAsk } from "../../shared/change-asks.js";
 import { ApiError, errorReasons } from "../../web/src/api/api-error.js";
 import { WingConfigSchema, type WingConfig } from "../../src/plugins/wing/wing-config.js";
 import { CONFIG_GATES, lastActiveRoutingFor, parseRoutingView } from "../../src/plugins/wing/wing-show-mode.js";
@@ -123,7 +124,7 @@ describe("show mode's question (Bridge and Sync tabs): a change refused with 403
   // Review: "does more than when you confirmed it" over the very reasons just confirmed, a settings change included.
   describe("why it asks again", () => {
     const told = [{ ask: "a 1", devices: 1 }];
-    const again = async (body: object, first: { reasons?: readonly string[]; devices?: number } = {}) => {
+    const again = async (body: object, first: { reasons?: readonly string[]; devices?: number; told?: readonly ToldAsk[] } = {}) => {
       const answers = [Object.assign(new Refused(MOVED), { body })];
       const questions: ShowModeRefusal[] = [];
       await sendWithShowModeConfirm({
@@ -150,6 +151,13 @@ describe("show mode's question (Bridge and Sync tabs): a change refused with 403
       expect(await again({ code: "more_than_confirmed", told, devices: 2 })).to.equal(MORE);
       expect(await again({ code: "more_than_confirmed", told: [{ ask: "a 1", devices: 2 }], devices: 1 })).to.equal(MORE);
       expect(await again({ code: "more_than_confirmed", told: [{ ask: "b" }] }, { reasons: [] }), "the page's own question had none").to.equal(MORE);
+    });
+    // Review: a thing told under another name since was not compared, though done to more devices.
+    it("an older server, the same reasons under other names: more only where more devices are told in all, or of one", async () => {
+      const first = { told: [{ ask: "a 1", devices: 1 }, { ask: "b 1", devices: 2 }] };
+      expect(await again({ told: [{ ask: "a 2", devices: 2 }, { ask: "b 1", devices: 2 }] }, first)).to.equal(MORE);
+      expect(await again({ told: [{ ask: "a 2", devices: 3 }] }, first)).to.equal(MORE);
+      expect(await again({ told: [{ ask: "a 2", devices: 1 }, { ask: "b 2", devices: 1 }] }, first)).to.equal(STATE);
     });
     it("it does nothing that was not shown: the state it starts from changed", async () => {
       expect(await again({ code: "other_state", told: [{ ask: "a 2", devices: 1 }], devices: 1 })).to.equal(STATE);

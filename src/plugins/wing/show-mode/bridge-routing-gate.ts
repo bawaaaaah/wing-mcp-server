@@ -43,8 +43,8 @@ interface RoutingChange {
   readonly devicesRouted: boolean;
   /** Whether a listener that is on could listen: nobody is connected to one that could not. */
   readonly listens: (kind: BridgeListener) => boolean;
-  /** How many of the devices connected now are on a console, before it. */
-  readonly connectedOn: (console: BridgeConsole) => number;
+  /** How many of the devices connected now (to the `listeners` given, else to any) are on a console, before it. */
+  readonly connectedOn: (console: BridgeConsole, listeners?: readonly BridgeListener[]) => number;
 }
 
 function viewRoutesToB(view: BridgeRoutingView): boolean {
@@ -322,6 +322,9 @@ export function turnedOffUnderDevices(previous: WingConfig, next: WingConfig, co
   return reasons;
 }
 
+/** A connected device: who it is, and the listener that serves it (absent: not known, it counts for either). */
+export type ConnectedIdentity = ClientIdentity & { readonly listener?: "osc" | "native" };
+
 export interface BridgeRoutingGateOptions {
   /**
    * How devices were routed when the bridge was last on: turning it back on is compared with that
@@ -334,13 +337,13 @@ export interface BridgeRoutingGateOptions {
   /** How many devices are connected now. Absent: none. */
   connected?: () => ConnectedDevices;
   /** Who they are, one entry a connection, as far as is known (a MAC not looked up yet: null). Absent: nobody. */
-  identities?: () => readonly ClientIdentity[];
+  identities?: () => readonly ConnectedIdentity[];
   /** The listeners that are on and could not listen: nobody is connected to them. Absent: none. */
   notListening?: () => readonly BridgeListener[];
 }
 
 /** `ran`: the routing the bridge runs with in `previous`, or, off there, last ran with. */
-function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutingView, listens: RoutingChange["listens"], identities: () => readonly ClientIdentity[]): RoutingChange {
+function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutingView, listens: RoutingChange["listens"], identities: () => readonly ConnectedIdentity[]): RoutingChange {
   const turnedOn = !previous.bridgeEnabled;
   const [ranBefore, runsAfter] = [listenersRun(previous), listenersRun(next)];
   const listenerBackOn = !turnedOn && !ranBefore && runsAfter;
@@ -360,7 +363,12 @@ function routingChange(previous: WingConfig, next: WingConfig, ran: BridgeRoutin
     listenerBackOn,
     devicesRouted: turnedOn ? runsAfter : ranBefore || (listenerBackOn && lastRoutingOf(previous) !== undefined),
     listens,
-    connectedOn: (console) => identities().filter((identity) => (matchProfile(before.profiles, identity)?.console ?? before.defaultConsole) === console).length,
+    connectedOn: (console, listeners) =>
+      identities().filter(
+        (identity) =>
+          (listeners === undefined || identity.listener === undefined || listeners.includes(identity.listener)) &&
+          (matchProfile(before.profiles, identity)?.console ?? before.defaultConsole) === console,
+      ).length,
   };
 }
 
@@ -480,9 +488,13 @@ function peerMoved(change: RoutingChange): boolean {
 function peerReasons(change: RoutingChange): GateReason[] {
   const { before, after } = change;
   if (peerMoved(change)) {
-    // The port alone: said, "10.0.0.2 -> 10.0.0.2" telling nothing.
-    const [from, to] = before.peerHost === after.peerHost ? [`:${before.peerOscPort}`, `:${after.peerOscPort}`] : ["", ""];
-    return [other(`console B moved (${before.peerHost}${from} -> ${after.peerHost || "none"}${to}) while devices are routed to it`, [consoleAddress(before.peerHost, before.peerOscPort), consoleAddress(after.peerHost, after.peerOscPort), routesOfBoth(before, after)], change.connectedOn("B"))];
+    // The port alone: said, "10.0.0.2 -> 10.0.0.2" telling nothing. Only the OSC bridge talks to it.
+    const portAlone = before.peerHost === after.peerHost;
+    const [from, to] = portAlone ? [`:${before.peerOscPort}`, `:${after.peerOscPort}`] : ["", ""];
+    // None of the bridge's parts ran: nobody is on it to cut off.
+    const devices = listenersRun(change.previous) ? change.connectedOn("B", portAlone ? ["osc"] : undefined) : undefined;
+    const text = `console B moved (${before.peerHost}${from} -> ${after.peerHost || "none"}${to}) while devices are routed to it`;
+    return [{ kind: "console-b", devices, text, told: toldBy(text, [consoleAddress(before.peerHost, before.peerOscPort), consoleAddress(after.peerHost, after.peerOscPort), routesOfBoth(before, after)], devices) }];
   }
   return devicesStayOnB(change) && portMoved(before, after, NATIVE_PORT)
     ? [portChange(before, after, NATIVE_PORT, { console: "B", host: before.peerHost, while: "devices are routed to it" })]

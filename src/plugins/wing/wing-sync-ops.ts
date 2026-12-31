@@ -21,7 +21,7 @@ import {
 import type { WingSyncConfig, WingSyncStrip } from "./wing-config.js";
 import { formatZodIssues, shownReasons, WingConfigValueError, WingConfirmRequiredError, WingRequestError, WingValueError, type FieldProblem } from "./wing-errors.js";
 import type { WingConfigPatch, WingPluginContext } from "./wing-plugin.js";
-import { changeAsks, clearConfigChange, HOW_KEYS, HOW_SHAPE, type ShowModeClearance } from "./wing-show-mode.js";
+import { changeAsks, clearConfigChange, confirmedDevicesNote, HOW_KEYS, HOW_SHAPE, type RefuseChange, type ShowModeClearance } from "./wing-show-mode.js";
 import type { WingSyncReport, WingSyncStatus } from "./wing-sync.js";
 import { assertShowModeAllows } from "./wing-write.js";
 
@@ -38,10 +38,12 @@ export function describeSyncIssues(error: z.ZodError): string {
 export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
   constructor(
     reasons: string[],
+    /** How many connected devices it cuts off, where it moves console B under them. */
+    devices?: number,
     /** What confirms it, when sending it again with confirm: true would not (a subclass's). */
     howToConfirm = "Confirm with the operator, then send it again with confirm: true.",
   ) {
-    super(`Show mode is on and this sync change makes one console follow the other live (${shownReasons(reasons)}). ${howToConfirm}`, reasons);
+    super(`Show mode is on and this sync change makes one console follow the other live (${shownReasons(reasons)}). ${howToConfirm}${confirmedDevicesNote(devices)}`, reasons, devices);
   }
 }
 
@@ -52,9 +54,10 @@ export class WingSyncConfirmRequiredError extends WingConfirmRequiredError {
  * confirms them: the settings without `enabled`, as the Sync tab's Save sends them.
  */
 export class WingSyncOffSettingsConfirmRequiredError extends WingSyncConfirmRequiredError {
-  constructor(reasons: string[]) {
+  constructor(reasons: string[], devices?: number) {
     super(
       reasons,
+      devices,
       "With enabled: false, confirm: true only confirms turning sync off, and sync is off: confirm with the operator, then send the " +
         "settings again without enabled, with confirm: true (as the Sync tab's Save does), or reload the Sync tab.",
     );
@@ -226,8 +229,8 @@ async function saveSyncEdit(ctx: WingPluginContext, edit: SyncEdit, opts: Confir
   const current = ctx.getConfig();
   const next = validateSyncConfig(ctx, edit(current.sync ?? defaultSyncConfig()));
   const sources = { bridgeRouting: () => ctx.bridge.routingGate() };
-  const refuse = (reasons: string[]): WingSyncConfirmRequiredError =>
-    opts.offIfOn ? new WingSyncOffSettingsConfirmRequiredError(reasons) : new WingSyncConfirmRequiredError(reasons);
+  const refuse: RefuseChange = (texts, _reasons, devices) =>
+    opts.offIfOn ? new WingSyncOffSettingsConfirmRequiredError(texts, devices) : new WingSyncConfirmRequiredError(texts, devices);
   let clearance: ShowModeClearance;
   try {
     const { confirm, confirmedDevices, confirmedAsks } = opts;
@@ -447,6 +450,7 @@ export const SYNC_CONFIGURE_SHAPE = {
   scopes: SYNC_FIELDS.scopes.unwrap().optional(),
   syncAll: SYNC_FIELDS.syncAll.unwrap().optional(),
   confirm: z.boolean().optional().describe("Required in show mode when the change makes more follow live (see above)."),
+  confirmedDevices: HOW_SHAPE.confirmedDevices.describe("With confirm: how many connected devices the operator was told this cuts off (the refusal's count, when it moves the peer console under them). More by the time it applies: asked again."),
 };
 export type SyncConfigureInput = z.infer<z.ZodObject<typeof SYNC_CONFIGURE_SHAPE>>;
 
@@ -464,7 +468,7 @@ function definedFields<T extends object>(value: T): { [K in keyof T]?: Exclude<T
 export function configureSyncNotes(input: SyncConfigureInput, saved: WingSyncConfig): string[] {
   const notes: string[] = [];
   if (input.enabled === false) {
-    const ignored = Object.keys(definedFields(input)).filter((key) => key !== "enabled" && key !== "confirm");
+    const ignored = Object.keys(definedFields(input)).filter((key) => key !== "enabled" && !HOW_KEYS.has(key));
     if (ignored.length > 0) {
       notes.push(offIgnoredNote(ignored));
     }
@@ -479,10 +483,10 @@ export function configureSyncNotes(input: SyncConfigureInput, saved: WingSyncCon
 }
 
 export async function configureSync(ctx: WingPluginContext, input: SyncConfigureInput): Promise<WingSyncConfig> {
-  const { confirm, ...fields } = input;
+  const { confirm, confirmedDevices, ...fields } = input;
   const changes = definedFields(fields);
   if (Object.keys(changes).length === 0) {
-    const names = Object.keys(SYNC_CONFIGURE_SHAPE).filter((k) => k !== "confirm");
+    const names = Object.keys(SYNC_CONFIGURE_SHAPE).filter((k) => !HOW_KEYS.has(k));
     throw new WingValueError(`Nothing to change: pass at least one of ${names.join(", ")}.`);
   }
   // enabled: false is the OFF, whatever the settings when it arrives: those in force when it applies
@@ -496,7 +500,7 @@ export async function configureSync(ctx: WingPluginContext, input: SyncConfigure
   // (saveConfirmedOff), whose confirm does not confirm its edits.
   const saved: Partial<WingSyncConfig> = { ...(readSyncConfig(ctx) ?? defaultSyncConfig()) };
   delete saved.enabled;
-  return saveSyncConfig(ctx, { ...saved, ...changes }, { confirm });
+  return saveSyncConfig(ctx, { ...saved, ...changes }, { confirm, confirmedDevices });
 }
 
 const STRIP_FIELDS = WingSyncStripSchema.shape;

@@ -587,7 +587,7 @@ export class WingBridge {
       lastActive: this.lastActiveRouting,
       connected: () => ({ osc: this.osc?.getClients().length ?? 0, native: this.native?.getStatus().sessions.length ?? 0 }),
       notListening: () => LISTENER_KINDS.filter((kind) => this.listeners.errors[kind] !== null),
-      identities: () => this.connectedClients().map((client) => this.knownIdentity(client)),
+      identities: () => this.connectedClients().map((client) => ({ ...this.knownIdentity(client), listener: client.session ? "native" : "osc" })),
       movedClients: (before, after) => {
         const moved: string[] = [];
         for (const client of this.connectedClients()) {

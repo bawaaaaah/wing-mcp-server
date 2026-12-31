@@ -499,12 +499,13 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   discovery the tablets (they stay connected, but will not find the bridge in their list again); nobody
   connected, nothing is asked. Who is connected is read again as the change is applied: a tablet that
   connects while it waits for another save is not cut off unasked. A confirmation may say how many devices
-  it was given for (`confirmedDevices`, beside `confirm: true` in `POST /bridge`, `wing_bridge_configure` and
-  `PATCH /api/plugins/wing/config`; the `403` gives the count as `devices`, `0` when nobody is connected, and
+  it was given for (`confirmedDevices`, beside `confirm: true` in `POST /bridge`, `wing_bridge_configure`,
+  `PUT .../sync/config`, `wing_sync_configure` and `PATCH /api/plugins/wing/config`; the `403` gives the count as `devices`, `0` when nobody is connected, and
   its message, all a tool's caller sees, says which number to send): when more are connected to what is
   turned off or moved by the time it applies, it is asked again. Only devices that lose their connection
   count: those of the OSC or native listener that stops or restarts, not the tablets that would no longer find
-  the bridge in their list (a name changed cuts nobody off: no `devices` then). A native tablet sent to the
+  the bridge in their list (a name changed cuts nobody off: no `devices` then), and, when console B moves, those on it
+  (the OSC apps alone when only its OSC port does). A native tablet sent to the
   other console by a routing or profile change is disconnected too, to reconnect there: `devices` does not
   count it, the reasons name it. The Bridge and Config tabs always
   send it. A confirmation may also say what it was given for: a `403` answers its reasons for the server to

@@ -394,7 +394,7 @@ export function WingSyncTab({ held }: { held?: SyncEditsHolder } = {}): JSX.Elem
         return null;
       }
       const lines = risks(probed.config);
-      const said = [...lines, ...besideConsoleBLine(lines, showModeReasonsShown(reasonsBesideSync(probed.asks.reasons)))];
+      const said = [...lines, ...besideConsoleBLine(lines, showModeReasonsShown(reasonsBesideSync(probed.asks.reasons)), probed.asks.devices)];
       // Nothing left of it (the same change made elsewhere meanwhile): sent as one that never asked.
       if (said.length > 0) {
         told = probed.asks;

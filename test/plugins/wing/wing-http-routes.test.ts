@@ -487,7 +487,7 @@ describe("WING REST routes", () => {
         const moved = await put({ ...SYNC, peerHost: "10.0.0.3", confirm: true, dryRun: true });
         expect(moved.status).to.equal(200);
         const reasons = ["peer changed (10.0.0.2:2223 -> 10.0.0.3:2223)", "console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
-        expect({ ...moved.body, asks: asksOf(moved.body) }).to.deep.equal({ config: SYNC, asks: { showMode, reasons, told: reasons } });
+        expect({ ...moved.body, asks: asksOf(moved.body) }).to.deep.equal({ config: SYNC, asks: { showMode, devices: 0, reasons, told: reasons } });
         expect((await put({ ...SYNC, peerHost: "10.0.0.2", dryRun: true })).body.asks).to.deep.equal({ showMode, reasons: [], told: [] });
         // The OFF too is only looked at.
         for (const off of [{ enabled: false }, { ...SYNC, enabled: false }]) {

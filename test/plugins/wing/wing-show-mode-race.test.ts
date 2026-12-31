@@ -309,6 +309,9 @@ function expectRefused(err: unknown, cls: abstract new (...args: never[]) => Err
   expect((err as { reasons: string[] }).reasons).to.deep.equal(reasons);
 }
 
+/** Said where console B moves with nobody on it (confirmedDevicesNote). */
+const NOBODY_CUT_OFF = " No connected device is cut off: send confirmedDevices: 0 with it, so that more by then are asked about again.";
+
 const bridgeRefusal = (reasons: string[]): WingConfirmRequiredError => new WingBridgeConfirmRequiredError(reasons);
 
 describe("show mode: a clearance clears its patch over the config it was issued for, once (a real plugin)", function () {
@@ -719,12 +722,12 @@ describe("show mode: a clearance clears its patch over the config it was issued 
     await withPlugin(SHOW_ROUTED_TO_B, async ({ ctx, expectSaved }) => {
       const moved = { ...SYNC_OFF, peerHost: "10.0.0.3", syncAll: true };
       const reasons = ["console B moved (10.0.0.2 -> 10.0.0.3) while devices are routed to it"];
-      expectRefused(await thrownBy(saveSyncConfig(ctx, moved)), WingSyncConfirmRequiredError, M1(reasons[0]!), reasons);
+      expectRefused(await thrownBy(saveSyncConfig(ctx, moved)), WingSyncConfirmRequiredError, M1(reasons[0]!) + NOBODY_CUT_OFF, reasons);
       expectSaved({});
       // What an older Sync tab's OFF button sends (the whole settings it last read, turned off,
       // confirm: true), its confirmed Save made while sync is off too: the same question asked, saying
       // how to confirm it (the same body again would be refused again).
-      expectRefused(await thrownBy(putSyncConfig(ctx, { ...moved, confirm: true })), WingSyncOffSettingsConfirmRequiredError, M1b(reasons[0]!), reasons);
+      expectRefused(await thrownBy(putSyncConfig(ctx, { ...moved, confirm: true })), WingSyncOffSettingsConfirmRequiredError, M1b(reasons[0]!) + NOBODY_CUT_OFF, reasons);
       expectSaved({});
       // Changing nothing a gate finds anything in: the edit, nothing said not saved.
       expect(await putSyncConfig(ctx, { ...SYNC_OFF, syncAll: true, confirm: true })).to.deep.equal({ config: { ...SYNC_OFF, syncAll: true } });

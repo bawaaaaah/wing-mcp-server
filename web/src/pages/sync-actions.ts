@@ -3,6 +3,7 @@
 
 import { ApiError } from "../api/api-error.js";
 import type { WingSyncConfig, WingSyncSettings } from "../../../shared/sync-dto.js";
+import { devicesCutOffText } from "./show-mode-confirm.js";
 import { offKeptServerSettings, riskySyncChanges, SYNC_OFF_REQUEST } from "./sync-model.js";
 
 /** The page's settings without `enabled`, which the Live switch alone sets: what a Save sends of them (see settingsToSaveOver). */
@@ -127,15 +128,22 @@ export function reasonsBesideSync(reasons: readonly string[]): string[] {
 
 /**
  * The server's `reasons`, as shown (showModeReasonsShown), beside the page's own `lines`: where those say already
- * that Console B's address or port changes, the server's line keeps only what they do not say, who is cut off.
+ * that Console B's address or port changes, the server's line keeps only what they do not say, who is cut off:
+ * how many (`devices`, the server's count), said after the reasons where it is not in one's place, as on the Config tab.
  */
-export function besideConsoleBLine(lines: readonly string[], reasons: readonly string[]): string[] {
+export function besideConsoleBLine(lines: readonly string[], reasons: readonly string[], devices?: number): string[] {
+  const cutOff = devicesCutOffText(devices, reasons);
+  const counted = cutOff === null ? [] : [cutOff];
   if (!lines.some((line) => /^Console B(?:'s OSC port)? changes from /.test(line))) {
-    return [...reasons];
+    return [...reasons, ...counted];
   }
-  return reasons.map((reason) =>
-    reason.replace(/^Console B will move \([^)]*\) while devices are routed to it: connected (.+) are cut off$/, "Connected $1 routed to Console B will be cut off."),
+  const beside = reasons.map((reason) =>
+    reason.replace(
+      /^Console B will move \([^)]*\) while devices are routed to it: connected (.+) are cut off$/,
+      (_, who: string) => cutOff ?? `Connected ${who} routed to Console B will be cut off.`,
+    ),
   );
+  return [...new Set([...beside, ...counted])];
 }
 
 /**

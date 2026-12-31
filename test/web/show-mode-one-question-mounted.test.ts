@@ -391,7 +391,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
   });
 
   describe("the Sync tab: console B moved under a running sync", () => {
-    async function syncTab(over: Partial<WingConfig>, page: { showMode?: boolean } = {}, stored: object = {}) {
+    async function syncTab(over: Partial<WingConfig>, page: { showMode?: boolean } = {}, stored: object = {}, connected: { osc: number; native: number } = { osc: 0, native: 2 }) {
       let config = WingConfigSchema.parse({
         host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeNative: true, ...over,
         sync: WingSyncConfigSchema.parse({ enabled: true, peerHost: "10.0.0.2", scopes: ["fader"], strips: [{ kind: "ch", a: 1 }], ...stored }),
@@ -400,7 +400,12 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
         getConfig: () => config,
         updateConfig: async (patch: (now: WingConfig) => Partial<WingConfig>) => (config = { ...config, ...patch(config) }),
         parseConfigChange: (next: unknown) => parseConfigChange(config, next, null),
-        bridge: { routingGate: () => ({ connected: () => ({ osc: 0, native: 2 }) }) },
+        bridge: {
+          routingGate: () => ({
+            connected: () => connected,
+            identities: () => (["osc", "native"] as const).flatMap((listener) => Array.from({ length: connected[listener] }, (_, i) => ({ ip: `10.0.0.${i + 20}`, mac: null, model: null, listener }))),
+          }),
+        },
       } as unknown as WingPluginContext;
       const engine = new WingSyncEngine();
       const overview = async () => ({ config: config.sync, status: await engine.status() });
@@ -429,7 +434,7 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       expect(puts, "asked of the server first, nothing sent to save").to.deep.equal([]);
       const asked = dialog(m);
       expect(asked).to.include("Change a running sync?").and.include("Console B changes from 10.0.0.2 to 10.0.0.3");
-      expect(asked).to.include("Connected devices routed to Console B will be cut off.").and.not.include("Console B will move");
+      expect(asked).to.include("2 connected devices will be cut off.").and.not.match(/Console B will move|routed to Console B/);
       expect(asked, "sync's own said once, in the tab's words").to.not.match(/peer/i);
       const yes = m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Save changes") as FakeElement;
       await m.click(yes, 60);
@@ -438,11 +443,28 @@ describe("show mode's question: one per change, all it does in it (mounted)", fu
       expect(dialog(m), "asked once").to.equal(null);
     });
 
-    it("its OSC port alone: the OSC apps are who is cut off", async () => {
-      const { m, field, save } = await syncTab({ bridgeDefaultConsole: "B" });
+    // Review: "Connected devices … will be cut off", with nobody connected.
+    it("with nobody connected: said so; one connecting while the question is open: asked again, counted", async () => {
+      const connected = { osc: 0, native: 0 };
+      const { m, puts, field, config, save } = await syncTab({ bridgeDefaultConsole: "B" }, {}, {}, connected);
+      await m.type(field("host"), "10.0.0.3");
+      await save();
+      expect(dialog(m)).to.include("No device is connected there right now, so none is cut off.").and.not.include("will be cut off");
+      connected.osc = 1;
+      await m.click(m.doc.body.querySelector("dialog")?.querySelectorAll("button").find((e) => e.textContent === "Save changes") as FakeElement, 60);
+      expect(puts[0]).to.include({ confirm: true, confirmedDevices: 0 });
+      expect(config().sync?.peerHost, "not saved yet").to.equal("10.0.0.2");
+      expect(dialog(m)).to.include("does more than when you confirmed it").and.include("1 connected device will be cut off.");
+      await m.click(button(m, "Confirm and save"), 60);
+      expect(puts[1]).to.include({ confirm: true, confirmedDevices: 1 });
+      expect(config().sync?.peerHost).to.equal("10.0.0.3");
+    });
+
+    it("its OSC port alone: the OSC apps are who is cut off, and counted", async () => {
+      const { m, field, save } = await syncTab({ bridgeDefaultConsole: "B" }, {}, {}, { osc: 1, native: 2 });
       await m.type(field("port"), "2224");
       await save();
-      expect(dialog(m)).to.include("Console B's OSC port changes from 2223 to 2224.").and.include("Connected OSC apps routed to Console B will be cut off.").and.not.include("will move");
+      expect(dialog(m)).to.include("Console B's OSC port changes from 2223 to 2224.").and.include("1 connected device will be cut off.").and.not.include("will move");
     });
 
     it("a device routed to it by another client while the question is open: a second one, with it", async () => {

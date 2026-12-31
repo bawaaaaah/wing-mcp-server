@@ -256,10 +256,18 @@ export type RefuseChange = (texts: string[], reasons: readonly GateReason[], dev
  * How many connected devices `change` cuts off: those of each listener they are connected to (OSC, native)
  * that it stops or restarts, one restarting when what its key holds changed (wing-bridge-listeners.ts). Only
  * the OSC bridge talks to console A's OSC port, only the native one to its native port. Discovery holds no
- * connection: turned off or announcing something else, it cuts nobody off. Undefined: it stops and restarts
- * none, so there is no number to confirm.
+ * connection: turned off or announcing something else, it cuts nobody off. No listener restarts for console B:
+ * moved, it cuts off the devices on it, as its reason (among `reasons`, the change's) counts them. Undefined: it stops and
+ * restarts none and moves no console B under devices, so there is no number to confirm.
  */
-function devicesCutOff({ previous, next }: ConfigChange, sources: ConfigGateSources): number | undefined {
+function devicesCutOff(change: ConfigChange, sources: ConfigGateSources, reasons: readonly GateReason[]): number | undefined {
+  const onB = reasons.find((reason) => reason.kind === "console-b")?.devices;
+  const byListeners = devicesOfListenersCut(change, sources);
+  // Both at once: those on console B are among the listeners'.
+  return onB === undefined || byListeners === undefined ? (byListeners ?? onB) : Math.max(byListeners, onB);
+}
+
+function devicesOfListenersCut({ previous, next }: ConfigChange, sources: ConfigGateSources): number | undefined {
   if (!previous?.bridgeEnabled) {
     return undefined;
   }
@@ -304,8 +312,8 @@ function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { c
   if (confirmedDevices === undefined && confirmedAsks === undefined) {
     return null;
   }
-  const devices = devicesCutOff(change, sources);
   const reasons = reasonsOf(change, sources);
+  const devices = devicesCutOff(change, sources, reasons);
   if (devices !== undefined && confirmedDevices !== undefined && devices > confirmedDevices) {
     const more = devices - confirmedDevices;
     const texts = [...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`];
@@ -424,8 +432,8 @@ export class WingConfigPatchConfirmRequiredError extends WingConfirmRequiredErro
  */
 export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources): ChangeAsks {
   const gated = changeOf(change);
-  const devices = devicesCutOff(gated, sources);
   const reasons = reasonsOf(gated, sources);
+  const devices = devicesCutOff(gated, sources, reasons);
   const moving = movingOf(reasons);
   return {
     showMode: showModeApplies(gated),
@@ -452,7 +460,7 @@ export function clearConfigChange(
   if (showModeApplies(gated) && !confirmed) {
     const reasons = reasonsOf(gated, sources);
     if (reasons.length > 0) {
-      const devices = devicesCutOff(gated, sources);
+      const devices = devicesCutOff(gated, sources, reasons);
       throw telling(opts.refuse(textsOf(reasons), reasons, devices), reasons, devices);
     }
   }
@@ -505,7 +513,7 @@ export function assertConfigChangeAllowed(
     }
     const live = CONFIG_GATES.flatMap((gate) => gate.liveReasons?.(change, sources) ?? []);
     if (live.length > 0) {
-      const devices = devicesCutOff(change, sources);
+      const devices = devicesCutOff(change, sources, live);
       throw telling(issuedFor.refuse(textsOf(live), live, devices), live, devices);
     }
     return false;
@@ -522,7 +530,7 @@ export function assertConfigChangeAllowed(
     if (reasons.length === 0) {
       return issuedFor.confirmed;
     }
-    const devices = devicesCutOff(change, sources);
+    const devices = devicesCutOff(change, sources, reasons);
     throw telling(issuedFor.confirmed ? new WingConfigChangedMeanwhileError(textsOf(reasons), devices) : issuedFor.refuse(textsOf(reasons), reasons, devices), reasons, devices);
   }
   for (const gate of CONFIG_GATES) {
