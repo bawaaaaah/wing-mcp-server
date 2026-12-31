@@ -185,11 +185,12 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
     const longPath = "/$ctl/lib/$actionidx/a/very/long/path/to/break/somewhere";
     expect(longPath).to.have.length(56);
     const recentBlocks = [
+      { at: "2026-01-01T20:15:41.000Z", client: "[fe80::1c2b:3aff:fe4d:5e6f%eth0]:50412", console: "B", path: "/ch/12/fdr", reason: "global safes: channel 12" },
       { at: "2026-01-01T20:15:42.000Z", client: "[2001:0db8:85a3:0000:0000:8a2e:0370:7334]:50412", console: "B", path: longPath, reason: "now routed to console A: disconnected so it reconnects there" },
-      { at: "2026-01-01T20:15:43.000Z", client: "192.168.100.120", console: "A", path: "/ch/12/fdr", reason: "global safes: channel 12" },
+      { at: "2026-01-01T20:15:43.000Z", client: "192.168.100.120:50412", console: "A", path: "/ch/12/fdr", reason: "global safes: channel 12" },
     ];
     const html = await renderDashboard(WingBridgeTab, {}, [[["wing-bridge"], { ...new WingBridge(new WingStateCache()).getStatus(), enabled: true, recentBlocks }]]);
-    for (const width of [481, 560, 640, 641, 820, 980, 1180]) {
+    for (const width of [481, 560, 640, 641, 692, 720, 721, 820, 980, 1180]) {
       const p = await show(width, html);
       const got = await p.evaluate<{ scrolls: number; outside: string[]; short: number; stacked: boolean; app: number }>(`(() => {
         const table = document.querySelector(".blocks-table"), frame = table.parentElement;
@@ -199,11 +200,11 @@ describe("layout on touch screens, in Chrome (styles.css)", function () {
           outside: [...table.querySelectorAll("td, code")].filter((e) => e.getBoundingClientRect().right > edge).map((e) => e.textContent),
           short: [...table.querySelectorAll("tbody code")].at(-1).getClientRects().length,
           stacked: getComputedStyle(table.querySelector("tbody tr")).display === "grid",
-          // The lines the IPv4 address itself takes.
+          // The lines the IPv4 address itself takes, its port with it as the bridge says it.
           app: (() => { const range = document.createRange(); range.selectNode(table.querySelector("tbody tr:last-child td:nth-child(2)").firstChild); return range.getClientRects().length; })(),
         };
       })()`);
-      expect(got, `${width}px`).to.deep.equal({ scrolls: 0, outside: [], short: 1, stacked: width <= 640, app: 1 });
+      expect(got, `${width}px`).to.deep.equal({ scrolls: 0, outside: [], short: 1, stacked: width <= 720, app: 1 });
       await p.close();
     }
   });

@@ -6599,8 +6599,8 @@ html {
 }
 
 /* A phone or a narrow window: each blocked write as three lines (when and which app, the path, why), nothing to scroll
-   to. Four columns left the app's some 70 px, its address broken anywhere. */
-@media (max-width: 640px) {
+   to. Below that, four columns leave too little for the app's address and port: they would be broken anywhere. */
+@media (max-width: 720px) {
   .blocks-table,
   .blocks-table tbody {
     display: block;
