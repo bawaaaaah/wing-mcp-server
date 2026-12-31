@@ -4,6 +4,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { namesDryRun } from "../../core/dry-run.js";
 import type { ChangeAsks, Confirmation, ToldAsk } from "#shared/change-asks.js";
 import {
   SYNC_STRIP_COUNTS,
@@ -140,7 +141,7 @@ export function syncConfigFromBody(body: unknown): { config: Record<string, unkn
   // may send a setting this server has not). The whole settings sent with enabled: false and no confirm are an edit.
   const known = Object.fromEntries(Object.entries(fields).filter(([key]) => Object.hasOwn(WingSyncConfigSchema.shape, key)));
   const off = isOffAsAsked(known) || (fields.enabled === false && how.confirm);
-  const unknown = Object.keys(fields).filter((key) => !Object.hasOwn(known, key) && (!off || /^\W*dry/i.test(key)));
+  const unknown = Object.keys(fields).filter((key) => !Object.hasOwn(known, key) && (!off || namesDryRun(key)));
   if (unknown.length > 0) {
     throw new WingRequestError(`${unknown.join(", ")}: no setting of sync, nor dryRun, confirm, confirmedDevices or confirmedAsks: nothing was changed.`);
   }

@@ -6,6 +6,7 @@ import { expect } from "chai";
 import express from "express";
 import fs from "node:fs";
 import type { Server } from "node:http";
+import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -558,24 +559,32 @@ describe("WING REST routes", () => {
       // Never in an OFF's way: a setting this server does not know, from another version's page.
       expect((await put({ ...SYNC, enabled: false, later: 1, confirm: true })).body.config).to.deep.include({ enabled: false });
       expect((await put({ enabled: false, later: 1 })).status, "the plain OFF").to.equal(200);
-      expect((await put({ enabled: false, dry_run: true })).status).to.equal(400);
+      for (const key of ["dry_run", "_dryRun", "isDryRun", "x-dry-run", "\uff44\uff52\uff59\uff32\uff55\uff4e"]) {
+        expect((await put({ enabled: false, [key]: true })).status, key).to.equal(400);
+        expect((await put({ ...SYNC, enabled: false, confirm: true, [key]: true })).status, key).to.equal(400);
+      }
+      expect((await put({ enabled: false, drywall: 1 })).status, "not a dry run").to.equal(200);
       // The whole settings without confirm are an edit: what it does not know is said, as of any other.
       expect(await send("PUT", "/sync/config", { ...SYNC, enabled: false, dirction: "both" })).to.deep.include({ status: 400 });
       expect((await fetch(`${base}/bridge?dryRun=true`)).status, "a read changes nothing").to.equal(200);
     });
 
     // Review: a route that takes no dry run dropped the key and made the change.
-    it("a dryRun in the body of any other write route is refused (400), however it is spelled, nothing sent to the console", async () => {
+    const writeRoutes = (): (readonly [method: string, route: string, takesDryRun: boolean])[] => {
       const takesOne = new Set(["/bridge", "/bridge/safes", "/bridge/profiles", "/sync/config", "/sync/now"]);
       const listed = express.Router();
       registerWingHttpRoutes(listed, {} as WingPluginContext);
       type Route = { path: string; methods: Record<string, boolean> };
       const writes = (listed.stack as unknown as { route?: Route }[]).flatMap(({ route }) =>
-        route ? Object.keys(route.methods).filter((method) => method !== "get" && !takesOne.has(route.path)).map((method) => [method.toUpperCase(), route.path.replace(/:\w+/g, "1")] as const) : [],
+        route ? Object.keys(route.methods).filter((method) => method !== "get").map((method) => [method.toUpperCase(), route.path.replace(/:\w+/g, "1"), takesOne.has(route.path)] as const) : [],
       );
       expect(writes.length).to.be.greaterThan(50);
-      for (const [method, route] of writes) {
-        for (const key of ["dryRun", "dry_run", "Dry-Run"]) {
+      return writes;
+    };
+
+    it("a dryRun in the body of any other write route is refused (400), however it is spelled, nothing sent to the console", async () => {
+      for (const [method, route] of writeRoutes().filter(([, , takesDryRun]) => !takesDryRun)) {
+        for (const key of ["dryRun", "dry_run", "Dry-Run", "x-dry-run", "\uff44\uff52\uff59\uff32\uff55\uff4e"]) {
           const res = await fetch(base + route, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: true }) });
           expect(res.status, `${method} ${route} ${key}`).to.equal(400);
           expect(((await res.json()) as { error: string }).error, `${method} ${route}`).to.match(/this route takes no dry run|DELETE takes confirm alone/);
@@ -583,18 +592,55 @@ describe("WING REST routes", () => {
       }
     });
 
-    // Review: a body that is not JSON was not read, nor the dryRun in it: the profile was removed, the strips cleared.
-    it("a body that is not JSON is refused (400) by the bridge's routes and POST /sync/now, nothing saved", async () => {
+    // Review: a body that is not JSON was not read, nor the dryRun in it: the profile was removed, the flash written.
+    it("a body that is not a JSON object is refused (400) by every write route, nothing saved nor sent to the console", async () => {
       patchConfig({ showMode: false, bridgeEnabled: true, sync: SYNC, bridgeProfiles: [BridgeProfileSchema.parse(mon)] });
       const before = currentConfig();
-      for (const [method, route] of [["DELETE", "/bridge/profiles/mon"], ["PUT", "/bridge/safes"], ["POST", "/bridge/safes"], ["PUT", "/bridge/profiles"], ["POST", "/bridge"], ["POST", "/sync/now"]] as const) {
-        for (const [type, body] of [["text/plain", '{"dryRun":true}'], ["application/x-www-form-urlencoded", "dryRun=true"], ["multipart/form-data; boundary=x", "--x--"]] as const) {
+      const bodies = [
+        ["text/plain", '{"dryRun":true}'], ["application/x-www-form-urlencoded", "dryRun=true"], ["multipart/form-data; boundary=x", "--x--"], ["application/json", '[{"dryRun":true}]'], ["application/json", "[]"],
+      ] as const;
+      for (const [method, route] of [...writeRoutes(), ["DELETE", "/bridge/profiles/mon"] as const]) {
+        for (const [type, body] of bodies) {
           const res = await fetch(base + route, { method, headers: { "Content-Type": type }, body });
-          expect(res.status, `${method} ${route} ${type}`).to.equal(400);
+          expect({ status: res.status, ...((await res.json()) as { error: string }) }, `${method} ${route} ${type}`).to.deep.include({ status: 400 }).and.to.have.property("error").that.matches(/^The body must be/);
         }
       }
       expect(currentConfig(), "never saved").to.equal(before);
       expect((await fetch(`${base}/bridge/profiles/mon`, { method: "DELETE" })).status, "no body at all").to.equal(200);
+    });
+
+    // Review: an empty body (Content-Length: 0, no Content-Type) was read as the text "", and refused as no JSON.
+    it("a POST with no body, or an empty one, is one that asks for nothing: POST /sync/now runs, the bridge's say what is missing", async () => {
+      patchConfig({ showMode: true, sync: SYNC });
+      /** The answer to a request written by hand: what each client sends for no body. */
+      const raw = (method: string, route: string, headers: readonly string[], body = ""): Promise<{ status: number; body: string }> =>
+        new Promise((resolve, reject) => {
+          const { hostname, port } = new URL(base);
+          let text = "";
+          const socket = connect(Number(port), hostname, () => socket.write([`${method} ${new URL(base + route).pathname} HTTP/1.1`, "Host: x", "Connection: close", ...headers, "", body].join("\r\n")));
+          socket.on("data", (chunk) => (text += chunk.toString()));
+          socket.on("end", () => resolve({ status: Number(text.split(" ")[1]), body: text.slice(text.indexOf("\r\n\r\n") + 4) }));
+          socket.on("error", reject);
+        });
+      const clients = {
+        "fetch, python requests": ["Content-Length: 0"],
+        "curl -X POST": [],
+        "with a type all the same": ["Content-Length: 0", "Content-Type: application/json"],
+        "curl -d ''": ["Content-Length: 0", "Content-Type: application/x-www-form-urlencoded"],
+      };
+      for (const [client, headers] of Object.entries(clients)) {
+        // In show mode it asks what a run without a body is asked: a yes.
+        const asked = await raw("POST", "/sync/now", headers);
+        expect(asked.status, client).to.equal(403);
+        expect(asked.body, client).to.include("every synced strip will be rewritten");
+        expect((await raw("POST", "/bridge", headers)).status, client).to.equal(422);
+      }
+      expect((await raw("POST", "/sync/now", ["Transfer-Encoding: chunked"], "0\r\n\r\n")).status, "an empty stream").to.equal(403);
+      expect((await fetch(`${base}/sync/now`, { method: "POST" })).status).to.equal(403);
+      patchConfig({ showMode: false });
+      const ran = await fetch(`${base}/sync/now`, { method: "POST" });
+      expect({ status: ran.status, error: ((await ran.json()) as { error?: string }).error }).to.deep.equal(await fetch(`${base}/sync/now`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(async (res) => ({ status: res.status, error: ((await res.json()) as { error?: string }).error })));
+      expect(ran.status).to.not.equal(400);
     });
 
     // Review: the dashboard deleted a profile with DELETE ?confirm=1, which says nothing of what it was given for.

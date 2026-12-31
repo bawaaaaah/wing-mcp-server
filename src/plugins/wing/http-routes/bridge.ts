@@ -33,7 +33,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     res.json(ctx.bridge.getStatus());
   });
 
-  router.post("/bridge", ...jsonBodyOnly, async (req: Request, res: Response) => {
+  router.post("/bridge", jsonBodyOnly(), async (req: Request, res: Response) => {
     const body = parseStrictBodyOr400({ ...BRIDGE_CONFIGURE_SHAPE, confirmedAsks: CONFIRMED_ASKS }, req.body, res);
     if (!body) {
       return;
@@ -54,8 +54,8 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     const { mode, confirm, dryRun, confirmedDevices, confirmedAsks, ...change } = body;
     await respond(res, () => setBridgeSafes(ctx, mode ?? defaultMode, change, { confirm, dryRun, confirmedDevices, confirmedAsks }));
   };
-  router.put("/bridge/safes", ...jsonBodyOnly, safesRoute("replace"));
-  router.post("/bridge/safes", ...jsonBodyOnly, safesRoute("add"));
+  router.put("/bridge/safes", jsonBodyOnly(), safesRoute("replace"));
+  router.post("/bridge/safes", jsonBodyOnly(), safesRoute("add"));
 
   /**
    * Device profiles: PUT replaces the list (or applies `mode`), POST adds or updates one, DELETE removes one.
@@ -64,7 +64,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
    * nothing: the refusals of a save, else the status with `asks`, what show mode asks about the change, on or off. With
    * `confirm: true`, `confirmedAsks` (its `told`, or a 403's) and `confirmedDevices` say what the operator agreed to: more by then, 403 again. Console B needs sync.peerHost while the bridge is on (422).
    */
-  router.put("/bridge/profiles", ...jsonBodyOnly, async (req: Request, res: Response) => {
+  router.put("/bridge/profiles", jsonBodyOnly(), async (req: Request, res: Response) => {
     const body = parseStrictBodyOr400({ ...BRIDGE_PROFILES_SHAPE, ...HOW_SHAPE }, req.body, res);
     if (!body) {
       return;
@@ -72,7 +72,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     const { mode, profiles, ids, ...how } = body;
     await respond(res, () => setBridgeProfiles(ctx, (mode ?? "replace") as BridgeProfilesMode, profiles, ids, how));
   });
-  router.post("/bridge/profiles", ...jsonBodyOnly, async (req: Request, res: Response) => {
+  router.post("/bridge/profiles", jsonBodyOnly(), async (req: Request, res: Response) => {
     // The body is the profile, with how to save it beside its fields: a key that is neither is refused.
     const entries = Object.entries((req.body ?? {}) as Record<string, unknown>);
     const parsed = BridgeProfileSchema.strict().safeParse(Object.fromEntries(entries.filter(([key]) => !HOW_KEYS.has(key))));
@@ -86,7 +86,7 @@ export function registerBridgeRoutes(router: Router, ctx: WingPluginContext): vo
     }
     await respond(res, () => setBridgeProfiles(ctx, "upsert", [parsed.data], undefined, { ...how, confirm: confirmed(req) }));
   });
-  router.delete("/bridge/profiles/:id", ...jsonBodyOnly, async (req: Request, res: Response) => {
+  router.delete("/bridge/profiles/:id", jsonBodyOnly(), async (req: Request, res: Response) => {
     // A body is read only to refuse what it asks for beyond the yes: a dry run ignored would remove the profile.
     if (Object.keys((req.body ?? {}) as Record<string, unknown>).some((key) => key !== "confirm")) {
       res.status(400).json({ error: "DELETE takes confirm alone, and nothing was removed. To look at it first, PUT the profiles with mode \"remove\", ids and dryRun: true instead." });

@@ -347,7 +347,7 @@ one reading of the error for both), the body being
 
 | Status | When | Body adds |
 | --- | --- | --- |
-| 400 | The request cannot be read as what the route takes: not JSON, a body or path parameter of the wrong shape (a config that is not an object, a setting PATCH does not edit), a required field missing. | |
+| 400 | The request cannot be read as what the route takes: not JSON, a body or path parameter of the wrong shape (a config that is not an object, a setting PATCH does not edit), a required field missing. A write takes a JSON object or no body at all (an empty one is none): a text, a form or a list is refused, as is a `dryRun` asked of a route that takes none. | |
 | 401 | No valid token or session. | |
 | 403 | Show mode asks the operator first: send the same request again with `"confirm": true` once agreed. On a route that has no `confirm` (the whole-config PUT, a real `POST .../sync/now` aside), show mode's refusal, without `reasons`. | `reasons: string[]` (confirmable only); `devices`, how many connected devices the change cuts off, for `confirmedDevices` (when it stops or restarts what they are connected to); `moving`, `{ A, B }`, how many go to each console (when some change console); `told`, the reasons for the server to recognise, for `confirmedAsks` (`POST .../bridge`, the bridge's profiles and safe strips, `PUT .../sync/config`, `PATCH .../config`); `code` when the change was already confirmed: `changed_meanwhile` (the settings it depends on changed while it waited to be saved) or `more_than_confirmed` (it does what the confirmation did not cover, or to more connected devices) |
 | 404 | The thing named does not exist (a plugin, a preset, a device profile, a passkey). | |

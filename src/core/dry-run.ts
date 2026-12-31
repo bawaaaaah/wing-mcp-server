@@ -4,9 +4,14 @@ import express, { type RequestHandler } from "express";
 
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** Whether `key` is how a client spells a dry run, as the routes that take one name it or not: dryRun, dry_run, dry-run, "dryRun ", dryRun[], dryRun[0]. */
+/**
+ * Whether `key` is how a client spells a dry run, as the routes that take one name it or not: dryRun, dry_run, dry-run,
+ * "dryRun ", dryRun[], dryRun[0], isDryRun, x-dry-run, dryRunOnly, the same in full-width letters or with accents (NFKD).
+ * Not seen: letters of another alphabet that look the same (a Cyrillic "у"), which no client types by mistake; and of a JSON
+ * key given twice, the last one alone is there to read (JSON.parse): `{"dryRun": true, "dryRun": false}` is no dry run.
+ */
 export function namesDryRun(key: string): boolean {
-  return key.replace(/\[.*$/s, "").replace(/[^a-z]/gi, "").toLowerCase() === "dryrun";
+  return key.normalize("NFKD").replace(/\[.*$/s, "").replace(/[^a-z]/gi, "").toLowerCase().includes("dryrun");
 }
 
 /**
@@ -31,18 +36,32 @@ const refuseBodyDryRun: RequestHandler = (req, res, next) => {
   next();
 };
 
-/** The JSON body of a write route that takes no dry run, one that reads no body included: asked for one, it is refused (400), not dropped and the change made. */
-export function jsonBody(options?: Parameters<typeof express.json>[0]): RequestHandler[] {
-  return [express.json(options), refuseBodyDryRun];
-}
-
+/**
+ * Any body but a JSON object is refused (400): what it asks for would not be read, a dryRun in it included. No body, and an
+ * empty one (Content-Length: 0, as `fetch(url, { method: "POST" })` sends), is none: `req.body` undefined.
+ */
 const refuseOtherBody: RequestHandler = (req, res, next) => {
-  if (typeof req.body === "string" && req.body !== "") {
+  if (req.body === "") {
+    req.body = undefined;
+  }
+  const body: unknown = req.body;
+  if (typeof body === "string") {
     res.status(400).json({ error: "The body must be JSON (Content-Type: application/json), and nothing was changed." });
+    return;
+  }
+  if (Array.isArray(body)) {
+    res.status(400).json({ error: "The body must be a JSON object, not a list, and nothing was changed." });
     return;
   }
   next();
 };
 
-/** The JSON body of a route that takes a dry run, or says in its own words that it takes none: any other body (text, a form) is refused (400), as a dryRun in it would not be read. */
-export const jsonBodyOnly: readonly RequestHandler[] = [express.json(), express.text({ type: () => true }), refuseOtherBody];
+/** The JSON body of a route that takes a dry run, or says in its own words that it takes none: any other body (text, a form, a list) is refused (400). */
+export function jsonBodyOnly(options?: Parameters<typeof express.json>[0]): RequestHandler[] {
+  return [express.json(options), express.text({ type: () => true }), refuseOtherBody];
+}
+
+/** The same for a write route that takes no dry run, one that reads no body included: asked for one, it is refused (400), not dropped and the change made. */
+export function jsonBody(options?: Parameters<typeof express.json>[0]): RequestHandler[] {
+  return [...jsonBodyOnly(options), refuseBodyDryRun];
+}

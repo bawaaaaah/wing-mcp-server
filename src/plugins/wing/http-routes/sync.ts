@@ -23,7 +23,7 @@
 // if sent without `confirm`: what the checks find answers 403 again, saying to send the settings
 // without `enabled` with `confirm: true` (the confirm was the OFF's) or to reload the tab.
 
-import express, { type Request, type Response, type Router } from "express";
+import type { Request, Response, Router } from "express";
 import { z } from "zod";
 import { jsonBodyOnly } from "../../../core/dry-run.js";
 import { WingConfirmRequiredError } from "../wing-errors.js";
@@ -58,11 +58,11 @@ export function registerSyncRoutes(router: Router, ctx: WingPluginContext): void
     }
   });
 
-  router.put("/sync/config", express.json(), async (req: Request, res: Response) => {
+  router.put("/sync/config", jsonBodyOnly(), async (req: Request, res: Response) => {
     await respond(res, () => putSyncConfig(ctx, req.body), { otherStatus: 500 });
   });
 
-  router.post("/sync/now", ...jsonBodyOnly, async (req: Request, res: Response) => {
+  router.post("/sync/now", jsonBodyOnly(), async (req: Request, res: Response) => {
     const parsed = SyncNowBody.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: describeSyncIssues(parsed.error) });
