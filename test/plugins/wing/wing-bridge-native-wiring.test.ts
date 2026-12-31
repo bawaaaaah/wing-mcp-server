@@ -177,8 +177,9 @@ describe("WingBridge with the native proxy and discovery on", () => {
     const moved: WingParamChange = { path: "/ch/3/preins/ins", shadow: false, value: "FX1", valueKind: "string", receivedAt: Date.now() };
     cache.applyChange(moved);
     bridge.onParamChange(moved);
-    await waitFor(() => !ready(), 2000, "mapped again").catch(() => undefined);
-    await waitFor(ready, 3000, "map ready");
+    // FX2 leaves with the push; FX1 is given once read there, and the nodes mapped again.
+    expect(bridge.policyFor({ address: "127.0.0.1" })?.refusalFor("/fx/2/dcy")).to.be.a("string");
+    await waitFor(() => bridge.policyFor({ address: "127.0.0.1" })?.refusalFor("/fx/1/dcy") === null && ready(), 3000, "given and mapped again");
     t.send(encodeNodeId(native.idOf("fx/1/dcy")), encodeFloat(4));
     await waitFor(() => native.get("fx/1/dcy") === 4, 2000, "the FX now there");
   });

@@ -62,6 +62,10 @@ class FakeBridge implements PeerLinkBridge<FakePeer> {
   attachPeerClient(client: FakePeer | null): void {
     this.attached.push(client?.name ?? null);
   }
+  doubts = 0;
+  peerLinkInDoubt(): void {
+    this.doubts += 1;
+  }
 }
 
 const quiet = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -310,6 +314,27 @@ describe("PeerConsoleLink", () => {
     expect(link.syncIsAttached).to.equal(false);
     expect(bridge.attached.at(-1)).to.equal(null);
     expect(sync.events).to.deep.equal(["attach B none", "state disabled"]);
+  });
+
+  it("tells the bridge once that console B went silent and once that it is back, sync off", async () => {
+    const { link, bridge } = linkOf(10);
+    let fail = false;
+    const peer = new FakePeer("b1", null, async () => {
+      if (fail) {
+        throw new Error("timeout");
+      }
+      return "WING";
+    });
+    await link.follow("10.0.0.2:2223", () => peer, false);
+    await waitFor(() => peer.reads >= 2);
+    expect(bridge.doubts, "answering all along").to.equal(0);
+    for (const [silent, doubts] of [[true, 1], [false, 2]] as const) {
+      fail = silent;
+      const from = peer.reads;
+      await waitFor(() => peer.reads >= from + 3);
+      expect(bridge.doubts).to.equal(doubts);
+    }
+    await link.disconnect();
   });
 
   it("counts a heartbeat for sync only while sync is attached to the client it was read from", async () => {

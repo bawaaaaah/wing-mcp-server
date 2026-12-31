@@ -72,9 +72,13 @@ inserted in it are writable, its model (`mdl`) aside, and those of no other FX. 
 (`preins/ins`, `postins/ins`) is the engineer's under both scopes: a device that could choose it would
 get any FX of the console by inserting it in its own strip, one another strip uses included. A plain
 write on the insert node itself, `preins` or `postins`, is refused too. The bridge reads the inserts from
-the console: once it answers, then each time any strip's insert changes there, so the right leaves with an
-FX the engineer moves to another strip. While a strip's inserts are not known, none of its FX is writable. An FX inserted in two strips at
-once is writable for a device allowed either.
+the console: once it answers, then each time any strip's insert changes there. The right leaves with an FX
+the engineer moves to another strip as soon as the console says where it went; what a change gives waits for
+the inserts to be read again. When changes may have gone unheard (the console silent for one heartbeat, then
+back; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten first:
+no FX is writable, and all of `/io/in` is protected where a channel or aux is safe, until both are read again,
+a fraction of a second when the console answers. While a strip's inserts are not known, none of its FX is
+writable. An FX inserted in two strips at once is writable for a device allowed either, once both are read.
 
 **The safes do not protect `/fx`.** Marking a strip safe protects its inserts (which FX, on or off), not
 the settings of the FX inserted in it, in the global list as in a profile's extra safes: a device those

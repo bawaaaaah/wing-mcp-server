@@ -1102,25 +1102,35 @@ export class WingPlugin implements McpPlugin {
    * the server keeps renewing into the void and the cache keeps yesterday's names. Observed in real
    * use: after the console was power-cycled overnight, wing_list_names served the previous day's
    * names until something else happened to clear them. Everything the console did while unreachable
-   * was never pushed, so the first successful heartbeat after a failure drops the cache.
+   * was never pushed, so the first successful heartbeat after a failure drops the cache. The bridge
+   * does not wait for it: the FX and patches its rules were built from are forgotten at the first
+   * failure already, and again (read once subscribed again) when the console is back.
    */
   private onHeartbeat(ok: boolean): void {
     // Sync keeps its own count (two misses in a row before console A is taken as down): A coming
     // back is then desynced like B, what it was thought to hold forgotten and a resync asked for.
     this.syncEngine.noteHeartbeat("A", ok);
     if (!ok) {
-      this.heartbeatFailing = true;
+      if (!this.heartbeatFailing) {
+        this.heartbeatFailing = true;
+        this.bridge.pushesMayBeLost();
+      }
       return;
     }
     if (this.heartbeatFailing) {
       this.heartbeatFailing = false;
       console.warn("[wing-plugin] console answered again after being unreachable — dropping the state cache");
+      // The console may have forgotten the subscription: sent again now, or what changes between what
+      // is read again below and the next renewal would go unheard.
+      this.subscriptionHandle?.renew();
       this.invalidateCache("console-reconnected", {});
     }
   }
 
+  /** The bridge forgets, and reads again, what its rules were built from too: ahead of the names, a hundred reads. */
   private invalidateCache(reason: string, detail: Record<string, unknown>): void {
     this.cache.clear();
+    this.bridge.pushesMayBeLost();
     this.eventBus.publish({
       pluginId: this.id,
       type: "cache-invalidated",
@@ -2054,6 +2064,8 @@ export class WingPlugin implements McpPlugin {
     handle.on("change", this.onParamChange);
     handle.on("renewal-gap", this.onSubscriptionGap);
     this.subscriptionHandle = handle;
+    // What was read before now (as the client connected, then during the warm-up) may have changed unheard.
+    this.bridge.pushesMayBeLost();
     this.syncEngine.attach("A", client);
 
     // Fire-and-forget: seeds the name cache (see tools/names.ts) so the first `wing_list_names` call

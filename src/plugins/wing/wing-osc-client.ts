@@ -113,6 +113,8 @@ export interface WingSubscriptionGap {
 
 export interface WingSubscriptionHandle {
   close(): void;
+  /** Sends the subscription again now, ahead of the next renewal: a console that was away forgot it. */
+  renew(): void;
   on(event: "change", cb: (c: WingParamChange) => void): void;
   on(event: "renewal-gap", cb: (gap: WingSubscriptionGap) => void): void;
   off(event: "change", cb: (c: WingParamChange) => void): void;
@@ -149,7 +151,10 @@ interface AbandonedReply {
 class SubscriptionHandleImpl extends EventEmitter implements WingSubscriptionHandle {
   private disposed = false;
 
-  constructor(private readonly disposer: () => void) {
+  constructor(
+    private readonly renewer: () => void,
+    private readonly disposer: () => void,
+  ) {
     super();
   }
 
@@ -159,6 +164,12 @@ class SubscriptionHandleImpl extends EventEmitter implements WingSubscriptionHan
     }
     this.disposed = true;
     this.disposer();
+  }
+
+  renew(): void {
+    if (!this.disposed) {
+      this.renewer();
+    }
   }
 }
 
@@ -585,23 +596,24 @@ export class WingOscClient extends EventEmitter {
       const now = Date.now();
       const gapMs = now - lastRenewAt;
       lastRenewAt = now;
+      try {
+        this.sendRaw(mode, []);
+      } catch (err) {
+        console.error("[wing-osc-client] failed to send subscription renewal:", err);
+      }
       // Measured against the wall clock, not counted in missed ticks: a coalesced interval gives
-      // no indication that it skipped any.
+      // no indication that it skipped any. Said once the renewal is sent: what the owner reads again
+      // then, the console answers subscribed, so no change falls between the two.
       if (gapMs > this.subscriptionInactivityTimeoutMs) {
         handle.emit("renewal-gap", {
           gapMs,
           inactivityTimeoutMs: this.subscriptionInactivityTimeoutMs,
         } satisfies WingSubscriptionGap);
       }
-      try {
-        this.sendRaw(mode, []);
-      } catch (err) {
-        console.error("[wing-osc-client] failed to send subscription renewal:", err);
-      }
     };
 
     const interval = setInterval(renew, this.subscriptionRenewalIntervalMs);
-    const handle = new SubscriptionHandleImpl(() => {
+    const handle = new SubscriptionHandleImpl(renew, () => {
       clearInterval(interval);
       this.activeHandles.delete(handle);
     });

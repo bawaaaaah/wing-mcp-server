@@ -1,9 +1,9 @@
 import { WingBridgeOsc, type BridgeBlockedWrite, type BridgeOscClientInfo, type WingBridgeOscStats } from "./wing-bridge-osc.js";
 import { BridgeIdentityDirectory, type BridgeClient, type ConnectedClient } from "./wing-bridge-directory.js";
 import { BridgeListeners, LISTENER_KINDS, type BridgeListenErrors } from "./wing-bridge-listeners.js";
-import { countSafes, INSERTS_GIVEN, type ClientPolicy, type SafeRules } from "./wing-bridge-safes.js";
+import { countSafes, INSERTS_GIVEN, type ClientPolicy, type InsertKind, type SafeRules } from "./wing-bridge-safes.js";
 import { consoleUnder, peerEndpointKey, routingViewOfSettings, type BridgeSettings } from "./wing-bridge-settings.js";
-import { BridgeConsoleSide, type BridgeSideHost, type InsertStrip } from "./wing-bridge-side.js";
+import { BridgeConsoleSide, type BridgeSideHost, type InsertNode, type InsertStrip } from "./wing-bridge-side.js";
 import { matchProfile, parseDeviceModel, type ClientIdentity } from "./wing-bridge-identity.js";
 import type { BridgeMeterStatus, WingBridgeMeters } from "./wing-bridge-meters.js";
 import { WingNativeProxy, type NativeConsoleStatus, type NativeMeterSession, type NativeProxyStatus } from "./wing-bridge-native.js";
@@ -29,6 +29,7 @@ import { consoleAddress } from "./wing-console-address.js";
 import { errorMessage, exhaustive, type FieldProblem } from "./wing-errors.js";
 import type { WingOscClient, WingParamChange } from "./wing-osc-client.js";
 import type { WingStateCache } from "./wing-state-cache.js";
+import { SYNC_SCENE_CHANGE_PATHS } from "./wing-sync.js";
 import type { BridgeRoutingGateOptions, BridgeRoutingView } from "./wing-show-mode.js";
 
 export { listenFailure, type BridgeListenErrors } from "./wing-bridge-listeners.js";
@@ -308,6 +309,12 @@ export class WingBridge {
       (previous.defaultConsole ?? "A") !== (next.defaultConsole ?? "A") ||
       JSON.stringify(previous.profiles) !== JSON.stringify(next.profiles)
     ) {
+      if (previous && next.enabled && !previous.enabled) {
+        // Nothing followed the consoles meanwhile: closed until read, not as it was before.
+        for (const side of Object.values(this.sides)) {
+          side.forgetReads();
+        }
+      }
       this.rebuildRules();
       void this.resolveSources();
       void this.resolveInserts();
@@ -367,7 +374,22 @@ export class WingBridge {
 
   /** The client attached is connected: what it could not read before (attachClient comes first) is read now. */
   clientConnected(): void {
-    this.sides.A.retryUnresolved();
+    this.sides.A.linkOpened();
+  }
+
+  /**
+   * Console A's pushes may have been lost until now (the plugin's subscription just opened, or dead for
+   * a while then renewed; the console silent, or back; a scene loaded): what the rules were built from is
+   * forgotten, then read again (BridgeConsoleSide.pushesMayBeLost). To be called once the subscription is
+   * (re)sent and the state cache dropped.
+   */
+  pushesMayBeLost(): void {
+    this.sides.A.pushesMayBeLost();
+  }
+
+  /** The same for console B, silent or back: its side renews its own subscription first. */
+  peerLinkInDoubt(): void {
+    this.sides.B.linkInDoubt();
   }
 
   /**
@@ -390,8 +412,13 @@ export class WingBridge {
       this.native.forgetSubtree(processor, consoleId);
     }
     // Any strip's: an FX moved to one nobody follows is no longer in the one it was in.
-    if (INSERT_PATH_RE.test(change.path)) {
-      this.sides[consoleId].insertChanged();
+    const insert = INSERT_PATH_RE.exec(change.path);
+    if (insert) {
+      this.sides[consoleId].insertChanged({ kind: insert[1] as InsertKind, index: Number(insert[2]), node: insert[3] as InsertNode, value: change.value });
+    } else if (consoleId === "B" && SYNC_SCENE_CHANGE_PATHS.has(change.path)) {
+      // A scene rewrites most of the console at once: not every push of it is sure to be heard (console
+      // A's, the plugin says, once it has dropped the state cache).
+      this.sides.B.pushesMayBeLost();
     }
     const match = CONN_PATH_RE.exec(change.path);
     if (!match || !this.settings) {
@@ -842,7 +869,7 @@ export class WingBridge {
       if (!isConsoleId(consoleId)) {
         return;
       }
-      this.sides[consoleId].retryUnresolved();
+      this.sides[consoleId].linkOpened();
     });
     native.on("blocked", (entry) =>
       this.noteBlocked({

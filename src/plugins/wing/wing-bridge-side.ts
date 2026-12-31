@@ -60,6 +60,64 @@ export interface InsertStrip {
   index: number;
 }
 
+/** The two inserts a strip may have. */
+export type InsertNode = "preins" | "postins";
+
+/** The inserts of a strip. An aux has no post-insert: asked for, it would never be known. */
+function insertNodes({ kind }: InsertStrip): readonly InsertNode[] {
+  return kind === "aux" ? ["preins"] : ["preins", "postins"];
+}
+
+function insertKey(kind: InsertKind, index: number, node: InsertNode): string {
+  return `/${kind}/${index}/${node}`;
+}
+
+/** The FX slot an insert's value names ("FX7"), null for none ("NONE", or anything else). */
+function insertedSlot(value: number | string): number | null {
+  const slot = /^FX(\d+)$/i.exec(String(value));
+  return slot ? Number(slot[1]) : null;
+}
+
+/** An insert as the console pushed it: which one, and what it now holds. */
+export interface InsertPush {
+  kind: InsertKind;
+  index: number;
+  node: InsertNode;
+  value: number | string;
+}
+
+/** Insert pushes heard, the last of each insert and of each FX slot: what they take away from inserts read before them. */
+class InsertPushes {
+  /** What each insert pushed holds. */
+  private readonly slotOf = new Map<string, number | null>();
+  /** The insert each FX slot pushed went to. */
+  private readonly insertOf = new Map<number, string>();
+
+  constructor(...pushes: InsertPush[]) {
+    for (const push of pushes) {
+      this.note(push);
+    }
+  }
+
+  get empty(): boolean {
+    return this.slotOf.size === 0;
+  }
+
+  note({ kind, index, node, value }: InsertPush): void {
+    const key = insertKey(kind, index, node);
+    const slot = insertedSlot(value);
+    this.slotOf.set(key, slot);
+    if (slot !== null) {
+      this.insertOf.set(slot, key);
+    }
+  }
+
+  /** The inserts among those no push contradicts: none is added, only a read gives one. */
+  keptOf(inserts: ReadonlyMap<string, number>): ReadonlyMap<string, number> {
+    return new Map([...inserts].filter(([key, slot]) => (this.slotOf.get(key) ?? slot) === slot && this.slotOf.get(key) !== null && (this.insertOf.get(slot) ?? key) === key));
+  }
+}
+
 /** What the rules of every side are built from: the bridge settings that bear on safes. */
 export interface SideRuleSettings {
   safes: BridgeSafes;
@@ -159,11 +217,12 @@ export class BridgeConsoleSide implements Disposable {
   private attachedAt = 0;
   private subscription: WingSubscriptionHandle | null = null;
   private readonly sources = new Map<string, StripSources>();
-  private inserts: ReadonlyMap<string, number[]> = new Map();
-  /** Every insert followed was read. */
-  private insertsKnown = true;
+  /** The FX slot in each insert followed that holds one, by its key (insertKey). */
+  private inserts: ReadonlyMap<string, number> = new Map();
   /** The inserts are read again shortly (insertChanged). */
   private insertsDue: NodeJS.Timeout | null = null;
+  /** The insert pushes heard since the read under way began (null: none under way), which its answers may predate. */
+  private pushedMeanwhile: InsertPushes | null = null;
   private insertGeneration = 0;
   private resolveGeneration = 0;
   private safeRules: SafeRules;
@@ -180,6 +239,8 @@ export class BridgeConsoleSide implements Disposable {
 
   private readonly onPush = (msg: ConsolePush): void => this.host.onPush(this.id, msg);
   private readonly onChange = (change: WingParamChange): void => this.host.onChange(this.id, change);
+  /** The side's own subscription was dead for a while, then renewed. */
+  private readonly onGap = (): void => this.pushesMayBeLost();
 
   constructor(
     readonly id: BridgeConsole,
@@ -238,6 +299,7 @@ export class BridgeConsoleSide implements Disposable {
     if (this.current) {
       this.current.off("push", this.onPush);
       this.subscription?.off("change", this.onChange);
+      this.subscription?.off("renewal-gap", this.onGap);
       this.subscription?.close();
       this.subscription = null;
     }
@@ -249,6 +311,7 @@ export class BridgeConsoleSide implements Disposable {
         try {
           this.subscription = client.subscribe();
           this.subscription.on("change", this.onChange);
+          this.subscription.on("renewal-gap", this.onGap);
         } catch (err) {
           this.host.noteError(`could not subscribe to console ${this.id}: ${errorMessage(err)}`);
         }
@@ -265,21 +328,56 @@ export class BridgeConsoleSide implements Disposable {
    */
   private forgetConsoleState(): void {
     this.attachedAt = Date.now();
+    this.forgetReads();
+    this.host.rulesChanged();
+  }
+
+  /**
+   * What was read from the console no longer stands, nor does a read under way: all of /io/in
+   * protected and no FX writable until read again. The caller builds the rules again.
+   */
+  forgetReads(): void {
     this.resolveGeneration += 1;
     this.insertGeneration += 1;
+    this.pushedMeanwhile = null;
     this.clearInsertsDue();
-    // A new client starts afresh: the backoff earned by the previous one says nothing about it.
+    // The backoff earned until now says nothing about what comes next.
     this.cancelRetries();
     this.sources.clear();
     this.inserts = new Map();
+  }
+
+  /**
+   * Pushes of this console may have been lost (its subscription dead for a while, or not there yet;
+   * the console silent, then back; a scene loaded): an FX may have been moved, or a safe strip
+   * re-patched, unheard. What was read is forgotten first (closed until known), then read again.
+   */
+  pushesMayBeLost(): void {
+    // Off (or not set up), nothing uses what was read: turned on, all of it is read again.
+    if (!this.host.configured() || !this.host.enabled()) {
+      return;
+    }
+    this.forgetReads();
     this.host.rulesChanged();
+    void this.resolveSources();
+    void this.resolveInserts();
+  }
+
+  /** The console was silent or came back: it may have forgotten the side's own subscription, sent again before what was read is. */
+  linkInDoubt(): void {
+    this.subscription?.renew();
+    this.pushesMayBeLost();
   }
 
   /** Builds this console's rules and policies from its own input patches and inserted FX. */
   rebuild(s: SideRuleSettings): void {
     const opts = { protectGlobal: s.protectGlobal, mode: s.safesMode, scope: s.safesScope };
     const lookup = (kind: "ch" | "aux", index: number) => this.sources.get(`${kind}:${index}`);
-    const inserts = (kind: InsertKind, index: number) => this.inserts.get(`${kind}:${index}`);
+    const inserts = (kind: InsertKind, index: number) =>
+      insertNodes({ kind, index }).flatMap((node) => {
+        const slot = this.inserts.get(insertKey(kind, index, node));
+        return slot === undefined ? [] : [slot];
+      });
     this.safeRules = s.safesMode === "blacklist" ? buildSafeRules(s.safes, lookup, opts) : buildSafeRules(emptyBridgeSafes(), lookup, opts);
     this.global = buildGlobalPolicy(s.safes, lookup, opts, inserts);
     this.profilePolicies.clear();
@@ -306,41 +404,64 @@ export class BridgeConsoleSide implements Disposable {
     this.clearInsertsDue();
     const generation = ++this.insertGeneration;
     const wanted = this.inUse() ? this.host.insertStrips() : [];
-    const resolved = new Map<string, number[]>();
+    const resolved = new Map<string, number>();
+    const pushed = new InsertPushes();
+    this.pushedMeanwhile = pushed;
+    let known = 0;
     for (const strip of wanted) {
       const slots = await this.readInserts(strip);
       if (generation !== this.insertGeneration) {
         return;
       }
       if (slots) {
-        resolved.set(`${strip.kind}:${strip.index}`, slots);
+        known += 1;
+        for (const [key, slot] of slots) {
+          resolved.set(key, slot);
+        }
       }
     }
-    // Unchanged, nothing is built again: that would hold the tablets' writes until the node map is walked again.
-    if (!isDeepStrictEqual(this.inserts, resolved)) {
-      this.inserts = resolved;
-      this.host.rulesChanged();
+    this.pushedMeanwhile = null;
+    // An answer from before a push heard meanwhile gives nothing that push took away.
+    this.setInserts(pushed.keptOf(resolved));
+    if (!pushed.empty) {
+      this.readInsertsSoon();
     }
-    this.insertsKnown = resolved.size === wanted.length;
-    if (!this.insertsKnown && this.current && this.host.enabled()) {
+    if (known < wanted.length && this.current && this.host.enabled()) {
       this.insertsRetry.schedule();
     } else {
       this.insertsRetry.reset();
     }
   }
 
+  /** Unchanged, nothing is built again: that would hold the tablets' writes until the node map is walked again. */
+  private setInserts(inserts: ReadonlyMap<string, number>): void {
+    if (!isDeepStrictEqual(this.inserts, inserts)) {
+      this.inserts = inserts;
+      this.host.rulesChanged();
+    }
+  }
+
   /**
-   * An insert of any strip of this console changed: all those followed are read again. An FX moved to a
-   * strip nobody follows is gone from the one it was in, which the console may not say. Once for the
-   * many a scene recall changes.
+   * An insert of any strip of this console changed. An FX moved to another strip, followed or not, is
+   * gone from the one it was in, which the console may not say: the right to it leaves with this push
+   * already, whether or not the console then answers. What it gives comes only from reading all those
+   * followed again, once for the many a scene recall changes. A read under way goes on: given up at
+   * every push, a steady stream of them would let none ever finish.
    */
-  insertChanged(): void {
-    if (this.insertsDue || !this.inUse() || !this.host.enabled() || this.host.insertStrips().length === 0) {
+  insertChanged(push: InsertPush): void {
+    if (!this.inUse() || !this.host.enabled() || this.host.insertStrips().length === 0) {
       return;
     }
-    // A read under way may have read what was there before: it must not land.
-    this.insertGeneration += 1;
-    this.insertsDue = this.timers.timeout(() => void this.resolveInserts(), INSERTS_SETTLE_MS);
+    this.setInserts(new InsertPushes(push).keptOf(this.inserts));
+    if (this.pushedMeanwhile) {
+      this.pushedMeanwhile.note(push);
+    } else {
+      this.readInsertsSoon();
+    }
+  }
+
+  private readInsertsSoon(): void {
+    this.insertsDue ??= this.timers.timeout(() => void this.resolveInserts(), INSERTS_SETTLE_MS);
   }
 
   private clearInsertsDue(): void {
@@ -348,18 +469,18 @@ export class BridgeConsoleSide implements Disposable {
     this.insertsDue = null;
   }
 
-  /** The FX slots inserted in a strip, or undefined when one of its inserts cannot be read. */
-  private async readInserts({ kind, index }: InsertStrip): Promise<number[] | undefined> {
-    const slots: number[] = [];
-    // An aux has no post-insert: asked for, it would never be known.
-    for (const insert of kind === "aux" ? ["preins"] : ["preins", "postins"]) {
-      const value = await this.readLeaf(`/${kind}/${index}/${insert}/ins`);
+  /** The FX slot in each insert of a strip that holds one, or undefined when one of its inserts cannot be read. */
+  private async readInserts(strip: InsertStrip): Promise<[key: string, slot: number][] | undefined> {
+    const { kind, index } = strip;
+    const slots: [string, number][] = [];
+    for (const node of insertNodes(strip)) {
+      const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`);
       if (value === undefined) {
         return undefined;
       }
-      const slot = /^FX(\d+)$/i.exec(String(value));
-      if (slot) {
-        slots.push(Number(slot[1]));
+      const slot = insertedSlot(value);
+      if (slot !== null) {
+        slots.push([insertKey(kind, index, node), slot]);
       }
     }
     return slots;
@@ -415,16 +536,18 @@ export class BridgeConsoleSide implements Disposable {
     }
   }
 
-  /** A link to this console just opened: patches and inserts it did not give earlier may come now. */
-  retryUnresolved(): void {
+  /**
+   * A link to this console just opened: patches it did not give earlier may come now. The inserts are
+   * read again even when known: the link may have dropped with the network, too briefly for the
+   * heartbeat to see, and a change made meanwhile gone unheard.
+   */
+  linkOpened(): void {
     if (!this.safeRules.sourcesReady) {
       this.sourcesRetry.clear();
       void this.resolveSources();
     }
-    if (!this.insertsKnown) {
-      this.insertsRetry.clear();
-      void this.resolveInserts();
-    }
+    this.insertsRetry.clear();
+    void this.resolveInserts();
   }
 
   /**

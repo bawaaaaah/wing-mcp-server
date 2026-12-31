@@ -21,6 +21,8 @@ export interface PeerLinkSync<C> {
 /** What the link tells the bridge (WingBridge is one): the client it reads console B through. */
 export interface PeerLinkBridge<C> {
   attachPeerClient(client: C | null): void;
+  /** Console B stopped answering, or answers again: pushes of it may have been lost. */
+  peerLinkInDoubt(): void;
 }
 
 /** From one unanswered read to the next while console B has yet to answer sync (askUntilAnswered). */
@@ -58,6 +60,8 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
    * each time sync is attached: a read sent before then is not the new attachment's.
    */
   private attachment: symbol | null = null;
+  /** The client's last heartbeat went unanswered. */
+  private silent = false;
   /** Why `client` failed to connect, null when it did. */
   private connectError: { message: string; failure: ConsoleFailure | null } | null = null;
 
@@ -177,7 +181,8 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
    * bridge's (BridgeConsoleStatus.oscReachable). Sync hears it only in the attachment it was sent in: a
    * read still in flight when sync lets go of B (detachSync) or B's client is replaced (disconnect)
    * answers for a peer sync no longer watches, and must not count for the next one, nor for the same
-   * B watched again (sync off, then on).
+   * B watched again (sync off, then on). The bridge hears of B going silent and answering again, sync
+   * on or off.
    */
   private startHeartbeat(peer: C): void {
     this.heartbeat = this.timers.interval(() => this.readHeartbeat(peer), this.options.heartbeatIntervalMs);
@@ -189,6 +194,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
     const forSync = (): boolean => attachment !== null && this.attachment === attachment;
     peer.get(this.options.heartbeatPath).then(
       () => {
+        this.noteAnswered(peer, true);
         if (forSync()) {
           this.options.sync.noteHeartbeat("B", true);
         }
@@ -196,12 +202,22 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
       // Unlike console A's, a full queue counts as a miss here: B's queue only holds sync's own
       // requests (one per strip at most), so a full one means B is not keeping up.
       (err: unknown) => {
+        this.noteAnswered(peer, false);
         if (forSync()) {
           this.options.sync.noteHeartbeat("B", false, errorMessage(err), consoleFailureOf(err));
           missed?.();
         }
       },
     );
+  }
+
+  /** Told once when `peer` goes silent, once when it is back; a read that outlived its client says nothing. */
+  private noteAnswered(peer: C, answered: boolean): void {
+    if (this.current !== peer || this.silent === !answered) {
+      return;
+    }
+    this.silent = !answered;
+    this.options.bridge.peerLinkInDoubt();
   }
 
   /** Closes the client: sync and the bridge let go of it first, and its heartbeat stops. */
@@ -215,6 +231,7 @@ export class PeerConsoleLink<C extends PeerLinkClient> implements AsyncDisposabl
     this.options.bridge.attachPeerClient(null);
     this.attachment = null;
     this.connectError = null;
+    this.silent = false;
     this.key = "";
     const peer = this.current;
     this.current = null;

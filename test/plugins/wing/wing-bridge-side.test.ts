@@ -5,7 +5,7 @@
 import { expect } from "chai";
 import type { TimerSet } from "../../../src/core/timer-set.js";
 import { EventEmitter } from "node:events";
-import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type InsertStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
+import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type InsertPush, type InsertStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole } from "../../../src/plugins/wing/wing-config.js";
 import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "../../../src/plugins/wing/wing-osc-client.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
@@ -14,8 +14,12 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class FakeSubscription extends EventEmitter implements WingSubscriptionHandle {
   closed = false;
+  renewals = 0;
   close(): void {
     this.closed = true;
+  }
+  renew(): void {
+    this.renewals += 1;
   }
 }
 
@@ -46,6 +50,9 @@ class FakeClient extends EventEmitter implements BridgeSideClient {
     return null;
   }
 }
+
+/** FX`slot` inserted in channel 9, which nobody follows. */
+const moved = (slot: number): InsertPush => ({ kind: "ch", index: 9, node: "preins", value: `FX${slot}` });
 
 const leaf = (path: string, value: number | string): WingGetResult => ({ path, kind: "leaf", valueKind: typeof value === "number" ? "int" : "string", value });
 
@@ -231,7 +238,7 @@ describe("BridgeConsoleSide", () => {
     side.close();
   }).timeout(5000);
 
-  it("a link just opened reads the inserts not known yet at once; none is read while the bridge is off or closing", async () => {
+  it("a link just opened reads the inserts again at once; none is read while the bridge is off or closing", async () => {
     const host = mixOfBus2();
     const side = sideOf("A", host);
     let up = false;
@@ -239,24 +246,26 @@ describe("BridgeConsoleSide", () => {
     side.attach(client);
     await sleep(10);
     up = true;
-    side.retryUnresolved();
+    side.linkOpened();
     await sleep(10);
     expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.equal(null);
+    side.linkOpened();
+    await sleep(10);
     const reads = inserts(client);
-    side.retryUnresolved();
+    expect(reads, "known: read again all the same, a change may have gone unheard while the link was down").to.equal(3);
     host.on = false;
-    side.insertChanged();
+    side.insertChanged(moved(5));
     await sleep(100);
     expect(inserts(client), "all known, then off").to.equal(reads);
     host.on = true;
-    side.insertChanged();
+    side.insertChanged(moved(5));
     side.abandonReads();
     await sleep(100);
     expect(inserts(client), "closing").to.equal(reads);
     side.close();
   });
 
-  it("any strip's insert changing reads those followed again from the console, not the cache, once for a burst; a read under way does not land", async () => {
+  it("any strip's insert changing reads those followed again from the console, not the cache, once for a burst; a read under way gives nothing back", async () => {
     const cache = new WingStateCache();
     cache.applyChange({ path: "/bus/2/preins/ins", value: "FX3" });
     const host = mixOfBus2();
@@ -284,14 +293,126 @@ describe("BridgeConsoleSide", () => {
     slot = "NONE";
     const reads = inserts(client);
     for (let i = 0; i < 100; i += 1) {
-      side.insertChanged();
+      side.insertChanged(moved(3));
     }
-    await sleep(80);
-    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.not.equal(null);
-    expect(inserts(client) - reads, "once").to.equal(1);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix"), "at once").to.not.equal(null);
     (answerNow as (() => void) | null)?.();
     await sleep(10);
     expect(side.globalPolicy.refusalFor("/fx/3/mix"), "the old answer").to.not.equal(null);
+    expect(inserts(client) - reads, "none more yet").to.equal(0);
+    await sleep(80);
+    expect(side.globalPolicy.refusalFor("/fx/3/mix")).to.not.equal(null);
+    expect(inserts(client) - reads, "once").to.equal(1);
+    side.close();
+  });
+
+  it("an FX pushed into another strip is refused with that push, the console silent since, the other FX kept", async () => {
+    const host = new FakeHost();
+    host.settings = { safes: { ...emptyBridgeSafes(), bus: [1, 2, 3, 4, 5, 6, 7, 8] }, safesMode: "whitelist", safesScope: "mix", protectGlobal: true, profiles: [] };
+    host.mix = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => ({ kind: "bus", index }));
+    const side = sideOf("A", host);
+    let silent = false;
+    const client = new (class extends FakeClient {
+      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
+        return silent ? new Promise(() => undefined) : super.get(path);
+      }
+    })((path) => leaf(path, path.endsWith("/preins/ins") ? `FX${path.split("/")[2]}` : "NONE"));
+    side.attach(client);
+    await sleep(20);
+    const given = (): number[] => [1, 2, 3, 4, 5, 6, 7, 8].filter((slot) => side.globalPolicy.refusalFor(`/fx/${slot}/mix`) === null);
+    expect(given()).to.deep.equal([1, 2, 3, 4, 5, 6, 7, 8]);
+    silent = true;
+    side.insertChanged(moved(3));
+    expect(given(), "at once").to.deep.equal([1, 2, 4, 5, 6, 7, 8]);
+    // Into a followed strip: the one it left loses it, the one it replaces is out, and it is only given once read there.
+    side.insertChanged({ kind: "bus", index: 5, node: "preins", value: "FX1" });
+    side.insertChanged({ kind: "bus", index: 8, node: "preins", value: "NONE" });
+    side.insertChanged({ kind: "bus", index: 2, node: "preins", value: "FX2" });
+    expect(given()).to.deep.equal([2, 4, 6, 7]);
+    await sleep(80);
+    side.insertChanged(moved(4));
+    expect(given(), "while they are read again").to.deep.equal([2, 6, 7]);
+    side.close();
+  });
+
+  it("a steady stream of insert pushes does not keep the inserts from being read, nor gives back what it took", async () => {
+    const host = mixOfBus2();
+    host.mix = [{ kind: "bus", index: 2 }, { kind: "bus", index: 3 }];
+    host.settings = { ...(host.settings as SideRuleSettings), safes: { ...emptyBridgeSafes(), bus: [2, 3] } };
+    const side = sideOf("A", host);
+    let postOf2 = "NONE";
+    const client = new (class extends FakeClient {
+      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
+        const result = await super.get(path);
+        await sleep(30);
+        return result;
+      }
+    })((path) => leaf(path, path === "/bus/2/preins/ins" ? "FX3" : path === "/bus/2/postins/ins" ? postOf2 : path === "/bus/3/preins/ins" ? "FX6" : "NONE"));
+    side.attach(client);
+    await sleep(200);
+    expect(side.globalPolicy.refusalFor("/fx/6/mix")).to.equal(null);
+    postOf2 = "FX7";
+    let gaveBack = false;
+    // The engineer keeps moving FX3 about (its old insert never cleared by the console), and FX7 is now on bus 2.
+    const stream = setInterval(() => side.insertChanged(moved(3)), 10);
+    try {
+      const until = Date.now() + 1200;
+      await sleep(15);
+      while (Date.now() < until && side.globalPolicy.refusalFor("/fx/7/mix") !== null) {
+        gaveBack ||= side.globalPolicy.refusalFor("/fx/3/mix") === null;
+        await sleep(5);
+      }
+      expect(side.globalPolicy.refusalFor("/fx/7/mix"), "read in spite of the stream").to.equal(null);
+      expect(side.globalPolicy.refusalFor("/fx/6/mix")).to.equal(null);
+      expect(gaveBack, "FX3 stays refused").to.equal(false);
+    } finally {
+      clearInterval(stream);
+      side.close();
+    }
+  });
+
+  it("pushes maybe lost: nothing given and all of /io/in refused at once, until read again; nothing while the bridge is off", async () => {
+    const host = mixOfBus2();
+    host.routesToB = true;
+    const side = sideOf("B", host);
+    let slot = "FX3";
+    const client = new FakeClient((path) => (path === "/bus/2/preins/ins" ? leaf(path, slot) : patched(path)));
+    side.attach(client);
+    await sleep(10);
+    const given = (path: string): boolean => side.globalPolicy.refusalFor(path) === null;
+    expect(given("/fx/3/mix")).to.equal(true);
+    slot = "FX4";
+    const subscription = client.subscriptions[0];
+    subscription?.emit("renewal-gap", { gapMs: 12_000, inactivityTimeoutMs: 10_000 });
+    expect(given("/fx/3/mix"), "at once").to.equal(false);
+    await sleep(10);
+    expect([given("/fx/3/mix"), given("/fx/4/mix")]).to.deep.equal([false, true]);
+    slot = "FX5";
+    side.linkInDoubt();
+    expect(subscription?.renewals, "subscribed again first").to.equal(1);
+    expect(given("/fx/4/mix")).to.equal(false);
+    await sleep(10);
+    expect(given("/fx/5/mix")).to.equal(true);
+    host.on = false;
+    const reads = client.reads.length;
+    side.linkInDoubt();
+    await sleep(10);
+    expect(client.reads.length, "off").to.equal(reads);
+    side.close();
+  });
+
+  it("pushes maybe lost: a safe strip's patch is read again, all of /io/in refused until then", async () => {
+    const side = sideOf("A", new FakeHost());
+    let input = 7;
+    side.attach(new FakeClient((path) => (path === "/ch/1/in/conn/in" ? leaf(path, input) : patched(path))));
+    await sleep(10);
+    expect(side.globalPolicy.refusalFor("/io/in/A/9/g")).to.equal(null);
+    input = 9;
+    side.pushesMayBeLost();
+    expect(side.safesState(1)).to.equal("resolving");
+    await sleep(10);
+    expect(side.globalPolicy.refusalFor("/io/in/A/9/g")).to.be.a("string");
+    expect(side.globalPolicy.refusalFor("/io/in/A/7/g")).to.equal(null);
     side.close();
   });
 

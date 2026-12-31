@@ -37,9 +37,11 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
   let plugin: WingPlugin;
   let bridgePort: number;
   let app: UDPPort;
+  let config: Record<string, unknown>;
 
   beforeEach(async () => {
-    mock = new WingMockServer({ applyPlainSets: true });
+    // Every read answered, as a console does: the names, read again after an outage, hold nothing back.
+    mock = new WingMockServer({ applyPlainSets: true, answerUnknownAddresses: true });
     mock.defineLeaf("/mtx/1/preins/ins", "s", "FX7");
     mock.defineLeaf("/mtx/1/postins/ins", "s", "NONE");
     mock.defineLeaf("/ch/9/preins/ins", "s", "NONE");
@@ -49,7 +51,7 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     meters = new WingMeterSimulator();
     const { tcpPort } = await meters.start();
     bridgePort = await freeUdpPort();
-    const config = {
+    config = {
       host: "127.0.0.1",
       oscPort,
       meterTcpPort: tcpPort,
@@ -92,5 +94,139 @@ describe("WingPlugin: the FX inserted in a listed strip, read from the console",
     mock.defineLeaf("/mtx/1/preins/ins", "s", "NONE");
     mock.setParam("/ch/9/preins/ins", "FX7");
     await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused");
+  });
+
+  interface Internals {
+    onSubscriptionGap(gap: { gapMs: number; inactivityTimeoutMs: number }): void;
+    onHeartbeat(ok: boolean): void;
+    warmCache(): Promise<void>;
+  }
+  const internals = (): Internals => plugin as unknown as Internals;
+  /** The engineer moves FX7 to channel 9, and no push of it reaches the server. */
+  const moveUnheard = (): void => {
+    mock.defineLeaf("/mtx/1/preins/ins", "s", "NONE");
+    mock.defineLeaf("/ch/9/preins/ins", "s", "FX7");
+  };
+
+  it("moved unheard while the subscription was dead: refused as soon as the gap is seen, and once read again", async () => {
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
+    moveUnheard();
+    internals().onSubscriptionGap({ gapMs: 12_000, inactivityTimeoutMs: 10_000 });
+    expect(refusal("/fx/7/dcy"), "until read again").to.be.a("string");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(refusal("/fx/7/dcy"), "read again").to.be.a("string");
+  });
+
+  it("moved unheard while the console was silent: refused from the first heartbeat missed, still once it is back", async () => {
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
+    moveUnheard();
+    internals().onHeartbeat(false);
+    expect(refusal("/fx/7/dcy"), "at the first miss").to.be.a("string");
+    internals().onHeartbeat(true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(refusal("/fx/7/dcy"), "back").to.be.a("string");
+    // Nothing moved this time: given back within moments.
+    mock.defineLeaf("/mtx/1/preins/ins", "s", "FX7");
+    internals().onHeartbeat(false);
+    internals().onHeartbeat(true);
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable again");
+  });
+
+  it("moved unheard as a scene was loaded: refused once the scene is announced", async () => {
+    await waitUntil(() => refusal("/fx/7/dcy") === null, "FX7 writable");
+    await waitUntil(() => mock.subscriberCount() > 0, "subscribed");
+    moveUnheard();
+    mock.setParam("/$ctl/lib/$actidx", 3);
+    await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(refusal("/fx/7/dcy"), "read again").to.be.a("string");
+  });
+
+  it("moved with a push while the console answers no read, eight strips listed: refused at once, not once the reads give up", async () => {
+    await plugin.stop();
+    const strips = [1, 2, 3, 4, 5, 6, 7, 8];
+    for (const n of strips) {
+      mock.defineLeaf(`/mtx/${n}/preins/ins`, "s", `FX${n}`);
+      mock.defineLeaf(`/mtx/${n}/postins/ins`, "s", "NONE");
+    }
+    config.bridgeProfiles = [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { mtx: strips } }];
+    plugin = new WingPlugin({ get: () => config, set: async () => undefined }, new EventBus());
+    await plugin.start();
+    await waitUntil(() => strips.every((n) => refusal(`/fx/${n}/dcy`) === null) && mock.subscriberCount() > 0, "all writable");
+    (mock as unknown as { handleGet(): void }).handleGet = () => undefined;
+    mock.setParam("/ch/9/preins/ins", "FX7");
+    await waitUntil(() => typeof refusal("/fx/7/dcy") === "string", "FX7 refused", 300);
+    expect(refusal("/fx/8/dcy"), "the others stay").to.equal(null);
+  });
+
+  it("moved during the warm-up, before the subscription: read again once subscribed", async () => {
+    await plugin.stop();
+    config.warmCacheOnConnect = true;
+    plugin = new WingPlugin({ get: () => config, set: async () => undefined }, new EventBus());
+    let writableBefore: boolean | null = null;
+    internals().warmCache = async () => {
+      await waitUntil(() => refusal("/fx/7/dcy") === null, "read as the client connected");
+      writableBefore = true;
+      moveUnheard();
+    };
+    await plugin.start();
+    expect(writableBefore).to.equal(true);
+    expect(refusal("/fx/7/dcy"), "at once").to.be.a("string");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(refusal("/fx/7/dcy"), "read again").to.be.a("string");
+  });
+});
+
+describe("WingPlugin: the FX inserted on console B, moved unheard while B was silent", () => {
+  it("is refused from the first heartbeat missed, and once B is back", async () => {
+    const consoleA = new WingMockServer();
+    const consoleB = new WingMockServer();
+    consoleB.defineLeaf("/$syscfg/$cnsmdl", "s", "wing");
+    consoleB.defineLeaf("/mtx/1/preins/ins", "s", "FX7");
+    consoleB.defineLeaf("/mtx/1/postins/ins", "s", "NONE");
+    const meters = new WingMeterSimulator();
+    const { oscPort } = await consoleA.start();
+    const { oscPort: peerOscPort } = await consoleB.start();
+    const { tcpPort } = await meters.start();
+    const config = {
+      host: "127.0.0.1",
+      oscPort,
+      meterTcpPort: tcpPort,
+      meterUdpPort: await freeUdpPort(),
+      warmCacheOnConnect: false,
+      bridgeEnabled: true,
+      bridgeOscPort: await freeUdpPort(),
+      bridgeProfiles: [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", console: "B", allow: { mtx: [1] } }],
+      sync: { enabled: false, peerHost: "127.0.0.1", peerOscPort },
+    };
+    const plugin = new WingPlugin({ get: () => config, set: async () => undefined }, new EventBus());
+    const refusal = (): string | null | undefined => (plugin as unknown as { bridge: WingBridge }).bridge.policyFor({ address: "127.0.0.1" }, "B")?.refusalFor("/fx/7/dcy");
+    interface Peer { peer: { client: { get(path: string): Promise<unknown> } | null; heartbeatTimer: { _onTimeout(): void } | null } }
+    try {
+      await plugin.start();
+      await waitUntil(() => refusal() === null, "FX7 writable");
+      const { peer } = plugin as unknown as Peer;
+      const client = peer.client;
+      expect(client).to.not.equal(null);
+      if (!client) {
+        return;
+      }
+      const get = client.get.bind(client);
+      client.get = () => Promise.reject(new Error("timeout"));
+      peer.heartbeatTimer?._onTimeout();
+      await waitUntil(() => typeof refusal() === "string", "refused at the first miss");
+      consoleB.defineLeaf("/mtx/1/preins/ins", "s", "NONE");
+      client.get = get;
+      peer.heartbeatTimer?._onTimeout();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(refusal()).to.be.a("string");
+      consoleB.setParam("/mtx/1/preins/ins", "FX7");
+      await waitUntil(() => refusal() === null, "writable again, inserted there again");
+    } finally {
+      await plugin.stop();
+      await meters.stop();
+      await consoleA.stop();
+      await consoleB.stop();
+    }
   });
 });
