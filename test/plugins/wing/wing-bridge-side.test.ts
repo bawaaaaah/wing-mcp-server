@@ -370,6 +370,49 @@ describe("BridgeConsoleSide", () => {
     side.close();
   }).timeout(6000);
 
+  it("the bridge turned off while a scene settles, its inserts being read or about to be: none is read any more", async () => {
+    const host = mixOfBus2();
+    const side = sideOf("A", host);
+    const client = new (class extends FakeClient {
+      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
+        const result = await super.get(path);
+        await sleep(20);
+        return result;
+      }
+    })(patched);
+    side.attach(client);
+    await sleep(100);
+    const reads = client.reads.length;
+    side.sceneLoaded();
+    host.on = false;
+    side.turnedOff();
+    await sleep(1700);
+    expect(client.reads.filter((path) => path.endsWith("/ins")).length - reads, "the one sent already").to.equal(1);
+    // On again: a read due, then off before it is.
+    host.on = true;
+    side.insertChanged(moved(5));
+    side.turnedOff();
+    host.on = false;
+    void side.resolveInserts();
+    await sleep(100);
+    expect(client.reads.length - reads).to.equal(1);
+    side.close();
+  }).timeout(4000);
+
+  it("a scene loaded, then pushes maybe lost before it has settled: still read once more when it has", async () => {
+    const side = sideOf("A", mixOfBus2());
+    const client = new FakeClient(patched);
+    side.attach(client);
+    side.sceneLoaded();
+    await sleep(300);
+    side.pushesMayBeLost();
+    await sleep(100);
+    const reads = client.reads.length;
+    await sleep(1600);
+    expect(client.reads.length - reads).to.equal(2);
+    side.close();
+  }).timeout(4000);
+
   it("a steady stream of insert pushes does not keep the inserts from being read, nor gives back what it took", async () => {
     const host = mixOfBus2();
     host.mix = [{ kind: "bus", index: 2 }, { kind: "bus", index: 3 }];

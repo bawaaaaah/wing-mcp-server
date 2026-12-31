@@ -325,7 +325,7 @@ export class WingBridge {
       // Off since the process started: the routing it last ran with is the one saved (a restart).
       this.lastActiveRouting ??= next.lastActiveRouting ?? null;
       for (const side of Object.values(this.sides)) {
-        side.cancelRetries();
+        side.turnedOff();
       }
     }
     this.identities.updateRecheck(next.enabled);

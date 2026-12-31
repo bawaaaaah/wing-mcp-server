@@ -359,9 +359,7 @@ export class BridgeConsoleSide implements Disposable {
    */
   forgetReads(): void {
     this.resolveGeneration += 1;
-    this.insertGeneration += 1;
-    this.pushedMeanwhile = null;
-    this.clearInsertsDue();
+    this.abandonInserts();
     // The backoff earned until now says nothing about what comes next.
     this.cancelRetries();
     this.sources.clear();
@@ -379,10 +377,15 @@ export class BridgeConsoleSide implements Disposable {
     if (!this.host.configured() || !this.host.enabled()) {
       return;
     }
+    const settling = this.sceneSettling !== null;
     this.forgetReads();
     this.host.rulesChanged();
     void this.resolveSources();
     void this.resolveInserts();
+    if (settling) {
+      // The scene loaded before is no more settled for that.
+      this.readOnceSettled();
+    }
   }
 
   /**
@@ -398,11 +401,16 @@ export class BridgeConsoleSide implements Disposable {
   }
 
   private readOnceSettled(): void {
-    this.timers.clear(this.sceneSettling);
+    this.clearSceneSettling();
     this.sceneSettling = this.timers.timeout(() => {
       this.sceneSettling = null;
       void this.resolveInserts();
     }, SCENE_SETTLE_MS);
+  }
+
+  private clearSceneSettling(): void {
+    this.timers.clear(this.sceneSettling);
+    this.sceneSettling = null;
   }
 
   /** The console was silent or came back: it may have forgotten the side's own subscription, sent again before what was read is. */
@@ -448,6 +456,10 @@ export class BridgeConsoleSide implements Disposable {
    * for again (backing off): the bridge is given its client before that one is connected.
    */
   async resolveInserts(): Promise<void> {
+    // Off, nothing uses them: turned on, all of them are read.
+    if (!this.host.enabled()) {
+      return;
+    }
     this.clearInsertsDue();
     this.insertsRetry.clear();
     await this.readInsertsOf(this.followedStrips());
@@ -491,10 +503,10 @@ export class BridgeConsoleSide implements Disposable {
     let allSent = true;
     for (const strip of strips) {
       const keys = insertKeys(strip);
-      let slots = await this.readInserts(strip);
-      if (slots !== NOT_SENT && slots.length === 0 && keys.some((key) => this.inserts.has(key))) {
+      let slots = await this.readInserts(strip, generation);
+      if (generation === this.insertGeneration && slots !== NOT_SENT && slots.length === 0 && keys.some((key) => this.inserts.has(key))) {
         // One datagram lost is no reason to take a right away.
-        slots = await this.readInserts(strip);
+        slots = await this.readInserts(strip, generation);
       }
       if (generation !== this.insertGeneration) {
         return;
@@ -578,15 +590,15 @@ export class BridgeConsoleSide implements Disposable {
     this.insertsDue = null;
   }
 
-  /** The FX slot in each insert of a strip (null: none); empty when one of its inserts cannot be read. */
-  private async readInserts({ kind, index }: InsertStrip): Promise<[key: string, slot: number | null][] | typeof NOT_SENT> {
+  /** The FX slot in each insert of a strip (null: none); empty when one of its inserts cannot be read, or the read was given up meanwhile. */
+  private async readInserts({ kind, index }: InsertStrip, generation: number): Promise<[key: string, slot: number | null][] | typeof NOT_SENT> {
     const slots: [string, number | null][] = [];
     for (const node of insertNodes({ kind, index })) {
       const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`);
       if (value === NOT_SENT) {
         return NOT_SENT;
       }
-      if (value === undefined) {
+      if (value === undefined || generation !== this.insertGeneration) {
         return [];
       }
       slots.push([insertKey(kind, index, node), insertedSlot(value)]);
@@ -667,14 +679,27 @@ export class BridgeConsoleSide implements Disposable {
     this.insertsRetry.reset();
   }
 
+  /**
+   * The bridge was turned off: nothing uses the inserts any more, so a read of them under way stops, and
+   * none is left due. Turned back on, all of them are read again.
+   */
+  turnedOff(): void {
+    this.abandonInserts();
+    this.cancelRetries();
+  }
+
+  private abandonInserts(): void {
+    this.insertGeneration += 1;
+    this.pushedMeanwhile = null;
+    this.checkDue = false;
+    this.clearInsertsDue();
+    this.clearSceneSettling();
+  }
+
   /** A read still running (or a retry due) must not land, nor schedule another: the bridge is closing. */
   abandonReads(): void {
     this.resolveGeneration += 1;
-    this.insertGeneration += 1;
-    this.pushedMeanwhile = null;
-    this.clearInsertsDue();
-    this.timers.clear(this.sceneSettling);
-    this.sceneSettling = null;
+    this.abandonInserts();
     this.cancelRetries();
   }
 
