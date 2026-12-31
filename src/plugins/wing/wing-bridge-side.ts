@@ -243,6 +243,8 @@ class ReadRetry {
   private delay = RETRY_MIN_MS;
   /** How long the last one waited. */
   private waited = RETRY_MIN_MS;
+  /** The last one found another read under way (skipped): the next waits no more. */
+  private overdue = false;
 
   constructor(
     private readonly timers: TimerSet,
@@ -263,9 +265,10 @@ class ReadRetry {
     if (this.timer) {
       return;
     }
-    const delay = this.delay;
-    this.waited = delay;
-    this.delay = Math.min(delay * 2, RETRY_MAX_MS);
+    const delay = this.overdue ? 0 : this.delay;
+    this.overdue = false;
+    this.waited = this.delay;
+    this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
     this.timer = this.timers.timeout(() => {
       this.timer = null;
       if (!this.of.enabled()) {
@@ -276,9 +279,13 @@ class ReadRetry {
     }, delay);
   }
 
-  /** The one just fired read nothing, another read being under way: it earned no longer a wait. */
+  /**
+   * The one just fired read nothing, another read being under way: it earned no longer a wait, and is due as that
+   * read ends. Waiting its delay again, it would fall in the next check each time, on a console whose checks are long.
+   */
   skipped(): void {
     this.delay = this.waited;
+    this.overdue = true;
   }
 
   /** None due any more; the backoff earned stays. */
@@ -287,10 +294,16 @@ class ReadRetry {
     this.timer = null;
   }
 
-  /** None due, and the next one from the shortest delay. */
-  reset(): void {
+  /** None due, and the next one from the shortest delay, or at once when one was skipped. */
+  restart(): void {
     this.clear();
     this.delay = RETRY_MIN_MS;
+  }
+
+  /** None due, none skipped, and the next one from the shortest delay. */
+  reset(): void {
+    this.restart();
+    this.overdue = false;
   }
 }
 
@@ -663,7 +676,7 @@ export class BridgeConsoleSide implements Disposable {
       void this.readInsertsOf(this.inRetryOrder(strips), "retry");
       return;
     }
-    // The read under way has this one scheduled again when it ends.
+    // The read under way has this one follow it.
     if (!this.insertsDue && !this.reading?.again) {
       this.insertsRetry.skipped();
       return;
@@ -894,7 +907,7 @@ export class BridgeConsoleSide implements Disposable {
       return;
     }
     if (soon) {
-      this.insertsRetry.reset();
+      this.insertsRetry.restart();
     }
     this.insertsRetry.schedule();
   }

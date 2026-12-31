@@ -638,7 +638,7 @@ describe("BridgeConsoleSide", () => {
     side.close();
   }).timeout(6000);
 
-  it("a retry that finds a read under way asks for nothing, and waits no longer the next time for that", async () => {
+  it("a retry that finds a read under way asks for nothing until it ends, then at once, and earned no longer a wait for that", async () => {
     const side = sideOf("A", listed(4));
     const client = new SerialClient(insertsHolding(new Map()), 0, 20);
     client.silent = (path) => path.startsWith("/ch/4/");
@@ -650,8 +650,10 @@ describe("BridgeConsoleSide", () => {
     await sleep(600);
     void side.resolveInserts();
     // Six reads, as long a rest after each: the retry comes due among them.
-    await sleep(2700);
-    expect(insertsRetry.delayMs, "due in one second still").to.equal(2000);
+    await sleep(2100);
+    expect([client.timeouts, insertsRetry.delayMs], "nothing asked for, the read under way").to.deep.equal([1, 1000]);
+    await sleep(700);
+    expect([client.timeouts, insertsRetry.delayMs], "once it ended; the next in two seconds, then four").to.deep.equal([2, 4000]);
     expect((side as unknown as { retryNext: ReadonlySet<string> }).retryNext.size, "that retry's own, not the next read's of them all").to.equal(0);
     side.close();
   }).timeout(6000);

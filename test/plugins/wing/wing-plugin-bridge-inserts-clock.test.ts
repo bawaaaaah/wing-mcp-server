@@ -776,6 +776,24 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     expect([rig.asked(2), rig.asked(3)], "once more, by the retry").to.deep.equal([known[0] + 1, known[1] + 1]);
   });
 
+  it("the checks of a console 120 ms to answer last as long as a heartbeat's seven seconds, one strip pushed that answers no more: another that answers again after a minute gives its FX all the same", async () => {
+    const channels = Array.from({ length: 22 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, 14).map((n) => [n, n])), latencyMs: 120 });
+    const { clock } = rig;
+    await clock.pass(15_000);
+    rig.silent.add(19);
+    rig.push(19, "NONE");
+    await clock.pass(20_000);
+    expect(rig.writable(3), "given").to.equal(true);
+    rig.silent.add(3);
+    expect(await clock.until(() => !rig.writable(3), 60_000), "two checks").to.be.below(26_000);
+    await clock.pass(60_000);
+    rig.silent.delete(3);
+    // The longest wait between two retries, then the check it comes due during.
+    expect(await clock.until(() => rig.writable(3), 180_000)).to.be.below(25_000);
+    await clock.pass(2000);
+  });
+
   it("the console gone while others ask ten things a second: seen at the first heartbeat unanswered, and all read again once it is back", async () => {
     await using rig = await Rig.start({ kind: "bus", strips: [1], slots: { 1: 1 } });
     const { clock } = rig;
