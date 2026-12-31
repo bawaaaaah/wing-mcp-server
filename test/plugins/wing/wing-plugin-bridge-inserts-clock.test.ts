@@ -319,4 +319,53 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
       await native.stop();
     }
   });
+
+  /** How long someone else's reads take, one every `everyMs` while `ms` pass: sorted. */
+  const othersWait = async ({ clock, client }: Rig, ms: number, everyMs: number): Promise<number[]> => {
+    const waits: number[] = [];
+    let asked = 0;
+    const timer = setInterval(() => {
+      const at = clock.now;
+      asked += 1;
+      void client.get("/ch/1/fdr").then(() => waits.push(clock.now - at));
+    }, everyMs);
+    await clock.pass(ms);
+    clearInterval(timer);
+    await clock.until(() => waits.length === asked, 20_000);
+    return waits.sort((a, b) => a - b);
+  };
+
+  for (const latencyMs of [100, 200, 400]) {
+    it(`a console ${latencyMs} ms to answer: writable once each insert was read, without a rest, nobody else kept waiting for more than one`, async () => {
+      const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 40: 1 }, latencyMs });
+      const { clock } = rig;
+      // The hundred names of the console, eight at a time, read as the server starts.
+      await clock.pass(115 * latencyMs);
+      expect(rig.writable(1)).to.equal(false);
+      const waits = await othersWait(rig, 50 * latencyMs, 5 * latencyMs);
+      expect(waits[Math.floor(waits.length * 0.95)], "one of the inserts', a heartbeat, its own").to.be.at.most(3 * latencyMs + 50);
+      expect(await clock.until(() => rig.writable(1), 300_000)).to.be.below(300_000);
+      expect(clock.now, "eighty reads, a hundred names, the others' and the heartbeats").to.be.below(210 * latencyMs);
+    });
+  }
+
+  it("a console 200 ms to answer, someone asking for more meanwhile: a check rests two seconds at most, not for the queue it waited in", async () => {
+    const strips = Array.from({ length: 16 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "bus", strips, slots: Object.fromEntries(strips.map((strip) => [strip, strip])), latencyMs: 200 });
+    const { clock } = rig;
+    expect(await clock.until(() => rig.writable(16), 60_000)).to.be.below(60_000);
+    await clock.pass(60_000);
+    // A fifth of the console's time is others'.
+    const others = setInterval(() => void rig.client.get("/ch/1/fdr"), 1000);
+    await clock.pass(30_000);
+    const asked = rig.asked(16);
+    await clock.until(() => rig.asked(16) > asked, 60_000);
+    // Just missed, the last one read: the whole next check, twenty seconds with a rest after each.
+    await clock.pass(1000);
+    rig.hold(16, "NONE");
+    expect(await clock.until(() => !rig.writable(16), 60_000)).to.be.below(16_000);
+    clearInterval(others);
+    await clock.pass(5000);
+  });
 });

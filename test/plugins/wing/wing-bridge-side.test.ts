@@ -498,7 +498,7 @@ describe("BridgeConsoleSide", () => {
     }
   }).timeout(45_000);
 
-  it("a slow console: a heartbeat's reads leave as much time as they take to the requests of others, and a right gone still leaves", async () => {
+  it("a slow console: a heartbeat's reads leave as much time as they take to the requests of others, two seconds at most, and a right gone still leaves", async () => {
     const slots = new Map(Array.from({ length: 16 }, (_, i): [number, number] => [i + 1, i + 1]));
     const side = sideOf("A", listed(24));
     const client = new SerialClient(insertsHolding(slots), 0, 1000);
@@ -510,10 +510,10 @@ describe("BridgeConsoleSide", () => {
     const heartbeats = setInterval(() => side.checkInserts(), 1000);
     try {
       side.checkInserts();
-      await sleep(5000);
-      expect(client.busyMs, "half the time at most").to.be.below(2900).and.above(1500);
+      await sleep(3900);
+      expect(client.busyMs, "half the time at most").to.be.below(2300).and.above(1500);
       for (const until = Date.now() + 8000; side.globalPolicy.refusalFor("/fx/16/mix") === null && Date.now() < until; await sleep(20)) {
-        // Thirty-two reads, and as long between them.
+        // Thirty-two reads.
       }
       expect(side.globalPolicy.refusalFor("/fx/16/mix")).to.be.a("string");
     } finally {

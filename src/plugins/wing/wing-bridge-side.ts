@@ -31,10 +31,13 @@ const SILENT_CHECKS = 2;
 const SILENT_CHECKS_APART_MS = 6000;
 /**
  * A console slower than this to answer is given a rest as long as its answer took, before the next insert
- * is asked for: the requests of others, one at a time with these, find the queue free. At most REST_MAX_MS.
+ * is asked for: the requests of others, one at a time with these, find the queue free. At most REST_MAX_MS, and
+ * REST_PER_READ_MS in one read of several strips: past it, a slow console with many strips would never be done
+ * with. None in the read of them all while nothing is known, no FX being writable until it ends.
  */
 const REST_FROM_MS = 50;
 const REST_MAX_MS = 1000;
+const REST_PER_READ_MS = 2000;
 /** At most how long a check waits after the read it was due during (as long as that read took). */
 const CHECK_PAUSE_MAX_MS = 5000;
 
@@ -58,7 +61,8 @@ export interface ConsolePush {
 
 /** What a side uses of the OSC client it reads its console through (WingOscClient is one). */
 export interface BridgeSideClient {
-  get(path: string): Promise<WingGetResult | WingBranchResult>;
+  /** `onSent`: called as the request is sent, once those before it are done. */
+  get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult>;
   subscribe(): WingSubscriptionHandle;
   getLastActivityAt(): number | null;
   on(event: "push", listener: (msg: ConsolePush) => void): unknown;
@@ -299,6 +303,8 @@ export class BridgeConsoleSide implements Disposable {
   private twice: { keys: readonly string[]; reads: number } = { keys: [], reads: 0 };
   /** When the next insert may be asked for (performance.now()): see REST_FROM_MS. */
   private restUntil = 0;
+  /** What the read under way may still rest (REST_PER_READ_MS). */
+  private restLeftMs = 0;
   private insertGeneration = 0;
   private resolveGeneration = 0;
   private safeRules: SafeRules;
@@ -640,6 +646,7 @@ export class BridgeConsoleSide implements Disposable {
     const pushed = new InsertNews();
     this.pushedMeanwhile = pushed;
     this.checkDue = false;
+    this.restLeftMs = why === "all" && this.knownInserts.size === 0 ? 0 : REST_PER_READ_MS;
     let read = new Map(this.knownInserts);
     // What this read's own answers told: the same FX in two of them is in neither, where one read before just moved.
     const told = new InsertNews();
@@ -838,17 +845,24 @@ export class BridgeConsoleSide implements Disposable {
       if (generation !== this.insertGeneration) {
         return { slots, outcome: "not sent" };
       }
-      const askedAt = performance.now();
-      const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`);
-      const answeredAt = performance.now();
-      const took = answeredAt - askedAt;
-      this.restUntil = took < REST_FROM_MS ? 0 : answeredAt + Math.min(took, REST_MAX_MS);
+      // From when it was sent: what it waited behind others in the queue is not the console's slowness.
+      let sentAt = performance.now();
+      const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`, () => (sentAt = performance.now()));
+      if (generation === this.insertGeneration) {
+        this.restAfter(performance.now() - sentAt);
+      }
       if (value === NOT_SENT || value === undefined) {
         return { slots, outcome: value === NOT_SENT ? "not sent" : "silent" };
       }
       slots.push([insertKey(kind, index, node), insertedSlot(value)]);
     }
     return { slots, outcome: "complete" };
+  }
+
+  private restAfter(tookMs: number): void {
+    const rest = tookMs < REST_FROM_MS ? 0 : Math.min(tookMs, REST_MAX_MS, this.restLeftMs);
+    this.restLeftMs -= rest;
+    this.restUntil = performance.now() + rest;
   }
 
   /** Leaves the queue to others for a while, after an answer that took long (REST_FROM_MS). */
@@ -860,12 +874,12 @@ export class BridgeConsoleSide implements Disposable {
   }
 
   /** A leaf as the console has it (without one, as the state cache does); undefined when it does not answer. */
-  private async readLeaf(path: string): Promise<number | string | undefined | typeof NOT_SENT> {
+  private async readLeaf(path: string, onSent: () => void): Promise<number | string | undefined | typeof NOT_SENT> {
     if (!this.current) {
       return this.options.cache?.get(path)?.value;
     }
     try {
-      const result = await this.current.get(path);
+      const result = await this.current.get(path, { onSent });
       return result.kind === "leaf" ? result.value : undefined;
     } catch (err) {
       return neverSent(err) ? NOT_SENT : undefined;

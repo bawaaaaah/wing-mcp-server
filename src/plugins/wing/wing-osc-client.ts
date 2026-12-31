@@ -405,9 +405,13 @@ export class WingOscClient extends EventEmitter {
     return discoverWingConsoles(opts);
   }
 
-  async get(path: string): Promise<WingGetResult | WingBranchResult> {
+  /** `onSent`: called as it is sent, its wait in the queue over, for a caller that times the console's answer alone. */
+  async get(path: string, { onSent }: { onSent?: () => void } = {}): Promise<WingGetResult | WingBranchResult> {
     const { args } = await this.enqueue({
-      send: () => this.sendRaw(path, []),
+      send: () => {
+        onSent?.();
+        this.sendRaw(path, []);
+      },
       matches: (msg) => msg.address === path,
     });
     return this.parseGetReply(path, args);
