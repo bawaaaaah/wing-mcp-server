@@ -537,7 +537,7 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       await p.type(input(p, "bridgeNativePort"), "3222");
       await submit();
       expect(dialog())
-        .to.include("They go to the other console. Those on a moved port reconnect only once pointed at the new one; they then see the other console.")
+        .to.include("They see the other console once reconnected. Those on a moved port reconnect only once pointed at the new one.")
         .and.not.include("They reconnect");
     });
 
@@ -546,7 +546,23 @@ describe("Config tab, mounted: a Save refused (422)", function () {
       await p.type(p.container.querySelectorAll("select").find((e) => e.id.endsWith("-bridgeDefaultConsole")) as FakeElement, "B");
       await uncheck("bridgeNative");
       await submit();
-      expect(dialog()).to.include("They go to the other console. Native apps reconnect only once they are served again; they then see the other console.").and.not.include("They reconnect");
+      expect(dialog()).to.include("They see the other console once reconnected. Native apps reconnect only once they are served again.").and.not.include("They reconnect");
+    });
+
+    // Review: "they then see the other console" of a native app a profile keeps on its own, the OSC app alone moving.
+    it("one of the two cut off changes console, the other's part turned off: the other console is said of the first alone", async () => {
+      for (const [field, reason, kept] of [
+        ["bridgeNative", "native apps will no longer be served: 1 connected tablet will be disconnected", "Native"],
+        ["bridgeOsc", "the OSC bridge will be turned off: 1 connected OSC app will be disconnected", "OSC"],
+      ] as const) {
+        const { p, submit, dialog, uncheck } = await rig({ devices: 2, moving: { A: 0, B: 1 }, reasons: ["default console A -> B", reason] });
+        await p.type(p.container.querySelectorAll("select").find((e) => e.id.endsWith("-bridgeDefaultConsole")) as FakeElement, "B");
+        await uncheck(field);
+        await submit();
+        expect(dialog()).to.include("Disconnect 2 connected apps?").and.include(`1 of them sees the other console once reconnected. ${kept} apps reconnect only once they are served again.`).and.not.include("then see");
+        await p.unmount();
+        drafts.configDraftStore.discard();
+      }
     });
 
     it("the count said once: not in the intro, nor by the reason that has them all; a part of them is", async () => {

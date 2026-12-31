@@ -244,7 +244,7 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first", { apps: 1 }).notes).to.deep.equal(["No connected app changes console."]);
     // Those that change console are cut off too: counted once, unless others are.
     expect(showModeQuestion(refusal({ devices: 3, moving: { A: 0, B: 3 } }), "first").notes).to.deep.equal(["3 connected apps affected; they reconnect and then see the other console."]);
-    expect(showModeQuestion(refusal({ devices: 4, moving: { A: 0, B: 3 } }), "first").notes).to.have.length(2);
+    expect(showModeQuestion(refusal({ devices: 4, moving: { A: 0, B: 3 } }), "first").notes).to.deep.equal(["4 connected apps will be cut off.", "3 of them change console: they reconnect and then see the other console."]);
     expect(showModeQuestion(refusal({ moving: { A: 0, B: 0 } }), "first").notes, "no move asked about: nothing to count").to.deep.equal([]);
     expect(showModeQuestion(refusal(), "first", { apps: 1 }).notes).to.deep.equal(["1 connected app affected; it reconnects and then sees the other console."]);
   });
@@ -253,8 +253,8 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     const port = "the native bridge's port changed (2222 -> 3222): its tablets are cut off";
     const at = "the bridge's interface changed (all -> 10.0.0.5): connected devices are cut off";
     const notes = (n: number, ...reasons: string[]) => showModeQuestion(refusal({ devices: n, moving: { A: 0, B: n }, reasons: ["default console A -> B", ...reasons] }), "first").notes;
-    expect(notes(2, port)).to.deep.equal(["2 connected apps affected; they go to the other console. Those on a moved port reconnect only once pointed at the new one; they then see the other console."]);
-    expect(notes(1, at)).to.deep.equal(["1 connected app affected; it goes to the other console. Those on a moved address reconnect only once pointed at the new one; they then see the other console."]);
+    expect(notes(2, port)).to.deep.equal(["2 connected apps affected; they see the other console once reconnected. Those on a moved port reconnect only once pointed at the new one."]);
+    expect(notes(1, at)).to.deep.equal(["1 connected app affected; it sees the other console once reconnected. Those on a moved address reconnect only once pointed at the new one."]);
     expect(notes(2, port, at).join()).to.include("Those on a moved port or address reconnect only");
   });
 
@@ -264,11 +264,24 @@ describe("show mode's question, in the words of every tab (showModeQuestion)", (
     const oscApps = "the OSC bridge will be turned off: 1 connected OSC app will be disconnected";
     const port = "the OSC bridge's port changed (2223 -> 3223): its apps are cut off";
     const notes = (n: number, ...reasons: string[]) => showModeQuestion(refusal({ devices: n, moving: { A: 0, B: n }, reasons: ["default console A -> B", ...reasons] }), "first").notes.at(-1);
-    expect(notes(2, native)).to.equal("2 connected apps affected; they go to the other console. Native apps reconnect only once they are served again; they then see the other console.");
-    expect(notes(1, oscApps)).to.equal("1 connected app affected; it goes to the other console. OSC apps reconnect only once they are served again; they then see the other console.");
-    expect(notes(3, native, oscApps)).to.include("Native and OSC apps reconnect only once they are served again;");
-    expect(notes(3, "the bridge will be turned off: 3 connected tablets will be disconnected")).to.include("Native and OSC apps reconnect only once they are served again;");
-    expect(notes(3, native, port)).to.include("Those on a moved port reconnect only once pointed at the new one, and native apps reconnect only once they are served again; they then see");
+    expect(notes(2, native)).to.equal("2 connected apps affected; they see the other console once reconnected. Native apps reconnect only once they are served again.");
+    expect(notes(1, oscApps)).to.equal("1 connected app affected; it sees the other console once reconnected. OSC apps reconnect only once they are served again.");
+    expect(notes(3, native, oscApps)).to.include("Native and OSC apps reconnect only once they are served again.");
+    expect(notes(3, "the bridge will be turned off: 3 connected tablets will be disconnected")).to.include("Native and OSC apps reconnect only once they are served again.");
+    expect(notes(3, native, port)).to.include("Those on a moved port reconnect only once pointed at the new one, and native apps reconnect only once they are served again.");
+  });
+
+  // Review: "2 connected apps will be cut off.", "1 connected app affected", then "they then see the other console" of the one that stays on its own.
+  it("fewer change console than are cut off: those alone see the other one", () => {
+    const notes = (reason: string) => showModeQuestion(refusal({ devices: 2, moving: { A: 0, B: 1 }, reasons: ["default console A -> B", reason] }), "first").notes;
+    expect(notes("native apps will no longer be served: 1 connected tablet will be disconnected")).to.deep.equal([
+      "2 connected apps will be cut off.",
+      "1 of them changes console: it sees the other console once reconnected. Native apps reconnect only once they are served again.",
+    ]);
+    expect(notes("the OSC bridge will be turned off: 1 connected OSC app will be disconnected")).to.deep.equal([
+      "2 connected apps will be cut off.",
+      "1 of them changes console: it sees the other console once reconnected. OSC apps reconnect only once they are served again.",
+    ]);
   });
 
   // Review: console A's address and native apps turned off in one Save: "2 connected apps", six being cut off.

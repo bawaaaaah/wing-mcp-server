@@ -230,7 +230,7 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
       ? first
       : "Show mode is on. This change needs your confirmation.";
   const moved = refusal.moving ? refusal.moving.A + refusal.moving.B : apps;
-  const movedSaid = moved !== undefined && (moved > 0 || apps !== undefined) ? movedText(moved, reasons) : null;
+  const movedSaid = moved !== undefined && (moved > 0 || apps !== undefined) ? movedText(moved, refusal.devices ?? moved, reasons) : null;
   // A reason that counts them all as disconnected says it already, and so does how many change console when those are all.
   const cutOffSaid = reasons.some((reason) => Number(/: (\d+) connected apps? will be disconnected$/.exec(reason)?.[1]) === refusal.devices) || (movedSaid !== null && moved === refusal.devices);
   const counts = [cutOffSaid ? null : devicesCutOffText(refusal.devices, reasons), movedSaid].filter((text) => text !== null);
@@ -251,17 +251,20 @@ function introAgain({ why, showMode }: ShowModeRefusal, listed: boolean): string
   return `${showMode === false ? "This" : "Show mode is on, and this"} change does more than when you confirmed it${listed ? ". What it does now:" : ": it needs a new confirmation."}`;
 }
 
-function movedText(apps: number, reasons: readonly string[]): string {
+/** The `apps` that change console, of the `cutOff` ones the change cuts off. */
+function movedText(apps: number, cutOff: number, reasons: readonly string[]): string {
   if (apps === 0) {
     return "No connected app changes console.";
   }
-  return `${plural(apps, "connected app")} affected; ${sentToOther(apps === 1 ? "it" : "they", apps, reasons)}`;
+  const sent = sentToOther(apps === 1 ? "it" : "they", apps, reasons);
+  return apps < cutOff ? `${apps} of them ${apps === 1 ? "changes" : "change"} console: ${sent}` : `${plural(apps, "connected app")} affected; ${sent}`;
 }
 
 /**
  * What becomes of the `apps` connected ones sent to the other console (`who`), beside the `reasons` as the question lists
  * them: they reconnect, but not by themselves where the port or the interface they are set to moves too, nor before they
- * are served again where the bridge, or its part that serves them, is turned off with it.
+ * are served again where the bridge, or its part that serves them, is turned off with it. Which of the apps cut off that
+ * keeps away is not known here to be the ones sent: said of its own, not as what they do.
  */
 export function sentToOther(who: string, apps: number, reasons: readonly string[]): string {
   const says = (what: RegExp): boolean => reasons.some((reason) => what.test(reason));
@@ -275,7 +278,7 @@ export function sentToOther(who: string, apps: number, reasons: readonly string[
   if (only === "") {
     return `${who} ${apps === 1 ? "reconnects and then sees" : "reconnect and then see"} the other console.`;
   }
-  return `${who} ${apps === 1 ? "goes" : "go"} to the other console. ${only.charAt(0).toUpperCase()}${only.slice(1)}; they then see the other console.`;
+  return `${who} ${apps === 1 ? "sees" : "see"} the other console once reconnected. ${only.charAt(0).toUpperCase()}${only.slice(1)}.`;
 }
 
 /** How a send ended: saved; the operator said no (or `ask` gave up); or an error other than show mode's. */

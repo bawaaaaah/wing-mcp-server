@@ -90,10 +90,10 @@ than that count as one); a check stops after two such strips, and those left are
 heartbeat. A strip whose inserts are not known gives no FX, and is asked again apart from the heartbeats, two
 silent ones at a time at most, later and later (30 s at most): from a second later again once a strip has just
 lost its right, or answered again, those that answered before having every other turn. One whose insert the
-console says changed is read at once, before the others. When changes may have gone unheard (the console silent for one heartbeat, then back,
-or three heartbeats in a row left unsent by a server's own queue that does not move on, some thirty seconds; the server's
-subscription interrupted, or just opened; a scene loaded), what was read is forgotten first: no FX is writable,
-and all of `/io/in` is protected where a channel or aux is safe, until both are read again, a fraction of a
+console says changed is read at once, before the others. When changes may have gone unheard (the console silent
+for one heartbeat, then back, or three heartbeats in a row never sent, some thirty seconds, the server's own queue
+not moving on; the server's subscription interrupted, or just opened; a scene loaded), what was read is forgotten
+first: no FX is writable, and all of `/io/in` is protected where a channel or aux is safe, until both are read again, a fraction of a
 second when the console answers. After a scene, the inserts are read once more 1.5 s after its last push: the
 console may announce it before it has applied it. An FX read in two listed strips at once is writable in neither
 (its move was missed), until a later read finds it in one: a second later, two more after that, then at the
