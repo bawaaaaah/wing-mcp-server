@@ -90,11 +90,15 @@ FX just inserted does not wait for that check, which starts later by as much (me
 that answers in 90 ms, 1.6 s in 400 ms, 2 s when others ask for nearly all it can answer; each of their two requests
 waits a second at most for the queue). A check that comes due during such a read, while an FX is given, has it
 give way: after a second, the request already sent (a second at most) and the rest under way (a second at most),
-so within three seconds. During a retry it waits for the strip being read and no more; during another check,
+so within three seconds. During a read of strips asked again it waits for the strip being read and no more; during another check,
 for that one to end, and as long again (5 s at most); during a read while no FX is given, for that read. What a
 read had left is read once the check is done; what a check had left of the strips that hold no FX, during the pause
-before the next one: an FX moved in unheard is then found within some fifteen seconds with fifteen FX given, 90 ms an
-answer and others asking for eight things a second, two minutes with ten a second. While some of the listed strips were never read (just added to a
+before the next one. How long an FX moved in unheard then takes to be found grows with the listed strips that hold none.
+Measured with fifteen FX given and 90 ms an answer: others asking for eight things a second, 5 to 16 s with nine such
+strips, 11 to 35 s with twenty-four; ten a second, one to two minutes with nine, one to three with fifteen, one to six
+with twenty-four, and not at all as long as the queue fills, as when half of those ten are writes. In 400 ms, nobody
+else asking, ten FX and twenty such strips: 18 s to two minutes; not before they stop when inserts are pushed every few
+seconds there. While some of the listed strips were never read (just added to a
 profile, say), a check asks for no insert known to give nothing, which leaves them the time between two checks:
 with fourteen FX given and a console that answers in 90 ms, twenty-four strips added are all read in some fifteen
 seconds, nine without the checks; in under a minute when others ask for eight things a second, twenty-five seconds
@@ -139,19 +143,33 @@ The heartbeats go ahead of the queue too, so a busy server is not taken for a si
 does not answer keeps its right at the first check, and loses it at the second in a row that counts (two less
 than 5 s apart count as one), so at the second or the third heartbeat; a check stops after two such strips,
 and those left are the first read at the next heartbeat. A strip whose inserts are not known gives no FX, and
-is asked again apart from the heartbeats, two silent ones at a time at most, later and later (30 s at most):
-from a second later again once a strip has just lost its right, or answered again, those that answered before
-having every other turn. A retry that comes due during a check follows it at once. So a strip that answers again, or
-for the first time, gives its FX within half a minute, the check under way more (measured: 2 to 22 s on a console
-that answers in 200 to 400 ms). Two silent strips asked for keep everyone else's requests waiting for up to a second each, then for the
-queue to empty: with four that never answer and others asking for eight things a second of a console that answers in
-90 ms, half of those requests are answered within 0.3 s, and one in twenty takes more than 1.2 s, where all but
-one in twenty take less than 0.4 s with none silent; in the half minute after strips known until then go silent,
-half take more than 0.8 s, one in twenty more than 1.8 s. When a retry comes due while
-inserts just pushed are about to be read again (pushed without end, they leave it no time between two reads),
-two of those strips are asked for at the end of the next read or, when that read gave way to a check before their
-turn, right after the strips that hold an FX in the one after, even if another check is due by then (it waits up to
-two seconds for each). A strip that answers again then gives its FX in 2 to 40 s, measured as above. One
+is asked again apart from the heartbeats. Those that do not answer take turns, the one asked the longest ago first,
+whether or not they ever answered: one of them a second after one has just lost its right, or answered again, then
+later and later, up to every 24 s for one, 12 s for two and 8 s for three or more. A turn that comes due during a check
+follows it at once, and two are asked for when it comes that late; the time this server's requests wait for its queue
+does not count, so the busier the console, the fewer turns. So a strip that answers again, or for the first time, gives
+its FX once its turn comes, measured with fourteen FX given:
+
+| The console answers in | Others ask for | Silent strips (that one included) | Its FX is given within |
+|---|---|---|---|
+| 90 to 600 ms | nothing | one or two | 2 to 42 s |
+| 90 to 600 ms (four FX in 600 ms) | nothing | three or four | 2 to 60 s |
+| 90 to 400 ms | nothing | five (six FX in 400 ms) | up to 65 s |
+| 90 to 400 ms | nothing | ten | 10 s to a minute and three quarters |
+| 90 ms | nothing | twenty (two FX) | up to three minutes and a half |
+| 90 ms | eight things a second | one or two | 2 to 28 s |
+| 90 ms | eight things a second | three | mostly within 30 s, 75 s at worst |
+| 90 ms | eight things a second | four | 25 s to two minutes |
+| 90 ms | eight things a second | ten | up to four minutes |
+
+When others ask for nearly all the console can answer, a silent strip may be asked for once in several minutes. Each one
+asked for keeps everyone else's requests waiting for up to a second, then for the queue to empty: with four that never
+answer and others asking for eight things a second of a console that answers in 90 ms, two to five are asked for a
+minute, half of those requests are answered within 0.3 s, and one in twenty takes more than 0.8 to 1.8 s, where all but
+one in twenty take less than 0.4 s with none silent. Inserts pushed without end leave no time between two reads: a
+silent strip whose turn it is is then asked for at the end of the read those pushes call for or, when that read makes a
+check too, right after the strips that hold an FX, even if another check is due by then (it waits up to two seconds for
+each); alone, it then gives its FX within three quarters of a minute of answering, in 100 to 400 ms an answer. One
 whose insert the console says changed is read first, or after the strips that give an FX as said above, once the
 read under way ends: a check of fourteen FX lasts up to six seconds on a console that answers in 90 ms, twenty in
 400 ms. It comes after those that hold an FX when its last read went unanswered, so that one pushed without end
