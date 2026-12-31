@@ -513,7 +513,8 @@ export const WingConfigSchema = z
     // Answer WING? on UDP bridgeNativePort so native apps list the bridge; only with bridgeNative.
     bridgeDiscovery: z.boolean().default(false),
     // Interface the bridge listens on; empty means every interface.
-    bridgeBindAddress: z.string().default(""),
+    // Pasted with spaces around it, saved without: the status and the tools show it as it is bound.
+    bridgeBindAddress: z.string().trim().default(""),
     bridgeName: z.string().default(""),
     bridgeAdvertiseHost: z.string().default(""),
     bridgeSerialMode: z.enum(["derived", "real"]).default("derived"),

@@ -169,6 +169,13 @@ describe("WingPlugin bridge config", () => {
     expect(reset.discovery.name).to.equal("");
   });
 
+  it("the bridge's interface typed with spaces around it is saved without, by the Config tab as by the whole config", async () => {
+    await plugin.patchConfig([{ path: ["bridgeBindAddress"], expect: "127.0.0.1", value: " 127.0.0.2 " }]);
+    expect(store.stored().bridgeBindAddress).to.equal("127.0.0.2");
+    await plugin.setConfig({ ...store.stored(), bridgeBindAddress: "127.0.0.1 " });
+    expect(store.stored().bridgeBindAddress).to.equal("127.0.0.1");
+  });
+
   it("saves device profiles: replace, upsert by id, remove — without reconnecting the console", async () => {
     const before = consoleClient();
     const drums = { id: "drums", name: "Drums", match: { mac: "d2:e2:2d:b9:f4:86" }, mode: "allow", allow: { bus: [6] } };
