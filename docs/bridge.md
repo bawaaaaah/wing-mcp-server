@@ -502,7 +502,9 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   it was given for (`confirmedDevices`, beside `confirm: true` in `POST /bridge`, `wing_bridge_configure`,
   `PUT .../sync/config`, `wing_sync_configure` and `PATCH /api/plugins/wing/config`; the `403` gives the count as `devices`, `0` when nobody is connected, and
   its message, all a tool's caller sees, says which number to send): when more are connected to what is
-  turned off or moved by the time it applies, it is asked again. Only devices that lose their connection
+  turned off or moved by the time it applies, it is asked again, show mode on or off (off, the `403` says
+  `showMode: false`, and nothing else is asked: what else the change does by then, or a change sent without
+  `confirm`, saves as before). Only devices that lose their connection
   count: those of the OSC or native listener that stops or restarts, not the tablets that would no longer find
   the bridge in their list (a name changed cuts nobody off: no `devices` then), and, when console B moves, those on it
   (the OSC apps alone when only its OSC port does). A native tablet sent to the
@@ -604,7 +606,7 @@ matches. Sync itself may stay off: the bridge only needs B's address.
   attempt ("last native attempt failed: …"), not as the console being unreachable. In the Bridge tab,
   turning the bridge off or applying a new OSC or native port asks first while an app it would drop is
   connected, show mode on or not (the server is asked first how many: that dry run; one that connects while the
-  question is open is asked about again, in show mode); with none connected, only the server asks, in show mode, for a port moved;
+  question is open is asked about again, show mode on or not); with none connected, only the server asks, in show mode, for a port moved;
   a new port is checked first (`dryRun: true`: the save's refusals, then each listener the change
   moves to a new port or interface tried on a throwaway socket closed at once, so a port another
   program holds, or an interface that is not this machine's, is said too; a listener left as it is is
@@ -687,7 +689,7 @@ JSON is refused by the bridge's routes, `PUT .../sync/config` and `POST .../sync
 `enabled: false` only a dry run).
 
 A body that does not fit is refused with `400`; a change that needs show-mode confirmation (below) with
-`403 { error, reasons: string[], devices?: number, moving?: { A, B }, told, code? }` (`devices`: how many connected ones it cuts off; `moving`: how many go to each console; `code`, once confirmed: `changed_meanwhile`, `more_than_confirmed` or `other_state`) until `confirm: true` is sent (in the body, or `?confirm=1` for the
+`403 { error, reasons: string[], devices?: number, moving?: { A, B }, told, code? }` (`devices`: how many connected ones it cuts off; `moving`: how many go to each console; `code`, once confirmed: `changed_meanwhile`, `more_than_confirmed` or `other_state`; `showMode: false` when show mode is off: more devices than `confirmedDevices` said) until `confirm: true` is sent (in the body, or `?confirm=1` for the
 `DELETE`); a refused value, such as console B without `sync.peerHost` while the bridge is on, or a new profile whose MAC is
 not six pairs of hexadecimal digits, with `422`;
 a console that cannot be reached with `502`; anything else with `500` and a generic message (see

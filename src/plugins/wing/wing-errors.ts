@@ -137,6 +137,11 @@ export class WingConfirmRequiredError extends WingValueError {
     return this.#asks?.moving;
   }
 
+  /** Whether show mode is what asks; false: a change confirmed for fewer devices than it now cuts off, show mode off. */
+  get showMode(): boolean {
+    return this.#asks?.showMode ?? true;
+  }
+
   /** This refusal, saying what a yes to it covers: once, by the gates that made it (wing-show-mode.ts), its paths' classes knowing the words only. */
   asking(asks: RefusedAsks): this {
     this.#asks ??= asks;
@@ -148,6 +153,8 @@ export class WingConfirmRequiredError extends WingValueError {
 export interface RefusedAsks {
   readonly told: readonly ToldAsk[];
   readonly moving?: MovingDevices | undefined;
+  /** Absent: on. */
+  readonly showMode?: boolean;
 }
 
 /**

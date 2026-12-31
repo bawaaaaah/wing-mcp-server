@@ -101,6 +101,8 @@ export interface ErrorStatus {
   told?: readonly ToldAsk[];
   /** With them: how many connected devices go to each console, when some do. */
   moving?: MovingDevices;
+  /** With them, only when show mode is off: the question is asked again for the devices alone. */
+  showMode?: false;
   /** WingError.code when the error names its case (AskedAgain with `reasons`), or a socket error's own (consoleFailureOf). */
   code?: string;
   /** With a name that no resolver answers (`code` ENOTFOUND, EAI_AGAIN): that name. */
@@ -122,8 +124,8 @@ export interface ErrorStatus {
  */
 export function statusOf(err: unknown, otherStatus: 500 | 502 = 502): ErrorStatus {
   if (err instanceof WingConfirmRequiredError) {
-    const { message, reasons, devices, moving, told, code } = err;
-    return { status: 403, message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }), ...(code === undefined ? {} : { code }), internal: false };
+    const { message, reasons, devices, moving, told, code, showMode } = err;
+    return { status: 403, message, reasons, ...(devices === undefined ? {} : { devices }), ...(moving === undefined ? {} : { moving }), ...(told === undefined ? {} : { told }), ...(code === undefined ? {} : { code }), ...(showMode ? {} : { showMode }), internal: false };
   }
   if (err instanceof WingShowModeGateError) {
     return { status: 403, message: err.message, internal: false };

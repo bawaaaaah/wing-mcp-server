@@ -15,6 +15,8 @@ export interface ShowModeRefusal {
   afterConfirm: boolean;
   /** With it, why: as the server says, or, from an older one that does not, as the question answered and this one compare (saysNoMore). */
   why?: AskedAgain;
+  /** False: show mode is off, and the server asks again only for more devices cut off than were confirmed. */
+  showMode?: false;
   /** How many connected devices the change cuts off, 0 included; absent when the server did not say. */
   devices?: number;
   /** How many go to each console, none included; absent when the server did not say (an older one). */
@@ -210,7 +212,7 @@ export interface ShowModeQuestion {
 export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps, note }: { apps?: number | undefined; note?: string | undefined } = {}): ShowModeQuestion {
   const reasons = showModeReasonsShown(refusal.reasons);
   const intro = refusal.afterConfirm
-    ? introAgain(refusal.why, reasons.length > 0)
+    ? introAgain(refusal, reasons.length > 0)
     : reasons.length > 0
       ? first
       : "Show mode is on. This change needs your confirmation.";
@@ -218,18 +220,19 @@ export function showModeQuestion(refusal: ShowModeRefusal, first: string, { apps
   // A reason that counts the devices disconnected says it already.
   const cutOff = reasons.some((reason) => /\bwill be disconnected$/.test(reason)) ? null : devicesCutOffText(refusal.devices, reasons);
   const counts = [...(cutOff === null ? [] : [cutOff]), ...(moved !== undefined && (moved > 0 || apps !== undefined) ? [movedText(moved)] : [])];
-  return { title: `Show mode asks for a ${refusal.afterConfirm ? "new " : ""}confirmation`, intro, reasons, notes: note === undefined ? counts : [note] };
+  const title = refusal.showMode === false ? "Confirm again?" : `Show mode asks for a ${refusal.afterConfirm ? "new " : ""}confirmation`;
+  return { title, intro, reasons, notes: note === undefined ? counts : [note] };
 }
 
 /** What comes before the reasons of a question asked again: why it is. */
-function introAgain(why: ShowModeRefusal["why"], listed: boolean): string {
+function introAgain({ why, showMode }: ShowModeRefusal, listed: boolean): string {
   if (why === "changed_meanwhile") {
     return "Show mode asks again: what this change depends on changed since you confirmed it.";
   }
   if (why === "other_state") {
     return "Show mode asks again: the state this change starts from changed since you confirmed it. What it does now:";
   }
-  return `Show mode is on, and this change does more than when you confirmed it${listed ? ". What it does now:" : ": it needs a new confirmation."}`;
+  return `${showMode === false ? "This" : "Show mode is on, and this"} change does more than when you confirmed it${listed ? ". What it does now:" : ": it needs a new confirmation."}`;
 }
 
 function movedText(apps: number): string {
@@ -281,7 +284,8 @@ export async function sendWithShowModeConfirm(opts: {
       const now: Asked = { reasons, devices: showModeDevicesOf(err), told: showModeToldOf(err) };
       const why = confirmed ? (askedAgainOf(err) ?? (saysNoMore(asked, now) ? "other_state" : undefined)) : undefined;
       const moving = showModeMovingOf(err);
-      if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(why === undefined ? {} : { why }), ...(now.devices === undefined ? {} : { devices: now.devices }), ...(moving === undefined ? {} : { moving }) }))) {
+      const showModeOff = typeof err === "object" && err !== null && bodyField((err as { body?: unknown }).body, "showMode") === false;
+      if (!(await opts.ask({ reasons, afterConfirm: confirmed, ...(why === undefined ? {} : { why }), ...(now.devices === undefined ? {} : { devices: now.devices }), ...(moving === undefined ? {} : { moving }), ...(showModeOff ? { showMode: false } : {}) }))) {
         return "declined";
       }
       confirmed = true;

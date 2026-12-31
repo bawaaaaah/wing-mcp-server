@@ -232,9 +232,9 @@ describe("Bridge tab: show mode's question (mounted)", function () {
   // which lets the server's check at the save pass: a tablet connected meanwhile was cut off unannounced.
   describe("turning the bridge off, moving a port: for the devices the question said", () => {
     const APP = { transport: "native" as const, connectedAt: 0, lastActivity: 0, connections: 1, blocked: 0, identity: { mac: null, model: "iPad", profile: null, console: "A" as const } };
-    /** A server in show mode, `devices.native` tablets connected to it. */
-    async function served(devices: { native: number }) {
-      let config = WingConfigSchema.parse({ host: "10.0.0.1", showMode: true, bridgeEnabled: true, bridgeNative: true });
+    /** A server, in show mode unless told not, `devices.native` tablets connected to it. */
+    async function served(devices: { native: number }, showMode = true) {
+      let config = WingConfigSchema.parse({ host: "10.0.0.1", showMode, bridgeEnabled: true, bridgeNative: true });
       const server = new WingBridge(new WingStateCache()).getStatus();
       const status = (): BridgeStatus => ({
         ...server, enabled: config.bridgeEnabled, native: { ...server.native, enabled: true, port: config.bridgeNativePort }, osc: { ...server.osc, enabled: true, port: config.bridgeOscPort } as BridgeStatus["osc"],
@@ -269,8 +269,8 @@ describe("Bridge tab: show mode's question (mounted)", function () {
             if (!(err instanceof WingConfirmRequiredError)) {
               return { status: 422, body: { error: (err as Error).message } };
             }
-            const { message, reasons, devices: cut, told, code } = err;
-            return { status: 403, body: { error: message, reasons, devices: cut, told, code } };
+            const { message, reasons, devices: cut, told, code, showMode: asking } = err;
+            return { status: 403, body: { error: message, reasons, devices: cut, told, code, ...(asking ? {} : { showMode: false }) } };
           }
         },
       });
@@ -303,6 +303,28 @@ describe("Bridge tab: show mode's question (mounted)", function () {
       await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
       expect(posts.at(-1)).to.deep.equal({ enabled: false, confirm: true, confirmedDevices: 2, told: [["native off", 2], ["cut off", 2]] });
       expect(on()).to.equal(false);
+    });
+
+    // Review: show mode off, the one connected meanwhile was cut off without a word.
+    it("show mode off: asked again too, show mode not named", async () => {
+      const devices = { native: 1 };
+      const { m, posts, on } = await served(devices, false);
+      await m.click(dialogButton(m, "Turn bridge off") as FakeElement, 50);
+      devices.native = 2;
+      await m.click(dialogButton(m, "Turn off") as FakeElement, 50);
+      expect(on(), "not yet").to.equal(true);
+      const asked = m.doc.body.querySelector("dialog")?.textContent;
+      expect(asked).to.include("Confirm again?").and.include("This change does more than when you confirmed it").and.include("2 connected tablets will be disconnected").and.not.match(/show mode/i);
+      await m.click(dialogButton(m, "Confirm and save") as FakeElement, 50);
+      expect(posts.at(-1)).to.deep.include({ enabled: false, confirm: true, confirmedDevices: 2 });
+      expect(on()).to.equal(false);
+    });
+
+    it("show mode off, nobody connected: nothing asked", async () => {
+      const { m, posts, on } = await served({ native: 0 }, false);
+      await m.click(dialogButton(m, "Turn bridge off") as FakeElement, 50);
+      expect(m.doc.body.querySelector("dialog")?.open).to.not.equal(true);
+      expect([posts, on()]).to.deep.equal([[{ enabled: false }], false]);
     });
 
     it("the native port, the same", async () => {

@@ -48,7 +48,7 @@ export const BRIDGE_CONFIGURE_SHAPE = {
     .int()
     .min(0)
     .optional()
-    .describe("With confirm: how many connected devices the operator was told this cuts off (the refusal's count). More by the time it applies: asked again."),
+    .describe("With confirm: how many connected devices the operator was told this cuts off (the refusal's count, or a dry run's `asks.devices`). More by the time it applies: asked again, show mode on or off."),
   dryRun: z
     .boolean()
     .optional()

@@ -505,14 +505,28 @@ describe("show mode's rights gate: what each device may write, before and after"
         }
       });
 
-      it("connected between the check and the save: asked again; with show mode off, never", () => {
+      it("connected between the check and the save: asked again; with show mode off too, for the devices alone", () => {
         const previous = config({ bridgeNative: true });
         const patch = { bridgeEnabled: false };
         const at = (native: number) => sources({ connected: () => ({ osc: 0, native }) });
         const clearance = clearConfigChange({ previous, patch }, at(1), { confirm: true, confirmedDevices: 1, refuse });
         expect(thrownBy(() => assertConfigChangeAllowed({ previous, next: { ...previous, ...patch } }, at(2), { clearance, patch }))).to.be.instanceOf(WingConfirmRequiredError);
         const off = { ...previous, showMode: false };
-        expect(() => clearConfigChange({ previous: off, patch }, at(2), { confirm: true, confirmedDevices: 1, refuse })).to.not.throw();
+        // Review: show mode off, it was cut off without having been counted.
+        for (const more of [
+          thrownBy(() => clearConfigChange({ previous: off, patch }, at(2), { confirm: true, confirmedDevices: 1, refuse })),
+          thrownBy(() => assertConfigChangeAllowed({ previous: off, next: { ...off, ...patch } }, at(2), { clearance: clearConfigChange({ previous: off, patch }, at(1), { confirm: true, confirmedDevices: 1, refuse }), patch })),
+        ]) {
+          expect(more).to.be.instanceOf(WingConfirmRequiredError);
+          expect((more as Error).message).to.match(/^This change /).and.not.include("Show mode");
+          expect(statusOf(more)).to.deep.include({ status: 403, code: "more_than_confirmed", showMode: false, devices: 2 });
+        }
+        // Nothing else asks: nobody more, no number said, no confirm, or no device involved.
+        for (const how of [{ confirm: true, confirmedDevices: 2 }, { confirm: true }, {}, { confirm: true, confirmedAsks: [] }]) {
+          expect(() => clearConfigChange({ previous: off, patch }, at(2), { ...how, refuse }), JSON.stringify(how)).to.not.throw();
+        }
+        expect(() => clearConfigChange({ previous: off, patch }, at(0), { confirm: true, confirmedDevices: 0, refuse })).to.not.throw();
+        expect(() => clearConfigChange({ previous: off, patch: { bridgeName: "Other" } }, at(2), { confirm: true, confirmedDevices: 0, refuse })).to.not.throw();
       });
     });
 

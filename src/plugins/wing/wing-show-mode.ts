@@ -294,9 +294,9 @@ function toldWith(reasons: readonly GateReason[], devices: number | undefined): 
   return [...toldOf(reasons), ...(devices ? [{ ask: "cut off", devices }] : [])];
 }
 
-/** `refusal`, made for `reasons` and `devices`, with what a yes to it is sent back with. */
-function telling(refusal: WingConfirmRequiredError, reasons: readonly GateReason[], devices: number | undefined): WingConfirmRequiredError {
-  return refusal.asking({ told: toldWith(reasons, devices), moving: movingOf(reasons) });
+/** `refusal`, made for `reasons` and `devices`, with what a yes to it is sent back with. `showMode`: whether show mode is what asks. */
+function telling(refusal: WingConfirmRequiredError, reasons: readonly GateReason[], devices: number | undefined, showMode = true): WingConfirmRequiredError {
+  return refusal.asking({ told: toldWith(reasons, devices), moving: movingOf(reasons), showMode });
 }
 
 /** The connected devices `reasons` say go to the other console. */
@@ -306,10 +306,12 @@ const movingOf = (reasons: readonly GateReason[]): MovingDevices | undefined => 
  * The refusal of a confirmed change that does more than the operator was told: it cuts off more devices
  * (`confirmedDevices`), or does something they were not told, or to more devices (`confirmedAsks`: another
  * client changed what it is laid over, devices connected), or the same from another state (AskedAgain). Asked again,
- * with what it does now. Null: no more than told, or not said what was.
+ * with what it does now. Null: no more than told, or not said what was. Show mode off, the number of devices alone counts:
+ * an app that connected while the question was open is not cut off uncounted; what else the change does asks nobody then.
  */
 function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { confirmedDevices, confirmedAsks }: Confirmation): WingConfirmRequiredError | null {
-  if (confirmedDevices === undefined && confirmedAsks === undefined) {
+  const showMode = showModeApplies(change);
+  if (confirmedDevices === undefined && (confirmedAsks === undefined || !showMode)) {
     return null;
   }
   const reasons = reasonsOf(change, sources);
@@ -317,13 +319,13 @@ function moreThanConfirmed(change: ConfigChange, sources: ConfigGateSources, { c
   if (devices !== undefined && confirmedDevices !== undefined && devices > confirmedDevices) {
     const more = devices - confirmedDevices;
     const texts = [...textsOf(reasons), `${counted(more, "device")} more than when this was confirmed`];
-    return telling(new WingMoreThanConfirmedError(texts, { code: "more_than_confirmed", devices, asks: confirmedAsks !== undefined }), reasons, devices);
+    return telling(new WingMoreThanConfirmedError(texts, { code: "more_than_confirmed", devices, asks: confirmedAsks !== undefined, showMode }), reasons, devices, showMode);
   }
   const told = toldWith(reasons, devices);
-  if (confirmedAsks === undefined || !beyondTold(told, confirmedAsks)) {
+  if (confirmedAsks === undefined || !showMode || !beyondTold(told, confirmedAsks)) {
     return null;
   }
-  return telling(new WingMoreThanConfirmedError(textsOf(reasons), { code: saysNoMore(told, confirmedAsks) ? "other_state" : "more_than_confirmed", devices, asks: true }), reasons, devices);
+  return telling(new WingMoreThanConfirmedError(textsOf(reasons), { code: saysNoMore(told, confirmedAsks) ? "other_state" : "more_than_confirmed", devices, asks: true, showMode }), reasons, devices);
 }
 
 /**
@@ -385,6 +387,8 @@ interface NotAsConfirmed {
   readonly devices: number | undefined;
   /** The yes came with what it was given for (`confirmedAsks`), so the next one may; else with a number of devices alone. */
   readonly asks: boolean;
+  /** Off: asked again for the devices alone. */
+  readonly showMode: boolean;
 }
 
 /**
@@ -395,13 +399,13 @@ interface NotAsConfirmed {
 export class WingMoreThanConfirmedError extends WingConfirmRequiredError {
   override readonly code: NotAsConfirmed["code"];
 
-  constructor(reasons: string[], { code, devices, asks }: NotAsConfirmed) {
+  constructor(reasons: string[], { code, devices, asks, showMode }: NotAsConfirmed) {
     const why =
       code === "other_state"
         ? "reads as what was confirmed, but the settings it starts from are no longer the ones it was confirmed over"
         : `does more than what was confirmed (${asks ? "something confirmedAsks does not list, or to" : "to"} more connected devices)`;
     super(
-      `Show mode is on and this change ${why}: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
+      `${showMode ? "Show mode is on and this" : "This"} change ${why}: what it does now (${shownReasons(reasons)}) needs a new confirmation. ` +
         `Review it with the operator, then send it again with confirm: true${asks ? " and this answer's told as confirmedAsks" : ""}.${confirmedDevicesNote(devices)}`,
       reasons,
       devices,
@@ -447,7 +451,7 @@ export function changeAsks(change: ConfigPatchChange, sources: ConfigGateSources
 /**
  * The confirmable paths' gate on `patch` laid over `previous`, the config in force: evaluates every
  * gate, in order, and throws `refuse(reasons)` when show mode applies, something was found and
- * `confirm` is not exactly true, or when it does more than was confirmed (moreThanConfirmed). Otherwise returns the clearance to hand to ctx.updateConfig() with
+ * `confirm` is not exactly true, or, show mode on or off, when it does more than was confirmed (moreThanConfirmed). Otherwise returns the clearance to hand to ctx.updateConfig() with
  * that patch.
  */
 export function clearConfigChange(
@@ -464,7 +468,7 @@ export function clearConfigChange(
       throw telling(opts.refuse(textsOf(reasons), reasons, devices), reasons, devices);
     }
   }
-  const more = showModeApplies(gated) && confirmed ? moreThanConfirmed(gated, sources, opts) : null;
+  const more = confirmed ? moreThanConfirmed(gated, sources, opts) : null;
   if (more) {
     throw more;
   }
@@ -477,6 +481,7 @@ export function clearConfigChange(
 /**
  * The plugin's gate, run in its save queue on the change it applies: `change.previous` is the config
  * in force at that moment, `change.next` the config about to be saved.
+ * - Show mode off, only a yes given for a number of devices is checked: more by now, it is refused.
  * - With a clearance (spent here, whatever comes of it), `cleared.patch` is the patch the plugin laid
  *   over `change.previous`. Issued for that patch over that config (both compared by value): nothing
  *   left to check but who is connected now (ConfigGate.liveReasons): a tablet that connected since is not
@@ -504,12 +509,12 @@ export function assertConfigChangeAllowed(
     }
   };
   if (issuedFor !== undefined && isDeepStrictEqual(issuedFor.previous, change.previous) && isDeepStrictEqual(issuedFor.patch, cleared?.patch)) {
-    if (!showModeApplies(change)) {
-      return false;
-    }
     if (issuedFor.confirmed) {
       refuseMore(issuedFor);
-      return true;
+      return showModeApplies(change);
+    }
+    if (!showModeApplies(change)) {
+      return false;
     }
     const live = CONFIG_GATES.flatMap((gate) => gate.liveReasons?.(change, sources) ?? []);
     if (live.length > 0) {
@@ -519,6 +524,9 @@ export function assertConfigChangeAllowed(
     return false;
   }
   if (!showModeApplies(change)) {
+    if (issuedFor?.confirmed) {
+      refuseMore(issuedFor);
+    }
     return false;
   }
   if (issuedFor !== undefined) {

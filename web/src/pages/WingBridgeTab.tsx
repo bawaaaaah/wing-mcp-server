@@ -223,7 +223,7 @@ const SAID_OF_DISCONNECTING = /^the bridge will be turned off: |^the (?:OSC|nati
 /**
  * Turning the bridge off or moving a listener's port drops the apps on it: the server is asked first who (a refusal,
  * a port taken say, is shown by its field, before any question), then the operator while one is connected, and the
- * yes is for those: should another connect meanwhile, the server asks again, in show mode. With none connected the page asks
+ * yes is for those: should another connect meanwhile, the server asks again, show mode on or off. With none connected the page asks
  * nothing: in show mode the server does, when it has something to say (a port moved), and only then. Resolves
  * whether it was saved.
  */
