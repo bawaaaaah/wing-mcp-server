@@ -592,6 +592,8 @@ export class BridgeConsoleSide implements Disposable {
       }
       const news = new InsertNews(...answer.slots);
       const inserts = new Map(news.keptOf(this.inserts));
+      // Given up before its end, this read leaves nothing of what it took away for the next one to start from.
+      this.knownInserts = news.keptOf(this.knownInserts);
       if (this.stands(strip, answer, why)) {
         // What it did not tell of keeps its value, read again after the others all the same.
         const told = new Map(answer.slots);
@@ -608,6 +610,7 @@ export class BridgeConsoleSide implements Disposable {
           read.delete(key);
           inserts.delete(key);
         }
+        this.knownInserts = new Map([...this.knownInserts].filter(([key]) => read.has(key) || !insertKeys(strip).includes(key)));
       }
       this.setInserts(inserts);
       if (answer.outcome === "not sent") {

@@ -1,0 +1,162 @@
+// The FX rights of a bridge's device, over minutes: the real WingPlugin and its OSC client on a loopback
+// mock console, on a clock the test moves (VirtualClock), its heartbeats every 7 s among them. The console
+// may be slow, and silent for some strips.
+
+import { expect } from "chai";
+import dgram from "node:dgram";
+import type { AddressInfo } from "node:net";
+import { EventBus } from "../../../src/core/event-bus.js";
+import type { WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
+import type { WingOscClient } from "../../../src/plugins/wing/wing-osc-client.js";
+import { WingPlugin } from "../../../src/plugins/wing/wing-plugin.js";
+import { VirtualClock } from "./virtual-clock.js";
+import { WingMeterSimulator } from "./wing-meter-simulator.js";
+import { WingMockServer } from "./wing-mock-server.js";
+
+async function freeUdpPort(): Promise<number> {
+  const socket = dgram.createSocket("udp4");
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
+  const { port } = socket.address() as AddressInfo;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
+
+/** The console a rig plays: the strips listed, the FX each one's pre-insert holds, how it answers. */
+interface ConsoleOptions {
+  kind: "ch" | "bus";
+  strips: readonly number[];
+  slots: Readonly<Record<number, number>>;
+  latencyMs?: number;
+  silent?: readonly number[];
+}
+
+/** A server on that console, started, its clock at the test's hand. */
+class Rig implements AsyncDisposable {
+  /** The inserts the console was asked for. */
+  readonly reads: string[] = [];
+  readonly silent: Set<number>;
+  /** The console answers nothing at all. */
+  off = false;
+  private readonly config: Record<string, unknown> = {};
+  private readonly meters = new WingMeterSimulator();
+  private readonly mock = new WingMockServer({ applyPlainSets: true, answerUnknownAddresses: true });
+  private readonly plugin = new WingPlugin({ get: () => this.config, set: (config) => Promise.resolve(void Object.assign(this.config, config)) }, new EventBus());
+
+  private constructor(
+    readonly clock: VirtualClock,
+    private readonly options: ConsoleOptions,
+  ) {
+    this.silent = new Set(options.silent);
+    for (const strip of options.strips) {
+      const slot = options.slots[strip];
+      this.hold(strip, slot === undefined ? "NONE" : `FX${slot}`);
+      this.mock.defineLeaf(`/${options.kind}/${strip}/postins/ins`, "s", "NONE");
+    }
+  }
+
+  static async start(options: ConsoleOptions, settings: Record<string, unknown> = {}): Promise<Rig> {
+    const rig = new Rig(new VirtualClock(), options);
+    const { oscPort } = await rig.mock.start();
+    const { tcpPort } = await rig.meters.start();
+    rig.answerAsTold();
+    Object.assign(rig.config, {
+      host: "127.0.0.1",
+      oscPort,
+      meterTcpPort: tcpPort,
+      meterUdpPort: await freeUdpPort(),
+      warmCacheOnConnect: false,
+      bridgeEnabled: true,
+      bridgeOscPort: await freeUdpPort(),
+      bridgeProfiles: [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { [options.kind]: options.strips } }],
+      ...settings,
+    });
+    await rig.clock.during(rig.plugin.start());
+    return rig;
+  }
+
+  /** The console late by its latency, and silent when it is told to be. */
+  private answerAsTold(): void {
+    const server = this.mock as unknown as { handleGet(address: string, info: unknown): void };
+    const answer = server.handleGet.bind(this.mock);
+    server.handleGet = (address, info) => {
+      const insert = /^\/(?:ch|bus)\/(\d+)\/(?:pre|post)ins\/ins$/.exec(address);
+      if (insert) {
+        this.reads.push(address);
+      }
+      if (this.off || (insert && this.silent.has(Number(insert[1])))) {
+        return;
+      }
+      if (this.options.latencyMs) {
+        setTimeout(() => answer(address, info), this.options.latencyMs);
+      } else {
+        answer(address, info);
+      }
+    };
+  }
+
+  get bridge(): WingBridge {
+    return (this.plugin as unknown as { bridge: WingBridge }).bridge;
+  }
+
+  get client(): WingOscClient {
+    return (this.plugin as unknown as { client: WingOscClient }).client;
+  }
+
+  configure(change: Record<string, unknown>): Promise<void> {
+    return this.clock.during(this.plugin.setConfig({ ...this.config, ...change }));
+  }
+
+  /** What the strip's pre-insert holds, no push of it sent. */
+  hold(strip: number, value: string): void {
+    this.mock.defineLeaf(`/${this.options.kind}/${strip}/preins/ins`, "s", value);
+  }
+
+  /** The same, pushed as the console does. */
+  push(strip: number, value: string): void {
+    this.mock.setParam(`/${this.options.kind}/${strip}/preins/ins`, value);
+  }
+
+  loadScene(): void {
+    this.mock.setParam("/$ctl/lib/$actidx", 3);
+  }
+
+  writable(slot: number): boolean {
+    return this.bridge.policyFor({ address: "127.0.0.1" })?.refusalFor(`/fx/${slot}/dcy`) === null;
+  }
+
+  /** How many times the pre-insert of `strip` was asked for. */
+  asked(strip: number): number {
+    return this.reads.filter((path) => path === `/${this.options.kind}/${strip}/preins/ins`).length;
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.clock.during(this.plugin.stop());
+    await this.meters.stop();
+    await this.mock.stop();
+    this.clock[Symbol.dispose]();
+  }
+}
+
+describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
+  it("a right an answer took away stays so when that read is given up, the strip not read again", async () => {
+    await using rig = await Rig.start({ kind: "bus", strips: [1, 2, 3], slots: { 3: 3 }, latencyMs: 30 });
+    const { clock } = rig;
+    expect(await clock.until(() => rig.writable(3), 2000), "given").to.be.below(2000);
+    await clock.pass(3000);
+    // Moved with its push lost; the check reads bus 3 first, the one holding an FX.
+    rig.hold(3, "NONE");
+    rig.bridge.consoleAnswered();
+    expect(await clock.until(() => !rig.writable(3), 1000), "gone with that answer").to.be.below(100);
+    const asked = rig.asked(3);
+    // Given up for a read of them all, which stops at the two silent buses before bus 3.
+    rig.silent.add(1).add(2);
+    rig.bridge.clientConnected();
+    // Bus 1 a second (the check's read of it, then this one's), as long a rest, then bus 2.
+    await clock.pass(3600);
+    expect(rig.asked(3), "not asked again yet").to.equal(asked);
+    expect(rig.writable(3)).to.equal(false);
+    rig.silent.clear();
+    await clock.pass(10_000);
+    expect(rig.writable(3), "nor once it is").to.equal(false);
+  });
+});
