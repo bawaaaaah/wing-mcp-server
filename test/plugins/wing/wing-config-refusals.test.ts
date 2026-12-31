@@ -133,13 +133,20 @@ describe("Config refusals", () => {
         // The joiners, beside anything but the letters they join.
         ["10.0.\u200d0.5", String.raw`10.0.\u200D0.5`, "200D"],
         ["\u0645\u06cc\u200c", "\u0645\u06cc" + String.raw`\u200C`, "200C"],
+        ["\u0645\u06cc\u200c\u200c\u062e", "\u0645\u06cc" + String.raw`\u200C\u200C` + "\u062e", "200C"],
+        ["\u0645\u06cc\u200c\u060c", "\u0645\u06cc" + String.raw`\u200C` + "\u060c", "200C"],
+        ["é\u200dé", String.raw`é\u200Dé`, "200D"],
+        ["é\u200d\u200d\u200dé", String.raw`é\u200D\u200D\u200Dé`, "200D"],
+        ["\u{1f468}\u200d\u{1f4bb}", "\u{1f468}" + String.raw`\u200D` + "\u{1f4bb}", "200D"],
+        // One that joins them is no reason to refuse, nor shown by its code.
+        ["\u0645\u06cc\u200c\u062e\u200b", "\u0645\u06cc\u200c\u062e" + String.raw`\u200B`, "200B"],
       ] as const) {
         const err = thrown(() => validateConfigChange(stored(), as(typed), null));
         expect(refusedFields(err), code).to.deep.equal(["bridgeBindAddress"]);
-        expect((err as Error).message).to.include(`"${shown}" has an invisible character in it (U+${code}): delete it and type it again`);
+        expect((err as Error).message).to.include(`"${shown}" has an invisible character in it (U+${code}): clear the field and type this machine's address on that interface again (e.g. 192.168.1.5), or leave it empty`);
       }
-      // A Persian machine's name; digits of another width, which are seen.
-      for (const typed of ["\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.lan", "\uff11\uff10.0.0.5"]) {
+      // A Persian machine's name, a Hindi one; digits of another width, which are seen.
+      for (const typed of ["\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.lan", "\u0915\u094d\u200d\u0937.lan", "\uff11\uff10.0.0.5"]) {
         expect(() => validateConfigChange(stored(), as(typed), null), typed).to.not.throw();
       }
     });

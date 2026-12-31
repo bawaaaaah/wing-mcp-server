@@ -342,27 +342,31 @@ function normalisedSetting(key: string, value: unknown): { value: unknown; refus
   return parsed?.success ? { value: parsed.data, refused: false } : { value, refused: parsed !== undefined };
 }
 
-/** What takes no room on a screen, or only a blank: spaces, control and format characters, those a font draws nothing for (U+3164, U+FE0F), the Braille blank. */
-const UNSEEN = /[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
-/** The joiners Persian and Indic words are spelt with (U+200C, U+200D), inside such a word: a machine's name may have them. */
-const JOINERS_IN_WORD = /(?<=[^\0-\x7f])[\u200c\u200d](?=[^\0-\x7f])/gu;
+/** The letters of the scripts whose words are spelt with joiners: Persian's, and the Indic ones. */
+const JOINED_LETTER =
+  String.raw`[[\p{L}\p{M}]&&[\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}]]`;
+/**
+ * What takes no room on a screen, or only a blank: spaces, control and format characters, those a font draws nothing for
+ * (U+3164, U+FE0F), the Braille blank. Not a joiner (U+200C, U+200D) between two of those letters: a machine's name may have one.
+ */
+const UNSEEN = new RegExp(String.raw`(?!(?<=${JOINED_LETTER})[\u200c\u200d]${JOINED_LETTER})[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]`, "gv");
 
 /**
  * A bridge interface with a space inside it, or a character nobody sees (a zero-width space, pasted from a page):
  * neither an address nor a machine's name (which the listeners take too). New only, so a stored one never blocks a save.
  */
 function bindAddressSpaceProblem(address: string, stored: string | undefined): string | null {
-  const [unseen] = UNSEEN.exec(address.replace(JOINERS_IN_WORD, "")) ?? [];
+  const [unseen] = address.match(UNSEEN) ?? [];
   if (unseen === undefined || address === stored) {
     return null;
   }
   const code = (char: string): string => (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0");
-  const shown = address.replace(new RegExp(UNSEEN, "gu"), (char) => (char === " " ? char : code(char).length > 4 ? `\\u{${code(char)}}` : `\\u${code(char)}`));
+  const shown = address.replace(UNSEEN, (char) => (char === " " ? char : code(char).length > 4 ? `\\u{${code(char)}}` : `\\u${code(char)}`));
   const what =
     unseen === " "
-      ? "has a space inside it: enter"
-      : `has an invisible character in it (U+${code(unseen)}): delete it and type it again, as`;
-  return `"${shown}" ${what} this machine's address on that interface (e.g. 192.168.1.5), or leave it empty for every interface.`;
+      ? "has a space inside it: enter this machine's address on that interface"
+      : `has an invisible character in it (U+${code(unseen)}): clear the field and type this machine's address on that interface again`;
+  return `"${shown}" ${what} (e.g. 192.168.1.5), or leave it empty for every interface.`;
 }
 
 /**
