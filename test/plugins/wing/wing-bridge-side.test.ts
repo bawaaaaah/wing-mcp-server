@@ -8,6 +8,7 @@ import { EventEmitter } from "node:events";
 import { BridgeConsoleSide, oscReachability, type BridgeSideClient, type BridgeSideHost, type ConsolePush, type InsertPush, type InsertStrip, type SideRuleSettings } from "../../../src/plugins/wing/wing-bridge-side.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeConsole } from "../../../src/plugins/wing/wing-config.js";
 import type { WingBranchResult, WingGetResult, WingParamChange, WingSubscriptionHandle } from "../../../src/plugins/wing/wing-osc-client.js";
+import { WingQueueWaitTimeoutError } from "../../../src/plugins/wing/wing-errors.js";
 import { WingStateCache } from "../../../src/plugins/wing/wing-state-cache.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -30,7 +31,8 @@ class FakeClient extends EventEmitter implements BridgeSideClient {
   constructor(private readonly answer: (path: string) => WingGetResult | WingBranchResult | Error) {
     super();
   }
-  async get(path: string): Promise<WingGetResult | WingBranchResult> {
+  async get(path: string, { onSent }: { onSent?: () => void } = {}): Promise<WingGetResult | WingBranchResult> {
+    onSent?.();
     this.reads.push(path);
     const result = this.answer(path);
     if (result instanceof Error) {
@@ -93,8 +95,9 @@ class SerialClient extends FakeClient {
   ) {
     super(answer);
   }
-  override get(path: string): Promise<WingGetResult | WingBranchResult> {
+  override get(path: string, { onSent }: { onSent?: () => void } = {}): Promise<WingGetResult | WingBranchResult> {
     const mine = this.last.then(async () => {
+      onSent?.();
       const silent = this.silent(path);
       const ms = silent ? this.timeoutMs : this.rttMs;
       if (ms > 0) {
@@ -316,8 +319,8 @@ describe("BridgeConsoleSide", () => {
     let answerNow: (() => void) | null = null;
     let held = false;
     const client = new (class extends FakeClient {
-      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
-        const result = await super.get(path);
+      override async get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult> {
+        const result = await super.get(path, opts);
         if (held && path === "/bus/2/preins/ins") {
           held = false;
           await new Promise<void>((resolve) => (answerNow = resolve));
@@ -355,8 +358,8 @@ describe("BridgeConsoleSide", () => {
     const side = sideOf("A", host);
     let silent = false;
     const client = new (class extends FakeClient {
-      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
-        return silent ? new Promise(() => undefined) : super.get(path);
+      override async get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult> {
+        return silent ? new Promise(() => undefined) : super.get(path, opts);
       }
     })((path) => leaf(path, path.endsWith("/preins/ins") ? `FX${path.split("/")[2]}` : "NONE"));
     side.attach(client);
@@ -381,8 +384,8 @@ describe("BridgeConsoleSide", () => {
     const side = sideOf("A", mixOfBus2());
     let answering = false;
     const client = new (class extends FakeClient {
-      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
-        const result = super.get(path);
+      override async get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult> {
+        const result = super.get(path, opts);
         return answering ? result : new Promise(() => undefined);
       }
     })(patched);
@@ -416,8 +419,8 @@ describe("BridgeConsoleSide", () => {
     const host = mixOfBus2();
     const side = sideOf("A", host);
     const client = new (class extends FakeClient {
-      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
-        const result = await super.get(path);
+      override async get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult> {
+        const result = await super.get(path, opts);
         await sleep(20);
         return result;
       }
@@ -521,6 +524,32 @@ describe("BridgeConsoleSide", () => {
       side.close();
     }
   }).timeout(20_000);
+
+  it("a read never sent, dropped after a while in the server's own queue, calls for no rest: the next one asks at once", async () => {
+    const side = sideOf("A", listed(2));
+    let dropped = false;
+    const client = new (class extends FakeClient {
+      override async get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult> {
+        if (dropped) {
+          await sleep(300);
+          throw new WingQueueWaitTimeoutError("waited too long");
+        }
+        return super.get(path, opts);
+      }
+    })(insertsHolding(new Map([[1, 1]])));
+    side.attach(client);
+    await sleep(20);
+    expect(side.globalPolicy.refusalFor("/fx/1/mix")).to.equal(null);
+    dropped = true;
+    side.checkInserts();
+    await sleep(330);
+    dropped = false;
+    const reads = client.reads.length;
+    side.checkInserts();
+    await sleep(100);
+    expect(client.reads.length - reads, "the four inserts, no rest before them").to.equal(4);
+    side.close();
+  });
 
   it("a check due during a slow read follows it after a pause as long; while silent strips are asked again, at once", async () => {
     const slots = new Map([[1, 1]]);
@@ -656,8 +685,8 @@ describe("BridgeConsoleSide", () => {
     const side = sideOf("A", host);
     let postOf2 = "NONE";
     const client = new (class extends FakeClient {
-      override async get(path: string): Promise<WingGetResult | WingBranchResult> {
-        const result = await super.get(path);
+      override async get(path: string, opts?: { onSent?: () => void }): Promise<WingGetResult | WingBranchResult> {
+        const result = await super.get(path, opts);
         await sleep(30);
         return result;
       }

@@ -888,10 +888,10 @@ export class BridgeConsoleSide implements Disposable {
       if (generation !== this.insertGeneration) {
         return { slots, outcome: "not sent" };
       }
-      // From when it was sent: what it waited behind others in the queue is not the console's slowness.
-      let sentAt = performance.now();
+      // From when it was sent: what it waited behind others in the queue is not the console's slowness, nor is one never sent.
+      let sentAt: number | null = null;
       const value = await this.readLeaf(`/${kind}/${index}/${node}/ins`, () => (sentAt = performance.now()));
-      if (generation === this.insertGeneration) {
+      if (generation === this.insertGeneration && sentAt !== null) {
         this.restAfter(performance.now() - sentAt);
       }
       if (value === NOT_SENT || value === undefined) {
