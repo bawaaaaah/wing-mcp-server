@@ -6,6 +6,7 @@ import { expect } from "chai";
 import dgram from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { EventBus } from "../../../src/core/event-bus.js";
+import type { BridgeConsoleSide } from "../../../src/plugins/wing/wing-bridge-side.js";
 import type { WingBridge } from "../../../src/plugins/wing/wing-bridge.js";
 import { encodeChannelSelect } from "../../../src/plugins/wing/wing-meter-protocol.js";
 import { CONTROL_CHANNEL_ID } from "../../../src/plugins/wing/wing-native-codec.js";
@@ -127,6 +128,11 @@ class Rig implements AsyncDisposable {
 
   loadScene(): void {
     this.mock.setParam("/$ctl/lib/$actidx", 3);
+  }
+
+  /** A first tablet's link to the console, as the native proxy announces it. */
+  nativeLinkOpens(): void {
+    (this.bridge as unknown as { sides: { A: BridgeConsoleSide } }).sides.A.linkOpened();
   }
 
   writable(slot: number): boolean {
@@ -311,6 +317,18 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     rig.loadScene();
     expect(await clock.until(() => rig.writable(2), 60_000)).to.be.at.most(300);
     expect(rig.writable(1)).to.equal(false);
+  });
+
+  it("the native link opens as a scene's inserts are read, ten silent strips among forty: the FX is writable at once all the same", async () => {
+    const channels = Array.from({ length: 40 }, (_, i) => i + 1);
+    await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { 40: 1 }, silent: channels.slice(0, 10) });
+    const { clock } = rig;
+    expect(await clock.until(() => rig.writable(1), 60_000), "given").to.be.below(60_000);
+    await clock.pass(60_000);
+    rig.bridge.pushesMayBeLost();
+    expect(rig.writable(1)).to.equal(false);
+    rig.nativeLinkOpens();
+    expect(await clock.until(() => rig.writable(1), 60_000)).to.be.at.most(300);
   });
 
   it("a tablet joining the native link already open has no silent strip asked for again", async () => {

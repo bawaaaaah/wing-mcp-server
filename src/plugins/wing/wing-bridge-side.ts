@@ -303,7 +303,7 @@ export class BridgeConsoleSide implements Disposable {
   private checkSoon: NodeJS.Timeout | null = null;
   /** The reads in a row each strip (stripKey) left unanswered, and when the last of them began: none for one that answered its last. */
   private readonly unanswered = new Map<string, { count: number; at: number }>();
-  /** The strips (stripKey) this console told of, in an answer or a push, since its link opened: one silent since may well answer again. */
+  /** The strips (stripKey) this console told of, in an answer or a push, since its OSC client connected: one silent since may well answer again. */
   private readonly everAnswered = new Set<string>();
   /** The strips (stripKey) whose insert a push just changed: asked for before the others. */
   private readonly justPushed = new Set<string>();
@@ -425,7 +425,7 @@ export class BridgeConsoleSide implements Disposable {
     this.host.rulesChanged();
   }
 
-  /** Another link, or another console: who was silent, and who was not, says nothing about it. */
+  /** Another OSC client, or another console: who was silent, and who was not, says nothing about it. */
   private forgetSilences(): void {
     this.unanswered.clear();
     this.everAnswered.clear();
@@ -585,7 +585,7 @@ export class BridgeConsoleSide implements Disposable {
     return this.failuresOf(strip) >= (this.everAnswered.has(name) ? SILENT_CHECKS : 1);
   }
 
-  /** It answered before, on this link. */
+  /** It answered before, this OSC client. */
   private isHeard(strip: InsertStrip): boolean {
     return this.isKnown(strip) || this.everAnswered.has(stripKey(strip));
   }
@@ -966,12 +966,19 @@ export class BridgeConsoleSide implements Disposable {
     }
   }
 
+  /** The OSC client attached connected: what it could not read before is read now, no strip known as answering or not. */
+  clientConnected(): void {
+    this.forgetSilences();
+    this.linkOpened();
+  }
+
   /**
    * A link to this console just opened: patches it did not give earlier may come now. The inserts are
    * read again even when known: the link may have dropped with the network, too briefly for the
    * heartbeat to see, and a change made meanwhile gone unheard. Never for a mere tablet joining a link
    * already open, nor are the silent strips forgotten for one `resumed`, which was not lost: they would all be
-   * asked for again each time, everyone else's requests behind them for a minute.
+   * asked for again each time, everyone else's requests behind them for a minute. The strips that answered before stay
+   * known as such (they are read through the OSC client, not this link), or they would wait behind the silent ones.
    */
   linkOpened(resumed = false): void {
     if (!this.safeRules.sourcesReady) {
@@ -979,7 +986,7 @@ export class BridgeConsoleSide implements Disposable {
       void this.resolveSources();
     }
     if (!resumed) {
-      this.forgetSilences();
+      this.unanswered.clear();
       this.insertsRetry.reset();
     }
     void this.resolveInserts();

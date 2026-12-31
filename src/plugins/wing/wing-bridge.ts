@@ -374,7 +374,7 @@ export class WingBridge {
 
   /** The client attached is connected: what it could not read before (attachClient comes first) is read now. */
   clientConnected(): void {
-    this.sides.A.linkOpened();
+    this.sides.A.clientConnected();
   }
 
   /**
