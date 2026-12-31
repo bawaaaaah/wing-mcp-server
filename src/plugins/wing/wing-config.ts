@@ -83,7 +83,8 @@ export function emptyBridgeSafes(): BridgeSafes {
  *   be switched and their FX's parameters set, not which FX is loaded nor its model, nor its own
  *   outgoing sends to matrices/buses/mains — only the mixing
  *   controls of the sends into it (level, on, pan, pre/post, pan links), and only fader/mute/pan of an
- *   allowed channel/aux/DCA, whose processing reaches every mix. "full": everything about them.
+ *   allowed channel/aux/DCA, whose processing reaches every mix. "full": everything about them,
+ *   which FX is inserted in them aside.
  * - mode "safes": `safes` are added to the global safes for this device.
  */
 /**

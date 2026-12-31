@@ -57,15 +57,28 @@ every device: it is the default. When several match, the most specific (most cri
   send into it, the mixing controls only (level, on, pan, pre/post, pan link); on an allowed channel, aux
   or DCA, only its fader, mute and pan, since its processing reaches every mix. Its inserts can be switched
   on and off and the FX loaded in them adjusted, but which FX is loaded, and that FX's model, stay the
-  engineer's (the bridge follows the slot inserted, live; while it is unknown, no FX is writable; a plain
-  write on the insert node itself, `preins` or `postins`, is refused too). Its own
+  engineer's (see below). Its own
   outgoing sends — to matrices, other buses and mains — stay read-only: they feed other people's mixes. A channel's `tapwid` stays
   read-only for the same reason. With `scope: "full"`, everything about them: all that
-  "mix" gives, the rest of the strip (a channel's or aux's processing, a bus's own sends, which FX is inserted), and the
-  parameters of the FX inserted in any of them, channels and auxes included. The model of an FX stays the
-  engineer's there too. Typical: a musician's tablet
+  "mix" gives, the rest of the strip (a channel's or aux's processing, a bus's own sends), and the
+  settings of the FX inserted in any of them, channels and auxes included. Which FX is inserted, and
+  its model, stay the engineer's there too. Typical: a musician's tablet
   that may only mix its in-ear bus.
 - **Extra safes** (`mode: "safes"`): more safe strips for that device only.
+
+**Inserted FX, under a list of the only strips writable** (a profile's, or the global one with
+`bridgeSafesMode: "whitelist"`). The rights follow the allowed strip: the settings of the FX (`/fx/N`)
+inserted in it are writable, its model (`mdl`) aside, and those of no other FX. Which FX is inserted
+(`preins/ins`, `postins/ins`) is the engineer's under both scopes: a device that could choose it would
+get any FX of the console by inserting it in its own strip, one another strip uses included. A plain
+write on the insert node itself, `preins` or `postins`, is refused too. The bridge follows the inserts
+live. While a strip's inserts are not known, none of its FX is writable. An FX inserted in two strips at
+once is writable for a device allowed either.
+
+**The safes do not protect `/fx`.** Marking a strip safe protects its inserts (which FX, on or off), not
+the settings of the FX inserted in it, in the global list as in a profile's extra safes: a device those
+alone apply to can still turn any FX's settings, and change its model. To keep the FX from a device, give
+it a list of the only strips it may change.
 
 A device no profile matches gets the global list. Global safes apply to a profile too, except an "only these
 strips" profile with **Also apply the global safe strips** unticked (`applyGlobal: false`): its list then wins,

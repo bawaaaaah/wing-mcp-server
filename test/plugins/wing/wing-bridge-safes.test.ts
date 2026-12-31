@@ -4,11 +4,12 @@ import {
   buildGlobalPolicy,
   buildSafeRules,
   normalizeBridgePath,
+  rightsLost,
   type GlobalSafesOptions,
   type InsertLookup,
   type SourceLookup,
 } from "../../../src/plugins/wing/wing-bridge-safes.js";
-import { givenBy } from "./rights-oracle.js";
+import { givenBy, INSERT_CHOICES } from "./rights-oracle.js";
 import { BridgeProfileSchema, emptyBridgeSafes, type BridgeProfile, type BridgeSafes } from "../../../src/plugins/wing/wing-config.js";
 
 function safes(partial: Partial<BridgeSafes>): BridgeSafes {
@@ -235,10 +236,22 @@ describe("wing-bridge-safes", () => {
         policyOf(profile({ mode: "allow", scope: "full", allow }), emptyBridgeSafes(), noSources, {}, inserts),
         buildGlobalPolicy(allow, noSources, { mode: "whitelist", scope: "full" }, inserts),
       ]) {
-        for (const ok of ["/fx/3/dcy", "/fx/6/dcy", "/fx/7/fxmix", "/fx/8/dcy", "/ch/5/preins/ins"]) {
+        for (const ok of ["/fx/3/dcy", "/fx/6/dcy", "/fx/7/fxmix", "/fx/8/dcy"]) {
           expect(policy.refusalFor(ok), ok).to.equal(null);
         }
         for (const no of ["/fx/3/mdl", "/fx/6/mdl", "/fx/9/dcy", "/fx/1/dcy"]) {
+          expect(policy.refusalFor(no), no).to.not.equal(null);
+        }
+      }
+      for (const policy of [
+        policyOf(profile({ mode: "allow", scope: "full", allow }), emptyBridgeSafes(), noSources, {}, inserts),
+        buildGlobalPolicy(allow, noSources, { mode: "whitelist", scope: "full" }, inserts),
+      ]) {
+        // Switched on and off, mixed; not chosen: any FX of the console could be set by inserting it here first.
+        for (const ok of ["/ch/5/preins/on", "/ch/5/postins/on", "/ch/5/postins/w", "/ch/5/postins/mode", "/bus/3/send/4/lvl"]) {
+          expect(policy.refusalFor(ok), ok).to.equal(null);
+        }
+        for (const no of ["/ch/5/preins/ins", "/ch/5/postins/ins", "/CH/05/postins/$ins", "/ch/5/preins", "/ch/5/postins/", "/ch/7/preins/ins", "/bus/3/postins/ins", "/aux/1/preins/ins"]) {
           expect(policy.refusalFor(no), no).to.not.equal(null);
         }
       }
@@ -251,8 +264,17 @@ describe("wing-bridge-safes", () => {
         const [mix, full] = [givenBy(allow, "mix"), givenBy(allow, "full")];
         expect(full, JSON.stringify(allow)).to.include.members(mix);
         expect(full.length, JSON.stringify(allow)).to.be.greaterThan(mix.length);
+        expect([...mix, ...full].filter((path) => INSERT_CHOICES.includes(path)), "which FX is inserted").to.deep.equal([]);
       }
       expect(givenBy(safes({ bus: [3] }), "mix"), "its FX among them").to.include("/fx/5/dcy");
+    });
+
+    it("going from what protects nothing to a list of the strip with everything about it loses the choice of its FX, not the FX", () => {
+      const strip = safes({ ch: [1] });
+      const free = { global: { safes: emptyBridgeSafes(), mode: "blacklist", scope: "mix", protectGlobal: true }, profile: null } as const;
+      const listed = { ...free, profile: { mode: "allow", scope: "full", applyGlobal: true, allow: strip, safes: emptyBridgeSafes() } } as const;
+      const lost = rightsLost(free, listed).filter((path) => path.startsWith("/ch/1/") || path.startsWith("/fx/1001/"));
+      expect(lost).to.deep.equal(["/ch/1/preins/ins", "/ch/1/postins/ins"]);
     });
 
     it("applies the global safes to an allow-list device by default", () => {

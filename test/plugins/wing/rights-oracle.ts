@@ -8,13 +8,15 @@ import type { BridgeProfile, BridgeSafes, WingConfig } from "../../../src/plugin
 const N = { ch: [1, 2, 5], aux: [1], bus: [3, 4, 9], main: [1, 2], mtx: [1, 2], dca: [8, 9] } as const;
 const WRITES = [
   "/$ctl/lib/$action", "/cfg/mon/1/lvl", "/cfg/solo/dim", "/io/out/LCL/1/in", "/mgrp/1/mute", ...Array.from({ length: 16 }, (_, i) => [`/fx/${i + 1}/dcy`, `/fx/${i + 1}/mdl`]).flat(),
-  ...Object.entries(N).flatMap(([kind, all]) => all.flatMap((n) => ["fdr", "mute", "name", "eq/on", "eq/1g", "dyn/thr", "preins/ins", "preins/on"].map((leaf) => `/${kind}/${n}/${leaf}`))),
+  ...Object.entries(N).flatMap(([kind, all]) => all.flatMap((n) => ["fdr", "mute", "name", "eq/on", "eq/1g", "dyn/thr", "preins/ins", "postins/ins", "preins/on"].map((leaf) => `/${kind}/${n}/${leaf}`))),
   ...(["ch", "aux", "bus", "main"] as const).flatMap((from) =>
     N[from].flatMap((n) =>
       [...(from === "main" ? [] : [...N.bus.map((to) => `send/${to}`), ...N.main.map((to) => `main/${to}`)]), ...N.mtx.map((to) => `send/MX${to}`)].flatMap((to) => ["lvl", "on", "tapwid"].map((leaf) => `/${from}/${n}/${to}/${leaf}`)),
     ),
   ),
 ];
+/** Which FX is inserted, in each strip: no allow-list gives it. */
+export const INSERT_CHOICES: readonly string[] = WRITES.filter((path) => path.endsWith("ins/ins"));
 /** An FX inserted in every strip tried that takes one. */
 const INSERTED: Record<string, number[]> = { "ch:1": [1], "ch:2": [10], "ch:5": [2, 3], "aux:1": [4], "bus:3": [5], "bus:4": [6], "bus:9": [7], "main:1": [8], "main:2": [11], "mtx:1": [12], "mtx:2": [9] };
 const recognises = ({ match }: BridgeProfile, d: ClientIdentity): boolean =>
@@ -29,7 +31,14 @@ const mayWrite = (c: WingConfig, own: BridgeProfile | undefined): boolean[] => {
   const opts = { protectGlobal: c.bridgeProtectGlobal, mode: c.bridgeSafesMode, scope: c.bridgeSafesScope };
   const global = buildGlobalPolicy(c.bridgeSafes, () => undefined, opts, inserted);
   const policy = own ? buildClientPolicy(own, global, () => undefined, opts, inserted) : global;
-  return WRITES.map((path) => policy.refusalFor(path) === null);
+  // Said here on its own, whatever the policies answer: an "only these strips" device, or anyone under a global one.
+  const listed = own?.mode === "allow" || (c.bridgeSafesMode === "whitelist" && (own === undefined || own.mode === "safes" || own.applyGlobal));
+  const given = WRITES.map((path) => policy.refusalFor(path) === null);
+  const chosen = listed ? WRITES.find((path, i) => given[i] && INSERT_CHOICES.includes(path)) : undefined;
+  if (chosen !== undefined) {
+    throw new Error(`an allow-list gives which FX is inserted: ${chosen}`);
+  }
+  return given;
 };
 const both = (a: BridgeSafes, b: BridgeSafes): BridgeSafes =>
   Object.fromEntries(Object.entries(a).map(([kind, all]) => [kind, [...all, ...b[kind as keyof BridgeSafes]]])) as BridgeSafes;

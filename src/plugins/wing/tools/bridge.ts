@@ -124,7 +124,7 @@ export function registerBridgeTools(server: McpServer, ctx: WingPluginContext): 
         'scope "mix" (default): an allowed bus/main/matrix entirely (EQ, compression, fader... it is the device\'s own ' +
         "mix; its inserts switch on/off and the inserted FX's parameters are settable, not which FX is loaded nor " +
         "its model, nor its own sends to matrices/buses/mains), only the mixing controls of every send into it (level, on, pan, pre/post, pan links), and only fader/" +
-        'mute/pan of an allowed channel/aux/DCA, whose processing reaches every mix; scope "full": everything about them, the FX inserted in them included (its parameters, not its model). ' +
+        'mute/pan of an allowed channel/aux/DCA, whose processing reaches every mix; scope "full": everything about them, the parameters of the FX inserted in them included; which FX is inserted, and its model, stay the engineer\'s. ' +
         'mode "safes": `safes` are added to the global safes for that device. Global safes apply on top, unless an ' +
         '"allow" profile sets applyGlobal: false (its list then wins, even on strips safe for everyone else); a ' +
         "device no profile matches gets the global list only. wing_bridge_status lists connected clients with their " +

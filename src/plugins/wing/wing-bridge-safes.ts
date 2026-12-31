@@ -326,15 +326,19 @@ export const INSERTS_GIVEN: Readonly<Record<"mix" | "full", readonly InsertKind[
 export type InsertLookup = (kind: InsertKind, index: number) => number[] | undefined;
 
 /**
- * Under "mix", refused on the device's own bus/main/matrix: which FX is loaded in an insert (switching
- * it on/off stays allowed), and the strip's own outgoing sends — to matrices, other buses and mains
- * (`send/*`, `main/*`) — which feed other people's mixes. A plain write on the insert's branch itself
- * (`preins`, above `preins/ins`) is refused too, as the safes refuse one above a protected node: a
- * bulk-set there has its keys judged one by one instead.
+ * Refused under either scope: which FX is loaded in an insert (switching it on/off stays allowed). The
+ * parameters of the FX inserted are the device's: choosing it would give it any FX of the console, one
+ * another strip uses included. A plain write on the insert's branch itself (`preins`, above
+ * `preins/ins`) is refused too, as the safes refuse one above a protected node: a bulk-set there has its
+ * keys judged one by one instead.
  */
 const INSERT_NODES = new Set(["preins", "postins"]);
-const denyOwnMix = (rest: string[]) =>
-  (INSERT_NODES.has(rest[0] as string) && (rest.length === 1 || rest[1] === "ins")) || rest[0] === "send" || rest[0] === "main";
+const denyInsertChoice = (rest: string[]) => INSERT_NODES.has(rest[0] as string) && (rest.length === 1 || rest[1] === "ins");
+/**
+ * Under "mix", refused besides on the device's own bus/main/matrix: the strip's own outgoing sends — to
+ * matrices, other buses and mains (`send/*`, `main/*`) — which feed other people's mixes.
+ */
+const denyOwnMix = (rest: string[]) => denyInsertChoice(rest) || rest[0] === "send" || rest[0] === "main";
 /** Under either scope, the model of the FX loaded there: only its parameters are the device's. */
 const denyFxModel = (rest: string[]) => rest[0] === "mdl";
 
@@ -343,11 +347,11 @@ function allowRules(allow: BridgeSafes, scope: "mix" | "full", insertLookup: Ins
   // Under "mix", an allowed bus/main/matrix is the device's own mix: all of its processing (EQ,
   // dynamics...) is its own to set, and so are the parameters of the FX inserted in it — but not
   // which FX is inserted, nor that FX's model. An allowed channel/aux/DCA feeds everyone, so only
-  // its mixing controls. "full" gives all of that and the rest of the strip, any kind of it: which FX is
-  // inserted too, its model aside (an FX belongs to the console, not to the strip it is lent to).
+  // its mixing controls. "full" gives all of that and the rest of the strip, any kind of it, and the same
+  // of its FX: an FX belongs to the console, not to the strip it is lent to.
   const strip = (kind: SafeKind, n: number) => {
     const pattern = [is(kind), is(String(n))];
-    rules.push(scope === "full" ? { pattern } : OWN_MIX_KINDS.has(kind) ? { pattern, deny: denyOwnMix } : { pattern, leaves: STRIP_MIX_LEAVES[kind] });
+    rules.push(scope === "full" ? { pattern, deny: denyInsertChoice } : OWN_MIX_KINDS.has(kind) ? { pattern, deny: denyOwnMix } : { pattern, leaves: STRIP_MIX_LEAVES[kind] });
     const inserts = INSERTS_GIVEN[scope].find((each) => each === kind);
     for (const slot of inserts === undefined ? [] : (insertLookup(inserts, n) ?? [])) {
       rules.push({ pattern: [is("fx"), is(String(slot))], deny: denyFxModel });
@@ -501,7 +505,7 @@ function samplePaths(lists: readonly BridgeSafes[]): string[] {
   const paths = ["/$ctl/lib/$action", "/cfg/mon/1/lvl", "/io/in/LCL/1/g", "/io/out/LCL/1/in", "/fx/1/mdl", "/mgrp/1/mute"];
   for (const kind of SAFE_KINDS) {
     // Its mix, its processing, and what "mix" keeps from the owner of a bus.
-    paths.push(...of(kind).flatMap((n) => [`/${kind}/${n}/fdr`, `/${kind}/${n}/eq/on`, `/${kind}/${n}/preins/ins`]));
+    paths.push(...of(kind).flatMap((n) => [`/${kind}/${n}/fdr`, `/${kind}/${n}/eq/on`, `/${kind}/${n}/preins/ins`, `/${kind}/${n}/postins/ins`]));
   }
   paths.push(...INSERTS_GIVEN.full.flatMap((kind) => of(kind).flatMap((n) => (insertedIn(kind, n) ?? []).map((slot) => `/fx/${slot}/dcy`))));
   const into = { send: of("bus").map((n) => `send/${n}`), main: of("main").map((n) => `main/${n}`), mtx: of("mtx").map((n) => `send/MX${n}`) };
