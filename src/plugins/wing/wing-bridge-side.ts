@@ -754,18 +754,20 @@ export class BridgeConsoleSide implements Disposable {
   }
 
   /**
-   * Between two reads of them all, or two checks: the strips to read again and the silent, once due, then those the check
-   * just done did not come to (`left`), the pause after it being theirs. A read under way, or about to be, has them wait
-   * for its end; a check due, for no more than the strip under way.
+   * Between two reads of them all, or two checks: the strips to read again and the silent, once due, those not known first
+   * (they give nothing until read, what is known of the others stands); then those the read just done did not come to
+   * (`left`, when a check is to follow it). The time before that check is theirs: those to read again are then due whatever
+   * their wait, or checks that follow one another would leave them none. A read under way, or about to be, has them wait for
+   * its end; a check due, for no more than the strip under way.
    */
-  private async readBetween(left: readonly InsertStrip[] = []): Promise<void> {
+  private async readBetween(left?: readonly InsertStrip[]): Promise<void> {
     this.clearBetweenSoon();
     if (this.reading || this.insertsDue || !this.host.enabled()) {
       return;
     }
-    const unread = this.unreadRetry?.dueInMs(RETRY_MAX_MS) === 0 ? this.followedStrips().filter((strip) => this.isUnread(strip)) : [];
-    const due = this.byAge(unread.concat(this.turnsOfSilent()));
-    const strips = [...due, ...left.filter((strip) => !due.includes(strip))];
+    const unread = left || this.unreadRetry?.dueInMs(RETRY_MAX_MS) === 0 ? this.followedStrips().filter((strip) => this.isUnread(strip)) : [];
+    const due = this.byAge(unread.concat(this.turnsOfSilent())).sort((a, b) => Number(this.isKnown(a)) - Number(this.isKnown(b)));
+    const strips = [...due, ...(left ?? []).filter((strip) => !due.includes(strip))];
     if (strips.length > 0) {
       await this.readInsertsOf(strips, "between");
     } else {
@@ -1014,8 +1016,10 @@ export class BridgeConsoleSide implements Disposable {
       // Right away when another read gave way to it, or it was not made; else after a pause, or a slow console would be read without end.
       const atOnce = checks ? unmade : why !== "all" || left.length > 0;
       this.checkSoon = this.timers.timeout(() => this.checkInserts(), atOnce ? 0 : Math.min(performance.now() - startedAt, CHECK_PAUSE_MAX_MS));
-      if (why === "check" && !queueFull) {
-        // Or, each check lasting as long, an FX moved in unheard would never be seen.
+      // A check due at once comes first, but for a strip just inserted into whose answer was lost: once, it is silent the next time.
+      const lost = followed.some((strip) => this.isUnread(strip) && !this.isKnown(strip) && this.failuresOf(strip) > 0);
+      if (why !== "between" && !queueFull && (!atOnce || lost)) {
+        // Or, each check lasting as long, neither an FX moved in unheard nor one just inserted, its answer lost, would be seen.
         await this.readBetween(left);
         return;
       }

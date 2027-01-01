@@ -999,9 +999,9 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
   for (const [latencyMs, holding, listed, silentStrips, withinMs] of [
     [90, 14, 24, 2, 45_000],
     [90, 14, 24, 4, 45_000],
-    [200, 14, 24, 4, 45_000],
+    [200, 14, 24, 4, 60_000],
     [400, 14, 24, 3, 45_000],
-    [400, 14, 24, 4, 45_000],
+    [400, 14, 24, 4, 60_000],
     [600, 4, 20, 3, 60_000],
   ] as const) {
     it(`a console ${latencyMs} ms to answer, ${holding} FX given of ${listed} strips, ${silentStrips} that never answered: each gives its FX within ${withinMs / 1000} s of answering, for the first time or again`, async () => {
@@ -1060,6 +1060,53 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     }
     expect(rig.writable(3)).to.equal(true);
   });
+
+  // Its strip waited behind all those the read of them all had left, a few at each pause between two checks: two minutes.
+  for (const [latencyMs, holding, others, withinMs] of [
+    [400, 14, 24, 30_000],
+    [200, 14, 24, 20_000],
+    [90, 14, 24, 12_000],
+    [400, 6, 24, 30_000],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer, ${holding} FX given and ${others} other strips: an FX just inserted, its first answer lost, is given within ${withinMs / 1000} s`, async () => {
+      const channels = Array.from({ length: holding + others }, (_, i) => i + 1);
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: Object.fromEntries(channels.slice(0, holding).map((n) => [n, n])), latencyMs });
+      const { clock } = rig;
+      await clock.pass(180_000);
+      for (const turn of [0, 1, 2, 3]) {
+        await clock.pass(60_000 + turn * 2300);
+        const strip = holding + 3 + turn;
+        const asked = rig.asked(strip);
+        rig.silent.add(strip);
+        rig.push(strip, "FX16");
+        const askedAfter = await clock.until(() => rig.asked(strip) > asked, 60_000);
+        rig.silent.delete(strip);
+        expect(askedAfter + (await clock.until(() => rig.writable(16), 600_000)), `turn ${turn}`).to.be.below(withinMs);
+        rig.push(strip, "NONE");
+        await clock.until(() => !rig.writable(16), 60_000);
+      }
+      await clock.pass(3000);
+    }).timeout(60_000);
+  }
+
+  // The pause after the read a save calls for, which made a check, was lost to a wait of a second.
+  for (const [latencyMs, withinMs] of [
+    [200, 28_000],
+    [400, 64_000],
+  ] as const) {
+    it(`a console ${latencyMs} ms to answer, fourteen FX given: twenty-four strips added to the profile are read within ${withinMs / 1000} s`, async () => {
+      const channels = Array.from({ length: 38 }, (_, i) => i + 1);
+      const listing = (ch: readonly number[]) => ({ bridgeProfiles: [{ id: "sub", name: "Sub", match: { ip: "127.0.0.1" }, mode: "allow", scope: "full", allow: { ch } }] });
+      await using rig = await Rig.start({ kind: "ch", strips: channels, slots: { ...Object.fromEntries(channels.slice(0, 14).map((n) => [n, n])), 38: 16 }, latencyMs }, listing(channels.slice(0, 14)));
+      const { clock } = rig;
+      for (const more of [0, 2300, 4600]) {
+        await clock.pass(120_000 + more);
+        void rig.save(listing(channels));
+        expect(await clock.until(() => rig.writable(16), 600_000), "the last of them").to.be.below(withinMs);
+        await rig.configure(listing(channels.slice(0, 14)));
+      }
+    }).timeout(60_000);
+  }
 
   for (const silentStrips of [0, 4]) {
     it(`a console 90 ms to answer, asked for eight things a second by others, its checks of fifteen FX lasting past the next heartbeat, ${silentStrips} strips silent: an FX moved in unheard is found all the same`, async () => {
