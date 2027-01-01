@@ -4553,6 +4553,11 @@ label.json-schema-form__field--checkbox {
     z-index: 1;
   }
 
+  /* Its ring inside that height: the Config bar's line ends there, and cuts what is past it. */
+  .config-actions__line .link-button:focus-visible {
+    outline-offset: -2px;
+  }
+
   /* Several in one message (the Config bar's refusals): a finger's row each, nothing overlapping. */
   .config-refusals--many,
   .config-refusals--many .config-refusals__one {
@@ -6418,15 +6423,15 @@ html {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 1rem;
+  gap: 12px 1rem;
   min-width: 0;
-  padding-block: 0.6rem;
+  padding-block: 12px;
   box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.18);
 }
 
 /* However long a message (what was typed quoted in it), it scrolls in there: Save and the field stay on the screen.
    The room around it is for the ring of what has the focus and the height a link takes a tap over, which a scrolling
-   box cuts. */
+   box cuts: all the bar's own (its padding, its gap), and no more, or it would scroll over the border and the buttons. */
 .config-actions__line {
   flex: 1 1 16rem;
   min-width: 0;

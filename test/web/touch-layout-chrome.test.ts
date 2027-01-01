@@ -611,6 +611,27 @@ window.start = (client) => createRoot(document.getElementById("root")).render(<Q
     }
   });
 
+  // The scrolling room around the message was larger than the bar's padding: what scrolled there painted over its border.
+  it("Config: the message scrolls inside the bar's border and off its buttons, its link's ring whole", async () => {
+    for (const [width, height] of [[390, 844], [844, 390], [1200, 800]] as const) {
+      const p = await show(
+        width,
+        `<div style="height: 1500px"></div><div class="card config-actions"><div class="config-actions__line"><p class="error"><span class="config-refusals">Not saved: <span class="config-refusals__one"><button type="button" class="link-button">Bridge interface</button><span class="config-refusals__why">: ${"0123456789".repeat(300)}</span></span></span></p></div><div class="config-actions__row"><button id="save">Save</button><button>Discard</button></div></div>`,
+        height,
+      );
+      await p.keyboard.press("Tab");
+      const got = await p.evaluate<{ ring: string; inside: boolean; apart: boolean; cut: number }>(`(() => {
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const bar = rect(".config-actions"), line = rect(".config-actions__line"), link = rect(".link-button"), save = rect("#save"), { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(document.querySelector(".link-button"));
+        const ring = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+        return { ring: outlineStyle, inside: line.top >= bar.top + 1 && line.bottom <= bar.bottom - 1, apart: line.bottom <= save.top || line.right <= save.left, cut: line.top - (link.top - ring) };
+      })()`);
+      expect(got, `${width}x${height}`).to.deep.include({ ring: "solid", inside: true, apart: true });
+      expect(got.cut, `${width}x${height}: cut off the ring`).to.be.at.most(0);
+      await p.close();
+    }
+  });
+
   it("a card's title is an h2 as large as when it was an h3, a heading under it an h3 as large as an h4", async () => {
     const p = await show(820, `<section class="card"><h2>Bridge</h2><h3 class="subheading">Consoles</h3></section><h2>Bare</h2>`);
     const sizes = await p.evaluate<string[]>(`[...document.querySelectorAll("h2, h3")].map((e) => { const s = getComputedStyle(e); const rem = parseFloat(getComputedStyle(document.documentElement).fontSize); return [parseFloat(s.fontSize) / rem, parseFloat(s.marginTop) / parseFloat(s.fontSize), parseFloat(s.marginBottom) / parseFloat(s.fontSize)].map((n) => n.toFixed(2)).join(" "); })`);
