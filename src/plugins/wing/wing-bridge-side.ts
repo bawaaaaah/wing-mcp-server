@@ -767,7 +767,8 @@ export class BridgeConsoleSide implements Disposable {
     }
     const unread = left || this.unreadRetry?.dueInMs(RETRY_MAX_MS) === 0 ? this.followedStrips().filter((strip) => this.isUnread(strip)) : [];
     const due = this.byAge(unread.concat(this.turnsOfSilent())).sort((a, b) => Number(this.isKnown(a)) - Number(this.isKnown(b)));
-    const strips = [...due, ...(left ?? []).filter((strip) => !due.includes(strip))];
+    const named = new Set(due.map(stripKey));
+    const strips = due.concat((left ?? []).filter((strip) => !named.has(stripKey(strip))));
     if (strips.length > 0) {
       await this.readInsertsOf(strips, "between");
     } else {

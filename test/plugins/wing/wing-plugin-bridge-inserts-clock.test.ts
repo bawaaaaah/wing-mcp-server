@@ -1108,6 +1108,24 @@ describe("WingPlugin: the FX rights of a bridge's device, over minutes", () => {
     }).timeout(60_000);
   }
 
+  it("a strip a check left that is also to be read again is asked for once after it", async () => {
+    await using rig = await Rig.start({ kind: "ch", strips: [1, 2, 3, 4, 5, 6], slots: { 1: 1 }, latencyMs: 90 });
+    const { clock } = rig;
+    await clock.pass(30_000);
+    rig.ownHeartbeats();
+    await clock.pass(10_000);
+    const side = rig.side as unknown as { putOff: Set<string>; readBetween(left: readonly { kind: "ch"; index: number }[]): Promise<void> };
+    side.putOff.add("ch:5");
+    const before = [5, 6].map((strip) => rig.asked(strip));
+    await clock.during(
+      side.readBetween([
+        { kind: "ch", index: 5 },
+        { kind: "ch", index: 6 },
+      ]),
+    );
+    expect([5, 6].map((strip, i) => rig.asked(strip) - before[i])).to.deep.equal([1, 1]);
+  });
+
   for (const silentStrips of [0, 4]) {
     it(`a console 90 ms to answer, asked for eight things a second by others, its checks of fifteen FX lasting past the next heartbeat, ${silentStrips} strips silent: an FX moved in unheard is found all the same`, async () => {
       const channels = Array.from({ length: 24 }, (_, i) => i + 1);
