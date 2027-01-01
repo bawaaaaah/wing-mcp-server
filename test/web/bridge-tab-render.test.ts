@@ -89,6 +89,12 @@ describe("Bridge tab at rest", () => {
     expect(html).to.match(/title="the server(?:&#x27;|')s own words"/);
   });
 
+  // It said "not set or not reachable, it is refused": an app on OSC is let in (WingBridge.getStatus, oscReachable).
+  it("says what a device gets of a console with no address, and of one that does not answer, as the banner does", async () => {
+    const html = await render(serverStatus((s) => ({ ...s, enabled: true })));
+    expect(html).to.include("if its console has no address, it is refused; if that console does not answer, a native app (WING-Q) cannot connect and an app on OSC is let in but gets no answer, until it does.");
+  });
+
   it("separates the time of the last OSC answer from the unreachable state's words", async () => {
     const html = await render(
       serverStatus((s) => ({

@@ -616,7 +616,8 @@ function TablesSection({ status }: { status: BridgeStatus }) {
       <p className="card-hint">
         With a second console set in the Sync tab (sync may stay off), each device can be served by Console A (this
         server's console) or Console B, per profile. A device sees one console at a time, and never the other one: if
-        its console is not set or not reachable, it is refused.
+        its console has no address, it is refused; if that console does not answer, a native app (WING-Q) cannot
+        connect and an app on OSC is let in but gets no answer, until it does.
       </p>
       <div className="mixer-fade-actions">
         <label className="json-schema-form__field bridge-select">

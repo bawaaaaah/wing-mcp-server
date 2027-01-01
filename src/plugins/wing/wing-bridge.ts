@@ -203,8 +203,8 @@ export const IDENTIFY_HOLD_MS = 5000;
  *
  * Two consoles: each device is routed, by its profile (or `defaultConsole`), to console A (the
  * server's own) or B (the sync peer, `attachPeerClient`), and everything of it — requests, writes,
- * values, meters, safes — stays on that console. A device routed to a console that is not
- * configured or not reachable is refused, never served by the other one.
+ * values, meters, safes — stays on that console, never served by the other one. Routed to a console that is
+ * not configured, it is refused; to one that does not answer, a native app cannot connect, an OSC app gets no answer.
  */
 export class WingBridge {
   private settings: BridgeSettings | null = null;
