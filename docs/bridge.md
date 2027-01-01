@@ -90,13 +90,13 @@ FX just inserted does not wait for that check, which starts later by as much (me
 that answers in 90 ms, 1.6 s in 400 ms, 2 s when others ask for nearly all it can answer; each of their two requests
 waits a second at most for the queue). A check that comes due during such a read, while an FX is given, has it
 give way: after a second, the request already sent (a second at most) and the rest under way (a second at most),
-so within three seconds (two more at most, once, when an FX was just inserted in a strip whose answer was lost: that
+so within three seconds (three more at most, once, when an FX was just inserted in a strip whose answer was lost: that
 strip is asked again first). During a read of strips asked again it waits for the strip being read and no more; during another check,
 for that one to end, and as long again (5 s at most); during a read while no FX is given, for that read. What a
 read had left is read in the pauses after the checks, what is known of it standing until then: where a check lasts more
 than a heartbeat, the next one comes after that pause, which leaves time for a few strips. Measured with fourteen FX
 given and twenty-four other strips, nobody else asking: some 13 s for all it had left when the console answers in 90 ms,
-26 to 34 s in 200 ms, one and a quarter to two minutes in 400 ms. The strips nothing is known of come first: an FX just
+26 to 39 s in 200 ms, one and a quarter to two minutes in 400 ms. The strips nothing is known of come first: an FX just
 inserted whose answer was lost is given 2 to 11 s after its insert in 90 ms, 3 to 16 s in 200 ms, 3 to 24 s in 400 ms.
 What a check had left of the strips that hold no FX is read in that pause too, after those. How long an FX moved in
 unheard then takes to be found grows with the listed strips that hold none. Measured with fifteen FX given and 90 ms an answer: others asking for eight things a second, 5 to 18 s with nine such

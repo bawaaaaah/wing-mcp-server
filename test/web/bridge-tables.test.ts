@@ -159,7 +159,7 @@ describe("bridge tables (two consoles)", () => {
     // The banner names the cause once, in words: no "cannot reach Console B:" after "Console B is not reachable".
     const [problem] = routingProblems(mk("unknown", stale));
     expect(routingProblemText(problem!)).to.equal(
-      "Console B is not reachable: refused the connection (10.0.0.2:2222). Routed to it: every device no profile matches. Native apps (WING-Q) routed there cannot connect until it answers.",
+      "Console B is not reachable: refused the connection (10.0.0.2:2222). Routed to it: every device no profile matches. Native apps (WING-Q) routed there cannot connect until it answers; apps on OSC are let in but get no answer.",
     );
   });
 

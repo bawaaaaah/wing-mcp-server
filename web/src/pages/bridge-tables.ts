@@ -403,7 +403,7 @@ export function routingProblemText(p: RoutingProblem): string {
   }
   return p.refuses === false
     ? `${endSentence(`Console ${p.console} is not answering OSC${detail === ": no answer to OSC" ? "" : detail}`)} Routed to it: ${what}. Apps on OSC are let in but get no answer until it does.`
-    : `${endSentence(`Console ${p.console} is not reachable${detail}`)} Routed to it: ${what}. Native apps (WING-Q) routed there cannot connect until it answers.`;
+    : `${endSentence(`Console ${p.console} is not reachable${detail}`)} Routed to it: ${what}. Native apps (WING-Q) routed there cannot connect until it answers; apps on OSC are let in but get no answer.`;
 }
 
 /**
